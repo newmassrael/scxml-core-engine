@@ -1892,6 +1892,84 @@ pub enum ValidationError {
         most: String,
     },
 
+    /// docs/adr/0194, D1: a view declares a parameter no expression names, so
+    /// two reads that differ in it would be two reads of one value.
+    ///
+    /// Wire code: `view/parameter-unused`.
+    #[error(
+        "view '{view}': the parameter '{parameter}' is named by no expression, and two reads that \
+         differ in it would be two reads of one value (docs/adr/0194, D1); use it as \
+         ${parameter} in a <sce:where>, or remove it"
+    )]
+    ViewParameterUnused { view: String, parameter: String },
+
+    /// docs/adr/0194, D1 and D2: a parameter stands where no arrangement the
+    /// plan keeps answers it: outside a top-level conjunct of a `<sce:where>`,
+    /// in a conjunct that is neither a lookup nor a seek bound on the result's
+    /// seek column, in a second conjunct, or in a document of relations.
+    /// `reason` says which, with the conjunct.
+    ///
+    /// Wire code: `view/parameter-not-keyed`.
+    #[error(
+        "view '{view}': the parameter '{parameter}' {reason}: a parameter stands once, in a \
+         top-level conjunct of a <sce:where>, as a lookup `col === $p` or as a seek bound \
+         `col < $p` (or <=, >, >=) on the result's seek column, so every read is a lookup and a \
+         seek in the arrangement the plan keeps (docs/adr/0194, D2)"
+    )]
+    ViewParameterNotKeyed {
+        view: String,
+        parameter: String,
+        reason: String,
+    },
+
+    /// docs/adr/0194, D2: a parameter is of another type than the column it
+    /// stands against; equality and order are those of one type.
+    ///
+    /// Wire code: `view/parameter-type-mismatch`.
+    #[error(
+        "view '{view}': the parameter '{parameter}' is {declared}, and the column `{column}` it \
+         stands against is {column_type}: a parameter is of its column's type, since equality and \
+         order are those of one type (docs/adr/0194, D2)"
+    )]
+    ViewParameterTypeMismatch {
+        view: String,
+        parameter: String,
+        column: String,
+        declared: String,
+        column_type: String,
+    },
+
+    /// docs/adr/0194, D4: a view's page does not fit its result: a view with
+    /// parameters and no page, a page of a document of relations, an order term
+    /// that names no column of the result, or a page or `after` record that
+    /// does not declare exactly what a page and a seek key are. `subject` names
+    /// what the refusal is about.
+    ///
+    /// Wire code: `view/page-mismatch`.
+    #[error("view '{view}': {reason} (docs/adr/0194, D4)")]
+    ViewPageMismatch {
+        view: String,
+        subject: String,
+        reason: String,
+    },
+
+    /// docs/adr/0194, D10: a view reads, as a table, a view that declares
+    /// parameters: the read would pass it values from its own rows, a
+    /// correlated read, or read every binding, of which a seek bound has no
+    /// finite set.
+    ///
+    /// Wire code: `view/parameterized-view-read`.
+    #[error(
+        "view '{view}', table '{table}': the view '{read}' declares parameters, and a view reads \
+         no view with parameters: it would pass values from its own rows, or read every binding \
+         (docs/adr/0194, D10); write the query over the tables"
+    )]
+    ViewParameterizedViewRead {
+        view: String,
+        table: String,
+        read: String,
+    },
+
     /// docs/adr/0151, D9: a variable that holds a view (`<data sce:view>`) whose
     /// view, or whose bindings, the build does not hold it to: an alias that
     /// imports no view, a document of relations, a result whose record the

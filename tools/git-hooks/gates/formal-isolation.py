@@ -38,6 +38,7 @@
               "backends/rust/decimal/src/**",
               "backends/rust/view-reference/src/lib.rs",
               "backends/rust/view-reference/src/lifted.rs",
+              "backends/rust/view-reference/src/page.rs",
               "backends/rust/formal-spec/**",
               "stdlib/link/link_tx.scxml",
               "stdlib/clock/monotonic_clock.scxml",

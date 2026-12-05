@@ -1198,6 +1198,11 @@ references against a real document and drift silently.
 | `view/bound-without-order` | `validation` | no | ADR 0151 D2 |
 | `view/cycle` | `validation` | no | ADR 0151 D3 |
 | `view/expression-may-fail` | `validation` | no | ADR 0151 D1 |
+| `view/page-mismatch` | `validation` | no | ADR 0194 D4 |
+| `view/parameter-not-keyed` | `validation` | no | ADR 0194 D2 |
+| `view/parameter-type-mismatch` | `validation` | no | ADR 0194 D2 |
+| `view/parameter-unused` | `validation` | no | ADR 0194 D1 |
+| `view/parameterized-view-read` | `validation` | no | ADR 0194 D10 |
 | `view/relation-cycle-through-exclusion` | `validation` | no | ADR 0151 D5 |
 | `view/result-key-not-unique` | `validation` | no | ADR 0151 D2 |
 | `view/table-without-visibility` | `validation` | no | ADR 0151 D6 |

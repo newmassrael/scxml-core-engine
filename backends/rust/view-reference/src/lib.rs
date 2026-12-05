@@ -17,6 +17,9 @@
 //! - [`relations`]: a document of relations, its perfect model (D5).
 //! - [`lifted`]: the viewer's rules of a lifted plan, proved by Verus with T1
 //!   (D7) against `backends/rust/formal-spec/view.rs`.
+//! - [`page`]: the rule a parameter's column passes an operator by and the
+//!   seek of a page (docs/adr/0194), proved by Verus with T3 and T4 against the
+//!   same specification.
 //! - [`eval`]: the evaluation.
 //! - [`types`]: the types a plan names and the value form of a table.
 
@@ -24,6 +27,7 @@ pub mod eval;
 pub mod expr;
 pub mod float;
 pub mod lifted;
+pub mod page;
 pub mod plan;
 pub mod relations;
 pub mod types;

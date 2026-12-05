@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, D3: the events of one resource counted by their name, most first, read by pages. The lookup's column is not in the group's by, which gains it after the viewer. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="resource_names">
+  <sce:import kind="event-schema" src="event.scxml" as="Event"/>
+  <sce:import kind="event-schema" src="name_count.scxml" as="NameCount"/>
+  <sce:import kind="event-schema" src="name_count_after.scxml" as="NameCountAfter"/>
+  <sce:import kind="event-schema" src="name_count_page.scxml" as="NameCountPage"/>
+  <sce:param name="resource" type="string[36]"/>
+  <sce:table name="events" type="map&lt;string[36], record:Event&gt;[events_max=100000]" public="true"/>
+  <sce:query>
+    <sce:from table="events" as="e"/>
+    <sce:where cond="e.row.resource === $resource"/>
+    <sce:group by="e.row.name">
+      <sce:field name="name" expr="e.row.name"/>
+      <sce:count name="seen"/>
+    </sce:group>
+    <sce:order by="seen desc"/>
+  </sce:query>
+  <sce:result type="record:NameCount" key="name" bound="names=50"/>
+  <sce:page type="record:NameCountPage" after="record:NameCountAfter"/>
+</scxml>

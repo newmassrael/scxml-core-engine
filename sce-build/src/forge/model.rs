@@ -8851,6 +8851,11 @@ pub struct ViewModel {
     /// The `<sce:viewer of>`, when the view's value is a value per viewer (D6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewer: Option<ViewViewer>,
+    /// The `<sce:param name type>` elements in document order: the values a
+    /// read supplies (docs/adr/0194, D1), each used as `$name` in a
+    /// `<sce:where>` (D2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<ViewParam>,
     /// The `<sce:table>` elements in document order.
     pub tables: Vec<ViewTable>,
     /// The query and its result, or the relations.
@@ -8866,6 +8871,32 @@ impl ViewModel {
     pub fn table(&self, name: &str) -> Option<&ViewTable> {
         self.tables.iter().find(|t| t.name == name)
     }
+}
+
+/// One `<sce:param name type>` of a [`ViewModel`] (docs/adr/0194, D1): a value a
+/// read supplies, of the one type grammar, named `$name` where it is used.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ViewParam {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: crate::forge::value_type::ValueType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// The `<sce:page type after>` of a query (docs/adr/0194, D4): the record a
+/// page is, and the record of the seek key a page is read after.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ViewPage {
+    /// The alias of the event schema whose record a page is: `rows`, `total`
+    /// and `next`.
+    pub record: String,
+    /// The alias of the event schema whose record a seek key is.
+    pub after: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
 }
 
 /// The `<sce:viewer>` of a [`ViewModel`].
@@ -8984,6 +9015,9 @@ pub struct ViewQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_line: Option<u32>,
     pub result: ViewResult,
+    /// The `<sce:page>`, where the view is read by pages (docs/adr/0194, D4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<ViewPage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
 }

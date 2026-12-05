@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The events of one resource counted by their name (docs/adr/0194, D3). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="name_count"
+       sce:event-name="audit.name_count">
+  <datamodel>
+    <data id="name" sce:type="string[64]" sce:direction="in"/>
+    <data id="seen" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

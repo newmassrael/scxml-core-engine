@@ -16,9 +16,10 @@
 use std::collections::BTreeMap;
 
 use super::plan::{
-    count_bits, Accumulator, Operator, OperatorId, PlanAggregate, PlanBound, PlanColumn, PlanExpr,
-    PlanField, PlanNest, PlanNode, PlanOrderKey, PlanResult, PlanSum, PlanTable, PlanVisibility,
-    QueryPlan, RelationsPlan, SizeTerm, StatePart, TableSource, VIEWER,
+    carried_column, count_bits, Accumulator, Operator, OperatorId, ParameterRole, PlanAggregate,
+    PlanBound, PlanColumn, PlanExpr, PlanField, PlanNest, PlanNode, PlanOrderKey, PlanPage,
+    PlanParameter, PlanResult, PlanSum, PlanTable, PlanVisibility, QueryPlan, RelationsPlan,
+    SeekOp, SizeTerm, StatePart, TableSource, VIEWER,
 };
 use super::scope::{self, Judged, RowType, Scope};
 use super::Read;
@@ -26,8 +27,8 @@ use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::expr::{self, BinOp, Expected, ExprKind, TypedExpr};
 use crate::forge::model::{
     AbsentPlace, ForgeKind, SceType, ViewGroup, ViewGroupOutput, ViewJoinKind, ViewModel, ViewNest,
-    ViewOrderKey, ViewOutputField, ViewQuery, ViewShape, ViewStep, ViewTable, ViewTableSource,
-    ViewVisibility,
+    ViewOrderKey, ViewOutputField, ViewPage, ViewQuery, ViewShape, ViewStep, ViewTable,
+    ViewTableSource, ViewVisibility,
 };
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::types::{InferredType, OptionalElem};
@@ -53,6 +54,34 @@ struct Binding {
     optional: bool,
 }
 
+/// A parameter's lookup, `col === $p`, taken out of its where (docs/adr/0194,
+/// D3): every operator after the rows it was read over carries `col`.
+#[derive(Clone)]
+struct Lookup {
+    name: String,
+    /// The column, as the rows read it.
+    path: String,
+    column: PlanExpr,
+    /// The column's type, as the type grammar spells it.
+    ty: String,
+    /// The operator whose rows the conjunct was read over.
+    at: OperatorId,
+}
+
+/// A parameter's seek bound, `col OP $p`, taken out of its where
+/// (docs/adr/0194, D2), read with the column on the left: a page answers it.
+struct SeekBound {
+    name: String,
+    path: String,
+    column: PlanExpr,
+    ty: String,
+    op: SeekOp,
+    at: OperatorId,
+    /// The conjunct as the document writes it, and its row.
+    conjunct: String,
+    line: Option<u32>,
+}
+
 /// The operators of one query, as they are made.
 struct Build<'a> {
     view: &'a ViewModel,
@@ -69,6 +98,10 @@ struct Build<'a> {
     /// key, and the left side's value it equals.
     equal: Vec<(String, String)>,
     state: Vec<StatePart>,
+    /// The lookups of the view's parameters, in the order the view declares
+    /// them once every where is read (docs/adr/0194, D3).
+    lookups: Vec<Lookup>,
+    seeks: Vec<SeekBound>,
 }
 
 /// The plan of `query`, the body of `view`, whose imports' records and enums
@@ -92,6 +125,8 @@ pub(super) fn query(
         bindings: Vec::new(),
         equal: Vec::new(),
         state: Vec::new(),
+        lookups: Vec::new(),
+        seeks: Vec::new(),
     };
     for table in &view.tables {
         build.table(table)?;
@@ -101,23 +136,18 @@ pub(super) fn query(
     for step in &query.steps {
         at = match step {
             ViewStep::Join(join) => build.join(at, join)?,
-            ViewStep::Where(filter) => {
-                let scope = build.rows_scope();
-                let judged = build.judge(
-                    &scope,
-                    &filter.cond,
-                    Expected::Slot(InferredType::Bool),
-                    filter.line,
-                )?;
-                build.total(&judged, &filter.cond, filter.line)?;
-                let cond = build.expr(&judged, &filter.cond, None, filter.line)?;
-                let node = &build.operators[at];
-                let (columns, key, size) =
-                    (node.columns.clone(), node.key.clone(), node.size.clone());
-                build.push(Operator::Where { input: at, cond }, columns, key, size)
-            }
+            ViewStep::Where(filter) => build.filter(at, &filter.cond, filter.line)?,
         };
     }
+    // The columns the lookups take follow the viewer in the order the view
+    // declares its parameters (docs/adr/0194, D3).
+    let declared = |name: &str| view.params.iter().position(|param| param.name == name);
+    build.lookups.sort_by_key(|lookup| declared(&lookup.name));
+    let carried: Vec<String> = build
+        .lookups
+        .iter()
+        .map(|lookup| carried_column(&lookup.name))
+        .collect();
 
     let Some(result) = types.records.get(&query.result.record) else {
         return Err(build.at(
@@ -156,12 +186,21 @@ pub(super) fn query(
         ));
     }
 
-    // The total order: the keys written, then the result's key (D2).
+    // The total order: the viewer, the columns the lookups take, the keys
+    // written, then the result's key (D2; docs/adr/0194, D3).
     let mut scope = Scope::new(types);
     for (name, ty) in &result.fields {
         scope.column(name, ty, &result.scope);
     }
     let mut by: Vec<PlanOrderKey> = build.viewer_order_key().into_iter().collect();
+    for column in &carried {
+        by.push(PlanOrderKey {
+            expr: PlanExpr::name(column),
+            descending: false,
+            absent_first: true,
+            from_key: true,
+        });
+    }
     for key in &query.order {
         by.push(build.order_key(&scope, key, query.order_line)?);
     }
@@ -191,7 +230,12 @@ pub(super) fn query(
             });
         }
     }
-    let unique = !inferred.is_empty() && inferred.iter().all(|k| query.result.key.contains(k));
+    // Within one binding of the parameters, which fixes the columns the
+    // lookups take (docs/adr/0194, D3).
+    let unique = !inferred.is_empty()
+        && inferred
+            .iter()
+            .all(|k| query.result.key.contains(k) || carried.contains(k));
     if !unique {
         return Err(build.at(
             ValidationError::ViewResultKeyNotUnique {
@@ -208,19 +252,46 @@ pub(super) fn query(
     }
     let size = build.operators[projected].size.clone();
     let bound = PlanBound::of(&query.result.bound);
-    if query.order.is_empty() && u128::from(bound.max) < size.most() {
+    // A page is a seek in the order the document writes (docs/adr/0194, D4).
+    if query.order.is_empty() && (query.page.is_some() || u128::from(bound.max) < size.most()) {
         return Err(build.at(
             ValidationError::ViewBoundWithoutOrder {
                 view: view.name.clone(),
-                what: "the result".into(),
+                what: if query.page.is_some() {
+                    "each page of the result".into()
+                } else {
+                    "the result".into()
+                },
                 bound: bound.max,
                 most: format!("{size} ({} rows)", size.most()),
             },
             query.result.line,
         ));
     }
+    let (page, seek_column) = match &query.page {
+        Some(page) => {
+            let (page, seek_column) = build.page(page, query, result, &size)?;
+            (Some(page), seek_column)
+        }
+        None => (None, None),
+    };
+    let mut parameters = build.parameters(query, seek_column.as_deref())?;
+    parameters.sort_by_key(|parameter| declared(&parameter.name));
+    if let Some(unused) = view
+        .params
+        .iter()
+        .find(|param| !parameters.iter().any(|p| p.name == param.name))
+    {
+        return Err(build.at(
+            ValidationError::ViewParameterUnused {
+                view: view.name.clone(),
+                parameter: unused.name.clone(),
+            },
+            unused.line,
+        ));
+    }
     let projected_columns = build.operators[projected].columns.clone();
-    let result_key = build.lifted_key(query.result.key.clone());
+    let result_key = build.lifted_key(carried.iter().chain(&query.result.key).cloned().collect());
     // `total` counts the rows before the cut (D2), so its width is proven from
     // their term (D8).
     let total_bits = count_bits(size.most());
@@ -233,21 +304,32 @@ pub(super) fn query(
         result_key.clone(),
         size.clone(),
     );
-    let cut_size = SizeTerm::Min(vec![SizeTerm::Bound(bound.clone()), size]);
-    build.state.push(StatePart {
-        part: "result".into(),
-        size: cut_size.clone(),
-        per_viewer: build.lifted,
-    });
-    let output = build.push(
-        Operator::Cut {
-            input: ordered,
-            bound: bound.clone(),
-        },
-        projected_columns,
-        result_key,
-        cut_size,
-    );
+    // A view read by pages keeps its order whole, uncut: the arrangement a
+    // read seeks in (docs/adr/0194, D5).
+    let output = if page.is_some() {
+        build.state.push(StatePart {
+            part: "result".into(),
+            size,
+            per_viewer: build.lifted,
+        });
+        ordered
+    } else {
+        let cut_size = SizeTerm::Min(vec![SizeTerm::Bound(bound.clone()), size]);
+        build.state.push(StatePart {
+            part: "result".into(),
+            size: cut_size.clone(),
+            per_viewer: build.lifted,
+        });
+        build.push(
+            Operator::Cut {
+                input: ordered,
+                bound: bound.clone(),
+            },
+            projected_columns,
+            result_key,
+            cut_size,
+        )
+    };
     Ok(QueryPlan {
         lifted: build.lifted,
         tables: build.tables,
@@ -259,6 +341,8 @@ pub(super) fn query(
             bound,
             total_bits,
         },
+        parameters,
+        page,
         state: build.state,
     })
 }
@@ -388,6 +472,16 @@ impl Build<'_> {
                         table.line,
                     ));
                 };
+                if read.has_parameters() {
+                    return Err(self.at(
+                        ValidationError::ViewParameterizedViewRead {
+                            view: self.view.name.clone(),
+                            table: table.name.clone(),
+                            read: alias.clone(),
+                        },
+                        table.line,
+                    ));
+                }
                 let (Some(result), Some((record, key, bound))) =
                     (&read.result, read.query_result())
                 else {
@@ -738,7 +832,10 @@ impl Build<'_> {
         scope
     }
 
-    /// `text` typed in `scope`, its refusal placed on `line`.
+    /// `text` typed in `scope`, its refusal placed on `line`. A parameter of the
+    /// view stands only in a conjunct of a where the build takes out of it
+    /// (docs/adr/0194, D2), so any expression judged here that names one is
+    /// refused.
     fn judge(
         &self,
         scope: &Scope,
@@ -746,6 +843,23 @@ impl Build<'_> {
         expected: Expected,
         line: Option<u32>,
     ) -> Result<Judged, Located<ForgeError>> {
+        let named = if self.view.params.is_empty() {
+            None
+        } else {
+            expr::parse_to_ast(text)
+                .ok()
+                .and_then(|tree| self.parameters_named(&tree).into_iter().next())
+        };
+        if let Some(name) = named {
+            return Err(self.not_keyed(
+                &name,
+                format!(
+                    "stands in `{}`, which is no top-level conjunct of a <sce:where>",
+                    text.trim()
+                ),
+                line,
+            ));
+        }
         scope
             .judge(text, expected)
             .map_err(|refusal| self.at(ForgeError::from(refusal), line))
@@ -816,6 +930,382 @@ impl Build<'_> {
                 line,
             )),
         }
+    }
+
+    /// The parameters of the view `tree` names, `$name`, once for each time it
+    /// names one (docs/adr/0194, D1).
+    fn parameters_named(&self, tree: &TypedExpr) -> Vec<String> {
+        let mut names = Vec::new();
+        identifiers(tree, &mut names);
+        names
+            .into_iter()
+            .filter_map(|name| name.strip_prefix('$').map(str::to_string))
+            .filter(|name| self.view.params.iter().any(|param| param.name == *name))
+            .collect()
+    }
+
+    /// The refusal of the parameter `name` where it stands, for `reason`
+    /// (docs/adr/0194, D2).
+    fn not_keyed(&self, name: &str, reason: String, line: Option<u32>) -> Located<ForgeError> {
+        self.at(
+            ValidationError::ViewParameterNotKeyed {
+                view: self.view.name.clone(),
+                parameter: name.to_string(),
+                reason,
+            },
+            line,
+        )
+    }
+
+    /// Plan the `<sce:where cond>` of the rows at `at`. Each top-level conjunct
+    /// that names a parameter is taken out of it, a lookup or a seek bound
+    /// (docs/adr/0194, D2 and D3), and the rest is the where, where any rest is.
+    fn filter(
+        &mut self,
+        at: OperatorId,
+        cond: &str,
+        line: Option<u32>,
+    ) -> Result<OperatorId, Located<ForgeError>> {
+        let Some(cond) = self.take_parameters(at, cond, line)? else {
+            return Ok(at);
+        };
+        let scope = self.rows_scope();
+        let judged = self.judge(&scope, &cond, Expected::Slot(InferredType::Bool), line)?;
+        self.total(&judged, &cond, line)?;
+        let cond = self.expr(&judged, &cond, None, line)?;
+        let node = &self.operators[at];
+        let (columns, key, size) = (node.columns.clone(), node.key.clone(), node.size.clone());
+        Ok(self.push(Operator::Where { input: at, cond }, columns, key, size))
+    }
+
+    /// The where `cond` of the rows at `at` with each top-level conjunct that
+    /// names a parameter taken out of it (docs/adr/0194, D2): `cond` itself
+    /// where none does, the rest where one does, and none where every one does.
+    fn take_parameters(
+        &mut self,
+        at: OperatorId,
+        cond: &str,
+        line: Option<u32>,
+    ) -> Result<Option<String>, Located<ForgeError>> {
+        // A where the expression language refuses is refused by judging it.
+        let tree = match expr::parse_to_ast(cond) {
+            Ok(tree) if !self.view.params.is_empty() => tree,
+            _ => return Ok(Some(cond.to_string())),
+        };
+        let mut conjuncts = Vec::new();
+        conjuncts_of(&tree, &mut conjuncts);
+        let mut rest: Vec<&str> = Vec::new();
+        let mut took = false;
+        for conjunct in conjuncts {
+            let text = conjunct
+                .span
+                .clone()
+                .map_or(cond, |span| &cond[span])
+                .trim();
+            match self.parameters_named(conjunct).as_slice() {
+                [] => rest.push(text),
+                [name] => {
+                    self.take(at, name, conjunct, text, line)?;
+                    took = true;
+                }
+                [name, ..] => {
+                    return Err(self.not_keyed(
+                        name,
+                        format!("stands in `{text}`, which names a parameter twice"),
+                        line,
+                    ))
+                }
+            }
+        }
+        Ok(match (took, rest.is_empty()) {
+            (false, _) => Some(cond.to_string()),
+            (true, true) => None,
+            (true, false) => Some(
+                rest.iter()
+                    .map(|conjunct| format!("({conjunct})"))
+                    .collect::<Vec<_>>()
+                    .join(" && "),
+            ),
+        })
+    }
+
+    /// Take the conjunct `conjunct`, written `text`, in which the parameter
+    /// `name` stands, out of the where of the rows at `at`: a lookup
+    /// `col === $p` or a seek bound `col OP $p`, either side, of a column of a
+    /// relation in scope of the parameter's type (docs/adr/0194, D2).
+    fn take(
+        &mut self,
+        at: OperatorId,
+        name: &str,
+        conjunct: &TypedExpr,
+        text: &str,
+        line: Option<u32>,
+    ) -> Result<(), Located<ForgeError>> {
+        if self.lookups.iter().any(|lookup| lookup.name == name)
+            || self.seeks.iter().any(|seek| seek.name == name)
+        {
+            return Err(self.not_keyed(
+                name,
+                format!("stands in a second conjunct, `{text}`"),
+                line,
+            ));
+        }
+        let neither = || {
+            format!(
+                "stands in `{text}`, which is neither a lookup `col === $p` nor a seek bound \
+                 of a column of a relation in scope"
+            )
+        };
+        let is_parameter = |side: &TypedExpr| matches!(&side.kind, ExprKind::Ident(id) if id.strip_prefix('$') == Some(name));
+        let (column, op) = match &conjunct.kind {
+            ExprKind::Binary { op, left, right } if is_parameter(right) => (left.as_ref(), *op),
+            ExprKind::Binary { op, left, right } if is_parameter(left) => {
+                (right.as_ref(), mirrored(*op))
+            }
+            _ => return Err(self.not_keyed(name, neither(), line)),
+        };
+        let seek = match op {
+            BinOp::StrictEq => None,
+            BinOp::Lt => Some(SeekOp::Lt),
+            BinOp::LtEq => Some(SeekOp::Le),
+            BinOp::Gt => Some(SeekOp::Gt),
+            BinOp::GtEq => Some(SeekOp::Ge),
+            _ => return Err(self.not_keyed(name, neither(), line)),
+        };
+        let (Some(path), Some(param)) = (
+            expr::dotted_path(column).filter(|path| !path.starts_with('$')),
+            self.view.params.iter().find(|param| param.name == name),
+        ) else {
+            return Err(self.not_keyed(name, neither(), line));
+        };
+        let scope = self.rows_scope();
+        let Some(column_ty) = scope.type_of(&path).cloned() else {
+            return Err(self.not_keyed(
+                name,
+                format!("stands in `{text}` against `{path}`, which is no column of a relation in scope"),
+                line,
+            ));
+        };
+        if param.ty != column_ty {
+            return Err(self.at(
+                ValidationError::ViewParameterTypeMismatch {
+                    view: self.view.name.clone(),
+                    parameter: name.to_string(),
+                    column: path,
+                    declared: param.ty.to_string(),
+                    column_type: column_ty.to_string(),
+                },
+                line,
+            ));
+        }
+        let judged = self.judge(&scope, &path, Expected::Hint(InferredType::Unknown), line)?;
+        self.total(&judged, &path, line)?;
+        let column = self.expr(&judged, &path, None, line)?;
+        let ty = column_ty.to_string();
+        match seek {
+            None => self.lookups.push(Lookup {
+                name: name.to_string(),
+                path,
+                column,
+                ty,
+                at,
+            }),
+            Some(op) => self.seeks.push(SeekBound {
+                name: name.to_string(),
+                path,
+                column,
+                ty,
+                op,
+                at,
+                conjunct: text.to_string(),
+                line,
+            }),
+        }
+        Ok(())
+    }
+
+    /// Check the page `page` of `query`, whose result is of `result` and holds up
+    /// to `rows` rows (docs/adr/0194, D4): each order term names a column of the
+    /// result; the record `after` declares exactly the seek key, the columns the
+    /// order names and then those of the result's key it does not, each of its
+    /// type in the result; and the page's record declares exactly `rows`, a list
+    /// of the result's record at its bound, `total`, an unsigned integer that
+    /// holds `rows`, and `next`, an optional `after` record. The plan's page,
+    /// and the result's seek column: the first column of the seek key that no
+    /// lookup fixes, where one is.
+    fn page(
+        &self,
+        page: &ViewPage,
+        query: &ViewQuery,
+        result: &ScopedRecord,
+        rows: &SizeTerm,
+    ) -> Result<(PlanPage, Option<String>), Located<ForgeError>> {
+        let mismatch = |subject: &str, reason: String, line: Option<u32>| {
+            self.at(
+                ValidationError::ViewPageMismatch {
+                    view: self.view.name.clone(),
+                    subject: subject.to_string(),
+                    reason,
+                },
+                line,
+            )
+        };
+        let mut seek_key: Vec<String> = Vec::new();
+        for key in &query.order {
+            let name = key.expr.trim();
+            if field_type(result, name).is_none() {
+                return Err(mismatch(
+                    "<sce:order>",
+                    format!(
+                        "the order term `{name}` names no column of the result's record '{}', \
+                         which declares {}: a page is sought by a key read from a row of the \
+                         result",
+                        result.name,
+                        field_names(result)
+                    ),
+                    query.order_line,
+                ));
+            }
+            seek_key.push(name.to_string());
+        }
+        for name in &query.result.key {
+            if !seek_key.contains(name) {
+                seek_key.push(name.clone());
+            }
+        }
+        let record = |alias: &str| {
+            self.types.records.get(alias).ok_or_else(|| {
+                self.at(
+                    ValidationError::InvalidReference {
+                        kind: ForgeKind::View,
+                        name: alias.to_string(),
+                        what: "record of an event schema this document imports".into(),
+                        available: self.types.records.keys().cloned().collect(),
+                    },
+                    page.line,
+                )
+            })
+        };
+        let after = record(&page.after)?;
+        let after_fits = after.fields.len() == seek_key.len()
+            && seek_key.iter().all(|name| {
+                field_type(after, name).is_some_and(|ty| field_type(result, name) == Some(ty))
+            });
+        if !after_fits {
+            return Err(mismatch(
+                "after",
+                format!(
+                    "the record '{}' a page is read after declares {}, and a seek key is the \
+                     columns {} of the result, each of its type there",
+                    after.name,
+                    field_names(after),
+                    seek_key.join(", ")
+                ),
+                page.line,
+            ));
+        }
+        let held = record(&page.record)?;
+        let is_record = |ty: &ValueType, of: &ScopedRecord| {
+            matches!(ty, ValueType::Record { alias }
+                if held.scope.records.get(alias).is_some_and(|r| r.identity == of.identity))
+        };
+        let most = i128::try_from(rows.most()).unwrap_or(i128::MAX);
+        let rows_fit = matches!(field_type(held, "rows"), Some(ValueType::List { elem, max })
+            if *max == query.result.bound && is_record(&**elem, result));
+        let total_fits = field_type(held, "total").is_some_and(|ty| {
+            !matches!(ty, ValueType::Optional { .. })
+                && matches!(scope::place_range(ty), Some((0, high)) if most <= high)
+        });
+        let next_fits = matches!(field_type(held, "next"), Some(ValueType::Optional { elem })
+            if is_record(&**elem, after));
+        if held.fields.len() != 3 || !rows_fit || !total_fits || !next_fits {
+            return Err(mismatch(
+                "type",
+                format!(
+                    "the record '{}' of a page declares {}, and a page is a record of three \
+                     fields: rows, a list<record:{}>{}, total, an unsigned integer that holds \
+                     {most}, and next, an optional<record:{}>",
+                    held.name,
+                    field_names(held),
+                    query.result.record,
+                    query.result.bound,
+                    page.after
+                ),
+                page.line,
+            ));
+        }
+        let fields = result_paths(&query.shape, &self.lookups);
+        let fixed = |name: &str| {
+            fields.iter().any(|(column, path, _)| {
+                column == name && self.lookups.iter().any(|lookup| lookup.path == *path)
+            })
+        };
+        let seek_column = seek_key.iter().find(|name| !fixed(name)).cloned();
+        Ok((
+            PlanPage {
+                record: page.record.clone(),
+                after: page.after.clone(),
+                fixed: usize::from(self.lifted) + self.lookups.len(),
+                written: query.order.len(),
+            },
+            seek_column,
+        ))
+    }
+
+    /// The parameters of the plan of `query` (docs/adr/0194, D2): each lookup,
+    /// and each seek bound, whose column the result's seek column `seek` carries
+    /// unchanged.
+    fn parameters(
+        &self,
+        query: &ViewQuery,
+        seek: Option<&str>,
+    ) -> Result<Vec<PlanParameter>, Located<ForgeError>> {
+        let mut parameters: Vec<PlanParameter> = self
+            .lookups
+            .iter()
+            .map(|lookup| PlanParameter {
+                name: lookup.name.clone(),
+                ty: lookup.ty.clone(),
+                at: lookup.at,
+                column: lookup.column.clone(),
+                role: ParameterRole::Lookup {
+                    carried: carried_column(&lookup.name),
+                },
+            })
+            .collect();
+        let fields = result_paths(&query.shape, &self.lookups);
+        for bound in &self.seeks {
+            let carries = seek.is_some_and(|seek| {
+                fields.iter().any(|(column, path, unchanged)| {
+                    column == seek && *unchanged && *path == bound.path
+                })
+            });
+            let Some(seek) = seek.filter(|_| carries) else {
+                return Err(self.not_keyed(
+                    &bound.name,
+                    format!(
+                        "stands in `{}`, a bound of `{}`, which the result's seek column{} \
+                         does not carry unchanged: the seek column is the first column of the \
+                         order no lookup fixes",
+                        bound.conjunct,
+                        bound.path,
+                        seek.map(|seek| format!(" '{seek}'")).unwrap_or_default()
+                    ),
+                    bound.line,
+                ));
+            };
+            parameters.push(PlanParameter {
+                name: bound.name.clone(),
+                ty: bound.ty.clone(),
+                at: bound.at,
+                column: bound.column.clone(),
+                role: ParameterRole::Seek {
+                    op: bound.op,
+                    seek: seek.to_string(),
+                },
+            });
+        }
+        Ok(parameters)
     }
 
     /// Plan a join of the rows at `left` with the table `join` names.
@@ -936,6 +1426,14 @@ impl Build<'_> {
         let input_key = self.own_key(input);
         let mut by_paths: Vec<Option<String>> = Vec::new();
         let mut by_exprs: Vec<PlanExpr> = Vec::new();
+        // The columns the lookups take come first in the by, after the viewer
+        // (docs/adr/0194, D3): a group of one binding's rows is then a group of
+        // the rows of the plan with the values in place.
+        let lookups = self.lookups.clone();
+        for lookup in &lookups {
+            by_paths.push(Some(lookup.path.clone()));
+            by_exprs.push(lookup.column.clone());
+        }
         for by in &group.by {
             let judged = self.judge(
                 &scope,
@@ -950,7 +1448,19 @@ impl Build<'_> {
         let known = closure(by_paths.iter().flatten().cloned().collect(), &self.equal);
         let mut outputs: Vec<PlanAggregate> = Vec::new();
         let mut columns: Vec<PlanColumn> = Vec::new();
-        let mut key_for: Vec<Option<String>> = vec![None; group.by.len()];
+        let mut key_for: Vec<Option<String>> = vec![None; lookups.len() + group.by.len()];
+        for (at, lookup) in lookups.iter().enumerate() {
+            let name = carried_column(&lookup.name);
+            key_for[at] = Some(name.clone());
+            outputs.push(PlanAggregate::Field(PlanField {
+                name: name.clone(),
+                expr: lookup.column.clone(),
+            }));
+            columns.push(PlanColumn {
+                name,
+                ty: lookup.ty.clone(),
+            });
+        }
         for output in &group.outputs {
             let name = output.name();
             let line = output.line();
@@ -1008,6 +1518,7 @@ impl Build<'_> {
                         }
                     }
                     for (at, by) in group.by.iter().enumerate() {
+                        let at = lookups.len() + at;
                         if key_for[at].is_none() && by.trim() == field.expr.trim() {
                             key_for[at] = Some(name.to_string());
                         }
@@ -1435,6 +1946,23 @@ impl Build<'_> {
         let mut key_for: Vec<Option<String>> = vec![None; input_key.len()];
         let mut fields: Vec<PlanField> = Vec::new();
         let mut columns: Vec<PlanColumn> = Vec::new();
+        // Each column a lookup takes is carried, after the viewer
+        // (docs/adr/0194, D3).
+        let carried: Vec<String> = self
+            .lookups
+            .iter()
+            .map(|lookup| carried_column(&lookup.name))
+            .collect();
+        for (lookup, name) in self.lookups.iter().zip(&carried) {
+            fields.push(PlanField {
+                name: name.clone(),
+                expr: lookup.column.clone(),
+            });
+            columns.push(PlanColumn {
+                name: name.clone(),
+                ty: lookup.ty.clone(),
+            });
+        }
         for field in selected {
             let Some(place) = field_type(result, &field.name) else {
                 return Err(self.at(
@@ -1484,7 +2012,11 @@ impl Build<'_> {
         } else {
             Vec::new()
         };
-        let lifted = self.lifted_key(key.clone());
+        let lifted = if key.is_empty() {
+            self.lifted_key(Vec::new())
+        } else {
+            self.lifted_key(carried.into_iter().chain(key.iter().cloned()).collect())
+        };
         let at = self.push(Operator::Select { input, fields }, columns, lifted, size);
         Ok((at, key))
     }
@@ -1620,6 +2152,83 @@ fn equated_with(tree: &TypedExpr, right_key: &str, right_alias: &str) -> Option<
     }
 }
 
+/// Every identifier `tree` reads, in the order it is written.
+fn identifiers(tree: &TypedExpr, into: &mut Vec<String>) {
+    if let ExprKind::Ident(name) = &tree.kind {
+        into.push(name.clone());
+    }
+    for child in tree.children() {
+        identifiers(child, into);
+    }
+}
+
+/// The top-level conjuncts of `tree`, in the order they are written.
+fn conjuncts_of<'t>(tree: &'t TypedExpr, into: &mut Vec<&'t TypedExpr>) {
+    match &tree.kind {
+        ExprKind::Binary {
+            op: BinOp::And,
+            left,
+            right,
+        } => {
+            conjuncts_of(left, into);
+            conjuncts_of(right, into);
+        }
+        _ => into.push(tree),
+    }
+}
+
+/// The comparison `b OP' a` that `a OP b` is: an order comparison reversed,
+/// any other as it is.
+fn mirrored(op: BinOp) -> BinOp {
+    match op {
+        BinOp::Lt => BinOp::Gt,
+        BinOp::LtEq => BinOp::GtEq,
+        BinOp::Gt => BinOp::Lt,
+        BinOp::GtEq => BinOp::LtEq,
+        other => other,
+    }
+}
+
+/// Each column of the result a field of `shape` gives as a column of the rows,
+/// a path, by its name and that path, and whether it carries the column
+/// unchanged into the result (docs/adr/0194, D2): every such field of a select,
+/// and a field of a group whose by holds its column, the columns `lookups` take
+/// among them, which the group's by gains (D3).
+fn result_paths(shape: &ViewShape, lookups: &[Lookup]) -> Vec<(String, String, bool)> {
+    let path = |text: &str| {
+        expr::parse_to_ast(text)
+            .ok()
+            .and_then(|tree| expr::dotted_path(&tree))
+    };
+    match shape {
+        ViewShape::Select(select) => select
+            .fields
+            .iter()
+            .filter_map(|field| Some((field.name.clone(), path(&field.expr)?, true)))
+            .collect(),
+        ViewShape::Group(group) => {
+            let by: Vec<String> = group
+                .by
+                .iter()
+                .filter_map(|by| path(by))
+                .chain(lookups.iter().map(|lookup| lookup.path.clone()))
+                .collect();
+            group
+                .outputs
+                .iter()
+                .filter_map(|output| match output {
+                    ViewGroupOutput::Field(field) => {
+                        let column = path(&field.expr)?;
+                        let unchanged = by.contains(&column);
+                        Some((field.name.clone(), column, unchanged))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+}
+
 /// Whether `tree` reads a name of `alias`.
 fn reads_alias(tree: &TypedExpr, alias: &str) -> bool {
     matches!(&tree.kind, ExprKind::Ident(name) if name == alias)
@@ -1685,6 +2294,11 @@ impl Read {
             super::plan::PlanBody::Relations(relations) => Some(relations),
             super::plan::PlanBody::Query(_) => None,
         }
+    }
+
+    /// Whether it is a query view that declares parameters (docs/adr/0194, D10).
+    fn has_parameters(&self) -> bool {
+        matches!(&self.plan.body, super::plan::PlanBody::Query(query) if !query.parameters.is_empty())
     }
 
     /// The record, the key and the bound of the result a read query view has.

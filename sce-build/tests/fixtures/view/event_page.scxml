@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A page of the events of one resource (docs/adr/0194, D4): its rows, at most the result's bound, the count of every row, and the seek key the next page is read after, absent where no row follows. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="event_page"
+       sce:event-name="audit.event_page">
+  <sce:import kind="event-schema" src="event_line.scxml" as="EventLine"/>
+  <sce:import kind="event-schema" src="event_after.scxml" as="EventAfter"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:EventLine&gt;[event_page=100]" sce:direction="in"/>
+    <data id="total" sce:type="uint32" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:EventAfter&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

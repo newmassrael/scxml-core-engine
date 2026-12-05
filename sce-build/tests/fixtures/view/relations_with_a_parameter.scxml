@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, D1: a document of relations declares a parameter, and a viewer's filter reads its relations whole: refused (view/parameter-not-keyed). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="relations_with_a_parameter">
+  <sce:import kind="event-schema" src="tuple.scxml" as="Tuple"/>
+  <sce:param name="project" type="uint64"/>
+  <sce:table name="tuples" type="set&lt;record:Tuple&gt;[tuples_max=4000]"/>
+  <sce:relation name="viewer" object="project">
+    <sce:direct/>
+  </sce:relation>
+</scxml>

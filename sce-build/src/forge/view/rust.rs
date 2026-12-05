@@ -121,6 +121,11 @@ fn query_of(plan: &ViewPlan) -> Result<&QueryPlan, String> {
         ));
     }
     match &plan.body {
+        PlanBody::Query(query) if query.page.is_some() => Err(format!(
+            "the view '{}' is read by pages, and the arrangement a page is sought in is not \
+             printed on Rust (docs/adr/0194, D5)",
+            plan.view
+        )),
         PlanBody::Query(query) if !query.lifted => Ok(Box::as_ref(query)),
         PlanBody::Query(_) => Err(format!(
             "the plan of '{}' is lifted over viewers, and a circuit lifted over its viewers is \

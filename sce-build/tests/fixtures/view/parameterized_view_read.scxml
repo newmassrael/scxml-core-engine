@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, D10: a view reads, as a table, a view with parameters: refused (view/parameterized-view-read). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="parameterized_view_read">
+  <sce:import kind="event-schema" src="event_line.scxml" as="EventLine"/>
+  <sce:import kind="view" src="resource_events.scxml" as="ResourceEvents"/>
+  <sce:table name="lines" view="ResourceEvents"/>
+  <sce:query>
+    <sce:from table="lines" as="l"/>
+    <sce:select>
+      <sce:field name="id" expr="l.row.id"/>
+      <sce:field name="at" expr="l.row.at"/>
+      <sce:field name="name" expr="l.row.name"/>
+    </sce:select>
+    <sce:order by="at desc"/>
+  </sce:query>
+  <sce:result type="record:EventLine" key="id" bound="event_page=100"/>
+</scxml>

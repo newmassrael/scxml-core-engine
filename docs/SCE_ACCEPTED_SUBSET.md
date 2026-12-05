@@ -12425,7 +12425,7 @@ word per entry.
   that lead back to a kind already on the way, are
   `validation/host-handle-scope`.
 
-## Appendix — `DiagnosticCode` index (669 codes)
+## Appendix — `DiagnosticCode` index (674 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12768,6 +12768,11 @@ Codes that the author can avoid by writing a better SCXML /
 | `view/viewer-mismatch` | Validation |
 | `view/expression-may-fail` | Validation |
 | `view/aggregate-may-overflow` | Validation |
+| `view/parameter-unused` | Validation |
+| `view/parameter-not-keyed` | Validation |
+| `view/parameter-type-mismatch` | Validation |
+| `view/page-mismatch` | Validation |
+| `view/parameterized-view-read` | Validation |
 | `view/backend-unsupported` | Generate |
 | `view/binding-mismatch` | Validation |
 | `view/assigned` | Validation |

@@ -522,7 +522,7 @@
       "file": "backends/rust/view-reference/src/lifted.rs",
       "compiled_by": "backends/rust/view-reference/src/lib.rs",
       "decision": "docs/adr/0151",
-      "verified": 16,
+      "verified": 46,
       "includes": [
         "backends/rust/formal-spec/view.rs"
       ],
@@ -551,6 +551,32 @@
           "breaks": "an operator that reads one after it is admitted, so the rule's induction on the plan has no ground",
           "from": "            if left >= at {",
           "to": "            if false && left >= at {"
+        }
+      ]
+    },
+    {
+      "file": "backends/rust/view-reference/src/page.rs",
+      "compiled_by": "backends/rust/view-reference/src/lib.rs",
+      "decision": "docs/adr/0194",
+      "verified": 44,
+      "includes": [
+        "backends/rust/formal-spec/view.rs"
+      ],
+      "mutants": [
+        {
+          "breaks": "a page is sought by the keys the document writes alone, so two rows of one binding with one such key are told apart by none and a walk skips one",
+          "from": "    (fixed, fixed + written + appended)\n",
+          "to": "    (fixed, fixed + written)\n"
+        },
+        {
+          "breaks": "a page begins at the row whose seek key is the key read rather than after it, so a walk reads the last row of one page again as the first of the next",
+          "from": "    if after_cmp[mid] > 0 {",
+          "to": "    if after_cmp[mid] >= 0 {"
+        },
+        {
+          "breaks": "a group that gives a lookup's column without holding it in its by is admitted, so one group meets the rows of every value of the column",
+          "from": "        Carry::Group { holds, gives } => holds && gives,",
+          "to": "        Carry::Group { holds: _, gives } => gives,"
         }
       ]
     },

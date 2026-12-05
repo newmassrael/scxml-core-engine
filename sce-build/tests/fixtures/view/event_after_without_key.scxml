@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A seek key of the events of one resource that leaves out the result key: no seek key of the view (docs/adr/0194, D4). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="event_after_without_key"
+       sce:event-name="audit.event_after_without_key">
+  <datamodel>
+    <data id="at" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>

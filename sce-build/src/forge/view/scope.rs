@@ -43,6 +43,9 @@ struct ScopeEnum {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Scope {
     vars: Vec<(String, InferredType)>,
+    /// The type of each name `vars` holds, as the type grammar has it: what a
+    /// parameter's type is held to (docs/adr/0194, D2).
+    values: Vec<(String, ValueType)>,
     records: Vec<String>,
     texts: Vec<(String, usize)>,
     enums: Vec<ScopeEnum>,
@@ -161,6 +164,14 @@ impl Scope {
                     InferredType::of_value(other)
                 };
                 self.vars.push((path.to_string(), ty));
+                self.values.push((
+                    path.to_string(),
+                    if optional {
+                        optional_of(other)
+                    } else {
+                        other.clone()
+                    },
+                ));
                 if let Some(bytes) = text_capacity(other) {
                     self.texts.push((path.to_string(), bytes));
                 }
@@ -175,6 +186,8 @@ impl Scope {
             let field_path = format!("{path}.{field}");
             if optional {
                 self.vars.push((field_path.clone(), lifted(field_ty)));
+                self.values
+                    .push((field_path.clone(), optional_of(field_ty)));
                 if let Some(bytes) = text_capacity(field_ty) {
                     self.texts.push((field_path, bytes));
                 }
@@ -182,6 +195,15 @@ impl Scope {
                 self.value(&field_path, field_ty, false, &record.scope, depth + 1);
             }
         }
+    }
+
+    /// The type of the value the name `path` reads, where it names one: a key, a
+    /// field of a row at any depth, optional on the right side of a left join.
+    pub(super) fn type_of(&self, path: &str) -> Option<&ValueType> {
+        self.values
+            .iter()
+            .find(|(name, _)| name == path)
+            .map(|(_, ty)| ty)
     }
 
     /// The bound a text the place `path` names is held to, where it is one.
@@ -252,6 +274,17 @@ fn lifted(ty: &ValueType) -> InferredType {
     match ty {
         ValueType::Optional { .. } => InferredType::of_value(ty),
         other => InferredType::Optional(OptionalElem::of_element(other)),
+    }
+}
+
+/// The type of a value of `ty` that may be absent: `ty` where it is optional
+/// already, since an optional value is never optional twice.
+fn optional_of(ty: &ValueType) -> ValueType {
+    match ty {
+        ValueType::Optional { .. } => ty.clone(),
+        other => ValueType::Optional {
+            elem: Box::new(other.clone()),
+        },
     }
 }
 

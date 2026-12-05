@@ -38,6 +38,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use sce_view_reference::lifted::{Refusal, Step};
+use sce_view_reference::page::{passes, Carry};
 use sce_view_reference::{admits, Expr};
 
 use crate::forge::model::{RelationRewrite, ViewJoinKind, ViewerOf};
@@ -95,9 +96,19 @@ pub struct QueryPlan {
     pub tables: Vec<PlanTable>,
     /// Each reads only operators before it.
     pub operators: Vec<PlanNode>,
-    /// The operator whose rows are the value: the cut of the total order.
+    /// The operator whose rows are the value: the cut of the total order, or,
+    /// where the view is read by pages, the order itself, uncut
+    /// (docs/adr/0194, D5).
     pub output: OperatorId,
     pub result: PlanResult,
+    /// The view's parameters, each as the plan answers it (docs/adr/0194, D2
+    /// and D3), in the order the document declares them; none where it
+    /// declares none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<PlanParameter>,
+    /// How the view is read by pages, where it is (docs/adr/0194, D4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PlanPage>,
     /// What the view holds between two changes, part by part, each a term of
     /// the named bounds (D8; docs/adr/0118, D3).
     pub state: Vec<StatePart>,
@@ -251,6 +262,37 @@ pub enum Operator {
 }
 
 impl Operator {
+    /// Every expression it computes with: a join's condition, a where's, a
+    /// group's keys and what each of its columns is computed by, a nest's fields
+    /// and order among them, a select's fields and an order's keys.
+    pub fn expressions(&self) -> Vec<&PlanExpr> {
+        match self {
+            Self::Scan { .. } | Self::Filter { .. } | Self::Cut { .. } => Vec::new(),
+            Self::Join { on, .. } => vec![on],
+            Self::Where { cond, .. } => vec![cond],
+            Self::Group { by, outputs, .. } => by
+                .iter()
+                .chain(outputs.iter().flat_map(|output| {
+                    match output {
+                        PlanAggregate::Field(field)
+                        | PlanAggregate::Min(field)
+                        | PlanAggregate::Max(field) => vec![&field.expr],
+                        PlanAggregate::Count { .. } => Vec::new(),
+                        PlanAggregate::Sum(sum) => vec![&sum.expr],
+                        PlanAggregate::Nest(nest) => nest
+                            .fields
+                            .iter()
+                            .map(|field| &field.expr)
+                            .chain(nest.order.iter().map(|key| &key.expr))
+                            .collect(),
+                    }
+                }))
+                .collect(),
+            Self::Select { fields, .. } => fields.iter().map(|field| &field.expr).collect(),
+            Self::Order { by, .. } => by.iter().map(|key| &key.expr).collect(),
+        }
+    }
+
     /// The operators it reads.
     pub fn inputs(&self) -> Vec<OperatorId> {
         match self {
@@ -375,6 +417,107 @@ pub struct PlanResult {
     pub key: Vec<String>,
     pub bound: PlanBound,
     pub total_bits: u8,
+}
+
+/// A parameter of a view as its plan answers it (docs/adr/0194, D2 and D3): the
+/// column of the rows at `at` it stands against, and what it is of that column.
+/// The view with the value in place, `Q[a]`, is the plan with the selection of
+/// `column` by the value after the operator `at`; the plan the build makes keeps
+/// every value at once, keyed by it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanParameter {
+    pub name: String,
+    /// Its type, as the type grammar spells it: its column's.
+    #[serde(rename = "type")]
+    pub ty: String,
+    /// The operator whose rows the conjunct it stands in was read over.
+    pub at: OperatorId,
+    /// The column of those rows it stands against.
+    pub column: PlanExpr,
+    pub role: ParameterRole,
+}
+
+/// What a parameter is of its column (docs/adr/0194, D2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "role", rename_all = "kebab-case")]
+pub enum ParameterRole {
+    /// `col === $p`: every operator after `at` carries the column, the
+    /// projection as the column `carried`, and the order and the result's key
+    /// begin with it after the viewer (D3).
+    Lookup { carried: String },
+    /// `col OP $p`, read with the column on the left: a bound of the result's
+    /// seek column `seek`, which carries the column unchanged (D2).
+    Seek { op: SeekOp, seek: String },
+}
+
+/// The comparison of a seek bound, the column on its left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SeekOp {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl SeekOp {
+    /// The operator as the expression language spells it.
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Lt => "<",
+            Self::Le => "<=",
+            Self::Gt => ">",
+            Self::Ge => ">=",
+        }
+    }
+}
+
+/// How a view is read by pages (docs/adr/0194, D4): the records of a page and of
+/// the seek key it is read after, and where the seek key stands in the order.
+/// The order's first `fixed` keys are those a binding fixes, the viewer and the
+/// parameter columns; the `written` keys the document writes follow, and then
+/// the result key's columns the order does not name, which make it total. The
+/// seek key is every key after the fixed ones.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanPage {
+    pub record: String,
+    pub after: String,
+    pub fixed: usize,
+    pub written: usize,
+}
+
+/// The parameter `expr` names, `$name`, where it names one (docs/adr/0194, D1):
+/// its name.
+fn parameter_named(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Literal { .. } => None,
+        Expr::Name { path } => path
+            .first()
+            .and_then(|first| first.strip_prefix('$'))
+            .map(str::to_string),
+        Expr::Unary { operand, .. } | Expr::Float { operand, .. } => parameter_named(operand),
+        Expr::Binary { left, right, .. }
+        | Expr::Shift { left, right, .. }
+        | Expr::Lattice { left, right, .. } => {
+            parameter_named(left).or_else(|| parameter_named(right))
+        }
+        Expr::Conditional {
+            condition,
+            consequent,
+            alternate,
+        } => parameter_named(condition)
+            .or_else(|| parameter_named(consequent))
+            .or_else(|| parameter_named(alternate)),
+        Expr::Ring { left, right, .. } => {
+            parameter_named(left).or_else(|| right.as_deref().and_then(parameter_named))
+        }
+    }
+}
+
+/// The column a projection carries the lookup of the parameter `name` in
+/// (docs/adr/0194, D3): a system name, as [`VIEWER`] is.
+pub fn carried_column(name: &str) -> String {
+    format!("_param_{name}")
 }
 
 /// A part of what a view holds between two changes, and its most rows: `size`,
@@ -533,6 +676,32 @@ pub enum PlanDefect {
     FilterNotOverItsScan { table: String, at: OperatorId },
     #[error("the output, operator {at}, is no cut of an order")]
     OutputNotACutOfAnOrder { at: OperatorId },
+    #[error(
+        "the output, operator {at}, of a view read by pages is no order: its arrangement is kept \
+         whole, uncut (docs/adr/0194, D5)"
+    )]
+    OutputNotAnOrder { at: OperatorId },
+    #[error(
+        "{place} names the parameter '{name}': a value a read supplies selects a part of the \
+         arrangement the plan keeps, and no expression of the plan computes with it \
+         (docs/adr/0194, D2 and D3)"
+    )]
+    ParameterInAnExpression { place: String, name: String },
+    #[error(
+        "operator {at} does not carry the column the parameter '{name}' looks up, which every \
+         operator after its selection carries, a group in its by (docs/adr/0194, D3)"
+    )]
+    LookupNotCarried { name: String, at: OperatorId },
+    #[error(
+        "the order or the result's key does not have the column the parameter '{name}' looks up \
+         in its place after the viewer (docs/adr/0194, D3)"
+    )]
+    LookupNotKeyed { name: String },
+    #[error(
+        "the page's seek key is not the keys of the order after those a binding fixes, the viewer \
+         and the parameter columns (docs/adr/0194, D4)"
+    )]
+    SeekKeyNotOfTheOrder,
     #[error("the order the output cuts does not end with the result's key column '{column}'")]
     OrderNotTotal { column: String },
     #[error(
@@ -566,8 +735,10 @@ impl ViewPlan {
     /// filter reads a scan of its table (D6); where the plan is lifted, every
     /// operator from a filter on carries the viewer, every join of two that carry
     /// it is on equal viewers, and every group, order, nest and cut has it first in
-    /// its key (D6); and the output is the cut of an order that holds the result's
-    /// key (D2).
+    /// its key (D6); the output is the cut of an order that holds the result's
+    /// key (D2), or that order uncut where the view is read by pages; and the
+    /// rule of its parameters holds (docs/adr/0194, D2 to D4): no expression names
+    /// one, and a lookup's column keys every operator after its selection.
     pub fn verify(&self) -> Result<(), PlanDefect> {
         for read in &self.reads {
             read.plan.verify().map_err(|defect| PlanDefect::InRead {
@@ -618,12 +789,15 @@ impl QueryPlan {
             }
         }
         self.verify_viewers()?;
-        let order = match self.operators.get(self.output).map(|node| &node.op) {
-            Some(Operator::Cut { input, .. }) => match &self.operators[*input].op {
+        let output = self.operators.get(self.output).map(|node| &node.op);
+        let order = match (&self.page, output) {
+            (None, Some(Operator::Cut { input, .. })) => match &self.operators[*input].op {
                 Operator::Order { by, .. } => by,
                 _ => return Err(PlanDefect::OutputNotACutOfAnOrder { at: self.output }),
             },
-            _ => return Err(PlanDefect::OutputNotACutOfAnOrder { at: self.output }),
+            (None, _) => return Err(PlanDefect::OutputNotACutOfAnOrder { at: self.output }),
+            (Some(_), Some(Operator::Order { by, .. })) => by,
+            (Some(_), _) => return Err(PlanDefect::OutputNotAnOrder { at: self.output }),
         };
         if let Some(column) = self
             .result
@@ -634,6 +808,88 @@ impl QueryPlan {
             return Err(PlanDefect::OrderNotTotal {
                 column: column.clone(),
             });
+        }
+        self.verify_parameters(order)
+    }
+
+    /// The rule of a view's parameters (docs/adr/0194, D2 to D4): no expression of
+    /// the plan names one; every operator after a lookup's selection carries its
+    /// column, by the reference evaluator's rule (`sce_view_reference::page`,
+    /// proved by Verus), and the order and the result's key have it after the
+    /// viewer, the lookups in the order they are declared; and a page's seek key
+    /// is the order's keys after those a binding fixes.
+    fn verify_parameters(&self, order: &[PlanOrderKey]) -> Result<(), PlanDefect> {
+        let named = |place: String, expr: &PlanExpr| match parameter_named(&expr.tree) {
+            Some(name) => Err(PlanDefect::ParameterInAnExpression { place, name }),
+            None => Ok(()),
+        };
+        for (at, node) in self.operators.iter().enumerate() {
+            for expr in node.op.expressions() {
+                named(format!("operator {at}"), expr)?;
+            }
+        }
+        for table in &self.tables {
+            if let PlanVisibility::Relation { object, at, .. } = &table.visibility {
+                for expr in std::iter::once(object).chain(at) {
+                    named(format!("the filter of the table '{}'", table.name), expr)?;
+                }
+            }
+        }
+        for parameter in &self.parameters {
+            named(
+                format!("the column of the parameter '{}'", parameter.name),
+                &parameter.column,
+            )?;
+        }
+        let viewer = usize::from(self.lifted);
+        let output_key = &self.operators[self.output].key;
+        let lookups: Vec<(&PlanParameter, &String)> = self
+            .parameters
+            .iter()
+            .filter_map(|parameter| match &parameter.role {
+                ParameterRole::Lookup { carried } => Some((parameter, carried)),
+                ParameterRole::Seek { .. } => None,
+            })
+            .collect();
+        for (place, (parameter, carried)) in lookups.iter().enumerate() {
+            let column = &parameter.column.tree;
+            for at in parameter.at + 1..=self.output {
+                let carry = match &self.operators[at].op {
+                    Operator::Select { fields, .. } => Carry::Select {
+                        gives: fields
+                            .iter()
+                            .any(|field| field.name == **carried && field.expr.tree == *column),
+                    },
+                    Operator::Group { by, outputs, .. } => Carry::Group {
+                        holds: by.iter().any(|key| key.tree == *column),
+                        gives: outputs.iter().any(|output| {
+                            matches!(output, PlanAggregate::Field(field)
+                                if field.name == **carried && field.expr.tree == *column)
+                        }),
+                    },
+                    _ => Carry::Keeps,
+                };
+                if !passes(carry) {
+                    return Err(PlanDefect::LookupNotCarried {
+                        name: parameter.name.clone(),
+                        at,
+                    });
+                }
+            }
+            let keyed = order
+                .get(viewer + place)
+                .is_some_and(|key| key.expr.text == **carried)
+                && output_key.get(viewer + place) == Some(*carried);
+            if !keyed {
+                return Err(PlanDefect::LookupNotKeyed {
+                    name: parameter.name.clone(),
+                });
+            }
+        }
+        if let Some(page) = &self.page {
+            if page.fixed != viewer + lookups.len() || page.fixed + page.written > order.len() {
+                return Err(PlanDefect::SeekKeyNotOfTheOrder);
+            }
         }
         Ok(())
     }

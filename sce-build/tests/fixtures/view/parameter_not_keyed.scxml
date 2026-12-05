@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0194, D2: the lookup stands under ||, in no top-level conjunct, so no arrangement answers it: refused (view/parameter-not-keyed). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="parameter_not_keyed">
+  <sce:import kind="event-schema" src="event.scxml" as="Event"/>
+  <sce:import kind="event-schema" src="event_line.scxml" as="EventLine"/>
+  <sce:import kind="event-schema" src="event_after.scxml" as="EventAfter"/>
+  <sce:import kind="event-schema" src="event_page.scxml" as="EventPage"/>
+  <sce:param name="resource" type="string[36]"/>
+  <sce:param name="until" type="uint64"/>
+  <sce:table name="events" type="map&lt;string[36], record:Event&gt;[events_max=100000]" public="true"/>
+  <sce:query>
+    <sce:from table="events" as="e"/>
+    <sce:where cond="(e.row.resource === $resource || e.row.at === 0) &amp;&amp; e.row.at &lt;= $until"/>
+    <sce:select>
+      <sce:field name="id" expr="e.key"/>
+      <sce:field name="at" expr="e.row.at"/>
+      <sce:field name="name" expr="e.row.name"/>
+    </sce:select>
+    <sce:order by="at desc"/>
+  </sce:query>
+  <sce:result type="record:EventLine" key="id" bound="event_page=100"/>
+  <sce:page type="record:EventPage" after="record:EventAfter"/>
+</scxml>

@@ -1276,6 +1276,16 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- docs/adr/0194, D4: a view read by pages names the record a page is and
+       the record of the seek key a page is read after. A view's parameters
+       are the global `param` below, of `name` and `type` (D1). -->
+  <xs:element name="page">
+    <xs:complexType>
+      <xs:attribute name="type" type="xs:string"/>
+      <xs:attribute name="after" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
   <!-- The rewrites of a relation (Zanzibar's namespace rewrites): the
        children of a relation and of a but-not are united, those of an all
        intersected, and a but-not takes out what its own children derive. -->

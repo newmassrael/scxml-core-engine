@@ -2100,6 +2100,24 @@ pub enum DiagnosticCode {
     /// (docs/adr/0151, D1).
     #[serde(rename = "view/aggregate-may-overflow")]
     ViewAggregateMayOverflow,
+    /// A view declares a parameter no expression names (docs/adr/0194, D1).
+    #[serde(rename = "view/parameter-unused")]
+    ViewParameterUnused,
+    /// A parameter of a view stands where no arrangement the plan keeps answers
+    /// it, or in a document of relations (docs/adr/0194, D1 and D2).
+    #[serde(rename = "view/parameter-not-keyed")]
+    ViewParameterNotKeyed,
+    /// A parameter of a view is of another type than its column
+    /// (docs/adr/0194, D2).
+    #[serde(rename = "view/parameter-type-mismatch")]
+    ViewParameterTypeMismatch,
+    /// A view's page does not fit its result, or a view with parameters
+    /// declares no page (docs/adr/0194, D4).
+    #[serde(rename = "view/page-mismatch")]
+    ViewPageMismatch,
+    /// A view reads a view with parameters as a table (docs/adr/0194, D10).
+    #[serde(rename = "view/parameterized-view-read")]
+    ViewParameterizedViewRead,
     /// A valid view document for a backend that does not lower a view
     /// (docs/adr/0151, D11). `actual` is absent: the language is the target.
     #[serde(rename = "view/backend-unsupported")]
@@ -4973,6 +4991,11 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ViewViewerMismatch,
         ViewExpressionMayFail,
         ViewAggregateMayOverflow,
+        ViewParameterUnused,
+        ViewParameterNotKeyed,
+        ViewParameterTypeMismatch,
+        ViewPageMismatch,
+        ViewParameterizedViewRead,
         ViewBackendUnsupported,
         ViewBindingMismatch,
         ViewAssigned,
@@ -5572,6 +5595,10 @@ impl DiagnosticCode {
             ViewTableWithoutVisibility | ViewViewerMismatch => Some("ADR 0151 D6"),
             ViewBackendUnsupported => Some("ADR 0151 D11"),
             ViewBindingMismatch | ViewAssigned => Some("ADR 0151 D9"),
+            ViewParameterUnused => Some("ADR 0194 D1"),
+            ViewParameterNotKeyed | ViewParameterTypeMismatch => Some("ADR 0194 D2"),
+            ViewPageMismatch => Some("ADR 0194 D4"),
+            ViewParameterizedViewRead => Some("ADR 0194 D10"),
             InductiveMemberNotRecursive | InductiveUninhabited | InductiveMemberNameTaken => {
                 Some("ADR 0164 D2")
             }
@@ -7337,6 +7364,11 @@ impl DiagnosticCode {
             | ViewViewerMismatch
             | ViewExpressionMayFail
             | ViewAggregateMayOverflow
+            | ViewParameterUnused
+            | ViewParameterNotKeyed
+            | ViewParameterTypeMismatch
+            | ViewPageMismatch
+            | ViewParameterizedViewRead
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
@@ -7813,6 +7845,11 @@ impl DiagnosticCode {
             ViewViewerMismatch => "view/viewer-mismatch",
             ViewExpressionMayFail => "view/expression-may-fail",
             ViewAggregateMayOverflow => "view/aggregate-may-overflow",
+            ViewParameterUnused => "view/parameter-unused",
+            ViewParameterNotKeyed => "view/parameter-not-keyed",
+            ViewParameterTypeMismatch => "view/parameter-type-mismatch",
+            ViewPageMismatch => "view/page-mismatch",
+            ViewParameterizedViewRead => "view/parameterized-view-read",
             ViewBackendUnsupported => "view/backend-unsupported",
             ViewBindingMismatch => "view/binding-mismatch",
             ViewAssigned => "view/assigned",
@@ -10301,6 +10338,53 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: None,
             fix: None,
             key_fragments: vec![view.clone(), column.clone()],
+        },
+        // docs/adr/0194, D11: the refusals of a view's parameters and its page.
+        // Where a parameter stands and what records a page declares are the
+        // author's, so none carries a `Fix`.
+        ValidationError::ViewParameterUnused { view, parameter } => DiagnosticPayload {
+            code: DiagnosticCode::ViewParameterUnused,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![view.clone(), parameter.clone()],
+        },
+        ValidationError::ViewParameterNotKeyed {
+            view, parameter, ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ViewParameterNotKeyed,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![view.clone(), parameter.clone()],
+        },
+        ValidationError::ViewParameterTypeMismatch {
+            view, parameter, ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ViewParameterTypeMismatch,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![view.clone(), parameter.clone()],
+        },
+        ValidationError::ViewPageMismatch { view, subject, .. } => DiagnosticPayload {
+            code: DiagnosticCode::ViewPageMismatch,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![view.clone(), subject.clone()],
+        },
+        ValidationError::ViewParameterizedViewRead { view, table, .. } => DiagnosticPayload {
+            code: DiagnosticCode::ViewParameterizedViewRead,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![view.clone(), table.clone()],
         },
         // docs/adr/0151, D9: the refusal is about the bindings together, so no
         // one token is `actual`; which table a variable is is the author's.
@@ -20504,6 +20588,61 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:bf4d20c13adc36d8","code":"view/aggregate-may-overflow","stage":"validation","spec":"ADR 0151 D1","message":"view 'board': the count 'open' is held in uint8 and may reach 10000, over tasks_max rows: an aggregate is of a type the build proves wide enough from its column's type and its group's largest count (docs/adr/0151, D1)"}"#,
             ),
             (
+                "forge/view-parameter-unused",
+                ValidationError::ViewParameterUnused {
+                    view: "resource_events".into(),
+                    parameter: "until".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:69ccebabfb6c4ebc","code":"view/parameter-unused","stage":"validation","spec":"ADR 0194 D1","message":"view 'resource_events': the parameter 'until' is named by no expression, and two reads that differ in it would be two reads of one value (docs/adr/0194, D1); use it as $until in a <sce:where>, or remove it"}"#,
+            ),
+            (
+                "forge/view-parameter-not-keyed",
+                ValidationError::ViewParameterNotKeyed {
+                    view: "resource_events".into(),
+                    parameter: "until".into(),
+                    reason: "stands in `e.row.at + $until`, which is neither a lookup nor a seek \
+                             bound"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:d067c8e15bb95ee2","code":"view/parameter-not-keyed","stage":"validation","spec":"ADR 0194 D2","message":"view 'resource_events': the parameter 'until' stands in `e.row.at + $until`, which is neither a lookup nor a seek bound: a parameter stands once, in a top-level conjunct of a <sce:where>, as a lookup `col === $p` or as a seek bound `col < $p` (or <=, >, >=) on the result's seek column, so every read is a lookup and a seek in the arrangement the plan keeps (docs/adr/0194, D2)"}"#,
+            ),
+            (
+                "forge/view-parameter-type-mismatch",
+                ValidationError::ViewParameterTypeMismatch {
+                    view: "resource_events".into(),
+                    parameter: "until".into(),
+                    column: "e.row.at".into(),
+                    declared: "uint32".into(),
+                    column_type: "uint64".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:737b375117f95b27","code":"view/parameter-type-mismatch","stage":"validation","spec":"ADR 0194 D2","message":"view 'resource_events': the parameter 'until' is uint32, and the column `e.row.at` it stands against is uint64: a parameter is of its column's type, since equality and order are those of one type (docs/adr/0194, D2)"}"#,
+            ),
+            (
+                "forge/view-page-mismatch",
+                ValidationError::ViewPageMismatch {
+                    view: "resource_events".into(),
+                    subject: "<sce:page>".into(),
+                    reason: "the view declares parameters and no <sce:page>, and every read of a \
+                             binding is a page"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:c067f88f46550dcc","code":"view/page-mismatch","stage":"validation","spec":"ADR 0194 D4","message":"view 'resource_events': the view declares parameters and no <sce:page>, and every read of a binding is a page (docs/adr/0194, D4)"}"#,
+            ),
+            (
+                "forge/view-parameterized-view-read",
+                ValidationError::ViewParameterizedViewRead {
+                    view: "digest".into(),
+                    table: "events".into(),
+                    read: "resource_events".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:e0a3310d3d5ccf59","code":"view/parameterized-view-read","stage":"validation","spec":"ADR 0194 D10","message":"view 'digest', table 'events': the view 'resource_events' declares parameters, and a view reads no view with parameters: it would pass values from its own rows, or read every binding (docs/adr/0194, D10); write the query over the tables"}"#,
+            ),
+            (
                 // A table of the view held is bound to no variable
                 // (docs/adr/0151, D9).
                 "forge/view-binding-mismatch",
@@ -25932,6 +26071,11 @@ mod tests {
             | ViewViewerMismatch
             | ViewExpressionMayFail
             | ViewAggregateMayOverflow
+            | ViewParameterUnused
+            | ViewParameterNotKeyed
+            | ViewParameterTypeMismatch
+            | ViewPageMismatch
+            | ViewParameterizedViewRead
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
@@ -26742,6 +26886,11 @@ mod tests {
                 | ViewViewerMismatch
                 | ViewExpressionMayFail
                 | ViewAggregateMayOverflow
+                | ViewParameterUnused
+                | ViewParameterNotKeyed
+                | ViewParameterTypeMismatch
+                | ViewPageMismatch
+                | ViewParameterizedViewRead
                 | ViewBackendUnsupported
                 | ViewBindingMismatch
                 | ViewAssigned
@@ -26766,9 +26915,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            669,
+            674,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 669 distinct variants to match the DiagnosticCode \
+             expected 674 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -28036,6 +28185,11 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ViewViewerMismatch
             | ViewExpressionMayFail
             | ViewAggregateMayOverflow
+            | ViewParameterUnused
+            | ViewParameterNotKeyed
+            | ViewParameterTypeMismatch
+            | ViewPageMismatch
+            | ViewParameterizedViewRead
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned

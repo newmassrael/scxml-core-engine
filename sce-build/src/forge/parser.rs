@@ -4462,6 +4462,7 @@ fn parse_view(
     };
 
     let table_nodes: Vec<roxmltree::Node> = sce_children(root, "table").collect();
+    let params = read_view_params(root, table_nodes.first(), doc)?;
     let mut tables: Vec<ViewTable> = Vec::new();
     for node in &table_nodes {
         let table = read_view_table(node, doc)?;
@@ -4491,6 +4492,7 @@ fn parse_view(
 
     let queries: Vec<roxmltree::Node> = sce_children(root, "query").collect();
     let results: Vec<roxmltree::Node> = sce_children(root, "result").collect();
+    let pages: Vec<roxmltree::Node> = sce_children(root, "page").collect();
     let relations: Vec<roxmltree::Node> = sce_children(root, "relation").collect();
     let body = match (queries.first(), relations.first()) {
         (Some(_), Some(relation)) => {
@@ -4525,7 +4527,36 @@ fn parse_view(
             if let Some(second) = results.get(1) {
                 return Err(one_per_view(second, "<sce:result>", doc));
             }
-            ViewBody::Query(Box::new(read_view_query(query, result, doc)?))
+            if let Some(second) = pages.get(1) {
+                return Err(one_per_view(second, "<sce:page>", doc));
+            }
+            let mut read = read_view_query(query, result, doc)?;
+            read.page = match pages.first() {
+                Some(page) => Some(read_view_page(page, result, doc)?),
+                None => None,
+            };
+            // docs/adr/0194, D11: every read of a binding of the parameters is a
+            // page, so a view with parameters declares how it is paged.
+            if read.page.is_none() && !params.is_empty() {
+                return Err(located(
+                    root,
+                    doc,
+                    ValidationError::ViewPageMismatch {
+                        view: label.identifier.to_string(),
+                        subject: "<sce:page>".into(),
+                        reason: format!(
+                            "the view declares the parameters {} and no <sce:page>, and every \
+                             read of a binding of its parameters is a page",
+                            params
+                                .iter()
+                                .map(|p| format!("'{}'", p.name))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    },
+                ));
+            }
+            ViewBody::Query(Box::new(read))
         }
         (None, Some(_)) => {
             if let Some(result) = results.first() {
@@ -4552,6 +4583,35 @@ fn parse_view(
                         value: String::new(),
                         rule: "a document of relations has no viewer: a relation is read for \
                                the viewer of the view whose filter joins it"
+                            .into(),
+                    },
+                ));
+            }
+            // docs/adr/0194, D1: the one input of a document of relations is its
+            // table of tuples, and a viewer's filter reads its relations whole.
+            if let Some(param) = params.first() {
+                return Err(located_at_line(
+                    doc,
+                    param.line,
+                    ValidationError::ViewParameterNotKeyed {
+                        view: label.identifier.to_string(),
+                        parameter: param.name.clone(),
+                        reason: "is declared by a document of relations, whose relations a \
+                                 viewer's filter reads whole"
+                            .into(),
+                    },
+                ));
+            }
+            if let Some(page) = pages.first() {
+                return Err(located(
+                    page,
+                    doc,
+                    ValidationError::ViewPageMismatch {
+                        view: label.identifier.to_string(),
+                        subject: "<sce:page>".into(),
+                        reason: "a document of relations has no result, and so no page: its \
+                                 relations are read through the <sce:visible> of the views that \
+                                 import it"
                             .into(),
                     },
                 ));
@@ -4630,9 +4690,126 @@ fn parse_view(
     Ok(ViewModel {
         name: label.identifier.to_string(),
         viewer,
+        params,
         tables,
         body,
         source_location: forge_source_location_of(root, doc),
+    })
+}
+
+/// The `<sce:param name type>` elements of a view (docs/adr/0194, D1), each
+/// written before the first table, `first_table`, with a name an expression
+/// reads as `$name`, unique among them, and a type of the one grammar, every
+/// bound stated.
+fn read_view_params(
+    root: &roxmltree::Node,
+    first_table: Option<&roxmltree::Node>,
+    doc: &str,
+) -> Result<Vec<ViewParam>, Located<ForgeError>> {
+    const ELEMENT: &str = "<sce:param>";
+    let mut params: Vec<ViewParam> = Vec::new();
+    for node in sce_children(root, "param") {
+        if first_table.is_some_and(|table| table.range().start < node.range().start) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: ELEMENT.into(),
+                    attr: "(element)".into(),
+                    value: String::new(),
+                    rule: "a view declares its parameters before its tables (docs/adr/0194, D1)"
+                        .into(),
+                },
+            ));
+        }
+        let name = required_text(&node, ELEMENT, "name", doc)?;
+        let identifier = name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !identifier {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: ELEMENT.into(),
+                    attr: "name".into(),
+                    value: name,
+                    rule: "a parameter of a view is read as $name in an expression, so its name \
+                           is an identifier: a letter or '_', then letters, digits or '_'"
+                        .into(),
+                },
+            ));
+        }
+        if params.iter().any(|p| p.name == name) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind: ForgeKind::View,
+                    what: "parameter".into(),
+                    id: name,
+                },
+            ));
+        }
+        let text = required_text(&node, ELEMENT, "type", doc)?;
+        let ty = read_resolved_type(&node, doc, ELEMENT, "type", &text, OptionalElems::OrRecord)?
+            .bounded()
+            .map_err(|refusal| type_rule_refusal(&node, doc, ELEMENT, "type", &text, &refusal))?;
+        params.push(ViewParam {
+            name,
+            ty,
+            line: Some(row_of(&node)),
+        });
+    }
+    Ok(params)
+}
+
+/// The `<sce:page type after>` of a view (docs/adr/0194, D4), written after its
+/// result `result`: the record a page is and the record of a seek key, each a
+/// record of an imported event schema. What each record declares is held to
+/// the result where the plan is made.
+fn read_view_page(
+    node: &roxmltree::Node,
+    result: &roxmltree::Node,
+    doc: &str,
+) -> Result<ViewPage, Located<ForgeError>> {
+    const ELEMENT: &str = "<sce:page>";
+    if node.range().start < result.range().start {
+        return Err(located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: ELEMENT.into(),
+                attr: "(element)".into(),
+                value: String::new(),
+                rule: "a view declares its page after its result (docs/adr/0194, D4)".into(),
+            },
+        ));
+    }
+    let record = |attr: &str| -> Result<String, Located<ForgeError>> {
+        let text = required_text(node, ELEMENT, attr, doc)?;
+        match read_written_type(node, doc, ELEMENT, attr, &text, OptionalElems::OrRecord)? {
+            WrittenType::Record { alias } => Ok(alias),
+            _ => Err(located(
+                node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: ELEMENT.into(),
+                    attr: attr.into(),
+                    value: text,
+                    rule: "a page and the key it is read after are each a record of an imported \
+                           event schema, record:<alias>"
+                        .into(),
+                },
+            )),
+        }
+    };
+    Ok(ViewPage {
+        record: record("type")?,
+        after: record("after")?,
+        line: Some(row_of(node)),
     })
 }
 

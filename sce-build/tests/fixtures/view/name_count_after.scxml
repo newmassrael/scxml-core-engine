@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The seek key of a row of the events of one resource counted by name (docs/adr/0194, D4). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="name_count_after"
+       sce:event-name="audit.name_count_after">
+  <datamodel>
+    <data id="seen" sce:type="uint32" sce:direction="in"/>
+    <data id="name" sce:type="string[64]" sce:direction="in"/>
+  </datamodel>
+</scxml>
