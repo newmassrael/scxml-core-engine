@@ -43,13 +43,12 @@ Fixture: ``sce-build/tests/fixtures/formal_properties/turnstile.scxml``
 from __future__ import annotations
 
 import importlib
-import json
 import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import List
+from typing import List, Optional
 
 _TESTS = Path(__file__).resolve().parents[1]
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -59,6 +58,7 @@ _SCENARIOS = _FIXTURES / "scenarios"
 _PATHS = _FIXTURES / "paths"
 sys.path.insert(0, str(_TESTS.parent / "runtime"))
 
+from sce_runtime.saved_json import JsonError, JsonNumber, parse_json, write_json  # noqa: E402
 from sce_runtime.trace_port import RunTrace  # noqa: E402
 
 # What a scenario's file is named by after its name
@@ -66,18 +66,21 @@ from sce_runtime.trace_port import RunTrace  # noqa: E402
 _SCENARIO_SUFFIX = ".scenario.json"
 
 # The members of an input of the run trace form, each once and no other.
-_INPUT_MEMBERS = {"kind", "after", "event"}
+_INPUT_MEMBERS = {"kind", "after", "event", "data"}
 
 
 @dataclass(frozen=True)
 class _Input:
     """One event the environment put on the external queue during a scenario:
     ``arrive``, from outside, or ``due``, a delayed send come due, ``after``
-    the count of steps of the run that were over when it came, from 1."""
+    the count of steps of the run that were over when it came, from 1, and
+    ``data`` the JSON its event carries (docs/adr/0156, D17), its fields in the
+    saved form, or ``None`` for an event that carries none."""
 
     kind: str
     after: int
     event: str
+    data: Optional[str]
 
 
 def _turnstile() -> ModuleType:
@@ -110,25 +113,33 @@ def _inputs(name: str, text: str) -> List[_Input]:
     """The inputs of the scenario ``text``, which ``sce_build::run_trace`` reads
     of reference: every other member of the document is read there and stepped
     over here. An input with a member the form does not have, or without one it
-    has, is refused rather than replayed in part."""
-    document = json.loads(text)
+    has, is refused rather than replayed in part. The document is read keeping
+    each number in the spelling it was written in, so the data an input gives
+    its event are delivered as the scenario writes them."""
+    try:
+        document = parse_json(text)
+    except JsonError as refusal:
+        raise AssertionError(f"{name}: the scenario is no JSON ({refusal})") from refusal
     assert isinstance(document, dict), f"{name}: the scenario is no JSON object"
     listed = document.get("inputs", [])
     assert isinstance(listed, list), f"{name}: `inputs` is no array"
     inputs: List[_Input] = []
     for at, read in enumerate(listed):
         assert isinstance(read, dict) and set(read) == _INPUT_MEMBERS, (
-            f"{name}: inputs[{at}] is not an object of a `kind`, an `after` and an `event`"
+            f"{name}: inputs[{at}] is not an object of a `kind`, an `after`, an `event` "
+            "and a `data`"
         )
-        kind, after, event = read["kind"], read["after"], read["event"]
+        kind, spelled, event, data = read["kind"], read["after"], read["event"], read["data"]
         assert kind in ("arrive", "due"), (
             f"{name}: inputs[{at}] is of the kind {kind!r}, which the form does not have"
         )
-        assert isinstance(after, int) and not isinstance(after, bool) and after >= 1, (
-            f"{name}: inputs[{at}] comes after {after!r}, which is no count of steps from 1"
+        counted = isinstance(spelled, JsonNumber) and spelled.text.isdigit()
+        after = int(spelled.text) if counted else 0
+        assert after >= 1, (
+            f"{name}: inputs[{at}] comes after {spelled!r}, which is no count of steps from 1"
         )
         assert isinstance(event, str) and event, f"{name}: inputs[{at}] names no event"
-        inputs.append(_Input(kind, after, event))
+        inputs.append(_Input(kind, after, event, None if data is None else write_json(data)))
     return inputs
 
 
@@ -145,7 +156,10 @@ def _replay(machine: ModuleType, name: str, inputs: List[_Input]) -> RunTrace:
             f"before `{given.event}` came"
         )
         if given.kind == "arrive":
-            engine.send_external_by_name(given.event)
+            # docs/adr/0156, D17: the event carries the data the scenario gives
+            # it, the JSON its delivery reads; one that carries none is given
+            # none.
+            engine.send_external_by_name(given.event, "" if given.data is None else given.data)
             # The macrostep the event starts, run to its end.
             engine.advance_time(0)
         else:

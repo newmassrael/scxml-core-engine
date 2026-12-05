@@ -147,6 +147,7 @@ import sce_runtime.saved_values as sce_saved
 {% if static_saved_shape %}
 import sce_runtime.saved_state as sce_saved_state
 import sce_runtime.saved_engine as sce_saved_engine
+from sce_runtime.saved_json import write_json as _sce_write_json
 {% endif %}
 {% if static_imports %}
 # SCE Accepted Subset §2.15: each algorithm the document calls is a module
@@ -329,6 +330,10 @@ class _ActionAbort(Exception):
 # ======================================================================
 
 {{ native_actions_defs }}
+{% if native_actions_trace_calls %}
+
+{{ native_actions_trace_calls }}
+{% endif %}
 {% endif %}
 {% if host_invoker_interface %}
 # ======================================================================
@@ -875,6 +880,29 @@ class {{ machine_name }}Policy(StatePolicy[{{ machine_name }}State, {{ machine_n
 
     def machine_name(self) -> str:
         return {{ model.scxml_name | default('') | w3c_session_name(model.name) | py_string_literal }}
+{% if native_actions_trace_calls %}
+
+    def tell_trace_calls(self, tell) -> None:
+        # docs/adr/0156, D17: with the trace port set, the machine calls a host
+        # that tells `tell` each act and hands it on, in place of its own.
+        self._actions = _sce_tell_trace_calls(self._actions, tell)
+{% endif %}
+{% set traced_data = namespace(any=false) %}
+{% for event_name in trace_data_events if event_name in model.events %}{% set traced_data.any = true %}{% endfor %}
+{% if traced_data.any %}
+
+    def traces_event_data(self, event: {{ machine_name }}Event) -> bool:
+        # docs/adr/0156, D17: the events whose data the document's model gives
+        # a type, whose delivery's data a run trace says.
+        return event in ({% for event_name in trace_data_events if event_name in model.events %}{{ machine_name }}Event.{{ event_name | to_python_const }},{{ " " if not loop.last }}{% endfor %})
+{% endif %}
+{% if static_saved_shape %}
+
+    def trace_datamodel(self) -> Optional[str]:
+        # docs/adr/0156, D17: the variables a run trace says once a step is
+        # over, written as a saved state writes them.
+        return _sce_write_json(_sce_saved_variables(self))
+{% endif %}
 
 {% include 'process_transition.py.jinja2' %}
 

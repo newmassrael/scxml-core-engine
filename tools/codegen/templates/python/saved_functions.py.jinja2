@@ -107,6 +107,17 @@ def _sce_read_variables(grown) -> Dict[str, Any]:
     return values
 
 
+def _sce_saved_variables(policy) -> Dict[str, Any]:
+    """Each `<data>` of `policy` by its id with its value in the saved form, in
+    document order: what a saved state holds of the variables, and what a run
+    trace says of them once a step is over (docs/adr/0156, D17)."""
+    variables: Dict[str, Any] = {}
+{% for field in static_fields %}
+    variables[{{ field.id | py_string_literal }}] = {{ saved_value.write(field, 'policy') }}
+{% endfor %}
+    return variables
+
+
 def save_at(engine, wall_now_ms: int):
     """`engine`'s whole state at the macrostep boundary it stands at: every
     variable, the machine's own included, and where it stands, as the
@@ -120,10 +131,7 @@ def save_at(engine, wall_now_ms: int):
     policy = engine.policy
     if not isinstance(policy, {{ machine_name }}Policy):
         raise sce_saved_state.StateRefusal("the engine is not one of {{ machine_name }}")
-    variables: Dict[str, Any] = {}
-{% for field in static_fields %}
-    variables[{{ field.id | py_string_literal }}] = {{ saved_value.write(field, 'policy') }}
-{% endfor %}
+    variables = _sce_saved_variables(policy)
 {% if model.invokes | scxml_family %}
     # docs/adr/0045: each running child, with its whole state.
     children = policy._saved_children(engine, wall_now_ms)

@@ -14,6 +14,14 @@ entered in the order it entered them, and the configuration it left. The
 macrosteps are the runs of steps from a start or an external event to the next
 one.
 
+Beside what it took, a step says the data the model holds (docs/adr/0156,
+D17): the machine's variables once it is over, in the saved form a saved state
+writes them in, where the machine writes one (`StatePolicy.trace_datamodel`);
+the data of the event an event step took, as its delivery carried it, for an
+event whose data the model gives a type (`StatePolicy.traces_event_data`); and
+the calls of the host it made, which the machine tells as it hands each to its
+host (`StatePolicy.tell_trace_calls`).
+
 What the port is told is written in the one run trace format every lane writes
 (`RunTrace.to_json`, `tests/forge/conformance/run_trace.schema.json`, read by
 `sce-build`'s `run_trace`), and `sce-codegen formal traces` judges the file
@@ -38,11 +46,14 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Callable, List, Optional, Sequence
+from typing import Any, Callable, List, Optional, Sequence
+
+from .saved_json import JsonError, parse_json, write_json
 
 # The version of the run trace format `RunTrace.to_json` writes, the
-# `TRACE_FORMAT_VERSION` its reader in `sce-build` checks.
-TRACE_FORMAT_VERSION = 1
+# `TRACE_FORMAT_VERSION` its reader in `sce-build` checks: 2, each step with
+# its data (docs/adr/0156, D17).
+TRACE_FORMAT_VERSION = 2
 
 # The lane this runtime is, as a run trace names it.
 LANE = "python"
@@ -77,6 +88,17 @@ class Fired:
     index: int
 
 
+@dataclass(frozen=True)
+class TraceCall:
+    """A call of the host a step made (an `<sce:action>`), as the machine
+    told it (docs/adr/0156, D17): the act's name, as the document writes it,
+    and the JSON object of its arguments in the saved form, `None` for an act
+    of no argument."""
+
+    name: str
+    arguments: Optional[str] = None
+
+
 @dataclass
 class TraceStep:
     """One step a run took, as the port is told it.
@@ -92,15 +114,26 @@ class TraceStep:
     document it matched when a door resolved a longer name, or one the document
     never writes, to it. `configuration` is in document order, and empty for a
     stop; `outcome` is the top-level `<final>` a stop ended the run in.
+
+    `data` is the data of the event an event step took, the JSON its delivery
+    carried, for an event whose data the model gives a type, and `None` for
+    another event and for a delivery that carried none; `datamodel` the
+    machine's variables once the step was over, the JSON object of them in the
+    saved form, `None` for a machine that writes none, at every step of its
+    run; `called` the calls of the host the step made, in the order it made
+    them (docs/adr/0156, D17).
     """
 
     kind: StepKind
     event: Optional[str] = None
+    data: Optional[str] = None
     fired: List[Fired] = field(default_factory=list)
     exited: List[str] = field(default_factory=list)
     entered: List[str] = field(default_factory=list)
     configuration: List[str] = field(default_factory=list)
     outcome: Optional[str] = None
+    datamodel: Optional[str] = None
+    called: List[TraceCall] = field(default_factory=list)
 
     def to_json(self) -> str:
         """The step as one object of the run trace format: the fields its kind
@@ -116,6 +149,7 @@ class TraceStep:
         else:
             if self.kind is not StepKind.EVENTLESS:
                 parts.append('"event": ' + _text(self.event or ""))
+                parts.append('"data": ' + _json(self.data))
             fired = ", ".join(
                 '{"source": ' + _text(taken.source) + ', "index": ' + str(taken.index) + "}"
                 for taken in self.fired
@@ -124,7 +158,34 @@ class TraceStep:
             parts.append(_names("exited", self.exited))
             parts.append(_names("entered", self.entered))
             parts.append(_names("configuration", self.configuration))
+        parts.append('"datamodel": ' + _json(self.datamodel))
+        called = ", ".join(
+            '{"name": ' + _text(call.name) + ', "arguments": ' + _json(call.arguments) + "}"
+            for call in self.called
+        )
+        parts.append('"called": [' + called + "]")
         return ", ".join(parts) + "}"
+
+
+def _json(json_text: Optional[str]) -> str:
+    """`json_text`, a JSON text already written, or `null` for none."""
+    return "null" if json_text is None else json_text
+
+
+def said_data(data: Any) -> Optional[str]:
+    """The data a delivery carried, `data`, as a step says it
+    (docs/adr/0156, D17): the JSON value its text is, written again as one
+    compact value, or `None` for a delivery that carried nothing. A text that
+    is no JSON is said as the string it is, which the reader of the format
+    refuses where it reads an object: the step says what came, and does not
+    guess at what was meant. Data the delivery holds as no text is none the
+    wire carried."""
+    if not isinstance(data, str) or data == "":
+        return None
+    try:
+        return write_json(parse_json(data))
+    except JsonError:
+        return write_json(data)
 
 
 def _text(text: str) -> str:
@@ -195,10 +256,12 @@ class Recorder:
         """Whether a step is being told."""
         return self._step is not None
 
-    def begin(self, kind: StepKind, event: Optional[str] = None) -> None:
-        """Begin a step of `kind`, which took the event named `event` when it
-        is an event step."""
-        self._step = TraceStep(kind, event)
+    def begin(
+        self, kind: StepKind, event: Optional[str] = None, data: Optional[str] = None
+    ) -> None:
+        """Begin a step of `kind`, which took the event named `event`, which
+        carried `data`, when it is an event step."""
+        self._step = TraceStep(kind, event, data)
 
     def fired(self, source: str, index: int) -> None:
         """The step's microstep takes the transition written `index`-th in
@@ -216,9 +279,23 @@ class Recorder:
         if self._step is not None:
             self._step.entered.append(state)
 
-    def end(self, configuration: List[str], outcome: Optional[str]) -> None:
+    def called(self, name: str, arguments: Optional[str]) -> None:
+        """The step calls the host's act `name`, with `arguments`, the JSON
+        object of them in the saved form, `None` for an act of none
+        (docs/adr/0156, D17)."""
+        if self._step is not None:
+            self._step.called.append(TraceCall(name, arguments))
+
+    def end(
+        self,
+        configuration: List[str],
+        outcome: Optional[str],
+        datamodel: Optional[str] = None,
+    ) -> None:
         """The step is over: tell the port it, with the configuration it left,
-        or, for a stop, the top-level `<final>` the run ended in."""
+        or, for a stop, the top-level `<final>` the run ended in, and the
+        machine's variables once it was over, `datamodel` (`None` for a
+        machine that writes none)."""
         step = self._step
         if step is None:
             return
@@ -227,4 +304,5 @@ class Recorder:
             step.outcome = outcome
         else:
             step.configuration = configuration
+        step.datamodel = datamodel
         self._port(step)
