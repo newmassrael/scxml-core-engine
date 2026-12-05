@@ -1,9 +1,9 @@
 {
-  "version": 1,
+  "version": 2,
   "lane": "rust",
   "steps": [
-    {"kind": "start", "entered": ["locked"], "configuration": ["locked"]},
-    {"kind": "external", "event": "coin", "fired": [{"source": "locked", "index": 0}], "exited": ["locked"], "entered": ["unlocked"], "configuration": ["unlocked"]},
-    {"kind": "external", "event": "coin", "fired": [{"source": "unlocked", "index": 0}], "exited": [], "entered": [], "configuration": ["unlocked"]}
+    {"kind": "start", "entered": ["locked"], "configuration": ["locked"], "datamodel": null, "called": []},
+    {"kind": "external", "event": "coin", "data": null, "fired": [{"source": "locked", "index": 0}], "exited": ["locked"], "entered": ["unlocked"], "configuration": ["unlocked"], "datamodel": null, "called": []},
+    {"kind": "external", "event": "coin", "data": null, "fired": [{"source": "unlocked", "index": 0}], "exited": [], "entered": [], "configuration": ["unlocked"], "datamodel": null, "called": []}
   ]
 }
