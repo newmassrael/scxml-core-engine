@@ -3,6 +3,11 @@
 - Status: Accepted (2026-12-03), under the owner's standing order to decide: the most long-term correct, textbook
   structure, decided rather than asked.
 - Date: 2026-12-03
+- Superseded by: ADR 0192 D5, built as ADR 0166 "Decided while building" records it (items 11 to 17): the standard
+  generics `sce:std/text/base64url` and `sce:std/text/hex`, over the bound N of the byte string they take, replace
+  `base64url_32` and `hex_32`, which are removed with their cases in the numerical conformance harness; a consumer
+  moves as `docs/SCE_CODEC_CONSUMER_MIGRATION.md` says. The harness's schedule of an algorithm that builds a text
+  (D3 of this record) stays, held by a fixture its own test writes.
 - Extends:
   - ADR 0184 (an algorithm writes the text it returns into storage its caller holds), whose text buffer (D3) builds
     both texts and whose destination (D1) holds them to the return's bound;

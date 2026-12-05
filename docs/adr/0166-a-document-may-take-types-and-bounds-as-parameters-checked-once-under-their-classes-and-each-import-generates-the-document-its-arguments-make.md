@@ -1398,7 +1398,9 @@ Each fork was decided by the textbook structure above and is recorded here, numb
     on RFC 4648 section 10's vectors, on a seeded pseudo-random byte string of every length up to the bound and on
     the texts the decoder refuses, and what they print is held to a model the test writes apart from the
     documents: bits shifted through an accumulator where the documents cut groups, and a character found by a
-    search of its alphabet where the decoder computes its value.
+    search of its alphabet where the decoder computes its value. `sce:std/text/base64url_32` and
+    `sce:std/text/hex_32` (ADR 0186), which the generics replace, are removed with their cases in the harness,
+    whose schedule of an algorithm that builds a text is held by a written fixture its own test writes.
 
 ## Sources
 

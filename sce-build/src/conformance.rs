@@ -8396,10 +8396,11 @@ mod tests {
         }
     }
 
-    /// The fixtures that build the text they return in a text buffer
-    /// (docs/adr/0184, D3): the standard byte-to-text encodings (docs/adr/0186)
-    /// and the resource that appends a code point of each UTF-8 length.
-    const TEXT_BUFFER_FIXTURES: [&str; 3] = ["base64url_32", "hex_32", "algorithm_text_buffer"];
+    /// The fixture that builds the text it returns in a text buffer
+    /// (docs/adr/0184, D3): the resource that appends a code point of each
+    /// UTF-8 length. The standard byte-to-text encodings are generic over their
+    /// bound (docs/adr/0192, D5), and the harness generates no instance.
+    const TEXT_BUFFER_FIXTURES: [&str; 1] = ["algorithm_text_buffer"];
 
     /// An algorithm that builds its text in a text buffer is scheduled on each
     /// backend that builds one and on no other, by the gate the generator's own

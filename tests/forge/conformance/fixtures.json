@@ -2841,34 +2841,6 @@
       }
     },
     {
-      "name": "base64url_32",
-      "document": "sce:std/text/base64url_32.scxml",
-      "kind": "algorithm",
-      "ref_section": "pure_functions",
-      "function": "base64url_32",
-      "args": [
-        "bytes"
-      ],
-      "output": {
-        "type": "string",
-        "compare": "equality"
-      }
-    },
-    {
-      "name": "hex_32",
-      "document": "sce:std/text/hex_32.scxml",
-      "kind": "algorithm",
-      "ref_section": "pure_functions",
-      "function": "hex_32",
-      "args": [
-        "bytes"
-      ],
-      "output": {
-        "type": "string",
-        "compare": "equality"
-      }
-    },
-    {
       "name": "algorithm_text_buffer",
       "kind": "algorithm",
       "ref_section": "pure_functions",
