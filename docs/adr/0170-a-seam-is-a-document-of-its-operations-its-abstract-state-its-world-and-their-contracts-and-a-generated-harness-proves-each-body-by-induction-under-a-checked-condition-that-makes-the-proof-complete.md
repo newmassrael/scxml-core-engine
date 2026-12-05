@@ -12,6 +12,8 @@
   (section "Amended in order step 6").
 - Amended 2026-12-04: six decisions order step 8 needed, a machine's model composed with the contracts of the seams it
   calls (section "Amended in order step 8").
+- Amended 2026-12-05: a seam reads a text, and a call carries a byte string and a text both ways, for sce-licensing
+  claim 22 (section "Amended for a call that carries a byte string and a text").
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
   record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
   contract; D11, a deployment is thin when every property it claims holds under havoc seams; D12, the contract is
@@ -885,3 +887,53 @@ beside it twice, the second time with what the first answered, and a seam whose 
 declares it: under `SeamsKeepContracts` the session passes, every call keeps the gate's preconditions and every
 variable keeps its type, and Apalache agrees at the run's depth; without it TLC finds a session that ends in `fail`
 (`NeverFails`) and a call made while the gate is shut (`CallsKeepPreconditions`).
+
+## Amended for a call that carries a byte string and a text (2026-12-05)
+
+sce-licensing claim 22 calls a seam with a byte string and a text and takes each back. Item 3 of the amendment of
+order step 6 left both out of a call ("the rest joins with the records and texts the first seam that needs them
+brings"), and D1 gave a seam no text. Each is decided here by the standing rule of the amendments before it. Item 1
+amends D1's value types and D2; items 2 to 4 amend items 3, 4 and 8 of the amendment of order step 6; item 5 amends
+item 6 of the amendment in order step 8.
+
+1. **A seam reads a text of a written bound.** `string[N]` joins `bytes[N]` wherever a seam reads a value: a
+   parameter, a result, a field of its state or of its world, a world call's, and not an element of a list, as
+   `bytes[N]` is not. A field of it starts as the empty text (`initial=""`). A text is held in place, as a byte string
+   is: Rust names it `<Seam>Text<N>`, the portable bounded text (`SceString<N, Inline>`), or `<Seam>Text<Limit>` for
+   a named bound (the amendment for the first seam written above another, item 4); C11 holds it in the buffer of its
+   bound a `sce-static` machine holds one in (`sce_static_string_<N>_t`, or `<seam>_string_<limit>_t`); both pass
+   it by reference. `len` measures it by its UTF-8 bytes. The contract module explores a text as the byte string of
+   its bytes, `BytesUpTo(N)` (the amendment of order step 2, item 10), and the harness makes one of any bytes that are
+   UTF-8, so a proof covers every text of the bound and no value a text cannot hold. D5's clause 4 admits a text's
+   `new` and `from_text` as it admits a byte string's constructors.
+2. **A call carries a byte string and a text**, as a parameter and as the result, at the seam's bound. A call carries
+   `bool`, the fixed-width integers, an enumeration, a byte string and a text; a handle stays the world's alone, and a
+   fixed array joins with the records the first seam that needs one brings (`validation/seam-call`). The derived
+   request and completion records hold each in the field of its type and bound (item 4 of the amendment of order
+   step 6), so the start site holds an argument to its parameter's bound as it holds a typed request's.
+3. **A call converts nothing between a text and a byte string.** Where a host's typed request lets a text stand for
+   `bytes` as its UTF-8 bytes (SCE_FORGE.md section 3.4, "Typing convention"), a call of a seam does not: the seam
+   reads the type it declares, and a conversion at the call would be a choice of encoding no contract states. A text
+   the machine computes, given for a byte-string parameter, is refused where it is written (`validation/seam-call`
+   for an `<sce:action>`, the request's rule for an `<invoke>`); a quoted literal stands for either, as the one
+   constant both are written with. A byte string answered is no text, so a result of `bytes[N]` is refused for a
+   text variable, as every byte string is.
+4. **The Rust call lends each value in the seam's own type.** The start site reads a text and a byte string back
+   from the request into `<Seam>Text<N>` and `<Seam>Bytes<N>` (`request_text_field`, `request_bytes_field`), which
+   it lends to the operation, and copies the answer into the completion record's own field. An `<sce:action>` makes
+   each argument in the seam's type under the bound the build proves of it, with no `Result` (`within`, docs/adr/0133):
+   a call is made whole or not at all (item 8 of the amendment of order step 6), so an argument whose bound the build
+   does not know, or whose bound is past the parameter's, is refused as `validation/seam-call`, and assigned to a
+   variable of the parameter's type first, whose store is checked. The other lanes refuse a statechart that imports a
+   seam as before (item 11 of that amendment).
+5. **The model of a call holds no byte string and no text.** The document model refuses a call one of whose
+   parameters or whose result is a byte string or a text, by its name (`formal/no-translation`, "a call of a seam
+   whose contract the model cannot read"), as item 6 of the amendment in order step 8 refuses a seam whose state
+   reads one; the reason that item gives is now the model's, not the call's.
+
+**Progress (2026-12-05).** Items 1 to 5 are in the generator and the Rust runtime. The seam
+`backends/rust/seam-conformance/documents/label.scxml` takes and answers a `string[8]`, a `string[16]` and a
+`bytes[4]`; its body `PrintedLabel` is declared in `docs/formal/seams.json` with a mutant that answers an empty
+title, and the statechart `desk.scxml` beside it passes each value to it and takes each back, run by
+`backends/rust/tests/tests/a_statechart_carries_a_text_and_a_byte_string_to_a_proved_seam_body.rs` over that body,
+over one that breaks the contract, and over a late call.
