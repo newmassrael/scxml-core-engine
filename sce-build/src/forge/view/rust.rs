@@ -193,7 +193,7 @@ impl UnitNames for RustNames<'_> {
             .get(alias)
             .map(|record| record_type(record, self.options))
     }
-    // No atom of a view holds a union: [`Converters::to_atom`] refuses one
+    // No atom of a view holds a union: [`Converters::atom_expr`] refuses one
     // before its type is spelled.
     fn union(&self, _alias: &str) -> Option<String> {
         None
@@ -311,7 +311,7 @@ impl<'o> Converters<'o> {
                 "record.{}",
                 event_schema_field_ident(field, Language::Rust)
             ));
-            fields.push(self.to_atom(ty, &record.scope, place, 0)?);
+            fields.push(self.atom_expr(ty, &record.scope, place, 0)?);
         }
         self.defs.push(Converter {
             name: name.clone(),
@@ -340,7 +340,7 @@ impl<'o> Converters<'o> {
         self.from_atom.insert(record.identity.clone(), name.clone());
         let mut fields = Vec::with_capacity(record.fields.len());
         for (at, (field, ty)) in record.fields.iter().enumerate() {
-            let value = self.from_atom(ty, &record.scope, &format!("atom.part({at})"), 0)?;
+            let value = self.value_expr(ty, &record.scope, &format!("atom.part({at})"), 0)?;
             fields.push(format!(
                 "{}: {value}",
                 event_schema_field_ident(field, Language::Rust)
@@ -367,7 +367,7 @@ impl<'o> Converters<'o> {
 
     /// The atom of the value at `place`, of `ty` read in `scope`; `depth` tells
     /// apart the bindings it is printed inside.
-    fn to_atom(
+    fn atom_expr(
         &mut self,
         ty: &ValueType,
         scope: &TypeScope,
@@ -390,7 +390,7 @@ impl<'o> Converters<'o> {
             ValueType::Bytes { .. } => format!("Atom::bytes({}.as_slice())", place.receiver()),
             ValueType::Optional { elem } => {
                 let present = format!("present{depth}");
-                let inner = self.to_atom(elem, scope, Place::Ref(present.clone()), depth + 1)?;
+                let inner = self.atom_expr(elem, scope, Place::Ref(present.clone()), depth + 1)?;
                 format!(
                     "match {} {{ Some({present}) => {inner}, None => Atom::Absent }}",
                     place.borrowed()
@@ -402,7 +402,7 @@ impl<'o> Converters<'o> {
                     _ => {
                         let item = format!("item{depth}");
                         let inner =
-                            self.to_atom(elem, scope, Place::Ref(item.clone()), depth + 1)?;
+                            self.atom_expr(elem, scope, Place::Ref(item.clone()), depth + 1)?;
                         format!("|{item}| {inner}")
                     }
                 };
@@ -425,7 +425,7 @@ impl<'o> Converters<'o> {
 
     /// The value of `ty`, read in `scope`, that the atom `atom` (a reference to
     /// it) is.
-    fn from_atom(
+    fn value_expr(
         &mut self,
         ty: &ValueType,
         scope: &TypeScope,
@@ -458,7 +458,7 @@ impl<'o> Converters<'o> {
             ValueType::Bytes { .. } => format!("vm::bytes_in({atom})"),
             ValueType::Optional { elem } => {
                 let held = format!("held{depth}");
-                let inner = self.from_atom(elem, scope, &held, depth + 1)?;
+                let inner = self.value_expr(elem, scope, &held, depth + 1)?;
                 format!(
                     "{{ let {held} = {atom}; if {held}.is_present() {{ Some({inner}) }} else {{ None }} }}"
                 )
@@ -468,7 +468,7 @@ impl<'o> Converters<'o> {
                     ValueType::Record { alias } => self.of_atom(record_in(scope, alias)?)?,
                     _ => {
                         let item = format!("item{depth}");
-                        let inner = self.from_atom(elem, scope, &item, depth + 1)?;
+                        let inner = self.value_expr(elem, scope, &item, depth + 1)?;
                         format!("|{item}| {inner}")
                     }
                 };
@@ -1337,11 +1337,11 @@ impl<'a> Circuit<'a> {
                         .as_ref()
                         .ok_or_else(|| format!("the table '{name}' has no key"))?;
                     let key_atom =
-                        converters.to_atom(key, types, Place::Ref("key".to_string()), 0)?;
+                        converters.atom_expr(key, types, Place::Ref("key".to_string()), 0)?;
                     let (old, new) = match &typing.row {
                         Some(TableRow::Value(value)) => {
                             let value_type = spelled(value, types, self.options)?;
-                            let value_atom = converters.to_atom(
+                            let value_atom = converters.atom_expr(
                                 value,
                                 types,
                                 Place::Ref("value".to_string()),
