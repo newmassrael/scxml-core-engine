@@ -4991,6 +4991,9 @@ fn render_rust(
         event_payload_entries => &payload.entries,
         event_payload_lift => &payload.lift,
         event_payload_admit => &payload.admit,
+        // docs/adr/0156, D17: the data a run trace says of each event the model
+        // gives data, written from the data every reader reads.
+        event_payload_trace_data => &payload.trace_data,
         event_payload_compiled_lends => &payload.compiled_lends,
         host_invoker_interface => &host_invoker_interface,
         host_invoke_request_checks => &host_invoke_request_checks,

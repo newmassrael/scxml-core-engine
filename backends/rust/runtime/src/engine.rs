@@ -7247,6 +7247,14 @@ impl<P: StatePolicy> MainLoop for EngineHost<'_, '_, P> {
             (Some(data), Bound::Delivered(_)) => CurrentEventData::Lent(data),
             _ => CurrentEventData::Queued(payload),
         };
+        // docs/adr/0156, D17: the event step that takes a delivered event says
+        // its data from the typed data every reader reads, the data a host lent
+        // included, which no wire carries.
+        #[cfg(feature = "trace-port")]
+        if matches!(bound, Bound::Delivered(_)) {
+            let data = P::trace_event_data(P::event_data(&self.current));
+            self.engine.state.trace.taken_typed(data.as_deref());
+        }
         bound
     }
 

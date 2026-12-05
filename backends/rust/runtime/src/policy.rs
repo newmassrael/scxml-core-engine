@@ -1085,6 +1085,18 @@ pub trait StatePolicy: Sized + 'static {
         false
     }
 
+    /// The data of the event being taken, `event_data`, as a run trace says it
+    /// (docs/adr/0156, D17): the JSON of its value in the saved form, written
+    /// from the data every reader reads, of an event whose data the document's
+    /// model gives a type and that carries its typed data, owned by a queue or
+    /// lent by a host; none for any other, of which the trace says the data
+    /// its delivery's wire carried ([`traces_event_data`](Self::traces_event_data)).
+    /// The default is a machine with no typed data.
+    #[cfg(feature = "std")]
+    fn trace_event_data(_event_data: Self::EventData<'_>) -> Option<String> {
+        None
+    }
+
     /// The machine's variables as a run trace says them once a step is over
     /// (docs/adr/0156, D17): the JSON object of each `<data>` by its id with
     /// its value in the form a saved state writes it, for a machine whose state

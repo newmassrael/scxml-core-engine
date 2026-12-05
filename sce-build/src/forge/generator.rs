@@ -6416,6 +6416,14 @@ pub struct RustEventPayload {
     /// child) is outside the compiled class, so no entry here writes a wire.
     /// `""` when no typed channel is active.
     pub compiled_lends: String,
+    /// The `trace_event_data` override body (docs/adr/0156, D17): the data of
+    /// the event being taken, of each event whose data the document's model
+    /// gives a type, written in the saved form from the data every reader
+    /// reads, owned by a queue or lent by a host alike, by the writer a lent
+    /// event's wire is written with. So a run trace says the data of an event
+    /// a host lent to a machine that writes no wire, as it says a queued
+    /// one's. `""` when no such event has a typed channel.
+    pub trace_data: String,
 }
 
 /// The struct the typed payload channel of the Rust machine `machine_name`
@@ -6493,6 +6501,7 @@ pub fn build_rust_event_payload(
         lift: String::new(),
         admit: String::new(),
         compiled_lends: String::new(),
+        trace_data: String::new(),
     };
     let enum_name = format!("{machine_name}Payload");
     // docs/adr/0124: the data of the event being processed as every reader
@@ -6571,6 +6580,10 @@ pub fn build_rust_event_payload(
     // docs/adr/0124, D2: the arms of the door of lent data, one per event whose
     // parts borrow a text or a byte string the lift holds to a bound.
     let mut admit_arms = String::new();
+    // docs/adr/0156, D17: the arms that write the data a run trace says, one
+    // per payload event whose data the document's model gives a type.
+    let traced = crate::formal::document_model::events_with_data(model);
+    let mut trace_arms = String::new();
     let mut data_borrows = false;
     // A document whose own engine or children read `_event.data` from the
     // wire keep their own copy of it (a script engine binds it, an
@@ -6756,6 +6769,11 @@ self.raise_external_typed_with_data(\n            {machine_name}Event::{variant}
         data_arms.push_str(&format!(
             "            {enum_name}::{variant}(payload) => {data_enum}::{variant}({arm}),\n"
         ));
+        if traced.contains(event) {
+            trace_arms.push_str(&format!(
+                "            {data_enum}::{variant}(event_data) => Some({lend_data}),\n"
+            ));
+        }
         // The lent entry of the event: one call pairs it with its data, as the
         // inject seam pairs it with its payload, so no event is lent another's.
         if injectable {
@@ -6874,6 +6892,18 @@ match event {{\n{lift_arms}            _ => {{}}\n        }}\n        Ok(())\n  
 match event_data {{\n{admit_arms}            _ => {{}}\n        }}\n        Ok(())\n    }}\n"
         )
     };
+    // docs/adr/0156, D17: the data a run trace says of the event being taken,
+    // written from the data every reader reads, so a lent event says it as a
+    // queued one does. `std` only, as the trace port is.
+    let trace_data = if trace_arms.is_empty() || no_std {
+        String::new()
+    } else {
+        format!(
+            "    fn trace_event_data(\n        event_data: Self::EventData<'_>,\n    ) -> \
+::core::option::Option<::std::string::String> {{\n        \
+match event_data {{\n{trace_arms}            _ => None,\n        }}\n    }}\n"
+        )
+    };
     RustEventPayload {
         defs,
         type_name: enum_name,
@@ -6883,6 +6913,7 @@ match event_data {{\n{admit_arms}            _ => {{}}\n        }}\n        Ok((
         lift,
         admit,
         compiled_lends,
+        trace_data,
     }
 }
 
