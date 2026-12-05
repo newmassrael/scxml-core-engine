@@ -113,8 +113,9 @@ thread_local! {
 }
 
 /// `path` with `.` and `..` read as they are written, so a document a caller held under one
-/// spelling is found under another: no file system is asked, as none may be there.
-fn lexical(path: &Path) -> PathBuf {
+/// spelling is found under another: no file system is asked, as none may be there. A `..` with
+/// no component before it to take back is kept.
+pub(crate) fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
