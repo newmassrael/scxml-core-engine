@@ -7,9 +7,20 @@
 //! TLC printed its elements in, a record whatever order its fields, and a
 //! function whose domain is `1..n` as the sequence it is, which is how TLC
 //! prints it.
+//!
+//! A value read so is written back as Apalache reads the value of its type
+//! ([`apalache_text`]): TLC prints what Apalache's modules define as they
+//! define it, and only the type tells a variant from a record, `UNIT` from
+//! a string, and a function from a sequence (docs/adr/0156, D17).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+
+use super::snowcat::Snowcat;
+
+/// The value Apalache's `Variants` module defines `UNIT` to be, which TLC
+/// prints as the string it is.
+pub const UNIT: &str = "U_OF_UNIT";
 
 /// A value of TLA+.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -127,6 +138,106 @@ impl fmt::Display for Value {
                 f.write_str(if record { "]" } else { ")" })
             }
         }
+    }
+}
+
+/// Each of `items` as Apalache reads a value of `ty` ([`apalache_text`]).
+fn apalache_texts<'v>(
+    items: impl Iterator<Item = &'v Value>,
+    ty: &Snowcat,
+) -> Result<Vec<String>, String> {
+    items.map(|item| apalache_text(item, ty)).collect()
+}
+
+/// The pairs of a function TLC printed, each its argument and its value: a
+/// sequence's from 1, as TLC prints a function of the domain `1..n`, the
+/// function of no argument among them; none for a value that is no function.
+fn pairs_of(value: &Value) -> Option<Vec<(Value, Value)>> {
+    match value {
+        Value::Seq(items) => Some(
+            (1i64..)
+                .zip(items)
+                .map(|(at, item)| (Value::Int(at), item.clone()))
+                .collect(),
+        ),
+        Value::Fun(map) => Some(map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
+        _ => None,
+    }
+}
+
+/// `value`, as TLC printed it, written as Apalache reads the value of `ty`
+/// it is (docs/adr/0156, D17), `ty` holding no alias
+/// (`super::snowcat::resolved`); or why it is no value of the type. TLC
+/// prints a variant as the function of its one tag, which is what Apalache's
+/// `Variants` module defines it to be, and it is written `Variant(tag,
+/// value)`; `UNIT` is written `UNIT`; a function is written as `SetAsFun`
+/// of its pairs, whatever its domain, so a function of no argument is typed by
+/// the type of what holds it, as an empty set and an empty sequence are; a
+/// boolean, an integer, a string, a set, a sequence, a tuple and a record are
+/// written as TLC writes them, each part by its type.
+pub fn apalache_text(value: &Value, ty: &Snowcat) -> Result<String, String> {
+    let refused = || format!("{value} is no value of the type {ty}");
+    match (ty, value) {
+        (Snowcat::Bool, Value::Bool(_))
+        | (Snowcat::Int, Value::Int(_))
+        | (Snowcat::Str, Value::Str(_)) => Ok(value.to_string()),
+        (Snowcat::Unit, Value::Str(text)) if text == UNIT => Ok("UNIT".to_string()),
+        (Snowcat::Seq(item), Value::Seq(items)) => Ok(format!(
+            "<<{}>>",
+            apalache_texts(items.iter(), item)?.join(", ")
+        )),
+        (Snowcat::Set(item), Value::Set(items)) => Ok(format!(
+            "{{{}}}",
+            apalache_texts(items.iter(), item)?.join(", ")
+        )),
+        (Snowcat::Tuple(places), Value::Seq(items)) if places.len() == items.len() => {
+            let written = items
+                .iter()
+                .zip(places)
+                .map(|(item, place)| apalache_text(item, place))
+                .collect::<Result<Vec<String>, String>>()?;
+            Ok(format!("<<{}>>", written.join(", ")))
+        }
+        (Snowcat::Fun(domain, range), _) => {
+            let pairs = pairs_of(value).ok_or_else(refused)?;
+            let written = pairs
+                .iter()
+                .map(|(argument, held)| {
+                    Ok(format!(
+                        "<<{}, {}>>",
+                        apalache_text(argument, domain)?,
+                        apalache_text(held, range)?
+                    ))
+                })
+                .collect::<Result<Vec<String>, String>>()?;
+            Ok(format!("SetAsFun({{{}}})", written.join(", ")))
+        }
+        (Snowcat::Record(fields), Value::Fun(map)) if map.len() == fields.len() => {
+            let written = fields
+                .iter()
+                .map(|(name, field)| {
+                    let held = map.get(&Value::string(name)).ok_or_else(refused)?;
+                    Ok(format!("{name} |-> {}", apalache_text(held, field)?))
+                })
+                .collect::<Result<Vec<String>, String>>()?;
+            Ok(format!("[{}]", written.join(", ")))
+        }
+        (Snowcat::Variants(alternatives), Value::Fun(map)) => {
+            let mut pairs = map.iter();
+            let (Some((Value::Str(tag), carried)), None) = (pairs.next(), pairs.next()) else {
+                return Err(refused());
+            };
+            let (_, held) = alternatives
+                .iter()
+                .find(|(name, _)| name == tag)
+                .ok_or_else(refused)?;
+            Ok(format!(
+                "Variant({}, {})",
+                Value::string(tag),
+                apalache_text(carried, held)?
+            ))
+        }
+        _ => Err(refused()),
     }
 }
 
@@ -450,5 +561,138 @@ mod tests {
             r#"[entered |-> <<"s0">>, fired |-> <<3>>]"#
         );
         assert_eq!(parse_value(&value.to_string()), Ok(value));
+    }
+
+    /// The type of a test, read as an annotation writes it.
+    fn typed(text: &str) -> Snowcat {
+        super::super::snowcat::parse_type(text).expect("a type")
+    }
+
+    /// `printed`, a value as TLC prints it, as Apalache reads the value of
+    /// the type `ty` it is.
+    fn apalache(printed: &str, ty: &str) -> Result<String, String> {
+        apalache_text(&parse_value(printed).expect("a value"), &typed(ty))
+    }
+
+    /// Turns red if a boolean, an integer or a string is written otherwise
+    /// than TLC printed it, or passes as a value of another type.
+    #[test]
+    fn a_scalar_is_written_as_tlc_printed_it() {
+        assert_eq!(apalache("TRUE", "Bool"), Ok("TRUE".to_string()));
+        assert_eq!(apalache("-3", "Int"), Ok("-3".to_string()));
+        assert_eq!(apalache(r#""a\"b""#, "Str"), Ok(r#""a\"b""#.to_string()));
+        let refused = apalache("3", "Bool").expect_err("no boolean");
+        assert_eq!(refused, "3 is no value of the type Bool");
+        assert!(apalache(r#""3""#, "Int").is_err());
+    }
+
+    /// Turns red if a record is written with a field missing, one too many,
+    /// or a field written by another field's type.
+    #[test]
+    fn a_record_is_written_field_by_field_by_its_type() {
+        assert_eq!(
+            apalache("[n |-> 2, ok |-> TRUE]", "{ok: Bool, n: Int}"),
+            Ok("[ok |-> TRUE, n |-> 2]".to_string())
+        );
+        assert!(apalache("[n |-> 2]", "{ok: Bool, n: Int}").is_err());
+        assert!(apalache("[n |-> 2, ok |-> TRUE, x |-> 1]", "{ok: Bool, n: Int}").is_err());
+        assert!(apalache("[n |-> TRUE, ok |-> 2]", "{ok: Bool, n: Int}").is_err());
+    }
+
+    /// Turns red if a set or a sequence is written with an item by another
+    /// type, or a sequence of no item, which TLC prints as the function of
+    /// no argument, is written as anything but the empty sequence.
+    #[test]
+    fn a_set_and_a_sequence_are_written_item_by_item() {
+        assert_eq!(
+            apalache(r#"{"b", "a"}"#, "Set(Str)"),
+            Ok(r#"{"a", "b"}"#.to_string())
+        );
+        assert_eq!(
+            apalache(
+                "<<[Ev_go |-> \"U_OF_UNIT\"]>>",
+                "Seq(Ev_(UNIT) | Ev_go(UNIT))"
+            ),
+            Ok(r#"<<Variant("Ev_go", UNIT)>>"#.to_string())
+        );
+        assert_eq!(
+            apalache(r#"<<"s0", 1>>"#, "<<Str, Int>>"),
+            Ok(r#"<<"s0", 1>>"#.to_string())
+        );
+        assert!(apalache("<<1>>", "Set(Int)").is_err());
+        assert!(apalache("<<1, 2>>", "<<Int>>").is_err());
+    }
+
+    /// An empty set, an empty sequence and a function of no argument are
+    /// typed by the annotation of the definition that holds them. Turns red
+    /// if one is written with an element of a type, or a function of no
+    /// argument as the empty sequence TLC prints it as, which Apalache types
+    /// a sequence and not a function.
+    #[test]
+    fn an_empty_value_is_typed_by_what_holds_it() {
+        assert_eq!(apalache("{}", "Set(Int)"), Ok("{}".to_string()));
+        assert_eq!(apalache("<<>>", "Seq(Str)"), Ok("<<>>".to_string()));
+        assert_eq!(
+            apalache("<<>>", "Str -> Int"),
+            Ok("SetAsFun({})".to_string())
+        );
+        assert!(apalache("{}", "Seq(Str)").is_err());
+    }
+
+    /// Turns red if a function is written as the record or the sequence TLC
+    /// prints it as, which Apalache types otherwise, or a pair by another
+    /// type.
+    #[test]
+    fn a_function_is_written_as_the_set_of_its_pairs() {
+        assert_eq!(
+            apalache("[seam |-> 2]", "Str -> Int"),
+            Ok(r#"SetAsFun({<<"seam", 2>>})"#.to_string())
+        );
+        assert_eq!(
+            apalache("<<3, 4>>", "Int -> Int"),
+            Ok("SetAsFun({<<1, 3>>, <<2, 4>>})".to_string())
+        );
+        assert_eq!(
+            apalache("(5 :> 1 @@ 7 :> 0)", "Int -> Int"),
+            Ok("SetAsFun({<<5, 1>>, <<7, 0>>})".to_string())
+        );
+        assert!(apalache("[seam |-> TRUE]", "Str -> Int").is_err());
+        assert!(apalache("{1}", "Int -> Int").is_err());
+    }
+
+    /// TLC prints a variant as the function of its one tag (Apalache's
+    /// `Variants`). Turns red if it is written as that record, its `UNIT`
+    /// as a string, a tag the type does not have passes, or what it carries
+    /// is written by another alternative's type.
+    #[test]
+    fn a_variant_is_written_by_its_tag() {
+        let event = "Ev_(UNIT) | Ev_go({n: Int})";
+        assert_eq!(
+            apalache(r#"[Ev_ |-> "U_OF_UNIT"]"#, event),
+            Ok(r#"Variant("Ev_", UNIT)"#.to_string())
+        );
+        assert_eq!(
+            apalache("[Ev_go |-> [n |-> 4]]", event),
+            Ok(r#"Variant("Ev_go", [n |-> 4])"#.to_string())
+        );
+        assert_eq!(
+            apalache(
+                r#"("Present" :> <<104>>)"#,
+                "Absent(UNIT) | Present(Seq(Int))"
+            ),
+            Ok(r#"Variant("Present", <<104>>)"#.to_string())
+        );
+        assert!(apalache(r#"[Ev_stop |-> "U_OF_UNIT"]"#, event).is_err());
+        assert!(apalache(r#"[Ev_go |-> "U_OF_UNIT"]"#, event).is_err());
+        assert!(apalache(r#"[Ev_ |-> "unit"]"#, event).is_err());
+        assert!(apalache(r#"[Ev_ |-> "U_OF_UNIT", Ev_go |-> [n |-> 4]]"#, event).is_err());
+    }
+
+    /// Turns red if a type that is not read whole, an alias or a type
+    /// variable, passes as the type of a value.
+    #[test]
+    fn a_value_of_a_type_not_read_whole_is_refused() {
+        assert!(apalache("1", "$data").is_err());
+        assert!(apalache("1", "a").is_err());
     }
 }
