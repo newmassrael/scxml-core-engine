@@ -336,7 +336,8 @@ TLC the judge pins by digest (`sce-build/src/formal/toolchain.json`, printed by 
 the Java runtime pinned with it (Eclipse Temurin's JRE 21, run by its path and never a `java` a search path finds).
 `sce-codegen formal install` fetches
 the pinned tools and admits each by its digest, the runtime with TLC or Apalache; a judge never fetches. `--tool` names
-one; TLAPS, Kani and CBMC are pinned for the judges ADR 0156 plans (D13), which no gate runs yet. Exit 1 (`formal/declaration`,
+one; TLAPS, Kani and CBMC are pinned for the judges ADR 0156 plans (D13): the formal-seams gate runs Kani and CBMC,
+and no gate runs TLAPS yet. Exit 1 (`formal/declaration`,
 `formal/verdict`) is a verdict about the models; exit 15 (`formal/tool-unavailable`, or `formal/tool-out-of-memory` when a
 tool ran out of the memory the judge gave it, which `--memory` raises) is "could not run". Every virtual machine the
 judge runs, TLC's and Apalache's, is sized from that one memory (`auto` by default: the cgroup's limit, else the
@@ -423,22 +424,28 @@ something by a change of the specification it refuses, as a contract does by a c
 
 The bodies of a seam are `seams.json`'s, judged by `sce-codegen formal seams --manifest docs/formal/seams.json`
 (docs/adr/0170, the amendment of order step 3) with the pinned Kani, and the body of a pure seam with the pinned Verus
-beside it (the amendment in order step 7). An implementation names its seam document, its
-lane (`rust`; `c11` is refused by name until order step 4), its crate, its type, the file of its body and the module of
-the seam's generated interface. The judge judges each in a copy of the work tree of its own, whose copy of the body's
-file holds the harness written from the seam's contracts as its child module: it reads the body against the condition
-that makes the bounded proof a proof of the body (D5) as the pinned toolchain expands it, refusing a body it does not
+beside it (the amendment in order step 7). An implementation names its seam document and its lane: a `rust` body names
+its crate, its type, the file of its body and the module of the seam's generated interface; a `c11` body names the
+prefix of the seam's C names, the file of its body, the seam's generated header and the include directories it
+compiles with, and is judged by the pinned CBMC from the same contracts written in C11 (the amendment of order step 4).
+The judge judges each in a copy of the work tree of its own, whose copy of the body's file holds the harness written
+from the seam's contracts as its child module (for a C11 body, one translation unit that includes the seam's header
+and the copy of the body): it reads the body against the condition that makes the bounded proof a proof of the body
+(D5) as the pinned toolchain expands it (for a C11 body, the goto program `goto-cc` compiles), refusing a body it does not
 admit (`formal/seam-harness-incomplete`), then proves the init and each operation and requires every cover of an
 enumerated result to be reached (`formal/verdict`). Each mutant, a change of the body that breaks what a user relies
 on, must be refused by the condition, a harness or a cover. A pure seam, one with no abstract state and no world, is a
 function of its arguments: from its contracts the generator also writes a Verus specification, each operation a
 function of its parameters whose body is the body's block as its file writes it, and Verus must verify it with nothing
 taken on trust (`specified`); each mutant the condition admits must be refused by Verus too. A body whose every
-verdict held is kept in the discharge cache under `kani`, and a specification that verified under `verus`, and
+verdict held is kept in the discharge cache under `kani` (a C11 body under `cbmc`), and a specification that verified under `verus`, and
 neither is run again while what it reads is the same; a mutant is judged on every run. `--list` names every seam
-document of the tree and each implementation of it with the checkers that judge it, `kani` or `kani,verus`. The first seam is `stdlib/link/link_tx.scxml`,
-whose bodies `PassThroughLinkTx`, `CopyingLinkTx` and `BlockingLinkTx` the Link runtime gives
-(`backends/rust/link-runtime/src/link_tx_bodies.rs`). The second is `backends/rust/seam-conformance/documents/stock.scxml`,
+document of the tree and each implementation of it with the checkers that judge it, `kani`, `kani,verus` or `cbmc`.
+The first seam is `stdlib/link/link_tx.scxml`, whose bodies `PassThroughLinkTx`, `CopyingLinkTx` and `BlockingLinkTx`
+the Link runtime gives (`backends/rust/link-runtime/src/link_tx_bodies.rs`), and the C11 runtime a copying body
+(`backends/c/runtime/seams/link_tx_copying.c`). The C11 runtime reads the clock through the seam
+`stdlib/clock/monotonic_clock.scxml`, whose body `backends/c/runtime/seams/monotonic_clock.c` is proved by CBMC with
+the POSIX clock as its world (the amendment of order step 4). The second is `backends/rust/seam-conformance/documents/stock.scxml`,
 whose body `ShelfStock` (`backends/rust/seam-conformance/src/stock_bodies.rs`) the statechart `shop.scxml` beside it
 calls (docs/adr/0170, the amendment of order step 6). The third is
 `backends/rust/seam-conformance/documents/sender.scxml`, written above `link_tx` (the amendment for the first seam

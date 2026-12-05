@@ -16,6 +16,8 @@
   claim 22 (section "Amended for a call that carries a byte string and a text").
 - Amended 2026-12-05: twelve decisions order step 7 needed, a pure seam's body verified by Verus against the
   specification its contracts give, beside its Kani harness (section "Amended in order step 7").
+- Amended 2026-12-05: fourteen decisions order step 4 needed, a C11 body proved by CBMC and the clock seam, on the
+  judge order step 7 left (section "Amended in order step 4").
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
   record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
   contract; D11, a deployment is thin when every property it claims holds under havoc seams; D12, the contract is
@@ -1011,3 +1013,121 @@ generator's (`forge::generator::seam_verus`, `forge::generator::seam_contract`);
 12. **Not added.** No diagnostic code: a refusal is `formal/verdict`, a problem of the declaration
     `formal/declaration` and a missing tool `formal/tool-unavailable`, as for Kani. No C11 half: a C11 body of a
     pure seam waits for order step 4.
+
+## Amended in order step 4 (2026-12-05)
+
+Order step 4 writes the C11 harness, `formal::cbmc` and the C11 condition of D5 on the goto program, and the C11
+clock seam. It lands after order step 7, on the judge that step left, and takes its decisions by the standing rule of
+the amendments before it, each with the source it rests on. Item 4 amends D5's clause 2 in C11; item 9 amends item 2
+of the amendment of order step 3; item 11 amends D8's third bullet; item 13 says what stays of item 11 of the
+amendment of order step 6; item 14 amends item 12 of the amendment in order step 7. Where a decision meets one of
+order step 7 (the translator of item 2 there and item 5 here, the verdicts and mutants of items 6 and 7 there and
+item 7 here, the cache, `--list` and the tools of items 8 to 10 there and items 8, 9 and 14 here), the two are one
+design and each item says so. No diagnostic code is added: a C11 body is refused by the codes D6 names for a Rust
+one.
+
+1. **The harness is one translation unit.** A C11 body is no member of a crate, so nothing is generic over its world
+   and no module can name its fields. The judge copies the body's file into a directory of its own (`cbmc-seam` under
+   the build's target directory) and writes beside it the harness, `sce_seam_proof.c`
+   (`forge/c/seam_harness.c.jinja2`, `forge::generator::seam_harness_c11`), which includes the seam's header and then
+   the copy, each by its absolute path, so it names the `struct` only that file completes; a path it cannot include
+   so is refused. Its functions are `sce_seam_proof_init`, where the seam has an init, and
+   `sce_seam_proof_operation_<op>` for each operation, the obligations 1 and 2 of D4 as the Kani harness states them.
+   The body's `struct` is left as CBMC finds it, any value of each field, and `inv` is assumed of it, so obligation 2
+   starts from any state its invariant admits (item 3 of the amendment of order step 3). The tree is never written.
+2. **The world in C11.** The harness completes `struct <seam>_world` with the world state, and defines each world call
+   under the signature the seam's header declares: it asserts the call's precondition, chooses its result and the
+   fields its postcondition names outside `old` (a local CBMC is given no value of is any value of its type) and
+   assumes its postcondition, leaving every other field as it was (item 4 of that amendment). A contract is read in
+   C11 by the one translator that reads it for the Kani harness and for Verus's specification
+   (`forge::generator::seam_contract`, item 5 of the amendment in order step 7), its third dialect `C11`: an integer
+   as `__int128`, so no arithmetic of a contract overflows where its value does not; a byte string as a view of its
+   bytes and its length; two byte strings, and two fixed arrays element by element, compared by a function of the
+   harness, since C compares neither by `==`.
+3. **Properties and covers are two runs.** CBMC reads `__CPROVER_cover` under `--cover cover` alone, which checks no
+   property (the tools fixture, `tests/formal/seam_tools`). So each function of the harness is checked twice: once
+   for its properties, with D4's flags, `--unwind` and `--unwinding-assertions`; once for its covers, of the program
+   compiled with them (`-DSCE_SEAM_PROOF_COVERS`). The covers are item 6 of the amendment of order step 3's; CBMC
+   numbers a function's cover goals in the order the function holds them, and the harness names them in the same
+   order, so each verdict names what was not reached.
+4. **The unwinding bound in C11, and D5's clause 2 read by it.** The pinned CBMC's loop analysis names each loop and
+   its place but reports no bound (the tools fixture's row of `goto-instrument --help`), so the rule does not read a
+   loop's bound. Every loop and every recursion is unwound to one more than the longest byte string or fixed array
+   the seam holds, with unwinding assertions on, so a loop or a recursion that the bound does not cover fails its
+   unwinding assertion and the body is refused by its harness. A C11 body is so held to loops no longer than the
+   values of its seam, which is every loop a thin body needs (copying, comparing and clearing them), and the refusal
+   of a loop of no constant bound is the assertion's, not the rule's.
+5. **D5 in C11, as the rule reads it** (`formal::seam_rule_c11`). The rule reads the goto program `goto-cc` compiles
+   the body and its harness into, as `goto-instrument --show-goto-functions --json-ui` prints it: the program CBMC
+   checks, so it reads what is proved and keeps no second reading of C. The functions of the body are those whose
+   instructions come from the body's files.
+   - Clause 1: every name a function reads is a local it declares, a parameter of its own or a function it calls; a
+     global and a static are refused.
+   - Clause 2: item 4.
+   - Clause 3: each branch reads only what world calls answered and constants, through the locals that hold them, a
+     loop's counter of constant steps among them; a branch an assertion fails through is no decision.
+   - Clause 4: each call is a world call, a function of the body's files, a function of the seam's header, or
+     `memcpy`, `memmove` or `memset`; a call through a pointer, and a function taken as a value, are refused.
+   - Clause 5: an instruction that starts or ends a thread or an atomic section is refused; item 6 says the rest.
+   - D3: an assumption of the body's and a name of the checker's are refused, since each would make the harness's
+     proof one of another program. The body defines each function the header asks of it and no world call.
+   Each refusal is one line, the body's file, the function and the clause, under `formal/seam-harness-incomplete`.
+6. **Clause 5 in C11 is a premise.** Nothing in C11 holds a body to one context: a function may be called from an
+   interrupt as from a thread. So every C11 body the rule admits is listed as an unjudged premise, "admitted as called
+   from one context at a time", beside the premises of item 10 of the amendment of order step 6, until the record of
+   shared seams D5 names judges it.
+7. **`formal::cbmc` and the verdicts.** One runner holds the pinned release's `goto-cc`, `goto-instrument` and `cbmc`
+   (`~/.local/cbmc/<version>`, the release's programs first on the search path as its `bin/cbmc` runs them), each
+   with its data, and that of every process it starts, bounded as Kani's is. What CBMC printed of a function's two runs
+   is read into the reading of a harness the judge reads Kani's by. Each lane is one `Prover` of `formal::seams`,
+   which holds the lane's checkers: Kani, with Verus beside it for the body of a pure seam (items 6 and 7 of the
+   amendment in order step 7), for a Rust body; CBMC for a C11 one. The judge reads every lane through it, so the
+   verdicts `complete`, `init`, `step <op>`, `covered` and `specified`, the reading of a mutant and the refusal of
+   a mutant that shows nothing are one code, and a mutant the rule admits is refused by every checker of its lane.
+   Every output is kept whole under `formal/cbmc` of the build's target directory, beside `formal/kani` and
+   `formal/verus`.
+8. **The discharge cache** keeps a C11 implementation that discharged every obligation under a fourth discharger,
+   `cbmc` (`Discharger::Cbmc`, beside `tlaps`, `kani` and the `verus` of item 8 of the amendment in order step 7;
+   ADR 0169 D6), keyed by the CBMC pin, the reader of its output, the rule's version, the lane, the prefix, the body's
+   file, the other sources, the include directories, the limits, the generated harness, the seam document and every
+   document it imports, and every file under the body's directory and the include directories. The key of a Rust
+   implementation is the one order step 3 wrote, and of a specification the one order step 7 wrote, byte for byte, so
+   no record of either is judged again.
+9. **The manifest's C11 implementation** (`schemas/sce-formal-seams.v1.schema.json`) is its `seam`, its `lane`
+   `c11`, its `prefix` (the prefix of every name of the seam's header, which the judge refuses when it is not the
+   header's), its `file` (the body's `.c`), its `interface` (the seam's header, held to the source-hash `generate`
+   heads it with at the implementation's `limits`, as a Rust unit is), its `sources` (the other C files compiled with
+   it, whose functions the rule reads as the body's), its `include` (the directories its headers are searched in
+   beside its own), its `limits` and its `mutants`. A key of the other lane is refused by name. The last sentence of
+   item 2 of the amendment of order step 3 is void. `--list` writes a C11 implementation as
+   `<document> c11 <file> <prefix> cbmc`, its fifth column the checkers as item 9 of the amendment in order step 7
+   writes them of a Rust one (`kani` or `kani,verus`).
+10. **The headers of the standard seams.** The C11 headers of `stdlib/clock`, `stdlib/link` and the enumerations they
+    import are generated into `backends/c/runtime/seams/generated`, a second root of the tree `runtime-c`
+    (`tools/codegen/trees/runtime-c.toml`), which its regeneration step writes and `regen-reproduces` holds. They are
+    the runtime's own and no consumer's, so they sit outside its public include directory and apart from
+    `include/sce/generated`, whose units the engine's documents under `stdlib/engine` generate.
+11. **The clock seam** is `sce:std/clock/monotonic_clock` (`stdlib/clock/monotonic_clock.scxml`), in the standard
+    library rather than in the C11 runtime, so a statechart imports it by the name every lane resolves. Its world is
+    the platform's monotonic clock, of which the contract knows the last sample, its whole seconds and the nanoseconds
+    past them, and how many samples were taken: `sample` takes one, below a second of nanoseconds and never earlier
+    than the last; `read_seconds` and `read_nanoseconds` answer it and change nothing. Its one operation, `now_ms`,
+    takes one sample and answers it in milliseconds. The body is `backends/c/runtime/seams/monotonic_clock.c`; the
+    POSIX world is `backends/c/runtime/posix/clock.c`, whose `_sce_clock_now_ms`, the clock ADR 0110 D2 declares,
+    now reads its milliseconds through the body. The consumer's case 7 names `now_us`; the runtime's clock counts
+    milliseconds, so the seam does, and a 32-bit count of seconds times a thousand cannot overflow the 64 bits of the
+    result. Its mutants are a reading that takes no sample and milliseconds counted from microseconds.
+12. **`link_tx` in C11.** `backends/c/runtime/seams/link_tx_copying.c` is the C11 counterpart of `CopyingLinkTx`: it
+    stages a copy of the frame and hands the world the copy. It is proved and not linked into a runtime, since no C11
+    runtime holds a link yet; its mutant hands the world the frame staged before.
+13. **What stays of the C11 refusal of a statechart that imports a seam** (item 11 of the amendment of order step 6).
+    CBMC now proves a C11 body, so what keeps the refusal is the caller's side, which no C11 machine has yet: the
+    checked caller that holds each call to its operation's checked clauses (item 5 of that amendment), the site in the
+    generated machine that starts a call, and the delivery of its completion as `done.invoke.<id>`. The refusal
+    names these three (`forge::seam_call`); C++ over a C11 body waits for them as well.
+14. **A pure seam in C11, and the tools.** Item 12 of the amendment in order step 7 left the C11 body of a pure seam to
+    this step. CBMC proves it alone: its harness is obligation 2 alone, as that amendment's item 1 says of the Kani
+    harness, and Verus specifies a Rust body only, since its specification is written from the body's Rust block; so
+    its `--list` checkers are `cbmc`. The gate `formal-seams` installs Kani, Verus and CBMC, its workflow caches the
+    three with the releases they run on under one key of the pins, and the judge admits each only where the manifest
+    declares a body that needs it (item 10 of that amendment): CBMC where it declares a C11 body.
