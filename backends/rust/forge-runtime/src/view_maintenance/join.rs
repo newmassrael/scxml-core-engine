@@ -65,7 +65,7 @@ fn joined(left: &Atom, right: Option<&Atom>, right_aliases: usize) -> Atom {
     let mut parts = left.parts().to_vec();
     match right {
         Some(right) => parts.extend(right.parts().iter().cloned()),
-        None => parts.extend(iter::repeat(Atom::Absent).take(right_aliases)),
+        None => parts.extend(iter::repeat_n(Atom::Absent, right_aliases)),
     }
     Atom::Record(parts)
 }
