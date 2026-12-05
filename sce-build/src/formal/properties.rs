@@ -3082,7 +3082,7 @@ mod tests {
             "Obs1States == {",
             "Obs1Guard(cond, data, event, conf) == Holds(FALSE)\n",
             "Observer1 == INSTANCE AppendixD WITH\n    Root <- Root,\n    States <- Obs1States,\n",
-            "    RunToCompletion <- TRUE,\n    ExitOneByOne <- TRUE\n",
+            "    ExitOneByOne <- TRUE,\n    EntryUpToActive <- TRUE,\n    HistoryEntryInactive <- TRUE\n",
             "    EventName <- Obs1EventName,\n",
             "RECURSIVE Obs1Settle(_)\n",
             "    IF m.phase # \"loop\" \\/ Observer1!MacrostepDone(m) THEN m\n",

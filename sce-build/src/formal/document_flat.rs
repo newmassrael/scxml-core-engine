@@ -1057,10 +1057,20 @@ impl<'a> Flat<'a> {
     }
 
     /// AppendixD.tla's `ComputeEntrySet` of the rows `fired`, each with the
-    /// condition it is taken, under the history values `hist`.
-    fn entry(&self, fired: &[(Cond, usize)], hist: &str, lets: &mut Lets) -> Entry {
+    /// condition it is taken, under the history values `hist`, from the
+    /// machine `active_in`, whose configuration is the one enterStates reads,
+    /// the microstep's exit set gone (docs/adr/0191).
+    fn entry(
+        &self,
+        fired: &[(Cond, usize)],
+        hist: &str,
+        active_in: &str,
+        lets: &mut Lets,
+    ) -> Entry {
         let doc = self.doc;
         let ancestors_part = Cond::atom("EnterAncestors");
+        let up_to_active = Cond::atom("EntryUpToActive");
+        let history_inactive = Cond::atom("HistoryEntryInactive");
         let mut roots: BTreeMap<usize, Cond> = BTreeMap::new();
         let mut path: BTreeMap<usize, Cond> = BTreeMap::new();
         let mut entry = Entry::default();
@@ -1073,15 +1083,36 @@ impl<'a> Flat<'a> {
             for (&y, cond) in &resolved.states {
                 or_in(&mut roots, y, Cond::all([taken.clone(), cond.clone()]));
             }
+            // AppendixD.tla's HistoryEntryInactive: what a history stands for
+            // is entered with no ancestor that is active.
             for (&y, cond) in &resolved.path {
-                or_in(&mut path, y, Cond::all([taken.clone(), cond.clone()]));
+                let inactive = !Cond::all([history_inactive.clone(), self.conf(active_in, y)]);
+                or_in(
+                    &mut path,
+                    y,
+                    Cond::all([taken.clone(), cond.clone(), inactive]),
+                );
             }
             for (&s, at_s) in &resolved.states {
+                // AppendixD.tla's EntryUpToActive: the ancestors that are not
+                // active, up to the scxml element; else up to the domain
+                // computed under `hist`.
+                for a in doc.proper_ancestors(s, doc.root) {
+                    let up = Cond::all([
+                        taken.clone(),
+                        ancestors_part.clone(),
+                        up_to_active.clone(),
+                        at_s.clone(),
+                        !self.conf(active_in, a),
+                    ]);
+                    or_in(&mut path, a, up);
+                }
                 for (d, at_d) in &domain {
                     for a in doc.proper_ancestors(s, *d) {
                         let up = Cond::all([
                             taken.clone(),
                             ancestors_part.clone(),
+                            !up_to_active.clone(),
                             at_s.clone(),
                             at_d.clone(),
                         ]);
@@ -1424,7 +1455,7 @@ impl<'a> Flat<'a> {
             .enumerate()
             .flat_map(|(i, rows)| rows.iter().map(move |&t| (is(i, t), t)))
             .collect();
-        let entry = self.entry(&fired, &hist, &mut lets);
+        let entry = self.entry(&fired, &hist, &fired_machine, &mut lets);
         let (entered, entry_sequence) = self.enter_chain(&mut lets, &fired_machine, &entry);
         let entered = lets.define("entered", entered);
         let entry_sequence = lets.define_typed("entrySeq", STATE_SEQUENCE, entry_sequence);
@@ -1451,7 +1482,7 @@ impl<'a> Flat<'a> {
             None => running,
         };
         let first = doc.initial_of.get(&doc.root).copied().unwrap_or(0);
-        let entry = self.entry(&[(TRUE, first)], "m.hist", &mut lets);
+        let entry = self.entry(&[(TRUE, first)], "m.hist", &begun, &mut lets);
         let (entered, sequence) = self.enter_chain(&mut lets, &begun, &entry);
         let entered = lets.define("entered", entered);
         let sequence = lets.define_typed("entrySeq", STATE_SEQUENCE, sequence);
@@ -2751,8 +2782,8 @@ CallsKeepPreconditions == CanInvoke => \A a \in InvokeAnswers : a.kept
 
 "##;
 
-/// AppendixD.tla's LegalConfiguration, ChildrenExitFirst and
-/// ParentsEnterFirst, over what the flat module holds.
+/// AppendixD.tla's LegalConfiguration, ChildrenExitFirst, ParentsEnterFirst
+/// and EnterOnlyInactive, over what the flat module holds.
 const ORDERS: &str = r##"\* @type: Bool;
 LegalConfiguration ==
     /\ OneChildOfScxml
@@ -2772,6 +2803,13 @@ ChildrenExitFirst ==
 ParentsEnterFirst ==
     \A i, j \in DOMAIN told.entered :
         i < j => <<told.entered[i], told.entered[j]>> \notin DescendantPairs
+
+\* AppendixD.tla's EnterOnlyInactive.
+\* @type: Bool;
+EnterOnlyInactive ==
+    [][\A i \in DOMAIN told'.entered :
+           told'.entered[i] \in configuration =>
+               \E j \in DOMAIN told'.exited : told'.exited[j] = told'.entered[i]]_vars
 
 "##;
 
@@ -3013,6 +3051,9 @@ mod tests {
             "RecordHistory",
             "ExitOneByOne",
             "EnterAncestors",
+            "~(HistoryEntryInactive /\\ ms_fired.conf.s_s01)",
+            "EntryUpToActive",
+            "~ms_fired.conf.s_s0",
             "s_s01 |-> (m.conf.s_s01 /\\ ~DeepHistory)",
             "s_s011 |-> (m.conf.s_s011 /\\ DeepHistory)",
             "s_s012 |-> (m.conf.s_s012 /\\ DeepHistory)",
@@ -3183,6 +3224,7 @@ mod tests {
             "InvokeCut",
             "Call",
             "CallsKeepPreconditions",
+            "EnterOnlyInactive",
         ] {
             assert!(flat.contains(&format!("\n{name} ==")), "{name} in\n{flat}");
         }

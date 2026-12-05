@@ -96,9 +96,10 @@ pub const SEMANTICS_MODULES: [(&str, &str); 8] = [
 ];
 
 /// The parts of Appendix D, each a constant a model of the semantics takes
-/// out by giving it FALSE, and each TRUE in the recommendation: a document's
-/// module declares them, and its configuration gives them.
-pub const PARTS: [&str; 11] = [
+/// out by giving it FALSE, and each TRUE in the recommendation as
+/// docs/adr/0191 amends it: a document's module declares them, and its
+/// configuration gives them.
+pub const PARTS: [&str; 13] = [
     "ExitOrder",
     "EntryOrder",
     "RemoveConflicts",
@@ -110,6 +111,8 @@ pub const PARTS: [&str; 11] = [
     "DoneParallel",
     "RunToCompletion",
     "ExitOneByOne",
+    "EntryUpToActive",
+    "HistoryEntryInactive",
 ];
 
 /// The parts of the value modules (Values.tla, Checked.tla, Map.tla,

@@ -795,6 +795,27 @@ impl Doc<'_> {
         }
     }
 
+    /// addAncestorStatesToEnter for each of `ss`, up to `ancestor`, as
+    /// docs/adr/0191 amends it: an ancestor active in `m` is no state to
+    /// enter, nor a parallel one to fill (AppendixD.tla's `EntryUpToActive`
+    /// and `HistoryEntryInactive`).
+    fn add_inactive_ancestors_of(
+        &self,
+        ss: &[usize],
+        ancestor: usize,
+        acc: &mut Entry,
+        m: &Machine,
+    ) {
+        for &s in ss {
+            let up: Vec<usize> = self
+                .proper_ancestors(s, ancestor)
+                .into_iter()
+                .filter(|a| !m.conf.contains(a))
+                .collect();
+            self.add_each(&up, acc, m);
+        }
+    }
+
     /// addDescendantStatesToEnter for each of `ss`.
     fn add_descendants_of(&self, ss: &[usize], acc: &mut Entry, m: &Machine) {
         for &s in ss {
@@ -821,14 +842,14 @@ impl Doc<'_> {
                 Some(recorded) => {
                     let values: Vec<usize> = recorded.iter().copied().collect();
                     self.add_descendants_of(&values, acc, m);
-                    self.add_ancestors_of(&values, up, acc, m);
+                    self.add_inactive_ancestors_of(&values, up, acc, m);
                 }
                 None => {
                     if let Some(&default) = self.default_of.get(&s) {
                         let row = self.row(default);
                         acc.history_content.insert(up, row.content.clone());
                         self.add_descendants_of(&row.targets, acc, m);
-                        self.add_ancestors_of(&row.targets, up, acc, m);
+                        self.add_inactive_ancestors_of(&row.targets, up, acc, m);
                     }
                 }
             }
@@ -883,7 +904,9 @@ impl Doc<'_> {
 
     /// `EnterStates`: the entry set by the recursion of the recommendation's
     /// computeEntrySet, which AppendixD.tla computes in closed form
-    /// (`ComputeEntrySet`), then each state entered in entry order.
+    /// (`ComputeEntrySet`), the ancestors of the targets those not active up
+    /// to the scxml element (docs/adr/0191), then each state entered in entry
+    /// order.
     /// What was entered, in entry order.
     fn enter_states(&self, ts: &[usize], m: &mut Machine) -> Vec<usize> {
         let mut acc = Entry::default();
@@ -894,8 +917,7 @@ impl Doc<'_> {
                 .effective_targets(&row.targets, m)
                 .into_iter()
                 .collect();
-            let domain = self.transition_domain(t, m);
-            self.add_ancestors_of(&targets, domain, &mut acc, m);
+            self.add_inactive_ancestors_of(&targets, self.root, &mut acc, m);
         }
         let order: Vec<usize> = acc.enter.iter().copied().collect();
         for &s in &order {
