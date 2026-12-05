@@ -40,6 +40,13 @@
 //!   or a concatenation was handed as the `String` it is (E0308). Each pair of
 //!   the four forms is handed to `probe_same` both ways, and each pair of the
 //!   five to the spliced program's `same`, compiled and run.
+//! * A conditional of byte strings written into a machine's bounded byte string
+//!   is one `&[u8]`: each arm that stands in place lent, and where an arm is
+//!   made where it is read (a call's `Vec<u8>`, the bytes of a joined text),
+//!   the arms made owned and the whole lent. Before, each arm was lent, and a
+//!   temporary of an arm was dropped while the arm's slice was still read
+//!   (E0716). Each pair of five byte-string forms is chosen, lowered, spliced,
+//!   compiled and run.
 
 mod common;
 
@@ -442,7 +449,7 @@ fn every_ordering_of_two_texts_reads_each_side_as_a_str() {
 /// made where it is read, the arms are made owned and the whole is lent; a local
 /// assigned one makes each arm owned. Turns red where the conditional-of-texts
 /// arm of `rust_emit_value` (`sce-build/src/forge/expr.rs`) is taken out, or
-/// where `emit_rust_lent_text_choice` lends an arm that is a temporary.
+/// where `emit_rust_lent_choice` lends an arm that is a temporary.
 #[test]
 fn every_conditional_of_two_texts_is_one_type_where_it_is_read() {
     let dir = fixture(&documents());
@@ -740,12 +747,68 @@ fn copied(written: &str) -> String {
     .text
 }
 
+/// The forms of a byte string a machine writes into the bounded byte string it
+/// holds: a `&[u8]` `raw`, the `SceBytes` `blob` it holds, the `Vec<u8>` a call
+/// `made()` answers, a literal that lands as bytes, and a text that stands as
+/// the bytes of its UTF-8, made where it is read.
+static BYTE_FORMS: [Form; 5] = [
+    Form {
+        written: "raw",
+        value: "rc",
+    },
+    Form {
+        written: "blob",
+        value: "rc.2",
+    },
+    Form {
+        written: "made()",
+        value: "beta",
+    },
+    Form {
+        written: "'rc.1'",
+        value: "rc.1",
+    },
+    Form {
+        written: "(word + '~')",
+        value: "rc~",
+    },
+];
+
+/// The names of [`BYTE_FORMS`] typed as the expression layer reads them where a
+/// machine holds a text as the bytes of its UTF-8.
+fn bytes_ctx() -> TypeCtx<'static> {
+    let mut ctx = TypeCtx::new();
+    ctx.insert_var("raw", InferredType::Bytes);
+    ctx.insert_var("blob", InferredType::Bytes);
+    ctx.insert_var("word", InferredType::Str);
+    ctx.insert_var("flag", InferredType::Bool);
+    ctx.insert_func("made", FuncSig::new(Vec::new(), InferredType::Bytes));
+    ctx.texts_stand_as_bytes = true;
+    ctx
+}
+
+/// `written` lowered for Rust where a machine's bounded byte string is written
+/// from it, which copies it through its own constructor.
+fn copied_bytes(written: &str) -> String {
+    transpile_into_copied(
+        written,
+        ExprTarget::Rust,
+        &bytes_ctx(),
+        &HashMap::new(),
+        InferredType::Bytes,
+    )
+    .unwrap_or_else(|refused| panic!("`{written}` does not lower as bytes: {refused}"))
+    .text
+}
+
 /// Every case of the spliced program: each ordering of two of the five forms,
 /// each pair of them handed as they are to `same`, and each pair of them
 /// chosen by `flag` and read by [`choice_conditions`],
 /// assigned to the `String` `held`, written into the machine's bounded text
 /// `copy` as a machine writes one, handed to `same` as an argument, and
-/// written into the destination `out` as a returned text is.
+/// written into the destination `out` as a returned text is; and each pair of
+/// [`BYTE_FORMS`] chosen by `flag` and written into the machine's bounded byte
+/// string `copy_bytes`.
 fn spliced_cases() -> Cases {
     let forms: Vec<&Form> = FORMS.iter().chain(std::iter::once(&FIELD)).collect();
     let mut cases = Cases::new();
@@ -777,17 +840,33 @@ fn spliced_cases() -> Cases {
             &format!("out != ({want})"),
         );
     }
+    let byte_forms: Vec<&Form> = BYTE_FORMS.iter().collect();
+    for (left, right) in pairs(&byte_forms) {
+        cases.push(
+            &format!(
+                "    copy_bytes = HeldBytes::within::<16>(&({}));\n",
+                copied_bytes(&chosen(left, right))
+            ),
+            &format!(
+                "copy_bytes.as_slice() != (if flag {{ &b{:?}[..] }} else {{ &b{:?}[..] }})",
+                left.value, right.value
+            ),
+        );
+    }
     cases
 }
 
 /// A program that holds each name in the Rust type its form has (`word` a
 /// `&str` parameter, `above` a `String` local, `field` the `SceString` a
-/// machine holds a bounded text in) and runs `cases` under `flag` true and
-/// false.
+/// machine holds a bounded text in; `raw` a `&[u8]`, `blob` the `SceBytes` a
+/// machine holds a bounded byte string in, `made` a function that answers a
+/// `Vec<u8>`) and runs `cases` under `flag` true and false.
 fn spliced_program(cases: &Cases) -> String {
     format!(
         "#![allow(unused_assignments, unused_mut, unused_variables)]\n\
          type Held = ::sce_portable_bytes::SceString<16, ::sce_portable_bytes::Inline>;\n\
+         type HeldBytes = ::sce_portable_bytes::SceBytes<16, ::sce_portable_bytes::Inline>;\n\
+         fn made() -> Vec<u8> {{\n    b{made:?}.to_vec()\n}}\n\
          fn same(t: &str, u: &str) -> bool {{\n    t == u\n}}\n\
          fn probe(word: &str, flag: bool) -> usize {{\n\
          \x20   let above: String = String::from({above:?});\n\
@@ -795,20 +874,27 @@ fn spliced_program(cases: &Cases) -> String {
          \x20   let mut held = String::new();\n\
          \x20   let mut copy = Held::new();\n\
          \x20   let mut out = Held::new();\n\
+         \x20   let raw: &[u8] = b{raw:?};\n\
+         \x20   let blob: HeldBytes = HeldBytes::from_slice(b{blob:?}).expect(\"the bytes fit\");\n\
+         \x20   let mut copy_bytes = HeldBytes::new();\n\
          {cases}\
          \x20   0\n\
          }}\n\
          fn main() {{\n    println!(\"{{}} {{}}\", probe({WORD:?}, true), probe({WORD:?}, false));\n}}\n",
         above = FORMS[1].value,
         field = FIELD.value,
+        raw = BYTE_FORMS[0].value,
+        blob = BYTE_FORMS[1].value,
+        made = BYTE_FORMS[2].value,
         cases = cases.text,
     )
 }
 
 /// Every case of the five forms, the `SceString` among them, lowered, spliced,
-/// compiled and run: each ordering answers as the order of `str` does and each
-/// choice is read as the text it chooses wherever it is read or written, so
-/// the program prints 0 under both values of `flag`.
+/// compiled and run: each ordering answers as the order of `str` does, each
+/// choice is read as the text it chooses wherever it is read or written, and
+/// each choice of two byte strings is written whole into a bounded byte
+/// string, so the program prints 0 under both values of `flag`.
 #[test]
 fn every_form_a_machines_bounded_text_among_them_compiles_and_answers_as_str_does() {
     let Some(rustc) = sce_build::toolchain::require_any_or_skip(

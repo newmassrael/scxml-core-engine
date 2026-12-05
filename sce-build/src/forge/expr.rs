@@ -13172,8 +13172,8 @@ pub(crate) fn cpp_literal_elements(written: &str, bytes: bool) -> Option<Option<
 /// A text or a byte string for a place that copies it through its own
 /// checked constructor ([`Position::Copied`]): borrowed whole, as the `&str`
 /// or `&[u8]` the constructor takes, and the arms of a conditional one by one,
-/// since both arms of a Rust `if` must be one type (a conditional of texts as
-/// [`emit_rust_lent_text_choice`] reads it). A text literal is a `&str`
+/// since both arms of a Rust `if` must be one type (as
+/// [`emit_rust_lent_choice`] reads a conditional). A text literal is a `&str`
 /// already; every other value is sliced whole, a variable read included, so a
 /// field of the machine is lent and never moved out of it.
 fn emit_rust_copied(expr: &TypedExpr, expected: InferredType) -> Result<RustExpr, Refusal> {
@@ -13182,60 +13182,59 @@ fn emit_rust_copied(expr: &TypedExpr, expected: InferredType) -> Result<RustExpr
             condition,
             consequent,
             alternate,
-        } if expected == InferredType::Str => {
-            emit_rust_lent_text_choice(expr, condition, consequent, alternate)
-        }
-        ExprKind::Conditional {
-            condition,
-            consequent,
-            alternate,
-        } => Ok(RustExpr::if_else(
-            emit_rust(condition, InferredType::Bool)?,
-            emit_rust_copied(consequent, expected)?,
-            emit_rust_copied(alternate, expected)?,
-        )),
+        } => emit_rust_lent_choice(expr, condition, consequent, alternate, expected),
         ExprKind::StringLit { .. } if expected == InferredType::Str => emit_rust(expr, expected),
         _ => Ok(emit_rust(expr, expected)?.borrowed_whole()),
     }
 }
 
-/// The conditional of texts `whole`, `condition ? consequent : alternate`,
-/// read as the `&str` a copied text is. Each arm is lent where it stands
-/// ([`rust_text_stands_in_place`]): a literal as the `&str` it is, a place
-/// sliced whole. An arm whose text is made where it is read, a concatenation's
-/// `String` or a call's, is a temporary of the arm, which Rust drops when the
-/// arm ends, so no arm can lend it; there each arm is made owned
-/// ([`emit_rust_owned_str`]) and the one `String` the conditional answers is
-/// lent whole, a temporary of the statement that reads it.
-fn emit_rust_lent_text_choice(
+/// The conditional `whole`, `condition ? consequent : alternate`, of texts or
+/// of byte strings (`expected`), read as the `&str` or `&[u8]` a copied value
+/// is. Each arm is lent where it stands ([`rust_stands_in_place`]): a literal as
+/// the slice it is, a place sliced whole. An arm whose value is made where it is
+/// read, a concatenation's `String` or a call's `String` or `Vec<u8>`, is a
+/// temporary of the arm, which Rust drops when the arm ends, so no arm can lend
+/// it; there each arm is made owned, as a place that owns the value makes it
+/// ([`emit_rust_owned_str`], [`emit_rust_owned_bytes`]), and the one value the
+/// conditional answers is lent whole, a temporary of the statement that reads
+/// it.
+fn emit_rust_lent_choice(
     whole: &TypedExpr,
     condition: &TypedExpr,
     consequent: &TypedExpr,
     alternate: &TypedExpr,
+    expected: InferredType,
 ) -> Result<RustExpr, Refusal> {
-    if !rust_text_stands_in_place(whole) {
-        return Ok(emit_rust_owned_str(whole)?.borrowed_whole());
+    if !rust_stands_in_place(whole) {
+        let owned = if expected == InferredType::Bytes {
+            emit_rust_owned_bytes(whole)?
+        } else {
+            emit_rust_owned_str(whole)?
+        };
+        return Ok(owned.borrowed_whole());
     }
     Ok(RustExpr::if_else(
         emit_rust(condition, InferredType::Bool)?,
-        emit_rust_copied(consequent, InferredType::Str)?,
-        emit_rust_copied(alternate, InferredType::Str)?,
+        emit_rust_copied(consequent, expected)?,
+        emit_rust_copied(alternate, expected)?,
     ))
 }
 
-/// Whether the text `expr` is read where it stands, so a borrow of it outlives
-/// the arm of a conditional it is in: a literal, a place a name reads (a
-/// parameter, a local, a field, the fragment a rename wrote for a variable), or
-/// a conditional of such. A concatenation, a call or an element read is a value
-/// made where it is read.
-fn rust_text_stands_in_place(expr: &TypedExpr) -> bool {
+/// Whether the text or byte string `expr` is read where it stands, so a borrow
+/// of it outlives the arm of a conditional it is in: a literal, a place a name
+/// reads (a parameter, a local, a field, the fragment a rename wrote for a
+/// variable), the bytes of a text that stands so, or a conditional of such. A
+/// concatenation, a call or an element read is a value made where it is read.
+fn rust_stands_in_place(expr: &TypedExpr) -> bool {
     match &expr.kind {
         ExprKind::Conditional {
             consequent,
             alternate,
             ..
-        } => rust_text_stands_in_place(consequent) && rust_text_stands_in_place(alternate),
+        } => rust_stands_in_place(consequent) && rust_stands_in_place(alternate),
+        ExprKind::BytesView { source, .. } => rust_stands_in_place(source),
         ExprKind::StringLit { .. }
+        | ExprKind::BytesLit { .. }
         | ExprKind::Ident(_)
         | ExprKind::Member { .. }
         | ExprKind::Raw(_) => true,
@@ -13473,7 +13472,7 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
         // Both arms of a Rust `if` are one type, and a text is one of several: a
         // `&str` parameter or literal, a `String` local or concatenation, a
         // record's `SceString` field. A conditional of texts read as a value is
-        // the `&str` a copied text is ([`emit_rust_lent_text_choice`]), which
+        // the `&str` a copied text is ([`emit_rust_lent_choice`]), which
         // every reader of a text takes: an equality's other side, a `&str`
         // parameter, a `format!` part, the destination a returned text is
         // written into. A place that owns the text reads each arm by its own
@@ -13485,7 +13484,7 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             consequent,
             alternate,
         } if expr.ty == InferredType::Str && !is_rust_delay_text(expr) => {
-            emit_rust_lent_text_choice(expr, condition, consequent, alternate)?
+            emit_rust_lent_choice(expr, condition, consequent, alternate, InferredType::Str)?
         }
         ExprKind::Conditional {
             condition,
@@ -19748,7 +19747,7 @@ mod tests {
     /// where it is read, the arms are made owned and the whole is lent. A place
     /// that owns the text makes each arm owned. Turns red where the
     /// conditional-of-texts arm of `rust_emit_value` is taken out, or where
-    /// `emit_rust_lent_text_choice` lends an arm that is a temporary.
+    /// `emit_rust_lent_choice` lends an arm that is a temporary.
     #[test]
     fn rust_reads_a_conditional_of_texts_as_one_str() {
         let mut ctx = TypeCtx::new();
@@ -19811,6 +19810,45 @@ mod tests {
         assert_eq!(
             made.text,
             "&(if flag { \"rc\".to_string() } else { format!(\"{}{}\", word, \"~\").to_string() })[..]"
+        );
+    }
+
+    /// A conditional of byte strings written into a place that copies it is the
+    /// `&[u8]` a copied byte string is: each arm that stands in place lent, and
+    /// where an arm is a byte string made where it is read (a call's `Vec<u8>`,
+    /// the bytes of a joined text), the arms made owned and the whole lent, since
+    /// Rust drops a temporary of an arm when the arm ends (E0716). Turns red
+    /// where `emit_rust_copied` lends each arm of a conditional of byte strings.
+    #[test]
+    fn rust_copies_a_conditional_of_byte_strings_as_one_slice() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("raw", InferredType::Bytes);
+        ctx.insert_var("word", InferredType::Str);
+        ctx.insert_var("flag", InferredType::Bool);
+        ctx.insert_func("made", FuncSig::new(Vec::new(), InferredType::Bytes));
+        ctx.texts_stand_as_bytes = true;
+        let copied = |expr: &str| {
+            transpile_into_copied(
+                expr,
+                ExprTarget::Rust,
+                &ctx,
+                &empty_renames(),
+                InferredType::Bytes,
+            )
+            .expect("the conditional lowers where it is copied")
+            .text
+        };
+        assert_eq!(
+            copied("flag ? raw : 'xy'"),
+            "if flag { &raw[..] } else { &b\"xy\"[..] }"
+        );
+        assert_eq!(
+            copied("flag ? made() : 'xy'"),
+            "&(if flag { made().to_vec() } else { b\"xy\".to_vec() })[..]"
+        );
+        assert_eq!(
+            copied("flag ? raw : word + '~'"),
+            "&(if flag { raw.to_vec() } else { format!(\"{}{}\", word, \"~\").as_bytes().to_vec() })[..]"
         );
     }
 
