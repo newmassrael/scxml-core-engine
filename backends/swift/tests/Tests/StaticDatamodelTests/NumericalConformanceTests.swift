@@ -4650,6 +4650,112 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
     }}
 
+// MARK: - algorithm: orset_union_t1_en6_uint64_b13_merge_entries1024
+
+@Test func orsetUnionT1En6Uint64B13MergeEntries1024MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "orset_union_t1_en6_uint64_b13_merge_entries1024") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleArray(args[0]).map { element in
+            OrsetEntryT1En6Uint64Payload(
+                element: try oracleInteger(element.member("element"), as: UInt64.self),
+                wallTime: try oracleInteger(element.member("wallTime"), as: Int64.self),
+                counter: try oracleInteger(element.member("counter"), as: UInt32.self),
+                nodeId: try oracleInteger(element.member("nodeId"), as: UInt64.self)
+            )
+        }
+        let arg1 = try oracleArray(args[1]).map { element in
+            OrsetEntryT1En6Uint64Payload(
+                element: try oracleInteger(element.member("element"), as: UInt64.self),
+                wallTime: try oracleInteger(element.member("wallTime"), as: Int64.self),
+                counter: try oracleInteger(element.member("counter"), as: UInt32.self),
+                nodeId: try oracleInteger(element.member("nodeId"), as: UInt64.self)
+            )
+        }
+        let outcome = Result { try OrsetUnionT1En6Uint64B13MergeEntries1024.orsetUnionT1En6Uint64B13MergeEntries1024(arg0, arg1) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "orset_union_t1_en6_uint64_b13_merge_entries1024")
+            case .failure(let error):
+                Issue.record("orset_union_t1_en6_uint64_b13_merge_entries1024: the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("orset_union_t1_en6_uint64_b13_merge_entries1024: the case expects a failure, got \(value)")
+            }
+            continue
+        }
+        guard case .success(let returned) = outcome else {
+            Issue.record("orset_union_t1_en6_uint64_b13_merge_entries1024: the case expects a value, got \(outcome)")
+            continue
+        }
+        let expected = try oracleArray(testCase.member("expected"))
+        #expect(returned.count == expected.count, "orset_union_t1_en6_uint64_b13_merge_entries1024 length")
+        for k in expected.indices where k < returned.count {
+            let e = expected[k]
+            let expectedElement = try oracleInteger(e.member("element"), as: UInt64.self)
+            #expect(returned[k].element == expectedElement, "orset_union_t1_en6_uint64_b13_merge_entries1024.element")
+            let expectedWallTime = try oracleInteger(e.member("wallTime"), as: Int64.self)
+            #expect(returned[k].wallTime == expectedWallTime, "orset_union_t1_en6_uint64_b13_merge_entries1024.wallTime")
+            let expectedCounter = try oracleInteger(e.member("counter"), as: UInt32.self)
+            #expect(returned[k].counter == expectedCounter, "orset_union_t1_en6_uint64_b13_merge_entries1024.counter")
+            let expectedNodeId = try oracleInteger(e.member("nodeId"), as: UInt64.self)
+            #expect(returned[k].nodeId == expectedNodeId, "orset_union_t1_en6_uint64_b13_merge_entries1024.nodeId")
+        }
+    }}
+
+// MARK: - algorithm: orset_union_t1_en6_uint32_b13_merge_entries4
+
+@Test func orsetUnionT1En6Uint32B13MergeEntries4MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "orset_union_t1_en6_uint32_b13_merge_entries4") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleArray(args[0]).map { element in
+            OrsetEntryT1En6Uint32Payload(
+                element: try oracleInteger(element.member("element"), as: UInt32.self),
+                wallTime: try oracleInteger(element.member("wallTime"), as: Int64.self),
+                counter: try oracleInteger(element.member("counter"), as: UInt32.self),
+                nodeId: try oracleInteger(element.member("nodeId"), as: UInt64.self)
+            )
+        }
+        let arg1 = try oracleArray(args[1]).map { element in
+            OrsetEntryT1En6Uint32Payload(
+                element: try oracleInteger(element.member("element"), as: UInt32.self),
+                wallTime: try oracleInteger(element.member("wallTime"), as: Int64.self),
+                counter: try oracleInteger(element.member("counter"), as: UInt32.self),
+                nodeId: try oracleInteger(element.member("nodeId"), as: UInt64.self)
+            )
+        }
+        let outcome = Result { try OrsetUnionT1En6Uint32B13MergeEntries4.orsetUnionT1En6Uint32B13MergeEntries4(arg0, arg1) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "orset_union_t1_en6_uint32_b13_merge_entries4")
+            case .failure(let error):
+                Issue.record("orset_union_t1_en6_uint32_b13_merge_entries4: the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("orset_union_t1_en6_uint32_b13_merge_entries4: the case expects a failure, got \(value)")
+            }
+            continue
+        }
+        guard case .success(let returned) = outcome else {
+            Issue.record("orset_union_t1_en6_uint32_b13_merge_entries4: the case expects a value, got \(outcome)")
+            continue
+        }
+        let expected = try oracleArray(testCase.member("expected"))
+        #expect(returned.count == expected.count, "orset_union_t1_en6_uint32_b13_merge_entries4 length")
+        for k in expected.indices where k < returned.count {
+            let e = expected[k]
+            let expectedElement = try oracleInteger(e.member("element"), as: UInt32.self)
+            #expect(returned[k].element == expectedElement, "orset_union_t1_en6_uint32_b13_merge_entries4.element")
+            let expectedWallTime = try oracleInteger(e.member("wallTime"), as: Int64.self)
+            #expect(returned[k].wallTime == expectedWallTime, "orset_union_t1_en6_uint32_b13_merge_entries4.wallTime")
+            let expectedCounter = try oracleInteger(e.member("counter"), as: UInt32.self)
+            #expect(returned[k].counter == expectedCounter, "orset_union_t1_en6_uint32_b13_merge_entries4.counter")
+            let expectedNodeId = try oracleInteger(e.member("nodeId"), as: UInt64.self)
+            #expect(returned[k].nodeId == expectedNodeId, "orset_union_t1_en6_uint32_b13_merge_entries4.nodeId")
+        }
+    }}
+
 // MARK: - algorithm: lww_write
 
 @Test func lwwWriteMatchesReference() throws {
@@ -16281,6 +16387,72 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     #expect(try oracleText(fields[3].member("name")) == "nodeId", "orset_entry field 3 name")
     let expected3 = try oracleNumberText(fields[3].member("value"))
     #expect(String(payload.nodeId) == expected3, "orset_entry.nodeId")
+}
+
+// MARK: - event-schema: orset_entry_t1_en6_uint64
+
+@Test func orsetEntryT1En6Uint64MatchesReference() throws {
+
+    let spec = try oracleSpec("event_schemas", "orset_entry_t1_en6_uint64")
+    let fields = try oracleArray(spec.member("fields"))
+
+    // Count first: a payload that gained or lost a field without the manifest moving
+    // would otherwise satisfy every assertion below.
+    #expect(fields.count == 4, "orset_entry_t1_en6_uint64: oracle field count")
+    #expect(OrsetEntryT1En6Uint64.eventName == "merge.orset_entry", "orset_entry_t1_en6_uint64: event name")
+
+    let payload = OrsetEntryT1En6Uint64Payload(
+        element: 42,
+        wallTime: 1727000000400,
+        counter: 3,
+        nodeId: 7
+    )
+
+    #expect(try oracleText(fields[0].member("name")) == "element", "orset_entry_t1_en6_uint64 field 0 name")
+    let expected0 = try oracleNumberText(fields[0].member("value"))
+    #expect(String(payload.element) == expected0, "orset_entry_t1_en6_uint64.element")
+    #expect(try oracleText(fields[1].member("name")) == "wallTime", "orset_entry_t1_en6_uint64 field 1 name")
+    let expected1 = try oracleNumberText(fields[1].member("value"))
+    #expect(String(payload.wallTime) == expected1, "orset_entry_t1_en6_uint64.wallTime")
+    #expect(try oracleText(fields[2].member("name")) == "counter", "orset_entry_t1_en6_uint64 field 2 name")
+    let expected2 = try oracleNumberText(fields[2].member("value"))
+    #expect(String(payload.counter) == expected2, "orset_entry_t1_en6_uint64.counter")
+    #expect(try oracleText(fields[3].member("name")) == "nodeId", "orset_entry_t1_en6_uint64 field 3 name")
+    let expected3 = try oracleNumberText(fields[3].member("value"))
+    #expect(String(payload.nodeId) == expected3, "orset_entry_t1_en6_uint64.nodeId")
+}
+
+// MARK: - event-schema: orset_entry_t1_en6_uint32
+
+@Test func orsetEntryT1En6Uint32MatchesReference() throws {
+
+    let spec = try oracleSpec("event_schemas", "orset_entry_t1_en6_uint32")
+    let fields = try oracleArray(spec.member("fields"))
+
+    // Count first: a payload that gained or lost a field without the manifest moving
+    // would otherwise satisfy every assertion below.
+    #expect(fields.count == 4, "orset_entry_t1_en6_uint32: oracle field count")
+    #expect(OrsetEntryT1En6Uint32.eventName == "merge.orset_entry", "orset_entry_t1_en6_uint32: event name")
+
+    let payload = OrsetEntryT1En6Uint32Payload(
+        element: 42,
+        wallTime: 1727000000400,
+        counter: 3,
+        nodeId: 7
+    )
+
+    #expect(try oracleText(fields[0].member("name")) == "element", "orset_entry_t1_en6_uint32 field 0 name")
+    let expected0 = try oracleNumberText(fields[0].member("value"))
+    #expect(String(payload.element) == expected0, "orset_entry_t1_en6_uint32.element")
+    #expect(try oracleText(fields[1].member("name")) == "wallTime", "orset_entry_t1_en6_uint32 field 1 name")
+    let expected1 = try oracleNumberText(fields[1].member("value"))
+    #expect(String(payload.wallTime) == expected1, "orset_entry_t1_en6_uint32.wallTime")
+    #expect(try oracleText(fields[2].member("name")) == "counter", "orset_entry_t1_en6_uint32 field 2 name")
+    let expected2 = try oracleNumberText(fields[2].member("value"))
+    #expect(String(payload.counter) == expected2, "orset_entry_t1_en6_uint32.counter")
+    #expect(try oracleText(fields[3].member("name")) == "nodeId", "orset_entry_t1_en6_uint32 field 3 name")
+    let expected3 = try oracleNumberText(fields[3].member("value"))
+    #expect(String(payload.nodeId) == expected3, "orset_entry_t1_en6_uint32.nodeId")
 }
 
 // MARK: - event-schema: field_version
