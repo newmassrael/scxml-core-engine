@@ -84,8 +84,8 @@ struct Row {
     history: Option<RowHistory>,
 }
 
-/// The entries a row reads: those of a `kind` and an `action`, or what an
-/// entry of a `kind` was `told`.
+/// The entries a row reads: those of a `kind` and an `action`, every entry of
+/// a `kind` whatever its action, or what an entry of a `kind` was `told`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RowEntry {
@@ -245,6 +245,9 @@ enum Rule {
 enum Reads {
     /// The entries of a kind and an action.
     Entry { kind: String, action: String },
+    /// Every entry of a kind that no row of its kind and action reads: a
+    /// world call's action is the name its seam gives the call.
+    Kind { kind: String },
     /// What an entry of a kind was told, by the told action.
     Told { kind: String, told: String },
 }
@@ -253,6 +256,7 @@ impl std::fmt::Display for Reads {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Reads::Entry { kind, action } => write!(f, "a `{kind}` entry of action `{action}`"),
+            Reads::Kind { kind } => write!(f, "every `{kind}` entry"),
             Reads::Told { kind, told } => write!(f, "what a `{kind}` entry was told as `{told}`"),
         }
     }
@@ -378,10 +382,13 @@ impl Mapping {
                     kind: row.entry.kind,
                     told,
                 },
-                _ => {
+                (None, None) => Reads::Kind {
+                    kind: row.entry.kind,
+                },
+                (Some(_), Some(_)) => {
                     problems.push(format!(
                         "rows[{at}]: a row reads the entries of an `action` or what an entry \
-                         was `told`, one of the two"
+                         was `told`, not both"
                     ));
                     continue;
                 }
@@ -420,11 +427,17 @@ impl Mapping {
         })
     }
 
-    /// The rule that reads the entries of `kind` and `action`.
+    /// The rule that reads the entries of `kind` and `action`: the row of
+    /// both, or else the row of the kind alone.
     fn entry_rule(&self, kind: &str, action: &str) -> Option<&Rule> {
         self.rules
             .iter()
             .find(|read| matches!(&read.reads, Reads::Entry { kind: k, action: a } if k == kind && a == action))
+            .or_else(|| {
+                self.rules
+                    .iter()
+                    .find(|read| matches!(&read.reads, Reads::Kind { kind: k } if k == kind))
+            })
             .map(|read| &read.rule)
     }
 
@@ -458,11 +471,15 @@ struct DeploymentWire {
     actors: Vec<ActorWire>,
 }
 
+/// An actor of a deployment. An invocation actor (docs/SCE_SIM_HOST.md
+/// section 2.5) is neither an owner nor a poster of the history: what its
+/// step tells is its machine's, named by the entry's `args.session`.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum ActorKind {
     Machine,
     Poster,
+    Invocation,
 }
 
 #[derive(Deserialize)]
@@ -524,6 +541,7 @@ impl Deployments {
                 match wired.kind {
                     ActorKind::Machine => machines.push(actor),
                     ActorKind::Poster => posters.push(actor),
+                    ActorKind::Invocation => {}
                 }
                 numbered.extend(wired.inputs.iter().map(|input| input.input));
             }
@@ -1072,11 +1090,24 @@ mod tests {
     #[test]
     fn the_mapping_compiled_in_reads_every_row() {
         let mapping = Mapping::compiled_in().expect("the mapping compiled in is read");
-        assert_eq!(mapping.rules.len(), 6, "{mapping:?}");
+        assert_eq!(mapping.rules.len(), 9, "{mapping:?}");
         assert_eq!(mapping.promise, "InboxService");
         assert!(!mapping.closes);
         assert_eq!(mapping.whole, vec!["quiescent".to_string()]);
         assert!(mapping.reads_told_of("machine"));
+        assert!(mapping.reads_told_of("host_invocation"));
+        assert!(matches!(
+            mapping.entry_rule("world_call", "attempt"),
+            Some(Rule::Nothing)
+        ));
+        assert!(matches!(
+            mapping.told_rule("host_invocation", "Enter"),
+            Some(Rule::Enqueue {
+                item: Item::Field(Field::Told(_)),
+                source: Source::Posted,
+                ..
+            })
+        ));
         assert!(matches!(
             mapping.entry_rule("time", "Advance"),
             Some(Rule::Nothing)
@@ -1105,6 +1136,81 @@ mod tests {
         let mut mapping: Value = serde_json::from_str(MAPPING_JSON).expect("the mapping is JSON");
         mapping["history"]["version"] = Value::from(HISTORY_FORMAT_VERSION + 1);
         assert!(Mapping::parse(&mapping.to_string()).is_err());
+    }
+
+    /// A row that reads an `action` and what an entry was `told` at once is
+    /// refused; one that names neither reads every entry of its kind. Red if
+    /// the reader takes the first, or reads the second as no row.
+    #[test]
+    fn a_row_reads_an_action_or_what_was_told_or_its_kind_alone() {
+        let mut mapping: Value = serde_json::from_str(MAPPING_JSON).expect("the mapping is JSON");
+        mapping["rows"][0]["entry"]["told"] = Value::from("Enter");
+        let problems = Mapping::parse(&mapping.to_string()).expect_err("a row of both");
+        assert!(
+            problems.iter().any(|problem| problem.contains("not both")),
+            "{problems:?}"
+        );
+        let mapping = Mapping::compiled_in().expect("the mapping compiled in is read");
+        assert!(matches!(
+            mapping.entry_rule("world_call", "any_call_a_seam_names"),
+            Some(Rule::Nothing)
+        ));
+        assert!(mapping.entry_rule("link", "Deliver").is_none());
+    }
+
+    /// A world call's answer, written after its machine's step, is no action
+    /// of the promise and reads no clock. Red if the judge refuses the entry,
+    /// or counts it as an operation of the door.
+    #[test]
+    fn a_world_call_is_no_operation_of_the_door() {
+        let world_call = r#"{"kind": "world_call", "actor": 0, "module": "Latch", "action": "attempt", "args": {"result": "set", "held": true}, "offered": {"actors": 1, "alternatives": 2}}"#;
+        let entries = [
+            begin(1, 0),
+            decide(0, TAKEN),
+            step(r#"{"action": "Enter", "input": 0}"#),
+            world_call.to_string(),
+        ];
+        assert_eq!(judged(&entries, QUIESCENT), Ok(2));
+    }
+
+    /// The ending of a host invocation `told`, of the machine its `args` name.
+    fn ending(told: &str) -> String {
+        format!(
+            r#"{{"kind": "host_invocation", "actor": 2, "module": "HostInvocation", "action": "Complete", "args": {{"session": 0, "type": "x-job", "invoke": "job", "data": "{{}}"}}, "offered": {{"actors": 1, "alternatives": 1}}, "told": [{told}]}}"#
+        )
+    }
+
+    /// What the ending of a host invocation tells is its machine's, the
+    /// session its `args` name: the input that entered before the ending, and
+    /// the ending as an event of the machine's own. Red if the judge reads the
+    /// actor as the session, or does not read what the ending told.
+    #[test]
+    fn what_an_invocation_s_ending_tells_is_its_machine_s() {
+        let entries = [
+            begin(1, 0),
+            decide(0, TAKEN),
+            ending(r#"{"action": "Enter", "input": 0}, {"action": "Own"}"#),
+        ];
+        assert_eq!(judged(&entries, QUIESCENT), Ok(3));
+        not_a_behaviour(judged(
+            &[ending(r#"{"action": "Enter", "input": 1}"#)],
+            SCRIPT_END,
+        ));
+    }
+
+    /// An invocation actor is listed in its deployment's order and is neither
+    /// a machine nor a poster of the history. Red if the reader refuses the
+    /// kind, or counts it among the posters.
+    #[test]
+    fn an_invocation_actor_is_neither_a_machine_nor_a_poster() {
+        let with = DEPLOYMENTS.replace(
+            r#"{"kind": "poster", "inputs": [{"input": 0}, {"input": 1}]}"#,
+            r#"{"kind": "poster", "inputs": [{"input": 0}, {"input": 1}]}, {"kind": "invocation"}"#,
+        );
+        let deployments = Deployments::parse(&with).expect("the deployments are read");
+        let deployment = deployments.named("one_and_one").expect("listed");
+        assert_eq!(deployment.machines, vec![0]);
+        assert_eq!(deployment.posters, vec![1]);
     }
 
     #[test]

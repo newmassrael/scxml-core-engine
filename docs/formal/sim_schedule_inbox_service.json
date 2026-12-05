@@ -1,5 +1,5 @@
 {
-  "about": "How a simulation schedule (schemas/sce-sim-schedule.v1.schema.json; docs/SCE_SIM_HOST.md) is read as a behaviour of the promise docs/formal/InboxService.tla (docs/adr/0178, D7), and as the inbox history (tests/forge/conformance/inbox_history.schema.json) that `sce-codegen check-inbox-history` holds linearizable to that promise (docs/adr/0147, D3). Each row names the entries it reads, by `kind` and `action` or by what a machine step `told`, the action of the promise each is, with its arguments as members of the entry, and the operation of the history it is. A machine's actor number is its session; a poster's actor number is its place among the history's posters, which lists them in actor order. The history reads the clock as a count of readings, one at each door entry and two at each told action, in the order of the schedule: a door entry is one reading of its post (`Begin` its invocation, `Post` its return), and a told action is a call of the owner invoked and returned within its machine's step. Time entries read no clock and are no action of the promise. A post begun and not decided when the run ends is a pending call, and is left out of the history, which a pending call constrains nothing in. An own event's item is past every input's: the count of the deployment's inputs, plus the number of own events told before it in the run. The schedule's `end` is no action of the promise; a run whose end is one `history.whole` names is a whole run, every input a post took entered, and any other was cut short, its history judged as the start of a run. `sce-codegen formal schedules` reads a schedule through these rows, and refuses one that is not a behaviour of the promise as `formal/schedule-not-a-behaviour` (docs/adr/0178, A12).",
+  "about": "How a simulation schedule (schemas/sce-sim-schedule.v1.schema.json; docs/SCE_SIM_HOST.md) is read as a behaviour of the promise docs/formal/InboxService.tla (docs/adr/0178, D7), and as the inbox history (tests/forge/conformance/inbox_history.schema.json) that `sce-codegen check-inbox-history` holds linearizable to that promise (docs/adr/0147, D3). Each row names the entries it reads, by `kind` and `action`, by `kind` alone, or by what an entry of a `kind` was `told` (a machine step, or the ending of a host invocation, which tells what entered its machine's queue as the machine's own step does, the machine being the entry's `args.session`), the action of the promise each is, with its arguments as members of the entry, and the operation of the history it is. A machine's actor number is its session; a poster's actor number is its place among the history's posters, which lists them in actor order. The history reads the clock as a count of readings, one at each door entry and two at each told action, in the order of the schedule: a door entry is one reading of its post (`Begin` its invocation, `Post` its return), and a told action is a call of the owner invoked and returned within its machine's step. Time entries and world calls read no clock and are no action of the promise: a world call is answered within its machine's step, whose `told` the machine entry before it holds. A post begun and not decided when the run ends is a pending call, and is left out of the history, which a pending call constrains nothing in. An own event's item is past every input's: the count of the deployment's inputs, plus the number of own events told before it in the run. The schedule's `end` is no action of the promise; a run whose end is one `history.whole` names is a whole run, every input a post took entered, and any other was cut short, its history judged as the start of a run. `sce-codegen formal schedules` reads a schedule through these rows, and refuses one that is not a behaviour of the promise as `formal/schedule-not-a-behaviour` (docs/adr/0178, A12).",
   "version": 1,
   "schedule": "sce-sim-schedule",
   "promise": "InboxService",
@@ -123,6 +123,56 @@
       },
       "promise": null,
       "history": null
+    },
+    {
+      "entry": {
+        "kind": "world_call"
+      },
+      "promise": null,
+      "history": null
+    },
+    {
+      "entry": {
+        "kind": "host_invocation",
+        "told": "Enter"
+      },
+      "promise": {
+        "action": "Enter",
+        "session": "args.session",
+        "input": "told.input"
+      },
+      "history": {
+        "side": "owner",
+        "call": "enqueue",
+        "session": "args.session",
+        "item": "told.input",
+        "source": "posted",
+        "readings": [
+          "invoked",
+          "returned"
+        ]
+      }
+    },
+    {
+      "entry": {
+        "kind": "host_invocation",
+        "told": "Own"
+      },
+      "promise": {
+        "action": "Own",
+        "session": "args.session"
+      },
+      "history": {
+        "side": "owner",
+        "call": "enqueue",
+        "session": "args.session",
+        "item": "own",
+        "source": "own",
+        "readings": [
+          "invoked",
+          "returned"
+        ]
+      }
     }
   ],
   "enter": "The promise's `Enter` may take several inputs of several sessions at once; a run of told `Enter`s of one machine step, with no other told action between them, is one `Enter` of the promise, and an `Enter` told before an `Own` of the same step is the drain the `Own` makes (its `entered'` is every arrival before it)."
