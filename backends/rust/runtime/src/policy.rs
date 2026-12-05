@@ -1074,6 +1074,36 @@ pub trait StatePolicy: Sized + 'static {
         Ok(())
     }
 
+    /// Whether a run trace says the data of `event`, an event whose data the
+    /// document's model gives a type (docs/adr/0156, D17): an event of a
+    /// `sce-static` document whose schema declares fields. The trace port
+    /// (`set_trace_port`, of the `trace-port` feature) says the data its
+    /// delivery carried of such an event, and `null` of every other. The
+    /// default is a machine none of whose events the model gives data.
+    #[cfg(feature = "std")]
+    fn traces_event_data(_event: Self::Event) -> bool {
+        false
+    }
+
+    /// The machine's variables as a run trace says them once a step is over
+    /// (docs/adr/0156, D17): the JSON object of each `<data>` by its id with
+    /// its value in the form a saved state writes it, for a machine whose state
+    /// a saved state holds; none for any other, which is the default. Asked of
+    /// a machine with a trace port set, once each step is over.
+    #[cfg(feature = "std")]
+    fn trace_datamodel(&self) -> Option<String> {
+        None
+    }
+
+    /// Tell `tell` each call of the host's acts made since the host was last
+    /// asked, oldest first, by the act's name with its arguments in the saved
+    /// form, or with none for an act of no argument: the calls a run trace says
+    /// a step made (docs/adr/0156, D17). Asked of a machine with a trace port
+    /// set, once each step is over. The default, a machine with no host, tells
+    /// none.
+    #[cfg(feature = "std")]
+    fn told_calls(&mut self, _tell: &mut dyn FnMut(&'static str, Option<&str>)) {}
+
     /// The door of data a host lends with its event
     /// ([`Engine::process_event_with`](crate::Engine::process_event_with);
     /// docs/adr/0124, D2): hold it to what a `std` build's `lift_event_payload`

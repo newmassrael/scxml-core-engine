@@ -15,6 +15,13 @@
 //! entered them, and the configuration it left. The macrosteps are the runs of
 //! steps from a start or an external event to the next one.
 //!
+//! Beside what it took, a step says the data the model holds (docs/adr/0156,
+//! D17): the machine's variables once it is over, in the saved form a saved
+//! state writes them in, where the machine writes one (a `sce-static` machine
+//! whose state a saved state holds); the data of the event an event step
+//! took, as its delivery carried it, for an event whose data the model gives a
+//! type; and the calls of the host it made, as the host tells them.
+//!
 //! What the port is told is written in the one run trace format every lane
 //! writes ([`RunTrace::to_json`], `tests/forge/conformance/run_trace.schema.json`,
 //! read by `sce-build`'s `run_trace`), and `sce-codegen formal traces` judges
@@ -35,8 +42,9 @@
 use crate::json::push_escaped;
 
 /// The version of the run trace format [`RunTrace::to_json`] writes, the
-/// `TRACE_FORMAT_VERSION` its reader in `sce-build` checks.
-pub const TRACE_FORMAT_VERSION: u64 = 1;
+/// `TRACE_FORMAT_VERSION` its reader in `sce-build` checks: 2, each step
+/// with its data (docs/adr/0156, D17).
+pub const TRACE_FORMAT_VERSION: u64 = 2;
 
 /// The lane this runtime is, as a run trace names it.
 pub const LANE: &str = "rust";
@@ -82,6 +90,17 @@ pub struct Fired {
     pub index: u32,
 }
 
+/// A call of the host a step made (an `<sce:action>`), as the host told it
+/// (docs/adr/0156, D17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceCall {
+    /// The act's name, as the document writes it.
+    pub name: &'static str,
+    /// Its arguments, the JSON object of them in the saved form; none for an
+    /// act of no argument.
+    pub arguments: Option<String>,
+}
+
 /// One step a run took, as the port is told it.
 ///
 /// Each kind says what the run trace format asks of it and no more: a start
@@ -98,6 +117,10 @@ pub struct TraceStep {
     /// which is not the name of the event of the document it matched when a
     /// door resolved a longer name, or one the document never writes, to it.
     pub event: Option<String>,
+    /// The data of the event an event step took, the JSON its delivery
+    /// carried, for an event whose data the model gives a type; none for
+    /// another event, and for a delivery of such an event that carried none.
+    pub data: Option<String>,
     /// The transitions the step's microstep took, in the order they were
     /// selected.
     pub fired: Vec<Fired>,
@@ -109,18 +132,27 @@ pub struct TraceStep {
     pub configuration: Vec<&'static str>,
     /// The top-level `<final>` the run ended in, of a stop that ends one.
     pub outcome: Option<&'static str>,
+    /// The machine's variables once the step was over, the JSON object of
+    /// them in the saved form; none for a machine that writes no saved form of
+    /// them, at every step of its run.
+    pub datamodel: Option<String>,
+    /// The calls of the host the step made, in the order it made them.
+    pub called: Vec<TraceCall>,
 }
 
 impl TraceStep {
-    fn opened(kind: StepKind, event: Option<String>) -> TraceStep {
+    fn opened(kind: StepKind, event: Option<String>, data: Option<String>) -> TraceStep {
         TraceStep {
             kind,
             event,
+            data,
             fired: Vec::new(),
             exited: Vec::new(),
             entered: Vec::new(),
             configuration: Vec::new(),
             outcome: None,
+            datamodel: None,
+            called: Vec::new(),
         }
     }
 
@@ -139,6 +171,8 @@ impl TraceStep {
                 if self.kind != StepKind::Eventless {
                     out.push_str(", \"event\": ");
                     push_text(&mut out, self.event.as_deref().unwrap_or_default());
+                    out.push_str(", \"data\": ");
+                    push_json(&mut out, self.data.as_deref());
                 }
                 out.push_str(", \"fired\": [");
                 for (at, fired) in self.fired.iter().enumerate() {
@@ -165,9 +199,42 @@ impl TraceStep {
                 }
             }
         }
-        out.push('}');
+        out.push_str(", \"datamodel\": ");
+        push_json(&mut out, self.datamodel.as_deref());
+        out.push_str(", \"called\": [");
+        for (at, call) in self.called.iter().enumerate() {
+            if at > 0 {
+                out.push_str(", ");
+            }
+            out.push_str("{\"name\": ");
+            push_text(&mut out, call.name);
+            out.push_str(", \"arguments\": ");
+            push_json(&mut out, call.arguments.as_deref());
+            out.push('}');
+        }
+        out.push_str("]}");
         out
     }
+}
+
+/// `json`, a JSON text already written, or `null` for none.
+fn push_json(out: &mut String, json: Option<&str>) {
+    out.push_str(json.unwrap_or("null"));
+}
+
+/// The data a delivery carried, `text`, as a step says it: the JSON value it
+/// is, written again, or none for a delivery that carried nothing. A text that
+/// is no JSON is said as the string it is, which the reader of the format
+/// refuses where it reads an object: the step says what came, and does not
+/// guess at what was meant.
+fn said_data(text: &str) -> Option<String> {
+    if text.is_empty() {
+        return None;
+    }
+    Some(match crate::json::parse(text) {
+        Ok(value) => crate::json::write(&value),
+        Err(_) => crate::json::quote(text),
+    })
 }
 
 fn push_text(out: &mut String, text: &str) {
@@ -245,6 +312,9 @@ pub(crate) struct Recorder {
     /// The name the event being taken was taken under, when it is not its
     /// member's own: what the event step it opens names.
     taken: Option<String>,
+    /// The data the event being taken carried, as the event step it opens
+    /// says it ([`taken_under`](Self::taken_under)).
+    taken_data: Option<String>,
 }
 
 impl Recorder {
@@ -254,6 +324,7 @@ impl Recorder {
             port: None,
             step: None,
             taken: None,
+            taken_data: None,
         }
     }
 
@@ -262,6 +333,7 @@ impl Recorder {
         self.port = Some(port);
         self.step = None;
         self.taken = None;
+        self.taken_data = None;
     }
 
     /// Tell no port anything.
@@ -269,14 +341,19 @@ impl Recorder {
         self.port = None;
         self.step = None;
         self.taken = None;
+        self.taken_data = None;
     }
 
     /// The event the engine is taking off a queue was taken under `name`
-    /// (`_event.name`), or under its member's own name when `name` is empty.
-    /// The next step opened, which is the event step that takes it, names it.
-    pub(crate) fn taken_under(&mut self, name: &str) {
+    /// (`_event.name`), or under its member's own name when `name` is empty,
+    /// and carried `data`, the JSON of its delivery, where the model gives its
+    /// data a type (docs/adr/0156, D17), or none where it gives none. The next
+    /// step opened, which is the event step that takes it, names it and says
+    /// its data, `null` for a delivery that carried nothing.
+    pub(crate) fn taken_under(&mut self, name: &str, data: Option<&str>) {
         if self.port.is_some() {
             self.taken = (!name.is_empty()).then(|| name.to_string());
+            self.taken_data = data.and_then(said_data);
         }
     }
 
@@ -291,9 +368,11 @@ impl Recorder {
     /// is the name. Whatever step it is, the name taken is spent.
     pub(crate) fn begin(&mut self, kind: StepKind, event: Option<&'static str>) {
         let taken = self.taken.take();
+        let data = self.taken_data.take();
         if self.port.is_some() {
+            let data = event.and(data);
             let event = event.map(|member| taken.unwrap_or_else(|| member.to_string()));
-            self.step = Some(TraceStep::opened(kind, event));
+            self.step = Some(TraceStep::opened(kind, event, data));
         }
     }
 
@@ -319,9 +398,27 @@ impl Recorder {
         }
     }
 
+    /// The step called the host's act `name` with `arguments`, the JSON
+    /// object of them in the saved form, or with none.
+    pub(crate) fn called(&mut self, name: &'static str, arguments: Option<&str>) {
+        if let Some(step) = self.step.as_mut() {
+            step.called.push(TraceCall {
+                name,
+                arguments: arguments.map(str::to_string),
+            });
+        }
+    }
+
     /// The step is over: tell the port it, with the configuration it left,
-    /// or, for a stop, the top-level `<final>` the run ended in.
-    pub(crate) fn end(&mut self, configuration: Vec<&'static str>, outcome: Option<&'static str>) {
+    /// or, for a stop, the top-level `<final>` the run ended in, and with the
+    /// variables it left, the JSON object of them in the saved form, where
+    /// the machine writes one.
+    pub(crate) fn end(
+        &mut self,
+        configuration: Vec<&'static str>,
+        outcome: Option<&'static str>,
+        datamodel: Option<String>,
+    ) {
         let (Some(port), Some(mut step)) = (self.port.as_mut(), self.step.take()) else {
             return;
         };
@@ -330,6 +427,7 @@ impl Recorder {
         } else {
             step.configuration = configuration;
         }
+        step.datamodel = datamodel;
         port(&step);
     }
 }
@@ -339,10 +437,14 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
+    /// What the steps of [`step`] say of their data, as the format writes it.
+    const SAID: &str = r#", "datamodel": {"x":1}, "called": [{"name": "beep", "arguments": {"n":2}}, {"name": "reset", "arguments": null}]"#;
+
     fn step(kind: StepKind) -> TraceStep {
         TraceStep {
             kind,
             event: Some("go.on".to_string()),
+            data: Some(r#"{"n":1}"#.to_string()),
             fired: vec![Fired {
                 source: "s0",
                 index: 2,
@@ -351,38 +453,72 @@ mod tests {
             entered: vec!["s1"],
             configuration: vec!["s1"],
             outcome: Some("pass"),
+            datamodel: Some(r#"{"x":1}"#.to_string()),
+            called: vec![
+                TraceCall {
+                    name: "beep",
+                    arguments: Some(r#"{"n":2}"#.to_string()),
+                },
+                TraceCall {
+                    name: "reset",
+                    arguments: None,
+                },
+            ],
         }
     }
 
+    /// [`step`] with nothing said of its data.
+    fn bare(kind: StepKind) -> TraceStep {
+        TraceStep {
+            data: None,
+            datamodel: None,
+            called: Vec::new(),
+            ..step(kind)
+        }
+    }
+
+    /// Each kind writes the fields the format asks of it, in its order, the
+    /// data of each step among them (docs/adr/0156, D17). Turns red if a
+    /// field is dropped, moved, or written for a kind that has none.
     #[test]
     fn each_kind_writes_the_fields_the_format_asks_of_it() {
         assert_eq!(
             step(StepKind::Start).to_json(),
-            r#"{"kind": "start", "entered": ["s1"], "configuration": ["s1"]}"#
+            format!(r#"{{"kind": "start", "entered": ["s1"], "configuration": ["s1"]{SAID}}}"#)
         );
         assert_eq!(
             step(StepKind::Eventless).to_json(),
-            r#"{"kind": "eventless", "fired": [{"source": "s0", "index": 2}], "exited": ["s01", "s0"], "entered": ["s1"], "configuration": ["s1"]}"#
+            format!(
+                r#"{{"kind": "eventless", "fired": [{{"source": "s0", "index": 2}}], "exited": ["s01", "s0"], "entered": ["s1"], "configuration": ["s1"]{SAID}}}"#
+            )
         );
         assert_eq!(
             step(StepKind::Internal).to_json(),
-            r#"{"kind": "internal", "event": "go.on", "fired": [{"source": "s0", "index": 2}], "exited": ["s01", "s0"], "entered": ["s1"], "configuration": ["s1"]}"#
+            format!(
+                r#"{{"kind": "internal", "event": "go.on", "data": {{"n":1}}, "fired": [{{"source": "s0", "index": 2}}], "exited": ["s01", "s0"], "entered": ["s1"], "configuration": ["s1"]{SAID}}}"#
+            )
         );
         assert_eq!(
             step(StepKind::External).to_json(),
-            r#"{"kind": "external", "event": "go.on", "fired": [{"source": "s0", "index": 2}], "exited": ["s01", "s0"], "entered": ["s1"], "configuration": ["s1"]}"#
+            format!(
+                r#"{{"kind": "external", "event": "go.on", "data": {{"n":1}}, "fired": [{{"source": "s0", "index": 2}}], "exited": ["s01", "s0"], "entered": ["s1"], "configuration": ["s1"]{SAID}}}"#
+            )
         );
         assert_eq!(
             step(StepKind::Stop).to_json(),
-            r#"{"kind": "stop", "exited": ["s01", "s0"], "outcome": "pass"}"#
+            format!(r#"{{"kind": "stop", "exited": ["s01", "s0"], "outcome": "pass"{SAID}}}"#)
         );
         let unended = TraceStep {
             outcome: None,
-            ..step(StepKind::Stop)
+            ..bare(StepKind::Stop)
         };
         assert_eq!(
             unended.to_json(),
-            r#"{"kind": "stop", "exited": ["s01", "s0"], "outcome": null}"#
+            r#"{"kind": "stop", "exited": ["s01", "s0"], "outcome": null, "datamodel": null, "called": []}"#
+        );
+        assert_eq!(
+            bare(StepKind::External).to_json(),
+            r#"{"kind": "external", "event": "go.on", "data": null, "fired": [{"source": "s0", "index": 2}], "exited": ["s01", "s0"], "entered": ["s1"], "configuration": ["s1"], "datamodel": null, "called": []}"#
         );
     }
 
@@ -391,15 +527,17 @@ mod tests {
         let mut trace = RunTrace::new();
         assert_eq!(
             trace.to_json(),
-            "{\n  \"version\": 1,\n  \"lane\": \"rust\",\n  \"steps\": []\n}\n"
+            "{\n  \"version\": 2,\n  \"lane\": \"rust\",\n  \"steps\": []\n}\n"
         );
-        trace.push(&step(StepKind::Start));
-        trace.push(&step(StepKind::Stop));
+        trace.push(&bare(StepKind::Start));
+        trace.push(&bare(StepKind::Stop));
         assert_eq!(
             trace.to_json(),
-            "{\n  \"version\": 1,\n  \"lane\": \"rust\",\n  \"steps\": [\n    \
-             {\"kind\": \"start\", \"entered\": [\"s1\"], \"configuration\": [\"s1\"]},\n    \
-             {\"kind\": \"stop\", \"exited\": [\"s01\", \"s0\"], \"outcome\": \"pass\"}\n  ]\n}\n"
+            "{\n  \"version\": 2,\n  \"lane\": \"rust\",\n  \"steps\": [\n    \
+             {\"kind\": \"start\", \"entered\": [\"s1\"], \"configuration\": [\"s1\"], \
+             \"datamodel\": null, \"called\": []},\n    \
+             {\"kind\": \"stop\", \"exited\": [\"s01\", \"s0\"], \"outcome\": \"pass\", \
+             \"datamodel\": null, \"called\": []}\n  ]\n}\n"
         );
         assert_eq!(trace.steps().len(), 2);
     }
@@ -409,16 +547,17 @@ mod tests {
         let quoted = TraceStep {
             entered: vec!["a\"b\\c"],
             configuration: Vec::new(),
-            ..step(StepKind::Start)
+            ..bare(StepKind::Start)
         };
         assert_eq!(
             quoted.to_json(),
-            r#"{"kind": "start", "entered": ["a\"b\\c"], "configuration": []}"#
+            r#"{"kind": "start", "entered": ["a\"b\\c"], "configuration": [], "datamodel": null, "called": []}"#
         );
     }
 
     /// A recorder tells its port each step once the step ends, with what was
-    /// added between, and the configuration only of a step that leaves one.
+    /// added between, the calls the step made and the variables it left among
+    /// them, and the configuration only of a step that leaves one.
     #[test]
     fn a_recorder_tells_its_port_each_step_once_it_ends() {
         let told: Arc<Mutex<Vec<TraceStep>>> = Arc::default();
@@ -433,16 +572,18 @@ mod tests {
         recorder.fired("s0", 1);
         recorder.exited("s0");
         recorder.entered("s1");
+        recorder.called("beep", Some(r#"{"n":2}"#));
+        recorder.called("reset", None);
         assert!(
             told.lock().expect("not poisoned").is_empty(),
             "told only once it ends"
         );
-        recorder.end(vec!["s1"], Some("ignored"));
+        recorder.end(vec!["s1"], Some("ignored"), Some(r#"{"x":1}"#.to_string()));
         assert!(!recorder.is_open());
 
         recorder.begin(StepKind::Stop, None);
         recorder.exited("s1");
-        recorder.end(vec!["ignored"], Some("pass"));
+        recorder.end(vec!["ignored"], Some("pass"), None);
 
         let told = told.lock().expect("not poisoned").clone();
         assert_eq!(
@@ -451,6 +592,7 @@ mod tests {
                 TraceStep {
                     kind: StepKind::Internal,
                     event: Some("e".to_string()),
+                    data: None,
                     fired: vec![Fired {
                         source: "s0",
                         index: 1
@@ -459,15 +601,29 @@ mod tests {
                     entered: vec!["s1"],
                     configuration: vec!["s1"],
                     outcome: None,
+                    datamodel: Some(r#"{"x":1}"#.to_string()),
+                    called: vec![
+                        TraceCall {
+                            name: "beep",
+                            arguments: Some(r#"{"n":2}"#.to_string()),
+                        },
+                        TraceCall {
+                            name: "reset",
+                            arguments: None,
+                        },
+                    ],
                 },
                 TraceStep {
                     kind: StepKind::Stop,
                     event: None,
+                    data: None,
                     fired: Vec::new(),
                     exited: vec!["s1"],
                     entered: Vec::new(),
                     configuration: Vec::new(),
                     outcome: Some("pass"),
+                    datamodel: None,
+                    called: Vec::new(),
                 },
             ]
         );
@@ -481,7 +637,8 @@ mod tests {
         recorder.begin(StepKind::Start, None);
         assert!(!recorder.is_open());
         recorder.entered("s0");
-        recorder.end(vec!["s0"], None);
+        recorder.called("beep", None);
+        recorder.end(vec!["s0"], None, None);
 
         let told: Arc<Mutex<usize>> = Arc::default();
         let sink = Arc::clone(&told);
@@ -491,7 +648,7 @@ mod tests {
         recorder.begin(StepKind::Start, None);
         recorder.clear();
         assert!(!recorder.is_open());
-        recorder.end(vec!["s0"], None);
+        recorder.end(vec!["s0"], None, None);
         assert_eq!(*told.lock().expect("not poisoned"), 0);
     }
 
@@ -504,26 +661,26 @@ mod tests {
         let told: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
         let sink = Arc::clone(&told);
         let mut recorder = Recorder::new();
-        recorder.taken_under("request.new");
+        recorder.taken_under("request.new", None);
         recorder.begin(StepKind::External, Some("request"));
         assert!(!recorder.is_open(), "with no port set nothing is kept");
         recorder.set(Box::new(move |step: &TraceStep| {
             sink.lock().expect("not poisoned").push(step.event.clone());
         }));
 
-        recorder.taken_under("request.new");
+        recorder.taken_under("request.new", None);
         recorder.begin(StepKind::External, Some("request"));
-        recorder.end(vec!["s2"], None);
+        recorder.end(vec!["s2"], None, None);
         recorder.begin(StepKind::Internal, Some("request"));
-        recorder.end(vec!["s3"], None);
-        recorder.taken_under("other.thing");
+        recorder.end(vec!["s3"], None, None);
+        recorder.taken_under("other.thing", None);
         recorder.begin(StepKind::Eventless, None);
-        recorder.end(vec!["s3"], None);
+        recorder.end(vec!["s3"], None, None);
         recorder.begin(StepKind::Internal, Some("*"));
-        recorder.end(vec!["s4"], None);
-        recorder.taken_under("");
+        recorder.end(vec!["s4"], None, None);
+        recorder.taken_under("", None);
         recorder.begin(StepKind::Internal, Some("request"));
-        recorder.end(vec!["s5"], None);
+        recorder.end(vec!["s5"], None, None);
 
         assert_eq!(
             *told.lock().expect("not poisoned"),
@@ -533,6 +690,51 @@ mod tests {
                 None,
                 Some("*".to_string()),
                 Some("request".to_string()),
+            ]
+        );
+    }
+
+    /// docs/adr/0156, D17: an event step says the data its delivery carried,
+    /// the JSON written again as one value, `null` for a delivery that
+    /// carried nothing and for an event whose data the model gives no type, and
+    /// a text that is no JSON as the string it is; the data taken is spent by
+    /// the step that opens next, so no later step says it. Turns red if the
+    /// data are dropped, said of the wrong step, or guessed at.
+    #[test]
+    fn an_event_step_says_the_data_its_delivery_carried() {
+        let told: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let sink = Arc::clone(&told);
+        let mut recorder = Recorder::new();
+        recorder.set(Box::new(move |step: &TraceStep| {
+            sink.lock().expect("not poisoned").push(step.data.clone());
+        }));
+        let take = |recorder: &mut Recorder, data: Option<&str>| {
+            recorder.taken_under("", data);
+            recorder.begin(StepKind::External, Some("coin"));
+            recorder.end(vec!["s"], None, None);
+        };
+        take(
+            &mut recorder,
+            Some(r#"{ "amount" : 200, "who": "a\u0062" }"#),
+        );
+        take(&mut recorder, Some(""));
+        take(&mut recorder, None);
+        take(&mut recorder, Some("not json"));
+        recorder.taken_under("", Some(r#"{"amount":1}"#));
+        recorder.begin(StepKind::Eventless, None);
+        recorder.end(vec!["s"], None, None);
+        recorder.begin(StepKind::Internal, Some("coin"));
+        recorder.end(vec!["s"], None, None);
+
+        assert_eq!(
+            *told.lock().expect("not poisoned"),
+            vec![
+                Some(r#"{"amount":200,"who":"ab"}"#.to_string()),
+                None,
+                None,
+                Some(r#""not json""#.to_string()),
+                None,
+                None,
             ]
         );
     }

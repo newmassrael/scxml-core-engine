@@ -2729,6 +2729,18 @@ fn build_interface(
                     input.id, input.method, input.ty
                 ));
             }
+            // docs/adr/0156, D17: the calls a run trace says a step made are the
+            // acts the host tells it was asked. Its types are `core`'s, so a
+            // `no_std` machine's interface declares it as well, and a host that
+            // keeps no record of its acts tells none.
+            methods.push_str(
+                "    /// Tell `tell` each act this host was asked since it was last asked\n    \
+                 /// this, oldest first, by the act's name with its arguments in the saved\n    \
+                 /// form, the object of them, or none for an act of no argument: the calls\n    \
+                 /// a run trace says a step made (docs/adr/0156, D17). A host that keeps\n    \
+                 /// no record of its acts tells none.\n    \
+                 fn told_calls(&mut self, _tell: &mut dyn FnMut(&'static str, Option<&str>)) {}\n",
+            );
             // docs/adr/0170, the amendment of order step 6, item 9: the host of a
             // machine that imports a seam answers the seam's checked caller too.
             let bound = supertrait.map_or_else(String::new, |seams| format!(": {seams}"));
@@ -3292,6 +3304,10 @@ fn rust_recording_host(
     let mut ctor_params = Vec::new();
     let mut ctor_fields = Vec::new();
     let mut associated = String::new();
+    // docs/adr/0156, D17: how each recorded call is told to a run trace's
+    // port, an act by its name with its arguments in the saved form, and a
+    // question of a child's host, which is no act, not at all.
+    let mut told_arms = String::new();
     for child in children {
         let method = method_name(lang, &child.operation);
         let variant = filters::to_pascal_case(method.clone());
@@ -3304,6 +3320,9 @@ fn rust_recording_host(
         ctor_fields.push(format!("{method}: Box::new({method})"));
         associated.push_str(&format!("    type {assoc} = {param};\n"));
         variants.push_str(&format!("    {variant},\n"));
+        told_arms.push_str(&format!(
+            "                {interface_name}Call::{variant} => {{}}\n"
+        ));
         methods.push_str(&format!(
             "    fn {method}(&mut self) -> {param} {{\n        self.calls.push({interface_name}Call::{variant});\n        (self.{method})()\n    }}\n"
         ));
@@ -3316,8 +3335,12 @@ fn rust_recording_host(
             .flat_map(|(n, t)| params_for(lang, n, t))
             .collect();
         let sep = if params.is_empty() { "" } else { ", " };
+        let told_name = filters::escape_rust(name.clone());
         if sig.is_empty() {
             variants.push_str(&format!("    {variant},\n"));
+            told_arms.push_str(&format!(
+                "                {interface_name}Call::{variant} => tell(\"{told_name}\", None),\n"
+            ));
             methods.push_str(&format!(
                 "    fn {method}(&mut self) {{\n        self.calls.push({interface_name}Call::{variant});\n    }}\n"
             ));
@@ -3345,10 +3368,54 @@ fn rust_recording_host(
             })
             .collect();
         variants.push_str(&format!("    {variant} {{ {} }},\n", fields.join(", ")));
+        // Each argument by its name in the saved form a run trace says it in:
+        // a byte string as its Latin-1 text, and every other value as a saved
+        // state writes it.
+        let saved: Vec<String> = sig
+            .iter()
+            .map(|(n, t)| {
+                let id = param_ident(lang, n);
+                let value = match t {
+                    EntryType::Scalar(SceType::Bytes) => {
+                        format!("::sce_rust_runtime::saved_state::bytes_to_saved({id})")
+                    }
+                    EntryType::Optional {
+                        elem: SceType::Bytes,
+                    } => format!(
+                        "::sce_rust_runtime::saved_state::optional_to_saved({id}.as_deref(), \
+                         ::sce_rust_runtime::saved_state::bytes_to_saved)"
+                    ),
+                    _ => format!("::sce_rust_runtime::saved_state::SavedValue::to_saved({id})"),
+                };
+                format!(
+                    "                        (\"{}\".to_string(), {value}),\n",
+                    filters::escape_rust(n.clone())
+                )
+            })
+            .collect();
+        let bound: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        told_arms.push_str(&format!(
+            "                {interface_name}Call::{variant} {{ {} }} => {{\n                    \
+             let arguments = ::sce_rust_runtime::json::write(&::sce_rust_runtime::json::Value::Object(vec![\n\
+             {}                    ]));\n                    \
+             tell(\"{told_name}\", Some(&arguments));\n                }}\n",
+            bound.join(", "),
+            saved.concat()
+        ));
         methods.push_str(&format!(
             "    fn {method}(&mut self{sep}{}) {{\n        self.calls.push({interface_name}Call::{variant} {{ {} }});\n    }}\n",
             params.join(", "),
             values.join(", ")
+        ));
+    }
+    // docs/adr/0156, D17: each call the trace port of a run has not been told
+    // yet, told once, oldest first.
+    if !sigs.is_empty() {
+        methods.push_str(&format!(
+            "    fn told_calls(&mut self, tell: &mut dyn FnMut(&'static str, Option<&str>)) {{\n        \
+             for call in self.calls.iter().skip(self.told) {{\n            \
+             match call {{\n{told_arms}            }}\n        }}\n        \
+             self.told = self.calls.len();\n    }}\n"
         ));
     }
     // docs/adr/0172, D4: each input answers the value the test gave it last; a turn
@@ -3394,7 +3461,7 @@ fn rust_recording_host(
         format!(
             "    /// A recorder that answers each child's host with what its function\n    \
              /// returns, asked each time the machine starts the child.\n    \
-             pub fn new({}) -> Self {{\n        Self {{\n            calls: Vec::new(),\n            {},\n        }}\n    }}\n\n",
+             pub fn new({}) -> Self {{\n        Self {{\n            calls: Vec::new(),\n            told: 0,\n            {},\n        }}\n    }}\n\n",
             ctor_params.join(", "),
             ctor_fields.join(",\n            ")
         )
@@ -3408,13 +3475,15 @@ fn rust_recording_host(
          /// order — the host a test drives the machine with. Read\n\
          /// [`calls`](Self::calls) after the machine has run.\n\
          {derive}\
-         pub struct Recording{interface_name}{bounded} {{\n    calls: Vec<{interface_name}Call>,\n{host_fields}}}\n\n\
+         pub struct Recording{interface_name}{bounded} {{\n    calls: Vec<{interface_name}Call>,\n    \
+         /// How many of `calls` a run trace's port has been told (docs/adr/0156, D17).\n    \
+         told: usize,\n{host_fields}}}\n\n\
          impl{bounded} Recording{interface_name}{generics} {{\n\
          {constructor}{setters}    \
          /// Every call so far, oldest first.\n    \
          pub fn calls(&self) -> &[{interface_name}Call] {{\n        &self.calls\n    }}\n\n    \
          /// Forget the calls recorded so far.\n    \
-         pub fn clear(&mut self) {{\n        self.calls.clear();\n    }}\n}}\n\n\
+         pub fn clear(&mut self) {{\n        self.calls.clear();\n        self.told = 0;\n    }}\n}}\n\n\
          impl{bounded} {interface_name} for Recording{interface_name}{generics} {{\n{associated}{methods}}}\n",
         host_fields = fields,
     )
@@ -4423,6 +4492,68 @@ mod tests {
         );
         assert!(out.contains("    ResetSlot,\n"), "{out}");
         assert!(out.contains("fn reset_slot(&mut self) {"), "{out}");
+    }
+
+    /// docs/adr/0156, D17: the recording host tells a run trace's port each
+    /// call it recorded and has not told yet, oldest first, an act by its name
+    /// with its arguments in the saved form (a byte string as its Latin-1
+    /// text, a byte string that may be absent the same when present) or none
+    /// for an act of no argument, and the question of a child's host not at
+    /// all; the trait every host implements declares the telling with types of
+    /// `core`, so a host that keeps no record tells nothing. Turns red if a
+    /// call is told twice or never, an argument is written in another form, a
+    /// child's host is told as an act, or a recorder of no act claims one.
+    #[test]
+    fn the_rust_recording_host_tells_each_call_once_in_the_saved_form() {
+        let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
+        sigs.insert(
+            "append_fragment".to_string(),
+            vec![
+                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
+                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
+            ],
+        );
+        sigs.insert("reset_slot".to_string(), Vec::new());
+        sigs.insert(
+            "keep".to_string(),
+            vec![(
+                "blob".to_string(),
+                EntryType::Optional {
+                    elem: SceType::Bytes,
+                },
+            )],
+        );
+        let children = [ChildHost {
+            operation: "actions_for_worker".to_string(),
+            child_interface: child_interface_type(Language::Rust, "worker", ""),
+        }];
+        let out = rust_recording_host("MActions", &sigs, &children, false, &[]);
+        for needle in [
+            "fn told_calls(&mut self, tell: &mut dyn FnMut(&'static str, Option<&str>)) {\n        \
+             for call in self.calls.iter().skip(self.told) {",
+            "MActionsCall::AppendFragment { payload, offset } => {",
+            "(\"payload\".to_string(), ::sce_rust_runtime::saved_state::bytes_to_saved(payload)),",
+            "(\"offset\".to_string(), ::sce_rust_runtime::saved_state::SavedValue::to_saved(offset)),",
+            "tell(\"append_fragment\", Some(&arguments));",
+            "(\"blob\".to_string(), ::sce_rust_runtime::saved_state::optional_to_saved(blob.as_deref(), \
+             ::sce_rust_runtime::saved_state::bytes_to_saved)),",
+            "MActionsCall::ResetSlot => tell(\"reset_slot\", None),",
+            "MActionsCall::ActionsForWorker => {}",
+            "self.told = self.calls.len();",
+            "self.calls.clear();\n        self.told = 0;",
+            "calls: Vec::new(),\n            told: 0,",
+        ] {
+            assert!(out.contains(needle), "`{needle}` in:\n{out}");
+        }
+        let interface = build_interface(Language::Rust, "MActions", None, &sigs, &[], false, &[]);
+        assert!(
+            interface.contains(
+                "fn told_calls(&mut self, _tell: &mut dyn FnMut(&'static str, Option<&str>)) {}"
+            ),
+            "{interface}"
+        );
+        let idle = rust_recording_host("MActions", &BTreeMap::new(), &children, false, &[]);
+        assert!(!idle.contains("fn told_calls"), "{idle}");
     }
 
     /// The Rust trait of a parent declares, for each child, an associated type
