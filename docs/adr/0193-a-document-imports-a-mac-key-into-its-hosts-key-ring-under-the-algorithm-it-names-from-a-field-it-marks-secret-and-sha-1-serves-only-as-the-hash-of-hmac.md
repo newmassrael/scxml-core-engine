@@ -371,3 +371,23 @@ Steps 2 and 3, the library and the boundary rule (2026-12-05), each fork decided
 5. **The probes of `the_standard_host_features_are_one_set.rs` keep each secret in a schema of their own** whose
    fields carry the marks the library's request carries, read from the library's text, so a mark the library adds
    moves the probes with it and no probe hands a secret from an unmarked variable.
+
+Step 4, the key ring and HMAC-SHA-1 (2026-12-05).
+
+6. **`MacAlgorithm` is the one way to HMAC-SHA-1** (`sce_rust_crypto::mac`): its `HmacSha1` tags through a private
+   function, the one item of the Rust tree that names `sha1::Sha1`, under an `allow` that cites D4. The lock lists
+   `sha1` 0.10.7 beside `tungstenite`'s 0.11.
+7. **A MAC key is handed with its algorithm** (`Keyring::mac_key`, a `MacKey` that tags and verifies): an
+   imported key's algorithm is its row's, every other MAC key's is HMAC-SHA-256, and a row that names another for a
+   key not imported serves nothing (`unknown_key`). `Keyring::material` serves a MAC key only when it is
+   HMAC-SHA-256, the digest every caller of bare material computes, so no caller can tag an HMAC-SHA-1 key as
+   HMAC-SHA-256.
+8. **An imported row whose algorithm was changed fails as a row that does not unwrap** (`unavailable`), as one
+   wrapped under another key-encryption key does; a row naming an algorithm `MacAlgorithm` does not know is
+   `unknown_key`, as is an imported row of another use and a row of another use that names HMAC-SHA-1.
+9. **The material's bounds are a type** (`ImportedMaterial::new`, 16 to 64 bytes or `None`), so the ring keeps no
+   key outside them and the host answers `invalid_argument` where it builds one. An import shares the store's record
+   of what an invocation made with a generation (`KeyStore::generated_by`): one identity names one key.
+10. **The workspace's `clippy.toml` marks the entry `allow-invalid`**: a crate with no `sha1` among its
+    dependencies cannot name the type, and clippy otherwise warns that the path reaches nothing.
+    `backends/rust/runtime/clippy.toml`, which clippy reads in place of the workspace's for that crate, repeats it.
