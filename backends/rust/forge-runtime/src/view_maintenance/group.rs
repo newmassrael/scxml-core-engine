@@ -41,11 +41,14 @@ pub enum Aggregate<'r> {
     /// The greatest value there, absent where none is.
     Max(&'r dyn Fn(&Atom) -> Atom),
     /// The group's rows, each the record `row` gives, in the order `place`
-    /// gives, cut at `bound`, with the count of them all.
+    /// gives, cut at `bound`, with the count of them all: the record of the
+    /// two, the rows first where `rows_first` says its schema declares them
+    /// first (docs/adr/0151, D2).
     Nest {
         place: &'r dyn Fn(&Atom) -> SortKey,
         row: &'r dyn Fn(&Atom) -> Atom,
         bound: usize,
+        rows_first: bool,
     },
 }
 
@@ -121,10 +124,21 @@ impl GroupState {
                             Format::Binary64 => Atom::Float64(bits),
                         }
                     }
-                    (Aggregate::Nest { bound, .. }, Held::Rows(rows)) => {
+                    (
+                        Aggregate::Nest {
+                            bound, rows_first, ..
+                        },
+                        Held::Rows(rows),
+                    ) => {
                         let first: Vec<Atom> = rows.values().take(*bound).cloned().collect();
                         work.count_read(first.len() as u64);
-                        Atom::record([Atom::List(first), Atom::Integer(i128::from(self.rows))])
+                        let (first, total) =
+                            (Atom::List(first), Atom::Integer(i128::from(self.rows)));
+                        if *rows_first {
+                            Atom::record([first, total])
+                        } else {
+                            Atom::record([total, first])
+                        }
                     }
                     _ => unproven("a group's state of the outputs it was made for"),
                 }),
@@ -303,6 +317,7 @@ mod tests {
                 place: &place,
                 row: &task,
                 bound: 1,
+                rows_first: true,
             },
         ];
         let by = |row: &Atom| Atom::record([row.part(0).clone()]);
@@ -338,5 +353,29 @@ mod tests {
         let out = group.apply(vec![gone], by, &outputs, key, &mut work);
         assert_eq!(out.len(), 1);
         assert!(out[0].new.is_none());
+    }
+
+    #[test]
+    fn a_nest_whose_schema_declares_its_total_first_gives_it_first() {
+        let place = |row: &Atom| SortKey::of([Term::new(row.part(1).clone(), false, true)]);
+        let task = |row: &Atom| row.part(1).clone();
+        let outputs = [Aggregate::Nest {
+            place: &place,
+            row: &task,
+            bound: 5,
+            rows_first: false,
+        }];
+        let by = |row: &Atom| Atom::record([row.part(0).clone()]);
+        let mut work = ViewWork::default();
+        let out = Group::new().apply(
+            vec![put(row(1, 10, 1.0)), put(row(1, 11, 2.0))],
+            by,
+            &outputs,
+            by,
+            &mut work,
+        );
+        let nest = out[0].new.as_ref().unwrap().part(0);
+        assert_eq!(*nest.part(0), Atom::Integer(2));
+        assert_eq!(*nest.at(&[1, 1]), Atom::Integer(11));
     }
 }
