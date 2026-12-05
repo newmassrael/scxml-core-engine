@@ -482,14 +482,14 @@ impl Reading<'_> {
     }
 
     /// What the step says of the data (docs/adr/0156, D17), in the saved form:
-    /// the datamodel after it where the machine's lanes write one (a
-    /// `sce-static` document's, `tables.typed`), the data of the event it
-    /// took where it `took` one, and the calls of the host it made, from
-    /// `told`.
+    /// the datamodel after it where the machine's lanes write one
+    /// (`tables.data_saved`), by the kinds of its `<data>` (`tables.typed`),
+    /// the data of the event it took where it `took` one, and the calls of the
+    /// host it made, from `told`.
     fn said(&self, tables: &ModelTables, took: bool) -> Result<Said, String> {
-        let datamodel = match &tables.typed {
-            None => None,
-            Some(typed) => {
+        let datamodel = match (&tables.typed, tables.data_saved) {
+            (None, _) | (Some(_), false) => None,
+            (Some(typed), true) => {
                 let value = self.value("datamodel")?;
                 let saved = saved_fields(typed, &value).ok_or_else(|| {
                     self.refuse(
@@ -1370,6 +1370,7 @@ mod tests {
                 ("total".to_string(), int(false, 64)),
                 ("name".to_string(), Held::Text { bound: 8 }),
             ]),
+            data_saved: true,
             ..ModelTables::default()
         };
         tables.payloads.insert(
@@ -1496,6 +1497,21 @@ mod tests {
             run,
             "a scenario with its data is a run trace"
         );
+        let unsaved = ModelTables {
+            data_saved: false,
+            ..typed_tables()
+        };
+        let run = scenario(
+            &read(&typed_report(logged)).expect("a behaviour"),
+            &rows(),
+            &unsaved,
+        )
+        .expect("a scenario");
+        assert!(
+            run.said.iter().all(|said| said.datamodel.is_none()),
+            "a machine whose lanes write no saved form says no datamodel"
+        );
+        assert_eq!(run.said[1].data, amount, "its events' data it says");
         let beeped = logged.replace(
             "[Call_log |-> [line |-> <<104, 105>>]]",
             "[Call_beep |-> [n |-> 3]]",

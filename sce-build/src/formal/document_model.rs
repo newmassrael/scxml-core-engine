@@ -1466,6 +1466,12 @@ pub struct ModelTables {
     /// of `data`, `guards` and `blocks`, which it leaves empty; none for a
     /// document of another data model.
     pub typed: Option<Vec<(String, Held)>>,
+    /// Whether every lane writes the document's variables in the saved form
+    /// after each step, which a run trace and a scenario of it then say
+    /// (docs/adr/0156, D17): a `sce-static` document whose state a saved
+    /// state holds (`static_lowering::saved_shape_text`), whose variables
+    /// every lane has the writers of, and no other.
+    pub data_saved: bool,
     /// The fields of the data of each event of a `sce-static` document whose
     /// schema declares fields the model holds, each with its kind in the
     /// schema's order, by the event's name: what a scenario writes the data of
@@ -2120,7 +2126,10 @@ impl<'m> Writer<'m> {
             role,
             prefix: prefix.to_string(),
             assigned: 0,
-            values: ModelTables::default(),
+            values: ModelTables {
+                data_saved: crate::forge::static_lowering::saved_shape_text(model).is_some(),
+                ..ModelTables::default()
+            },
             statics: StaticData::of(model),
             fresh: 0,
             call_arguments: BTreeMap::new(),
@@ -2921,7 +2930,7 @@ impl<'m> Writer<'m> {
             variant(&events, "Str"),
             variant(&calls, "Str"),
             self.services,
-            data_saved_text(self.statics.is_some()),
+            data_saved_text(self.values.data_saved),
         )
     }
 
@@ -5112,9 +5121,10 @@ pub const DATA_SAVED: &str = "DataSaved";
 
 /// The definition that says whether every lane writes the variables of the
 /// document in the saved form after each step, which a run trace of it then
-/// says (docs/adr/0156, D17): a `sce-static` document's, `saved`, and no
-/// other's. The judge of a run reads it ([`written_data_saved`]), and no
-/// step of the model does.
+/// says (docs/adr/0156, D17): `saved` for a `sce-static` document whose
+/// state a saved state holds ([`ModelTables::data_saved`]), and for no other.
+/// The judge of a run reads it ([`written_data_saved`]), and no step of the
+/// model does.
 fn data_saved_text(saved: bool) -> String {
     format!(
         "\\* Whether every lane writes the document's variables in the saved form\n\
