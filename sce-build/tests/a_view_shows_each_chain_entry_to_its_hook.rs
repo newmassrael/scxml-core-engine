@@ -242,12 +242,53 @@ fn line_of<'c>(code: &'c str, head: &str) -> &'c str {
 
 /// The bounds of the hook trait of `codec`, as its declaration lists them, and
 /// that its one impl, for every type, asks for the same.
+///
+/// The trait's items are the two by which it answers the view's table for the
+/// entries the table shows (`table_admits`, `show_table_entry`,
+/// docs/adr/0180, D4), each hidden and with a body of its own, so the trait
+/// asks a hook for its bounds alone and the impl for every type that is them
+/// is one.
 fn hook_bounds<'c>(code: &'c str, codec: &str) -> Vec<&'c str> {
     let head = format!("pub trait {codec}Hook<'f>");
     let declared = line_of(code, &head);
     let bounds = declared[head.len()..]
-        .strip_suffix(" {}")
-        .unwrap_or_else(|| panic!("{codec}Hook declares no item of its own:\n{declared}"));
+        .strip_suffix(" {")
+        .unwrap_or_else(|| panic!("{codec}Hook is not declared with a body:\n{declared}"));
+    let items: Vec<&str> = code
+        .lines()
+        .skip_while(|l| *l != declared)
+        .skip(1)
+        .take_while(|l| *l != "}")
+        .collect();
+    // An item's head is indented once; a line that closes one there with `;`
+    // is an item a hook would have to give.
+    let heads: Vec<&str> = items
+        .iter()
+        .filter_map(|l| l.strip_prefix("    "))
+        .filter(|l| !l.starts_with(' ') && !l.starts_with("///"))
+        .collect();
+    assert!(
+        heads.iter().all(|l| !l.ends_with(';')),
+        "{codec}Hook asks a hook for an item of its own:\n{}",
+        items.join("\n")
+    );
+    let named: Vec<&str> = heads
+        .iter()
+        .filter_map(|l| l.strip_prefix("fn "))
+        .map(|l| &l[..l.find('(').unwrap_or(l.len())])
+        .collect();
+    assert_eq!(
+        named,
+        ["table_admits", "show_table_entry"],
+        "{codec}Hook declares other items than its table's answers:\n{}",
+        items.join("\n")
+    );
+    assert_eq!(
+        heads.iter().filter(|l| **l == "#[doc(hidden)]").count(),
+        2,
+        "{codec}Hook does not hide its table's answers:\n{}",
+        items.join("\n")
+    );
     let impl_head = format!("impl<'f, H: ?Sized> {codec}Hook<'f> for H");
     let implemented = line_of(code, &impl_head);
     match bounds.strip_prefix(": ") {
