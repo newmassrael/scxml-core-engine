@@ -83,10 +83,13 @@ const DOMAIN: &[u8] = b"sce-discharge-key\0v1\0";
 pub enum Discharger {
     /// TLAPS, on one module of a theorem's proof.
     Tlaps,
-    /// Kani, on the harnesses of one implementation of a seam.
+    /// Kani, on the harnesses of one Rust implementation of a seam.
     Kani,
     /// Verus, on the specification of one implementation of a pure seam.
     Verus,
+    /// CBMC, on the harness of one C11 implementation of a seam
+    /// (docs/adr/0170, the amendment of order step 4).
+    Cbmc,
 }
 
 impl Discharger {
@@ -96,6 +99,7 @@ impl Discharger {
             Discharger::Tlaps => "tlaps",
             Discharger::Kani => "kani",
             Discharger::Verus => "verus",
+            Discharger::Cbmc => "cbmc",
         }
     }
 }
@@ -475,16 +479,20 @@ mod tests {
     }
 
     /// Turns red if two dischargers given the same inputs share a key, if a
-    /// record of Kani or of Verus leaves the schema, or if it is read back as
-    /// another discharger's.
+    /// record of Kani, of Verus or of CBMC leaves the schema, or if it is read
+    /// back as another discharger's.
     #[test]
     fn each_discharger_keys_apart_and_keeps_its_own_records() {
         let tlaps = KeyInputs::of(Discharger::Tlaps).field("x", b"1").key();
         let kani = KeyInputs::of(Discharger::Kani).field("x", b"1").key();
         let verus = KeyInputs::of(Discharger::Verus).field("x", b"1").key();
-        assert_ne!(tlaps, kani, "the discharger's name is input");
-        assert_ne!(kani, verus, "the discharger's name is input");
-        assert_ne!(tlaps, verus, "the discharger's name is input");
+        let cbmc = KeyInputs::of(Discharger::Cbmc).field("x", b"1").key();
+        let keys = [&tlaps, &kani, &verus, &cbmc];
+        for (i, a) in keys.iter().enumerate() {
+            for b in &keys[i + 1..] {
+                assert_ne!(a, b, "the discharger's name is input");
+            }
+        }
         let mut kept = record();
         kept.discharger = Discharger::Kani;
         kept.key = kani.as_str().to_string();
@@ -521,6 +529,22 @@ mod tests {
         store.put(&specified).expect("kept");
         assert_eq!(store.get(&verus, Discharger::Verus), Some(specified));
         assert_eq!(store.get(&verus, Discharger::Kani), None);
+
+        let mut proved = record();
+        proved.discharger = Discharger::Cbmc;
+        proved.key = cbmc.as_str().to_string();
+        proved.subject =
+            "backends/c/runtime/seams/monotonic_clock.c of stdlib/clock/monotonic_clock.scxml"
+                .to_string();
+        let instance = serde_json::to_value(&proved).expect("the record is JSON");
+        assert_eq!(instance["discharger"], serde_json::json!("cbmc"));
+        assert!(
+            validator.validate(&instance).is_ok(),
+            "the schema must know the discharger CBMC"
+        );
+        store.put(&proved).expect("kept");
+        assert_eq!(store.get(&cbmc, Discharger::Cbmc), Some(proved));
+        assert_eq!(store.get(&cbmc, Discharger::Kani), None);
     }
 
     /// Turns red if a record kept is not read back as it was, or a record of
