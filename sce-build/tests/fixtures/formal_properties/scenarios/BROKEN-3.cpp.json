@@ -1,10 +1,10 @@
 {
-  "version": 1,
+  "version": 2,
   "lane": "cpp",
   "steps": [
-    {"kind": "start", "entered": ["locked"], "configuration": ["locked"]},
-    {"kind": "external", "event": "push", "fired": [], "exited": [], "entered": [], "configuration": ["locked"]},
-    {"kind": "external", "event": "push", "fired": [], "exited": [], "entered": [], "configuration": ["locked"]},
-    {"kind": "external", "event": "push", "fired": [], "exited": [], "entered": [], "configuration": ["locked"]}
+    {"kind": "start", "entered": ["locked"], "configuration": ["locked"], "datamodel": null, "called": []},
+    {"kind": "external", "event": "push", "data": null, "fired": [], "exited": [], "entered": [], "configuration": ["locked"], "datamodel": null, "called": []},
+    {"kind": "external", "event": "push", "data": null, "fired": [], "exited": [], "entered": [], "configuration": ["locked"], "datamodel": null, "called": []},
+    {"kind": "external", "event": "push", "data": null, "fired": [], "exited": [], "entered": [], "configuration": ["locked"], "datamodel": null, "called": []}
   ]
 }

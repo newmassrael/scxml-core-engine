@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "lane": "model",
   "steps": [
     {
@@ -9,7 +9,9 @@
       ],
       "configuration": [
         "locked"
-      ]
+      ],
+      "datamodel": null,
+      "called": []
     }
   ]
 }
