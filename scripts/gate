@@ -21,6 +21,11 @@
 #   scripts/gate --unit ...           run as a unit of a plan: no registry self-test
 #   scripts/gate --shard k/N <slug>   run part k of N of a gate that declares
 #                                     `shard_env`, as a plan's shard unit does
+#   UPDATE_EXPECT=1 scripts/gate <slug>...
+#                                     record again what the gates' tests hold
+#                                     to committed files, in a gate's image
+#                                     too; judges nothing, so no landing and
+#                                     no unit of a plan takes it
 #
 # The order is derived, never typed: each gate's entry
 # (`tools/git-hooks/gates/<slug>.py`, which `tools/git-hooks/gate_registry.py`
@@ -113,7 +118,7 @@ while (( $# )); do
         --changed-in)   MODE="changed"; CHANGED_RANGES+=("$2"); shift ;;
         --change-set)   CHANGE_SET_RANGES+=("${2:-}"); shift ;;
         --shard)        SHARD_WANT="${2:-}"; shift ;;
-        -h|--help)      sed -n '5,52p' "$0"; exit 0 ;;
+        -h|--help)      sed -n '5,57p' "$0"; exit 0 ;;
         -*)             printf 'gate: unknown option %s\n' "$1" >&2; exit 2 ;;
         *)              SLUGS+=("$1"); MODE="${MODE:-named}" ;;
     esac
@@ -145,6 +150,22 @@ if (( LANDING )) && [[ "$MODE" == "list" ]]; then
     printf 'gate: --landing runs or plans gates; --list shows them and takes no landing\n' >&2
     exit 2
 fi
+# ── A run that records again ──────────────────────────────────────────
+#
+# `UPDATE_EXPECT` asks each test that holds what it saw to a committed file (a
+# lane's recorded run of a document docs/formal has a model of, or of a
+# scenario, a table a reader is measured against) to write that file again
+# instead. A gate run with it set judges nothing: each such test passes by
+# writing what it saw, and the diff is what a reader judges. So a landing and a
+# unit of a plan, whose passes are verdicts bx keeps, refuse it, and a run by
+# hand hands it to every gate it runs, in the gate's image as well
+# (`RECORDING_ENV`, `gate_in_container`), where the lanes that need their own
+# toolchains record.
+if [[ -n "${UPDATE_EXPECT:-}" ]] && (( LANDING || UNIT )); then
+    printf 'gate: UPDATE_EXPECT records again and judges nothing; a landing or a unit of a plan does not take it\n' >&2
+    exit 2
+fi
+
 LANDING_ARGS=()
 if (( LANDING )); then
     LANDING_ARGS=(--landing)
@@ -680,6 +701,10 @@ gate_image() {
 # CMAKE_CXX_COMPILER_LAUNCHER, EM_COMPILER_WRAPPER) cross too, renamed to the
 # sccache mounted inside (`RUNNER_WRAPPERS`, `gate_in_container`).
 RUNNER_ENV=(BX_GRANT_CORES BX_GRANT_MEM_MB SCE_GATE_NO_FAIL_FAST GITHUB_ACTIONS CI)
+# What a run by hand that records again sets for every gate ("A run that records
+# again" above), handed into an image as `RUNNER_ENV` is: a gate on this machine
+# sees it in its environment, and one in an image would otherwise lose it there.
+RECORDING_ENV=(UPDATE_EXPECT)
 RUNNER_WRAPPERS=(RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER EM_COMPILER_WRAPPER)
 
 # gate_in_container <slug> <containerfile>: run this runner on the gate inside
@@ -942,7 +967,7 @@ gate_in_container() {
     inner+=("$slug")
     # `-e NAME` with no value passes NAME only where this run has it set, so a
     # variable the lane left unset stays unset inside.
-    for name in "${RUNNER_ENV[@]}"; do
+    for name in "${RUNNER_ENV[@]}" "${RECORDING_ENV[@]}"; do
         handed+=(-e "$name")
     done
     container_env="$(python3 -I "$TABLE" container-env "$slug")" || return 2

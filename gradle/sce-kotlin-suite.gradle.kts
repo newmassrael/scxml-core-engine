@@ -109,6 +109,16 @@ if (overlayTree != null) {
 tasks.named<Test>("test") {
     useJUnitPlatform()
 
+    // A run that records again (`UPDATE_EXPECT`, `scripts/gate`) writes the
+    // files its tests hold their runs to, the recorded runs under docs/formal
+    // among them, which Gradle does not know as the task's outputs: a task it
+    // found UP-TO-DATE would record nothing and report success. Asking for a
+    // recording therefore always runs the tests, as asking for the inbox's
+    // histories does in `:sce-kotlin-tests`.
+    if (providers.environmentVariable("UPDATE_EXPECT").isPresent) {
+        outputs.upToDateWhen { false }
+    }
+
     // C++ DataModelInitHelper pattern: resolve data src paths relative to project root
     workingDir = repositoryRoot
 
