@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b2da3f25b9c24bcd2e879884be7c65fd16d88295a9c7c83ae61c07d462d3f203
+// source-hash: f6fdeb6c6f161e367bf630cfc029148e23a92e2d8aea088553980845f339f384
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -5635,6 +5635,57 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         let expected = try oracleTruth(testCase.member("expected"))
         #expect(returned == expected, "utf8_within")
+    }}
+
+// MARK: - algorithm: base64url_32
+
+@Test func base64url32MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "base64url_32") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleBytes(args[0])
+        let returned = Base64url32.base64url32(arg0)
+        let expected = try oracleText(testCase.member("expected"))
+        #expect(returned == expected, "base64url_32")
+    }}
+
+// MARK: - algorithm: hex_32
+
+@Test func hex32MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "hex_32") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleBytes(args[0])
+        let returned = Hex32.hex32(arg0)
+        let expected = try oracleText(testCase.member("expected"))
+        #expect(returned == expected, "hex_32")
+    }}
+
+// MARK: - algorithm: algorithm_text_buffer
+
+@Test func algorithmTextBufferMatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_text_buffer") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: UInt32.self)
+        let outcome = Result { try AlgorithmTextBuffer.algorithmTextBuffer(arg0) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "algorithm_text_buffer")
+            case .failure(let error):
+                Issue.record("algorithm_text_buffer: the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("algorithm_text_buffer: the case expects a failure, got \(value)")
+            }
+            continue
+        }
+        guard case .success(let returned) = outcome else {
+            Issue.record("algorithm_text_buffer: the case expects a value, got \(outcome)")
+            continue
+        }
+        let expected = try oracleText(testCase.member("expected"))
+        #expect(returned == expected, "algorithm_text_buffer")
     }}
 
 // MARK: - event-schema: text_slot
