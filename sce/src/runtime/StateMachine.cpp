@@ -1349,8 +1349,10 @@ void StateMachine::enterInitialConfiguration() {
     // initial, an initial naming a <history>: the entry procedures answer all
     // of them, so nothing here resolves a leaf first.
     MicrostepHost host{*this};
-    Core::MicrostepAlgorithms::enterStates(host, {Core::EntryTransition<std::string, std::string>{
-                                                     std::nullopt, document_->documentInitialTargets(), false}});
+    Core::MicrostepAlgorithms::enterStates(
+        host,
+        {Core::EntryTransition<std::string, std::string>{std::nullopt, document_->documentInitialTargets(), false}},
+        {});
 }
 
 void StateMachine::runMainEventLoop(uint32_t alreadyTaken) {

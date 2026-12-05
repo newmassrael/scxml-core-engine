@@ -51,9 +51,9 @@ mutation_case "an ancestor on the way to the target takes its default child" <<'
 edit("sce/include/core/EntrySetHelper.h",
      """            addOnce(entry.statesToEnter, anc);
             if (doc.isParallel(anc)) {
-                addRegionDefaults(anc, doc, entry);
+                addRegionDefaults(anc, doc, configuration, entry);
             }""",
-     """            addDescendantStatesToEnter(Target<Doc>::onState(anc), doc, entry);""")
+     """            addDescendantStatesToEnter(Target<Doc>::onState(anc), doc, configuration, entry);""")
 PY
 
 # ── A region already taken is given its default too ────────────────
@@ -66,8 +66,8 @@ PY
 mutation_case "a parallel ancestor defaults the region the target lies in" <<'PY'
 edit("sce/include/core/EntrySetHelper.h",
      """            if (!taken) {
-                addDescendantStatesToEnter(Target<Doc>::onState(child), doc, entry);
+                addDescendantStatesToEnter(Target<Doc>::onState(child), doc, configuration, entry);
             }""",
      """            (void)taken;
-            addDescendantStatesToEnter(Target<Doc>::onState(child), doc, entry);""")
+            addDescendantStatesToEnter(Target<Doc>::onState(child), doc, configuration, entry);""")
 PY

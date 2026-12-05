@@ -248,32 +248,33 @@ struct EntrySetAlgorithms {
     }
 
     /**
-     * @brief Appendix D's computeEntrySet
+     * @brief Appendix D's computeEntrySet, as docs/adr/0191 amends it
      *
      * @param transitions The microstep's transitions, in the order they were
      *        selected. A transition without targets enters nothing.
+     * @param configuration The configuration enterStates reads: the
+     *        microstep's exit set gone, empty as the machine starts
      * @return The entry set, `statesToEnter` sorted into entry order
      */
     template <typename Doc>
-    [[nodiscard]] static Set<Doc> computeEntrySet(const std::vector<Transition<Doc>> &transitions, const Doc &doc) {
+    [[nodiscard]] static Set<Doc> computeEntrySet(const std::vector<Transition<Doc>> &transitions, const Doc &doc,
+                                                  const std::vector<typename Doc::State> &configuration) {
         Set<Doc> entry;
         for (const auto &transition : transitions) {
             // §scxml-D-computeEntrySet: first every target with its default
-            // descendants, then the ancestors that are entered inside the
-            // domain — ancestors outside it were never exited. The order
+            // descendants, then the ancestors that are not active. The order
             // matters for a target SET: the regions of a `<parallel>` that
             // another target already descends into must be seen as taken
             // before the ancestor walk fills the rest with defaults.
             for (const auto &target : transition.targets) {
-                addDescendantStatesToEnter(target, doc, entry);
+                addDescendantStatesToEnter(target, doc, configuration, entry);
             }
-            const auto effective = getEffectiveTargetStates(transition.targets, doc);
-            if (effective.empty()) {
-                continue;
-            }
-            const auto domain = getTransitionDomain(transition, doc);
-            for (const auto &state : effective) {
-                addAncestorStatesToEnter(Target<Doc>::onState(state), domain, doc, entry);
+            // docs/adr/0191, D2: the ancestors not active, up to the <scxml>
+            // element, are those below the domain exitStates exited below;
+            // the domain computed again here would read a history exitStates
+            // has just recorded.
+            for (const auto &state : getEffectiveTargetStates(transition.targets, doc)) {
+                addAncestorStatesToEnter(Target<Doc>::onState(state), std::nullopt, doc, configuration, entry);
             }
         }
 
@@ -293,9 +294,11 @@ struct EntrySetAlgorithms {
      * Adds `target` and every descendant entering it enters: a history's
      * recorded or default configuration, a compound state's initial
      * state(s), every region of a `<parallel>` not already on the set.
+     * `configuration` is what computeEntrySet reads.
      */
     template <typename Doc>
-    static void addDescendantStatesToEnter(const Target<Doc> &target, const Doc &doc, Set<Doc> &entry) {
+    static void addDescendantStatesToEnter(const Target<Doc> &target, const Doc &doc,
+                                           const std::vector<typename Doc::State> &configuration, Set<Doc> &entry) {
         if (target.isHistory()) {
             const auto &history = target.history();
             const auto parent = doc.historyParent(history);
@@ -309,10 +312,10 @@ struct EntrySetAlgorithms {
                 // between it and the history's parent — a deep history
                 // records atomic states, which need not be children.
                 for (const auto &state : *recorded) {
-                    addDescendantStatesToEnter(Target<Doc>::onState(state), doc, entry);
+                    addDescendantStatesToEnter(Target<Doc>::onState(state), doc, configuration, entry);
                 }
                 for (const auto &state : *recorded) {
-                    addAncestorStatesToEnter(Target<Doc>::onState(state), parent, doc, entry);
+                    addAncestorStatesToEnter(Target<Doc>::onState(state), parent, doc, configuration, entry);
                 }
             } else {
                 // §scxml-D-addDescendantStatesToEnter: nothing recorded yet,
@@ -322,10 +325,10 @@ struct EntrySetAlgorithms {
                 setDefaultHistoryContent(entry, parent, history);
                 const auto defaults = doc.historyDefaultTargets(history);
                 for (const auto &state : defaults) {
-                    addDescendantStatesToEnter(state, doc, entry);
+                    addDescendantStatesToEnter(state, doc, configuration, entry);
                 }
                 for (const auto &state : defaults) {
-                    addAncestorStatesToEnter(state, parent, doc, entry);
+                    addAncestorStatesToEnter(state, parent, doc, configuration, entry);
                 }
             }
             return;
@@ -342,34 +345,41 @@ struct EntrySetAlgorithms {
             addOnce(entry.statesForDefaultEntry, state);
             const auto initial = doc.initialTargets(state);
             for (const auto &child : initial) {
-                addDescendantStatesToEnter(child, doc, entry);
+                addDescendantStatesToEnter(child, doc, configuration, entry);
             }
             for (const auto &child : initial) {
-                addAncestorStatesToEnter(child, state, doc, entry);
+                addAncestorStatesToEnter(child, state, doc, configuration, entry);
             }
         } else if (doc.isParallel(state)) {
-            addRegionDefaults(state, doc, entry);
+            addRegionDefaults(state, doc, configuration, entry);
         }
     }
 
     /**
-     * @brief Appendix D's addAncestorStatesToEnter
+     * @brief Appendix D's addAncestorStatesToEnter, as docs/adr/0191 amends it
      *
      * Adds the proper ancestors of `target` up to, not including,
-     * `ancestor` (`nullopt`: up to the `<scxml>` element), filling in the
-     * regions of every `<parallel>` among them.
+     * `ancestor` (`nullopt`: up to the `<scxml>` element) that are not in
+     * `configuration`, filling in the regions of every `<parallel>` among
+     * them.
      */
     template <typename Doc>
     static void addAncestorStatesToEnter(const Target<Doc> &target, const std::optional<typename Doc::State> &ancestor,
-                                         const Doc &doc, Set<Doc> &entry) {
+                                         const Doc &doc, const std::vector<typename Doc::State> &configuration,
+                                         Set<Doc> &entry) {
         for (const auto &anc : getProperAncestors(target, ancestor, doc)) {
+            // docs/adr/0191, D2: an active state is no state to enter, nor a
+            // `<parallel>` whose regions to fill again.
+            if (std::find(configuration.begin(), configuration.end(), anc) != configuration.end()) {
+                continue;
+            }
             // §scxml-D-addAncestorStatesToEnter: an ancestor is entered
             // WITHOUT its default initial state — the set already holds the
             // descendant it leads to. A `<parallel>` still gives its other
             // regions their defaults, because all of them are entered.
             addOnce(entry.statesToEnter, anc);
             if (doc.isParallel(anc)) {
-                addRegionDefaults(anc, doc, entry);
+                addRegionDefaults(anc, doc, configuration, entry);
             }
         }
     }
@@ -400,7 +410,8 @@ private:
     }
 
     template <typename Doc>
-    static void addRegionDefaults(const typename Doc::State &parallel, const Doc &doc, Set<Doc> &entry) {
+    static void addRegionDefaults(const typename Doc::State &parallel, const Doc &doc,
+                                  const std::vector<typename Doc::State> &configuration, Set<Doc> &entry) {
         // §scxml-3.4: every child of an active <parallel> is active, so a
         // region nothing on the set descends into is entered by default.
         const auto parentOf = [&doc](const typename Doc::State &s) { return doc.parentOf(s); };
@@ -410,7 +421,7 @@ private:
                     return HierarchicalAlgorithms::isDescendantOf(s, child, parentOf);
                 });
             if (!taken) {
-                addDescendantStatesToEnter(Target<Doc>::onState(child), doc, entry);
+                addDescendantStatesToEnter(Target<Doc>::onState(child), doc, configuration, entry);
             }
         }
     }
