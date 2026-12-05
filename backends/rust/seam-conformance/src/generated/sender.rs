@@ -136,7 +136,7 @@ where
 {
 }
 
-#[allow(clippy::nonminimal_bool)]
+#[allow(clippy::nonminimal_bool, clippy::needless_as_bytes)]
 impl<T, W, C> SenderCalls for SenderCaller<T, W, C>
 where
     W: SenderWorld,
