@@ -43,6 +43,46 @@
 //   producer() / consumer()                a handle, or None when every place is taken
 //   try_push(element) -> Result<(), PushError<T>>   OutOfMemory hands the element back
 //   try_pop() -> Option<T>
+{% elif ring_row %}
+{% if runtime_type == "LockedRing" %}
+// The queue runs the table of ADR 0157 D1 as written under one lock: every operation takes
+// `&self`, so the queue is shared by reference, a `static` included, between every producer and
+// consumer. The lock is the runtime's `std` mutex, or a section of the `critical-section` crate
+// without `std`: the runtime is built with one of those features.
+{% else %}
+// The queue runs the table of ADR 0157 D1 as written in the one context that owns it
+// (`<sce:sharing>owner</sce:sharing>`): it is not `Sync`, so the compiler keeps it there, and it
+// takes no lock and makes no atomic access.
+{% endif %}
+{% if on_full == "refuse" %}
+// A push into the full queue is refused and hands its element back.
+{% elif on_full == "drop-newest" %}
+// A push into the full queue hands its own element back as `Dropped` and counts it lost.
+{% else %}
+// A push into the full queue evicts the oldest element, hands it back as `Evicted` and counts
+// it lost.
+{% endif %}
+{% if closable %}
+// A closed queue hands every push's element back, and delivers what it held before a pop
+// answers `Closed`.
+{% endif %}
+// Nothing the queue does not deliver is dropped by it: it goes back to the push.
+//
+// Operations (from `sce_forge_runtime::queue::{{ runtime_module }}`):
+//   new() / with_capacity(c)     a queue of CAPACITY elements, or of c from 1 to CAPACITY
+//   {{ pascal }}Over::over(slots, c)   the same over slots the caller lends
+{% if closable %}
+//   try_push(element)            ClosablePush: Pushed, Full({{ on_full_answer }}) or Closed(element)
+//   try_pop()                    ClosablePop: Popped(element), Empty or Closed
+//   close()                      every later push answers Closed
+{% else %}
+//   try_push(element)            Result<(), {{ on_full_answer }}>
+//   try_pop()                    Option<element>
+{% endif %}
+{% if loses %}
+//   lost()                       how many elements the queue has lost
+{% endif %}
+//   drain(self)                  every element still held, oldest first
 {% else %}
 // Operations (from `sce_forge_runtime::queue`):
 //   try_push(&producer, element) -> Result<(), PushError<T>>
@@ -164,6 +204,11 @@ pub type {{ pascal }}<'d, A> = {{ runtime_type }}<'d, {{ element_stored }}, SEGM
 {% endif %}
 {% else %}
 use sce_forge_runtime::queue::{{ runtime_module }}::{{ runtime_type }};
+{% if ring_row %}
+use sce_forge_runtime::queue::{{ runtime_module }}::{{ over_type }};
+use sce_forge_runtime::queue::ring::{{ on_full_type }};
+use sce_forge_runtime::queue::ring::{{ close_type }};
+{% endif %}
 use super::{{ element_snake }}::{{ element_import }};
 
 /// The most elements the queue holds (`<sce:bounded>`).
@@ -202,9 +247,29 @@ pub const POP_PROGRESS: &str = "{{ pop_progress }}";
 /// The algorithm the selection table gave this contract.
 pub const ALGORITHM: &str = "{{ algorithm }}";
 
+{% if ring_row %}
+/// What a push into the full queue does (`<sce:on-full>`).
+pub const ON_FULL: &str = "{{ on_full }}";
+/// Whether the queue has a close (`<sce:closable/>`).
+pub const CLOSABLE: bool = {{ "true" if closable else "false" }};
+
+{% endif %}
+{% if runtime_type == "SequentialRing" %}
+/// The queue. It owns its storage and allocates nothing, and is held by the
+/// context that owns it: it is not `Sync`, so it is no `static`. Elements still
+/// in it when it is dropped are dropped with it.
+{% else %}
 /// The queue. It owns its storage and allocates nothing, so it may be a
 /// `static`; elements still in it when it is dropped are dropped with it.
-{% if ring_slots %}
+{% endif %}
+{% if ring_row %}
+pub type {{ pascal }} = {{ runtime_type }}<{{ element_stored }}, CAPACITY, {{ on_full_type }}, {{ close_type }}>;
+
+/// The queue over slots its caller lends for `'s`, built with
+/// `{{ pascal }}Over::over(slots, capacity)`: the slots outlive the queue, and the
+/// queue never holds more than the capacity it was given.
+pub type {{ pascal }}Over<'s> = {{ over_type }}<'s, {{ element_stored }}, {{ on_full_type }}, {{ close_type }}>;
+{% elif ring_slots %}
 pub type {{ pascal }} = {{ runtime_type }}<{{ element_stored }}, CAPACITY, RING_SLOTS>;
 {% else %}
 pub type {{ pascal }} = {{ runtime_type }}<{{ element_stored }}, CAPACITY>;

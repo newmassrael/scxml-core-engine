@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ADR 0157 D2 and D3: a queue that two contexts or more push into and one pops
+  from, which evicts its oldest element when it is full and can be closed. The
+  selection table gives no published row a queue that evicts or closes, so this
+  is the locked ring, blocking on both sides. The Rust conformance crate
+  compiles what the generator emits for it and runs the queue.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="queue"
+       name="queue_conformance_locked"
+       version="1.0">
+  <sce:element-type>queue_conformance_event</sce:element-type>
+  <sce:producers>many</sce:producers>
+  <sce:consumers>one</sce:consumers>
+  <sce:progress>blocking</sce:progress>
+  <sce:bounded capacity="4"/>
+  <sce:on-full>evict-oldest</sce:on-full>
+  <sce:closable/>
+</scxml>

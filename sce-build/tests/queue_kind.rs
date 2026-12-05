@@ -981,6 +981,71 @@ fn an_scq_ring_is_sized_by_the_larger_of_capacity_and_participants() {
     }
 }
 
+/// A `shared` queue that evicts and closes emits the locked ring, typed by its
+/// policy and its close, with the form over slots its caller lends and the
+/// operations only its type has.
+#[test]
+fn an_evicting_closable_queue_emits_the_locked_ring_typed_by_its_policy_and_close() {
+    let xml = queue_doc(
+        "frame_queue",
+        "many",
+        "one",
+        "blocking",
+        r#"<sce:bounded capacity="4"/><sce:on-full>evict-oldest</sce:on-full><sce:closable/>"#,
+    );
+    let code = compile(&xml, "frame_queue.scxml").expect("a locked ring emits on Rust");
+    assert_parses("locked", &code);
+    for line in [
+        "use sce_forge_runtime::queue::locked::LockedRing;",
+        "use sce_forge_runtime::queue::locked::LockedOver;",
+        "use sce_forge_runtime::queue::ring::EvictOldest;",
+        "use sce_forge_runtime::queue::ring::Closable;",
+        "pub type FrameQueue = LockedRing<RxEvent, CAPACITY, EvictOldest, Closable>;",
+        "pub type FrameQueueOver<'s> = LockedOver<'s, RxEvent, EvictOldest, Closable>;",
+        r#"pub const ON_FULL: &str = "evict-oldest";"#,
+        "pub const CLOSABLE: bool = true;",
+        r#"pub const PUSH_PROGRESS: &str = "blocking";"#,
+        r#"pub const ALGORITHM: &str = "locked ring";"#,
+        "//   close()",
+        "//   lost()",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+}
+
+/// An `owner` queue emits the sequential ring, wait-free on both sides, and a
+/// queue with no close and no loss names neither operation.
+#[test]
+fn an_owner_queue_emits_the_sequential_ring_with_no_lock() {
+    let xml = queue_doc(
+        "frame_queue",
+        "one",
+        "one",
+        "wait-free",
+        r#"<sce:bounded capacity="8"/><sce:sharing>owner</sce:sharing>"#,
+    );
+    let code = compile(&xml, "frame_queue.scxml").expect("a sequential ring emits on Rust");
+    assert_parses("sequential", &code);
+    for line in [
+        "use sce_forge_runtime::queue::sequential::SequentialRing;",
+        "use sce_forge_runtime::queue::sequential::SequentialOver;",
+        "use sce_forge_runtime::queue::ring::Refuse;",
+        "use sce_forge_runtime::queue::ring::Open;",
+        "pub type FrameQueue = SequentialRing<RxEvent, CAPACITY, Refuse, Open>;",
+        "pub type FrameQueueOver<'s> = SequentialOver<'s, RxEvent, Refuse, Open>;",
+        r#"pub const ON_FULL: &str = "refuse";"#,
+        "pub const CLOSABLE: bool = false;",
+        r#"pub const PUSH_PROGRESS: &str = "wait-free";"#,
+        r#"pub const POP_PROGRESS: &str = "wait-free";"#,
+        "it is no `static`",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    for absent in ["//   close()", "//   lost()", "critical-section"] {
+        assert!(!code.contains(absent), "{absent}\n{code}");
+    }
+}
+
 fn segmented_doc(
     name: &str,
     producers: &str,

@@ -33,7 +33,11 @@ use sce_forge_runtime::queue::allocator::{Progress, SegmentAllocator};
 use sce_forge_runtime::queue::hazard::HazardDomain;
 use sce_forge_runtime::queue::intrusive::{Mpsc, Node};
 use sce_forge_runtime::queue::linked::LinkedLamport;
+use sce_forge_runtime::queue::locked::LockedRing;
 use sce_forge_runtime::queue::lscq::Lscq;
+use sce_forge_runtime::queue::ring::{
+    Closable, ClosablePop, ClosablePush, DropNewest, Dropped, EvictOldest, Evicted, Open,
+};
 use sce_forge_runtime::queue::scq::Scq;
 use sce_forge_runtime::queue::spsc::Spsc;
 use sce_forge_runtime::queue::PushError;
@@ -1520,4 +1524,259 @@ fn a_recorded_scq_run_with_a_foreign_value_is_refused() {
     corrupted.outcome = Outcome::Popped(foreign);
     let v = check(&history);
     assert!(is_refused(&v), "{v:?}");
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// Layer 2 — real runs of the locked ring (ADR 0157 D3, D5 item 4)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+/// Run `producers` threads pushing into a locked ring of `N` that evicts and
+/// closes, one consumer popping until the queue answers `Closed`, and one more
+/// participant that reads `lost` and then closes the queue once half the
+/// pushes are done, so the later pushes race the close. Every attempt is
+/// recorded, and what the queue still holds is drained after the run.
+fn record_locked_evicting_run<const N: usize>(
+    producers: usize,
+    values_per_producer: u64,
+) -> History {
+    let ring = LockedRing::<u64, N, EvictOldest, Closable>::new();
+    let clock = AtomicU64::new(1);
+    let finished = AtomicU64::new(0);
+    let total = producers as u64 * values_per_producer;
+    let started = Instant::now();
+    let (queue, clock, finished) = (&ring, &clock, &finished);
+    let tick = move || clock.fetch_add(1, Ordering::SeqCst);
+
+    let participants = thread::scope(|scope| {
+        let mut threads = Vec::new();
+        for who in 0..producers {
+            threads.push(scope.spawn(move || {
+                let mut ops = Vec::new();
+                for k in 1..=values_per_producer {
+                    let value = who as u64 * values_per_producer + k;
+                    let invoked = tick();
+                    let result = queue.try_push(value);
+                    let returned = tick();
+                    let outcome = match result {
+                        ClosablePush::Pushed => Outcome::Pushed,
+                        ClosablePush::Full(Evicted(oldest)) => Outcome::Evicted(oldest),
+                        ClosablePush::Closed(_) => Outcome::Closed,
+                    };
+                    ops.push(push(value, outcome, invoked, returned));
+                    finished.fetch_add(1, Ordering::SeqCst);
+                }
+                ops
+            }));
+        }
+        threads.push(scope.spawn(move || {
+            let mut ops = Vec::new();
+            while finished.load(Ordering::SeqCst) < total / 2 {
+                assert!(started.elapsed() < STUCK_AFTER, "the closer is stuck");
+                thread::yield_now();
+            }
+            for _ in 0..2 {
+                let invoked = tick();
+                let lost = queue.lost();
+                let returned = tick();
+                ops.push(Operation {
+                    call: Call::Lost,
+                    outcome: Outcome::Lost(lost),
+                    invoked,
+                    returned,
+                });
+            }
+            let invoked = tick();
+            queue.close();
+            let returned = tick();
+            ops.push(Operation {
+                call: Call::Close,
+                outcome: Outcome::Done,
+                invoked,
+                returned,
+            });
+            ops
+        }));
+        threads.push(scope.spawn(move || {
+            let mut ops = Vec::new();
+            loop {
+                let invoked = tick();
+                let result = queue.try_pop();
+                let returned = tick();
+                match result {
+                    ClosablePop::Popped(value) => {
+                        ops.push(pop(Outcome::Popped(value), invoked, returned));
+                    }
+                    ClosablePop::Empty => {
+                        ops.push(pop(Outcome::Empty, invoked, returned));
+                        assert!(started.elapsed() < STUCK_AFTER, "the consumer is stuck");
+                        thread::yield_now();
+                    }
+                    ClosablePop::Closed => {
+                        ops.push(pop(Outcome::Closed, invoked, returned));
+                        break;
+                    }
+                }
+            }
+            ops
+        }));
+        threads
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+
+    History {
+        capacity: N,
+        refusal: Refusal::AtCapacity,
+        on_full: OnFull::EvictOldest,
+        closable: true,
+        drained: Some(ring.drain().collect()),
+        empty_pops: EmptyPops::Exact,
+        participants,
+    }
+}
+
+/// Run `producers` threads pushing into a locked ring of `N` that drops the
+/// newest element, a consumer that stops after `pops` values or once every
+/// push is done and the queue is empty, and a reader of `lost`. What the queue
+/// still holds is drained after the run.
+fn record_locked_dropping_run<const N: usize>(
+    producers: usize,
+    values_per_producer: u64,
+    pops: usize,
+) -> History {
+    let ring = LockedRing::<u64, N, DropNewest, Open>::new();
+    let clock = AtomicU64::new(1);
+    let finished = AtomicU64::new(0);
+    let total = producers as u64 * values_per_producer;
+    let started = Instant::now();
+    let (queue, clock, finished) = (&ring, &clock, &finished);
+    let tick = move || clock.fetch_add(1, Ordering::SeqCst);
+
+    let participants = thread::scope(|scope| {
+        let mut threads = Vec::new();
+        for who in 0..producers {
+            threads.push(scope.spawn(move || {
+                let mut ops = Vec::new();
+                for k in 1..=values_per_producer {
+                    let value = who as u64 * values_per_producer + k;
+                    let invoked = tick();
+                    let result = queue.try_push(value);
+                    let returned = tick();
+                    let outcome = match result {
+                        Ok(()) => Outcome::Pushed,
+                        Err(Dropped(_)) => Outcome::Dropped,
+                    };
+                    ops.push(push(value, outcome, invoked, returned));
+                    finished.fetch_add(1, Ordering::SeqCst);
+                }
+                ops
+            }));
+        }
+        threads.push(scope.spawn(move || {
+            let mut ops = Vec::new();
+            for _ in 0..3 {
+                let invoked = tick();
+                let lost = queue.lost();
+                let returned = tick();
+                ops.push(Operation {
+                    call: Call::Lost,
+                    outcome: Outcome::Lost(lost),
+                    invoked,
+                    returned,
+                });
+                thread::yield_now();
+            }
+            ops
+        }));
+        threads.push(scope.spawn(move || {
+            let mut ops = Vec::new();
+            let mut popped = 0;
+            while popped < pops {
+                let invoked = tick();
+                let result = queue.try_pop();
+                let returned = tick();
+                match result {
+                    Some(value) => {
+                        ops.push(pop(Outcome::Popped(value), invoked, returned));
+                        popped += 1;
+                    }
+                    None => {
+                        ops.push(pop(Outcome::Empty, invoked, returned));
+                        if finished.load(Ordering::SeqCst) == total {
+                            break;
+                        }
+                        assert!(started.elapsed() < STUCK_AFTER, "the consumer is stuck");
+                        thread::yield_now();
+                    }
+                }
+            }
+            ops
+        }));
+        threads
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+
+    History {
+        capacity: N,
+        refusal: Refusal::AtCapacity,
+        on_full: OnFull::DropNewest,
+        closable: false,
+        drained: Some(ring.drain().collect()),
+        empty_pops: EmptyPops::Exact,
+        participants,
+    }
+}
+
+/// Judge a recorded run of the locked ring: through the wire, every value
+/// pushed with exactly one owner at the end (ADR 0157 D1, Conservation), and
+/// linearizable to D1's table.
+fn assert_locked_run_is_linearizable(history: History, name: &str) {
+    let history = through_the_wire(history, name);
+    let mut pushed: Vec<u64> = history
+        .participants
+        .iter()
+        .flatten()
+        .filter_map(|op| match op.call {
+            Call::Push(value) => Some(value),
+            _ => None,
+        })
+        .collect();
+    pushed.sort_unstable();
+    let mut owners: Vec<u64> = Vec::new();
+    for op in history.participants.iter().flatten() {
+        match (op.call, op.outcome) {
+            (_, Outcome::Popped(value) | Outcome::Evicted(value)) => owners.push(value),
+            (Call::Push(value), Outcome::Dropped | Outcome::Closed) => owners.push(value),
+            _ => {}
+        }
+    }
+    owners.extend(history.drained.iter().flatten().copied());
+    owners.sort_unstable();
+    assert_eq!(
+        owners, pushed,
+        "{name}: every value pushed has exactly one owner"
+    );
+    let verdict = check(&history);
+    assert!(verdict == Verdict::Linearizable, "{name}: {verdict:?}");
+}
+
+#[test]
+fn recorded_locked_ring_runs_are_linearizable() {
+    for _ in 0..RECORDINGS_PER_SHAPE / 10 {
+        assert_locked_run_is_linearizable(
+            record_locked_evicting_run::<2>(2, 60),
+            "rust_locked_evict_close_n2_p2",
+        );
+        assert_locked_run_is_linearizable(
+            record_locked_evicting_run::<4>(3, 40),
+            "rust_locked_evict_close_n4_p3",
+        );
+        assert_locked_run_is_linearizable(
+            record_locked_dropping_run::<3>(2, 60, 40),
+            "rust_locked_drop_n3_p2",
+        );
+    }
 }
