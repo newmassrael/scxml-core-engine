@@ -121,11 +121,13 @@ done
 # has a model of, recorded through the port from the machines the suite
 # generated above and held to docs/formal/traces/*.go.json, and the replay of
 # each scenario of the properties judge's turnstile, held to its recorded run
-# beside it (backends/go/tests/run_trace; docs/adr/0115, D15). Of the runtime,
-# only its `TestTrace` cases: the rest ran above. The floors are the runtime's
-# five cases and the package's six, for the reason the suite has one: a package
+# beside it (backends/go/tests/run_trace; docs/adr/0115, D15), and the replay
+# of the scenario of each sce-static fixture docs/formal has a model of, held
+# to its recorded run (docs/adr/0156, D17). Of the runtime, only its
+# `TestTrace` cases: the rest ran above. The floors are the runtime's five
+# cases and the package's eleven, for the reason the suite has one: a package
 # compiled without its tag holds no case and exits 0.
-for traced in "runtime:.:^TestTrace:5" "tests:./run_trace/:.:6"; do
+for traced in "runtime:.:^TestTrace:5" "tests:./run_trace/:.:11"; do
     IFS=: read -r module package cases_run floor <<<"$traced"
     sce_gate_step "running the Go $module module's trace port tests (-tags sce_trace_port)"
     traced_status=0
