@@ -2287,6 +2287,10 @@ const ENVIRONMENT_NO_PLAN_DEPENDS_ON: &[(&str, &str)] = &[
          (`formal::discharge::Store::local`), read only by `sce-codegen formal`, which \
          `--plan` refuses (`plan_refusal`); a plan judges no proof",
     ),
+    (
+        "SCE_QUERY_VERIFY",
+        "the mode that verifies every fact a generation gives again          (`query::verifying`, docs/adr/0189, D4); a fact is the same value either way, which          is what the mode checks, so no plan's answer depends on it",
+    ),
 ];
 
 /// Every `SCE_` environment variable the generator's sources read: a name
