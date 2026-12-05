@@ -1,5 +1,5 @@
 # Mutation cases for "a generic reads its parameter only through its classes"
-# (docs/adr/0166, D4, step 3 of its order of work).
+# (docs/adr/0166, D4, steps 3 and 4 of its order of work).
 #
 # Run with
 # `scripts/mutate sce-build/tests/mutations/a_generic_reads_its_parameter_only_through_its_classes.cases`.
@@ -14,12 +14,20 @@
 #   a numeric class is judged at its widest member alone, where a literal
 #   every narrower member refuses fits;
 #   the rule of a list's element leaves the table, so a list an algorithm holds
-#   of a parameter that is a key and may be a text is admitted.
+#   of a parameter that is a key and may be a text is admitted;
+#   the rule of an optional's value leaves the table, so `optional<$T>` needs
+#   no class and a generic of it is accepted at no class.
+#
+# The last is also the case of C1 (D9): beside the test of step 3, which
+# names the rule, the property test of step 4 finds it with no knowledge of
+# the table, as an instance at an optional argument refused where its generic
+# was accepted (`type-param/instance-breaks-its-generic`). Each mutant runs
+# both tests.
 #
 # Anchors are literal slices of the source as `rustfmt` keeps it; an edit that
 # moves one is reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --test a_generic_document_is_checked_once_under_the_classes_of_its_parameters
+mutation_tests -p sce-build --test a_generic_document_is_checked_once_under_the_classes_of_its_parameters --test every_instance_of_an_accepted_generic_is_accepted
 mutation_targets sce-build/src/forge/check_once.rs
 
 mutation_case "equality is granted to a parameter of no class" <<'PY'
@@ -45,6 +53,17 @@ edit("sce-build/src/forge/check_once.rs",
      "        position: \"the element of a list an algorithm holds\",\n"
      "        needs: &[TypeClass::Scalar, TypeClass::Record],\n"
      "        basis: \"SCE_FORGE.md section 4.12: a text is no element there\",\n"
+     "    },\n",
+     "")
+PY
+
+mutation_case "the rule of an optional's value leaves the table of rules" <<'PY'
+edit("sce-build/src/forge/check_once.rs",
+     "    Rule {\n"
+     "        site: Site::Optional,\n"
+     "        position: \"the value of an optional<…>\",\n"
+     "        needs: &[TypeClass::Present],\n"
+     "        basis: \"docs/adr/0086: no optional holds an optional\",\n"
      "    },\n",
      "")
 PY

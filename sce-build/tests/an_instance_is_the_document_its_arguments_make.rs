@@ -14,8 +14,11 @@
 //! D3 defines it; and the arguments that name each other in a cycle are
 //! refused where the importer's imports are read.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
+use common::generic_documents::tree_without_arguments;
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, ImportError, Located, RelatedRole};
 use sce_build::forge::import_source::{imported, label_of, ImportFailure, Imported};
@@ -66,23 +69,6 @@ fn read_import(dir: &Path, import: &ForgeImport) -> Result<Imported, Located<For
         Err(ImportFailure::Refused(refusal)) => Err(refusal),
         Err(ImportFailure::Unread(error)) => panic!("the document reads: {error}"),
     }
-}
-
-/// A parse as one JSON tree, with the arguments each of its imports passes
-/// left out: what two reads of one document agree on, node for node.
-fn tree_without_arguments(parsed: &ParsedForge) -> serde_json::Value {
-    let mut tree = serde_json::to_value(parsed).expect("a parse serializes");
-    if let Some(imports) = tree
-        .get_mut("imports")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        for import in imports {
-            if let Some(import) = import.as_object_mut() {
-                import.remove("arguments");
-            }
-        }
-    }
-    tree
 }
 
 /// docs/adr/0166, C5: the generic union of the fixtures at `uint64` and
