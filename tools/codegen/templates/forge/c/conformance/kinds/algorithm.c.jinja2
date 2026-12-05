@@ -44,8 +44,9 @@
 {% macro c_optional(raw, ty) %}{% if raw is none %}{ .present = false, .value = 0 }{% else %}{ .present = true, .value = {{ raw | c_literal(ty) }} }{% endif %}{% endmacro %}
 {% set destination = f.output.list_of is defined or f.output.type == "bytes" %}
 {# A map is lent by the address of its storage's core (docs/adr/0108, D6 items
-   1, 2 and 4), which the algorithm reads `const` where it only reads it. #}
-{% set call_args %}{% for arg_ty in f.args %}{% if arg_ty == "bytes" %}(sce_forge_bytes_view_t){ arg{{ loop.index0 }}.data, arg{{ loop.index0 }}.len }{% elif arg_ty.map is defined %}&arg{{ loop.index0 }}.core{% else %}arg{{ loop.index0 }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endset %}
+   1, 2 and 4), which the algorithm reads `const` where it only reads it: the
+   harness holds that address as `arg<i>`, whatever storage keeps the map. #}
+{% set call_args %}{% for arg_ty in f.args %}{% if arg_ty == "bytes" %}(sce_forge_bytes_view_t){ arg{{ loop.index0 }}.data, arg{{ loop.index0 }}.len }{% else %}arg{{ loop.index0 }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endset %}
 {# A map argument (docs/adr/0108) is held in the type a machine names for a map
    of its parts and bound, declared here as every header that holds one
    declares it, under the guard they share, with the function that writes its
@@ -53,7 +54,18 @@
    long as the longest case's, and so is the map an `inout` slot is left
    holding; the harness puts the entries into a map it starts under a fixed
    seed, which no order of the map depends on, lends it, and compares what it
-   holds after the call entry by entry in the map's order. #}
+   holds after the call entry by entry in the map's order. A fixture lent a map
+   runs each case again on maps whose slots the harness lends from its own
+   stack, as a host lends a run (docs/adr/0154, D1): `Lent`, a run of slots
+   and no index (`<map>_init_over`), and `LentIndexed` with its index cells
+   (`<map>_init_over_indexed`), each run as long as the bound, as the Rust
+   harness does. The generated algorithm reads each map through its core
+   alone, so it is held to the same answers whatever storage its caller keeps
+   the map in, and copies a lent map it walks into the map of the same type
+   that holds its own arrays (D3). A failure names the storage it was met
+   under. #}
+{% set lent = namespace(maps=false) %}
+{% for arg_ty in f.args %}{% if arg_ty.map is defined %}{% set lent.maps = true %}{% endif %}{% endfor %}
 {% for arg_ty in f.args %}
 {% if arg_ty.map is defined %}
 {{ arg_ty.c11.declaration }}
@@ -217,6 +229,8 @@ static void test_{{ f.name }}(void) {
 {% endfor %}
     };
     const size_t n = sizeof(cases) / sizeof(cases[0]);
+{% for storage in (["Inline", "Lent", "LentIndexed"] if lent.maps else ["Inline"]) %}
+{% set label = f.name ~ " (" ~ storage ~ ")" if lent.maps else f.name %}
     for (size_t i = 0; i < n; ++i) {
 {% for arg_ty in f.args %}
 {% if arg_ty.record is defined %}
@@ -236,13 +250,34 @@ static void test_{{ f.name }}(void) {
         const sce_forge_{{ (arg_ty.list_of | c_type) | replace("_t", "") }}_view_t arg{{ loop.index0 }} = { cases[i].input_arg{{ loop.index0 }}, cases[i].input_arg{{ loop.index0 }}_len };
 {% elif arg_ty.map is defined %}
 {% set ai = loop.index0 %}
-        {{ arg_ty.c11.type_name }} arg{{ ai }};
-        {{ arg_ty.c11.type_name[:-2] }}_start(&arg{{ ai }}, sce_map_seed_from_halves(UINT64_C(0x5CE0000000000001), UINT64_C(0x5CE0000000000002)));
+{% set held = arg_ty.c11.type_name[:-2] %}
+{% if storage == "Inline" %}
+        {{ arg_ty.c11.type_name }} arg{{ ai }}_held;
+        {{ held }}_start(&arg{{ ai }}_held, sce_map_seed_from_halves(UINT64_C(0x5CE0000000000001), UINT64_C(0x5CE0000000000002)));
+{% else %}
+        {{ held }}_lent_slot_t arg{{ ai }}_slots[{{ arg_ty.capacity }}];
+{% if storage == "LentIndexed" %}
+        uint32_t arg{{ ai }}_cells[{{ arg_ty.capacity * 2 }}];
+{% endif %}
+        {{ held }}_lent_t arg{{ ai }}_held;
+{% if storage == "LentIndexed" %}
+        if (!{{ held }}_init_over_indexed(&arg{{ ai }}_held, sce_map_seed_from_halves(UINT64_C(0x5CE0000000000001), UINT64_C(0x5CE0000000000002)),
+                arg{{ ai }}_slots, {{ arg_ty.capacity }}u, arg{{ ai }}_cells, {{ arg_ty.capacity * 2 }}u, {{ arg_ty.capacity }}u)) {
+{% else %}
+        if (!{{ held }}_init_over(&arg{{ ai }}_held, sce_map_seed_from_halves(UINT64_C(0x5CE0000000000001), UINT64_C(0x5CE0000000000002)),
+                arg{{ ai }}_slots, {{ arg_ty.capacity }}u, {{ arg_ty.capacity }}u)) {
+{% endif %}
+            fprintf(stderr, "FAIL: {{ label }} case %zu: arg{{ ai }} is refused a run as long as its bound\n", i);
+            ++g_failures;
+            continue;
+        }
+{% endif %}
+        sce_map_core_t *const arg{{ ai }} = &arg{{ ai }}_held.core;
         for (size_t k = 0; k < cases[i].input_arg{{ ai }}_len; ++k) {
-            if ({{ arg_ty.c11.type_name[:-2] }}_put(&arg{{ ai }}, cases[i].input_arg{{ ai }}[k].key, cases[i].input_arg{{ ai }}[k].value)
+            if ({{ held }}_{% if storage != "Inline" %}lent_{% endif %}put(&arg{{ ai }}_held, cases[i].input_arg{{ ai }}[k].key, cases[i].input_arg{{ ai }}[k].value)
                 != SCE_MAP_PUT_INSERTED) {
                 fprintf(stderr,
-                    "FAIL: {{ f.name }} case %zu: arg{{ ai }} entry %zu is a key the saved map holds twice, or past its bound\n",
+                    "FAIL: {{ label }} case %zu: arg{{ ai }} entry %zu is a key the saved map holds twice, or past its bound\n",
                     i, k);
                 ++g_failures;
             }
@@ -270,7 +305,7 @@ static void test_{{ f.name }}(void) {
         if (cases[i].fails != NULL) {
             if (ok || strcmp(cases[i].fails, sce_forge_algorithm_error_name(failure.error)) != 0) {
                 fprintf(stderr,
-                    "FAIL: {{ f.name }} case %zu: expected failure %s, got %s\n",
+                    "FAIL: {{ label }} case %zu: expected failure %s, got %s\n",
                     i, cases[i].fails, ok ? "a value" : sce_forge_algorithm_error_name(failure.error));
                 ++g_failures;
             }
@@ -278,7 +313,7 @@ static void test_{{ f.name }}(void) {
         }
         if (!ok) {
             fprintf(stderr,
-                "FAIL: {{ f.name }} case %zu: expected a value, failed with %s\n",
+                "FAIL: {{ label }} case %zu: expected a value, failed with %s\n",
                 i, sce_forge_algorithm_error_name(failure.error));
             ++g_failures;
             continue;
@@ -289,7 +324,7 @@ static void test_{{ f.name }}(void) {
         if (cases[i].fails != NULL) {
             if (result.ok || strcmp(cases[i].fails, sce_forge_algorithm_error_name(result.why)) != 0) {
                 fprintf(stderr,
-                    "FAIL: {{ f.name }} case %zu: expected failure %s, got %s\n",
+                    "FAIL: {{ label }} case %zu: expected failure %s, got %s\n",
                     i, cases[i].fails, result.ok ? "a value" : sce_forge_algorithm_error_name(result.why));
                 ++g_failures;
             }
@@ -297,7 +332,7 @@ static void test_{{ f.name }}(void) {
         }
         if (!result.ok) {
             fprintf(stderr,
-                "FAIL: {{ f.name }} case %zu: expected a value, failed with %s\n",
+                "FAIL: {{ label }} case %zu: expected a value, failed with %s\n",
                 i, sce_forge_algorithm_error_name(result.why));
             ++g_failures;
             continue;
@@ -309,14 +344,14 @@ static void test_{{ f.name }}(void) {
 {% if fld.type == "string" %}
         if (strcmp(actual.{{ fld.ident }}.data, cases[i].expected.{{ fld.ident }}.data) != 0) {
             fprintf(stderr,
-                "FAIL: {{ f.name }} case %zu: {{ fld.name }} actual='%s' expected='%s'\n",
+                "FAIL: {{ label }} case %zu: {{ fld.name }} actual='%s' expected='%s'\n",
                 i, actual.{{ fld.ident }}.data, cases[i].expected.{{ fld.ident }}.data);
             ++g_failures;
         }
 {% else %}
         if (actual.{{ fld.ident }} != cases[i].expected.{{ fld.ident }}) {
             fprintf(stderr,
-                "FAIL: {{ f.name }} case %zu: {{ fld.name }} actual=%lld expected=%lld\n",
+                "FAIL: {{ label }} case %zu: {{ fld.name }} actual=%lld expected=%lld\n",
                 i, (long long)actual.{{ fld.ident }}, (long long)cases[i].expected.{{ fld.ident }});
             ++g_failures;
         }
@@ -325,7 +360,7 @@ static void test_{{ f.name }}(void) {
 {% elif f.output.list_of is defined %}
         if (!ok || actual.len != cases[i].expected_len) {
             fprintf(stderr,
-                "FAIL: {{ f.name }} case %zu: ok=%d len=%zu expected_len=%zu\n",
+                "FAIL: {{ label }} case %zu: ok=%d len=%zu expected_len=%zu\n",
                 i, (int)ok, ok ? actual.len : (size_t)0, cases[i].expected_len);
             ++g_failures;
             continue;
@@ -337,14 +372,14 @@ static void test_{{ f.name }}(void) {
 {% if fld.type == "string" %}
             if (strcmp(actual.items[k].{{ fld.ident }}.data, cases[i].expected[k].{{ fld.ident }}.data) != 0) {
                 fprintf(stderr,
-                    "FAIL: {{ f.name }} case %zu [%zu]: {{ fld.name }} actual='%s' expected='%s'\n",
+                    "FAIL: {{ label }} case %zu [%zu]: {{ fld.name }} actual='%s' expected='%s'\n",
                     i, k, actual.items[k].{{ fld.ident }}.data, cases[i].expected[k].{{ fld.ident }}.data);
                 ++g_failures;
             }
 {% else %}
             if (actual.items[k].{{ fld.ident }} != cases[i].expected[k].{{ fld.ident }}) {
                 fprintf(stderr,
-                    "FAIL: {{ f.name }} case %zu [%zu]: {{ fld.name }} actual=%lld expected=%lld\n",
+                    "FAIL: {{ label }} case %zu [%zu]: {{ fld.name }} actual=%lld expected=%lld\n",
                     i, k, (long long)actual.items[k].{{ fld.ident }}, (long long)cases[i].expected[k].{{ fld.ident }});
                 ++g_failures;
             }
@@ -359,15 +394,15 @@ static void test_{{ f.name }}(void) {
 {% endif %}
 {% if float_elem %}
                 fprintf(stderr,
-                    "FAIL: {{ f.name }} case %zu [%zu]: actual=%.17g expected=%.17g\n",
+                    "FAIL: {{ label }} case %zu [%zu]: actual=%.17g expected=%.17g\n",
                     i, k, (double)actual.items[k], (double)cases[i].expected[k]);
 {% elif signed_elem %}
                 fprintf(stderr,
-                    "FAIL: {{ f.name }} case %zu [%zu]: actual=%lld expected=%lld\n",
+                    "FAIL: {{ label }} case %zu [%zu]: actual=%lld expected=%lld\n",
                     i, k, (long long)actual.items[k], (long long)cases[i].expected[k]);
 {% else %}
                 fprintf(stderr,
-                    "FAIL: {{ f.name }} case %zu [%zu]: actual=%llu expected=%llu\n",
+                    "FAIL: {{ label }} case %zu [%zu]: actual=%llu expected=%llu\n",
                     i, k, (unsigned long long)actual.items[k], (unsigned long long)cases[i].expected[k]);
 {% endif %}
                 ++g_failures;
@@ -379,7 +414,7 @@ static void test_{{ f.name }}(void) {
    compared by whether it was written, then length, then byte. #}
         if (!ok || actual.len != cases[i].expected_len) {
             fprintf(stderr,
-                "FAIL: {{ f.name }} case %zu: ok=%d len=%zu expected_len=%zu\n",
+                "FAIL: {{ label }} case %zu: ok=%d len=%zu expected_len=%zu\n",
                 i, (int)ok, ok ? (size_t)actual.len : (size_t)0, cases[i].expected_len);
             ++g_failures;
             continue;
@@ -387,7 +422,7 @@ static void test_{{ f.name }}(void) {
         for (size_t k = 0; k < actual.len; ++k) {
             if (actual.bytes[k] != cases[i].expected[k]) {
                 fprintf(stderr,
-                    "FAIL: {{ f.name }} case %zu [%zu]: actual=%u expected=%u\n",
+                    "FAIL: {{ label }} case %zu [%zu]: actual=%u expected=%u\n",
                     i, k, (unsigned)actual.bytes[k], (unsigned)cases[i].expected[k]);
                 ++g_failures;
             }
@@ -397,7 +432,7 @@ static void test_{{ f.name }}(void) {
         if (actual.present != cases[i].expected.present
             || (actual.present && actual.value != cases[i].expected.value)) {
             fprintf(stderr,
-                "FAIL: {{ f.name }} case %zu: actual present=%d value=%lld expected present=%d value=%lld\n",
+                "FAIL: {{ label }} case %zu: actual present=%d value=%lld expected present=%d value=%lld\n",
                 i, (int)actual.present, (long long)actual.value,
                 (int)cases[i].expected.present, (long long)cases[i].expected.value);
             ++g_failures;
@@ -409,7 +444,7 @@ static void test_{{ f.name }}(void) {
         const {{ u.type_name }} actual = {% if f.may_fail %}result.value{% else %}{{ f.function }}({{ call_args }}){% endif %};
         if (actual.{{ u.tag_member }} != cases[i].expected.{{ u.tag_member }}) {
             fprintf(stderr,
-                "FAIL: {{ f.name }} case %zu: the answer is of the case numbered %d, expected %d\n",
+                "FAIL: {{ label }} case %zu: the answer is of the case numbered %d, expected %d\n",
                 i, (int)actual.{{ u.tag_member }}, (int)cases[i].expected.{{ u.tag_member }});
             ++g_failures;
         }
@@ -422,7 +457,7 @@ static void test_{{ f.name }}(void) {
 {% else %}
             if (actual.{{ u.cases_member }}.{{ uc.ident }}.{{ fld.ident }} != cases[i].expected.{{ u.cases_member }}.{{ uc.ident }}.{{ fld.ident }}) {
 {% endif %}
-                fprintf(stderr, "FAIL: {{ f.name }} case %zu: the answer's {{ uc.variant }}.{{ fld.name }} differs\n", i);
+                fprintf(stderr, "FAIL: {{ label }} case %zu: the answer's {{ uc.variant }}.{{ fld.name }} differs\n", i);
                 ++g_failures;
             }
 {% endfor %}
@@ -434,14 +469,14 @@ static void test_{{ f.name }}(void) {
 {% if f.output.compare == "tolerance" %}
         if (!close_enough((double)actual, (double)cases[i].expected, FLOAT_TOL)) {
             fprintf(stderr,
-                "FAIL: {{ f.name }} case %zu: actual=%.17g expected=%.17g\n",
+                "FAIL: {{ label }} case %zu: actual=%.17g expected=%.17g\n",
                 i, (double)actual, (double)cases[i].expected);
             ++g_failures;
         }
 {% else %}
         if (actual != cases[i].expected) {
             fprintf(stderr,
-                "FAIL: {{ f.name }} case %zu: actual=%llu expected=%llu\n",
+                "FAIL: {{ label }} case %zu: actual=%llu expected=%llu\n",
                 i, (unsigned long long)actual, (unsigned long long)cases[i].expected);
             ++g_failures;
         }
@@ -454,23 +489,24 @@ static void test_{{ f.name }}(void) {
 {% set ai = loop.index0 %}
         {
             size_t k = 0;
-            for (uint32_t at = sce_map_first(&arg{{ ai }}); at != SCE_MAP_NO_ENTRY && k < cases[i].after_arg{{ ai }}_len;
-                 at = sce_map_next(&arg{{ ai }}, at), ++k) {
-                const {{ values.part_type(arg_ty.map.key) }} *key = (const {{ values.part_type(arg_ty.map.key) }} *)sce_map_key_at(&arg{{ ai }}, at);
-                const {{ values.part_type(arg_ty.map.value) }} *value = (const {{ values.part_type(arg_ty.map.value) }} *)sce_map_value_at(&arg{{ ai }}, at);
+            for (uint32_t at = sce_map_first(arg{{ ai }}); at != SCE_MAP_NO_ENTRY && k < cases[i].after_arg{{ ai }}_len;
+                 at = sce_map_next(arg{{ ai }}, at), ++k) {
+                const {{ values.part_type(arg_ty.map.key) }} *key = (const {{ values.part_type(arg_ty.map.key) }} *)sce_map_key_at(arg{{ ai }}, at);
+                const {{ values.part_type(arg_ty.map.value) }} *value = (const {{ values.part_type(arg_ty.map.value) }} *)sce_map_value_at(arg{{ ai }}, at);
                 if ({{ values.part_differs(arg_ty.map.key, "(*key)", "cases[i].after_arg" ~ ai ~ "[k].key") }}
                     || {{ values.part_differs(arg_ty.map.value, "(*value)", "cases[i].after_arg" ~ ai ~ "[k].value") }}) {
-                    fprintf(stderr, "FAIL: {{ f.name }} case %zu: arg{{ ai }} holds another entry at %zu\n", i, k);
+                    fprintf(stderr, "FAIL: {{ label }} case %zu: arg{{ ai }} holds another entry at %zu\n", i, k);
                     ++g_failures;
                 }
             }
-            if ((size_t)sce_map_count(&arg{{ ai }}) != cases[i].after_arg{{ ai }}_len) {
-                fprintf(stderr, "FAIL: {{ f.name }} case %zu: arg{{ ai }} holds %zu entries, expected %zu\n", i,
-                        (size_t)sce_map_count(&arg{{ ai }}), cases[i].after_arg{{ ai }}_len);
+            if ((size_t)sce_map_count(arg{{ ai }}) != cases[i].after_arg{{ ai }}_len) {
+                fprintf(stderr, "FAIL: {{ label }} case %zu: arg{{ ai }} holds %zu entries, expected %zu\n", i,
+                        (size_t)sce_map_count(arg{{ ai }}), cases[i].after_arg{{ ai }}_len);
                 ++g_failures;
             }
         }
 {% endif %}
 {% endfor %}
     }
+{% endfor %}
 }
