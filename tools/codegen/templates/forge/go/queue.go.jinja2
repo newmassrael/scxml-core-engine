@@ -35,6 +35,45 @@
 //                            with the caller
 //   TryPop() (T, bool)
 //   Segment()
+{% elif ring_row %}
+{% if runtime_type == "LockedRing" %}
+// The queue runs the table of ADR 0157 D1 as written under one mutex, so any
+// number of goroutines may push and pop.
+{% else %}
+// The queue runs the table of ADR 0157 D1 as written in the one goroutine that
+// owns it (`<sce:sharing>owner</sce:sharing>`), with no lock and no atomic
+// access; keeping it there is the owner's.
+{% endif %}
+{% if on_full == "refuse" %}
+// A push into the full queue is refused and hands its element back.
+{% elif on_full == "drop-newest" %}
+// A push into the full queue hands its own element back as Dropped and counts
+// it lost.
+{% else %}
+// A push into the full queue evicts the oldest element, hands it back as
+// Evicted and counts it lost.
+{% endif %}
+{% if closable %}
+// A closed queue hands every push's element back, and delivers what it held
+// before a pop answers PopClosed.
+{% endif %}
+// Nothing the queue does not deliver is dropped by it: it goes back to the push.
+//
+// Operations:
+//   New{{ pascal }}() / New{{ pascal }}Over(slots, c)  the queue, over its own
+//                            Capacity slots or over slots the caller lends
+//   TryPush(v) (Push, T)     the answer and the element handed back
+{% if closable %}
+//   TryPop() (T, Pop)        Popped, Empty or PopClosed
+//   Close()                  every later push answers PushClosed
+{% else %}
+//   TryPop() (T, bool)
+{% endif %}
+{% if not refuses %}
+//   Lost()                   how many elements the queue has lost
+{% endif %}
+//   Drain(into)              every element still held, oldest first
+//   Capacity()
 {% else %}
 // Operations (from `queue`):
 //   Producer() / Consumer()  a handle, or false when every place of that side
@@ -110,7 +149,116 @@ const (
 	Algorithm = "{{ algorithm }}"
 )
 
-{% if segmented %}
+{% if ring_row %}
+// OnFull is what a push into the full queue does (`<sce:on-full>`).
+const OnFull = queue.{{ on_full_const }}
+
+// OnFullWord is OnFull as the document spells it.
+const OnFullWord = "{{ on_full }}"
+
+// Closable says whether the queue has a close (`<sce:closable/>`).
+const Closable = {{ "true" if closable else "false" }}
+
+// Push is what a push answers: only the arms this queue's policy and close can
+// produce.
+type Push uint8
+
+// Pushed means the queue took the element.
+const Pushed = Push(queue.RingPushed)
+
+{% if on_full == "refuse" %}
+// Full means the queue was full and refused the push, whose element is handed
+// back.
+const Full = Push(queue.RingFull)
+{% elif on_full == "drop-newest" %}
+// Dropped means the queue was full and dropped the push's element, which is
+// handed back and counted lost.
+const Dropped = Push(queue.RingDropped)
+{% else %}
+// Evicted means the queue was full, took the push's element and evicted the
+// oldest, which is handed back and counted lost.
+const Evicted = Push(queue.RingEvicted)
+{% endif %}
+{% if closable %}
+
+// PushClosed means the queue was closed, and the push's element is handed back.
+const PushClosed = Push(queue.RingClosed)
+
+// Pop is what a pop answers.
+type Pop uint8
+
+// Popped means the oldest element left the queue.
+const Popped = Pop(queue.RingPopped)
+
+// Empty means the queue held nothing and was not closed.
+const Empty = Pop(queue.RingEmpty)
+
+// PopClosed means the queue held nothing and was closed, so every later pop
+// answers the same.
+const PopClosed = Pop(queue.RingPopClosed)
+{% endif %}
+
+// {{ pascal }} is the queue. Its storage is one slice, allocated when the queue
+// is built or lent by its caller, and never again; an element that has left it
+// is not referenced by it.
+type {{ pascal }} struct {
+	ring *queue.{{ runtime_type }}[{{ element_qualified }}]
+}
+
+// New{{ pascal }} returns an empty queue of Capacity elements.
+func New{{ pascal }}() *{{ pascal }} {
+	return &{{ pascal }}{ring: queue.New{{ runtime_type }}[{{ element_qualified }}](Capacity, OnFull)}
+}
+
+// New{{ pascal }}Over returns an empty queue over the slots its caller lends,
+// holding up to capacity elements, or false when capacity is not from one to
+// len(slots).
+func New{{ pascal }}Over(slots []{{ element_qualified }}, capacity int) (*{{ pascal }}, bool) {
+	ring, ok := queue.New{{ runtime_type }}Over(slots, capacity, OnFull)
+	if !ok {
+		return nil, false
+	}
+	return &{{ pascal }}{ring: ring}, true
+}
+
+// Capacity is the most elements the queue holds.
+func (q *{{ pascal }}) Capacity() int { return q.ring.Capacity() }
+
+// TryPush pushes value: the answer, and the element handed back (the push's
+// own, or the oldest on an eviction; the zero value when nothing is).
+func (q *{{ pascal }}) TryPush(value {{ element_qualified }}) (Push, {{ element_qualified }}) {
+	answer, back := q.ring.TryPush(value)
+	return Push(answer), back
+}
+{% if closable %}
+
+// TryPop pops the oldest element, or answers Empty or PopClosed.
+func (q *{{ pascal }}) TryPop() ({{ element_qualified }}, Pop) {
+	value, answer := q.ring.TryPop()
+	return value, Pop(answer)
+}
+
+// Close closes the queue: every later push answers PushClosed. A second close
+// changes nothing.
+func (q *{{ pascal }}) Close() { q.ring.Close() }
+{% else %}
+
+// TryPop pops the oldest element, or answers false when the queue is empty.
+func (q *{{ pascal }}) TryPop() ({{ element_qualified }}, bool) {
+	value, answer := q.ring.TryPop()
+	return value, answer == queue.RingPopped
+}
+{% endif %}
+{% if not refuses %}
+
+// Lost is how many elements the queue has dropped or evicted.
+func (q *{{ pascal }}) Lost() uint64 { return q.ring.Lost() }
+{% endif %}
+
+// Drain hands every element still held to into, oldest first: the queue's
+// teardown.
+func (q *{{ pascal }}) Drain(into func({{ element_qualified }})) { q.ring.Drain(into) }
+{% elif segmented %}
 // {{ pascal }} is the queue. It grows by segments the allocator gives; an element
 // that has left it is not referenced by it, and a segment it has left is the
 // collector's.
