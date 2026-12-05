@@ -2209,6 +2209,27 @@ pub enum ValidationError {
     )]
     InstanceAsEvent { src: String, event: String },
 
+    /// docs/adr/0166, D5: an instance refused by a rule of the language the
+    /// check once of its generic holds (D4), which no argument that holds its
+    /// parameter's classes can break. A defect of the check once, not of the
+    /// document: `generic` names the generic, `arguments` the arguments as
+    /// the import writes them, `rule` the code of the instance's own refusal,
+    /// and `refusal` its words. The record stands where the instance's own
+    /// refusal stands, on the generic's line.
+    ///
+    /// Wire code: `type-param/instance-breaks-its-generic`.
+    #[error(
+        "the instance of `{generic}` at {arguments} breaks `{rule}`, a rule the check once of \
+         its generic holds, so the check once let through what it should have refused \
+         (docs/adr/0166, D5): {refusal}"
+    )]
+    InstanceBreaksItsGeneric {
+        generic: String,
+        arguments: String,
+        rule: String,
+        refusal: String,
+    },
+
     /// docs/adr/0101, section 4.4: the largest encoding of a value of `ty` at
     /// `place` is past 2^64 - 1 bytes, so the build has no number to size an
     /// encode, a buffer or a slot by. Raised where `C` of a CBOR codec's entry
@@ -7547,6 +7568,28 @@ pub enum ImportError {
         site: String,
         argument: String,
         reason: String,
+    },
+
+    /// docs/adr/0166, D3: imports of one document whose arguments name each
+    /// other's aliases in a cycle (a type argument `record:B`, an algorithm
+    /// argument `ref="z"`). An instance on it would hold an instance of
+    /// itself at every depth, a type of no finite value and an identity of no
+    /// end, though the graph of the documents' imports is acyclic. `cycle`
+    /// names the aliases in the order each names the next, starting at the
+    /// import written first and ending with it again; the first is the
+    /// record's `actual`.
+    ///
+    /// Wire code: `type-param/argument-cycle`.
+    #[error(
+        "the arguments of the imports {} name each other in a cycle: an instance on it would \
+         hold an instance of itself at every depth, and its identity would have no end \
+         (docs/adr/0166, D3)",
+        .cycle.join(" -> ")
+    )]
+    ArgumentCycle {
+        /// The aliases on the cycle, the first written again at the end.
+        /// Length >= 2 by construction.
+        cycle: Vec<String>,
     },
 }
 

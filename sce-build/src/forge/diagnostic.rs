@@ -3537,6 +3537,14 @@ pub enum DiagnosticCode {
     /// (docs/adr/0166, D3).
     #[serde(rename = "type-param/instance-as-event")]
     TypeParamInstanceAsEvent,
+    /// Imports of one document whose arguments name each other's aliases in a
+    /// cycle (docs/adr/0166, D3).
+    #[serde(rename = "type-param/argument-cycle")]
+    TypeParamArgumentCycle,
+    /// An instance refused by a rule its generic's check once holds: a defect
+    /// of the check once, not of the document (docs/adr/0166, D5).
+    #[serde(rename = "type-param/instance-breaks-its-generic")]
+    TypeParamInstanceBreaksItsGeneric,
 
     // ── Mesh pipeline ────────────────────────────────────────
     // Deploy stage
@@ -5102,6 +5110,9 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         TypeParamAddedFieldWithoutDefault,
         TypeParamRevisionChangesParameters,
         TypeParamInstanceAsEvent,
+        // ADR 0166, D3 and D5: the instance an import's arguments make
+        TypeParamArgumentCycle,
+        TypeParamInstanceBreaksItsGeneric,
         // Mesh Deploy
         MeshDeployRead,
         MeshDeployParse,
@@ -5507,7 +5518,9 @@ impl DiagnosticCode {
             TypeParamArgumentOutsideClass
             | TypeParamAddedFieldWithoutDefault
             | TypeParamRevisionChangesParameters
-            | TypeParamInstanceAsEvent => Some("ADR 0166 D3"),
+            | TypeParamInstanceAsEvent
+            | TypeParamArgumentCycle => Some("ADR 0166 D3"),
+            TypeParamInstanceBreaksItsGeneric => Some("ADR 0166 D5"),
 
             // ── Forge XSD ────────────────────────────────────────
             XmlSchemaValidation => Some("SCE Forge XSD"),
@@ -7031,6 +7044,8 @@ impl DiagnosticCode {
             | TypeParamAddedFieldWithoutDefault
             | TypeParamRevisionChangesParameters
             | TypeParamInstanceAsEvent
+            | TypeParamArgumentCycle
+            | TypeParamInstanceBreaksItsGeneric
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployUnsupportedVersion
@@ -7758,6 +7773,8 @@ impl DiagnosticCode {
             TypeParamAddedFieldWithoutDefault => "type-param/added-field-without-default",
             TypeParamRevisionChangesParameters => "type-param/revision-changes-parameters",
             TypeParamInstanceAsEvent => "type-param/instance-as-event",
+            TypeParamArgumentCycle => "type-param/argument-cycle",
+            TypeParamInstanceBreaksItsGeneric => "type-param/instance-breaks-its-generic",
             MeshDeployRead => "mesh/deploy-read",
             MeshDeployParse => "mesh/deploy-parse",
             MeshDeployUnsupportedVersion => "mesh/deploy-unsupported-version",
@@ -10380,6 +10397,22 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(src.clone()),
             fix: None,
             key_fragments: vec![src.clone(), event.clone()],
+        },
+        // docs/adr/0166, D5: no part of the document is at fault, so no
+        // `actual` and no fix; the rule broken is named in the key, so two
+        // instances of one generic that break two rules are two records.
+        ValidationError::InstanceBreaksItsGeneric {
+            generic,
+            arguments,
+            rule,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamInstanceBreaksItsGeneric,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![generic.clone(), arguments.clone(), rule.clone()],
         },
         ValidationError::JournalValueAssigned {
             element,
@@ -14000,6 +14033,16 @@ fn import_fields(e: &ImportError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![site.clone(), argument.clone()],
         },
+        // docs/adr/0166, D3: the import written first on the cycle is `actual`;
+        // which argument to change is the author's, so no fix.
+        ImportError::ArgumentCycle { cycle } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamArgumentCycle,
+            stage: Stage::Import,
+            expected: None,
+            actual: cycle.first().cloned(),
+            fix: None,
+            key_fragments: cycle.clone(),
+        },
         ImportError::ReadError { src, .. } => DiagnosticPayload {
             code: DiagnosticCode::ImportReadError,
             stage: Stage::Import,
@@ -16333,6 +16376,29 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:db1788fe151c3bb3","code":"type-param/instance-as-event","stage":"validation","spec":"ADR 0166 D3","message":"<sce:import src=\"orset_entry.scxml\">: an instance of the parametric schema of `merge.orset_entry` is a record and no event's schema, since an event's name names one schema and a family is many; a schema of its own holds the instance as a field (docs/adr/0166, D3)","actual":"orset_entry.scxml"}"#,
+            ),
+            (
+                // Two imports whose arguments name each other (docs/adr/0166,
+                // D3): the import written first is `actual`.
+                "type-param/argument-cycle",
+                ImportError::ArgumentCycle {
+                    cycle: vec!["A".into(), "B".into(), "A".into()],
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:fb7103d3b6396ea0","code":"type-param/argument-cycle","stage":"import","spec":"ADR 0166 D3","message":"the arguments of the imports A -> B -> A name each other in a cycle: an instance on it would hold an instance of itself at every depth, and its identity would have no end (docs/adr/0166, D3)","actual":"A"}"#,
+            ),
+            (
+                // An instance refused by a rule its generic's check once holds
+                // (docs/adr/0166, D5): no part of the document is `actual`.
+                "type-param/instance-breaks-its-generic",
+                ValidationError::InstanceBreaksItsGeneric {
+                    generic: "orset_union".into(),
+                    arguments: "E = uint64, merge_entries = 1024".into(),
+                    rule: "expression/type-mismatch".into(),
+                    refusal: "=== compares `a` of `uint64` with `b` of `bool`".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:bfc5b8601bf2b541","code":"type-param/instance-breaks-its-generic","stage":"validation","spec":"ADR 0166 D5","message":"the instance of `orset_union` at E = uint64, merge_entries = 1024 breaks `expression/type-mismatch`, a rule the check once of its generic holds, so the check once let through what it should have refused (docs/adr/0166, D5): === compares `a` of `uint64` with `b` of `bool`"}"#,
             ),
             (
                 "forge/strict-equality",
@@ -24941,6 +25007,8 @@ mod tests {
             | TypeParamAddedFieldWithoutDefault
             | TypeParamRevisionChangesParameters
             | TypeParamInstanceAsEvent
+            | TypeParamArgumentCycle
+            | TypeParamInstanceBreaksItsGeneric
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployDuplicateMachine
@@ -25933,7 +26001,8 @@ mod tests {
                 | TypeParamArgumentFlagInASet
                 | TypeParamClassNotHeld | TypeParamArgumentOutsideClass
                 | TypeParamAddedFieldWithoutDefault | TypeParamRevisionChangesParameters
-                | TypeParamInstanceAsEvent
+                | TypeParamInstanceAsEvent | TypeParamArgumentCycle
+                | TypeParamInstanceBreaksItsGeneric
                 | MeshDeployRead | MeshDeployParse | MeshDeployUnsupportedVersion
                 | MeshDeployDuplicateMachine | MeshDeployInvalidOrderingTimings
                 | MeshDeployChildEntryShape | MeshDeployChildUnknownParent
@@ -26168,9 +26237,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            653,
+            655,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 653 distinct variants to match the DiagnosticCode \
+             expected 655 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -27178,6 +27247,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | TypeParamAddedFieldWithoutDefault
             | TypeParamRevisionChangesParameters
             | TypeParamInstanceAsEvent
+            // docs/adr/0166, D3 and D5: read where a statechart's imports are
+            // read, which no anchored statechart writes yet.
+            | TypeParamArgumentCycle
+            | TypeParamInstanceBreaksItsGeneric
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployUnsupportedVersion

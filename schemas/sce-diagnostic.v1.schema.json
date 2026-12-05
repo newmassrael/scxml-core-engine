@@ -485,6 +485,8 @@
         "type-param/added-field-without-default",
         "type-param/revision-changes-parameters",
         "type-param/instance-as-event",
+        "type-param/argument-cycle",
+        "type-param/instance-breaks-its-generic",
         "mesh/deploy-read",
         "mesh/deploy-parse",
         "mesh/deploy-unsupported-version",

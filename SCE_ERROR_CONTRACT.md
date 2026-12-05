@@ -1048,11 +1048,13 @@ references against a real document and drift silently.
 | `traceability/symbol-name-exceeds-c-identifier-limit` | `generate` | no | SCE Protocol-Synthesis RFC §5.O |
 | `type-param/added-field-without-default` | `validation` | no | ADR 0166 D3 |
 | `type-param/algorithm-param-contract` | `validation` | no | ADR 0166 D2 |
+| `type-param/argument-cycle` | `import` | no | ADR 0166 D3 |
 | `type-param/argument-missing` | `import` | no | ADR 0166 D3 |
 | `type-param/argument-outside-class` | `import` | no | ADR 0166 D3 |
 | `type-param/argument-unknown` | `import` | no | ADR 0166 D3 |
 | `type-param/class-not-held` | `validation` | no | ADR 0166 D4 |
 | `type-param/instance-as-event` | `validation` | no | ADR 0166 D3 |
+| `type-param/instance-breaks-its-generic` | `validation` | no | ADR 0166 D5 |
 | `type-param/kind-not-parametric` | `validation` | no | ADR 0166 D1 |
 | `type-param/parameter-unused` | `validation` | no | ADR 0166 D1 |
 | `type-param/revision-changes-parameters` | `validation` | no | ADR 0166 D3 |
