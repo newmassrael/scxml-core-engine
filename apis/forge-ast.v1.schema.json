@@ -484,6 +484,27 @@
     "AlgorithmParam": {
       "description": "One parameter of an algorithm signature. Parameters are by-value scalars, by-reference slices for `bytes`, by-value records (`record:<alias>`, SCE_FORGE.md §4.12), or read-only views of a `list<T>`. Read-only in v1 (assigning to a parameter raises `algorithm/lvalue-unsupported`).",
       "properties": {
+        "bound": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bound the parameter states of the value it takes, its `type`'s outermost (`<sce:param type=\"bytes[$N]\">`, docs/adr/0192, D3): a call passes only an argument that fits it, and the range analysis reads `len` of the parameter as at most it. The parameter is still a view of its argument, so [`Self::sce_type`] writes no outermost bound and is passed as it always was; `None` for a parameter that states none, which takes an argument of any bound."
+        },
         "inout": {
           "description": "`<sce:param inout=\"true\">` (docs/adr/0108, D6 item 2): a map or a set the algorithm writes in place with `<sce:put>`, `<sce:remove>` and `<sce:clear>`, each write seen by the caller when the call returns. Only a map or a set is written so, and only by an algorithm that does not declare `may-fail`, which the parser holds; every other parameter is a read-only view of its argument.",
           "type": "boolean"
@@ -1243,7 +1264,7 @@
               "type": "integer"
             },
             {
-              "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+              "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
               "type": "string"
             }
           ]
@@ -6174,7 +6195,7 @@
                       "type": "integer"
                     },
                     {
-                      "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                      "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                       "type": "string"
                     }
                   ]
@@ -11045,7 +11066,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ]
@@ -11066,7 +11087,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ]
@@ -11123,7 +11144,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ]
@@ -11153,7 +11174,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ]
@@ -11179,7 +11200,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ]
@@ -11711,7 +11732,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ],
@@ -11859,7 +11880,7 @@
               "type": "integer"
             },
             {
-              "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+              "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
               "type": "string"
             }
           ],
@@ -12224,7 +12245,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ]
@@ -12245,7 +12266,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ]
@@ -12302,7 +12323,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ]
@@ -12331,7 +12352,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ]
@@ -12356,7 +12377,7 @@
                   "type": "integer"
                 },
                 {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
                   "type": "string"
                 }
               ]
