@@ -25,6 +25,10 @@
 //! - clause 5: nothing in C11 holds a body to one context, so each body is
 //!   admitted with that premise, which the judge lists as unjudged.
 //!
+//! The rule reads each instruction's parts from its code as CBMC prints it,
+//! and refuses an instruction printed without the code it carries: one read
+//! as doing nothing would be admitted unread.
+//!
 //! An assumption of the body's, a name of the checker's and an instruction of
 //! threads are refused beside them: each would make the harness's proof one of
 //! another program (D3). The body defines each function the header asks of it
@@ -40,7 +44,7 @@ use crate::forge::generator::SeamCNames;
 
 /// The version of this rule, a part of every key a discharge of a C11 body is
 /// kept under: a rule that admits otherwise is another key.
-pub const RULE_VERSION: u32 = 1;
+pub const RULE_VERSION: u32 = 2;
 
 /// The functions of the C library a body may call: each copies or fills the
 /// bytes it is given and decides nothing.
@@ -292,15 +296,42 @@ fn addressed<'v>(expr: &'v Value, into: &mut Vec<&'v str>) {
     }
 }
 
-/// The operands of an instruction, and its guard.
+/// The kinds of instruction that carry their code, the parts the rule reads
+/// of them; every other kind carries none, and a branch, an assumption and an
+/// assertion their condition.
+const CODED: &[&str] = &[
+    "ASSIGN",
+    "DECL",
+    "DEAD",
+    "FUNCTION_CALL",
+    "SET_RETURN_VALUE",
+    "OTHER",
+];
+
+/// The operands of an instruction, and its guard, as the pinned CBMC prints
+/// them: the instruction's code under `code`, whose operands are its `sub`
+/// (a call's the place its result goes to, the function it calls and its
+/// arguments), and the condition of a branch, an assumption or an assertion
+/// under `guard`.
 fn parts(instruction: &Value) -> (&[Value], Option<&Value>) {
     (
-        instruction
-            .get("operands")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice),
+        instruction.get("code").map_or(&[][..], operands),
         instruction.get("guard"),
     )
+}
+
+/// Whether the rule can read the parts of `instruction`, of kind `kind`: a
+/// kind that carries its code has it printed, and a call has its three parts.
+/// An instruction the rule cannot read is refused rather than read as one of
+/// nothing, which would admit what it does unread.
+fn readable(instruction: &Value, kind: &str) -> bool {
+    if !CODED.contains(&kind) {
+        return true;
+    }
+    let Some(code) = instruction.get("code") else {
+        return false;
+    };
+    kind != "FUNCTION_CALL" || operands(code).len() == 3
 }
 
 /// The name of the function `callee` names, where it names one by its symbol.
@@ -445,6 +476,17 @@ fn judge_function(
             ));
             continue;
         };
+        if !readable(instruction, kind) {
+            refusals.insert(at(
+                instruction,
+                "D5",
+                format!(
+                    "the rule cannot read the instruction `{}`: CBMC did not print its code whole",
+                    printed(instruction)
+                ),
+            ));
+            continue;
+        }
         let (ops, guard) = parts(instruction);
         let callee = if kind == "FUNCTION_CALL" {
             ops.get(1)
@@ -712,12 +754,33 @@ mod tests {
         instruction
     }
 
-    fn call(lhs: Value, callee: &str, args: Vec<Value>, line: u32) -> Value {
+    /// The code of an instruction as CBMC prints it: the statement it is and
+    /// its operands.
+    fn code(statement: &str, sub: Vec<Value>) -> Value {
+        json!({"code": {
+            "id": "code",
+            "namedSub": {"statement": {"id": statement}, "type": {"id": "empty"}},
+            "sub": sub
+        }})
+    }
+
+    fn call_of(lhs: Value, callee: Value, args: Vec<Value>, line: u32) -> Value {
         located(
             "FUNCTION_CALL",
             line,
-            json!({"operands": [lhs, function_sym(callee), {"id": "arguments", "sub": args}]}),
+            code(
+                "function_call",
+                vec![lhs, callee, json!({"id": "arguments", "sub": args})],
+            ),
         )
+    }
+
+    fn call(lhs: Value, callee: &str, args: Vec<Value>, line: u32) -> Value {
+        call_of(lhs, function_sym(callee), args, line)
+    }
+
+    fn assign(lhs: Value, rhs: Value, line: u32) -> Value {
+        located("ASSIGN", line, code("assign", vec![lhs, rhs]))
     }
 
     fn branch(guard: Value, line: u32) -> Value {
@@ -729,7 +792,7 @@ mod tests {
     }
 
     fn decl(id: &str, line: u32) -> Value {
-        located("DECL", line, json!({"operands": [sym(id)]}))
+        located("DECL", line, code("decl", vec![sym(id)]))
     }
 
     fn names() -> SeamCNames {
@@ -751,7 +814,7 @@ mod tests {
         json!([{"functions": [
             {"name": "p_op", "isBodyAvailable": true, "instructions": op},
             {"name": "p_invariant", "isBodyAvailable": true, "instructions": [
-                located("SET_RETURN_VALUE", 20, json!({"operands": [constant("true")]})),
+                located("SET_RETURN_VALUE", 20, code("return", vec![constant("true")])),
                 located("END_FUNCTION", 21, json!({}))
             ]},
             {"name": "p_world_read", "isBodyAvailable": true, "instructions": [
@@ -781,16 +844,12 @@ mod tests {
             ),
             branch(compare(sym("p_op::1::seen"), constant("3")), 3),
             decl("p_op::1::i", 4),
-            located(
-                "ASSIGN",
-                4,
-                json!({"operands": [sym("p_op::1::i"), constant("0")]}),
-            ),
+            assign(sym("p_op::1::i"), constant("0"), 4),
             branch(compare(sym("p_op::1::i"), constant("4")), 5),
-            located(
-                "ASSIGN",
+            assign(
+                sym("p_op::1::i"),
+                json!({"id": "+", "sub": [sym("p_op::1::i"), constant("1")]}),
                 6,
-                json!({"operands": [sym("p_op::1::i"), {"id": "+", "sub": [sym("p_op::1::i"), constant("1")]}]}),
             ),
             located("END_FUNCTION", 7, json!({})),
         ]);
@@ -803,11 +862,7 @@ mod tests {
     fn a_branch_on_what_no_world_call_answered_is_refused() {
         let refusals = judged(vec![
             decl("p_op::1::copy", 1),
-            located(
-                "ASSIGN",
-                2,
-                json!({"operands": [sym("p_op::1::copy"), sym("p_op::count")]}),
-            ),
+            assign(sym("p_op::1::copy"), sym("p_op::count"), 2),
             branch(compare(sym("p_op::1::copy"), constant("3")), 3),
             located("END_FUNCTION", 4, json!({})),
         ]);
@@ -824,11 +879,7 @@ mod tests {
     #[test]
     fn a_static_a_foreign_call_and_an_assumption_are_refused() {
         let refusals = judged(vec![
-            located(
-                "ASSIGN",
-                1,
-                json!({"operands": [sym("p_op::1::kept"), constant("1")]}),
-            ),
+            assign(sym("p_op::1::kept"), constant("1"), 1),
             call(json!({"id": "nil"}), "printf", vec![], 2),
             located(
                 "ASSUME",
@@ -904,5 +955,83 @@ mod tests {
             Some("GOTO")
         );
         assert_eq!(kind_of(&json!({"instruction": "FROB x"})), None);
+    }
+
+    /// A call by name, as the pinned CBMC prints it (its parts the `sub` of
+    /// its `code`, under no other key), is admitted, and a call through a
+    /// pointer is refused (clause 4). Turns red if `parts` reads an
+    /// instruction's parts from any key but `code`: every call is then read
+    /// as one through a pointer.
+    #[test]
+    fn a_call_is_read_from_the_code_cbmc_prints() {
+        let result = "p_op::$tmp::return_value_p_world_read";
+        let printed_call = json!({
+            "instructionId": "FUNCTION_CALL",
+            "locationNumber": 3,
+            "sourceLocation": {
+                "file": FILE,
+                "line": "2",
+                "function": "p_op",
+                "workingDirectory": "/work"
+            },
+            "instruction": "// 3 file seams/p_body.c line 2 function p_op\n        CALL p_op::$tmp::return_value_p_world_read := p_world_read(p_op::world)\n",
+            "code": {
+                "id": "code",
+                "namedSub": {"statement": {"id": "function_call"}, "type": {"id": "empty"}},
+                "sub": [
+                    sym(result),
+                    function_sym("p_world_read"),
+                    {"id": "arguments", "sub": [sym("p_op::world")]}
+                ]
+            }
+        });
+        let refusals = judged(vec![
+            decl(result, 2),
+            printed_call,
+            located("SET_RETURN_VALUE", 2, code("return", vec![sym(result)])),
+            located("END_FUNCTION", 3, json!({})),
+        ]);
+        assert_eq!(refusals, Vec::<String>::new());
+
+        let through = judged(vec![
+            call_of(
+                json!({"id": "nil"}),
+                json!({"id": "dereference", "sub": [sym("p_op::hook")]}),
+                vec![],
+                1,
+            ),
+            located("END_FUNCTION", 2, json!({})),
+        ]);
+        assert_eq!(
+            through,
+            ["seams/p_body.c: p_op: clause 4: at line 1, it calls through a pointer"]
+        );
+    }
+
+    /// An instruction that carries its code, printed without it or a call
+    /// printed without its three parts, is refused rather than read as one
+    /// that does nothing. Turns red if `readable` answers true of it.
+    #[test]
+    fn an_instruction_printed_without_its_code_is_refused() {
+        let refusals = judged(vec![
+            located(
+                "FUNCTION_CALL",
+                1,
+                json!({"operands": [{"id": "nil"}, function_sym("p_world_read")]}),
+            ),
+            located("ASSIGN", 2, json!({})),
+            located(
+                "FUNCTION_CALL",
+                3,
+                code("function_call", vec![json!({"id": "nil"})]),
+            ),
+            located("END_FUNCTION", 4, json!({})),
+        ]);
+        assert_eq!(refusals.len(), 3, "{refusals:?}");
+        assert!(
+            refusals.iter().all(|refusal| refusal.contains(": D5: ")
+                && refusal.ends_with("CBMC did not print its code whole")),
+            "{refusals:?}"
+        );
     }
 }
