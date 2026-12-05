@@ -526,13 +526,13 @@ func Microstep[S comparable, H comparable, E any](run Run[S, H, E], transitions 
 	// then every entry — for the whole set at once, which is what lets the
 	// regions of a <parallel> each take their own transition in one step.
 	TakeTransitions(run, transitions)
-	ExitStates(run, transitions)
+	left := ExitStates(run, transitions)
 	ExecuteTransitionContent(run, transitions)
 	entering := make([]EntryTransition[S, H], 0, len(transitions))
 	for _, transition := range transitions {
 		entering = append(entering, transition.EntryTransition())
 	}
-	return EnterStates(run, entering)
+	return EnterStates(run, entering, left)
 }
 
 // TakeTransitions takes each of the microstep's transitions, in the order they
@@ -548,14 +548,26 @@ func TakeTransitions[S comparable, H comparable, E any](run Run[S, H, E], transi
 }
 
 // ExitStates is Appendix D's exitStates.
-func ExitStates[S comparable, H comparable, E any](run Run[S, H, E], transitions []EnabledTransition[S, H]) {
+//
+// Returns the configuration it leaves: the one before the first exit, the exit
+// set gone. Read off that snapshot rather than asked of the run again, because
+// a machine may derive its configuration from a current state no exit moves.
+func ExitStates[S comparable, H comparable, E any](run Run[S, H, E], transitions []EnabledTransition[S, H]) []S {
 	// §scxml-D-exitStates: the union of the transitions' exit sets, exited in
 	// exitOrder. Every history is recorded from the configuration as it stood
 	// BEFORE the first exit, which is the snapshot each exit is handed.
 	configuration := run.Configuration()
-	for _, state := range ComputeStatesToExit[S, H](run, transitions, configuration) {
+	statesToExit := ComputeStatesToExit[S, H](run, transitions, configuration)
+	for _, state := range statesToExit {
 		run.ExitState(state, configuration)
 	}
+	left := make([]S, 0, len(configuration))
+	for _, state := range configuration {
+		if !containsState(statesToExit, state) {
+			left = append(left, state)
+		}
+	}
+	return left
 }
 
 // ExecuteTransitionContent is Appendix D's executeTransitionContent.
@@ -570,13 +582,14 @@ func ExecuteTransitionContent[S comparable, H comparable, E any](run Run[S, H, E
 	}
 }
 
-// EnterStates is Appendix D's enterStates.
+// EnterStates is Appendix D's enterStates. configuration is the one
+// exitStates left (docs/adr/0191).
 //
 // Also the whole of the appendix's entry into the initial configuration
 // (§scxml-D-interpret): hand it the document's initial transition, whose source
-// is the <scxml> element (HasSource false).
-func EnterStates[S comparable, H comparable, E any](run Run[S, H, E], transitions []EntryTransition[S, H]) EntrySet[S, H] {
-	entry := ComputeEntrySet[S, H](run, transitions)
+// is the <scxml> element (HasSource false), and no configuration.
+func EnterStates[S comparable, H comparable, E any](run Run[S, H, E], transitions []EntryTransition[S, H], configuration []S) EntrySet[S, H] {
+	entry := ComputeEntrySet[S, H](run, transitions, configuration)
 	for _, state := range entry.StatesToEnter {
 		// §scxml-D-enterStates: onentry, then the initial transition's content
 		// if and only if this state's initial state is being entered by
@@ -593,30 +606,30 @@ func EnterStates[S comparable, H comparable, E any](run Run[S, H, E], transition
 // The entry set
 // ════════════════════════════════════════════════════════════════════════
 
-// ComputeEntrySet is Appendix D's computeEntrySet.
+// ComputeEntrySet is Appendix D's computeEntrySet, as docs/adr/0191 amends it.
 //
 // transitions are the microstep's, in the order they were selected; a
-// transition without targets enters nothing. Returns the entry set,
-// StatesToEnter sorted into entry order.
-func ComputeEntrySet[S comparable, H comparable](doc Document[S, H], transitions []EntryTransition[S, H]) EntrySet[S, H] {
+// transition without targets enters nothing. configuration is the one
+// enterStates reads: the microstep's exit set gone, empty as the machine
+// starts. Returns the entry set, StatesToEnter sorted into entry order.
+func ComputeEntrySet[S comparable, H comparable](doc Document[S, H], transitions []EntryTransition[S, H], configuration []S) EntrySet[S, H] {
 	var entry EntrySet[S, H]
 	for _, transition := range transitions {
 		// §scxml-D-computeEntrySet: first every target with its default
-		// descendants, then the ancestors that are entered inside the domain —
-		// ancestors outside it were never exited. The order matters for a
-		// target SET: the regions of a <parallel> that another target already
-		// descends into must be seen as taken before the ancestor walk fills
-		// the rest with defaults.
+		// descendants, then the ancestors that are not active. The order
+		// matters for a target SET: the regions of a <parallel> that another
+		// target already descends into must be seen as taken before the
+		// ancestor walk fills the rest with defaults.
 		for _, target := range transition.Targets {
-			AddDescendantStatesToEnter(doc, target, &entry)
+			AddDescendantStatesToEnter(doc, target, configuration, &entry)
 		}
-		effective := EffectiveTargetStates(doc, transition.Targets)
-		if len(effective) == 0 {
-			continue
-		}
-		domain, hasDomain := TransitionDomain(doc, transition, effective)
-		for _, state := range effective {
-			AddAncestorStatesToEnter(doc, StateTarget[S, H](state), domain, hasDomain, &entry)
+		// docs/adr/0191, D2: the ancestors not active, up to the <scxml>
+		// element, are those below the domain exitStates exited below; the
+		// domain computed again here would read a history exitStates has just
+		// recorded.
+		var root S
+		for _, state := range EffectiveTargetStates(doc, transition.Targets) {
+			AddAncestorStatesToEnter(doc, StateTarget[S, H](state), root, false, configuration, &entry)
 		}
 	}
 
@@ -633,8 +646,9 @@ func ComputeEntrySet[S comparable, H comparable](doc Document[S, H], transitions
 //
 // Adds target and every descendant entering it enters: a history's recorded or
 // default configuration, a compound state's initial state(s), every region of a
-// <parallel> not already on the set.
-func AddDescendantStatesToEnter[S comparable, H comparable](doc Document[S, H], target EntryTarget[S, H], entry *EntrySet[S, H]) {
+// <parallel> not already on the set. configuration is what ComputeEntrySet
+// reads.
+func AddDescendantStatesToEnter[S comparable, H comparable](doc Document[S, H], target EntryTarget[S, H], configuration []S, entry *EntrySet[S, H]) {
 	if history, isHistory := target.History(); isHistory {
 		parent := doc.HistoryParent(history)
 		// §scxml-3.10: a transition to a history behaves as a transition to the
@@ -646,10 +660,10 @@ func AddDescendantStatesToEnter[S comparable, H comparable](doc Document[S, H], 
 			// history's parent — a deep history records atomic states, which
 			// need not be children.
 			for _, state := range recorded {
-				AddDescendantStatesToEnter(doc, StateTarget[S, H](state), entry)
+				AddDescendantStatesToEnter(doc, StateTarget[S, H](state), configuration, entry)
 			}
 			for _, state := range recorded {
-				AddAncestorStatesToEnter(doc, StateTarget[S, H](state), parent, true, entry)
+				AddAncestorStatesToEnter(doc, StateTarget[S, H](state), parent, true, configuration, entry)
 			}
 			return
 		}
@@ -663,10 +677,10 @@ func AddDescendantStatesToEnter[S comparable, H comparable](doc Document[S, H], 
 		entry.DefaultHistoryContent[parent] = history
 		defaults := doc.HistoryDefaultTargets(history)
 		for _, def := range defaults {
-			AddDescendantStatesToEnter(doc, def, entry)
+			AddDescendantStatesToEnter(doc, def, configuration, entry)
 		}
 		for _, def := range defaults {
-			AddAncestorStatesToEnter(doc, def, parent, true, entry)
+			AddAncestorStatesToEnter(doc, def, parent, true, configuration, entry)
 		}
 		return
 	}
@@ -682,36 +696,43 @@ func AddDescendantStatesToEnter[S comparable, H comparable](doc Document[S, H], 
 		addOnce(&entry.StatesForDefaultEntry, state)
 		initial := doc.InitialTargets(state)
 		for _, child := range initial {
-			AddDescendantStatesToEnter(doc, child, entry)
+			AddDescendantStatesToEnter(doc, child, configuration, entry)
 		}
 		for _, child := range initial {
-			AddAncestorStatesToEnter(doc, child, state, true, entry)
+			AddAncestorStatesToEnter(doc, child, state, true, configuration, entry)
 		}
 	} else if doc.IsParallel(state) {
-		addRegionDefaults(doc, state, entry)
+		addRegionDefaults(doc, state, configuration, entry)
 	}
 }
 
-// AddAncestorStatesToEnter is Appendix D's addAncestorStatesToEnter.
+// AddAncestorStatesToEnter is Appendix D's addAncestorStatesToEnter, as
+// docs/adr/0191 amends it.
 //
 // Adds the proper ancestors of target up to, not including, ancestor
-// (hasAncestor false: up to the <scxml> element), filling in the regions of
-// every <parallel> among them.
+// (hasAncestor false: up to the <scxml> element) that are not in
+// configuration, filling in the regions of every <parallel> among them.
 func AddAncestorStatesToEnter[S comparable, H comparable](
 	doc Document[S, H],
 	target EntryTarget[S, H],
 	ancestor S,
 	hasAncestor bool,
+	configuration []S,
 	entry *EntrySet[S, H],
 ) {
 	for _, anc := range properAncestors(doc, target, ancestor, hasAncestor) {
+		// docs/adr/0191, D2: an active state is no state to enter, nor a
+		// <parallel> whose regions to fill again.
+		if containsState(configuration, anc) {
+			continue
+		}
 		// §scxml-D-addAncestorStatesToEnter: an ancestor is entered WITHOUT its
 		// default initial state — the set already holds the descendant it leads
 		// to. A <parallel> still gives its other regions their defaults,
 		// because all of them are entered.
 		addOnce(&entry.StatesToEnter, anc)
 		if doc.IsParallel(anc) {
-			addRegionDefaults(doc, anc, entry)
+			addRegionDefaults(doc, anc, configuration, entry)
 		}
 	}
 }
@@ -752,7 +773,7 @@ func properAncestors[S comparable, H comparable](doc Document[S, H], target Entr
 	panic(fmt.Sprintf("properAncestors: cyclic parent relationship detected walking from %v", target))
 }
 
-func addRegionDefaults[S comparable, H comparable](doc Document[S, H], parallel S, entry *EntrySet[S, H]) {
+func addRegionDefaults[S comparable, H comparable](doc Document[S, H], parallel S, configuration []S, entry *EntrySet[S, H]) {
 	// §scxml-3.4: every child of an active <parallel> is active, so a region
 	// nothing on the set descends into is entered by default.
 	for _, child := range doc.ChildStates(parallel) {
@@ -764,7 +785,7 @@ func addRegionDefaults[S comparable, H comparable](doc Document[S, H], parallel 
 			}
 		}
 		if !taken {
-			AddDescendantStatesToEnter(doc, StateTarget[S, H](child), entry)
+			AddDescendantStatesToEnter(doc, StateTarget[S, H](child), configuration, entry)
 		}
 	}
 }

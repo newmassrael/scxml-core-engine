@@ -374,7 +374,7 @@ func expectSelected(t *testing.T, got []EnabledTransition[st, hist], want ...sel
 // ════════════════════════════════════════════════════════════════════════
 
 func TestTheInitialConfigurationEntersEveryRegionByDefault(t *testing.T) {
-	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{fromDocument(to(stS))})
+	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{fromDocument(to(stS))}, nil)
 	expectStates(t, "states to enter", entry.StatesToEnter, initialConfiguration)
 	// A <parallel> is not compound, so it has no initial transition to run.
 	expectStates(t, "default entry", sortedStates(entry.StatesForDefaultEntry), []st{stS, stR1, stR2, stR3})
@@ -384,7 +384,7 @@ func TestTheInitialConfigurationEntersEveryRegionByDefault(t *testing.T) {
 }
 
 func TestATargetSetEntersEveryTargetAndDefaultsTheRegionNoTargetReaches(t *testing.T) {
-	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stT, to(stA2), to(stB2))})
+	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stT, to(stA2), to(stB2))}, nil)
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stS, stP, stR1, stA2, stR2, stB2, stR3, stC1})
 	// s, r1 and r2 are entered as ANCESTORS of a named target, so their initial
 	// transitions do not run; only r3, reached by nobody, defaults.
@@ -395,7 +395,7 @@ func TestATargetSetEntersEveryTargetAndDefaultsTheRegionNoTargetReaches(t *testi
 }
 
 func TestAnUnrecordedShallowHistoryTakesItsDefaultAndOwesItsContentToItsParent(t *testing.T) {
-	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stA1, toHistory(hb))})
+	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stA1, toHistory(hb))}, []st{stS})
 	// The domain is s: the history stands for b2, and the least compound
 	// ancestor of a1 and b2 walks past the <parallel>.
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stP, stR1, stA1, stR2, stB2, stR3, stC1})
@@ -411,7 +411,7 @@ func TestAnUnrecordedShallowHistoryTakesItsDefaultAndOwesItsContentToItsParent(t
 func TestARecordedShallowHistoryRestoresWhatItRecordedAndOwesNoContent(t *testing.T) {
 	c := newChart()
 	c.recorded[hb] = []st{stB1}
-	entry := ComputeEntrySet[st, hist](c, []EntryTransition[st, hist]{entering(stA1, toHistory(hb))})
+	entry := ComputeEntrySet[st, hist](c, []EntryTransition[st, hist]{entering(stA1, toHistory(hb))}, []st{stS})
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stP, stR1, stA1, stR2, stB1, stR3, stC1})
 	if len(entry.DefaultHistoryContent) != 0 {
 		t.Fatalf("a recorded history owes no default content: %v", entry.DefaultHistoryContent)
@@ -421,7 +421,7 @@ func TestARecordedShallowHistoryRestoresWhatItRecordedAndOwesNoContent(t *testin
 func TestADeepHistoryThatRecordedEveryRegionRestoresAllOfThem(t *testing.T) {
 	c := newChart()
 	c.recorded[hs] = []st{stA2, stB1, stC2}
-	entry := ComputeEntrySet[st, hist](c, []EntryTransition[st, hist]{entering(stT, toHistory(hs))})
+	entry := ComputeEntrySet[st, hist](c, []EntryTransition[st, hist]{entering(stT, toHistory(hs))}, nil)
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stS, stP, stR1, stA2, stR2, stB1, stR3, stC2})
 	// Nothing is entered by default: every compound state on the way is an
 	// ancestor of a recorded state.
@@ -432,7 +432,7 @@ func TestADeepHistoryThatRecordedEveryRegionRestoresAllOfThem(t *testing.T) {
 }
 
 func TestAnUnrecordedDeepHistoryWithAMultiStateDefaultEntersTheWholeSet(t *testing.T) {
-	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stT, toHistory(hs))})
+	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stT, toHistory(hs))}, nil)
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stS, stP, stR1, stA2, stR2, stB2, stR3, stC1})
 	expectStates(t, "default entry", entry.StatesForDefaultEntry, []st{stR3})
 	if history, owed := entry.DefaultHistoryContentOf(stS); !owed || history != hs {
@@ -441,19 +441,19 @@ func TestAnUnrecordedDeepHistoryWithAMultiStateDefaultEntersTheWholeSet(t *testi
 }
 
 func TestAnInternalTransitionToADescendantLeavesItsSourceOutOfTheSet(t *testing.T) {
-	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{enteringInternal(stS, to(stQ1))})
+	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{enteringInternal(stS, to(stQ1))}, []st{stS})
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stQ, stQ1})
 	expectStates(t, "default entry", entry.StatesForDefaultEntry, nil)
 }
 
 func TestAnExternalTransitionToADescendantReentersItsSource(t *testing.T) {
-	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stS, to(stQ1))})
+	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stS, to(stQ1))}, nil)
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stS, stQ, stQ1})
 	expectStates(t, "default entry", entry.StatesForDefaultEntry, nil)
 }
 
 func TestAnExternalTransitionOnARegionRootReentersEverySiblingRegion(t *testing.T) {
-	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stR1, to(stA2))})
+	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stR1, to(stA2))}, []st{stS})
 	// A <parallel> is never a domain, so the domain is s, and the sibling
 	// regions are exited and entered again at their defaults.
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stP, stR1, stA2, stR2, stB1, stR3, stC1})
@@ -461,7 +461,9 @@ func TestAnExternalTransitionOnARegionRootReentersEverySiblingRegion(t *testing.
 }
 
 func TestAnInternalTransitionOnARegionRootStaysInsideItsRegion(t *testing.T) {
-	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{enteringInternal(stR1, to(stA2))})
+	// Only a1 is exited; p stays active, so its regions are not filled again.
+	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{enteringInternal(stR1, to(stA2))},
+		[]st{stS, stP, stR1, stR2, stB1, stR3, stC1})
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stA2})
 }
 
@@ -471,12 +473,12 @@ func TestTransitionsOfOneMicrostepEnterInDocumentOrder(t *testing.T) {
 	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{
 		entering(stB1, to(stB2)),
 		entering(stA1, to(stA2)),
-	})
+	}, []st{stS, stP, stR1, stR2, stR3, stC1})
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stA2, stB2})
 }
 
 func TestADeepMultiTargetInitialDefaultsOnlyTheStateThatNamesIt(t *testing.T) {
-	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stT, to(stM))})
+	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stT, to(stM))}, nil)
 	expectStates(t, "states to enter", entry.StatesToEnter, []st{stS, stM, stMp, stM1, stM1a, stM2, stM2b})
 	// m is the target and defaults; m1 and m2 are ancestors of its initial
 	// targets, and s an ancestor of the target itself.
@@ -484,9 +486,37 @@ func TestADeepMultiTargetInitialDefaultsOnlyTheStateThatNamesIt(t *testing.T) {
 }
 
 func TestATargetlessTransitionEntersNothing(t *testing.T) {
-	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stA1)})
+	entry := ComputeEntrySet[st, hist](newChart(), []EntryTransition[st, hist]{entering(stA1)}, initialConfiguration)
 	expectStates(t, "states to enter", entry.StatesToEnter, nil)
 	expectStates(t, "default entry", entry.StatesForDefaultEntry, nil)
+}
+
+func TestAHistoryTakenBelowItsParentEntersNoneOfItsActiveAncestors(t *testing.T) {
+	// docs/adr/0191: a1 -> hs, hs having recorded a2, has the domain r1, so
+	// only a1 is exited. As the recommendation writes it, a2 is entered with
+	// its ancestors up to hs's parent s, r1 and p, which are active, and p's
+	// other regions are filled again: r2 at its default b1, beside the b2 it
+	// holds. Amended, an active state is no state to enter.
+	c := newChart()
+	c.recorded[hs] = []st{stA2}
+	entry := ComputeEntrySet[st, hist](c, []EntryTransition[st, hist]{entering(stA1, toHistory(hs))},
+		[]st{stS, stP, stR1, stR2, stB2, stR3, stC1})
+	expectStates(t, "states to enter", entry.StatesToEnter, []st{stA2})
+	expectStates(t, "default entry", entry.StatesForDefaultEntry, nil)
+	if len(entry.DefaultHistoryContent) != 0 {
+		t.Fatalf("a recorded history owes no default content: %v", entry.DefaultHistoryContent)
+	}
+}
+
+func TestTheAncestorsEnteredEndWhereTheConfigurationBegins(t *testing.T) {
+	// docs/adr/0191: the ancestors of a target that are not active, up to the
+	// <scxml> element. With s left active by the step, a2 is entered with p and
+	// r1 and p's regions; with nothing active, with s too.
+	transition := []EntryTransition[st, hist]{entering(stA1, to(stA2))}
+	leftInS := ComputeEntrySet[st, hist](newChart(), transition, []st{stS})
+	expectStates(t, "left in s", leftInS.StatesToEnter, []st{stP, stR1, stA2, stR2, stB1, stR3, stC1})
+	fromNothing := ComputeEntrySet[st, hist](newChart(), transition, nil)
+	expectStates(t, "from nothing", fromNothing.StatesToEnter, []st{stS, stP, stR1, stA2, stR2, stB1, stR3, stC1})
 }
 
 func TestTheDomainIsAskedOfTheStatesAHistoryStandsFor(t *testing.T) {
