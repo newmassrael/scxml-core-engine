@@ -1,20 +1,22 @@
 name: Formal Seams
 
-# The bodies of the seams under Kani (docs/adr/0170, D4 to D6), as
-# docs/formal/seams.json declares them, judged by `sce-codegen formal seams`
-# (docs/adr/0146).
+# The bodies of the seams under Kani (docs/adr/0170, D4 to D6), and the body
+# of a pure seam under Verus beside it (docs/adr/0170, the amendment in order
+# step 7), as docs/formal/seams.json declares them, judged by
+# `sce-codegen formal seams` (docs/adr/0146).
 #
 # ## Why a lane of its own
 #
 # It needs the pinned Kani and the dated nightly Kani's bundle was built
 # against, which is not the release this repository builds with
-# (rust-toolchain.toml) and which no other lane needs. Both are pinned by
-# sce-build/src/formal/toolchain.json. The gate runs in the host image
-# (tools/ci-images/host, docs/adr/0145): the runner installs the nightly here,
+# (rust-toolchain.toml) and which no other lane needs, and the pinned Verus
+# and the release it runs on, which formal-proofs.yml needs too. All four are
+# pinned by sce-build/src/formal/toolchain.json. The gate runs in the host image
+# (tools/ci-images/host, docs/adr/0145): the runner installs both releases here,
 # which scripts/gate mounts into the image with every release under
-# ~/.local/rust, and the gate fetches Kani there with `sce-codegen formal
-# install`, admitted by its digest, into the image's home. Both are cached under
-# a key made of the pins.
+# ~/.local/rust, and the gate fetches Kani and Verus there with `sce-codegen
+# formal install`, admitted by their digests, into the image's home. Each tool
+# is cached with its release under a key made of the pins.
 #
 # ## Why `ci_only` in the registry
 #
@@ -37,8 +39,11 @@ on:
       - 'sce-build/src/forge/generator/seam_harness.rs'
       - 'sce-build/src/forge/generator/seam_interface.rs'
       - 'sce-build/src/forge/generator/seam_world.rs'
+      - 'sce-build/src/forge/generator/seam_contract.rs'
+      - 'sce-build/src/forge/generator/seam_verus.rs'
       - 'tools/codegen/templates/forge/rust/seam.rs.jinja2'
       - 'tools/codegen/templates/forge/rust/seam_harness.rs.jinja2'
+      - 'tools/codegen/templates/forge/rust/seam_verus.rs.jinja2'
       - 'stdlib/link/**'
       - 'stdlib/seam/**'
       - 'backends/rust/link-runtime/**'
@@ -59,8 +64,11 @@ on:
       - 'sce-build/src/forge/generator/seam_harness.rs'
       - 'sce-build/src/forge/generator/seam_interface.rs'
       - 'sce-build/src/forge/generator/seam_world.rs'
+      - 'sce-build/src/forge/generator/seam_contract.rs'
+      - 'sce-build/src/forge/generator/seam_verus.rs'
       - 'tools/codegen/templates/forge/rust/seam.rs.jinja2'
       - 'tools/codegen/templates/forge/rust/seam_harness.rs.jinja2'
+      - 'tools/codegen/templates/forge/rust/seam_verus.rs.jinja2'
       - 'stdlib/link/**'
       - 'stdlib/seam/**'
       - 'backends/rust/link-runtime/**'
@@ -115,10 +123,24 @@ jobs:
             ~/.local/rust
           key: kani-${{ hashFiles('sce-build/src/formal/toolchain.json', 'scripts/install_rust.sh') }}
 
+      - name: Restore Verus and its Rust release
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cache/sce-gate-containers/formal-seams/home/.local/verus
+            ~/.local/rust
+          key: seams-verus-${{ hashFiles('sce-build/src/formal/toolchain.json', 'scripts/install_rust.sh') }}
+
       # The nightly the pins name, read from them as they are compiled in.
       - name: Install the Rust release Kani runs on
         run: |
           release="$(python3 -c 'import json; print(json.load(open("sce-build/src/formal/toolchain.json"))["kani"]["toolchain"])')"
+          bash scripts/install_rust.sh --declared "$release"
+
+      # The release Verus runs on, for the body of a pure seam.
+      - name: Install the Rust release Verus runs on
+        run: |
+          release="$(python3 -c 'import json; print(json.load(open("sce-build/src/formal/toolchain.json"))["verus"]["toolchain"])')"
           bash scripts/install_rust.sh --declared "$release"
 
       - name: Formal seams gate

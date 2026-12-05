@@ -430,9 +430,11 @@ needed_by = ["genmc-queue"]
 # tables ran `formal install` through cargo, which needs the whole workspace and not the two input
 # files a tool's install is given, so the tools reached a machine only by a gate's own install.
 #
-# VERUS, the checker of the host core's proofs (`scripts/gates/formal-proofs.sh`). `bin/verus` under
-# the entry is the program run with no rustup, on the Rust release of the table after these; it
-# answers `--version` by itself, so `check` asks nothing of that release.
+# VERUS, the checker of the host core's proofs (`scripts/gates/formal-proofs.sh`) and of the
+# specification of the body of a pure seam (`scripts/gates/formal-seams.sh`, docs/adr/0170, the
+# amendment in order step 7). `bin/verus` under the entry is the program run with no rustup, on the
+# Rust release of the table after these; it answers `--version` by itself, so `check` asks nothing
+# of that release.
 [platform.linux.tools.verus]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "verus": \{"version": "([0-9a-f.]+)"'
@@ -441,7 +443,7 @@ check = "verus {version}"
 prefix_link = "~/.local/verus/{version}"
 install = "bash sce-build/src/formal/install_tool.sh verus {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
-needed_by = ["formal-proofs"]
+needed_by = ["formal-proofs", "formal-seams"]
 
 # APALACHE, the symbolic checker of level 3 (`scripts/gates/formal-models.sh`: the inductive invariants
 # of a models manifest, docs/adr/0115 D3; `scripts/gates/formal-symbolic.sh`: its symbolic runs,
@@ -552,7 +554,7 @@ needed_by = ["formal-seams-c11"]
 
 # THE RUST RELEASE VERUS RUNS ON, the one it was built with: no package's and not this tree's, read
 # from the same pins, so a move of Verus moves it with it. Verus reads its compiler libraries and
-# its standard library, and no component is added.
+# its standard library, and no component is added. Both judges that run Verus need it.
 [platform.linux.tools.rust-verus]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "verus": \{.*"toolchain": "([0-9.]+)"'
@@ -561,7 +563,7 @@ check = "cargo {version}"
 prefix_link = "~/.local/rust/{version}"
 install = "RUSTUP_HOME={scratch}/rh CARGO_HOME={scratch}/ch bash scripts/install_rust.sh {version} {prefix}"
 install_inputs = ["scripts/install_rust.sh"]
-needed_by = ["formal-proofs"]
+needed_by = ["formal-proofs", "formal-seams"]
 
 # THE RUST RELEASE KANI RUNS ON, the dated nightly its bundle was built against, read from the same
 # pins, so a move of Kani moves it with it. Kani's compiler loads that release's compiler libraries
