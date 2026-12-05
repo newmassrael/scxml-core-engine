@@ -744,6 +744,15 @@ pub struct ImportContext {
     #[serde(skip)]
     pub codec_view_is_borrowed: bool,
 
+    /// docs/adr/0195: `true` when no read of the imported codec's Rust view
+    /// reaches a `<sce:tlv-chain>` (`CodecModel::reaches_chain_with`), so the
+    /// read shows a hook nothing and is one body whatever hook it is handed.
+    /// `false` where it reaches one, where the enrichment could not tell, and
+    /// for non-codec imports, so a parent whose read is not known to reach
+    /// none keeps its read with a hook.
+    #[serde(skip)]
+    pub codec_view_reaches_no_chain: bool,
+
     /// ADR 0058: `true` when the imported codec has a source interface
     /// (`{Codec}Source`), which a parent that embeds or lists it reads its
     /// body through. A fact about the imported model and its own imports, so it
@@ -2086,6 +2095,7 @@ fn resolve_single_import(
         c11_printed: false,
         codec_may_exceed_capacity: false,
         codec_view_is_borrowed: false,
+        codec_view_reaches_no_chain: false,
         codec_has_source: false,
         codec_source_can_refuse: false,
         codec_says_inputs: Vec::new(),
@@ -12396,6 +12406,24 @@ fn import_codec_view_borrowed(imports: &[ImportContext], alias: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a read of the view of the codec imported as `alias` may reach a
+/// `<sce:tlv-chain>` (docs/adr/0195): true unless the enrichment found that it
+/// reaches none ([`ImportContext::codec_view_reaches_no_chain`]). An alias that
+/// names no codec import is read by no view and reaches nothing.
+fn import_codec_view_reaches_chain(imports: &[ImportContext], alias: &str) -> bool {
+    imports
+        .iter()
+        .find(|i| i.alias == alias && i.kind == "codec")
+        .is_some_and(|i| !i.codec_view_reaches_no_chain)
+}
+
+/// Whether a read of this codec's Rust view reaches a `<sce:tlv-chain>`, its
+/// own or one a codec it holds reaches (docs/adr/0195). Same predicate as the
+/// enrichment-time walk (`lib.rs::codec_view_reaches_chain_recursive`).
+fn codec_self_view_reaches_chain(m: &CodecModel, imports: &[ImportContext]) -> bool {
+    m.reaches_chain_with(|alias| import_codec_view_reaches_chain(imports, alias))
+}
+
 /// [`codec_variant_body_borrowed`] for the codec's Rust view: whether
 /// `{Codec}ViewVariant` needs a `<'a>` lifetime, which it does where the view
 /// of any arm's body (the default arm's among them) has one.
@@ -19333,6 +19361,15 @@ fn render_codec(
         };
         let view_table_route = view_layout.is_some() && body_read.table;
         ctx.insert("view_table_route".into(), view_table_route.into());
+        // docs/adr/0195: a printed view no read of which reaches a chain shows
+        // its hook nothing, so its body is read by `read`, one function, and
+        // `read_with` is that read under the hooked name, whatever the hook.
+        // A view read by its table is one body already, the runtime's walker,
+        // which takes its hook as a trait object (docs/adr/0180, D4).
+        ctx.insert(
+            "view_body_hooked".into(),
+            (view_table_route || codec_self_view_reaches_chain(m, imports)).into(),
+        );
         ctx.insert(
             "view_read_attr".into(),
             body_read_attribute(view_table_route, body_read.every, body_read.entry.view).into(),
@@ -57278,6 +57315,7 @@ mod tests {
             c11_printed: false,
             codec_may_exceed_capacity: false,
             codec_view_is_borrowed: false,
+            codec_view_reaches_no_chain: false,
             codec_has_source: false,
             codec_source_can_refuse: false,
             codec_says_inputs: Vec::new(),
@@ -58236,6 +58274,7 @@ mod tests {
                 c11_printed: false,
                 codec_may_exceed_capacity: false,
                 codec_view_is_borrowed: false,
+                codec_view_reaches_no_chain: false,
                 codec_has_source: false,
                 codec_source_can_refuse: false,
                 codec_says_inputs: Vec::new(),
@@ -58323,6 +58362,7 @@ mod tests {
                 c11_printed: false,
                 codec_may_exceed_capacity: false,
                 codec_view_is_borrowed: false,
+                codec_view_reaches_no_chain: false,
                 codec_has_source: false,
                 codec_source_can_refuse: false,
                 codec_says_inputs: Vec::new(),

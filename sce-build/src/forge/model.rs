@@ -4833,6 +4833,22 @@ impl CodecModel {
         self.is_borrowed_with(body_view_borrowed)
     }
 
+    /// Whether a read of this codec's Rust view reaches a `<sce:tlv-chain>`,
+    /// whose entries it shows its hook (docs/adr/0171): a chain of its own, or
+    /// one a codec it holds reaches, which `body_reaches` answers of the codec
+    /// an alias imports. A view whose read reaches none shows its hook nothing,
+    /// so its read is one body whatever hook it is handed (docs/adr/0195).
+    ///
+    /// The body-codec query is the caller's, as [`Self::is_borrowed_with`]'s
+    /// is: the enrichment-time walk
+    /// (`lib.rs::codec_view_reaches_chain_recursive`) re-parses the import
+    /// file graph, and the codegen-time check
+    /// (`generator.rs::codec_self_view_reaches_chain`) reads the enriched
+    /// `ImportContext::codec_view_reaches_no_chain`; both share this predicate.
+    pub(crate) fn reaches_chain_with(&self, mut body_reaches: impl FnMut(&str) -> bool) -> bool {
+        self.fields.iter().any(|f| f.is_tlv_chain()) || self.held_codecs().any(&mut body_reaches)
+    }
+
     /// Whether this codec has a generated Rust view of its own, as against
     /// the alias `{Codec}View = {Codec}` every other codec gets: it holds a
     /// bounded list, an embedded body or a variant, the three shapes whose

@@ -211,9 +211,11 @@ fn reads_the_body(body: &str) -> bool {
     .any(|forward| body.contains(forward))
 }
 
-/// Whether `body` is a view's read, the one that reads with a hook.
+/// Whether `body` is a view's read: the one that reads with a hook, or, where
+/// no read of a printed view reaches a chain, its read with `()`, which its
+/// read with a hook forwards to (docs/adr/0195).
 fn is_view_read(body: &str) -> bool {
-    body.contains("_hook: &mut H) -> Self {")
+    body.contains("_hook: &mut H) -> Self {") || body.contains("let _hook = &mut ();")
 }
 
 /// The line before the eager body read of `code`, and its body.

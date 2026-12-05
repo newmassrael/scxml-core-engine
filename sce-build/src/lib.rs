@@ -8487,6 +8487,31 @@ fn codec_view_is_borrowed_recursive(
     })
 }
 
+/// Whether a read of a codec's Rust view reaches a `<sce:tlv-chain>`
+/// (docs/adr/0195): `CodecModel::reaches_chain_with`, shared with the
+/// codegen-time check (`generator.rs::codec_self_view_reaches_chain`), over the
+/// file-graph resolver. An import that cannot be read, or that closes a cycle,
+/// is taken to reach one, so a view whose read is not known to reach none keeps
+/// its read with a hook.
+fn codec_view_reaches_chain_recursive(
+    cm: &forge::model::CodecModel,
+    imports: &[forge::model::ForgeImport],
+    base_dir: &Path,
+    visited: &mut HashSet<PathBuf>,
+) -> bool {
+    cm.reaches_chain_with(|alias| {
+        with_resolved_import_codec(alias, imports, base_dir, visited, |inner| {
+            Some(codec_view_reaches_chain_recursive(
+                inner.model,
+                inner.imports,
+                inner.base_dir,
+                inner.visited,
+            ))
+        })
+        .unwrap_or(true)
+    })
+}
+
 /// Whether a codec has a source interface (ADR 0058): the shapes
 /// `forge::generator::rust_source::supported_with` covers, of the codec and of
 /// every codec it holds. The same predicate the codec's own generation asks, so
@@ -9331,6 +9356,16 @@ fn validate_and_enrich_imports(
                     &parsed.imports,
                     &inner_base,
                     &mut view_visited,
+                );
+                // docs/adr/0195: whether no read of the import's view reaches a
+                // chain, so a parent that holds it reads it with `()`.
+                let mut reach_visited: HashSet<PathBuf> = HashSet::new();
+                reach_visited.insert(source.path.clone());
+                ctx.codec_view_reaches_no_chain = !codec_view_reaches_chain_recursive(
+                    cm,
+                    &parsed.imports,
+                    &inner_base,
+                    &mut reach_visited,
                 );
                 // docs/adr/0100 §1.1, §1.2, docs/adr/0173 decision 5: whether
                 // the backend refuses the import for a construct it does not

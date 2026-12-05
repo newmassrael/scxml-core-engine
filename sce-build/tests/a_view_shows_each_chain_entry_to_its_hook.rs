@@ -6,7 +6,9 @@
 //!
 //! Every view reads with `read_with(cursor, .., hook)`, `read` being that read
 //! with `()`, and hands the hook to every body it reads: an arm, an embedded
-//! body, a list's entry. A `<sce:tlv-chain>` scan shows the hook each entry
+//! body, a list's entry. A printed view no read of which reaches a chain shows
+//! its hook nothing, so the two are one body the other way round: `read` reads
+//! it, with `()`, and `read_with` is `read` whatever the hook (docs/adr/0195). A `<sce:tlv-chain>` scan shows the hook each entry
 //! right after it is read, as the walk decoded it and at the site its rule
 //! holds, named by the chain's codec and field (docs/adr/0171), and the
 //! frame's reader keeps what the hook refuses. The hook a view's read takes is
@@ -16,6 +18,7 @@
 
 use std::path::PathBuf;
 
+use sce_build::forge::body_reads::ColdCodecs;
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -28,6 +31,13 @@ fn resource_dir() -> PathBuf {
 
 /// The Rust the codec `name` generates, with its views, every file joined.
 fn rust_of(name: &str) -> String {
+    rust_with(name, ColdCodecs::default())
+}
+
+/// [`rust_of`] with every codec no hot body reads printed, as `cold` says:
+/// `ColdCodecs::Printed` prints each view, none of which is then read by its
+/// table (docs/adr/0180, D1).
+fn rust_with(name: &str, cold: ColdCodecs) -> String {
     let path = resource_dir().join(format!("{name}.scxml"));
     let source = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{} is readable: {e}", path.display()));
@@ -38,6 +48,7 @@ fn rust_of(name: &str) -> String {
         &resource_dir(),
         &ForgeCompileOptions {
             views: true,
+            cold_codecs: cold,
             ..ForgeCompileOptions::default()
         },
     )
@@ -111,7 +122,12 @@ fn a_view_hands_its_hook_to_every_body_it_reads() {
         "codec_present_if_length_from",
     ] {
         let code = rust_of(name);
-        for body in bodies(&code, "read_with") {
+        // A view no read of which reaches a chain reads its body in `read`,
+        // with `()` as its hook (docs/adr/0195), and hands that on alike.
+        let unhooked = bodies(&code, "read")
+            .into_iter()
+            .filter(|b| b.contains("let _hook = &mut ();"));
+        for body in bodies(&code, "read_with").into_iter().chain(unhooked) {
             for (at, read) in body.match_indices("View::read") {
                 assert!(
                     body[at + read.len()..].starts_with("_with"),
@@ -324,4 +340,71 @@ fn a_codecs_hook_trait_asks_for_each_chain_its_read_reaches() {
         ],
         "the envelope's hook trait is not its arms' hook traits"
     );
+}
+
+/// A printed view no read of which reaches a chain shows its hook nothing, so
+/// its body is one function, `read`, which reads each body it holds with `()`,
+/// and its `read_with`, the name every view reads with a hook, is that read
+/// whatever the hook (docs/adr/0195): the entry of a chain, read with the
+/// consumer's hook by the chain's scan and with `()` by every walk of the list,
+/// is one body. A view whose read reaches a chain, its own or one a body it
+/// holds reaches, reads its body in `read_with`, and its `read` is that read
+/// with `()`.
+#[test]
+fn a_view_whose_read_reaches_no_chain_reads_one_body_whatever_its_hook() {
+    // The entry of the OAM's chain: a variant whose arms hold no chain.
+    let entry = rust_with("codec_zenoh_ext_entry", ColdCodecs::Printed);
+    let unhooked: Vec<&str> = bodies(&entry, "read")
+        .into_iter()
+        .filter(|b| b.contains("let _hook = &mut ();"))
+        .collect();
+    assert_eq!(
+        unhooked.len(),
+        1,
+        "the entry's view does not read its body in one read with `()`:\n{entry}"
+    );
+    assert!(
+        unhooked[0].contains("View::read_with(cursor") && unhooked[0].contains(", _hook)"),
+        "the entry's read does not read its arms with the `()` it holds:\n{}",
+        unhooked[0]
+    );
+    let hooked = bodies(&entry, "read_with");
+    assert!(
+        !hooked.is_empty(),
+        "the entry's view has no read_with:\n{entry}"
+    );
+    for body in hooked {
+        let lines: Vec<&str> = body.lines().skip(1).map(str::trim).collect();
+        assert_eq!(
+            lines,
+            ["Self::read(cursor)"],
+            "the entry's read with a hook is not its read:\n{body}"
+        );
+    }
+
+    // The OAM reads a chain of its own, and the envelope one through the OAM,
+    // its arm: each reads its body in `read_with`, and its `read` hands that
+    // read `()`.
+    for (name, reads) in [
+        ("codec_zenoh_oam", "walk_chain_with::<"),
+        (
+            "codec_zenoh_network_envelope",
+            "CodecZenohOamView::read_with(cursor, _hook)",
+        ),
+    ] {
+        let code = rust_with(name, ColdCodecs::Printed);
+        assert!(
+            bodies(&code, "read")
+                .iter()
+                .any(|b| b.contains("Self::read_with(cursor, &mut ())")),
+            "{name}, whose read reaches a chain, has no read that hands its read with a \
+             hook `()`:\n{code}"
+        );
+        assert!(
+            bodies(&code, "read_with")
+                .iter()
+                .any(|b| b.contains("_hook: &mut H) -> Self {") && b.contains(reads)),
+            "{name} does not read its body in its read with a hook (`{reads}`):\n{code}"
+        );
+    }
 }

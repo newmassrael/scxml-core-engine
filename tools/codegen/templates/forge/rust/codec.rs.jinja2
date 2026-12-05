@@ -1045,11 +1045,47 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// with what the frame says, and no arm's body is installed before it is
     /// read. Every read is total, each refusal is recorded in the reader and the
     /// first of them is the frame's verdict.
+{% if view_body_hooked %}
     pub fn read(cursor: &mut SceReader<{{ view_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) -> Self {
         Self::read_with(cursor{{ decode_forward_args_with_comma }}, &mut ())
     }
+{% else %}
+{# docs/adr/0195: no read of this printed view reaches a chain, so no hook is
+   shown anything and the body is read here, one function whatever hook
+   `read_with` is handed; each body it holds is read with `()`. #}
+    ///
+    /// No read of this view reaches a chain, so no hook is shown an entry: the
+    /// body is read here, one function whatever hook [`Self::read_with`] is
+    /// handed (docs/adr/0195), and a view that embeds, dispatches to or lists
+    /// this one reads it through this one function, out of line where the set
+    /// reads it from two sites or more so that no site holds a copy
+    /// (docs/adr/0136, docs/adr/0137).
+{% if hot_body %}
+    /// A body on the build's hot path reads the same body by
+    /// [`Self::read_with{{ held_suffix }}`], held in place (docs/adr/0140).
+{% endif %}
+{% if view_read_attr %}
+    {{ view_read_attr }}
+{% endif %}
+    pub fn read(cursor: &mut SceReader<{{ view_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) -> Self {
+        let _hook = &mut ();
+{% with view_decode = true, site_suffix = "" %}
+{% include '_macros/forge_rust_codec_decode_body.jinja2' %}
+{% endwith %}
+    }
+{% endif %}
 
 {% for form in read_forms %}
+{% if not form and not view_body_hooked %}
+    /// [`Self::read`], under the name every view reads with a chain hook
+    /// (docs/adr/0130): no read of this view reaches a chain, so `_hook` is
+    /// shown nothing and the read is one body whatever the hook
+    /// (docs/adr/0195).
+    #[inline(always)]
+    pub fn read_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
+        Self::read(cursor{{ decode_forward_args_with_comma }})
+    }
+{% else %}
 {% if form %}
     /// [`Self::read_with`] held in place where it is called: the same body,
     /// which each site on the build's hot path holds, reading each body it
@@ -1088,6 +1124,7 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% endwith %}
 {% endif %}
     }
+{% endif %}
 
 {% endfor %}
     /// [`Self::decode_into`] with each chain entry shown to `hook`

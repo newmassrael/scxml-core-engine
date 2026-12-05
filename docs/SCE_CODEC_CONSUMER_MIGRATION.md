@@ -5495,3 +5495,13 @@ regenerates; what a view reads, refuses, shows a hook and holds does not change.
   call by the callees it is told adds this one: `Judging::judge` and the `Noted::judge` of each read the generated
   tree declares beside a scan. A scan that judges nothing calls nothing, and every chain of one entry walk, hook and
   admission is scanned by one instance whatever each site notes.
+
+## A printed Rust view whose read reaches no chain is read by one body (ADR 0195, decision 1)
+
+Landing: the commits that add this section. Every printed Rust view no read of which reaches a `<sce:tlv-chain>`, its
+own or one of a codec it holds, changes text, so a consumer regenerates; no public declaration changes.
+
+- **Its body is `read`, and `read_with` is `read` whatever the hook.** `read_with<H>` keeps its signature and its
+  hook trait's bound, and is `#[inline(always)]` `read`; the attribute its sites give the body is `read`'s. A view
+  whose read reaches a chain, and a view read by its table, read as before. Code that names either is unchanged; a
+  tool that reads a symbol table finds the body under `read`, one function where there was one per hook type.
