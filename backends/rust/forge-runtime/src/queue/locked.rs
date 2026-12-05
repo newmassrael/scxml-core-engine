@@ -51,17 +51,18 @@ pub type LockedRing<T, const N: usize, P, C> = Locked<T, [MaybeUninit<T>; N], P,
 pub type LockedOver<'s, T, P, C> = Locked<T, &'s mut [MaybeUninit<T>], P, C>;
 
 impl<T, const N: usize, P: OnFull, C: Close> Locked<T, [MaybeUninit<T>; N], P, C> {
-    /// The most elements a queue of this type holds: its slots.
-    pub const CAPACITY: usize = N;
-
-    /// Evaluated wherever a queue of this `N` is built, so a bound of no
-    /// slots is a compile error.
-    const SOME_SLOTS: () = assert!(N > 0, "a queue's capacity must be at least one element");
+    /// The most elements a queue of this type holds: its slots. It is
+    /// evaluated wherever a queue of this `N` is built, so a bound of no
+    /// slots is a compile error, as the lap space of `Spsc` is.
+    pub const CAPACITY: usize = {
+        assert!(N > 0, "a queue's capacity must be at least one element");
+        N
+    };
 
     /// An empty queue that holds up to `N` elements.
     #[cfg(not(loom))]
     pub const fn new() -> Self {
-        let _ = Self::SOME_SLOTS;
+        let _ = Self::CAPACITY;
         Self {
             ring: Lock::new(Core::empty([const { MaybeUninit::uninit() }; N])),
             _rules: PhantomData,
@@ -72,7 +73,7 @@ impl<T, const N: usize, P: OnFull, C: Close> Locked<T, [MaybeUninit<T>; N], P, C
     /// `const` constructor, so the loom build's is an ordinary function.
     #[cfg(loom)]
     pub fn new() -> Self {
-        let _ = Self::SOME_SLOTS;
+        let _ = Self::CAPACITY;
         Self {
             ring: Lock::new(Core::empty(core::array::from_fn(|_| MaybeUninit::uninit()))),
             _rules: PhantomData,
@@ -82,7 +83,7 @@ impl<T, const N: usize, P: OnFull, C: Close> Locked<T, [MaybeUninit<T>; N], P, C
     /// An empty queue that holds up to `capacity` elements, from one to `N`
     /// (ADR 0111 D4).
     pub fn with_capacity(capacity: usize) -> Result<Self, CapacityRefused> {
-        let _ = Self::SOME_SLOTS;
+        let _ = Self::CAPACITY;
         Ok(Self {
             ring: Lock::new(Core::with_capacity(
                 core::array::from_fn(|_| MaybeUninit::uninit()),
