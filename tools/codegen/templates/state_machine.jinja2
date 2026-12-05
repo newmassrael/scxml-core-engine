@@ -103,6 +103,12 @@
    the runtime's ranged integer, which the host interface names. #}
 #include <sce/forge/ranged.h>
 {% endif %}
+{% if native_actions_trace_calls %}
+{# docs/adr/0156, D17: the host a traced machine calls in place of its own tells
+   each act's arguments in their saved form, and is held by the policy. #}
+#include "saved/SavedValues.h"
+#include <memory>
+{% endif %}
 {% if static_fields or deployment or model.test_component %}
 {# SCE Accepted Subset §2.15, docs/adr/0045: a record's and an enum's saved form is two
    functions beside the type (`static_type_defs`), which write and read a value as the
@@ -710,6 +716,12 @@ inline constexpr ::SCE::AnswerSchema ANSWER_SCHEMAS[] = {
 #ifndef {{ model.name | upper }}_INBOX_PORT
 #define {{ model.name | upper }}_INBOX_PORT SCE_INBOX_PORT
 #endif
+{% if native_actions_trace_calls %}
+
+#if ({{ model.name | upper }}_TRACE_PORT) != 0
+{{ native_actions_trace_calls }}
+#endif
+{% endif %}
 
 {# Policy class #}
 // State policy for {{ model.name }}
@@ -1067,6 +1079,53 @@ struct {{ model.name }}Policy {
     // transition matcher reads the policy from a const method.
     mutable {{ native_actions_interface }} *actions_ = nullptr;
     {% endif %}
+{% if native_actions_trace_calls %}
+
+#if ({{ model.name | upper }}_TRACE_PORT) != 0
+    // docs/adr/0156, D17: with the trace port set, the machine calls a host that
+    // tells each act to the step that makes it and hands it on, in place of its
+    // own; the policy keeps it while it stands in.
+    std::shared_ptr<Traced{{ native_actions_interface }}> sceTracedActions_;
+
+    void tellTraceCalls(::SCE::Core::TraceCallTeller tell) {
+        actions_ = Traced{{ native_actions_interface }}::told(sceTracedActions_, actions_, std::move(tell));
+    }
+#endif
+{% endif %}
+{% set traced_data = namespace(any=false) %}
+{% for event_name in trace_data_events if event_name in model.events %}{% set traced_data.any = true %}{% endfor %}
+{% if traced_data.any %}
+
+#if ({{ model.name | upper }}_TRACE_PORT) != 0
+    // docs/adr/0156, D17: the events whose data the document's model gives a
+    // type, whose delivery's data a run trace says.
+    bool tracesEventData(Event event) const {
+        return {% for event_name in trace_data_events if event_name in model.events %}event == Event::{{ event_name | to_cpp_event_variant }}{{ " || " if not loop.last }}{% endfor %};
+    }
+#endif
+{% endif %}
+{% if static_saved_shape %}
+
+    // SCE Accepted Subset §2.15: each `<data>` by its id with its value in the
+    // saved form, in declaration order: what a saved state holds of the
+    // variables, and what a run trace says of them once a step is over
+    // (docs/adr/0156, D17).
+    ::SCE::Saved::JsonObject savedVariables() const {
+        ::SCE::Saved::JsonObject variables;
+{% for field in static_fields %}
+        variables.set("{{ field.id | escape_cpp }}", {{ saved_value.write(field, '(*this)') }});
+{% endfor %}
+        return variables;
+    }
+
+#if ({{ model.name | upper }}_TRACE_PORT) != 0
+    // docs/adr/0156, D17: the variables a run trace says once a step is over,
+    // written as a saved state writes them.
+    std::optional<std::string> traceDatamodel() const {
+        return ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(savedVariables()));
+    }
+#endif
+{% endif %}
 {% if turn_sample %}
 {% if turn_sample.reads_instant %}
 
@@ -1867,10 +1926,7 @@ public:
     /// Throws `::SCE::Saved::StateRefusal` for a machine that is not running, one that has
     /// ended, and one whose last macrostep stopped at the microstep ceiling.
     ::SCE::Saved::SavedState saveAt(std::int64_t wallNowMs) {
-        ::SCE::Saved::JsonObject variables;
-{% for field in static_fields %}
-        variables.set("{{ field.id | escape_cpp }}", {{ saved_value.write(field, 'this->policy_') }});
-{% endfor %}
+        ::SCE::Saved::JsonObject variables = this->policy_.savedVariables();
         // docs/adr/0045: each running child, with its whole state.
         auto children = this->policy_.savedChildren(wallNowMs);
         return ::SCE::Saved::EngineAccess::saveSession<::SCE::Static::StaticExecutionEngine<PolicyType>>(

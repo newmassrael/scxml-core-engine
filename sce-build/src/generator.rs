@@ -5235,6 +5235,11 @@ fn render_cpp(
         has_native_duties => native.has_duty,
         native_actions_defs => &native.interface_def,
         native_actions_interface => &native.interface_name,
+        // docs/adr/0156, D17: the host a machine whose trace port is set calls
+        // in place of its own, which tells each act to the step that makes it,
+        // and the events whose data its run trace says.
+        native_actions_trace_calls => &native.trace_calls_def,
+        trace_data_events => crate::formal::document_model::events_with_data(model),
         cpp_ns_prefix => &cpp_ns_prefix,
         static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
         static_published => minijinja::Value::from_serialize(&static_published),

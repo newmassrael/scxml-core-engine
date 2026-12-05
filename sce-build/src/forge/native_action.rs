@@ -2007,7 +2007,10 @@ fn render_with_options(
             Language::Swift => {
                 swift_trace_calls(&interface_name, &sigs, &child_hosts, has_duty, &inputs)
             }
-            Language::Rust | Language::Cpp => String::new(),
+            Language::Cpp => {
+                cpp_trace_calls(&interface_name, &sigs, &child_hosts, has_duty, &inputs)
+            }
+            Language::Rust => String::new(),
         }
     };
 
@@ -2627,6 +2630,124 @@ fn swift_told_argument(id: &str, ty: &EntryType) -> String {
         EntryType::Optional { elem } => {
             scalar(elem);
             format!("SavedValues.optional({id}) {{ SavedValues.of($0) }}")
+        }
+    }
+}
+
+/// docs/adr/0156, D17: the host a C++ machine whose trace port is on calls in
+/// place of its own ([`go_trace_calls`] is the Go twin): each act tells the open
+/// step the act by its name with the JSON object of its arguments in the saved
+/// form and hands the call on to the host; the realization, a child's host and
+/// an input are handed on untold. Its `told`, which the policy's
+/// `tellTraceCalls` asks, answers the host the machine calls from then on, and
+/// keeps the one it builds in the slot the policy gives it. Empty for a machine
+/// that performs no act.
+fn cpp_trace_calls(
+    interface: &str,
+    sigs: &BTreeMap<String, Signature>,
+    children: &[ChildHost],
+    has_duty: bool,
+    inputs: &[HostInput],
+) -> String {
+    if sigs.is_empty() {
+        return String::new();
+    }
+    let lang = Language::Cpp;
+    let traced = format!("Traced{interface}");
+    let mut methods = String::new();
+    if has_duty {
+        methods.push_str(
+            "\n    SCE::ActionRealization realization() const override {\n        \
+             return host_.realization();\n    }\n",
+        );
+    }
+    for (name, sig) in sigs {
+        let method = method_name(lang, name);
+        let params: Vec<String> = sig
+            .iter()
+            .flat_map(|(n, t)| params_for(lang, n, t))
+            .collect();
+        let args: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        let act = filters::escape_cpp(name.clone());
+        let tell = if sig.is_empty() {
+            format!("        tell_(\"{act}\", std::nullopt);\n")
+        } else {
+            let mut body = "        ::SCE::Saved::JsonObject arguments;\n".to_string();
+            for (n, t) in sig {
+                body.push_str(&format!(
+                    "        arguments.set(\"{}\", {});\n",
+                    filters::escape_cpp(n.clone()),
+                    cpp_told_argument(&param_ident(lang, n), t)
+                ));
+            }
+            body.push_str(&format!(
+                "        tell_(\"{act}\", ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(std::move(arguments))));\n"
+            ));
+            body
+        };
+        methods.push_str(&format!(
+            "\n    void {method}({}) override {{\n{tell}        host_.{method}({});\n    }}\n",
+            params.join(", "),
+            args.join(", ")
+        ));
+    }
+    for child in children {
+        let method = method_name(lang, &child.operation);
+        methods.push_str(&format!(
+            "\n    {}& {method}() override {{\n        return host_.{method}();\n    }}\n",
+            child.child_interface
+        ));
+    }
+    for input in inputs {
+        let HostInput { method, ty, .. } = input;
+        methods.push_str(&format!(
+            "\n    {ty} {method}() const override {{\n        return host_.{method}();\n    }}\n"
+        ));
+    }
+    format!(
+        "// The host a machine whose trace port is on calls in place of its own\n\
+         // (docs/adr/0156, D17): each act is told to the step that makes it, by its\n\
+         // name with its arguments in the saved form, and handed on to the host; a\n\
+         // child's host and an input, which are no acts, are handed on untold.\n\
+         struct {traced} final : {interface} {{\n    \
+         {traced}({interface} &host, ::SCE::Core::TraceCallTeller tell) : host_(host), tell_(std::move(tell)) {{}}\n\
+         {methods}\n    \
+         // The host a machine calls from now on: one that tells `tell` each act and\n    \
+         // hands it on to `actions`, kept in `slot`, or, for an empty `tell`, the\n    \
+         // host `actions` stands in for (docs/adr/0156, D17).\n    \
+         static {interface} *told(std::shared_ptr<{traced}> &slot, {interface} *actions,\n                          \
+         ::SCE::Core::TraceCallTeller tell) {{\n        \
+         {interface} *host = slot && actions == slot.get() ? &slot->host_ : actions;\n        \
+         if (!tell) {{\n            slot.reset();\n            return host;\n        }}\n        \
+         slot = std::make_shared<{traced}>(*host, std::move(tell));\n        \
+         return slot.get();\n    \
+         }}\n\n    \
+         {interface} &host_;\n    \
+         ::SCE::Core::TraceCallTeller tell_;\n\
+         }};\n"
+    )
+}
+
+/// The value of the argument `id` of the declared type `ty` in the saved form,
+/// as a C++ machine writes it ([`cpp_trace_calls`]): the runtime's writer of the
+/// scalar, wrapped by the optional value's own where it may be absent, which
+/// writes an absent one as null.
+fn cpp_told_argument(id: &str, ty: &EntryType) -> String {
+    let writer = |scalar: &SceType| match scalar {
+        SceType::Enum(reference) => panic!(
+            "a host argument of the enum {} was told: `static_argument_type` refuses an \
+             enum where a host is called",
+            reference.alias
+        ),
+        other => format!(
+            "::SCE::Saved::savedWrite{}",
+            filters::to_pascal_case(canonical_type(other).to_string())
+        ),
+    };
+    match ty {
+        EntryType::Scalar(scalar) => format!("{}({id})", writer(scalar)),
+        EntryType::Optional { elem } => {
+            format!("::SCE::Saved::savedWriteOptional({id}, {})", writer(elem))
         }
     }
 }
@@ -5595,6 +5716,89 @@ mod tests {
         );
         assert_eq!(
             swift_trace_calls("MActions", &BTreeMap::new(), &children, true, &inputs),
+            "",
+            "a machine of no act calls its host as it is"
+        );
+    }
+
+    /// The C++ host a machine whose trace port is on calls tells each act, by
+    /// its name with its arguments in the saved form (an act of none with no
+    /// object), and hands it on to the host, and hands the realization, a
+    /// child's host and an input on untold; its `told` wraps the host the
+    /// machine was built with, kept in the policy's slot, and gives a cleared
+    /// port that host back.
+    #[test]
+    fn the_cpp_trace_port_tells_each_act_and_hands_it_on() {
+        let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
+        sigs.insert(
+            "append_fragment".to_string(),
+            vec![
+                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
+                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
+                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+            ],
+        );
+        sigs.insert("reset_slot".to_string(), Vec::new());
+        sigs.insert(
+            "show_due".to_string(),
+            vec![(
+                "day".to_string(),
+                EntryType::Optional {
+                    elem: SceType::Int32,
+                },
+            )],
+        );
+        let worker = child_interface_type(Language::Cpp, "worker", "");
+        let children = [ChildHost {
+            operation: "actions_for_worker".to_string(),
+            child_interface: worker.clone(),
+        }];
+        let inputs = [HostInput {
+            id: "level".to_string(),
+            method: "level".to_string(),
+            ty: "uint8_t".to_string(),
+            ty_def: None,
+        }];
+        let out = cpp_trace_calls("MActions", &sigs, &children, true, &inputs);
+        for needle in [
+            "struct TracedMActions final : MActions {\n    \
+             TracedMActions(MActions &host, ::SCE::Core::TraceCallTeller tell) : host_(host), \
+             tell_(std::move(tell)) {}\n",
+            "    SCE::ActionRealization realization() const override {\n        \
+             return host_.realization();\n    }\n",
+            "    void appendFragment(",
+            ") override {\n        ::SCE::Saved::JsonObject arguments;\n        \
+             arguments.set(\"payload\", ::SCE::Saved::savedWriteBytes(payload));\n        \
+             arguments.set(\"offset\", ::SCE::Saved::savedWriteUint32(offset));\n        \
+             arguments.set(\"total\", ::SCE::Saved::savedWriteInt64(total));\n        \
+             tell_(\"append_fragment\", \
+             ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(std::move(arguments))));\n        \
+             host_.appendFragment(payload, offset, total);\n    }\n",
+            "    void resetSlot() override {\n        tell_(\"reset_slot\", std::nullopt);\n        \
+             host_.resetSlot();\n    }\n",
+            "        arguments.set(\"day\", \
+             ::SCE::Saved::savedWriteOptional(day, ::SCE::Saved::savedWriteInt32));\n",
+            "    uint8_t level() const override {\n        return host_.level();\n    }\n",
+            "        MActions *host = slot && actions == slot.get() ? &slot->host_ : actions;\n        \
+             if (!tell) {\n            slot.reset();\n            return host;\n        }\n        \
+             slot = std::make_shared<TracedMActions>(*host, std::move(tell));\n        \
+             return slot.get();\n",
+        ] {
+            assert!(out.contains(needle), "`{needle}` in:\n{out}");
+        }
+        assert!(
+            out.contains(&format!(
+                "    {worker}& actionsForWorker() override {{\n        \
+                 return host_.actionsForWorker();\n    }}\n"
+            )),
+            "{out}"
+        );
+        assert!(
+            !out.contains("tell_(\"actions_for_worker") && !out.contains("tell_(\"level"),
+            "a question that is no act is not told:\n{out}"
+        );
+        assert_eq!(
+            cpp_trace_calls("MActions", &BTreeMap::new(), &children, true, &inputs),
             "",
             "a machine of no act calls its host as it is"
         );
