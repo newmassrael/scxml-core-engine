@@ -35679,6 +35679,19 @@ fn render_queue_go(
         }),
         build_constraint => (inputs.ring_slots.is_some())
             .then(|| QUEUE_SCQ_GO_ARCHITECTURES.join(" || ")),
+        // A ring of ADR 0157 D3 is the runtime's `SequentialRing` or `LockedRing`,
+        // wrapped in a type of the package's own whose push and pop answer only
+        // the arms its policy and close can produce (ADR 0157 D1).
+        ring_row => matches!(inputs.runtime_type, "SequentialRing" | "LockedRing"),
+        on_full => m.on_full.word(),
+        on_full_const => match m.on_full {
+            crate::forge::model::QueueOnFull::Refuse => "Refuse",
+            crate::forge::model::QueueOnFull::DropNewest => "DropNewest",
+            crate::forge::model::QueueOnFull::EvictOldest => "EvictOldest",
+        },
+        refuses => m.on_full.is_refuse(),
+        evicts => matches!(m.on_full, crate::forge::model::QueueOnFull::EvictOldest),
+        closable => m.closable,
         algorithm => inputs.algorithm,
         producers => inputs.producers,
         consumers => inputs.consumers,

@@ -21,6 +21,9 @@
 //     dual 2-clause BSD / MIT). It exists only on a GOARCH whose 64-bit
 //     atomics are native (scq.go), which is the set the RFC refuses that row
 //     for elsewhere.
+//   - SequentialRing and LockedRing are the rows of ADR 0157 D3 for a queue
+//     that drops, evicts or closes, or that one goroutine owns: the table of
+//     rings.go run in that goroutine, and under one mutex.
 //
 // The same two algorithms as the Rust and C++ runtimes. Memory order is not a
 // parameter, and Go does not offer a choice: every operation of sync/atomic
