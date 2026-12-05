@@ -166,11 +166,11 @@ fn main() {
         // Read + expand. Handing raw bytes to the compiler generates a
         // fixture with its templated nodes missing, and says nothing.
         //
-        // The label stays `symmetric(fixture.name)` rather than being
-        // derived from the path: `conformance.rs` compiles these same
-        // fixtures under that label, and the label reaches the SCE-MAP
-        // markers in the emitted code. Two producers of one fixture must
-        // not disagree about what to call it.
+        // The label is the one `FixtureDocument::label` gives: the compile
+        // gate of `conformance.rs` compiles these same fixtures under it, and
+        // it names the unit the compile writes, which the harness includes.
+        // Two producers of one fixture must not disagree about what to call
+        // it.
         let loaded = load_forge_source(&scxml_path, &[])
             .unwrap_or_else(|e| panic!("expand {}: {e}", scxml_path.display()));
 
@@ -185,25 +185,38 @@ fn main() {
         // make (docs/adr/0166, D6): they are in force for both compiles of
         // it, as `generate` puts the command line's in force, and the unit the
         // compile writes is the one the fixture is named for.
-        let _arguments = fixture
-            .document(&resource_dir)
+        let document = fixture.document(&resource_dir);
+        let label = document
+            .label(&fixture.name)
+            .unwrap_or_else(|e| panic!("label of {}: {e}", fixture.name));
+        let _arguments = document
             .scope()
             .unwrap_or_else(|e| panic!("arguments of {}: {e}", fixture.name));
-        let output = compile_forge_with_imports(
-            loaded.text(),
-            DocumentLabel::symmetric(&fixture.name),
-            Language::Rust,
-            &base_dir,
-            &options,
-        )
-        .unwrap_or_else(|e| panic!("sce-build codegen failed for {}: {e}", fixture.name));
+        let output =
+            compile_forge_with_imports(loaded.text(), label, Language::Rust, &base_dir, &options)
+                .unwrap_or_else(|e| panic!("sce-build codegen failed for {}: {e}", fixture.name));
+        // The harness rendered in Step 3 includes the unit from this file.
+        let included = conformance::rust_unit_file(&fixture.name);
+        assert!(
+            output
+                .files
+                .iter()
+                .any(|(filename, _)| *filename == included),
+            "the harness includes {included} for {}, and its compile writes {:?}",
+            fixture.name,
+            output
+                .files
+                .iter()
+                .map(|(filename, _)| filename)
+                .collect::<Vec<_>>()
+        );
 
         // Step 2b: the same document in the two forms of docs/adr/0180, D8, each
         // in a directory of its own.
         for (form, form_options) in &table_form_options {
             let generated = compile_forge_with_imports(
                 loaded.text(),
-                DocumentLabel::symmetric(&fixture.name),
+                label,
                 Language::Rust,
                 &base_dir,
                 form_options,

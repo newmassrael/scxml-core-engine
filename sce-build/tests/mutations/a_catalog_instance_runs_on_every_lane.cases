@@ -1,5 +1,6 @@
 # Mutation cases for "a catalog instance runs on every lane" (docs/adr/0166, D6,
-# step 5 of its order of work, items 46 to 48 of "Decided while building").
+# step 5 of its order of work, items 46 to 48 and 51 of "Decided while
+# building").
 #
 # Run with
 # `scripts/mutate sce-build/tests/mutations/a_catalog_instance_runs_on_every_lane.cases`.
@@ -8,9 +9,11 @@
 # the instance they make: every reader of the fixture's document reads the
 # instance, the fixture is named for the instance's unit, and the Swift tree
 # generates a catalog fixture with the flags that give the arguments, keeping
-# the instances apart where a rule asks for them alone. The judges are the
-# library tests whose names hold `catalog_instance`
+# the instances apart where a rule asks for them alone; the Rust lane compiles
+# an instance into the file its harness includes. The judges are the library
+# tests whose names hold `catalog_instance`
 # (`conformance::tests::a_catalog_instance_fixture_runs_its_instance_and_is_named_for_its_unit`,
+# `conformance::tests::a_catalog_instance_compiles_into_the_file_the_rust_harness_includes`,
 # `action::tree::tests::a_catalog_instance_is_generated_with_its_arguments` and
 # `action::tree::tests::a_catalog_instance_set_keeps_only_the_fixtures_given_arguments`).
 # The mutants take one decision away each:
@@ -20,7 +23,8 @@
 #   a set of instances keeps every fixture;
 #   a reader of an instance fixture's document reads the generic;
 #   a fixture named otherwise than its unit is let through;
-#   a function named otherwise than its unit is let through.
+#   a function named otherwise than its unit is let through;
+#   an instance is compiled under its fixture's name.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
@@ -69,4 +73,12 @@ mutation_case "a function named otherwise than its unit is let through" <<'PY'
 edit("sce-build/src/conformance.rs",
      "            .find(|language| called(*language) != unit_symbol(*language))\n",
      "            .find(|_| false)\n")
+PY
+
+# The entry's instance is named for the fixture and written under a file the
+# Rust harness does not include.
+mutation_case "an instance is compiled under its fixture's name" <<'PY'
+edit("sce-build/src/conformance.rs",
+     "        if self.arguments.is_empty() {\n            return Ok(crate::DocumentLabel::symmetric(fixture_name));\n",
+     "        if true || self.arguments.is_empty() {\n            return Ok(crate::DocumentLabel::symmetric(fixture_name));\n")
 PY
