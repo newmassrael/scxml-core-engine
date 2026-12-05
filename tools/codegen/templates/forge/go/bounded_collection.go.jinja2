@@ -206,9 +206,9 @@ func (t *{{ pascal }}) linkAfter(slot int, after uint32) {
 // key, and an entry of a key already held comes after the entries of that
 // key inserted before it.
 func (t *{{ pascal }}) linkByKey(slot int) {
-	key := t.slots[slot].{{ index_by_field_pascal }}{% if index_by_accessor %}(){% endif %}
+	key := t.slots[slot].{{ index_by_field_pascal }}{{ "()" if index_by_accessor else "" }}
 	after := t.orderTail
-	for after != 0 && key < t.slots[after-1].{{ index_by_field_pascal }}{% if index_by_accessor %}(){% endif %} {
+	for after != 0 && key < t.slots[after-1].{{ index_by_field_pascal }}{{ "()" if index_by_accessor else "" }} {
 		after = t.orderPrev[after-1]
 	}
 	t.linkAfter(slot, after)
