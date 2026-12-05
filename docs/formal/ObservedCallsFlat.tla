@@ -753,6 +753,13 @@ ParentsEnterFirst ==
     \A i, j \in DOMAIN told.entered :
         i < j => <<told.entered[i], told.entered[j]>> \notin DescendantPairs
 
+\* AppendixD.tla's EnterOnlyInactive.
+\* @type: Bool;
+EnterOnlyInactive ==
+    [][\A i \in DOMAIN told'.entered :
+           told'.entered[i] \in configuration =>
+               \E j \in DOMAIN told'.exited : told'.exited[j] = told'.entered[i]]_vars
+
 \* The type invariant of the flat module (docs/adr/0156, D4): each variable
 \* holds a value of its type, as the tables give the values of each, and
 \* each bounded structure holds no more than its bound.

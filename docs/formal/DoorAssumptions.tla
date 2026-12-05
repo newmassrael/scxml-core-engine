@@ -35,7 +35,11 @@ CONSTANTS
     \* @type: Bool;
     RunToCompletion,
     \* @type: Bool;
-    ExitOneByOne
+    ExitOneByOne,
+    \* @type: Bool;
+    EntryUpToActive,
+    \* @type: Bool;
+    HistoryEntryInactive
 
 \* Arrivals are counted from none, and each part of Appendix D is in or
 \* out.
@@ -53,6 +57,8 @@ ASSUME
     /\ DoneParallel \in BOOLEAN
     /\ RunToCompletion \in BOOLEAN
     /\ ExitOneByOne \in BOOLEAN
+    /\ EntryUpToActive \in BOOLEAN
+    /\ HistoryEntryInactive \in BOOLEAN
 
 \* The seams the document calls keep their contracts: an outcome of a call
 \* keeps the operation's postconditions where the chart kept its

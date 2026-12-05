@@ -35,7 +35,11 @@ CONSTANTS
     \* @type: Bool;
     RunToCompletion,
     \* @type: Bool;
-    ExitOneByOne
+    ExitOneByOne,
+    \* @type: Bool;
+    EntryUpToActive,
+    \* @type: Bool;
+    HistoryEntryInactive
 
 \* Arrivals are counted from none, and each part of Appendix D is in or
 \* out.
@@ -53,6 +57,8 @@ ASSUME
     /\ DoneParallel \in BOOLEAN
     /\ RunToCompletion \in BOOLEAN
     /\ ExitOneByOne \in BOOLEAN
+    /\ EntryUpToActive \in BOOLEAN
+    /\ HistoryEntryInactive \in BOOLEAN
 
 \* The capacity of the external queue, which the internal queue takes too
 \* (docs/adr/0076): 64, the runtime's MAX_EVENT_QUEUE_DEPTH: the document declares no sce:capacity; held in the slots s1..s1.
