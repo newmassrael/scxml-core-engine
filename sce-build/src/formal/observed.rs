@@ -276,16 +276,47 @@ fn optional_of(alternatives: &[(String, Snowcat)]) -> Option<&Snowcat> {
     present.filter(|_| absent && alternatives.len() == 2)
 }
 
+/// The form a value is read in: as an observed run writes it (docs/adr/0190,
+/// D4), or as the saved form writes it (`schemas/sce-saved-state.v4.schema.json`),
+/// which a run trace's data are in (docs/adr/0156, D17). The saved form writes
+/// a 64-bit integer as the text of its digits, and a value of a union as one
+/// object, its tag beside its case's fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Observed,
+    Saved,
+}
+
+/// What writing a value found besides the text: whether it holds an integer
+/// TLC cannot hold, past a signed 32-bit integer's range (docs/adr/0156, D17).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Found {
+    pub past_tlc: bool,
+}
+
 /// Whether an observation's value can be written as a value of `ty`; why
 /// not, naming the part of it that cannot, otherwise.
 pub fn writable(ty: &Snowcat) -> Result<(), String> {
+    writable_in(ty, Form::Observed)
+}
+
+/// Whether a value of the saved form can be written as a value of `ty`; why
+/// not, naming the part of it that cannot, otherwise. A union is, by its tag.
+pub fn saved_writable(ty: &Snowcat) -> Result<(), String> {
+    writable_in(ty, Form::Saved)
+}
+
+fn writable_in(ty: &Snowcat, form: Form) -> Result<(), String> {
     match ty {
         Snowcat::Int | Snowcat::Bool | Snowcat::Str | Snowcat::Unit => Ok(()),
-        Snowcat::Seq(item) => writable(item),
-        Snowcat::Record(fields) => fields.iter().try_for_each(|(_, ty)| writable(ty)),
-        Snowcat::Variants(alternatives) => match optional_of(alternatives) {
-            Some(inner) => writable(inner),
-            None => Err(
+        Snowcat::Seq(item) => writable_in(item, form),
+        Snowcat::Record(fields) => fields.iter().try_for_each(|(_, ty)| writable_in(ty, form)),
+        Snowcat::Variants(alternatives) => match (optional_of(alternatives), form) {
+            (Some(inner), _) => writable_in(inner, form),
+            (None, Form::Saved) => alternatives
+                .iter()
+                .try_for_each(|(_, carried)| writable_in(carried, form)),
+            (None, Form::Observed) => Err(
                 "a union of variants, whose case an observation's value does not name".to_string(),
             ),
         },
@@ -310,11 +341,53 @@ fn sequence(items: Vec<String>) -> String {
 /// `null` or a value as an optional value. A type [`writable`] refuses is no
 /// value's.
 pub fn written(ty: &Snowcat, value: &Value) -> Option<String> {
-    match ty {
-        Snowcat::Int => value
+    write(ty, value, Form::Observed, &mut Found::default())
+}
+
+/// `value`, in the saved form, as TLA+ writes the value of `ty` it is, and
+/// what writing it found; or none where it is no value of the type. It reads
+/// what [`written`] reads, an integer as the text of its digits too, and a
+/// value of a union as the case whose tag one member names, the others being
+/// that case's fields (docs/adr/0092, section 7). A type [`saved_writable`]
+/// refuses is no value's.
+pub fn saved_written(ty: &Snowcat, value: &Value) -> Option<(String, Found)> {
+    let mut found = Found::default();
+    write(ty, value, Form::Saved, &mut found).map(|text| (text, found))
+}
+
+/// An integer as a value of the form `form` writes it: a JSON number, and in
+/// the saved form the text of its digits.
+fn integer(value: &Value, form: Form) -> Option<i128> {
+    match value {
+        Value::Number(number) => number
             .as_i64()
-            .map(|n| n.to_string())
-            .or_else(|| value.as_u64().map(|n| n.to_string())),
+            .map(i128::from)
+            .or_else(|| number.as_u64().map(i128::from)),
+        Value::String(text) if form == Form::Saved => {
+            let digits = text.strip_prefix('-').unwrap_or(text);
+            let canonical = !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && (digits == "0" || !digits.starts_with('0'))
+                && text != "-0";
+            if canonical {
+                text.parse::<i128>().ok()
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn write(ty: &Snowcat, value: &Value, form: Form, found: &mut Found) -> Option<String> {
+    match ty {
+        Snowcat::Int => {
+            let n = integer(value, form)?;
+            if n < i128::from(i32::MIN) || n > i128::from(i32::MAX) {
+                found.past_tlc = true;
+            }
+            Some(n.to_string())
+        }
         Snowcat::Bool => value
             .as_bool()
             .map(|b| if b { "TRUE" } else { "FALSE" }.to_string()),
@@ -329,35 +402,109 @@ pub fn written(ty: &Snowcat, value: &Value) -> Option<String> {
             )),
             Value::Array(items) => items
                 .iter()
-                .map(|item_value| written(item, item_value))
+                .map(|item_value| write(item, item_value, form, found))
                 .collect::<Option<Vec<String>>>()
                 .map(sequence),
             _ => None,
         },
         Snowcat::Record(fields) => {
             let given = value.as_object()?;
-            if given.len() != fields.len() {
-                return None;
-            }
-            let each = fields
-                .iter()
-                .map(|(name, ty)| {
-                    let field = written(ty, given.get(name)?)?;
-                    Some(format!("{name} |-> {field}"))
-                })
-                .collect::<Option<Vec<String>>>()?;
-            Some(format!("[{}]", each.join(", ")))
+            record(fields, given, form, found)
         }
-        Snowcat::Variants(alternatives) => {
-            let inner = optional_of(alternatives)?;
-            if value.is_null() {
-                Some("Variant(\"Absent\", UNIT)".to_string())
-            } else {
-                written(inner, value).map(|held| format!("Variant(\"Present\", {held})"))
+        Snowcat::Variants(alternatives) => match optional_of(alternatives) {
+            Some(inner) => {
+                if value.is_null() {
+                    Some("Variant(\"Absent\", UNIT)".to_string())
+                } else {
+                    write(inner, value, form, found)
+                        .map(|held| format!("Variant(\"Present\", {held})"))
+                }
             }
-        }
+            None if form == Form::Saved => union(alternatives, value.as_object()?, found),
+            None => None,
+        },
         Snowcat::Other(_) => None,
     }
+}
+
+/// The record of `fields` an object of exactly its fields is, each written by
+/// its type; none for another object.
+fn record(
+    fields: &[(String, Snowcat)],
+    given: &serde_json::Map<String, Value>,
+    form: Form,
+    found: &mut Found,
+) -> Option<String> {
+    if given.len() != fields.len() {
+        return None;
+    }
+    let each = fields
+        .iter()
+        .map(|(name, ty)| {
+            let field = write(ty, given.get(name)?, form, found)?;
+            Some(format!("{name} |-> {field}"))
+        })
+        .collect::<Option<Vec<String>>>()?;
+    Some(format!("[{}]", each.join(", ")))
+}
+
+/// A value of a union in the saved form, one object of its tag beside its
+/// case's fields, as the variant of its case: the case whose tag a member
+/// names (`document_model::case_tag`), every other member a field of the
+/// record it carries and no field of it missing, or none for a case that
+/// carries none. None where no case, or more than one, reads the object so.
+fn union(
+    alternatives: &[(String, Snowcat)],
+    given: &serde_json::Map<String, Value>,
+    found: &mut Found,
+) -> Option<String> {
+    let mut read: Vec<(String, Found)> = Vec::new();
+    for (key, named) in given {
+        let Some(variant) = named.as_str() else {
+            continue;
+        };
+        let tag = document_model::case_tag(variant);
+        let Some((_, carried)) = alternatives.iter().find(|(name, _)| *name == tag) else {
+            continue;
+        };
+        let rest: serde_json::Map<String, Value> = given
+            .iter()
+            .filter(|(name, _)| *name != key)
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        let mut case_found = Found::default();
+        let value = match carried {
+            Snowcat::Unit => rest.is_empty().then(|| "UNIT".to_string()),
+            Snowcat::Record(fields) => record(fields, &rest, Form::Saved, &mut case_found),
+            _ => None,
+        };
+        if let Some(value) = value {
+            read.push((
+                format!("Variant({}, {value})", tla_string(&tag)),
+                case_found,
+            ));
+        }
+    }
+    match read.as_slice() {
+        [(text, case_found)] => {
+            found.past_tlc |= case_found.past_tlc;
+            Some(text.clone())
+        }
+        _ => None,
+    }
+}
+
+/// Whether the variants are an optional value, `Absent(UNIT) | Present(t)`:
+/// the type it holds where they are.
+fn optional_of(alternatives: &[(String, Snowcat)]) -> Option<&Snowcat> {
+    let absent = alternatives
+        .iter()
+        .any(|(tag, ty)| tag == "Absent" && *ty == Snowcat::Unit);
+    let present = alternatives
+        .iter()
+        .find(|(tag, _)| tag == "Present")
+        .map(|(_, ty)| ty);
+    present.filter(|_| absent && alternatives.len() == 2)
 }
 
 /// The value of the variant `tag` of the type `ty` that carries `fields`
@@ -370,6 +517,29 @@ fn variant_value(
     tag: &str,
     fields: Option<&Fields>,
 ) -> Result<Option<String>, String> {
+    variant_in(ty, tag, fields, Form::Observed, &mut Found::default())
+}
+
+/// The value of the variant `tag` of the type `ty` that carries `fields`
+/// in the saved form, as [`variant_value`] reads it, and what writing it
+/// found: an event a step of a run trace took, or a call of the host it made
+/// (docs/adr/0156, D17).
+pub fn saved_variant(
+    ty: &Snowcat,
+    tag: &str,
+    fields: Option<&serde_json::Map<String, Value>>,
+) -> Result<Option<(String, Found)>, String> {
+    let mut found = Found::default();
+    variant_in(ty, tag, fields, Form::Saved, &mut found).map(|value| value.map(|v| (v, found)))
+}
+
+fn variant_in(
+    ty: &Snowcat,
+    tag: &str,
+    fields: Option<&serde_json::Map<String, Value>>,
+    form: Form,
+    found: &mut Found,
+) -> Result<Option<String>, String> {
     let alternatives = match ty {
         Snowcat::Variants(alternatives) => alternatives,
         Snowcat::Str => return Ok(None),
@@ -378,10 +548,12 @@ fn variant_value(
     let Some((_, carried)) = alternatives.iter().find(|(name, _)| name == tag) else {
         return Ok(None);
     };
-    writable(carried)?;
+    writable_in(carried, form)?;
     let value = match (carried, fields) {
         (Snowcat::Unit, None) => Some("UNIT".to_string()),
-        (Snowcat::Record(_), Some(fields)) => written(carried, &Value::Object(fields.clone())),
+        (Snowcat::Record(_), Some(fields)) => {
+            write(carried, &Value::Object(fields.clone()), form, found)
+        }
         _ => None,
     };
     Ok(value.map(|value| format!("Variant({}, {value})", tla_string(tag))))
@@ -1083,5 +1255,88 @@ mod tests {
         assert_eq!(named(&seen(), 1), "observations[1] (receive go)");
         assert_eq!(named(&seen(), 7), "observations[7]");
         assert_eq!(receives(&seen()), 1);
+    }
+
+    /// A value of the saved form is the model's value of its type
+    /// (docs/adr/0156, D17): a 64-bit integer from the text of its digits,
+    /// which TLC cannot hold past 32 bits, and a union's value as the case its
+    /// tag names, its other members that case's fields. Turns red if a text
+    /// that is no integer's digits is read as one, a value past TLC's integers
+    /// is not found, or a union's value is read under a case its tag does not
+    /// name.
+    #[test]
+    fn a_saved_value_is_the_models_value_of_its_type() {
+        let int = Snowcat::Int;
+        assert_eq!(
+            saved_written(&int, &json!("9007199254740993")),
+            Some(("9007199254740993".to_string(), Found { past_tlc: true }))
+        );
+        assert_eq!(
+            saved_written(&int, &json!(5)),
+            Some(("5".to_string(), Found::default()))
+        );
+        assert_eq!(
+            saved_written(&int, &json!("-2147483648")),
+            Some(("-2147483648".to_string(), Found::default()))
+        );
+        for no_digits in ["007", "-0", "", "+5", "5x", "-"] {
+            assert_eq!(saved_written(&int, &json!(no_digits)), None, "{no_digits}");
+        }
+        assert_eq!(
+            written(&int, &json!("5")),
+            None,
+            "an observation writes a number"
+        );
+        let shape = parse_type(&format!(
+            "{}({{r: Int}}) | {}(UNIT)",
+            document_model::case_tag("circle"),
+            document_model::case_tag("none")
+        ))
+        .expect("a type");
+        assert_eq!(saved_writable(&shape), Ok(()));
+        assert!(writable(&shape).is_err());
+        assert_eq!(
+            saved_written(&shape, &json!({"kind": "circle", "r": 2})).map(|(text, _)| text),
+            Some(r#"Variant("Case_circle", [r |-> 2])"#.to_string())
+        );
+        assert_eq!(
+            saved_written(&shape, &json!({"kind": "none"})).map(|(text, _)| text),
+            Some(r#"Variant("Case_none", UNIT)"#.to_string())
+        );
+        for confused in [
+            json!({"kind": "none", "r": 2}),
+            json!({"kind": "circle"}),
+            json!({"kind": "square", "r": 2}),
+            json!({"kind": "circle", "r": 2, "s": 3}),
+        ] {
+            assert_eq!(saved_written(&shape, &confused), None, "{confused}");
+        }
+    }
+
+    /// An event or a call of a run trace is the variant its tag names, with
+    /// the data or the arguments in the saved form. Turns red if data are
+    /// read for a variant that carries none, or none for one that carries a
+    /// record.
+    #[test]
+    fn a_saved_variant_carries_its_data_in_the_saved_form() {
+        let ty = parse_type("Ev_go({amount: Int}) | Ev_stop(UNIT)").expect("a type");
+        let amount = json!({"amount": "4294967296"});
+        assert_eq!(
+            saved_variant(&ty, "Ev_go", amount.as_object()),
+            Ok(Some((
+                r#"Variant("Ev_go", [amount |-> 4294967296])"#.to_string(),
+                Found { past_tlc: true }
+            )))
+        );
+        assert_eq!(
+            saved_variant(&ty, "Ev_stop", None),
+            Ok(Some((
+                r#"Variant("Ev_stop", UNIT)"#.to_string(),
+                Found::default()
+            )))
+        );
+        assert_eq!(saved_variant(&ty, "Ev_go", None), Ok(None));
+        assert_eq!(saved_variant(&ty, "Ev_stop", amount.as_object()), Ok(None));
+        assert_eq!(saved_variant(&ty, "Ev_other", None), Ok(None));
     }
 }

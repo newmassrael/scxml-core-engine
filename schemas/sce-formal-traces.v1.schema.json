@@ -145,9 +145,12 @@
             "exited",
             "entered",
             "configuration",
-            "outcome"
+            "outcome",
+            "data",
+            "datamodel",
+            "called"
           ],
-          "description": "The field given another value, one the step's kind says."
+          "description": "The field given another value, one the step's kind says. The data of an event step, the datamodel and the calls of the host (docs/adr/0156, D17) are fields the run trace format took at version 2, an addition this pre-release surface took without a v bump."
         },
         "value": {
           "description": "The value it is given, as the run trace format writes that field."

@@ -351,7 +351,7 @@ fn the_traces_schema_rejects_what_the_judge_refuses() {
         v["traces"][0]["altered"][0]["kind"] = serde_json::json!("pause")
     });
     refused("an alteration of a field the format has not", &|v| {
-        v["traces"][0]["altered"][0]["field"] = serde_json::json!("datamodel")
+        v["traces"][0]["altered"][0]["field"] = serde_json::json!("lane")
     });
     refused("an alteration at no place", &|v| {
         v["traces"][0]["altered"][0]["step"] = serde_json::json!(-1)
