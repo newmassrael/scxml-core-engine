@@ -527,6 +527,8 @@ pub mod event_payload;
 pub mod generated;
 pub mod hal;
 pub mod helpers;
+// Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
+pub mod host_handle;
 // §scxml-6.2.5 host-supplied Event I/O Processors — the payload types a
 // host registers a `<send type="...">` handler for.
 //
