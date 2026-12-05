@@ -85,9 +85,25 @@
           "to": "            _ => TxResult::Sent,\n"
         }
       ]
+    },
+    {
+      "seam": "backends/rust/seam-conformance/documents/label.scxml",
+      "lane": "rust",
+      "crate": "backends/rust/seam-conformance",
+      "type": "PrintedLabel",
+      "file": "backends/rust/seam-conformance/src/label_bodies.rs",
+      "interface": "crate::generated::label",
+      "mutants": [
+        {
+          "breaks": "a title is answered empty, shorter than the name it titles",
+          "from": "        world.print(name, code)\n",
+          "to": "        let _ = world.print(name, code);\n        LabelText16::new()\n"
+        }
+      ]
     }
   ],
   "statecharts": [
-    "backends/rust/seam-conformance/documents/shop.scxml"
+    "backends/rust/seam-conformance/documents/shop.scxml",
+    "backends/rust/seam-conformance/documents/desk.scxml"
   ]
 }

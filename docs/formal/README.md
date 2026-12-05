@@ -440,7 +440,11 @@ written above another): its body `RelaySender` (`backends/rust/seam-conformance/
 the frame it is given, proved over a stub of `link_tx` that answers within its contract, and the seam promises that
 `frames`, the count of the frames the link has sent, which `link_tx`'s world keeps as a history variable, moves by
 exactly one on each frame sent. A body that hands the link its frame twice sends the right bytes, and the count alone
-refuses it. The manifest's `statecharts` names the statecharts the repository runs, and the judge lists each premise
+refuses it. The fourth is `backends/rust/seam-conformance/documents/label.scxml`, which takes and answers a text and a
+byte string (the amendment for a call that carries a byte string and a text): its body `PrintedLabel`
+(`backends/rust/seam-conformance/src/label_bodies.rs`) hands the world each value as it was lent, the statechart
+`desk.scxml` beside it passes each to it and takes each back, and a body that answers an empty title is refused by the
+postcondition that a title is at least as long as the name it titles. The manifest's `statecharts` names the statecharts the repository runs, and the judge lists each premise
 of one that no seam covers: an `<sce:action>` of a statechart that imports no seam, a host-run `<invoke>` of another
 type than `sce:seam`, and a seam imported with no implementation declared. A premise is reported, not refused. The gate
 `formal-seams` runs the judge, in the lane `formal-seams.yml`.
