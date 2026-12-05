@@ -3915,6 +3915,34 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0156, D17: an event whose data the model gives a type says the
+    # data its delivery carried, and one of no schema says none. The machine
+    # is static_payload, generated above, with its trace port on.
+    add_executable(sce_c_integration_traced_event_data
+        integration/test_a_traced_event_says_its_data.c
+        ${INTEGRATION_C_TEST_static_payload_SOURCES}
+    )
+    target_compile_definitions(sce_c_integration_traced_event_data PRIVATE
+        SCE_TRACE_PORT=1
+    )
+    sce_c_link_runtime(sce_c_integration_traced_event_data)
+    target_include_directories(sce_c_integration_traced_event_data PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    set_target_properties(sce_c_integration_traced_event_data PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_traced_event_data
+        COMMAND sce_c_integration_traced_event_data
+    )
+    set_tests_properties(c11_integration_traced_event_data PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # What a host says it does with the duties of a machine that states one
     # (docs/adr/0038): a table that performs, one that only simulates, one that
     # says nothing, the entry that names a simulated host, and the child a parent
