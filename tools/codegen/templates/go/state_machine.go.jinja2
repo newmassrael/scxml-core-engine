@@ -473,10 +473,7 @@ func {{ machine_name }}SaveAt(engine *sce.Engine[{{ machine_name }}State, {{ mac
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of {{ machine_name }}")
 	}
-	variables := sce.NewJSONObject()
-{% for field in static_fields %}
-	variables.Set("{{ field.id | escape_go }}", {{ saved_write(field) }})
-{% endfor %}
+	variables := p.savedVariables()
 {% if model.invokes | scxml_family %}
 	// docs/adr/0045: each running child, with its whole state.
 	children, err := p.savedChildren(wallNowMs)
@@ -489,6 +486,25 @@ func {{ machine_name }}SaveAt(engine *sce.Engine[{{ machine_name }}State, {{ mac
 	return sce.SaveSession(engine, &{{ machine_name }}SavedShape, variables,
 		sce.SaveHistory[{{ machine_name }}State, {{ machine_name }}Event](p, {{ machine_name }}Histories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *{{ machine_name }}Policy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+{% for field in static_fields %}
+	variables.Set("{{ field.id | escape_go }}", {{ saved_write(field) }})
+{% endfor %}
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *{{ machine_name }}Policy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // {{ machine_name }}Save is {{ machine_name }}SaveAt at the host's wall clock now.
@@ -843,6 +859,9 @@ func (p *{{ machine_name }}Policy) SetHistoryValue(history sce.HistoryID, states
 {% if has_native_actions %}
 // ── W3C SCXML G.7: `<sce:action>` host dispatch ───────────────────────
 {{ native_actions_defs }}
+{% if native_actions_trace_calls %}
+{{ native_actions_trace_calls }}
+{% endif %}
 {% endif %}
 {% if host_invoker_interface %}
 // ── SCE Accepted Subset 2.12: typed host-run invoke interface ──────────
@@ -1574,6 +1593,23 @@ func (p *{{ machine_name }}Policy) GetEventFromName(name string) ({{ machine_nam
 	}
 	return {{ machine_name }}EventNull, false
 }
+{% set traced_data = namespace(any=false) %}
+{% for event_name in trace_data_events if event_name in model.events %}{% set traced_data.any = true %}{% endfor %}
+{% if traced_data.any %}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *{{ machine_name }}Policy) TracesEventData(event {{ machine_name }}Event) bool {
+	switch event {
+{% for event_name in trace_data_events if event_name in model.events %}
+	case {{ machine_name }}Event{{ event_name | to_event_variant }}:
+		return true
+{% endfor %}
+	}
+	return false
+}
+{% endif %}
 {% if model.host_invoker_types %}
 
 // HostInvokeIDs lists the invokes the host runs (sce.HostInvokePolicy). W3C

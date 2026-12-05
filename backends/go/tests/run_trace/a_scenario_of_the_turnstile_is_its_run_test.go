@@ -65,11 +65,23 @@ const scenarioSuffix = ".scenario.json"
 
 // scenarioInput is one event the environment put on the external queue during
 // a scenario: `arrive`, from outside, or `due`, a delayed send come due, with
-// the count of steps of the run that were over when it came, from 1.
+// the count of steps of the run that were over when it came, from 1, and the
+// data its event carries (docs/adr/0156, D17), its fields in the saved form, or
+// null for none.
 type scenarioInput struct {
-	Kind  string `json:"kind"`
-	After *int   `json:"after"`
-	Event string `json:"event"`
+	Kind  string          `json:"kind"`
+	After *int            `json:"after"`
+	Event string          `json:"event"`
+	Data  json.RawMessage `json:"data"`
+}
+
+// delivered is the JSON the delivery of the input's event carries: its data,
+// or none for an event that carries none.
+func (input scenarioInput) delivered() string {
+	if string(input.Data) == "null" {
+		return ""
+	}
+	return string(input.Data)
 }
 
 // scenarioDocument is a scenario as the run trace form writes it, which
@@ -129,6 +141,9 @@ func readInputs(path string) ([]scenarioInput, error) {
 		if input.After == nil || *input.After < 1 || input.Event == "" {
 			return nil, fmt.Errorf("inputs[%d] has no `after` from 1 or no `event`", at)
 		}
+		if input.Data == nil {
+			return nil, fmt.Errorf("inputs[%d] has no `data`", at)
+		}
 	}
 	return document.Inputs, nil
 }
@@ -153,7 +168,10 @@ func replay(t *testing.T, name string, inputs []scenarioInput) *sce.RunTrace {
 				name, told, *input.After, input.Event)
 		}
 		if input.Kind == "arrive" {
-			engine.RaiseExternalByName(input.Event, "")
+			// docs/adr/0156, D17: the event carries the data the scenario gives
+			// it, the JSON its delivery reads; one that carries none is given
+			// none.
+			engine.RaiseExternalByName(input.Event, input.delivered())
 			engine.Tick()
 			continue
 		}

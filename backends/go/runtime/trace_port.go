@@ -20,6 +20,15 @@ package sce
 // in. The macrosteps are the runs of steps from a start or an external event to
 // the next one.
 //
+// Beside what it took, a step says the data the model holds (docs/adr/0156,
+// D17): the machine's variables once it is over, in the saved form a saved
+// state writes them in, where the machine writes one (a sce-static machine
+// whose state a saved state holds, which answers TraceDatamodel); the data of
+// the event an event step took, as its delivery carried it, for an event whose
+// data the model gives a type (TracesEventData); and the calls of the host it
+// made, which the machine tells as it hands each to its host
+// (TellTraceCalls).
+//
 // What the port is told is written in the one run trace format every lane
 // writes (RunTrace.JSON, tests/forge/conformance/run_trace.schema.json, read by
 // sce-build's run_trace), and `sce-codegen formal traces` judges the file
@@ -51,8 +60,9 @@ import (
 )
 
 // TraceFormatVersion is the version of the run trace format RunTrace.JSON
-// writes, the TRACE_FORMAT_VERSION its reader in sce-build checks.
-const TraceFormatVersion = 1
+// writes, the TRACE_FORMAT_VERSION its reader in sce-build checks: 2, each step
+// with its data (docs/adr/0156, D17).
+const TraceFormatVersion = 2
 
 // TraceLane is the lane this runtime is, as a run trace names it.
 const TraceLane = "go"
@@ -104,6 +114,16 @@ type TraceFired struct {
 	Index uint32
 }
 
+// TraceCall is a call of the host a step made (an <sce:action>), as the
+// machine told it (docs/adr/0156, D17).
+type TraceCall struct {
+	// Name is the act's name, as the document writes it.
+	Name string
+	// Arguments is the JSON object of its arguments in the saved form; empty
+	// for an act of no argument, which the format writes as null.
+	Arguments string
+}
+
 // TraceStep is one step a run took, as the port is told it.
 //
 // Each kind says what the run trace format asks of it and no more: a start what
@@ -122,6 +142,11 @@ type TraceStep struct {
 	// matched when a door resolved a longer name, or one the document never
 	// writes, to it.
 	Event string
+	// Data is the data of the event an event step took, the JSON its delivery
+	// carried, for an event whose data the model gives a type; empty for
+	// another event, and for a delivery of such an event that carried none,
+	// which the format writes as null.
+	Data string
 	// Fired is the transitions the step's microstep took, in the order they
 	// were selected.
 	Fired []TraceFired
@@ -135,6 +160,14 @@ type TraceStep struct {
 	// Outcome is the top-level <final> the run ended in, of a stop that ends
 	// one; empty otherwise.
 	Outcome string
+	// Datamodel is the machine's variables once the step was over, the JSON
+	// object of them in the saved form; empty for a machine that writes no
+	// saved form of them, at every step of its run, which the format writes
+	// as null.
+	Datamodel string
+	// Called is the calls of the host the step made, in the order it made
+	// them.
+	Called []TraceCall
 }
 
 // JSON is the step as one object of the run trace format: the fields its kind
@@ -156,6 +189,8 @@ func (s TraceStep) writeJSON(out *strings.Builder) {
 		if s.Kind != TraceEventless {
 			out.WriteString(`, "event": `)
 			writeTraceText(out, s.Event)
+			out.WriteString(`, "data": `)
+			writeTraceJSON(out, s.Data)
 		}
 		out.WriteString(`, "fired": [`)
 		for at, fired := range s.Fired {
@@ -181,7 +216,45 @@ func (s TraceStep) writeJSON(out *strings.Builder) {
 			out.WriteString("null")
 		}
 	}
-	out.WriteByte('}')
+	out.WriteString(`, "datamodel": `)
+	writeTraceJSON(out, s.Datamodel)
+	out.WriteString(`, "called": [`)
+	for at, call := range s.Called {
+		if at > 0 {
+			out.WriteString(", ")
+		}
+		out.WriteString(`{"name": `)
+		writeTraceText(out, call.Name)
+		out.WriteString(`, "arguments": `)
+		writeTraceJSON(out, call.Arguments)
+		out.WriteByte('}')
+	}
+	out.WriteString("]}")
+}
+
+// writeTraceJSON writes json, a JSON text already written, or null for none.
+func writeTraceJSON(out *strings.Builder, json string) {
+	if json == "" {
+		out.WriteString("null")
+		return
+	}
+	out.WriteString(json)
+}
+
+// saidData is the data a delivery carried, text, as a step says it: the JSON
+// value it is, written again as one compact value, or empty for a delivery that
+// carried nothing. A text that is no JSON is said as the string it is, which
+// the reader of the format refuses where it reads an object: the step says what
+// came, and does not guess at what was meant.
+func saidData(text string) string {
+	if text == "" {
+		return ""
+	}
+	value, err := ParseJSON(text)
+	if err != nil {
+		return WriteJSON(text)
+	}
+	return WriteJSON(value)
 }
 
 // writeTraceText writes text as a JSON string, in the escapes every engine
@@ -269,13 +342,14 @@ func (r *traceRecorder) set(port func(TraceStep)) {
 	r.open = false
 }
 
-// begin opens a step of kind, which took the event named event when it is an
-// event step, in place of any step left open; nothing when no port is set.
-func (r *traceRecorder) begin(kind TraceKind, event string) {
+// begin opens a step of kind, which took the event named event, which carried
+// data (empty for none), when it is an event step, in place of any step left
+// open; nothing when no port is set.
+func (r *traceRecorder) begin(kind TraceKind, event, data string) {
 	if r.port == nil {
 		return
 	}
-	r.step = TraceStep{Kind: kind, Event: event}
+	r.step = TraceStep{Kind: kind, Event: event, Data: data}
 	r.open = true
 }
 
@@ -306,9 +380,20 @@ func (r *traceRecorder) entered(state string) {
 	}
 }
 
+// called adds to the open step the call of the host's act name, with
+// arguments, the JSON object of them in the saved form, empty for an act of no
+// argument (docs/adr/0156, D17).
+func (r *traceRecorder) called(name, arguments string) {
+	if r.open {
+		r.step.Called = append(r.step.Called, TraceCall{Name: name, Arguments: arguments})
+	}
+}
+
 // end closes the open step and tells the port it, with the configuration it
-// left or, for a stop, the top-level <final> the run ended in (empty for none).
-func (r *traceRecorder) end(configuration []string, outcome string) {
+// left or, for a stop, the top-level <final> the run ended in (empty for none),
+// and the machine's variables once it was over, datamodel (empty for a machine
+// that writes none).
+func (r *traceRecorder) end(configuration []string, outcome, datamodel string) {
 	if !r.open {
 		return
 	}
@@ -320,7 +405,36 @@ func (r *traceRecorder) end(configuration []string, outcome string) {
 	} else {
 		step.Configuration = configuration
 	}
+	step.Datamodel = datamodel
 	r.port(step)
+}
+
+// traceEventDataPolicy is a policy whose machine's model gives the data of some
+// of its events a type (docs/adr/0156, D17): a run trace says the data the
+// delivery of such an event carried, and null of every other. A generated
+// sce-static machine whose schemas declare fields answers it; a policy that
+// does not is one none of whose events the model gives data.
+type traceEventDataPolicy[E any] interface {
+	TracesEventData(event E) bool
+}
+
+// traceDatamodelPolicy is a policy whose machine writes its variables in the
+// saved form (docs/adr/0156, D17): the JSON object of each <data> by its id,
+// as a saved state writes them, which a run trace says once each step is over.
+// A generated sce-static machine whose state a saved state holds answers it; a
+// policy that does not says null at every step.
+type traceDatamodelPolicy interface {
+	TraceDatamodel() string
+}
+
+// traceCallsPolicy is a policy whose machine calls a host's acts
+// (docs/adr/0156, D17): from now on it tells tell each act it hands its host,
+// by the act's name with the JSON object of its arguments in the saved form,
+// empty for an act of none; nil tells none. A generated machine with a host
+// answers it, through a host it calls in place of its own, which hands each
+// call on.
+type traceCallsPolicy interface {
+	TellTraceCalls(tell func(name, arguments string))
 }
 
 // SetTracePort tells port each step this engine takes from now on, as the run
@@ -340,16 +454,25 @@ func (r *traceRecorder) end(configuration []string, outcome string) {
 // with the tag sce_trace_port has it.
 func (e *Engine[S, E]) SetTracePort(port func(TraceStep)) {
 	e.trace.set(port)
+	// docs/adr/0156, D17: the calls of the host each step makes, as the machine
+	// hands them on.
+	if teller, ok := e.policy.(traceCallsPolicy); ok {
+		if port == nil {
+			teller.TellTraceCalls(nil)
+		} else {
+			teller.TellTraceCalls(e.trace.called)
+		}
+	}
 }
 
 // traceBeginStart opens the entry into the initial configuration.
 func (e *Engine[S, E]) traceBeginStart() {
-	e.trace.begin(TraceStart, "")
+	e.trace.begin(TraceStart, "", "")
 }
 
 // traceBeginEventless opens a microstep on eventless transitions.
 func (e *Engine[S, E]) traceBeginEventless() {
-	e.trace.begin(TraceEventless, "")
+	e.trace.begin(TraceEventless, "", "")
 }
 
 // traceBeginEvent opens the taking of event off the external queue when
@@ -368,12 +491,18 @@ func (e *Engine[S, E]) traceBeginEvent(external bool, event EventWithMetadata[E]
 	if name == "" {
 		name = e.policy.GetEventName(event.Event)
 	}
-	e.trace.begin(kind, name)
+	// docs/adr/0156, D17: the data its delivery carried, of an event whose data
+	// the model gives a type.
+	var data string
+	if typed, ok := e.policy.(traceEventDataPolicy[E]); ok && typed.TracesEventData(event.Event) {
+		data = saidData(event.Metadata.Data)
+	}
+	e.trace.begin(kind, name, data)
 }
 
 // traceBeginStop opens the exit of the interpreter.
 func (e *Engine[S, E]) traceBeginStop() {
-	e.trace.begin(TraceStop, "")
+	e.trace.begin(TraceStop, "", "")
 }
 
 // traceFired adds the transitions of the open step's microstep, by their rows,
@@ -408,12 +537,17 @@ func (e *Engine[S, E]) traceEnd() {
 	if !e.trace.isOpen() {
 		return
 	}
+	// docs/adr/0156, D17: the variables the step left, in the saved form.
+	var datamodel string
+	if saved, ok := e.policy.(traceDatamodelPolicy); ok {
+		datamodel = saved.TraceDatamodel()
+	}
 	if e.trace.step.Kind == TraceStop {
 		var outcome string
 		if ended, ok := e.TerminalState(); ok {
 			outcome = e.policy.GetStateName(ended)
 		}
-		e.trace.end(nil, outcome)
+		e.trace.end(nil, outcome, datamodel)
 		return
 	}
 	active := append([]S(nil), e.GetActiveStates()...)
@@ -424,5 +558,5 @@ func (e *Engine[S, E]) traceEnd() {
 	for _, state := range active {
 		configuration = append(configuration, e.policy.GetStateName(state))
 	}
-	e.trace.end(configuration, "")
+	e.trace.end(configuration, "", datamodel)
 }
