@@ -5,7 +5,9 @@
 // judges a behaviour of the document's model (docs/adr/0115, D4 and D8).
 //
 // Each test runs one W3C document that `docs/formal` has a model of
-// (`W3CTest388`, `W3CTest570`, `W3CTest403c` over `AppendixD.tla`) with the
+// (`W3CTest388`, `W3CTest570`, `W3CTest403c` over `AppendixD.tla`), or replays
+// the scenario of one `sce-static` fixture that has a model (`StaticOverflow`,
+// `StaticWrappingCounter`, `StaticHostCall`, docs/adr/0156, D17), with the
 // engine's trace port set, and holds what the port was told to the recorded run
 // `docs/formal/traces.json` declares of that model, byte for byte. The judge
 // reads the recorded file, so a run that moves is seen here first, and a
@@ -51,6 +53,25 @@ fn run<P: StatePolicy>(policy: P) -> (RunTrace, Option<P::State>) {
     assert!(completed, "the run reached no final state");
     let told = trace.lock().expect("the trace is not poisoned").clone();
     (told, engine.terminal_state())
+}
+
+/// The trace port's account of `replayed`, which replays one scenario of the
+/// `sce-static` fixtures on the machine it is handed (`sce_rust_scenarios`),
+/// holding every value the scenario expects: the scenario's events, given as
+/// every lane's replay gives them, and each step's data with them
+/// (docs/adr/0156, D17).
+fn scenario_run<P: StatePolicy>(
+    mut engine: Engine<P>,
+    replayed: impl FnOnce(Engine<P>),
+) -> RunTrace {
+    let trace = Arc::new(Mutex::new(RunTrace::new()));
+    let sink = Arc::clone(&trace);
+    engine.set_trace_port(move |step: &TraceStep| {
+        sink.lock().expect("the trace is not poisoned").push(step);
+    });
+    replayed(engine);
+    let told = trace.lock().expect("the trace is not poisoned").clone();
+    told
 }
 
 /// Hold `trace` to the recorded run of `model`, or record it again when
@@ -111,6 +132,71 @@ fn a_run_of_test_403c_is_the_recorded_run_of_its_model() {
     assert_eq!(ended, Some(Test403cState::Pass));
     starts_and_stops(&trace);
     holds_to_the_recorded_run("W3CTest403c", &trace);
+}
+
+/// docs/adr/0156, D17: the scenario of `static_overflow`, whose second `up`
+/// fails and is refused, is the recorded run of its model, each step's
+/// variables with it, as every lane's is.
+#[test]
+fn a_run_of_the_overflow_scenario_is_the_recorded_run_of_its_model() {
+    use sce_rust_tests::integration::static_datamodel::static_overflow_sm::{
+        StaticOverflowPersist, StaticOverflowPolicy,
+    };
+    let trace = scenario_run(Engine::new(StaticOverflowPolicy::new()), |engine| {
+        sce_rust_scenarios::replay(
+            engine,
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_overflow.json"
+            ),
+        );
+    });
+    holds_to_the_recorded_run("StaticOverflow", &trace);
+}
+
+/// docs/adr/0156, D17: the scenario of `static_wrapping_counter`, which wraps,
+/// saturates and ends, is the recorded run of its model.
+#[test]
+fn a_run_of_the_wrapping_scenario_is_the_recorded_run_of_its_model() {
+    use sce_rust_tests::integration::static_datamodel::static_wrapping_counter_sm::{
+        StaticWrappingCounterPersist, StaticWrappingCounterPolicy,
+    };
+    let trace = scenario_run(Engine::new(StaticWrappingCounterPolicy::new()), |engine| {
+        sce_rust_scenarios::replay(
+            engine,
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_wrapping_counter.json"
+            ),
+        );
+    });
+    holds_to_the_recorded_run("StaticWrappingCounter", &trace);
+}
+
+/// docs/adr/0156, D17: the scenario of `static_host_call`, each call of its host
+/// told with its arguments, is the recorded run of its model. The machine is
+/// the replay crate's own copy, whose recording host its reader is written
+/// over.
+#[test]
+fn a_run_of_the_host_call_scenario_is_the_recorded_run_of_its_model() {
+    use sce_rust_scenarios::integration::static_datamodel::static_host_call_sm::{
+        RecordingStaticHostCallActions, StaticHostCallPersist, StaticHostCallPolicy,
+    };
+    let mut seen = 0usize;
+    let engine = Engine::new(StaticHostCallPolicy::new(
+        RecordingStaticHostCallActions::default(),
+    ));
+    let trace = scenario_run(engine, |engine| {
+        sce_rust_scenarios::replay_with_host(
+            engine,
+            |engine| engine.save().expect("saves"),
+            |engine| sce_rust_scenarios::hosts::static_host_call(engine, &mut seen),
+            include_str!(
+                "../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_host_call.json"
+            ),
+        );
+    });
+    holds_to_the_recorded_run("StaticHostCall", &trace);
 }
 
 /// An event step names its event by the name `_event.name` holds while it is
