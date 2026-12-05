@@ -862,6 +862,30 @@ impl FixtureDocument {
         Ok(crate::forge::type_param::scope(&self.held_arguments()?))
     }
 
+    /// The label every compile of the document reads it under, for the
+    /// fixture named `fixture_name`, so that what a compile writes and what a
+    /// harness asks for are named once. A written document is labelled by the
+    /// fixture's name, which the code generated from it carries. A generic
+    /// given arguments is labelled by its path, as `generate` labels the file
+    /// a lane hands it, so a compile in process writes the unit every lane
+    /// writes (docs/adr/0166, D6), the one [`Self::instance_unit`] names and
+    /// [`check_instance_fixture_name`] holds the fixture's name to.
+    pub fn label<'a>(&'a self, fixture_name: &'a str) -> Result<crate::DocumentLabel<'a>, String> {
+        if self.arguments.is_empty() {
+            return Ok(crate::DocumentLabel::symmetric(fixture_name));
+        }
+        self.generic_label()
+    }
+
+    /// The label of the document as a generic given arguments is read
+    /// ([`Self::label`]).
+    fn generic_label(&self) -> Result<crate::DocumentLabel<'_>, String> {
+        self.path
+            .to_str()
+            .map(crate::DocumentLabel::for_input_path)
+            .ok_or_else(|| format!("{} is no path of UTF-8 text to label", self.display()))
+    }
+
     /// The instance the arguments make of the document, read and judged as
     /// `generate` reads the root it is given them for
     /// ([`crate::forge::type_param::hold_root`]); `None` for a document given
@@ -871,16 +895,14 @@ impl FixtureDocument {
             return Ok(None);
         }
         let generic = self.expanded_as_written()?;
-        let spelled = self.path.display().to_string();
-        let parsed = crate::forge::parser::parse_forge_with_imports(
-            &generic,
-            crate::DocumentLabel::for_input_path(&spelled),
-        )
-        .map_err(|refused| format!("{spelled}: {refused}"))?
-        .ok_or_else(|| format!("{spelled} is not a forge document"))?;
+        let label = self.generic_label()?;
+        let spelled = label.diagnostic_label;
+        let parsed = crate::forge::parser::parse_forge_with_imports(&generic, label)
+            .map_err(|refused| format!("{spelled}: {refused}"))?
+            .ok_or_else(|| format!("{spelled} is not a forge document"))?;
         let _arguments = self.scope()?;
         let base_dir = self.path.parent().unwrap_or_else(|| Path::new("."));
-        crate::forge::type_param::hold_root(&parsed, &generic, &spelled, base_dir)
+        crate::forge::type_param::hold_root(&parsed, &generic, spelled, base_dir)
             .map_err(|refused| format!("{spelled}: {refused}"))
     }
 
@@ -1866,6 +1888,7 @@ pub fn swift_event_case_of_tag(tag: &str) -> String {
 ///   feed into native accessors at the call site.
 pub fn register_conformance_filters(env: &mut minijinja::Environment) {
     env.add_filter("rust_type", |ty: String| rust_type_for(&ty).to_string());
+    env.add_filter("rust_unit_file", |name: String| rust_unit_file(&name));
     env.add_filter("rust_unmarshal", |raw: String, ty: String| {
         rust_unmarshal_expr(&raw, &ty)
     });
@@ -2683,6 +2706,15 @@ pub fn harness_layout(language: Language) -> HarnessLayout {
 /// continue to compile; new code should call [`harness_layout`] directly.
 pub fn harness_filename(language: Language) -> &'static str {
     harness_layout(language).output_filename
+}
+
+/// The file the unit of the fixture named `name` is in on the Rust lane: the
+/// one the Rust harness includes it from (its `rust_unit_file` filter), and
+/// the one the Rust harness's build holds the compile of the fixture's
+/// document to write. A fixture's unit is named for the fixture, so this is
+/// the one name of both.
+pub fn rust_unit_file(name: &str) -> String {
+    format!("{name}.rs")
 }
 
 /// Gate which fixture kinds the C11 conformance harness includes. The
@@ -8725,6 +8757,73 @@ mod tests {
         assert!(check_instance_fixture_name(&called, unit).is_err());
     }
 
+    /// The Rust lane compiles each instance fixture of the catalog into the
+    /// file its harness includes the unit from (docs/adr/0166, D6): the
+    /// compile reads the generic under the label `FixtureDocument::label`
+    /// gives it, as `generate` labels the file it is handed, so the unit it
+    /// writes is the one the fixture is named for, and no include of the
+    /// harness is left without its file.
+    #[test]
+    fn a_catalog_instance_compiles_into_the_file_the_rust_harness_includes() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
+            .expect("manifest must load and validate");
+        let resource_dir = root.join("tests/forge/resources");
+        let harness = render_harness(
+            &manifest,
+            Language::Rust,
+            &root.join("tools/codegen/templates"),
+            &resource_dir,
+        )
+        .expect("the Rust harness renders");
+        let options = crate::ForgeCompileOptions {
+            views: true,
+            ..crate::ForgeCompileOptions::default()
+        };
+        let mut compiled = Vec::new();
+        for fixture in manifest.fixtures.iter().filter(|f| !f.arguments.is_empty()) {
+            let scheduled = lang_supports_fixture(fixture, Language::Rust, &resource_dir)
+                .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+            assert!(
+                scheduled,
+                "{}: an instance fixture runs on Rust",
+                fixture.name
+            );
+            let document = fixture.document(&resource_dir);
+            let label = document
+                .label(&fixture.name)
+                .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+            let _arguments = document
+                .scope()
+                .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+            let text = crate::load_forge_source(&document.path, &[])
+                .map(|loaded| loaded.positions.expanded)
+                .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+            let base_dir = document.path.parent().expect("a document has a directory");
+            let output =
+                crate::compile_forge_with_imports(&text, label, Language::Rust, base_dir, &options)
+                    .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+            let included = rust_unit_file(&fixture.name);
+            assert!(
+                harness.source.contains(&format!("\"/{included}\"")),
+                "{}: the Rust harness includes the unit from {included}",
+                fixture.name
+            );
+            let written: Vec<&String> = output.files.iter().map(|(filename, _)| filename).collect();
+            assert!(
+                written.contains(&&included),
+                "{}: the harness includes {included}, and the compile writes {written:?}",
+                fixture.name
+            );
+            compiled.push(fixture.name.clone());
+        }
+        assert_eq!(
+            compiled.len(),
+            4,
+            "every instance fixture is compiled: {compiled:?}"
+        );
+    }
+
     /// Oracle cross-check: verify structural integrity between fixtures.json
     /// and numerical_reference.json.
     ///
@@ -9025,8 +9124,17 @@ mod tests {
                 .parent()
                 .map_or_else(|| resource_dir.clone(), Path::to_path_buf);
             // The arguments the fixture gives its document, in force for its
-            // compile as the Rust harness's build puts them (docs/adr/0166, D6).
-            let _arguments = match fixture.document(&resource_dir).scope() {
+            // compile as the Rust harness's build puts them (docs/adr/0166, D6),
+            // under the label that build gives it.
+            let document = fixture.document(&resource_dir);
+            let label = match document.label(&fixture.name) {
+                Ok(label) => label,
+                Err(e) => {
+                    failures.push(format!("{}: label: {e}", fixture.name));
+                    continue;
+                }
+            };
+            let _arguments = match document.scope() {
                 Ok(scope) => scope,
                 Err(e) => {
                     failures.push(format!("{}: arguments: {e}", fixture.name));
@@ -9046,7 +9154,7 @@ mod tests {
 
             let output = match crate::compile_forge_with_imports(
                 &content,
-                crate::DocumentLabel::symmetric(&fixture.name),
+                label,
                 Language::Rust,
                 &base_dir,
                 &options,
@@ -9057,6 +9165,26 @@ mod tests {
                     continue;
                 }
             };
+
+            // The harness includes the fixture's unit from the file its name
+            // names, so a compile that writes the unit under another name
+            // leaves the harness an include of nothing.
+            let included = rust_unit_file(&fixture.name);
+            if !output
+                .files
+                .iter()
+                .any(|(filename, _)| *filename == included)
+            {
+                failures.push(format!(
+                    "{}: the harness includes {included}, and the compile writes {:?}",
+                    fixture.name,
+                    output
+                        .files
+                        .iter()
+                        .map(|(filename, _)| filename)
+                        .collect::<Vec<_>>()
+                ));
+            }
 
             for (filename, code) in &output.files {
                 if let Err(e) = syn::parse_file(code) {
