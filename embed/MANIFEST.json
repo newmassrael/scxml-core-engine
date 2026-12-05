@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "eeeb8b4",
+  "embed_version": "9b3d0e6",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 834,
+  "symbol_count": 849,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -5508,6 +5508,118 @@
       "kind": "union",
       "members": [],
       "name": "SCE::Forge::Queue::detail::Slot<T>"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Forge::Queue::LockedRing<T>"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Forge::Queue::LockedRingOver<T>"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Forge::Queue::SequentialRing<T>"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Forge::Queue::SequentialRingOver<T>"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Forge::Queue::detail::Hold<T>"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Forge::Queue::detail::RingFront<T>"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Forge::Queue::detail::RingTable<T>"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "enum",
+      "name": "SCE::Forge::Queue::OnFull",
+      "values": [
+        "Refuse",
+        "DropNewest",
+        "EvictOldest"
+      ]
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "enum",
+      "name": "SCE::Forge::Queue::RingPop",
+      "values": [
+        "Popped",
+        "Empty",
+        "Closed"
+      ]
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "enum",
+      "name": "SCE::Forge::Queue::RingPush",
+      "values": [
+        "Pushed",
+        "Full",
+        "Dropped",
+        "Evicted",
+        "Closed"
+      ]
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "function",
+      "name": "SCE::Forge::Queue::detail::lent_fits<T>",
+      "signature": "bool SCE::Forge::Queue::detail::lent_fits<T>(const Slot<T> *, std::size_t, std::size_t) noexcept"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "struct",
+      "members": [
+        "field RingPop status",
+        "field std::optional<T> value"
+      ],
+      "name": "SCE::Forge::Queue::RingPopAnswer<T>"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "struct",
+      "members": [
+        "field Slot<T>[N] slots_"
+      ],
+      "name": "SCE::Forge::Queue::detail::OwnSlots<T>"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "struct",
+      "members": [
+        "method void () const noexcept lock",
+        "method void () const noexcept unlock"
+      ],
+      "name": "SCE::Forge::Queue::detail::NoLock"
+    },
+    {
+      "header": "sce/forge/queue_rings.h",
+      "kind": "typedef",
+      "name": "SCE::Forge::Queue::RingSlot",
+      "type": "detail::Slot<T>"
     },
     {
       "header": "sce/forge/queue_segmented.h",
