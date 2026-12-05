@@ -55,7 +55,12 @@
               # with the Python lane's recorded runs of them, which the same
               # directory replays and holds its runs to at run time
               # (docs/adr/0115, D15).
-              "sce-build/tests/fixtures/formal_properties/**"],
+              "sce-build/tests/fixtures/formal_properties/**",
+              # The scenarios of the sce-static fixtures, which the same
+              # directory replays with the trace port set and holds the runs
+              # of to the Python lane's recorded ones at run time
+              # (docs/adr/0156, D17).
+              "sce-build/tests/fixtures/static_datamodel/scenarios/**"],
     "deps": ["codegen-build"],
     "ci_only": "72s. w3c-tests.yml is unfiltered, so CI runs this arm on "
                "every push.",
