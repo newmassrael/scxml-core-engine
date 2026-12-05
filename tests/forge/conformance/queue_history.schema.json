@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "QueueHistory",
-  "description": "What the participants of one queue stress run observed (SCE Protocol-Synthesis RFC section 5.P, verification layer 2). Every backend's stress run writes this form and `sce-codegen check-queue-history` judges it, so one linearizability checker serves all of them. A participant is one thread or goroutine; its operations are listed in its program order. Every operation carries two readings of ONE clock that all participants share, taken immediately before the call (`invoked`) and immediately after it returned (`returned`); a counter that each participant increments atomically at both points is such a clock, and gives distinct readings. An operation that returned before another was invoked is ordered before it; operations that overlap may be ordered either way. The history is linearizable when its operations can be put in one sequence that keeps that order and is a run of the sequential bounded FIFO of `capacity` in which each operation gives the result it was observed to give.",
+  "description": "What the participants of one queue stress run observed (SCE Protocol-Synthesis RFC section 5.P, verification layer 2). Every backend's stress run writes this form and `sce-codegen check-queue-history` judges it, so one linearizability checker serves all of them. A participant is one thread or goroutine; its operations are listed in its program order. Every operation carries two readings of ONE clock that all participants share, taken immediately before the call (`invoked`) and immediately after it returned (`returned`); a counter that each participant increments atomically at both points is such a clock, and gives distinct readings. An operation that returned before another was invoked is ordered before it; operations that overlap may be ordered either way. The history is linearizable when its operations can be put in one sequence that keeps that order and is a run of the sequential bounded FIFO of `capacity`, under its full policy and its close (ADR 0157 D1), in which each operation gives the result it was observed to give.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "capacity", "refusal", "participants"],
@@ -19,6 +19,14 @@
       "description": "When the queue under test may refuse a push. `at-capacity`: only when it holds `capacity` elements (the Lamport ring, whose slot is handed back by the store that retires the element). `while-slots-are-held`: also while operations of other participants that overlap the push hold the slots it is short of, at most one per other participant (the SCQ queue, whose pop returns its slot only after reading its element, and whose push holds the slot it took until it has published). Capacity is exact at rest under both, and a refusal that no overlapping operation could explain is a violation under both.",
       "enum": ["at-capacity", "while-slots-are-held"]
     },
+    "on_full": {
+      "description": "What the queue under test does with a push that meets it full (ADR 0157 D1). Absent means `refuse`: the push is refused and keeps its value (`full`). `drop-newest`: the push's value is handed back and counted as lost (`dropped`). `evict-oldest`: the oldest element is handed back and counted as lost, and the push takes its value (`evicted`). A history holding an outcome its policy has no arm for, or a read of the loss count under `refuse`, cannot have come from a run.",
+      "enum": ["refuse", "drop-newest", "evict-oldest"]
+    },
+    "closable": {
+      "description": "Whether the queue under test declares a close (ADR 0157 D2, `<sce:closable/>`). Absent means it does not, and then a history holds no `close` and no `closed` outcome. A closed queue answers `closed` to every later push, and to a pop once it holds nothing.",
+      "type": "boolean"
+    },
     "empty_pops": {
       "description": "When the queue under test may answer a pop with `empty`. Absent means `exact`: only when it holds nothing, the sequential queue's rule. `while-a-push-is-in-flight`: also when the pop overlaps a push, which is the Vyukov intrusive list, whose producer swaps itself into the tail and only then links its predecessor, so that every element pushed after a stalled producer is unreachable from the head until it resumes (the row's pop is `blocking`). An empty answer that no overlapping push could explain is a violation under both.",
       "enum": ["exact", "while-a-push-is-in-flight"]
@@ -26,22 +34,38 @@
     "participants": {
       "description": "One list per participant, in that participant's program order.",
       "type": "array",
-      "items": {
-        "type": "array",
-        "items": { "$ref": "#/definitions/Operation" }
-      }
+      "items": { "type": "array", "items": { "$ref": "#/definitions/Operation" } }
+    },
+    "drained": {
+      "description": "What the drain that tore the queue down after the run handed back, oldest first (ADR 0157 D1). Absent when the run did not drain it. A drain is the last operation on the object by definition, so it carries no clock readings and is judged against the sequence every other operation left.",
+      "type": "array",
+      "items": { "type": "integer", "minimum": 0 }
     }
   },
   "definitions": {
     "Operation": {
-      "description": "One observed operation. `value` is the value pushed (a push) or the value returned (a pop that popped); a pop that found the queue empty names none. A push is `pushed` or `full`; a pop is `popped` or `empty`.",
+      "description": "One observed operation. `value` is the value pushed (a push), the value returned (a pop that popped) or the count read (a read of the loss count); every other pop, and a close, names none. `evicted` is the oldest element an evicting push handed back, and only an eviction names it. A push is `pushed`, `full`, `dropped`, `evicted` or `closed`; a pop is `popped`, `empty` or `closed`; a close is `done`; a read of the loss count is `lost`.",
       "type": "object",
       "additionalProperties": false,
       "required": ["call", "outcome", "invoked", "returned"],
       "properties": {
-        "call": { "enum": ["push", "pop"] },
-        "outcome": { "enum": ["pushed", "full", "popped", "empty"] },
-        "value": {
+        "call": { "enum": ["push", "pop", "close", "lost"] },
+        "outcome": {
+          "enum": [
+            "pushed",
+            "full",
+            "dropped",
+            "evicted",
+            "closed",
+            "popped",
+            "empty",
+            "done",
+            "lost"
+          ]
+        },
+        "value": { "type": "integer", "minimum": 0 },
+        "evicted": {
+          "description": "The oldest element an evicting push handed back.",
           "type": "integer",
           "minimum": 0
         },
@@ -60,23 +84,32 @@
         {
           "properties": {
             "call": { "const": "push" },
-            "outcome": { "enum": ["pushed", "full"] }
+            "outcome": { "enum": ["pushed", "full", "dropped", "closed"] }
           },
-          "required": ["value"]
+          "required": ["value"],
+          "not": { "required": ["evicted"] }
         },
         {
-          "properties": {
-            "call": { "const": "pop" },
-            "outcome": { "const": "popped" }
-          },
-          "required": ["value"]
+          "properties": { "call": { "const": "push" }, "outcome": { "const": "evicted" } },
+          "required": ["value", "evicted"]
         },
         {
-          "properties": {
-            "call": { "const": "pop" },
-            "outcome": { "const": "empty" }
-          },
-          "not": { "required": ["value"] }
+          "properties": { "call": { "const": "pop" }, "outcome": { "const": "popped" } },
+          "required": ["value"],
+          "not": { "required": ["evicted"] }
+        },
+        {
+          "properties": { "call": { "const": "pop" }, "outcome": { "enum": ["empty", "closed"] } },
+          "not": { "anyOf": [{ "required": ["value"] }, { "required": ["evicted"] }] }
+        },
+        {
+          "properties": { "call": { "const": "close" }, "outcome": { "const": "done" } },
+          "not": { "anyOf": [{ "required": ["value"] }, { "required": ["evicted"] }] }
+        },
+        {
+          "properties": { "call": { "const": "lost" }, "outcome": { "const": "lost" } },
+          "required": ["value"],
+          "not": { "required": ["evicted"] }
         }
       ]
     }

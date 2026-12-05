@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "capacity": 2,
+  "refusal": "at-capacity",
+  "on_full": "evict-oldest",
+  "participants": [
+    [
+      { "call": "push", "value": 1, "outcome": "pushed", "invoked": 1, "returned": 2 },
+      { "call": "push", "value": 2, "outcome": "pushed", "invoked": 3, "returned": 4 },
+      { "call": "push", "value": 3, "outcome": "evicted", "evicted": 2, "invoked": 5, "returned": 6 }
+    ]
+  ]
+}

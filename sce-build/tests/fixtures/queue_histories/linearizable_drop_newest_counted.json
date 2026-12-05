@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "capacity": 1,
+  "refusal": "at-capacity",
+  "on_full": "drop-newest",
+  "participants": [
+    [
+      { "call": "push", "value": 1, "outcome": "pushed", "invoked": 1, "returned": 2 },
+      { "call": "push", "value": 2, "outcome": "dropped", "invoked": 3, "returned": 6 }
+    ],
+    [
+      { "call": "lost", "value": 0, "outcome": "lost", "invoked": 4, "returned": 5 },
+      { "call": "lost", "value": 1, "outcome": "lost", "invoked": 7, "returned": 8 },
+      { "call": "pop", "value": 1, "outcome": "popped", "invoked": 9, "returned": 10 },
+      { "call": "pop", "outcome": "empty", "invoked": 11, "returned": 12 }
+    ]
+  ]
+}
