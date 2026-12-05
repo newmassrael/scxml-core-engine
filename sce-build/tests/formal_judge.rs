@@ -25,11 +25,20 @@ fn consumer_manifest() -> PathBuf {
 /// Run `sce-codegen --error-format=json formal ...` with `TLA2TOOLS` naming
 /// `tlc`, and answer its status and its one diagnostic record.
 fn formal(args: &[&str], tlc: &Path) -> (Option<i32>, String, Option<serde_json::Value>) {
+    formal_with(args, &[("TLA2TOOLS", tlc)])
+}
+
+/// Run `sce-codegen --error-format=json formal ...` with each variable of
+/// `env` naming its path, and answer its status and its one diagnostic record.
+fn formal_with(
+    args: &[&str],
+    env: &[(&str, &Path)],
+) -> (Option<i32>, String, Option<serde_json::Value>) {
     let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
         .arg("--error-format=json")
         .arg("formal")
         .args(args)
-        .env("TLA2TOOLS", tlc)
+        .envs(env.iter().copied())
         .output()
         .expect("sce-codegen runs");
     let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
@@ -680,6 +689,57 @@ fn the_paths_chooser_whose_tool_is_not_there_says_so_with_exit_15() {
     );
     let record = record.expect("a diagnostic record");
     assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
+    assert!(!written, "a suite is written with no search");
+}
+
+/// docs/adr/0156, D17: the model of a machine's documents reads the
+/// semantics, whose values extend Apalache's standard modules, so the
+/// properties judge and the paths chooser admit those modules before TLC runs.
+/// Under a home that holds no tool, each names Apalache's modules, runs
+/// nothing and writes no suite. Turns red if either reaches TLC without them:
+/// the paths chooser gave TLC no library, and TLC refused at its first run
+/// ("Cannot find source file for module Apalache").
+#[test]
+fn the_judges_of_a_machines_documents_admit_apalaches_modules_before_tlc() {
+    let home = empty_home("admits-apalache");
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let properties = properties_fixture("turnstile_properties.scxml");
+    let exploration = properties_fixture("turnstile_exploration.scxml");
+    let suite = home.join("suite");
+    let documents = [
+        "--properties",
+        shown(&properties),
+        "--exploration",
+        shown(&exploration),
+    ];
+    let judged: Vec<_> = [
+        ["properties"].as_slice(),
+        ["paths", "--suite", shown(&suite)].as_slice(),
+    ]
+    .iter()
+    .map(|command| {
+        let args: Vec<&str> = command.iter().chain(&documents).copied().collect();
+        let env = [("HOME", home.as_path()), ("TLA2TOOLS", missing.as_path())];
+        (command[0], formal_with(&args, &env))
+    })
+    .collect();
+    let written = suite.exists();
+    let _ = std::fs::remove_dir_all(&home);
+    for (command, (status, stdout, record)) in judged {
+        assert_eq!(status, Some(15), "{command}: {record:?}");
+        assert_eq!(stdout, "", "{command}: a failure writes nothing on stdout");
+        let record = record.expect("a diagnostic record");
+        assert_eq!(
+            record["code"], "formal/tool-unavailable",
+            "{command}: {record}"
+        );
+        assert!(
+            record["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("Apalache's standard modules")),
+            "{command}: {record}"
+        );
+    }
     assert!(!written, "a suite is written with no search");
 }
 

@@ -63,7 +63,7 @@ use sha2::{Digest, Sha256};
 
 use super::document_flat::NO_OVERFLOW;
 use super::document_model::{DocumentModel, ModelTables, SEMANTICS_MODULES};
-use super::models::Report;
+use super::models::{semantics_extend_apalache, Report};
 use super::properties::{
     Check, Documents, Judged, PropertiesModule, Spec, INTEGER_RANGE, MACROSTEPS_END, SETTLES_AGAIN,
     WITHIN_INTEGER_RANGE, WITHIN_MOST,
@@ -574,18 +574,10 @@ pub fn judge(
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
     let written = super::properties::write(documents)?;
-    let pins = toolchain::pinned();
-    let jar = toolchain::admitted_tlc(&pins.tlc)?;
-    let java_home = toolchain::admitted_java(&pins.java)?;
-    let java = toolchain::java_program(&java_home);
     // A document's model reads Appendix D, whose values are the pinned
     // Apalache's (docs/adr/0156, D17), so TLC is given its standard modules.
-    let library = toolchain::admitted_apalache_modules(&pins.apalache)?;
-    let tools = tlc::Tools {
-        java: &java,
-        jar: &jar,
-        library: Some(library.as_path()),
-    };
+    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
+    let tools = admitted.tools();
     let stage = WorkDir::new("properties")?;
     stage_modules(stage.path(), &written)?;
     let runner = Runner {
