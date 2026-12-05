@@ -7,7 +7,8 @@
 //!
 //! One set of documents for the check once (D4) and the condition of data
 //! independence (D7), so both are read of documents the reader accepts in
-//! the same shapes.
+//! the same shapes; and the one tree two reads of a document are compared
+//! by (C5).
 
 #![allow(dead_code)]
 
@@ -116,6 +117,24 @@ pub fn codec(classes: &str, may_fail: bool) -> String {
 </scxml>
 "#
     )
+}
+
+/// A parse as one JSON tree, with the arguments each of its imports passes
+/// left out: what two reads of one document agree on, node for node
+/// (docs/adr/0166, C5).
+pub fn tree_without_arguments(parsed: &ParsedForge) -> serde_json::Value {
+    let mut tree = serde_json::to_value(parsed).expect("a parse serializes");
+    if let Some(imports) = tree
+        .get_mut("imports")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for import in imports {
+            if let Some(import) = import.as_object_mut() {
+                import.remove("arguments");
+            }
+        }
+    }
+    tree
 }
 
 /// `text`, read where every reader reads a document under [`LABEL`], and
