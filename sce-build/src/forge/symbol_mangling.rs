@@ -30,6 +30,7 @@
 // reverse lookup all key off the same encoder/decoder pair so a future
 // edit lands one place.
 
+use crate::forge::bound_expr::BoundExpr;
 use crate::forge::error::SourceLocation;
 use crate::forge::instance::CanonicalArgument;
 use crate::forge::model::{EnumRef, ForgeDocument, SceType};
@@ -697,8 +698,10 @@ fn push_segment(out: &mut String, text: &str) {
 }
 
 /// `bound`: its lower count and its number, each ended by `_`, then the
-/// limit that names it, `L` and a segment, and the parameter it is, `P` and
-/// a segment, where it has them.
+/// limit that names it, `L` and a segment, where it has one, and the bound
+/// parameters it is written as: the parameter alone, `P` and a segment of its
+/// name, or an expression of them, `X` and a segment of its normal form
+/// (docs/adr/0192, D1), which reads back as the same form.
 fn push_bound(out: &mut String, bound: &Bound) {
     push_number(out, bound.min);
     push_number(out, bound.max);
@@ -706,9 +709,17 @@ fn push_bound(out: &mut String, bound: &Bound) {
         out.push('L');
         push_segment(out, limit);
     }
-    if let Some(param) = &bound.param {
-        out.push('P');
-        push_segment(out, param);
+    if let Some(expr) = &bound.expr {
+        match expr.lone_parameter() {
+            Some(name) => {
+                out.push('P');
+                push_segment(out, name);
+            }
+            None => {
+                out.push('X');
+                push_segment(out, &expr.to_string());
+            }
+        }
     }
 }
 
@@ -865,12 +876,17 @@ impl Reader<'_> {
         let min = self.number()?;
         let max = self.number()?;
         let limit = self.tagged(b'L')?;
-        let param = self.tagged(b'P')?;
+        let expr = match (self.tagged(b'P')?, self.tagged(b'X')?) {
+            (Some(name), None) => Some(BoundExpr::parameter(&name)),
+            (None, Some(written)) => Some(BoundExpr::read(&written).ok()?),
+            (None, None) => None,
+            (Some(_), Some(_)) => return None,
+        };
         Some(Bound {
             max,
             limit,
             min,
-            param,
+            expr,
         })
     }
 
@@ -1087,7 +1103,7 @@ mod tests {
             max,
             limit: None,
             min,
-            param: None,
+            expr: None,
         }
     }
 
@@ -1149,8 +1165,16 @@ mod tests {
                         max: 64,
                         limit: Some("Z_limit".to_string()),
                         min: 0,
-                        param: Some("N".to_string()),
+                        expr: Some(BoundExpr::parameter("N")),
                     }),
+                },
+            }],
+            vec![CanonicalArgument::Type {
+                name: "T".to_string(),
+                ty: TypeOf::Text {
+                    max: Some(Bound::expression(
+                        BoundExpr::read("(4 * $N + 2) / 3 + 2 * $M").expect("an expression"),
+                    )),
                 },
             }],
             vec![CanonicalArgument::Type {

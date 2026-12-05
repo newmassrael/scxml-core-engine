@@ -10,7 +10,8 @@
 //! slots the check once reads ([`check_once`]), never the text at large.
 //! Each type a type-bearing attribute writes has each `$T` written as its
 //! argument (an algorithm's parameter declared `$T` at its top as the argument
-//! without its outermost bound, D3) and each `[$N]` and `[J..$N]` as its number;
+//! without its outermost bound, D3) and each `[$N]`, `[J..$N]` and expression
+//! of bound parameters as its number (docs/adr/0192, D4);
 //! each `_x.types.$W.bits`, `.min` and `.max` is written as the member's literal
 //! and each `_x.limits.$N` as the number; a union's `record="$R"` and the
 //! arguments the generic's own imports pass are written likewise; and each
@@ -92,6 +93,7 @@ pub const NUMBER_CODES: &[DiagnosticCode] = &[
     DiagnosticCode::TimerSlotOverflow,
     DiagnosticCode::GrammarScanTableTooLarge,
     DiagnosticCode::GrammarScannerTooLarge,
+    DiagnosticCode::BoundExprValueOutOfRange,
 ];
 
 /// One argument as an instance's identity holds it (D3): a type with each
@@ -423,7 +425,7 @@ fn canonical_bound(bound: &Bound) -> Bound {
         max,
         limit: None,
         min: bound.min,
-        param: bound.param.clone(),
+        expr: bound.expr.clone(),
     }
 }
 
@@ -524,11 +526,15 @@ impl<'a> Resolved<'a> {
 
     /// The number the bound argument `name`, `bound`, is in this build.
     fn number(&self, bound: &Bound, name: &str) -> Result<u32, ForgeError> {
-        if let Some(parameter) = &bound.param {
-            return Err(self.open(
-                &format!("the bound argument `{name}`"),
-                &format!("is the importer's bound parameter `${parameter}`"),
-            ));
+        if let Some(expr) = &bound.expr {
+            let why = match expr.lone_parameter() {
+                Some(parameter) => format!("is the importer's bound parameter `${parameter}`"),
+                None => format!(
+                    "is `{expr}`, an expression of the importer's bound parameters \
+                     (docs/adr/0192, D1)"
+                ),
+            };
+            return Err(self.open(&format!("the bound argument `{name}`"), &why));
         }
         Ok(canonical_bound(bound).max)
     }
@@ -830,6 +836,17 @@ impl<'a> Resolved<'a> {
     }
 }
 
+/// A bound the generic writes whose value at the instance's arguments is no
+/// bound (docs/adr/0192, D4): `expression` as its normal form spells it, and
+/// `value`, 0 or a number past 2^32 - 1, written where `place` stands, on
+/// `line` of the generic.
+struct PastRange {
+    place: String,
+    line: Option<u32>,
+    expression: String,
+    value: String,
+}
+
 /// What an instance writes each parameter as (D5).
 struct At {
     /// Each type parameter's argument, in the instance's names.
@@ -850,8 +867,15 @@ impl At {
     /// The instance's text: `generic`, whose root is `root`, with each
     /// declaration blanked, the imports added in the place of the first, each
     /// attribute that writes a parameter written at its argument, each on the
-    /// row it was written on, and the root named `unit` (D6).
-    fn text(&self, generic: GenericDocument<'_>, root: &roxmltree::Node, unit: &str) -> String {
+    /// row it was written on, and the root named `unit` (D6). Refused where a
+    /// bound expression's value at the arguments is no bound (docs/adr/0192,
+    /// D4).
+    fn text(
+        &self,
+        generic: GenericDocument<'_>,
+        root: &roxmltree::Node,
+        unit: &str,
+    ) -> Result<String, PastRange> {
         let content = generic.text;
         let mut edits: Vec<(Range<usize>, String)> = vec![naming(content, root, unit)];
         for (number, node) in root.children().filter(is_declaration).enumerate() {
@@ -882,10 +906,19 @@ impl At {
                 if node == *root && is_name(&attr) {
                     continue;
                 }
-                let Some(written) = self
+                let written = self
                     .attribute(kind, &node, &attr, typing.as_ref())
-                    .filter(|written| written != attr.value())
-                else {
+                    .map_err(|past| PastRange {
+                        place: format!(
+                            "<{}> {}=\"{}\"",
+                            node.tag_name().name(),
+                            attr.name(),
+                            attr.value()
+                        ),
+                        line: crate::forge::type_param::line_of(&node),
+                        ..past
+                    })?;
+                let Some(written) = written.filter(|written| written != attr.value()) else {
                     continue;
                 };
                 // Written between double quotes, whatever quoted it, and each
@@ -908,7 +941,7 @@ impl At {
         for (range, written) in edits {
             text.replace_range(range, &written);
         }
-        text
+        Ok(text)
     }
 
     /// `attr` of `node`, in a generic of `kind`, as the instance writes it:
@@ -919,15 +952,17 @@ impl At {
         node: &roxmltree::Node,
         attr: &roxmltree::Attribute,
         typing: Option<&BodyTyping<'_>>,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, PastRange> {
         let sce_element = node.tag_name().namespace() == Some(SCE_NAMESPACE);
         let value = attr.value();
         if check_once::holds_a_type(attr, sce_element) {
             if !value.contains('$') {
-                return None;
+                return Ok(None);
             }
-            let ty = WrittenType::read(value).ok()?;
-            let written = self.substituted(&ty);
+            let Ok(ty) = WrittenType::read(value) else {
+                return Ok(None);
+            };
+            let written = self.substituted(&ty)?;
             // D3: an algorithm's parameter is a view of its argument, which
             // writes no outermost bound, seen through every `optional<…>` as
             // the reader reads a parameter: where the generic wrote none
@@ -940,21 +975,26 @@ impl At {
             } else {
                 written
             };
-            return Some(written.to_string());
+            return Ok(Some(written.to_string()));
         }
         let local = node.tag_name().name();
-        let parameter = value.trim().strip_prefix('$');
+        // The bound a generic hands its own import, a parameter or an
+        // expression of them, as its number (docs/adr/0192, D1 and D4).
         if sce_element && local == "bound-arg" && attr.name() == "bound" {
-            if let Some(number) = parameter.and_then(|name| self.bounds.get(name)) {
-                return Some(number.to_string());
+            if let Ok(bound) = Bound::read(value) {
+                let at = self.bound_at(&bound)?;
+                if bound.expr.is_some() && at.expr.is_none() {
+                    return Ok(Some(at.max.to_string()));
+                }
             }
         }
+        let parameter = value.trim().strip_prefix('$');
         if sce_element && local == "case" && attr.name() == "record" {
             if let Some(ty) = parameter.and_then(|name| self.types.get(name)) {
-                return Some(match ty {
+                return Ok(Some(match ty {
                     TypeOf::Record { alias } => alias.clone(),
                     other => other.to_string(),
-                });
+                }));
             }
         }
         let mut text = value.to_string();
@@ -973,32 +1013,51 @@ impl At {
             text =
                 check_once::write_word(&text, &format!("_x.limits.${name}"), &number.to_string());
         }
-        Some(text)
+        Ok(Some(text))
     }
 
     /// `ty`, a type the generic writes, with each parameter written as its
-    /// argument.
-    fn substituted(&self, ty: &WrittenType) -> WrittenType {
-        substituted(
+    /// argument, each bound of bound parameters as its value
+    /// ([`Self::bound_at`]); refused where one is no bound.
+    fn substituted(&self, ty: &WrittenType) -> Result<WrittenType, PastRange> {
+        for bound in ty.stated_bounds() {
+            self.bound_at(bound)?;
+        }
+        Ok(substituted(
             ty,
             &Substitution {
                 param: &|name: &str| self.types.get(name).cloned(),
-                bound: &|bound: &Bound| match bound
-                    .param
-                    .as_deref()
-                    .and_then(|name| self.bounds.get(name))
-                {
-                    Some(number) => Bound {
-                        max: *number,
-                        limit: None,
-                        min: bound.min,
-                        param: None,
-                    },
-                    None => bound.clone(),
-                },
+                bound: &|bound: &Bound| self.bound_at(bound).unwrap_or_else(|_| bound.clone()),
                 alias: &|alias: &str| alias.to_string(),
             },
-        )
+        ))
+    }
+
+    /// `bound`, written in the generic, at the instance's arguments: a bound of
+    /// bound parameters, alone or an expression of them, as its value computed
+    /// in 64-bit unsigned arithmetic, its lower count kept; every other bound,
+    /// and one of a parameter the instance is given no number for, as it is
+    /// (docs/adr/0192, D4). A value of 0 or past 2^32 - 1 is no bound, and the
+    /// instance is refused as a number (docs/adr/0166, D5).
+    fn bound_at(&self, bound: &Bound) -> Result<Bound, PastRange> {
+        let Some(expr) = &bound.expr else {
+            return Ok(bound.clone());
+        };
+        if !expr
+            .parameters()
+            .iter()
+            .all(|name| self.bounds.contains_key(*name))
+        {
+            return Ok(bound.clone());
+        }
+        bound
+            .at(&|name| self.bounds.get(name).copied().map(Bound::of))
+            .map_err(|value| PastRange {
+                place: String::new(),
+                line: None,
+                expression: expr.to_string(),
+                value: value.map_or_else(|| "past 2^64 - 1".to_string(), |value| value.to_string()),
+            })
     }
 
     /// `text`, an expression of an algorithm's body, with each comparison of
@@ -1142,7 +1201,23 @@ fn write(
     let at = resolved
         .made(generic, &ns)
         .map_err(|refused| resolved.at(refused))?;
-    let text = at.text(generic, &root, unit);
+    let text = at.text(generic, &root, unit).map_err(|past| {
+        reached(
+            Located::<ForgeError>::new(
+                ValidationError::BoundExprValueOutOfRange {
+                    place: past.place,
+                    expression: past.expression,
+                    arguments: spelled(import.arguments),
+                    value: past.value,
+                }
+                .into(),
+                label.diagnostic_label,
+                past.line,
+                None,
+            ),
+            import,
+        )
+    })?;
     Ok((text, at.added))
 }
 

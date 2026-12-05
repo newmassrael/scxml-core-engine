@@ -24,6 +24,7 @@
 //!     | record:<alias>            -- every field of the record is itself a K
 //! B ::= <positive integer> | <limit name>=<positive integer>
 //!     | $<name>                    -- a bound parameter of the document (docs/adr/0166, D1)
+//!     | <bound-expr>               -- an expression of them (docs/adr/0192, D1)
 //! P ::= an integer from 1 to 38
 //! S ::= an integer from 0 to P
 //! ```
@@ -89,6 +90,7 @@ use std::fmt;
 
 use serde::Serialize;
 
+use crate::forge::bound_expr::{BoundExpr, ExprRefusal};
 use crate::forge::model::{EntryType, SceType};
 
 mod node_bound;
@@ -102,17 +104,19 @@ mod node_bound;
 /// docs/adr/0086 section 15): 0 where none is written, and on every text and
 /// byte string, whose bracket takes none. A name moves `max` alone.
 ///
-/// `param` names the bound parameter of a generic document the bound is
-/// (`[$N]`, `[J..$N]`, docs/adr/0166, D2). Its number is its instance's, so
-/// `max` holds the greatest a bound parameter ranges over, 2^32 - 1: what a
-/// value of the type may hold at most in every instance. A place of such a
-/// type is admitted a value only of the same parameter ([`fits`]).
+/// `expr` is the bound where it is written as the bound parameters of a
+/// generic document: one alone (`[$N]`, `[J..$N]`, docs/adr/0166, D2) or an
+/// expression of them (`[(4 * $N + 2) / 3]`, docs/adr/0192, D1), held in its
+/// normal form ([`BoundExpr`]). Its number is its instance's, so `max` holds
+/// the greatest a bound ranges over, 2^32 - 1: what a value of the type may
+/// hold at most in every instance. A place of such a type is admitted a value
+/// only where the two bounds' normal forms decide it ([`bound_order`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub max: u32,
     pub limit: Option<String>,
     pub min: u32,
-    pub param: Option<String>,
+    pub expr: Option<BoundExpr>,
 }
 
 impl Bound {
@@ -122,18 +126,24 @@ impl Bound {
             max,
             limit: None,
             min: 0,
-            param: None,
+            expr: None,
         }
     }
 
     /// The bound parameter `name` of a generic document (`[$N]`,
     /// docs/adr/0166, D2).
     pub fn parameter(name: &str) -> Self {
+        Self::expression(BoundExpr::parameter(name))
+    }
+
+    /// The bound `expr`, an expression of a generic document's bound
+    /// parameters (docs/adr/0192, D1).
+    pub fn expression(expr: BoundExpr) -> Self {
         Self {
             max: u32::MAX,
             limit: None,
             min: 0,
-            param: Some(name.to_string()),
+            expr: Some(expr),
         }
     }
 
@@ -143,13 +153,27 @@ impl Bound {
             max,
             limit: Some(limit.to_string()),
             min: 0,
-            param: None,
+            expr: None,
         }
     }
 
+    /// The bound parameters the bound names, each once, in the order of their
+    /// names: none for a number.
+    pub fn parameters(&self) -> Vec<&str> {
+        self.expr
+            .as_ref()
+            .map_or_else(Vec::new, BoundExpr::parameters)
+    }
+
+    /// The bound parameter the bound is, where it is one alone (`[$N]`).
+    pub fn lone_parameter(&self) -> Option<&str> {
+        self.expr.as_ref()?.lone_parameter()
+    }
+
     /// A bound written alone, as an `<sce:bound-arg bound>` writes one
-    /// (docs/adr/0166, D3): a number, `name=N` or a bound parameter `$N`,
-    /// read as the bracket of a text reads it.
+    /// (docs/adr/0166, D3): a number, `name=N`, a bound parameter `$N` or an
+    /// expression of them (docs/adr/0192, D1), read as the bracket of a text
+    /// reads it.
     pub fn read(text: &str) -> Result<Self, TypeRefusal> {
         let bracket = format!("[{text}]");
         let mut cursor = Cursor {
@@ -165,10 +189,63 @@ impl Bound {
         }
     }
 
+    /// The upper part of the bracket as the grammar spells it, the lower count
+    /// left out: `8`, `name=8`, `$N` or an expression's normal form.
+    pub fn upper(&self) -> String {
+        match (&self.expr, &self.limit) {
+            (Some(expr), _) => expr.to_string(),
+            (None, Some(name)) => format!("{name}={}", self.max),
+            (None, None) => self.max.to_string(),
+        }
+    }
+
     /// This bound with the lower count `min`: a list of at least `min`
     /// elements.
     pub fn at_least(self, min: u32) -> Self {
         Self { min, ..self }
+    }
+
+    /// This bound with each bound parameter `given` gives a bound written as
+    /// it (docs/adr/0192, D2 and D4), its lower count kept: a parameter alone
+    /// as its argument, an expression as its normal form at the arguments,
+    /// which is a number where each parameter in it is given one; every other
+    /// bound as it is. `Err` is the value of an expression that is no bound
+    /// there: 0 or past 2^32 - 1 (`Some`), or past 2^64 - 1 (`None`).
+    pub fn at(&self, given: &dyn Fn(&str) -> Option<Bound>) -> Result<Bound, Option<u64>> {
+        let Some(expr) = &self.expr else {
+            return Ok(self.clone());
+        };
+        if let Some(name) = expr.lone_parameter() {
+            return Ok(given(name).map_or_else(
+                || self.clone(),
+                |argument| Bound {
+                    min: self.min,
+                    ..argument
+                },
+            ));
+        }
+        let as_expr = |name: &str| {
+            given(name).map(|argument| match argument.expr {
+                Some(expr) => expr,
+                None => BoundExpr::natural(u64::from(argument.max)),
+            })
+        };
+        let written = expr.substituted(&as_expr).ok_or(None)?;
+        let Some(value) = written.constant_value() else {
+            return Ok(Bound {
+                min: self.min,
+                ..Bound::expression(written)
+            });
+        };
+        match u32::try_from(value).ok().filter(|number| *number > 0) {
+            Some(number) => Ok(Bound {
+                max: number,
+                limit: None,
+                min: self.min,
+                expr: None,
+            }),
+            None => Err(Some(value)),
+        }
     }
 }
 
@@ -181,30 +258,31 @@ impl fmt::Display for Bound {
         if self.min > 0 {
             write!(f, "{}..", self.min)?;
         }
-        if let Some(param) = &self.param {
-            return write!(f, "${param}]");
-        }
-        match &self.limit {
-            Some(name) => write!(f, "{name}={}]", self.max),
-            None => write!(f, "{}]", self.max),
-        }
+        write!(f, "{}]", self.upper())
     }
 }
 
 /// A bound crosses the forge-AST as the number the build holds: the name a
 /// build may move it by is the document's, not the IR's, as a field's
 /// `sce:limit` is (docs/adr/0050), so a bound is one shape whichever spelling
-/// the document wrote it in (docs/adr/0086, section 13). A bound parameter has
-/// no number before its instance, and crosses as its spelling, `"$N"`
-/// (docs/adr/0166, D6).
+/// the document wrote it in (docs/adr/0086, section 13). A bound of bound
+/// parameters has no number before its instance, and crosses as the spelling
+/// of its normal form, `"$N"` (docs/adr/0166, D6) or `"(4 * $N + 2) / 3"`
+/// (docs/adr/0192, D1).
 impl Serialize for Bound {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match &self.param {
-            Some(param) => serializer.serialize_str(&format!("${param}")),
+        match &self.expr {
+            Some(expr) => serializer.serialize_str(&expr.to_string()),
             None => serializer.serialize_u32(self.max),
         }
     }
 }
+
+/// The spelling of a bound of bound parameters as the forge-AST carries it
+/// ([`Bound`]'s `Serialize`): the grammar's characters, a `$` among them, since
+/// an expression that names no parameter is refused (docs/adr/0192, D1).
+#[cfg(test)]
+const BOUND_EXPR_PATTERN: &str = "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$";
 
 #[cfg(test)]
 impl schemars::JsonSchema for Bound {
@@ -217,11 +295,12 @@ impl schemars::JsonSchema for Bound {
     }
 
     fn json_schema(_: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
-        // The shape `Serialize` writes: the number the build holds, or a
-        // bound parameter's spelling (docs/adr/0166, D6).
+        // The shape `Serialize` writes: the number the build holds, or the
+        // spelling of an expression of bound parameters (docs/adr/0166, D6;
+        // docs/adr/0192, D1).
         serde_json::from_value(serde_json::json!({"anyOf": [
             {"type": "integer", "format": "uint32", "minimum": 0},
-            {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$"}
+            {"type": "string", "pattern": BOUND_EXPR_PATTERN}
         ]}))
         .expect("the schema of a bound is a JSON schema")
     }
@@ -608,10 +687,11 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
         // that is written is at least 1 too.
         let bound = serde_json::json!({"type": "integer", "format": "uint32", "minimum": 1});
         // An upper bound may be a bound parameter of a generic document,
-        // spelled `$N` (docs/adr/0166, D2); a lower count is a number.
+        // spelled `$N` (docs/adr/0166, D2), or an expression of them
+        // (docs/adr/0192, D1); a lower count is a number.
         let upper = serde_json::json!({"anyOf": [
             bound.clone(),
-            {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$"}
+            {"type": "string", "pattern": BOUND_EXPR_PATTERN}
         ]});
         let list_required = if B::REQUIRED {
             serde_json::json!(["list", "max"])
@@ -1087,9 +1167,21 @@ impl<B> TypeOf<B> {
 }
 
 impl<B: BoundSlot> TypeOf<B> {
-    /// The bound parameters the type names, in the order they are written,
-    /// at every depth (docs/adr/0166, D1).
+    /// The bound parameters the type names, each bound's in the order of
+    /// their names, the bounds in the order they are written, at every depth
+    /// (docs/adr/0166, D1; docs/adr/0192, D1).
     pub fn bound_params(&self) -> Vec<&str> {
+        self.stated_bounds()
+            .into_iter()
+            .flat_map(Bound::parameters)
+            .collect()
+    }
+
+    /// Every bound the type states of a length, in the order they are
+    /// written, at every depth: a text's, a byte string's, a list's, a map's
+    /// and a set's, and no node bound of a member of an inductive document,
+    /// which its own rule reads (docs/adr/0164, D3).
+    pub fn stated_bounds(&self) -> Vec<&Bound> {
         let mut out = Vec::new();
         self.walk(&mut |ty| {
             let max = match ty {
@@ -1108,8 +1200,8 @@ impl<B: BoundSlot> TypeOf<B> {
                 // bound parameter (docs/adr/0164, D3).
                 Self::Inductive { .. } => None,
             };
-            if let Some(param) = max.and_then(|bound| bound.param.as_deref()) {
-                out.push(param);
+            if let Some(bound) = max {
+                out.push(bound);
             }
         });
         out
@@ -1157,6 +1249,13 @@ pub enum TypeRefusal {
     },
     /// A bracket that is not a positive 32-bit integer or `name=N`.
     BadBound { place: String, written: String },
+    /// A bound expression whose `/` divides by what is no positive natural
+    /// written in digits (docs/adr/0192, D1): `place` is the part of the
+    /// type, `written` the right operand.
+    BadDivisor { place: String, written: String },
+    /// A lower count beside a bound written as an expression of bound
+    /// parameters (docs/adr/0192, D1): `place` is the part of the type.
+    ExpressionBesideCount { place: String },
     /// A bracket on a type that has no bound: a number, `bool`, an enum, a
     /// record, a union or an optional.
     BoundOnUnboundable { place: String },
@@ -1287,6 +1386,17 @@ impl TypeRefusal {
                 "the bound `[{written}]` of `{place}` is a whole number of at least one that \
                  fits 32 bits, or `name=N` with such a number; a list's may follow its lower \
                  count, a whole number of zero or more, as `M..N`"
+            ),
+            Self::BadDivisor { place, written } => format!(
+                "the bound of `{place}` divides by `{written}`: a bound expression divides by a \
+                 positive whole number written in digits, never by a parameter or an \
+                 expression of one, so no bound falls as a parameter grows (docs/adr/0192, D1)"
+            ),
+            Self::ExpressionBesideCount { place } => format!(
+                "`{place}` states a lower count beside a bound written as an expression: a \
+                 lower count stands beside a number, `name=N` or one bound parameter \
+                 (`[J..$N]`, docs/adr/0166, D2), never an expression of them (docs/adr/0192, \
+                 D1)"
             ),
             Self::BoundOnUnboundable { place } => format!(
                 "`{place}` takes no bound: a bound is written after a string, a bytes, a \
@@ -2346,16 +2456,28 @@ fn read_bracket(
         Some((lower, upper)) if digits(lower) => (Some(whole(lower).ok_or_else(refused)?), upper),
         _ => (None, inside),
     };
-    // docs/adr/0166, D2: `[$N]` and `[J..$N]`, a bound parameter of the
-    // document, named as an alias is.
-    let bound = match (upper.trim().strip_prefix('$'), upper.split_once('=')) {
-        (Some(name), _) => {
-            if !is_alias(name) {
-                return Err(refused());
+    // docs/adr/0166, D2, and docs/adr/0192, D1: a bound written as the bound
+    // parameters of the document, one alone (`[$N]`, `[J..$N]`) or an
+    // expression of them, read into its normal form. A lower count stands
+    // beside a number, a limit or one parameter alone.
+    let expression = upper.contains(['$', '+', '*', '/', '(', ')']);
+    let bound = match upper.split_once('=') {
+        _ if expression => {
+            let expr = BoundExpr::read(upper).map_err(|why| match why {
+                ExprRefusal::Malformed => refused(),
+                ExprRefusal::Divisor { written } => TypeRefusal::BadDivisor {
+                    place: place.clone(),
+                    written,
+                },
+            })?;
+            if least.is_some() && expr.lone_parameter().is_none() {
+                return Err(TypeRefusal::ExpressionBesideCount {
+                    place: cursor.since(start),
+                });
             }
-            Bound::parameter(name)
+            Bound::expression(expr)
         }
-        (None, Some((name, value))) => {
+        Some((name, value)) => {
             let name = name.trim();
             let starts_well = name
                 .chars()
@@ -2367,7 +2489,7 @@ fn read_bracket(
             let max = number(value).ok_or_else(refused)?;
             Bound::named(name, max)
         }
-        (None, None) => Bound::of(number(upper).ok_or_else(refused)?),
+        None => Bound::of(number(upper).ok_or_else(refused)?),
     };
     let Some(least) = least else {
         return Ok(Some(bound));
@@ -6110,6 +6232,9 @@ pub enum MisfitReason {
     MayBeAbsent,
     /// Two records, two enums or two unions, of different documents.
     Identity,
+    /// The value's bound and the place's are of a generic's bound parameters,
+    /// and their normal forms decide neither way (docs/adr/0192, D2).
+    NotComparable,
 }
 
 impl Misfit {
@@ -6136,6 +6261,11 @@ impl Misfit {
             ),
             MisfitReason::Identity => format!(
                 "'{place}' is a {}, of another document than the {} expected there",
+                self.from, self.to
+            ),
+            MisfitReason::NotComparable => format!(
+                "'{place}' is a {}, and the check of a generic decides its bound against the {} \
+                 expected there only where their normal forms decide it (docs/adr/0192, D2)",
                 self.from, self.to
             ),
         }
@@ -6264,13 +6394,13 @@ fn fits_at(
             if at_most(a, b) {
                 Ok(())
             } else {
-                Err(misfit(MisfitReason::Bound))
+                Err(misfit(bound_misfit(a, b)))
             }
         }
         (ValueType::List { elem: s, max: a }, ValueType::List { elem: t, max: b }) => {
             fits_at(s, t, identity, &format!("{path}/*"))?;
             if !at_most(a, b) {
-                Err(misfit(MisfitReason::Bound))
+                Err(misfit(bound_misfit(a, b)))
             } else if a.min < b.min {
                 Err(misfit(MisfitReason::LowerCount))
             } else {
@@ -6322,7 +6452,7 @@ fn fits_at(
             fits_at(k, l, identity, &format!("{path}/*/key"))?;
             fits_at(s, t, identity, &format!("{path}/*/value"))?;
             if !at_most(a, b) {
-                Err(misfit(MisfitReason::Bound))
+                Err(misfit(bound_misfit(a, b)))
             } else {
                 Ok(())
             }
@@ -6330,7 +6460,7 @@ fn fits_at(
         (ValueType::Set { key: k, max: a }, ValueType::Set { key: l, max: b }) => {
             fits_at(k, l, identity, &format!("{path}/*"))?;
             if !at_most(a, b) {
-                Err(misfit(MisfitReason::Bound))
+                Err(misfit(bound_misfit(a, b)))
             } else {
                 Ok(())
             }
@@ -6396,15 +6526,56 @@ fn fits_at(
     }
 }
 
-/// Whether a value of at most `a` fits a place of at most `b`. A bound
-/// parameter's number is its instance's (docs/adr/0166, D2), so a value
-/// bounded by one fits a place bounded by the same parameter alone, and a
-/// place bounded by one admits no other value: the worst its instances hold.
+/// Whether a value of at most `a` fits a place of at most `b`, at every
+/// argument a bound parameter may take: each ranges from at least 1
+/// (docs/adr/0166, D2), and a bound of parameters is decided by its normal
+/// form alone ([`bound_order`]).
 fn at_most(a: &Bound, b: &Bound) -> bool {
-    match (&a.param, &b.param) {
-        (_, Some(q)) => a.param.as_ref() == Some(q),
-        (Some(_), None) => false,
-        (None, None) => a.max <= b.max,
+    bound_order(a, b, &|_| 1) == BoundOrder::Fits
+}
+
+/// Why a value of at most `a` does not fit a place of at most `b` where
+/// [`at_most`] says it does not: it may hold more, or the normal forms of the
+/// two bounds decide neither (docs/adr/0192, D2).
+fn bound_misfit(a: &Bound, b: &Bound) -> MisfitReason {
+    match bound_order(a, b, &|_| 1) {
+        BoundOrder::NotComparable => MisfitReason::NotComparable,
+        BoundOrder::Fits | BoundOrder::Past => MisfitReason::Bound,
+    }
+}
+
+/// What the build decides of a value of at most `value` held to a place of at
+/// most `place` (docs/adr/0192, D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundOrder {
+    /// The value fits at every argument.
+    Fits,
+    /// The value may be past the place at every argument: two numbers, the
+    /// value's the greater, or a value whose least is past the place's number.
+    Past,
+    /// The normal forms decide neither: `bound-expr/not-comparable`.
+    NotComparable,
+}
+
+/// Whether a value of at most `value` fits a place of at most `place`, each
+/// bound parameter at least what `least` gives it, as the check of a generic
+/// decides it (docs/adr/0192, D2): it fits where the two normal forms are
+/// equal, where the place's is the value's plus a natural, and where the value
+/// is a number at most the place's least value, its value with every parameter
+/// at its least, since a bound expression is non-decreasing in each parameter.
+/// Two numbers are compared as numbers. Nothing else is decided.
+pub fn bound_order(value: &Bound, place: &Bound, least: &dyn Fn(&str) -> u64) -> BoundOrder {
+    match (&value.expr, &place.expr) {
+        (None, None) if value.max <= place.max => BoundOrder::Fits,
+        (None, None) => BoundOrder::Past,
+        (None, Some(place)) if u64::from(value.max) <= place.least(least) => BoundOrder::Fits,
+        (Some(value), None) if value.least(least) > u64::from(place.max) => BoundOrder::Past,
+        (Some(value), Some(place))
+            if value.same_products(place) && value.constant() <= place.constant() =>
+        {
+            BoundOrder::Fits
+        }
+        _ => BoundOrder::NotComparable,
     }
 }
 
@@ -10795,5 +10966,65 @@ mod tests {
             json_binding(&ty("record:Node"), &nodes),
             Err(JsonBindingError::Size(SizeError::ContainsItself { .. }))
         ));
+    }
+
+    /// docs/adr/0192, D2: two bounds of bound parameters are decided by their
+    /// normal forms alone, each parameter at least what `least` gives it.
+    #[test]
+    fn a_bound_of_bound_parameters_is_decided_by_its_normal_form() {
+        let bound = |text: &str| Bound::read(text).expect(text);
+        let at_least = |least: u64| move |_: &str| least;
+        let order =
+            |value: &str, place: &str| bound_order(&bound(value), &bound(place), &at_least(1));
+        // Equal normal forms, written two ways.
+        assert_eq!(order("2 * $N + 1", "1 + $N * 2"), BoundOrder::Fits);
+        // The place's is the value's plus a natural.
+        assert_eq!(order("$N", "$N + 4"), BoundOrder::Fits);
+        assert_eq!(order("$N + 4", "$N"), BoundOrder::NotComparable);
+        // A number at most the place's least value fits; one past it is not
+        // decided, since the place grows with its parameter.
+        assert_eq!(order("3", "2 * $N + 1"), BoundOrder::Fits);
+        assert_eq!(order("4", "2 * $N + 1"), BoundOrder::NotComparable);
+        assert_eq!(
+            bound_order(&bound("4"), &bound("2 * $N + 1"), &at_least(2)),
+            BoundOrder::Fits
+        );
+        // An expression whose least is past a number is past it at every
+        // argument.
+        assert_eq!(order("2 * $N + 9", "10"), BoundOrder::Past);
+        assert_eq!(order("$N", "10"), BoundOrder::NotComparable);
+        // Two numbers are compared as numbers.
+        assert_eq!(order("8", "9"), BoundOrder::Fits);
+        assert_eq!(order("9", "8"), BoundOrder::Past);
+        // Different products are not decided, whatever the arguments.
+        assert_eq!(order("$N", "$M"), BoundOrder::NotComparable);
+        assert_eq!(order("$N", "2 * $N"), BoundOrder::NotComparable);
+        // A misfit that the forms do not decide says so.
+        let from = ValueType::Bytes { max: bound("$M") };
+        let to = ValueType::Bytes { max: bound("$N") };
+        let misfit = fits(&from, &to, &Documents).expect_err("$M into $N");
+        assert_eq!(misfit.why, MisfitReason::NotComparable);
+    }
+
+    /// docs/adr/0192, D2 and D4: a bound at its arguments is the argument for
+    /// a parameter alone, the normal form of the substitution for an
+    /// expression, and a number where every parameter is given one, refused
+    /// where that number is no bound.
+    #[test]
+    fn a_bound_at_its_arguments_is_their_expression_or_its_value() {
+        let bound = |text: &str| Bound::read(text).expect(text);
+        let given = |name: &str| match name {
+            "N" => Some(Bound::of(32)),
+            "M" => Some(bound("2 * $K")),
+            _ => None,
+        };
+        assert_eq!(bound("(4 * $N + 2) / 3").at(&given), Ok(Bound::of(43)));
+        assert_eq!(bound("$M + 1").at(&given), Ok(bound("2 * $K + 1")));
+        assert_eq!(bound("$N").at(&given), Ok(Bound::of(32)));
+        assert_eq!(bound("$J + $N").at(&given), Ok(bound("$J + 32")));
+        assert_eq!(bound("$N / 64").at(&given), Err(Some(0)));
+        assert_eq!(bound("134217728 * $N").at(&given), Err(Some(4_294_967_296)));
+        assert_eq!(bound("$N * 18446744073709551615").at(&given), Err(None));
+        assert_eq!(bound("7").at(&given), Ok(Bound::of(7)));
     }
 }

@@ -321,6 +321,7 @@ pub(crate) fn check_algorithm(
                     type_spelling: None,
                     inout: false,
                     inout_spelling: None,
+                    bound: None,
                 }))
                 .collect(),
             return_type: None,

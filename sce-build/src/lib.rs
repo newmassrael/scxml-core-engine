@@ -10116,6 +10116,16 @@ fn validate_and_enrich_imports(
                 }
                 let sig = discover_stateless_signature(&doc);
                 ctx.param_types = sig.params;
+                // The bound each parameter of an algorithm states of what it
+                // takes, which a call of it is held to (docs/adr/0192, D3).
+                if let forge::model::ForgeDocument::Algorithm(algorithm) = &doc {
+                    ctx.param_bounds = algorithm
+                        .signature
+                        .params
+                        .iter()
+                        .map(|param| param.bound.clone())
+                        .collect();
+                }
                 ctx.ret_type = sig.ret;
                 // An algorithm another algorithm cannot call is refused by the
                 // slot it cannot fill, which may not be the first slot that is

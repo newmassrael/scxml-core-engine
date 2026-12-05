@@ -912,8 +912,12 @@ pub(crate) fn hold_uses(
             let holds_a_type = attr.name() == "type"
                 && (attr.namespace() == Some(SCE_NAMESPACE)
                     || (sce_element && attr.namespace().is_none()));
-            if holds_a_type && value.contains('$') {
+            if holds_a_type && value.contains(['$', '+', '*', '/', '(']) {
                 if let Ok(ty) = WrittenType::read(value) {
+                    for bound in ty.stated_bounds() {
+                        hold_expression(bound, parameters, &place)
+                            .map_err(|refused| located(&node, doc_name, refused))?;
+                    }
                     for name in ty.type_params() {
                         met(name, Sort::Type)?;
                     }
@@ -926,8 +930,12 @@ pub(crate) fn hold_uses(
                 continue;
             }
             if sce_element && local == "bound-arg" && attr.name() == "bound" {
-                if let Some(name) = value.trim().strip_prefix('$') {
-                    met(name, Sort::Bound)?;
+                if let Ok(bound) = Bound::read(value) {
+                    hold_expression(&bound, parameters, &place)
+                        .map_err(|refused| located(&node, doc_name, refused))?;
+                    for name in bound.parameters() {
+                        met(name, Sort::Bound)?;
+                    }
                 }
             }
             // A union's case may be a type parameter (D2), whose argument the
@@ -971,6 +979,38 @@ pub(crate) fn hold_uses(
             line,
             None,
         ));
+    }
+    Ok(())
+}
+
+/// `bound`, written at `place`, where it is an expression of bound parameters
+/// (docs/adr/0192, D1): refused in a document that declares no bound parameter
+/// (`bound-expr/no-parameter`), whose bound is a number or `name=N`, and
+/// where it names no parameter (`bound-expr/constant`), since it is then a
+/// number and is written as one. A parameter alone is no expression, and the
+/// parameters an expression names are each met as a bound parameter's use.
+fn hold_expression(
+    bound: &Bound,
+    parameters: &Parameters,
+    place: &str,
+) -> Result<(), ValidationError> {
+    let Some(expr) = &bound.expr else {
+        return Ok(());
+    };
+    if expr.lone_parameter().is_some() {
+        return Ok(());
+    }
+    if parameters.bounds.is_empty() {
+        return Err(ValidationError::BoundExprNoParameter {
+            place: place.to_string(),
+            written: expr.to_string(),
+        });
+    }
+    if expr.parameters().is_empty() {
+        return Err(ValidationError::BoundExprConstant {
+            place: place.to_string(),
+            value: expr.constant(),
+        });
     }
     Ok(())
 }
@@ -1285,6 +1325,14 @@ pub fn arguments_from_flags(
         claim("--bound-arg", name)?;
         let bound = Bound::read(value)
             .map_err(|refusal| format!("--bound-arg {text}: {}", refusal.rule()))?;
+        // The command line declares no bound parameter, so a bound it gives is a
+        // number or `name=N` (docs/adr/0192, D1).
+        if bound.expr.is_some() {
+            return Err(format!(
+                "--bound-arg {text}: the command line declares no bound parameter, so its bound \
+                 is a number or name=N (docs/adr/0166, D6; docs/adr/0192, D1)"
+            ));
+        }
         arguments.bounds.push(BoundArgument {
             name: name.to_string(),
             bound,

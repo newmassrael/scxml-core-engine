@@ -141,6 +141,11 @@ pub struct StaticCallee {
     /// validator's validity, the value a lookup whose miss is an error found.
     pub reading: crate::forge::types::CallReading,
     pub params: Vec<SceType>,
+    /// The bound each parameter of an algorithm states of the text or byte
+    /// string it takes, by position (docs/adr/0192, D3), which each argument
+    /// of a call is held to ([`crate::forge::types::FuncSig::bounds`]). Empty
+    /// for a callee of another kind, whose parameters state none.
+    pub param_bounds: Vec<Option<crate::forge::value_type::Bound>>,
     pub ret: Option<SceType>,
     /// The bound its signature states on the text or byte string it returns
     /// (an algorithm's `string[N]` or `bytes[N]` return, the present value's
@@ -1487,6 +1492,7 @@ fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<Fun
     let Some(returned) = value.ret.as_ref() else {
         return nothing.map(|ret| FuncSig {
             may_fail: callee.may_fail,
+            bounds: callee.param_bounds.clone(),
             ..FuncSig::new(params, ret)
         });
     };
@@ -1512,6 +1518,7 @@ fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<Fun
         // through an adapter or not, answers that failure.
         may_fail: callee.may_fail || callee.returned_text().is_some(),
         ret_bound: callee.ret_bound.map(u64::from),
+        bounds: callee.param_bounds.clone(),
         ..FuncSig::new(params, ret)
     })
 }
@@ -2430,6 +2437,7 @@ impl StaticScope {
                         FuncSig {
                             reading: callee.reading,
                             ret_bound: callee.ret_bound.map(u64::from),
+                            bounds: callee.param_bounds.clone(),
                             ..sig
                         },
                     ),

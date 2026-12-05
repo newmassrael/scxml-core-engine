@@ -275,6 +275,11 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
             return TextBound::Bounded(u64::from(max.max));
         }
     }
+    // A parameter that states the bound of what it takes holds at most it
+    // (docs/adr/0192, D3).
+    if let Some(bytes) = ctx.stated_lengths.get(path.as_str()) {
+        return TextBound::Bounded(*bytes);
+    }
     match ctx.string_capacities.get(path.as_str()) {
         Some(bytes) => TextBound::Bounded(*bytes as u64),
         None => TextBound::Unbounded(Unbounded::at(
@@ -326,7 +331,7 @@ fn call_bound(node: &TypedExpr, callee: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBo
 /// `bytes[B]`, a call's bound its callee declares on what it returns, and the
 /// larger of a conditional's branches. Anything else has no bound, and says
 /// why (docs/adr/0086, section 8.6 (c)).
-fn byte_string_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
+pub(crate) fn byte_string_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     // A conditional is a byte string when both its branches are, each judged
     // by its own type, whatever the inference makes of the whole.
     if let ExprKind::Conditional {
@@ -345,9 +350,17 @@ fn byte_string_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     }
     match &node.kind {
         ExprKind::Ident(_) | ExprKind::Member { .. } | ExprKind::Index { .. } => {
-            let held = expr::place_path(node).and_then(|path| ctx.value_of(&path));
-            match held.map(|place| place.ty) {
-                Some(ValueType::Bytes { max }) => TextBound::Bounded(u64::from(max.max)),
+            let path = expr::place_path(node);
+            let held = path.as_deref().and_then(|path| ctx.value_of(path));
+            // A parameter that states the bound of what it takes holds at
+            // most it (docs/adr/0192, D3).
+            let stated = path
+                .as_deref()
+                .and_then(|path| ctx.stated_lengths.get(path))
+                .copied();
+            match (held.map(|place| place.ty), stated) {
+                (Some(ValueType::Bytes { max }), _) => TextBound::Bounded(u64::from(max.max)),
+                (_, Some(bytes)) => TextBound::Bounded(bytes),
                 _ => TextBound::Unbounded(Unbounded::at(
                     node,
                     "is a byte string whose place declares no bound (`bytes[B]`)",
