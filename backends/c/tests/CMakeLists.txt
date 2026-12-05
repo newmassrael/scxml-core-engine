@@ -3915,6 +3915,43 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0156, D17: the scenarios of the fixtures docs/formal has a model of
+    # (static_overflow, static_wrapping_counter, static_host_call), replayed through
+    # the binding test_static_scalars.c replays them through
+    # (integration/static_modeled_scenarios.h), with each machine's trace port on,
+    # and each run held to the lane's recorded run of the model under
+    # docs/formal/traces, read at run time. Recording again after a change that
+    # moves a run on purpose:
+    # `UPDATE_EXPECT=1 ctest -R c11_a_run_of_a_scenario_is_a_behaviour_of_its_model`.
+    add_executable(sce_c_a_run_of_a_scenario_is_a_behaviour_of_its_model
+        integration/test_a_run_of_a_scenario_is_a_behaviour_of_its_model.c
+        ${INTEGRATION_C_TEST_static_overflow_SOURCES}
+        ${INTEGRATION_C_TEST_static_wrapping_counter_SOURCES}
+        ${INTEGRATION_C_TEST_static_host_call_SOURCES}
+    )
+    target_compile_definitions(sce_c_a_run_of_a_scenario_is_a_behaviour_of_its_model PRIVATE
+        SCE_TRACE_PORT=1
+        SCE_STATIC_SCENARIO_DIR="${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/scenarios"
+        SCE_FORMAL_TRACES_DIR="${CMAKE_SOURCE_DIR}/docs/formal/traces"
+    )
+    sce_c_link_runtime(sce_c_a_run_of_a_scenario_is_a_behaviour_of_its_model)
+    target_include_directories(sce_c_a_run_of_a_scenario_is_a_behaviour_of_its_model PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    set_target_properties(sce_c_a_run_of_a_scenario_is_a_behaviour_of_its_model PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_a_run_of_a_scenario_is_a_behaviour_of_its_model
+        COMMAND sce_c_a_run_of_a_scenario_is_a_behaviour_of_its_model
+    )
+    set_tests_properties(c11_a_run_of_a_scenario_is_a_behaviour_of_its_model PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # docs/adr/0156, D17: an event whose data the model gives a type says the
     # data its delivery carried, and one of no schema says none. The machine
     # is static_payload, generated above, with its trace port on.

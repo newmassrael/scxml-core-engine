@@ -66,9 +66,15 @@ static void run_trace_begin(void) {
 
 // One step the machine's hook was told, written as it is told: what it names is
 // valid only for the length of the hook's call. The names a stop says are the
-// machine's own state names, which live as long as the program.
-static void run_trace_told(const sce_trace_step_t *step) {
-    sce_trace_json_run_step(&run_trace, step);
+// machine's own state names, which live as long as the program. `datamodel`
+// writes the variables of `machine` once the step is over, for a sce-static
+// machine, which writes them (its saved unit's `<machine>_trace_datamodel`,
+// docs/adr/0156, D17); NULL for a machine that writes none. Inline, as is
+// `run_trace_told`, so a driver that calls one of the two is not warned of the
+// other.
+static inline void run_trace_told_of(const sce_trace_step_t *step, sce_trace_json_datamodel_fn datamodel,
+                                     const void *machine) {
+    sce_trace_json_run_step_of(&run_trace, step, datamodel, machine);
     if (run_trace_count == 0u) {
         run_trace_first_kind = step->kind;
     }
@@ -77,6 +83,11 @@ static void run_trace_told(const sce_trace_step_t *step) {
     run_trace_last_outcome = step->outcome;
     run_trace_last_exited_count = step->exited_count;
     run_trace_last_exited = step->exited_count > 0u ? step->exited[0] : NULL;
+}
+
+// One step the hook of a machine that writes no variables was told.
+static inline void run_trace_told(const sce_trace_step_t *step) {
+    run_trace_told_of(step, NULL, NULL);
 }
 
 // The run starts, ends in `pass`, and the interpreter's exit leaves that state
