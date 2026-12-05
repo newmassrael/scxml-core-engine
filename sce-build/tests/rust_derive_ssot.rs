@@ -37,6 +37,10 @@
 //!     `compile_scxml_lang_typed_with_section` + `StatechartCodegenOptions`
 //!     path — the CLI has no extras flag).
 //!
+//! View coverage (the library's `compile_forge_file`, a view's circuit being
+//! printed from the plan of every view it reads):
+//!   * A view's value and circuit (`TopTasksValue`, `TopTasks`).
+//!
 //! LinkBusEvent is a per-machine artifact emitted by
 //! `render_machine_concurrency_artifacts` and isn't reachable through
 //! the standalone `generate` CLI surface; the SSOT unit tests in
@@ -625,5 +629,37 @@ fn statechart_empty_extras_leaves_line_unchanged() {
     assert!(
         !src.contains("serde::Serialize"),
         "empty extras must not inject anything; got:\n{src}"
+    );
+}
+
+/// A view's value and its circuit (docs/adr/0151, D2 and D4): the value
+/// derives the payload trio of the rows it holds, the circuit `Debug` and
+/// `Clone` alone. Compiled through the library, as a file with its imports,
+/// since the circuit is printed from the plan of every view it reads.
+#[test]
+fn view_value_and_circuit_emit_ssot_defaults() {
+    use sce_build::generator::Language;
+
+    let fixture = repo_root().join("sce-build/tests/fixtures/view/top_tasks.scxml");
+    let output = sce_build::compile_forge_file(
+        &fixture,
+        Language::Rust,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refusal| panic!("top_tasks is refused on Rust: {}", refusal.error));
+    let src = output
+        .files
+        .iter()
+        .find(|(file, _)| file == "top_tasks.rs")
+        .map(|(_, code)| code.as_str())
+        .expect("the view's unit is written");
+    assert!(
+        src.contains("#[derive(Debug, Clone, PartialEq)]\npub struct TopTasksValue<"),
+        "the value must carry the payload trio; got:\n{src}"
+    );
+    assert!(
+        src.contains("#[derive(Debug, Clone)]\npub struct TopTasks {"),
+        "the circuit must carry Debug and Clone alone; got:\n{src}"
     );
 }

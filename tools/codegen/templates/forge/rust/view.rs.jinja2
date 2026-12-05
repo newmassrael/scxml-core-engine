@@ -1,0 +1,94 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{{ sce_map.source_marker(source_location, "rust", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="view")
+// Runtime: {{ runtime_dep }}
+// Do not edit — regenerate from the source SCXML file.
+
+{# docs/adr/0151, D4 and D11: the circuit that maintains the view, printed
+   from its plan by `forge::view::rust` over the operators of the forge
+   runtime. Every type of a document is named through its module, so the unit
+   names no other. #}
+use ::sce_forge_runtime::view_maintenance as vm;
+use vm::Atom;
+
+/// The value of the view `{{ view_name }}` (docs/adr/0151, D2): the first rows of
+/// its result in its total order, at most {{ bound }}, and the count of every row.
+{{ value_derives_attr }}
+pub struct {{ struct_name }}Value<SceStorage: ::sce_portable_bytes::ListStorage> {
+    /// The first rows, in the order of the view.
+    pub rows: {{ rows_type }},
+    /// The count of every row of the result, before the cut.
+    pub total: {{ total_type }},
+}
+
+/// The circuit that maintains the view `{{ view_name }}` (docs/adr/0151, D4): each
+/// change of a table it reads is carried through its operators, which hold
+/// the state they look a change up in. The state is derived and never saved:
+/// a restore builds it again by giving the circuit every row of its tables.
+{{ circuit_derives_attr }}
+pub struct {{ struct_name }} {
+{% for f in fields %}
+    {{ f.name }}: {{ f.ty }},
+{% endfor %}
+}
+
+impl Default for {{ struct_name }} {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+{# The circuit's methods are its API, read or not (see the enum's template). #}
+#[allow(dead_code)]
+impl {{ struct_name }} {
+    /// The circuit of empty tables, whose value has no row.
+    pub fn new() -> Self {
+        Self {
+{% for f in fields %}
+            {{ f.name }}: {{ f.init }},
+{% endfor %}
+        }
+    }
+{% for m in methods %}
+
+    /// {{ m.doc }}
+    pub fn {{ m.name }}{% if m.generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif %}(&mut self, {{ m.params }}) -> vm::Updates {
+{% for line in m.lines %}
+        {{ line }}
+{% endfor %}
+    }
+{% endfor %}
+
+    /// The value of the view, as the tables are now.
+    pub fn value<SceStorage: ::sce_portable_bytes::ListStorage>(&self) -> {{ struct_name }}Value<SceStorage> {
+        {{ struct_name }}Value {
+            rows: vm::list_in(self.op{{ cut }}.rows(), |row| {{ result_of_atom }}(&Self::record_of_row(row))),
+            total: vm::count(self.op{{ cut }}.total()),
+        }
+    }
+
+    /// The rows the circuit, and every circuit of a view it reads, has read
+    /// from its state and written to its changes (docs/adr/0151, D4).
+    pub fn work(&self) -> vm::ViewWork {
+        {{ work }}
+    }
+
+    /// The record of the result a row of the cut is, its fields in the order
+    /// its schema declares them: what a view that reads this one reads a row
+    /// of it as (D3).
+    pub fn record_of_row({{ row_param }}: &Atom) -> Atom {
+        {{ record_of_row }}
+    }
+}
+{% for c in converters %}
+
+/// {{ c.doc }}
+#[allow(dead_code)]
+fn {{ c.name }}{% if c.generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif %}({{ c.param }}) -> {{ c.ret }} {
+    {{ c.body }}
+}
+{% endfor %}

@@ -9,7 +9,8 @@
 //! term of the named bounds (D8); each refusal of D12 the document alone
 //! decides is refused by its code; a plan that reads a table before its filter,
 //! and one that joins the rows of two viewers, are plans the build does not
-//! make; and every backend refuses a valid view by name (D11).
+//! make; and every backend but Rust, the lane of a view, refuses a valid view
+//! by name (D11).
 //!
 //! The documents are under `sce-build/tests/fixtures/view/`: the board of D1, its
 //! relations, the records they read, and one document per refusal.
@@ -690,13 +691,19 @@ fn a_count_takes_no_expression() {
     }
 }
 
+/// Rust is the lane of a view (D11), whose circuit
+/// `a_view_is_printed_as_its_circuit_on_rust.rs` holds; every other backend
+/// refuses a valid view by name.
 #[test]
-fn every_backend_refuses_a_valid_view_by_name() {
+fn every_backend_but_rust_refuses_a_valid_view_by_name() {
     let options = ForgeCompileOptions {
         go_module_prefix: Some("example.com/generated".to_string()),
         ..Default::default()
     };
-    for &language in Language::ALL {
+    for &language in Language::ALL
+        .iter()
+        .filter(|language| **language != Language::Rust)
+    {
         let refusal =
             match sce_build::compile_forge_file(&fixture("board.scxml"), language, &[], &options) {
                 Ok(_) => panic!("a view generated on {language:?}"),

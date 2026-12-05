@@ -32519,15 +32519,12 @@ pub fn generate_rust_with_imports_and_externs(
         ForgeDocument::Properties(_) | ForgeDocument::Exploration(_) => {
             return Ok(GeneratedOutput::default())
         }
-        // docs/adr/0151, D11: a view is read and checked into its plan, and
-        // refused by name on a backend not in `codegen_matrix::VIEW_BACKENDS`.
-        ForgeDocument::View(m) => {
-            return Err(crate::forge::view::backend_unsupported(
-                m,
-                crate::generator::Language::Rust,
-            )
-            .into())
-        }
+        // docs/adr/0151, D4 and D11: Rust is the lane of a view
+        // (`codegen_matrix::VIEW_BACKENDS`), and prints its maintenance
+        // circuit from the plan the compile carries
+        // (`ForgeCompileOptions::view_plan`), over the operators of
+        // `sce_forge_runtime::view_maintenance`.
+        ForgeDocument::View(m) => crate::forge::view::rust::render(&env, m, imports, options)?,
         // docs/adr/0164, D13: an inductive document is read and checked, and
         // refused by name on a backend not in
         // `codegen_matrix::INDUCTIVE_BACKENDS`.
