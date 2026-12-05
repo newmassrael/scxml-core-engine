@@ -4,7 +4,7 @@
 // Each scenario of the properties judge's turnstile, replayed by the C++ lane
 // (docs/adr/0115, D15 and the converse of D8). A scenario is the run TLC gave of
 // a violation or a witness, with the events its environment put on the external
-// queue; this program gives the machine those events, on a manual clock, with its
+// queue and the data each carries; this program gives the machine those events, on a manual clock, with its
 // trace port on, and holds the run the port is told to the recorded run
 // `<name>.cpp.json` beside the scenario, byte for byte.
 // `sce_build::formal::replay` judges each recorded run to be the scenario's, step
@@ -88,6 +88,9 @@ struct Input {
     /// How many steps of the run were over when it came, from 1.
     std::size_t after = 0;
     std::string event;
+    /// The data its event carries (docs/adr/0156, D17), the JSON its delivery reads, its
+    /// fields in the saved form; empty for an event that carries none.
+    std::string data;
 };
 
 /// Each scenario in `dir`, by its name, in the order of the names.
@@ -134,14 +137,15 @@ std::optional<std::vector<Input>> readInputs(const std::string &text, std::strin
     }
     for (const nlohmann::json &input : *listed) {
         const std::string at = "inputs[" + std::to_string(inputs.size()) + "]";
-        if (!input.is_object() || input.size() != 3 || !input.contains("kind") || !input.contains("after") ||
-            !input.contains("event")) {
-            why = at + " is not an object of a `kind`, an `after` and an `event`";
+        if (!input.is_object() || input.size() != 4 || !input.contains("kind") || !input.contains("after") ||
+            !input.contains("event") || !input.contains("data")) {
+            why = at + " is not an object of a `kind`, an `after`, an `event` and a `data`";
             return std::nullopt;
         }
         const nlohmann::json &kind = input.at("kind");
         const nlohmann::json &after = input.at("after");
         const nlohmann::json &event = input.at("event");
+        const nlohmann::json &data = input.at("data");
         if (!kind.is_string() || !after.is_number_unsigned() || !event.is_string()) {
             why = at + " has a member of another type than the form's";
             return std::nullopt;
@@ -158,6 +162,9 @@ std::optional<std::vector<Input>> readInputs(const std::string &text, std::strin
         }
         read.after = after.get<std::size_t>();
         read.event = event.get<std::string>();
+        if (!data.is_null()) {
+            read.data = data.dump();
+        }
         inputs.push_back(std::move(read));
     }
     return inputs;
@@ -184,7 +191,9 @@ void replay(const std::string &name, const std::vector<Input> &inputs, std::stri
         ASSERT_GE(told, input.after) << name << ": the machine took " << told << " steps, and the model " << input.after
                                      << " before `" << input.event << "` came";
         if (input.kind == InputKind::Arrive) {
-            sm.raiseExternal(input.event);
+            // docs/adr/0156, D17: the event carries the data the scenario gives it; one
+            // that carries none is given none.
+            sm.raiseExternal(input.event, input.data);
             sm.tick();
         } else if (const auto wait = sm.timeUntilNextScheduled(); wait.has_value()) {
             // A send comes due; none pending means it came due with an earlier

@@ -1106,6 +1106,32 @@ endforeach()
 
 add_test(NAME static_datamodel_generated_cpp COMMAND static_datamodel_generated_cpp_test)
 
+# docs/adr/0156, D17: static_host_call built with its trace port on (SCE_TRACE_PORT=1),
+# which static_datamodel_generated_cpp_test builds with nothing set, so each step the
+# port is told says the variables it left and the calls of the host it made. Its own
+# program: the switch changes the machine's engine, so the machine is compiled with it
+# on in no program that also compiles it with it off.
+add_executable(static_datamodel_trace_port_cpp_test integration/ATracedStaticRunSaysItsDataTest.cpp)
+sce_add_state_machine(
+    TARGET static_datamodel_trace_port_cpp_test
+    SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_host_call.scxml
+)
+target_include_directories(static_datamodel_trace_port_cpp_test
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}
+        ${CMAKE_SOURCE_DIR}/sce/include
+        ${CMAKE_SOURCE_DIR}/tests
+)
+target_compile_definitions(static_datamodel_trace_port_cpp_test PRIVATE SCE_TRACE_PORT=1)
+target_link_libraries(static_datamodel_trace_port_cpp_test
+    PRIVATE
+        sce_runtime
+        GTest::gtest_main
+        pthread
+)
+apply_sce_test_policies(static_datamodel_trace_port_cpp_test)
+add_test(NAME static_datamodel_trace_port_cpp COMMAND static_datamodel_trace_port_cpp_test)
+
 # The runner program of the generated runtime_suite (docs/SCE_TTCN3_LANE.md §4, §10.5):
 # the suite's header declares its `main`, and this one-line program calls it, as a
 # build that holds a generated suite does. Its headers are the ones generated for

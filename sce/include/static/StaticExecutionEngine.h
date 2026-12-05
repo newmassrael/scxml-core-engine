@@ -1065,8 +1065,17 @@ private:
                          [[maybe_unused]] const EventWithMetadata &taken) {
         if constexpr (HAS_TRACE_PORT) {
             if (this->traceRecorder_.hasPort()) {
-                this->traceRecorder_.begin(kind, taken.name.empty() ? std::string(policy_.getEventName(taken.event))
-                                                                    : taken.name);
+                // docs/adr/0156, D17: the data the delivery carried, of an event
+                // whose data the model gives a type.
+                std::optional<std::string> data;
+                if constexpr (SCE::Core::TracesEventDataTrait<StatePolicy>::value) {
+                    if (policy_.tracesEventData(taken.event)) {
+                        data = SCE::Core::saidData(taken.data);
+                    }
+                }
+                this->traceRecorder_.begin(
+                    kind, taken.name.empty() ? std::string(policy_.getEventName(taken.event)) : taken.name,
+                    std::move(data));
             }
         }
     }
@@ -1114,8 +1123,14 @@ private:
             for (const State &s : active) {
                 configuration.push_back(StatePolicy::getStateName(s));
             }
+            // docs/adr/0156, D17: the variables the step left, in the saved form.
+            std::optional<std::string> datamodel;
+            if constexpr (SCE::Core::TraceDatamodelTrait<StatePolicy>::value) {
+                datamodel = policy_.traceDatamodel();
+            }
             this->traceRecorder_.end(std::move(configuration),
-                                     terminalState_ ? StatePolicy::getStateName(*terminalState_) : nullptr);
+                                     terminalState_ ? StatePolicy::getStateName(*terminalState_) : nullptr,
+                                     std::move(datamodel));
         }
     }
 
@@ -4318,19 +4333,37 @@ public:
      * A member only of a machine whose build asks for the port
      * (`HAS_TRACE_PORT`).
      *
+     * Each step also says the data the model holds (docs/adr/0156, D17): the
+     * variables it left, the data of the event it took, and the calls of the
+     * host it made, which the policy tells from now on as it hands each to its
+     * host (`tellTraceCalls`); clearing the port gives the policy its host back.
+     *
      * @param port Told each step (an empty function to stop)
      */
     template <bool Traced = HAS_TRACE_PORT, std::enable_if_t<Traced, int> = 0>
     void setTracePort(SCE::Core::TracePort port) {
+        const bool told = static_cast<bool>(port);
         this->traceRecorder_.set(std::move(port));
+        if constexpr (SCE::Core::TellTraceCallsTrait<StatePolicy>::value) {
+            if (told) {
+                policy_.tellTraceCalls([this](const char *name, std::optional<std::string> arguments) {
+                    this->traceRecorder_.called(name, std::move(arguments));
+                });
+            } else {
+                policy_.tellTraceCalls(nullptr);
+            }
+        }
     }
 
     /**
      * @brief Tell no trace port anything; the engine is then as it was before
-     *        one was set
+     *        one was set, and the policy calls its host as it did
      */
     template <bool Traced = HAS_TRACE_PORT, std::enable_if_t<Traced, int> = 0> void clearTracePort() {
         this->traceRecorder_.clear();
+        if constexpr (SCE::Core::TellTraceCallsTrait<StatePolicy>::value) {
+            policy_.tellTraceCalls(nullptr);
+        }
     }
 
     /**
