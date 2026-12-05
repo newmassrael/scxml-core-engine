@@ -167,6 +167,13 @@ tasks.test {
     inputs.dir(File(rootDir, "sce-build/tests/fixtures/formal_properties"))
         .withPropertyName("formalPropertiesFixture")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // Same reason, same failure mode. `ARunOfAScenarioIsABehaviourOfItsModelTest`
+    // holds its replays of the sce-static scenarios to the recorded runs of this lane
+    // (docs/adr/0156, D17), read at RUN time; the scenarios are declared above.
+    inputs.dir(File(rootDir, "docs/formal/traces"))
+        .withPropertyName("recordedRuns")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // The runner program of the generated suite `runtime_suite` (docs/SCE_TTCN3_LANE.md §4):
