@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! A Rust algorithm orders two texts whatever form each takes: a parameter (a
-//! `&str`), a local (a `String`), a concatenation (the `String` `format!`
-//! answers), a literal (a `&'static str`) and a record's field (a bounded
+//! Rust orders two texts whatever form each takes: a parameter (a `&str`), a
+//! local (a `String`), a concatenation (the `String` `format!` answers), a
+//! literal (a `&'static str`) and a bounded text a machine holds (a
 //! `SceString`), under each of `<`, `<=`, `>`, `>=`, `===` and `!==`.
 //!
 //! What was wrong: Rust implements `PartialOrd` for `str` and for `String`
@@ -15,63 +15,67 @@
 //!
 //! * Each side of an ordering of two texts is read as a `&str`: a literal as
 //!   the one it is, every other text sliced whole; equality is left as written.
-//! * An algorithm that compares every pair of four forms under every operator
-//!   compiles, and every comparison answers as Rust's own order of `str`
-//!   answers it.
-//! * An algorithm that compares a record's text field with every form, itself
-//!   among them, compiles under `-D warnings` beside the record's unit, and is
-//!   clean under the lints a consumer denies on a panic-free path
+//! * An algorithm that compares every pair of the four forms an algorithm's
+//!   body reads under every operator is generated, compiled and run, and every
+//!   comparison answers as Rust's own order of `str` answers it. It is clean
+//!   under the lints a consumer denies on a panic-free path
 //!   (`sce_build::rust_lint_policy`): a slice of the whole text cannot panic.
+//! * A `SceString` is ordered where a machine reads the bounded text it holds;
+//!   an algorithm reads a record's text field only as an operand of `===` or
+//!   `!==` or lent whole, so its body orders none. Each comparison of all five
+//!   forms is lowered as an expression, spliced into a program that holds each
+//!   name in the type its form has, compiled and run.
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::Path;
 use std::process::Command;
 
+use sce_build::forge::expr::{transpile_into, ExprTarget};
+use sce_build::forge::types::{InferredType, TypeCtx};
 use sce_build::generator::{GeneratedOutput, Language};
 use sce_build::ForgeCompileOptions;
 
 /// The operators of the expression language that compare two values.
 const OPERATORS: [&str; 6] = ["<", "<=", ">", ">=", "===", "!=="];
 
-/// One form of a text an algorithm reads: how the document writes it, and the
-/// text it holds when the program of
-/// [`the_rust_of_every_pair_compiles_and_orders_as_str_does`] runs (`None` for
-/// one no program builds).
+/// One form of a text: how an expression writes it, and the text it holds when
+/// a program below runs, with `word` handed [`WORD`].
 struct Form {
     written: &'static str,
-    value: Option<&'static str>,
+    value: &'static str,
 }
 
-/// The parameter `word`, the local `above`, a concatenation and a literal,
-/// with `word` handed `rc`: `beta < rc < rc.1 < rc~`, so every operator
-/// answers both ways across the pairs, and a form against itself is equal.
+/// The parameter `word`, the local `above`, a concatenation and a literal:
+/// `beta < rc < rc.1 < rc~`, so every operator answers both ways across the
+/// pairs, and a form against itself is equal.
 const FORMS: [Form; 4] = [
     Form {
         written: "word",
-        value: Some("rc"),
+        value: "rc",
     },
     Form {
         written: "above",
-        value: Some("beta"),
+        value: "beta",
     },
     Form {
         written: "(word + '~')",
-        value: Some("rc~"),
+        value: "rc~",
     },
     Form {
         written: "'rc.1'",
-        value: Some("rc.1"),
+        value: "rc.1",
     },
 ];
 
-/// The text field of the record `a`.
+/// A bounded text a machine holds, `field`, between `rc.1` and `rc~`.
 const FIELD: Form = Form {
-    written: "a.name",
-    value: None,
+    written: "field",
+    value: "rc.2",
 };
 
-/// What the program hands the parameter `word`.
+/// What a program hands the parameter `word`.
 const WORD: &str = "rc";
 
 /// Whether `left op right` holds, as Rust's order of `str` answers it, which
@@ -95,78 +99,72 @@ fn attribute(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// One `<sce:if>` per ordered pair of `forms` and operator, each returning its
-/// own number from 1: where every form has a value, when the comparison does
-/// not answer as [`holds`] does; otherwise, when it holds.
-fn comparisons(forms: &[&Form]) -> String {
-    let mut body = String::new();
-    let mut number = 0u32;
+/// One condition per ordered pair of `forms` and operator, which holds when the
+/// comparison does not answer as [`holds`] does.
+fn ordering_conditions(forms: &[&Form]) -> Vec<String> {
+    let mut conditions = Vec::new();
     for left in forms {
         for right in forms {
             for op in OPERATORS {
-                number += 1;
                 let written = format!("{} {op} {}", left.written, right.written);
-                let cond = match (left.value, right.value) {
-                    (Some(l), Some(r)) if holds(op, l, r) => format!("!({written})"),
-                    _ => written,
-                };
-                body.push_str(&format!(
-                    "    <sce:if cond=\"{}\"><sce:return expr=\"{number}\"/></sce:if>\n",
-                    attribute(&cond)
-                ));
+                conditions.push(if holds(op, left.value, right.value) {
+                    format!("!({written})")
+                } else {
+                    written
+                });
             }
         }
     }
-    body
+    conditions
 }
 
-/// An algorithm `name` that takes `word` and `params` beside it, imports
-/// `imports`, holds `above`, and runs [`comparisons`] over `forms`, answering
-/// 0 where none returned.
-fn algorithm(name: &str, imports: &str, params: &str, forms: &[&Form]) -> String {
+/// One `<sce:if>` per condition, each returning its own number from `first`.
+fn returns_where(conditions: &[String], first: usize) -> String {
+    conditions
+        .iter()
+        .enumerate()
+        .map(|(at, cond)| {
+            format!(
+                "    <sce:if cond=\"{}\"><sce:return expr=\"{}\"/></sce:if>\n",
+                attribute(cond),
+                first + at
+            )
+        })
+        .collect()
+}
+
+/// An algorithm `name` that imports `imports`, takes `params`, returns
+/// `returns`, and runs `body` after it declares the local `above`.
+fn algorithm(name: &str, imports: &str, params: &str, returns: &str, body: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="{name}" version="1.0">
 {imports}  <sce:signature>
-{params}    <sce:param name="word" type="string"/>
-    <sce:return type="uint8"/>
+{params}    <sce:return type="{returns}"/>
   </sce:signature>
   <sce:body>
     <sce:var name="above" type="string[16]" init="'beta'"/>
-{body}    <sce:return expr="0"/>
-  </sce:body>
+{body}  </sce:body>
 </scxml>
-"#,
-        body = comparisons(forms)
+"#
     )
 }
 
-/// A label: one bounded text.
-const LABEL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" sce:kind="event-schema" name="probe_label" sce:event-name="probe.label">
-  <datamodel>
-    <data id="name" sce:type="string[16]" sce:direction="in"/>
-  </datamodel>
-</scxml>
-"#;
+/// The parameter `word`, as a signature declares it.
+const WORD_PARAM: &str = "    <sce:param name=\"word\" type=\"string\"/>\n";
 
-/// The four forms of [`FORMS`] against each other.
+/// The four forms of [`FORMS`] against each other: the number of the first
+/// comparison that answers otherwise than [`holds`], or 0.
 fn ordering() -> String {
-    algorithm("probe_order", "", "", &FORMS.iter().collect::<Vec<_>>())
+    let forms: Vec<&Form> = FORMS.iter().collect();
+    let body = returns_where(&ordering_conditions(&forms), 1) + "    <sce:return expr=\"0\"/>\n";
+    algorithm("probe_order", "", WORD_PARAM, "uint8", &body)
 }
 
-/// [`FIELD`] and the four forms of [`FORMS`] against each other.
-fn field_ordering() -> String {
-    let mut forms: Vec<&Form> = FORMS.iter().collect();
-    forms.push(&FIELD);
-    algorithm(
-        "probe_field_order",
-        "  <sce:import kind=\"event-schema\" src=\"probe_label.scxml\" as=\"Label\"/>\n",
-        "    <sce:param name=\"a\" type=\"record:Label\"/>\n",
-        &forms,
-    )
+/// The documents of the generated crate, by their file names.
+fn documents() -> Vec<(&'static str, String)> {
+    vec![("probe_order.scxml", ordering())]
 }
 
 /// `documents` written into one directory, by their file names.
@@ -196,6 +194,55 @@ fn unit(path: &Path) -> (String, String) {
         .into_iter()
         .find(|(file, _)| file.strip_suffix(".rs") == Some(stem.as_str()))
         .unwrap_or_else(|| panic!("{}: no unit named for it", path.display()))
+}
+
+/// The public function a unit declares.
+fn function_of(text: &str) -> String {
+    text.lines()
+        .find_map(|line| line.trim_start().strip_prefix("pub fn "))
+        .and_then(|rest| rest.split(['<', '(']).next())
+        .expect("the generated Rust declares a public function")
+        .to_string()
+}
+
+/// The generated units of [`documents`] written as sibling modules of one
+/// crate: its directory, the function each module declares, the declarations
+/// of the modules, and every unit's text.
+struct GeneratedCrate {
+    dir: tempfile::TempDir,
+    functions: HashMap<String, String>,
+    modules: String,
+    texts: String,
+}
+
+fn generated_crate() -> GeneratedCrate {
+    let documents = documents();
+    let sources = fixture(&documents);
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let mut functions = HashMap::new();
+    let mut modules = String::new();
+    let mut texts = String::new();
+    for (name, _) in &documents {
+        let (file, text) = unit(&sources.path().join(name));
+        std::fs::write(dir.path().join(&file), &text).expect("write the unit");
+        let module = file.trim_end_matches(".rs").to_string();
+        modules.push_str(&format!("pub mod {module};\n"));
+        functions.insert(module, function_of(&text));
+        texts.push_str(&text);
+    }
+    GeneratedCrate {
+        dir,
+        functions,
+        modules,
+        texts,
+    }
+}
+
+impl GeneratedCrate {
+    /// `module::function` for the unit `module`.
+    fn call(&self, module: &str) -> String {
+        format!("{module}::{}", self.functions[module])
+    }
 }
 
 /// The code of `source`, its comments left out, with every space removed so a
@@ -237,138 +284,95 @@ fn every_ordering_of_two_texts_reads_each_side_as_a_str() {
     );
 }
 
-/// The algorithm is compiled and run: every comparison of every pair under every
-/// operator answers as Rust's own order of `str` does, so the function answers
-/// 0 and not the number of the first comparison that did not.
+/// What the program of the generated crate prints: the answer of each call
+/// [`generated_program`] makes, separated by spaces.
+fn expected_run() -> String {
+    "0".to_string()
+}
+
+/// A program of the generated crate: it calls each algorithm and prints what it
+/// answers.
+fn generated_program(generated: &GeneratedCrate) -> String {
+    let order = generated.call("probe_order");
+    format!(
+        "{}\n\
+         fn main() {{\n\
+         \x20   let said: Vec<String> = vec![{order}({WORD:?}).to_string()];\n\
+         \x20   println!(\"{{}}\", said.join(\" \"));\n\
+         }}\n",
+        generated.modules
+    )
+}
+
+/// The algorithms are generated, compiled and run: every comparison of every
+/// pair under every operator answers as Rust's own order of `str` does, so each
+/// answers 0 and not the number of the first comparison that did not.
 #[test]
-fn the_rust_of_every_pair_compiles_and_orders_as_str_does() {
+fn the_generated_rust_of_every_pair_compiles_and_answers_as_str_does() {
     let Some(rustc) = sce_build::toolchain::require_any_or_skip(
         &["rustc"],
-        "compile and run a generated algorithm that orders texts of every form",
+        "compile and run generated algorithms that read texts of every form",
     ) else {
         return;
     };
-    let dir = fixture(&[("probe_order.scxml", ordering())]);
-    let (file, text) = unit(&dir.path().join("probe_order.scxml"));
-    let function = text
-        .lines()
-        .find_map(|line| line.trim_start().strip_prefix("pub fn "))
-        .and_then(|rest| rest.split(['<', '(']).next())
-        .expect("the generated Rust declares a public function")
-        .to_string();
-    let module = file.trim_end_matches(".rs").to_string();
-    let crate_dir = tempfile::tempdir().expect("a scratch directory");
-    std::fs::write(crate_dir.path().join(&file), &text).expect("write the unit");
-    let main = crate_dir.path().join("main.rs");
-    std::fs::write(
-        &main,
-        format!(
-            "pub mod {module};\n\
-             fn main() {{\n    println!(\"{{}}\", {module}::{function}({WORD:?}));\n}}\n"
-        ),
-    )
-    .expect("write the program");
+    let generated = generated_crate();
+    let main = generated.dir.path().join("main.rs");
+    std::fs::write(&main, generated_program(&generated)).expect("write the program");
+    let printed = build_and_run(&rustc, &main, &generated.texts);
+    assert_eq!(
+        printed,
+        expected_run(),
+        "an algorithm answered otherwise than the order of str (the number it printed \
+         is that of the first comparison that did)"
+    );
+}
+
+/// Build the program `main` against the runtime crates a generated file names,
+/// run it, and answer what it printed; `shown` is printed beside a failure.
+fn build_and_run(rustc: &Path, main: &Path, shown: &str) -> String {
     let runtime = tempfile::tempdir().expect("a scratch directory for the runtime");
     let flags = common::rust_runtime::rustc_flags(runtime.path());
-    let program = crate_dir.path().join("probe");
-    let built = Command::new(&rustc)
+    let program = main.with_file_name("probe");
+    let built = Command::new(rustc)
         .args(["--edition=2021", "--crate-type=bin", "-o"])
         .arg(&program)
-        .arg(&main)
+        .arg(main)
         .args(&flags)
         .output()
         .expect("rustc runs");
     assert!(
         built.status.success(),
-        "the generated Rust does not compile:\n{}\n{text}",
+        "the Rust does not compile:\n{}\n{shown}",
         String::from_utf8_lossy(&built.stderr)
     );
     let ran = Command::new(&program).output().expect("the program runs");
-    assert!(ran.status.success(), "the program fails");
-    assert_eq!(
-        String::from_utf8_lossy(&ran.stdout).trim(),
-        "0",
-        "a comparison answered otherwise than the order of str (its number is printed)"
-    );
-}
-
-/// The units of the record and of the algorithm that compares its field with
-/// every form, written as sibling modules of one crate, its root `lib.rs`.
-fn field_crate() -> (tempfile::TempDir, PathBuf, String) {
-    let documents = fixture(&[
-        ("probe_label.scxml", LABEL.to_string()),
-        ("probe_field_order.scxml", field_ordering()),
-    ]);
-    let crate_dir = tempfile::tempdir().expect("a scratch directory");
-    let mut modules = String::new();
-    let mut texts = String::new();
-    for name in ["probe_label.scxml", "probe_field_order.scxml"] {
-        let (file, text) = unit(&documents.path().join(name));
-        std::fs::write(crate_dir.path().join(&file), &text).expect("write the unit");
-        modules.push_str(&format!("pub mod {};\n", file.trim_end_matches(".rs")));
-        texts.push_str(&text);
-    }
-    let lib = crate_dir.path().join("lib.rs");
-    std::fs::write(&lib, &modules).expect("write the crate root");
-    (crate_dir, lib, texts)
-}
-
-/// A record's `SceString` field, which no Rust type orders, is ordered against
-/// every form and itself, and the crate compiles with every warning an error.
-#[test]
-fn the_rust_of_a_records_text_field_against_every_form_compiles() {
-    let Some(rustc) = sce_build::toolchain::require_any_or_skip(
-        &["rustc"],
-        "compile a generated algorithm that orders a record's text field",
-    ) else {
-        return;
-    };
-    let (crate_dir, lib, texts) = field_crate();
     assert!(
-        compact(&texts).contains("&a.name[..]<&word[..]"),
-        "the field is not read as a `&str`:\n{texts}"
+        ran.status.success(),
+        "the program fails:\n{}",
+        String::from_utf8_lossy(&ran.stderr)
     );
-    let runtime = tempfile::tempdir().expect("a scratch directory for the runtime");
-    let flags = common::rust_runtime::rustc_flags(runtime.path());
-    let checked = Command::new(&rustc)
-        .args([
-            "--edition=2021",
-            "--crate-type=lib",
-            "--emit=metadata",
-            "-D",
-            "warnings",
-            "--out-dir",
-        ])
-        .arg(crate_dir.path().join("out"))
-        .arg(&lib)
-        .args(&flags)
-        .output()
-        .expect("rustc runs");
-    assert!(
-        checked.status.success(),
-        "the generated Rust does not compile under -D warnings:\n{}\n{texts}",
-        String::from_utf8_lossy(&checked.stderr)
-    );
+    String::from_utf8_lossy(&ran.stdout).trim().to_string()
 }
 
-/// The same crate under the lints a consumer denies on a panic-free path: the
-/// slice of a whole text is no index that can fail. A probe that indexes an
+/// The generated crate under the lints a consumer denies on a panic-free path:
+/// the slice of a whole text is no index that can fail. A probe that indexes an
 /// array is refused first under the same flags, so a toolchain whose lints
 /// judged nothing cannot pass the crate.
 #[test]
-fn the_rust_of_every_ordering_is_clean_under_the_panic_free_lints() {
+fn the_generated_rust_is_clean_under_the_panic_free_lints() {
     use sce_build::rust_lint_policy::PANIC_FREE_LINTS;
     let Some(clippy) = sce_build::toolchain::locate("clippy-driver") else {
         sce_build::toolchain::skipped(
-            "the_rust_of_every_ordering_is_clean_under_the_panic_free_lints: \
-             clippy-driver not on PATH",
+            "the_generated_rust_is_clean_under_the_panic_free_lints: clippy-driver not on PATH",
         );
         return;
     };
-    let (crate_dir, lib, texts) = field_crate();
+    let generated = generated_crate();
+    let lib = generated.dir.path().join("lib.rs");
+    std::fs::write(&lib, &generated.modules).expect("write the crate root");
     let runtime = tempfile::tempdir().expect("a scratch directory for the runtime");
     let flags = common::rust_runtime::rustc_flags(runtime.path());
-    let out = crate_dir.path().join("out");
+    let out = generated.dir.path().join("out");
     let lint = |crate_name: &str, src: &Path| {
         let mut command = Command::new(&clippy);
         command
@@ -386,7 +390,7 @@ fn the_rust_of_every_ordering_is_clean_under_the_panic_free_lints() {
             .expect("run clippy-driver")
     };
 
-    let probe = crate_dir.path().join("probe.rs");
+    let probe = generated.dir.path().join("probe.rs");
     std::fs::write(
         &probe,
         "pub fn at(table: &[u8; 4], i: usize) -> u8 {\n    table[i]\n}\n",
@@ -401,10 +405,121 @@ fn the_rust_of_every_ordering_is_clean_under_the_panic_free_lints() {
          so a clean crate below would prove nothing.\nstderr:\n{said}",
     );
 
-    let linted = lint("probe_field_order", &lib);
+    let linted = lint("probe_texts", &lib);
     assert!(
         linted.status.success(),
-        "the generated Rust is not clean under the panic-free lints:\n{}\n{texts}",
-        String::from_utf8_lossy(&linted.stderr)
+        "the generated Rust is not clean under the panic-free lints:\n{}\n{}",
+        String::from_utf8_lossy(&linted.stderr),
+        generated.texts
+    );
+}
+
+// Every form, a machine's bounded text among them, as lowered expressions.
+
+/// The names of [`FORMS`] and [`FIELD`] typed as the expression layer reads
+/// them: each a text, and `flag` a `bool`.
+fn texts_ctx() -> TypeCtx<'static> {
+    let mut ctx = TypeCtx::new();
+    for name in ["word", "above", "field"] {
+        ctx.insert_var(name, InferredType::Str);
+    }
+    ctx.insert_var("flag", InferredType::Bool);
+    ctx
+}
+
+/// `written` lowered for Rust where a value of `slot` is read.
+fn lowered(written: &str, slot: InferredType) -> String {
+    transpile_into(
+        written,
+        ExprTarget::Rust,
+        &texts_ctx(),
+        &HashMap::new(),
+        slot,
+    )
+    .unwrap_or_else(|refused| panic!("`{written}` does not lower: {refused}"))
+}
+
+/// Statements that each return their own number, counted from 1, where what
+/// they read answers wrong.
+struct Cases {
+    text: String,
+    number: usize,
+}
+
+impl Cases {
+    fn new() -> Self {
+        Cases {
+            text: String::new(),
+            number: 0,
+        }
+    }
+
+    /// `statements`, then a return of this case's number where the lowered
+    /// `wrong` holds.
+    fn push(&mut self, statements: &str, wrong: &str) {
+        self.number += 1;
+        let number = self.number;
+        self.text.push_str(statements);
+        self.text.push_str(&format!(
+            "    if {wrong} {{\n        return {number};\n    }}\n"
+        ));
+    }
+}
+
+/// Every case of the spliced program.
+fn spliced_cases() -> Cases {
+    let forms: Vec<&Form> = FORMS.iter().chain(std::iter::once(&FIELD)).collect();
+    let mut cases = Cases::new();
+    for cond in ordering_conditions(&forms) {
+        cases.push("", &lowered(&cond, InferredType::Bool));
+    }
+    cases
+}
+
+/// A program that holds each name in the Rust type its form has (`word` a
+/// `&str` parameter, `above` a `String` local, `field` the `SceString` a
+/// machine holds a bounded text in) and runs `cases` under `flag` true and
+/// false.
+fn spliced_program(cases: &Cases) -> String {
+    format!(
+        "#![allow(unused_assignments, unused_mut, unused_variables)]\n\
+         type Held = ::sce_portable_bytes::SceString<16, ::sce_portable_bytes::Inline>;\n\
+         fn same(t: &str, u: &str) -> bool {{\n    t == u\n}}\n\
+         fn probe(word: &str, flag: bool) -> usize {{\n\
+         \x20   let above: String = String::from({above:?});\n\
+         \x20   let field: Held = Held::from_text({field:?}).expect(\"the text fits\");\n\
+         \x20   let mut held = String::new();\n\
+         \x20   let mut copy = Held::new();\n\
+         \x20   let mut out = Held::new();\n\
+         {cases}\
+         \x20   let _ = (same(word, &above), &held, &copy, &out);\n\
+         \x20   0\n\
+         }}\n\
+         fn main() {{\n    println!(\"{{}} {{}}\", probe({WORD:?}, true), probe({WORD:?}, false));\n}}\n",
+        above = FORMS[1].value,
+        field = FIELD.value,
+        cases = cases.text,
+    )
+}
+
+/// Every case of the five forms, the `SceString` among them, lowered, spliced,
+/// compiled and run: each answers as the order of `str` does, so the program
+/// prints 0 under both values of `flag`.
+#[test]
+fn every_form_a_machines_bounded_text_among_them_compiles_and_answers_as_str_does() {
+    let Some(rustc) = sce_build::toolchain::require_any_or_skip(
+        &["rustc"],
+        "compile and run lowered comparisons of texts of every form",
+    ) else {
+        return;
+    };
+    let program = spliced_program(&spliced_cases());
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let main = dir.path().join("main.rs");
+    std::fs::write(&main, &program).expect("write the program");
+    let printed = build_and_run(&rustc, &main, &program);
+    assert_eq!(
+        printed, "0 0",
+        "a lowered case answered wrong (its number is printed)"
     );
 }
