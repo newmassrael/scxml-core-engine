@@ -37,6 +37,11 @@ EXTENDS DocumentTables, Effects, ObservedCallsAssumptions
 *)
 DocTypes == TRUE
 
+\* Whether every lane writes the document's variables in the saved form
+\* after each step, which a run trace of it says (docs/adr/0156, D17).
+\* @type: Bool;
+DocDataSaved == FALSE
+
 (*
   @typeAlias: fconf = {s_a: Bool, s_a1: Bool, s_b: Bool};
   @typeAlias: fhist = Str -> $fconf;
