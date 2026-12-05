@@ -396,6 +396,7 @@ pub fn check(
         text_templates: &model.imported_text_templates,
         text_codecs: &model.imported_text_codecs,
         enum_documents: &model.enum_documents.by_alias,
+        marks: crate::forge::sensitivity::Marks::of_statechart(model),
     };
     // Every record variable's fields, readable everywhere; a transition adds
     // its payload to these.
@@ -1728,6 +1729,11 @@ struct Judge<'a> {
     /// an enum hole's enum from a value of another document's.
     enum_documents:
         &'a std::collections::BTreeMap<String, crate::forge::schema_revision::EnumDocument>,
+    /// The marks of every record the document's types reach
+    /// ([`crate::forge::sensitivity::Marks::of_statechart`]): what tells a
+    /// read of a field a schema marks secret, the one value a secret field of
+    /// a host request takes (docs/adr/0193, D6).
+    marks: crate::forge::sensitivity::Marks,
 }
 
 /// The documents that read the payload of a `<send>` of this document, where the
@@ -6979,6 +6985,57 @@ impl<'a> Judge<'a> {
         }
     }
 
+    /// A `<param>` of a field the request record marks secret (docs/adr/0193,
+    /// D6): a read of a place whose last step is a field an event schema marks
+    /// secret, at any depth ([`crate::forge::sensitivity::read_field_mark`]),
+    /// or the empty literal, which holds nothing. Anything else, a literal of
+    /// the secret, a variable of no mark, a value computed from a marked field,
+    /// is refused where it is written as
+    /// `validation/secret-request-field-unmarked`: the secret would reach its
+    /// host as a value a `<log>` writes in the clear. The rule reads the
+    /// boundary every secret of a host request crosses, before any lowering, so
+    /// it holds on every lane; it follows no mark through an assignment, which
+    /// leaves a value carried out of a marked field unmarked from there on.
+    fn secret_request_field(
+        &self,
+        ctx: &TypeCtx<'_>,
+        info: &crate::model::UnsupportedInvokeInfo,
+        param: &Param,
+        request: &crate::forge::model::EntrySchema,
+    ) -> Result<(), Located<ForgeError>> {
+        use crate::forge::model::Sensitivity;
+        let secret = request
+            .fields
+            .iter()
+            .any(|f| f.id == param.name && f.sensitivity == Some(Sensitivity::Secret));
+        if !secret {
+            return Ok(());
+        }
+        if param.is_static_literal && param.static_value.is_empty() {
+            return Ok(());
+        }
+        let wire = WireParam::of_param(param);
+        let marked = !param.is_static_literal
+            && crate::forge::sensitivity::read_field_mark(wire.written, ctx, &self.marks)
+                == Some(Sensitivity::Secret);
+        if marked {
+            return Ok(());
+        }
+        let at = wire.source_location;
+        Err(Located::new(
+            crate::forge::error::ValidationError::SecretRequestFieldUnmarked {
+                invoke_id: info.base.invoke_id.clone(),
+                alias: info.request_schema.clone(),
+                field: param.name.clone(),
+                expr: wire.written.trim().to_string(),
+            }
+            .into(),
+            self.diag_label,
+            at.and_then(|l| l.line),
+            at.and_then(|l| l.col),
+        ))
+    }
+
     /// A `<param>` that is a record the invoke names its schema of
     /// ([`RecordParam`]): a variable, or a field of a record variable, of the
     /// very record `alias`, which crosses to the host in the form the
@@ -8566,7 +8623,14 @@ impl<'a> Judge<'a> {
             // record, which crosses as its JSON payload (docs/adr/0109, D14),
             // and the payload of a signing and the plaintext of a seal that
             // name their record are one, which crosses as its deterministic
-            // CBOR (docs/adr/0109, D9).
+            // CBOR (docs/adr/0109, D9). A secret of the request is judged first
+            // by where it is read from (docs/adr/0193, D6): a value that may not
+            // reach the host at all is refused before its type is.
+            if let Some(request) = self.schemas.get(info.request_record()) {
+                for param in &base.params {
+                    self.secret_request_field(ctx, info, param, request)?;
+                }
+            }
             for param in &base.params {
                 if let Some(named) = record_param_of(info, param) {
                     self.record_param_value(ctx, param, &named, &element, state)?;

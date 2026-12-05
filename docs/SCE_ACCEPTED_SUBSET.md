@@ -12403,7 +12403,7 @@ word per entry.
   that lead back to a kind already on the way, are
   `validation/host-handle-scope`.
 
-## Appendix — `DiagnosticCode` index (668 codes)
+## Appendix — `DiagnosticCode` index (669 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12484,6 +12484,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/native-action-placement` | Validation |
 | `validation/typed-invoke-schema` | Validation |
 | `validation/typed-invoke-request` | Validation |
+| `validation/secret-request-field-unmarked` | Validation |
 | `validation/lift-location` | Validation |
 | `validation/lift-text` | Validation |
 | `validation/lift-path-bound` | Validation |
