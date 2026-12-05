@@ -490,6 +490,8 @@
         "type-param/instance-as-event",
         "type-param/argument-cycle",
         "type-param/instance-breaks-its-generic",
+        "type-param/uninstantiated",
+        "type-param/instance-name-collision",
         "mesh/deploy-read",
         "mesh/deploy-parse",
         "mesh/deploy-unsupported-version",

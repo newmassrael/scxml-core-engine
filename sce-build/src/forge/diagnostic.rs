@@ -3564,6 +3564,14 @@ pub enum DiagnosticCode {
     /// of the check once, not of the document (docs/adr/0166, D5).
     #[serde(rename = "type-param/instance-breaks-its-generic")]
     TypeParamInstanceBreaksItsGeneric,
+    /// `generate` or `lower-algorithm` of a generic document with a
+    /// parameter the command line gives no argument (docs/adr/0166, D6).
+    #[serde(rename = "type-param/uninstantiated")]
+    TypeParamUninstantiated,
+    /// Two instances of one set whose units are named alike
+    /// (docs/adr/0166, D6).
+    #[serde(rename = "type-param/instance-name-collision")]
+    TypeParamInstanceNameCollision,
 
     // ── Mesh pipeline ────────────────────────────────────────
     // Deploy stage
@@ -5139,6 +5147,9 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // ADR 0166, D3 and D5: the instance an import's arguments make
         TypeParamArgumentCycle,
         TypeParamInstanceBreaksItsGeneric,
+        // ADR 0166, D6: an instance's unit
+        TypeParamUninstantiated,
+        TypeParamInstanceNameCollision,
         // Mesh Deploy
         MeshDeployRead,
         MeshDeployParse,
@@ -5550,6 +5561,7 @@ impl DiagnosticCode {
             | TypeParamInstanceAsEvent
             | TypeParamArgumentCycle => Some("ADR 0166 D3"),
             TypeParamInstanceBreaksItsGeneric => Some("ADR 0166 D5"),
+            TypeParamUninstantiated | TypeParamInstanceNameCollision => Some("ADR 0166 D6"),
 
             // ── Forge XSD ────────────────────────────────────────
             XmlSchemaValidation => Some("SCE Forge XSD"),
@@ -7074,6 +7086,8 @@ impl DiagnosticCode {
             | TypeParamInstanceAsEvent
             | TypeParamArgumentCycle
             | TypeParamInstanceBreaksItsGeneric
+            | TypeParamUninstantiated
+            | TypeParamInstanceNameCollision
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployUnsupportedVersion
@@ -7811,6 +7825,8 @@ impl DiagnosticCode {
             TypeParamInstanceAsEvent => "type-param/instance-as-event",
             TypeParamArgumentCycle => "type-param/argument-cycle",
             TypeParamInstanceBreaksItsGeneric => "type-param/instance-breaks-its-generic",
+            TypeParamUninstantiated => "type-param/uninstantiated",
+            TypeParamInstanceNameCollision => "type-param/instance-name-collision",
             MeshDeployRead => "mesh/deploy-read",
             MeshDeployParse => "mesh/deploy-parse",
             MeshDeployUnsupportedVersion => "mesh/deploy-unsupported-version",
@@ -14910,6 +14926,21 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
         // anywhere else; its position rides `at`, which the generation stage's
         // locator reads (`locate_codegen_error`).
         GenerateError::Migration { refusal, .. } => validation_fields(refusal),
+        // docs/adr/0166, D6: the name is the build's, written in no document,
+        // so no `actual`; which generic to rename is the author's, so no fix.
+        // The name and the two identities key the record.
+        GenerateError::InstanceNameCollision {
+            unit,
+            first,
+            second,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamInstanceNameCollision,
+            stage: Stage::Generate,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![unit.clone(), first.clone(), second.clone()],
+        },
     }
 }
 
@@ -16507,6 +16538,19 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:bfc5b8601bf2b541","code":"type-param/instance-breaks-its-generic","stage":"validation","spec":"ADR 0166 D5","message":"the instance of `orset_union` at E = uint64, merge_entries = 1024 breaks `expression/type-mismatch`, a rule the check once of its generic holds, so the check once let through what it should have refused (docs/adr/0166, D5): === compares `a` of `uint64` with `b` of `bool`"}"#,
+            ),
+            (
+                // Two instances of one set whose units are named alike
+                // (docs/adr/0166, D6): the name is written in no document, so
+                // no `actual`.
+                "type-param/instance-name-collision",
+                GenerateError::InstanceNameCollision {
+                    unit: "orset_union_T1_En6_uint64B13_merge_entries1024_".into(),
+                    first: "/a/orset_union.scxml#T1_En6_uint64B13_merge_entries1024_".into(),
+                    second: "/b/orset_union.scxml#T1_En6_uint64B13_merge_entries1024_".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:238000a760fc14ef","code":"type-param/instance-name-collision","stage":"generate","spec":"ADR 0166 D6","message":"the instances /a/orset_union.scxml#T1_En6_uint64B13_merge_entries1024_ and /b/orset_union.scxml#T1_En6_uint64B13_merge_entries1024_ of one set both name their unit `orset_union_T1_En6_uint64B13_merge_entries1024_`, so one unit would stand for two documents: a unit is named by its generic's name and its arguments, so give one of the two generics another name (docs/adr/0166, D6)"}"#,
             ),
             (
                 "forge/strict-equality",
@@ -23980,6 +24024,17 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:9c4f3d0cf6aa6895","code":"type-param/argument-flag-in-a-set","stage":"cli","spec":"ADR 0166 D6","message":"--type-arg binds a parameter of the one document generated, and a parameter's name is its own document's: it is refused beside --with-imports, where an import passes each generic its arguments (docs/adr/0166, D6)","actual":"--type-arg"}"#,
             ),
+            (
+                // A generic generated with a parameter the command line gives
+                // no argument (docs/adr/0166, D6): the parameter is `actual`.
+                "type-param/uninstantiated",
+                CliError::Uninstantiated {
+                    document: "orset_union".into(),
+                    sort: "type".into(),
+                    parameter: "E".into(),
+                },
+                r#"{"v":1,"id":"fnv1a:36e35f484bcd185d","code":"type-param/uninstantiated","stage":"cli","spec":"ADR 0166 D6","message":"`orset_union` is generic, and its type parameter `E` has no argument: a generic generates nothing of its own, and the instance generated is named by --type-arg, --bound-arg and --algorithm-arg (docs/adr/0166, D6)","actual":"E"}"#,
+            ),
         ]
     }
 
@@ -25192,6 +25247,8 @@ mod tests {
             | TypeParamInstanceAsEvent
             | TypeParamArgumentCycle
             | TypeParamInstanceBreaksItsGeneric
+            | TypeParamUninstantiated
+            | TypeParamInstanceNameCollision
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployDuplicateMachine
@@ -26189,6 +26246,7 @@ mod tests {
                 | TypeParamAddedFieldWithoutDefault | TypeParamRevisionChangesParameters
                 | TypeParamInstanceAsEvent | TypeParamArgumentCycle
                 | TypeParamInstanceBreaksItsGeneric
+                | TypeParamUninstantiated | TypeParamInstanceNameCollision
                 | MeshDeployRead | MeshDeployParse | MeshDeployUnsupportedVersion
                 | MeshDeployDuplicateMachine | MeshDeployInvalidOrderingTimings
                 | MeshDeployChildEntryShape | MeshDeployChildUnknownParent
@@ -27442,6 +27500,11 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // read, which no anchored statechart writes yet.
             | TypeParamArgumentCycle
             | TypeParamInstanceBreaksItsGeneric
+            // docs/adr/0166, D6: a refusal of the command line, before any
+            // statechart is read, and of a set's units, which no anchored
+            // statechart writes yet.
+            | TypeParamUninstantiated
+            | TypeParamInstanceNameCollision
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployUnsupportedVersion
