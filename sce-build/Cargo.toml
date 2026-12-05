@@ -1781,6 +1781,14 @@ name = "the_standard_host_features_are_one_set"
 path = "tests/the_standard_host_features_are_one_set.rs"
 required-features = ["cli"]
 
+# A secret field of a host request is handed only from a place that marks it
+# (docs/adr/0193, D6), judged by `sce-codegen check`, so the target spawns
+# `sce-codegen` and carries the `cli` gate.
+[[test]]
+name = "a_secret_reaches_its_host_only_from_a_marked_place"
+path = "tests/a_secret_reaches_its_host_only_from_a_marked_place.rs"
+required-features = ["cli"]
+
 # A document declaring `sce:transition-table="emit"` is generated with its
 # transitions in every backend's source, and `transition-table` lists the same ones
 # as an export; this holds each backend's table to the export. It spawns both, so it carries the `cli`
