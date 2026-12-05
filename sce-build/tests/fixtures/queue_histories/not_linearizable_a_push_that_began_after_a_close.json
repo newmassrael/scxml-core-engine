@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "capacity": 2,
+  "refusal": "at-capacity",
+  "closable": true,
+  "participants": [
+    [
+      { "call": "close", "outcome": "done", "invoked": 1, "returned": 2 }
+    ],
+    [
+      { "call": "push", "value": 1, "outcome": "pushed", "invoked": 3, "returned": 4 }
+    ]
+  ]
+}
