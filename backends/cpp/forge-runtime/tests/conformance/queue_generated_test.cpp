@@ -543,6 +543,21 @@ void the_sequential_ring_module_drops_the_newest_and_drains_the_rest() {
     q.drain([&drained](Event held) { drained.push_back(held.value()); });
     CHECK((drained == std::vector<std::uint16_t>{0, 1, 2}), "the drain hands back what was held, oldest first");
     CHECK(q.try_pop().status == queue::RingPop::Empty, "a drained open queue is empty");
+
+    // The same queue over slots the caller lends, at a capacity below them.
+    sequential::QueueConformanceSequentialSlot slots[sequential::CAPACITY];
+    CHECK(!sequential::QueueConformanceSequentialOver::over(slots, sequential::CAPACITY, sequential::CAPACITY + 1)
+               .has_value(),
+          "a capacity beyond the slots lent is refused");
+    auto lent = sequential::QueueConformanceSequentialOver::over(slots, sequential::CAPACITY, 2);
+    CHECK(lent.has_value() && lent->capacity() == 2, "the lent queue holds the capacity it was given");
+    for (std::uint16_t i = 0; i < 2; ++i) {
+        Event pushed = event(3, i);
+        CHECK(lent->try_push(std::move(pushed)) == queue::RingPush::Pushed, "the lent queue holds its capacity");
+    }
+    Event over_capacity = event(9, 98);
+    CHECK(lent->try_push(std::move(over_capacity)) == queue::RingPush::Dropped,
+          "the lent queue is full at its capacity, not at its slots");
 }
 
 }  // namespace
