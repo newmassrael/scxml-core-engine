@@ -40,6 +40,7 @@
               "backends/rust/view-reference/src/lifted.rs",
               "backends/rust/formal-spec/**",
               "stdlib/link/link_tx.scxml",
+              "stdlib/clock/monotonic_clock.scxml",
               "backends/rust/seam-conformance/documents/stock.scxml",
               "backends/rust/seam-conformance/documents/sender.scxml",
               "backends/rust/seam-conformance/documents/label.scxml",
