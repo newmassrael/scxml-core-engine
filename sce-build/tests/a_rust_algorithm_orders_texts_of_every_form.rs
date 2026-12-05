@@ -25,6 +25,16 @@
 //!   `!==` or lent whole, so its body orders none. Each comparison of all five
 //!   forms is lowered as an expression, spliced into a program that holds each
 //!   name in the type its form has, compiled and run.
+//! * A conditional whose arms are texts of two forms is one Rust type wherever
+//!   it is read as a value: an operand of `===` and `!==` on either side, a
+//!   part of a concatenation, an argument of a `string` parameter, the value
+//!   a local is assigned and the text an algorithm returns. Each pair of the
+//!   four forms an algorithm's body reads is chosen in each of those places by
+//!   generated algorithms, compiled and run under `flag` true and false; each
+//!   pair of all five forms is chosen in each of those places and in the
+//!   bounded text a machine writes, lowered, spliced, compiled and run.
+//!   Before, `flag ? word : above` was `if flag { word } else { above }`, a
+//!   `&str` arm beside a `String` one (E0308).
 
 mod common;
 
@@ -32,7 +42,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
-use sce_build::forge::expr::{transpile_into, ExprTarget};
+use sce_build::forge::expr::{
+    transpile_into, transpile_into_copied, transpile_into_owned, ExprTarget,
+};
 use sce_build::forge::types::{InferredType, TypeCtx};
 use sce_build::generator::{GeneratedOutput, Language};
 use sce_build::ForgeCompileOptions;
@@ -50,7 +62,7 @@ struct Form {
 /// The parameter `word`, the local `above`, a concatenation and a literal:
 /// `beta < rc < rc.1 < rc~`, so every operator answers both ways across the
 /// pairs, and a form against itself is equal.
-const FORMS: [Form; 4] = [
+static FORMS: [Form; 4] = [
     Form {
         written: "word",
         value: "rc",
@@ -70,7 +82,7 @@ const FORMS: [Form; 4] = [
 ];
 
 /// A bounded text a machine holds, `field`, between `rc.1` and `rc~`.
-const FIELD: Form = Form {
+static FIELD: Form = Form {
     written: "field",
     value: "rc.2",
 };
@@ -162,9 +174,126 @@ fn ordering() -> String {
     algorithm("probe_order", "", WORD_PARAM, "uint8", &body)
 }
 
+/// The parameter `flag`, as a signature declares it.
+const FLAG_PARAM: &str = "    <sce:param name=\"flag\" type=\"bool\"/>\n";
+
+/// Every ordered pair of `forms`, a form with itself among them.
+fn pairs<'f>(forms: &[&'f Form]) -> Vec<(&'f Form, &'f Form)> {
+    forms
+        .iter()
+        .flat_map(|left| forms.iter().map(move |right| (*left, *right)))
+        .collect()
+}
+
+/// `flag ? left : right`, as an expression writes it.
+fn chosen(left: &Form, right: &Form) -> String {
+    format!("(flag ? {} : {})", left.written, right.written)
+}
+
+/// The text [`chosen`] answers, as a conditional of the two literals.
+fn wanted(left: &Form, right: &Form) -> String {
+    format!("(flag ? '{}' : '{}')", left.value, right.value)
+}
+
+/// The conditions on the choice of `left` and `right` that hold when it is
+/// read otherwise than as the text it answers: as an operand of `===` on the
+/// left, of `!==` on the right, and as a part of a concatenation.
+fn choice_conditions(left: &Form, right: &Form) -> Vec<String> {
+    let (choice, want) = (chosen(left, right), wanted(left, right));
+    vec![
+        format!("!({choice} === {want})"),
+        format!("{want} !== {choice}"),
+        format!("!(({choice} + '|') === ({want} + '|'))"),
+    ]
+}
+
+/// The four forms of [`FORMS`], each pair chosen by `flag`.
+fn algorithm_pairs() -> Vec<(&'static Form, &'static Form)> {
+    let forms: Vec<&Form> = FORMS.iter().collect();
+    pairs(&forms)
+}
+
+/// Whether two texts are one: what an argument of a `string` parameter is
+/// handed to.
+const SAME: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_same" version="1.0">
+  <sce:signature>
+    <sce:param name="t" type="string"/>
+    <sce:param name="u" type="string"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="t === u"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// Each pair of [`algorithm_pairs`] chosen in every place an algorithm's body
+/// reads a value but the return: the number of the first that answers
+/// otherwise than the text chosen, or 0. Each pair is read by
+/// [`choice_conditions`], assigned to the local `held`, and handed to
+/// `probe_same` as an argument.
+fn picking() -> String {
+    let mut body = String::from("    <sce:var name=\"held\" type=\"string[16]\" init=\"''\"/>\n");
+    let mut number = 0;
+    let mut wrong_where = |body: &mut String, cond: &str| {
+        number += 1;
+        body.push_str(&format!(
+            "    <sce:if cond=\"{}\"><sce:return expr=\"{number}\"/></sce:if>\n",
+            attribute(cond)
+        ));
+    };
+    for (left, right) in algorithm_pairs() {
+        let (choice, want) = (chosen(left, right), wanted(left, right));
+        for cond in choice_conditions(left, right) {
+            wrong_where(&mut body, &cond);
+        }
+        body.push_str(&format!(
+            "    <sce:assign target=\"held\" expr=\"{}\"/>\n",
+            attribute(&choice)
+        ));
+        wrong_where(&mut body, &format!("held !== {want}"));
+        wrong_where(&mut body, &format!("!Same({choice}, {want})"));
+    }
+    body.push_str("    <sce:return expr=\"0\"/>\n");
+    algorithm(
+        "probe_pick",
+        "  <sce:import kind=\"algorithm\" src=\"probe_same.scxml\" as=\"Same\"/>\n",
+        &format!("{WORD_PARAM}{FLAG_PARAM}"),
+        "uint8",
+        &body,
+    )
+}
+
+/// The pair `k` of [`algorithm_pairs`] chosen by `flag` and returned, a
+/// text of at most 16 bytes, written into the caller's destination.
+fn choosing() -> String {
+    let mut body = String::new();
+    for (k, (left, right)) in algorithm_pairs().into_iter().enumerate() {
+        body.push_str(&format!(
+            "    <sce:if cond=\"k === {k}\"><sce:return expr=\"{}\"/></sce:if>\n",
+            attribute(&chosen(left, right))
+        ));
+    }
+    body.push_str("    <sce:return expr=\"''\"/>\n");
+    algorithm(
+        "probe_choose",
+        "",
+        &format!("{WORD_PARAM}{FLAG_PARAM}    <sce:param name=\"k\" type=\"uint8\"/>\n"),
+        "string[16]",
+        &body,
+    )
+}
+
 /// The documents of the generated crate, by their file names.
 fn documents() -> Vec<(&'static str, String)> {
-    vec![("probe_order.scxml", ordering())]
+    vec![
+        ("probe_order.scxml", ordering()),
+        ("probe_same.scxml", SAME.to_string()),
+        ("probe_pick.scxml", picking()),
+        ("probe_choose.scxml", choosing()),
+    ]
 }
 
 /// `documents` written into one directory, by their file names.
@@ -284,29 +413,88 @@ fn every_ordering_of_two_texts_reads_each_side_as_a_str() {
     );
 }
 
+/// A conditional of texts is one type in every place an algorithm reads it as
+/// a value: each arm that stands in place is lent, and where an arm is a text
+/// made where it is read, the arms are made owned and the whole is lent; a local
+/// assigned one makes each arm owned. Turns red where the conditional-of-texts
+/// arm of `rust_emit_value` (`sce-build/src/forge/expr.rs`) is taken out, or
+/// where `emit_rust_lent_text_choice` lends an arm that is a temporary.
+#[test]
+fn every_conditional_of_two_texts_is_one_type_where_it_is_read() {
+    let dir = fixture(&documents());
+    let (_, text) = unit(&dir.path().join("probe_pick.scxml"));
+    let code = compact(&text);
+    for held in [
+        // A parameter and a local, as an operand.
+        "(ifflag{&word[..]}else{&above[..]})==ifflag{\"rc\"}else{\"beta\"}",
+        // A parameter and a concatenation, made owned and lent whole.
+        "&(ifflag{word.to_string()}else{format!(\"{}{}\",word,\"~\").to_string()})[..]",
+        // A local and a literal, as a part of a concatenation.
+        "format!(\"{}{}\",ifflag{&above[..]}else{\"rc.1\"},\"|\")",
+        // A local assigned the choice owns each arm.
+        "held=ifflag{word.to_string()}else{above.to_string()};",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the algorithm:\n{text}");
+    }
+    assert!(
+        !code.contains("ifflag{word}else{above}"),
+        "a conditional of a `&str` and a `String` is written as it stands:\n{text}"
+    );
+}
+
 /// What the program of the generated crate prints: the answer of each call
 /// [`generated_program`] makes, separated by spaces.
 fn expected_run() -> String {
-    "0".to_string()
+    "0 0 0 0".to_string()
 }
 
 /// A program of the generated crate: it calls each algorithm and prints what it
-/// answers.
+/// answers. `probe_pick` is called under `flag` true and false; `probe_choose`
+/// is called for each pair under each, and the program answers the number of
+/// the first pair whose text is not the one chosen, or 0.
 fn generated_program(generated: &GeneratedCrate) -> String {
     let order = generated.call("probe_order");
+    let pick = generated.call("probe_pick");
+    let choose = generated.call("probe_choose");
+    let wanted: String = algorithm_pairs()
+        .iter()
+        .map(|(left, right)| format!("({:?}, {:?}), ", left.value, right.value))
+        .collect();
     format!(
         "{}\n\
+         fn chosen_wrong() -> usize {{\n\
+         \x20   let wanted: [(&str, &str); {pairs}] = [{wanted}];\n\
+         \x20   for (k, (yes, no)) in wanted.iter().enumerate() {{\n\
+         \x20       for (flag, want) in [(true, yes), (false, no)] {{\n\
+         \x20           let mut out = ::sce_portable_bytes::SceString::<16, ::sce_portable_bytes::Inline>::new();\n\
+         \x20           let at = u8::try_from(k).expect(\"a pair's number fits a byte\");\n\
+         \x20           {choose}({WORD:?}, flag, at, &mut out).expect(\"the text fits\");\n\
+         \x20           if out != *want {{\n\
+         \x20               return k + 1;\n\
+         \x20           }}\n\
+         \x20       }}\n\
+         \x20   }}\n\
+         \x20   0\n\
+         }}\n\
          fn main() {{\n\
-         \x20   let said: Vec<String> = vec![{order}({WORD:?}).to_string()];\n\
+         \x20   let said: Vec<String> = vec![\n\
+         \x20       {order}({WORD:?}).to_string(),\n\
+         \x20       {pick}({WORD:?}, true).to_string(),\n\
+         \x20       {pick}({WORD:?}, false).to_string(),\n\
+         \x20       chosen_wrong().to_string(),\n\
+         \x20   ];\n\
          \x20   println!(\"{{}}\", said.join(\" \"));\n\
          }}\n",
-        generated.modules
+        generated.modules,
+        pairs = algorithm_pairs().len(),
     )
 }
 
 /// The algorithms are generated, compiled and run: every comparison of every
-/// pair under every operator answers as Rust's own order of `str` does, so each
-/// answers 0 and not the number of the first comparison that did not.
+/// pair under every operator answers as Rust's own order of `str` does, and
+/// every conditional of every pair is read as the text it chooses, in every
+/// place it is read and returned, under `flag` true and false, so each call
+/// answers 0 and not the number of the first case that did not.
 #[test]
 fn the_generated_rust_of_every_pair_compiles_and_answers_as_str_does() {
     let Some(rustc) = sce_build::toolchain::require_any_or_skip(
@@ -466,12 +654,64 @@ impl Cases {
     }
 }
 
-/// Every case of the spliced program.
+/// `written` lowered for Rust where a place that owns a text is written.
+fn owned(written: &str) -> String {
+    transpile_into_owned(
+        written,
+        ExprTarget::Rust,
+        &texts_ctx(),
+        &HashMap::new(),
+        InferredType::Str,
+    )
+    .unwrap_or_else(|refused| panic!("`{written}` does not lower where it is owned: {refused}"))
+    .text
+}
+
+/// `written` lowered for Rust where a machine's bounded text is written from
+/// it, which copies it through its own constructor.
+fn copied(written: &str) -> String {
+    transpile_into_copied(
+        written,
+        ExprTarget::Rust,
+        &texts_ctx(),
+        &HashMap::new(),
+        InferredType::Str,
+    )
+    .unwrap_or_else(|refused| panic!("`{written}` does not lower where it is copied: {refused}"))
+    .text
+}
+
+/// Every case of the spliced program: each ordering of two of the five forms,
+/// and each pair of them chosen by `flag` and read by [`choice_conditions`],
+/// assigned to the `String` `held`, written into the machine's bounded text
+/// `copy` as a machine writes one, handed to `same` as an argument, and
+/// written into the destination `out` as a returned text is.
 fn spliced_cases() -> Cases {
     let forms: Vec<&Form> = FORMS.iter().chain(std::iter::once(&FIELD)).collect();
     let mut cases = Cases::new();
     for cond in ordering_conditions(&forms) {
         cases.push("", &lowered(&cond, InferredType::Bool));
+    }
+    for (left, right) in pairs(&forms) {
+        let choice = chosen(left, right);
+        for cond in choice_conditions(left, right) {
+            cases.push("", &lowered(&cond, InferredType::Bool));
+        }
+        let want = lowered(&wanted(left, right), InferredType::Str);
+        let value = lowered(&choice, InferredType::Str);
+        cases.push(
+            &format!("    held = {};\n", owned(&choice)),
+            &format!("held != ({want})"),
+        );
+        cases.push(
+            &format!("    copy = Held::within::<16>(&({}));\n", copied(&choice)),
+            &format!("copy != ({want})"),
+        );
+        cases.push("", &format!("!same({value}, {want})"));
+        cases.push(
+            &format!("    out.assign_str(&({value})).expect(\"the text fits\");\n"),
+            &format!("out != ({want})"),
+        );
     }
     cases
 }
@@ -492,7 +732,6 @@ fn spliced_program(cases: &Cases) -> String {
          \x20   let mut copy = Held::new();\n\
          \x20   let mut out = Held::new();\n\
          {cases}\
-         \x20   let _ = (same(word, &above), &held, &copy, &out);\n\
          \x20   0\n\
          }}\n\
          fn main() {{\n    println!(\"{{}} {{}}\", probe({WORD:?}, true), probe({WORD:?}, false));\n}}\n",
@@ -503,8 +742,9 @@ fn spliced_program(cases: &Cases) -> String {
 }
 
 /// Every case of the five forms, the `SceString` among them, lowered, spliced,
-/// compiled and run: each answers as the order of `str` does, so the program
-/// prints 0 under both values of `flag`.
+/// compiled and run: each ordering answers as the order of `str` does and each
+/// choice is read as the text it chooses wherever it is read or written, so
+/// the program prints 0 under both values of `flag`.
 #[test]
 fn every_form_a_machines_bounded_text_among_them_compiles_and_answers_as_str_does() {
     let Some(rustc) = sce_build::toolchain::require_any_or_skip(
