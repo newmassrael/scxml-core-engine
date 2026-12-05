@@ -26,6 +26,15 @@ impl ViewWork {
         self.written += rows;
     }
 
+    /// The work of this circuit and of `other`, a circuit it holds (a view it
+    /// reads, docs/adr/0151, D3), together.
+    pub fn plus(self, other: ViewWork) -> ViewWork {
+        ViewWork {
+            read: self.read + other.read,
+            written: self.written + other.written,
+        }
+    }
+
     /// The work done since `earlier`, a reading of the same circuit before
     /// this one.
     pub fn since(self, earlier: ViewWork) -> ViewWork {
