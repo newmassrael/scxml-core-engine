@@ -409,6 +409,245 @@ impl<'t> Translator<'t> {
     }
 }
 
+/// What a term a postcondition equates a chosen value to is, where it is one
+/// name alone: a parameter of the call, or a field of the world state read
+/// before the call, each by its document name.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Source {
+    Param(String),
+    Old(String),
+}
+
+/// A term a postcondition equates a value the call chooses to, read before
+/// that value is chosen ([`Translator::equated`]): its Rust text, its shape,
+/// and the name it is where it is one alone.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone)]
+pub(super) struct Equated {
+    pub(super) code: String,
+    pub(super) shape: Shape,
+    pub(super) source: Option<Source>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Translator<'_> {
+    /// The terms `clauses` equate `target` to, `result` or a field of the
+    /// world state the clauses read bare after the call: for every `==` in
+    /// any branch of any clause, outside `old`, with `target` alone on one
+    /// side, the other side; and with `target` on one side under `+` and `-`
+    /// of terms read before it is chosen, the other side with those terms moved
+    /// across, in the integers. A term is read before the value is chosen when
+    /// it reads the call's parameters, the world state inside `old`, the
+    /// seam's enumerations and literals, and, for a field, `result`, which a
+    /// world call chooses first. What the clauses equate `target` to only
+    /// through another value chosen with it is not among them.
+    pub(super) fn equated(
+        &self,
+        clauses: &[ContractClause],
+        target: &str,
+        reading: &Reading<'_>,
+    ) -> Result<Vec<Equated>, ForgeError> {
+        let mut out = Vec::new();
+        for clause in clauses {
+            let tree = parse_to_ast(&clause.cond).map_err(|_| {
+                refused(
+                    self.m,
+                    format!("the harness cannot read the condition `{}`", clause.cond),
+                )
+            })?;
+            self.equalities(&tree, target, reading, &clause.cond, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    /// The terms the equalities in `node` equate `target` to, into `out`.
+    fn equalities(
+        &self,
+        node: &TypedExpr,
+        target: &str,
+        reading: &Reading<'_>,
+        cond: &str,
+        out: &mut Vec<Equated>,
+    ) -> Result<(), ForgeError> {
+        match &node.kind {
+            // What `old` holds is the state before the call: no value the
+            // call chooses is equated inside it.
+            ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Ident(function) if function == OLD) => {
+                Ok(())
+            }
+            ExprKind::Binary { op, left, right } => {
+                if *op == BinOp::StrictEq {
+                    for (side, other) in [(left, right), (right, left)] {
+                        if self.settled(other, target, reading, true) {
+                            let term = self.term(other, reading, true, cond)?;
+                            let equated = Equated {
+                                code: term.code,
+                                shape: term.shape,
+                                source: self.source(other, reading),
+                            };
+                            self.isolate(side, equated, target, reading, cond, out)?;
+                        }
+                    }
+                }
+                self.equalities(left, target, reading, cond, out)?;
+                self.equalities(right, target, reading, cond, out)
+            }
+            ExprKind::Unary { operand, .. } => self.equalities(operand, target, reading, cond, out),
+            ExprKind::Conditional {
+                condition,
+                consequent,
+                alternate,
+            } => {
+                self.equalities(condition, target, reading, cond, out)?;
+                self.equalities(consequent, target, reading, cond, out)?;
+                self.equalities(alternate, target, reading, cond, out)
+            }
+            ExprKind::Call { args, .. } => {
+                for arg in args {
+                    self.equalities(arg, target, reading, cond, out)?;
+                }
+                Ok(())
+            }
+            ExprKind::Index { object, index } => {
+                self.equalities(object, target, reading, cond, out)?;
+                self.equalities(index, target, reading, cond, out)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// `other`, which `side` equals, as a term `target` equals: itself where
+    /// `side` is `target` alone, and where `side` adds or subtracts a term
+    /// read before `target` is chosen, `other` with that term moved across.
+    fn isolate(
+        &self,
+        side: &TypedExpr,
+        other: Equated,
+        target: &str,
+        reading: &Reading<'_>,
+        cond: &str,
+        out: &mut Vec<Equated>,
+    ) -> Result<(), ForgeError> {
+        if self.is_target(side, target, reading) {
+            out.push(other);
+            return Ok(());
+        }
+        let ExprKind::Binary { op, left, right } = &side.kind else {
+            return Ok(());
+        };
+        if !matches!(op, BinOp::Add | BinOp::Sub) || other.shape != Shape::Int {
+            return Ok(());
+        }
+        let subtract = *op == BinOp::Sub;
+        let (rest, code) = if self.settled(right, target, reading, true) {
+            // `rest + r == e` is `rest == e - r`; `rest - r == e` is
+            // `rest == e + r`.
+            let r = self.term(right, reading, true, cond)?.code;
+            let sign = if subtract { "+" } else { "-" };
+            (left, format!("({} {sign} {r})", other.code))
+        } else if self.settled(left, target, reading, true) {
+            // `l + rest == e` is `rest == e - l`; `l - rest == e` is
+            // `rest == l - e`.
+            let l = self.term(left, reading, true, cond)?.code;
+            let code = if subtract {
+                format!("({l} - {})", other.code)
+            } else {
+                format!("({} - {l})", other.code)
+            };
+            (right, code)
+        } else {
+            return Ok(());
+        };
+        let moved = Equated {
+            code,
+            shape: Shape::Int,
+            source: None,
+        };
+        self.isolate(rest, moved, target, reading, cond, out)
+    }
+
+    /// Whether `node` is `target` read after the call.
+    fn is_target(&self, node: &TypedExpr, target: &str, reading: &Reading<'_>) -> bool {
+        match &node.kind {
+            ExprKind::Ident(name) if name == RESULT => target == RESULT,
+            ExprKind::Ident(name) => name == target && !reading.params.contains_key(name),
+            _ => false,
+        }
+    }
+
+    /// Whether `node` is read before `target` is chosen (`Translator::equated`),
+    /// the fields of the world state read after the call where `now` says so.
+    fn settled(&self, node: &TypedExpr, target: &str, reading: &Reading<'_>, now: bool) -> bool {
+        match &node.kind {
+            ExprKind::BoolLit(_) | ExprKind::NumberLit(_) => true,
+            ExprKind::Ident(name) if name == RESULT => target != RESULT && reading.result.is_some(),
+            ExprKind::Ident(name) => {
+                reading.params.contains_key(name) || (!now && reading.bare.contains_key(name))
+            }
+            ExprKind::Member { object, .. } => {
+                matches!(&object.kind, ExprKind::Ident(alias) if self.enums.contains(alias))
+            }
+            ExprKind::Call { callee, args, .. } => {
+                let ExprKind::Ident(function) = &callee.kind else {
+                    return false;
+                };
+                let inside = if function == OLD {
+                    false
+                } else if function == LEN || function == SLICE {
+                    now
+                } else {
+                    return false;
+                };
+                args.iter()
+                    .all(|arg| self.settled(arg, target, reading, inside))
+            }
+            ExprKind::Unary { operand, .. } => self.settled(operand, target, reading, now),
+            ExprKind::Binary { left, right, .. } => {
+                self.settled(left, target, reading, now)
+                    && self.settled(right, target, reading, now)
+            }
+            ExprKind::Conditional {
+                condition,
+                consequent,
+                alternate,
+            } => {
+                self.settled(condition, target, reading, now)
+                    && self.settled(consequent, target, reading, now)
+                    && self.settled(alternate, target, reading, now)
+            }
+            ExprKind::Index { object, index } => {
+                self.settled(object, target, reading, now)
+                    && self.settled(index, target, reading, now)
+            }
+            _ => false,
+        }
+    }
+
+    /// The name `node` is, where it is a parameter alone or a field of the
+    /// world state alone inside `old`.
+    fn source(&self, node: &TypedExpr, reading: &Reading<'_>) -> Option<Source> {
+        match &node.kind {
+            ExprKind::Ident(name) if name != RESULT && reading.params.contains_key(name) => {
+                Some(Source::Param(name.clone()))
+            }
+            ExprKind::Call { callee, args, .. } => match (&callee.kind, args.as_slice()) {
+                (ExprKind::Ident(function), [value]) if function == OLD => match &value.kind {
+                    ExprKind::Ident(name)
+                        if !reading.params.contains_key(name)
+                            && reading.bare.contains_key(name) =>
+                    {
+                        Some(Source::Old(name.clone()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 /// A contract's condition on one line, as a message quotes it.
 pub(super) fn quoted(clause: &ContractClause) -> String {
     clause.cond.split_whitespace().collect::<Vec<_>>().join(" ")

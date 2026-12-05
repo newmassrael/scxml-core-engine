@@ -88,10 +88,23 @@ const KIT_FORGE: &[&str] = &[
     "../../../tests/forge/conformance/sim_host/latch.scxml",
 ];
 
-/// The seams of [`KIT_FORGE`] whose simulated world (docs/adr/0178, D6) the
-/// kit's machines that call them are run over, each written beside the seam's
-/// own unit.
-const KIT_SIMULATED: &[&str] = &["../../../tests/forge/conformance/sim_host/latch.scxml"];
+/// The standard library's link seam and the enumerations it answers with,
+/// generated beside the machines as the documents of [`FORGE`] are, for its
+/// simulated world, which a test calls call after call
+/// (a_simulated_world_answers_what_its_contract_admits_call_after_call).
+const LINK_FORGE: &[&str] = &[
+    "../../../stdlib/link/tx_result.scxml",
+    "../../../stdlib/seam/init_outcome.scxml",
+    "../../../stdlib/link/link_tx.scxml",
+];
+
+/// The seams of [`KIT_FORGE`] and [`LINK_FORGE`] whose simulated world
+/// (docs/adr/0178, D6) is written beside the seam's own unit: the kit's, which
+/// the kit's machines that call it are run over, and link_tx.
+const SIMULATED: &[&str] = &[
+    "../../../tests/forge/conformance/sim_host/latch.scxml",
+    "../../../stdlib/link/link_tx.scxml",
+];
 
 /// The machine of the kit whose host serves it an invocation type, which a
 /// machine's build declares (`compile_scxml_with_host_processors`), with the
@@ -180,6 +193,7 @@ fn main() {
         .iter()
         .chain(FORGE)
         .chain(KIT_FORGE)
+        .chain(LINK_FORGE)
         .chain(KIT_SERVED.iter().map(|(document, _)| document))
     {
         println!("cargo:rerun-if-changed={document}");
@@ -188,7 +202,8 @@ fn main() {
 
     generate_forge(FORGE, Path::new(&out_dir));
     generate_forge(KIT_FORGE, Path::new(&out_dir));
-    for seam in KIT_SIMULATED {
+    generate_forge(LINK_FORGE, Path::new(&out_dir));
+    for seam in SIMULATED {
         generate_simulated_world(seam, Path::new(&out_dir));
     }
     sce_build::compile_scxml_for_class(STATECHARTS, PlatformClass::Ap);

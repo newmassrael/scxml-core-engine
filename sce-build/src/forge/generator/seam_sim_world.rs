@@ -24,9 +24,10 @@
 //! data-independence argument of docs/adr/0156, D5 lets stand for all; and,
 //! of a fixed array, the arrays of one value of its element's domain. Beside
 //! them each candidate is tried at the call's arguments and at the world
-//! state's fields before the call, of its type, so an answer that copies one
-//! is among them. A handle is a fresh one, numbered by the world, or none
-//! where the result is optional.
+//! state's fields before the call, of its type, and at each term the
+//! postcondition equates it to (`seam_world`), so an answer that copies one,
+//! or that moves a counter, is among them. A handle is a fresh one, numbered
+//! by the world, or none where the result is optional.
 //!
 //! The unit is a sibling module of the seam's own unit, which it brings in
 //! whole; only a native build writes it, for a host that runs on `std`.
@@ -39,7 +40,6 @@ use super::seam_world::{literal_text, message, world_calls, world_state_fields, 
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
 use crate::forge::seam::{Below, Enumeration};
-use crate::forge::value_type::ValueType;
 use crate::formal::seam_model::{
     DEFAULT_BYTE_VALUES, DEFAULT_INT_VALUES, DEFAULT_MAX_BYTES_LENGTH,
 };
@@ -108,25 +108,6 @@ fn literal_ints(literal: &SeamLiteral, into: &mut BTreeSet<i128>) {
         }
         SeamLiteral::Bool(_) | SeamLiteral::Variant(_) | SeamLiteral::EmptyBytes => {}
     }
-}
-
-/// The values a candidate of the type `ty` is tried at beside its type's
-/// domain: each parameter of `call` of that type, then each field of the
-/// world state before the call of that type, in the order the document
-/// declares them.
-fn witnesses(m: &SeamModel, call: &SeamCall, ty: &ValueType) -> Vec<String> {
-    let params = call
-        .params
-        .iter()
-        .filter(|p| p.sce_type.value() == Some(ty))
-        .map(|p| format!("{}.clone()", snake(&p.name)));
-    let fields = m
-        .world
-        .state
-        .iter()
-        .filter(|f| &f.sce_type == ty)
-        .map(|f| format!("{OLD}.{}.clone()", snake(&f.name)));
-    params.chain(fields).collect()
 }
 
 /// The key of a member of an answer's text, after the members before it.
@@ -232,7 +213,10 @@ pub(super) fn render_seam_sim_world_rust(
                 Some(format!(
                     "sim_among::<{}>(&[{}])",
                     names.value(&l, ty),
-                    witnesses(m, call.call, ty).join(", ")
+                    call.witnesses
+                        .get(RESULT)
+                        .map(|witnesses| witnesses.join(", "))
+                        .unwrap_or_default()
                 )),
                 false,
             ),
@@ -281,7 +265,7 @@ pub(super) fn render_seam_sim_world_rust(
                 "ident": ident,
                 "local": local,
                 "ty": names.value(&l, &field.sce_type),
-                "witnesses": witnesses(m, call.call, &field.sce_type),
+                "witnesses": call.witnesses.get(name).cloned().unwrap_or_default(),
             }));
         }
         let admitted = if call.ensures.is_empty() {

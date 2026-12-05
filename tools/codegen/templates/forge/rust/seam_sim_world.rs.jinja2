@@ -47,10 +47,11 @@ pub trait SimDomain: SimAnswer + Clone + PartialEq + Sized {
 }
 
 /// The values of `T` the simulated world tries: its domain, then each of
-/// `witnesses` the domain does not hold, in order.
-pub fn sim_among<T: SimDomain>(witnesses: &[T]) -> Vec<T> {
+/// `witnesses` that is a value of `T` and that the domain does not hold, in
+/// order.
+pub fn sim_among<T: SimDomain>(witnesses: &[Option<T>]) -> Vec<T> {
     let mut all = T::domain();
-    for witness in witnesses {
+    for witness in witnesses.iter().flatten() {
         if !all.contains(witness) {
             all.push(witness.clone());
         }

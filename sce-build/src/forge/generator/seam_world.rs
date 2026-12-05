@@ -6,9 +6,10 @@
 //! item 4; docs/adr/0178, D6).
 //!
 //! A world call is read here as its precondition, the fields of the world
-//! state its postcondition names outside `old`, and its postcondition, each
-//! translated by `seam_contract` over the call's parameters, its result, the
-//! world state after the call (`self.state`) and before it (`old`). Two
+//! state its postcondition names outside `old`, its postcondition, and the
+//! values beside its type's domain each value the call chooses is tried at,
+//! each translated by `seam_contract` over the call's parameters, its result,
+//! the world state after the call (`self.state`) and before it (`old`). Two
 //! printers write that one reading: the Kani harness's world
 //! (`seam_harness`), which chooses any result and any value of each field
 //! named and assumes the postcondition, and the simulated world
@@ -20,11 +21,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::seam_contract::{param_shapes, quoted, Named, Reading, Shape, Translator};
+use super::seam_contract::{
+    param_shapes, quoted, Equated, Named, Reading, Shape, Source, Translator,
+};
 use super::seam_interface::{refused, snake, variant, RustNames, Scope};
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
 use crate::forge::seam::Enumeration;
+use crate::forge::value_type::ValueType;
 use crate::generator::Language;
 
 /// A string as a Rust string literal.
@@ -197,6 +201,10 @@ pub(super) struct WorldCall<'m> {
     pub(super) chosen: BTreeSet<String>,
     /// Each clause of its postcondition.
     pub(super) ensures: Vec<String>,
+    /// The values each value the call chooses is tried at beside its type's
+    /// domain ([`witnesses`]), by `result` and by the document names of the
+    /// fields in `chosen`.
+    pub(super) witnesses: BTreeMap<String, Vec<String>>,
 }
 
 impl WorldCall<'_> {
@@ -263,6 +271,21 @@ pub(super) fn world_calls<'m>(
             .map(|clause| translator.condition(clause, &reading))
             .collect::<Result<Vec<_>, ForgeError>>()?;
         let (chosen, _) = translator.named(&call.ensures, &world_names, &call.params)?;
+        let mut witnessed = BTreeMap::new();
+        if let Some(SeamType::Value(ty)) = &call.result {
+            let equated = translator.equated(&call.ensures, RESULT, &reading)?;
+            witnessed.insert(
+                RESULT.to_string(),
+                witnesses(m, l, names, call, ty, &equated),
+            );
+        }
+        for field in m.world.state.iter().filter(|f| chosen.contains(&f.name)) {
+            let equated = translator.equated(&call.ensures, &field.name, &reading)?;
+            witnessed.insert(
+                field.name.clone(),
+                witnesses(m, l, names, call, &field.sce_type, &equated),
+            );
+        }
         calls.push(WorldCall {
             call,
             ident: snake(&call.name),
@@ -271,7 +294,74 @@ pub(super) fn world_calls<'m>(
             requires,
             chosen,
             ensures,
+            witnesses: witnessed,
         });
     }
     Ok(calls)
+}
+
+/// The values a value of the type `ty` that `call` chooses is tried at
+/// beside its type's domain, each written as an `Option` of that type, none
+/// where it is no value of it: each parameter of the call of that type, then
+/// each field of the world state before the call of that type, in the order
+/// the document declares them, then each term of `equated`, what the call's
+/// postcondition equates the value to, that is not one of those. An integer
+/// term is reckoned in the integers and kept where it fits the type, not
+/// wrapped, and a byte string where the type's bound holds it. A boolean and
+/// an enumeration are tried at every value of theirs already, and a fixed
+/// array at the arrays of one value and the parameters and fields of its type.
+fn witnesses(
+    m: &SeamModel,
+    l: &LangCtx,
+    names: &RustNames,
+    call: &SeamCall,
+    ty: &ValueType,
+    equated: &[Equated],
+) -> Vec<String> {
+    let rust = names.value(l, ty);
+    let mut out = Vec::new();
+    for p in call
+        .params
+        .iter()
+        .filter(|p| p.sce_type.value() == Some(ty))
+    {
+        once(&mut out, format!("Some({}.clone())", snake(&p.name)));
+    }
+    for f in m.world.state.iter().filter(|f| &f.sce_type == ty) {
+        once(&mut out, format!("Some({OLD}.{}.clone())", snake(&f.name)));
+    }
+    let shape = Shape::of_value(ty);
+    for term in equated {
+        let named = match &term.source {
+            Some(Source::Param(name)) => call
+                .params
+                .iter()
+                .any(|p| &p.name == name && p.sce_type.value() == Some(ty)),
+            Some(Source::Old(name)) => m
+                .world
+                .state
+                .iter()
+                .any(|f| &f.name == name && &f.sce_type == ty),
+            None => false,
+        };
+        if named || term.shape != shape {
+            continue;
+        }
+        match shape {
+            Shape::Int => once(&mut out, format!("<{rust}>::try_from({}).ok()", term.code)),
+            Shape::Bytes => once(
+                &mut out,
+                format!("<{rust}>::from_slice({}).ok()", term.code),
+            ),
+            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle => {}
+        }
+    }
+    out
+}
+
+/// `code` pushed onto `out` where `out` does not hold it yet.
+fn once(out: &mut Vec<String>, code: String) {
+    if !out.contains(&code) {
+        out.push(code);
+    }
 }

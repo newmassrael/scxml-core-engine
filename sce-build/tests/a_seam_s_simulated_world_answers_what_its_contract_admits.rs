@@ -12,8 +12,13 @@
 //!   reading of the call, two printers.
 //! - The values it tries are the contract module's (`IntValues`,
 //!   `ByteValues`, `MaxBytesLength`), each candidate beside the call's
-//!   arguments and the world state's fields before the call of its type; a
-//!   field the postcondition does not name keeps its value.
+//!   arguments and the world state's fields before the call of its type, and
+//!   beside each term the postcondition equates it to, an integer reckoned in
+//!   the integers and kept where it fits the type; a field the postcondition
+//!   does not name keeps its value. That a world that counts answers its
+//!   success call after call is held where the world is compiled
+//!   (`backends/rust/world`,
+//!   a_simulated_world_answers_what_its_contract_admits_call_after_call).
 //! - A handle result is a fresh handle the world numbers, or none where it is
 //!   optional; an answer is written as `{"result": .., "<field>": ..}`, the
 //!   fields in the order the document declares them, and the host is handed
@@ -80,7 +85,8 @@ fn probe(body: &str) -> (tempfile::TempDir, PathBuf) {
 /// Red if the simulated world reads `transmit` otherwise than the harness's
 /// world does: its postcondition is the conjunction of the conditions the
 /// harness assumes, translated once (`seam_world`), and its precondition and
-/// named fields are the harness's too.
+/// named fields are the harness's too; or if `frames` is not tried at the
+/// count one above the last, which its postcondition equates it to.
 #[test]
 fn the_simulated_world_of_link_tx_keeps_the_answers_the_harness_assumes() {
     let simulated = sim_world(&link_tx()).expect("link_tx has a simulated world");
@@ -146,8 +152,12 @@ fn the_simulated_world_of_link_tx_keeps_the_answers_the_harness_assumes() {
             "    fn transmit(&mut self, bytes: &LinkTxBytesFrameMax) -> tx_result::TxResult {",
             "        let old = self.state.clone();",
             "        for result in sim_among::<tx_result::TxResult>(&[]) {",
-            "        for chosen_sent in sim_among::<LinkTxBytesFrameMax>(&[bytes.clone(), old.sent.clone()]) {",
+            "        for chosen_sent in sim_among::<LinkTxBytesFrameMax>(&[Some(bytes.clone()), \
+             Some(old.sent.clone())]) {",
             "        self.state.sent = chosen_sent;",
+            "        for chosen_frames in sim_among::<u64>(&[Some(old.frames.clone()), \
+             <u64>::try_from(((old.frames as i128) + 1i128)).ok()]) {",
+            "        self.state.frames = chosen_frames;",
             r#"            text.push_str("\"result\": ");"#,
             "            SimAnswer::write(&result, &mut text);",
             r#"            text.push_str(", \"sent\": ");"#,
@@ -168,8 +178,9 @@ fn the_simulated_world_of_link_tx_keeps_the_answers_the_harness_assumes() {
 
 /// Red if a precondition is not asserted as the harness asserts it, a field
 /// the postcondition names is not chosen, an integer the seam's initial values
-/// write is not tried, a handle result is not a fresh one, or a call of no
-/// result writes one.
+/// write is not tried, a term the postcondition equates a field to with a
+/// number moved across (`lent + 1 === old(lent)`) is not tried, a handle
+/// result is not a fresh one, or a call of no result writes one.
 #[test]
 fn every_form_is_answered_from_the_contract_module_s_values() {
     let simulated = sim_world(&every_form()).expect("every_form has a simulated world");
@@ -181,7 +192,9 @@ fn every_form_is_answered_from_the_contract_module_s_values() {
             "    type FrameBuffer = FrameBufferHandle;",
             "    fn borrow(&mut self) -> Option<Self::FrameBuffer> {",
             "        for result in vec![None, Some(FrameBufferHandle(self.handles))] {",
-            "        for chosen_lent in sim_among::<u8>(&[old.lent.clone()]) {",
+            "        for chosen_lent in sim_among::<u8>(&[Some(old.lent.clone())]) {",
+            "        for chosen_lent in sim_among::<u8>(&[Some(old.lent.clone()), \
+             <u8>::try_from(((old.lent as i128) - 1i128)).ok()]) {",
             "        if (((self.state.lent as i128) >= (old.lent as i128))) {",
             "        self.handles += 1;",
             "    fn release(&mut self, buffer: Self::FrameBuffer) {",
