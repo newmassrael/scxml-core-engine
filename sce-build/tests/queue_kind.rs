@@ -1771,6 +1771,52 @@ fn a_segmented_queue_emits_a_python_module_over_the_single_lock_segment_list() {
 
 // ─── Kotlin emit ───
 
+/// ADR 0157 D3 on Kotlin: a ring row is the runtime's `LockedRing` or
+/// `SequentialRing` over the element, built with the document's policy, over its
+/// own slots and over lent ones.
+#[test]
+fn a_kotlin_ring_row_names_the_runtimes_ring_and_the_documents_policy() {
+    let xml = queue_doc(
+        "frame_queue",
+        "many",
+        "one",
+        "blocking",
+        r#"<sce:bounded capacity="4"/><sce:on-full>evict-oldest</sce:on-full><sce:closable/>"#,
+    );
+    let code = compile_for(Language::Kotlin, &xml, "frame_queue.scxml")
+        .expect("a locked ring emits on Kotlin");
+    for line in [
+        "import com.sce.forge.runtime.queue.LockedRing\n",
+        "import com.sce.forge.runtime.queue.OnFull\n",
+        "const val CAPACITY: Int = 4\n",
+        "val ON_FULL: OnFull = OnFull.EvictOldest\n",
+        "const val ON_FULL_WORD: String = \"evict-oldest\"\n",
+        "const val CLOSABLE: Boolean = true\n",
+        "typealias FrameQueue = LockedRing<RxEvent>\n",
+        "fun newFrameQueue(): FrameQueue = LockedRing(CAPACITY, ON_FULL)\n",
+        "fun newFrameQueueOver(slots: Array<Any?>, capacity: Int): FrameQueue? =\n    LockedRing.over(slots, capacity, ON_FULL)\n",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    let xml = queue_doc(
+        "frame_queue",
+        "one",
+        "one",
+        "wait-free",
+        r#"<sce:bounded capacity="8"/><sce:on-full>drop-newest</sce:on-full><sce:sharing>owner</sce:sharing>"#,
+    );
+    let code = compile_for(Language::Kotlin, &xml, "frame_queue.scxml")
+        .expect("a sequential ring emits on Kotlin");
+    for line in [
+        "typealias FrameQueue = SequentialRing<RxEvent>\n",
+        "val ON_FULL: OnFull = OnFull.DropNewest\n",
+        "const val CLOSABLE: Boolean = false\n",
+        "const val PUSH_PROGRESS: String = \"wait-free\"\n",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+}
+
 #[test]
 fn a_lamport_ring_emits_a_kotlin_file_over_the_spsc_runtime_and_no_ring_constants() {
     let xml = queue_doc(
