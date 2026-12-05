@@ -422,16 +422,21 @@ refuse may be made in one of those files, which the mutant names (`in`): a lemma
 something by a change of the specification it refuses, as a contract does by a change of the code.
 
 The bodies of a seam are `seams.json`'s, judged by `sce-codegen formal seams --manifest docs/formal/seams.json`
-(docs/adr/0170, the amendment of order step 3) with the pinned Kani. An implementation names its seam document, its
+(docs/adr/0170, the amendment of order step 3) with the pinned Kani, and the body of a pure seam with the pinned Verus
+beside it (the amendment in order step 7). An implementation names its seam document, its
 lane (`rust`; `c11` is refused by name until order step 4), its crate, its type, the file of its body and the module of
 the seam's generated interface. The judge judges each in a copy of the work tree of its own, whose copy of the body's
 file holds the harness written from the seam's contracts as its child module: it reads the body against the condition
 that makes the bounded proof a proof of the body (D5) as the pinned toolchain expands it, refusing a body it does not
 admit (`formal/seam-harness-incomplete`), then proves the init and each operation and requires every cover of an
 enumerated result to be reached (`formal/verdict`). Each mutant, a change of the body that breaks what a user relies
-on, must be refused by the condition, a harness or a cover. A body whose every verdict held is kept in the discharge
-cache under `kani` and is not run again while what it reads is the same; a mutant is judged on every run. `--list`
-names every seam document of the tree and each implementation of it. The first seam is `stdlib/link/link_tx.scxml`,
+on, must be refused by the condition, a harness or a cover. A pure seam, one with no abstract state and no world, is a
+function of its arguments: from its contracts the generator also writes a Verus specification, each operation a
+function of its parameters whose body is the body's block as its file writes it, and Verus must verify it with nothing
+taken on trust (`specified`); each mutant the condition admits must be refused by Verus too. A body whose every
+verdict held is kept in the discharge cache under `kani`, and a specification that verified under `verus`, and
+neither is run again while what it reads is the same; a mutant is judged on every run. `--list` names every seam
+document of the tree and each implementation of it with the checkers that judge it, `kani` or `kani,verus`. The first seam is `stdlib/link/link_tx.scxml`,
 whose bodies `PassThroughLinkTx`, `CopyingLinkTx` and `BlockingLinkTx` the Link runtime gives
 (`backends/rust/link-runtime/src/link_tx_bodies.rs`). The second is `backends/rust/seam-conformance/documents/stock.scxml`,
 whose body `ShelfStock` (`backends/rust/seam-conformance/src/stock_bodies.rs`) the statechart `shop.scxml` beside it
@@ -445,10 +450,13 @@ refuses it. The fourth is `backends/rust/seam-conformance/documents/label.scxml`
 byte string (the amendment for a call that carries a byte string and a text): its body `PrintedLabel`
 (`backends/rust/seam-conformance/src/label_bodies.rs`) hands the world each value as it was lent, the statechart
 `desk.scxml` beside it passes each to it and takes each back, and a body that answers an empty title is refused by the
-postcondition that a title is at least as long as the name it titles. The manifest's `statecharts` names the statecharts the repository runs, and the judge lists each premise
-of one that no seam covers: an `<sce:action>` of a statechart that imports no seam, a host-run `<invoke>` of another
-type than `sce:seam`, and a seam imported with no implementation declared. A premise is reported, not refused. The gate
-`formal-seams` runs the judge, in the lane `formal-seams.yml`.
+postcondition that a title is at least as long as the name it titles. The fifth is the pure seam
+`backends/rust/seam-conformance/documents/measure.scxml`, whose body `Ruler`
+(`backends/rust/seam-conformance/src/measure_bodies.rs`) Kani proves and Verus verifies. The manifest's `statecharts`
+names the statecharts the repository runs, and the judge lists each premise of one that no seam covers: an
+`<sce:action>` of a statechart that imports no seam, a host-run `<invoke>` of another type than `sce:seam`, and a seam
+imported with no implementation declared. A premise is reported, not refused. The gate `formal-seams` runs the judge, in
+the lane `formal-seams.yml`.
 
 What a check says (a promise, a property, a contract, what a run must answer, a seam document an implementation is held
 to, an implementation of `seams.json` and a change of its body it must refuse) is changed by a commit of its own with its

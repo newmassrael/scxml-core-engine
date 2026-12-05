@@ -100,6 +100,31 @@
           "to": "        let _ = world.print(name, code);\n        LabelText16::new()\n"
         }
       ]
+    },
+    {
+      "seam": "backends/rust/seam-conformance/documents/measure.scxml",
+      "lane": "rust",
+      "crate": "backends/rust/seam-conformance",
+      "type": "Ruler",
+      "file": "backends/rust/seam-conformance/src/measure_bodies.rs",
+      "interface": "crate::generated::measure",
+      "mutants": [
+        {
+          "breaks": "a span is measured from the higher mark down, below zero",
+          "from": "        high - low\n",
+          "to": "        low - high\n"
+        },
+        {
+          "breaks": "two bytes are added in a byte, which overflows",
+          "from": "        a as u16 + b as u16\n",
+          "to": "        (a + b) as u16\n"
+        },
+        {
+          "breaks": "a total answers one more than the sum",
+          "from": "        a as u16 + b as u16\n",
+          "to": "        a as u16 + b as u16 + 1\n"
+        }
+      ]
     }
   ],
   "statecharts": [
