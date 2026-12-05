@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The dynamic truncation of a one-time password's tag (RFC 4226 section 5.3,
+  "DT"): the low four bits of the tag's last byte are an offset, and the four
+  bytes from there, the most significant first, with the top bit cleared, are
+  a number of at most 31 bits. A code of d digits is that number modulo
+  10^d, which the caller takes, so one truncation serves every length.
+
+  The tag of HMAC-SHA-1 is 20 bytes and the offset at most 15, so the four
+  bytes are inside it. A shorter tag gives the bytes it holds from the offset
+  and an empty one the number 0: every read is proved inside the tag, and the
+  document declares no failure of its own.
+
+  Vector (RFC 4226 section 5.4): the tag
+  1f8698690e02ca16618550ef7f19da8e945b555a has offset 10 and the number
+  0x50ef7f19, 1357872921.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="hotp_truncate" version="1.0">
+  <sce:signature>
+    <sce:param name="tag" type="bytes"/>
+    <sce:return type="uint32"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="n" type="uint32" init="len(tag)"/>
+    <sce:var name="offset" type="uint32" init="0"/>
+    <sce:if cond="n &gt; 0">
+      <sce:assign target="offset" expr="tag[n - 1] &amp; 15"/>
+    </sce:if>
+    <sce:var name="number" type="uint32" init="0"/>
+    <sce:var name="i" type="uint32" init="offset"/>
+    <sce:while cond="i &lt; offset + 4 &amp;&amp; i &lt; n">
+      <sce:assign target="number" expr="(number &lt;&lt; 8) | tag[i]"/>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="number &amp; 2147483647"/>
+  </sce:body>
+</scxml>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A code a person gives `static_host_totp.scxml` to verify (docs/adr/0193,
+  D8 item 2): the number its authenticator shows, read as an integer, so a
+  code that starts with zeros is the number its digits spell.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_totp_attempt"
+       sce:event-name="totp.attempt">
+  <datamodel>
+    <data id="code" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>
