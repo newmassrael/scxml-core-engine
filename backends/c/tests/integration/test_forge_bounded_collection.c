@@ -175,16 +175,18 @@ static void foreach_visits_live_elements_only(void) {
     local_sub_table_t t;
     local_sub_table_init(&t);
 
-    local_sub_table_handle_t to_remove;
-    for (uint32_t i = 1u; i <= 4u; ++i) {
+    // The middle entry's handle is the result of its own insert, so the
+    // remove below names the entry that insert placed and no other.
+    const subscription_entry_t first = entry(1u);
+    CHECK(local_sub_table_insert(&t, &first).ok, "setup inserts must succeed");
+    const subscription_entry_t middle = entry(2u);
+    const local_sub_table_insert_result_t inserted = local_sub_table_insert(&t, &middle);
+    CHECK(inserted.ok, "setup inserts must succeed");
+    for (uint32_t i = 3u; i <= 4u; ++i) {
         const subscription_entry_t e = entry(i);
-        local_sub_table_insert_result_t r = local_sub_table_insert(&t, &e);
-        CHECK(r.ok, "setup inserts must succeed");
-        if (i == 2u) {
-            to_remove = r.handle;
-        }
+        CHECK(local_sub_table_insert(&t, &e).ok, "setup inserts must succeed");
     }
-    CHECK(local_sub_table_remove(&t, to_remove), "removing the middle element must succeed");
+    CHECK(local_sub_table_remove(&t, inserted.handle), "removing the middle element must succeed");
 
     seen_count = 0u;
     seen_sum = 0u;
