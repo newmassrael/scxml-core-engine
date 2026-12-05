@@ -90,6 +90,31 @@ fn rust_sums_a_floating_column_exactly_and_keeps_its_least_and_greatest() {
     );
 }
 
+/// Two joins, the second a left one, a filter, a group with a count and a
+/// nest, and an order cut at three: each table has its method, each join its
+/// state with the aliases of its right side, and the nest its rows first, as
+/// its record declares them.
+#[test]
+fn rust_prints_the_circuit_of_two_joins_a_group_and_a_nest() {
+    let unit = rust_unit("open_board.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "pub fn tasks<SceStorage: ::sce_portable_bytes::ListStorage>(&mut self, key: &u64,",
+            "pub fn projects<SceStorage: ::sce_portable_bytes::ListStorage>(&mut self, key: &u64,",
+            "pub fn people<SceStorage: ::sce_portable_bytes::ListStorage>(&mut self, key: &u64,",
+            "vm::Join::new(false, 1)",
+            "vm::Join::new(true, 1)",
+            "vm::JoinRule { left_on: &left_on, right_on: &right_on, on: &on, key: &key }",
+            "vm::Aggregate::Count",
+            "bound: 5, rows_first: true }",
+            "vm::Cut::new(3)",
+            "fn atom_of_person<SceStorage: ::sce_portable_bytes::ListStorage>(record: &super::person::PersonPayload::<SceStorage>) -> Atom {",
+            "fn board_row_of_atom<SceStorage: ::sce_portable_bytes::ListStorage>(atom: &Atom) -> super::board_row::BoardRowPayload::<SceStorage> {",
+        ],
+    );
+}
+
 /// A view with a viewer is lifted over its viewers, who are persons, and the
 /// Rust lane refuses it by name rather than print a circuit of none.
 #[test]
