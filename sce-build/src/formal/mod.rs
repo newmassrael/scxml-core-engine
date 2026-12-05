@@ -78,6 +78,9 @@
 //!   outside the observations of one (ADR 0190).
 //! - [`observed`]: the trace module of a run seen from outside, and the values
 //!   its observations are as the model holds them (ADR 0190, D2 to D6).
+//! - [`snowcat`]: the types of Apalache's type system as a module's
+//!   annotations write them, by which the judge writes a value as Apalache
+//!   reads it.
 //! - [`schedules`]: the judge of a simulation host's schedules, the door of
 //!   each run a behaviour of the promise it is held to (ADR 0178, D7).
 //! - [`outside`]: the events a manifest states may come from outside a
@@ -114,6 +117,7 @@ pub mod seam_rule;
 pub mod seam_rule_c11;
 pub mod seam_verus;
 pub mod seams;
+pub mod snowcat;
 mod static_terms;
 pub mod storm;
 pub mod symbolic;
