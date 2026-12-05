@@ -1,0 +1,47 @@
+# Mutation cases for "an algorithm reads a text byte by byte" (docs/adr/0166,
+# "Decided while building", the items of ADR 0192 D5: a text read at an index).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/an_algorithm_reads_a_text_byte_by_byte.cases`.
+#
+# In an algorithm, `text[i]` is the byte at `i` of the text's UTF-8, read
+# through the byte view a text handed to a byte string parameter is read
+# through; the interval analysis relates the index to the length of the text the
+# view is of, so a read under `i < len(text)` is proved; and a lane that does not
+# read a byte of a text refuses the read by name. The judge is
+# `an_algorithm_reads_a_text_byte_by_byte`. The mutants take one decision away
+# each:
+#
+#   a text read at an index is no byte view;
+#   every lane reads a byte of a text;
+#   the view of a text is no collection the analysis relates an index to.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test an_algorithm_reads_a_text_byte_by_byte
+mutation_targets sce-build/src/forge/expr.rs sce-build/src/forge/int_ranges.rs
+mutation_oracles sce-build/tests/an_algorithm_reads_a_text_byte_by_byte.rs
+
+# The text stays a text, and an index of a text is refused on every lane as an
+# index of what holds nothing.
+mutation_case "a text read at an index is no byte view" <<'PY'
+edit("sce-build/src/forge/expr.rs",
+     "            if ctx.project_str_args_as_bytes_view && object.ty == InferredType::Str {\n",
+     "            if false && ctx.project_str_args_as_bytes_view && object.ty == InferredType::Str {\n")
+PY
+
+# A lane whose text is no array of its UTF-8 bytes is handed the read.
+mutation_case "every lane reads a byte of a text" <<'PY'
+edit("sce-build/src/forge/expr.rs",
+     "        if matches!(object.kind, ExprKind::BytesView { .. }) {\n            let lane = match target.language() {\n",
+     "        if false && matches!(object.kind, ExprKind::BytesView { .. }) {\n            let lane = match target.language() {\n")
+PY
+
+# The read is no longer proved inside the text, so the algorithm that declares
+# no failure is refused.
+mutation_case "the view of a text is no collection the analysis relates an index to" <<'PY'
+edit("sce-build/src/forge/int_ranges.rs",
+     "        ExprKind::BytesView { source, .. } => name_of(source),\n        _ => name_of(node),\n",
+     "        _ => name_of(node),\n")
+PY

@@ -1544,7 +1544,10 @@ pub struct TypeCtx<'a> {
     /// assumes the algorithm-kind string representation (a codec
     /// `&str` / `std::string` / `char[N]+_len` field), so leaving it
     /// `false` everywhere else keeps codec / procedure expression
-    /// inference byte-identical to pre-W-project.
+    /// inference byte-identical to pre-W-project. A text the body reads at an
+    /// index is projected the same way, so `text[i]` is the byte at `i` of
+    /// its UTF-8 (docs/adr/0187, D1), on the lanes
+    /// [`crate::forge::codegen_matrix::ALGORITHM_TEXT_BYTE_READ_BACKENDS`] lists.
     ///
     /// [`ExprKind::BytesView`]: crate::forge::expr::ExprKind::BytesView
     /// [`infer_types`]: crate::forge::expr::infer_types

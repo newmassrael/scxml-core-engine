@@ -992,6 +992,7 @@ fn resolve_then_rename(
     // fragment of no type.
     reject_unlowered_optional(ast, target)?;
     reject_unserved_text_tests(ast, target)?;
+    reject_unserved_text_reads(ast, target)?;
     // docs/adr/0188, D6: the bound of each normal form's text, read while each
     // place is still the name the author wrote.
     if matches!(target, ExprTarget::Rust) {
@@ -4009,6 +4010,46 @@ fn reject_unserved_text_tests(expr: &TypedExpr, target: ExprTarget) -> Result<()
     }
     for child in expr_children(expr) {
         reject_unserved_text_tests(child, target)?;
+    }
+    Ok(())
+}
+
+/// Refuse a text read at an index, the byte view [`infer_types`] makes of it in
+/// an algorithm, on a lane that does not read one
+/// ([`crate::forge::codegen_matrix::ALGORITHM_TEXT_BYTE_READ_BACKENDS`]), by
+/// name and at the read, before any emitter spells it: a lane whose text is no
+/// array of its UTF-8 bytes would read a code unit or a character there.
+fn reject_unserved_text_reads(expr: &TypedExpr, target: ExprTarget) -> Result<(), Refusal> {
+    use crate::forge::codegen_matrix::ALGORITHM_TEXT_BYTE_READ_BACKENDS;
+    if target
+        .language()
+        .is_some_and(|language| ALGORITHM_TEXT_BYTE_READ_BACKENDS.contains(&language))
+    {
+        return Ok(());
+    }
+    if let ExprKind::Index { object, .. } = &expr.kind {
+        if matches!(object.kind, ExprKind::BytesView { .. }) {
+            let lane = match target.language() {
+                Some(language) => language.canonical_name().to_string(),
+                None => "Interpreter".to_string(),
+            };
+            let served: Vec<&'static str> = ALGORITHM_TEXT_BYTE_READ_BACKENDS
+                .iter()
+                .map(|language| language.canonical_name())
+                .collect();
+            return Err(ExprError::UnsupportedConstruct {
+                construct: format!(
+                    "a byte of a text read at an index, on the {lane} lane: the lanes that \
+                     serve it are {}",
+                    served.join(", ")
+                ),
+                observed: None,
+            }
+            .at(expr.span.clone()));
+        }
+    }
+    for child in expr_children(expr) {
+        reject_unserved_text_reads(child, target)?;
     }
     Ok(())
 }
@@ -8175,6 +8216,14 @@ pub(crate) fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
         ExprKind::Index { object, index } => {
             infer_types(object, ctx);
             infer_types(index, ctx);
+            // A text an algorithm reads at an index is read as the bytes of
+            // its UTF-8, the bytes `len` of the text counts (docs/adr/0187,
+            // D1): its byte view, as a text handed to a byte string parameter
+            // is, and the element of that view is a byte. Only the algorithm
+            // kind projects; a statechart's text is indexed nowhere.
+            if ctx.project_str_args_as_bytes_view && object.ty == InferredType::Str {
+                project_str_as_bytes_view(object, ctx);
+            }
             match object.ty {
                 InferredType::Bytes | InferredType::BytesBuffer => InferredType::Int {
                     signed: false,
