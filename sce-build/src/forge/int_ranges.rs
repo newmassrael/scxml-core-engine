@@ -1307,7 +1307,7 @@ impl Analysis<'_, '_> {
                 self.eval(object, expr, spelling, env);
                 let i = self.eval(index, expr, spelling, env);
                 let non_negative = i.is_some_and(|i| i.lo >= 0);
-                let in_range = match name_of(object) {
+                let in_range = match collection_name_of(object) {
                     // A value read at a key of a map is read inside it where a
                     // guard holds the key (docs/adr/0108, D3 and D6).
                     Some(m) if self.is_keyed(&m) => {
@@ -1640,6 +1640,17 @@ fn name_of(node: &TypedExpr) -> Option<String> {
         ExprKind::Ident(n) | ExprKind::Raw(n) => Some(n.clone()),
         ExprKind::Member { .. } => member_key(node),
         _ => None,
+    }
+}
+
+/// The name of the collection an index reads: the name of a list, a byte
+/// string or a table, and of a text read at an index through its byte view,
+/// which is as long as the bytes `len` of the text counts (docs/adr/0187, D1),
+/// so an index proved below that length is inside the view.
+fn collection_name_of(node: &TypedExpr) -> Option<String> {
+    match &node.kind {
+        ExprKind::BytesView { source, .. } => name_of(source),
+        _ => name_of(node),
     }
 }
 

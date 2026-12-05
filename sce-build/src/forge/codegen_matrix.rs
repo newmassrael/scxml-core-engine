@@ -671,6 +671,19 @@ pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] = &[
     Language::Swift,
 ];
 
+/// The backends that lower a byte of a text an algorithm reads at an index,
+/// `text[i]`: the `uint8` at `i` of the text's UTF-8, the bytes `len` of the
+/// text counts (docs/adr/0187, D1), read through the byte view a text handed to
+/// a byte string parameter is read through, and checked or proved as any index
+/// is. A backend joins this list in the change that gives it that read; a
+/// backend not listed, and the Interpreter's ECMAScript lowering, refuse the
+/// read by name where its expression is lowered
+/// (`expression/unsupported-construct`), since a text there is no array of its
+/// UTF-8 bytes and an index of it would read a code unit or a character.
+///
+/// Rust reads the byte from `str::as_bytes`, the view the text already is.
+pub const ALGORITHM_TEXT_BYTE_READ_BACKENDS: &[Language] = &[Language::Rust];
+
 /// The backends that lower an algorithm over a list of the values of an enum,
 /// `list<enum:E>` (SCE_FORGE.md §4.12): a read-only parameter, a buffer local
 /// and a return, each element in the type the enum's own document declares,
