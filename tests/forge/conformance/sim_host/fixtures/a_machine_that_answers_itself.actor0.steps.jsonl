@@ -1,9 +1,9 @@
-{"kind": "start", "entered": ["on"], "configuration": ["on"]}
-{"kind": "external", "event": "spin", "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"]}
-{"kind": "external", "event": "spin", "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"]}
-{"kind": "external", "event": "spin", "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"]}
-{"kind": "external", "event": "spin", "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"]}
-{"kind": "external", "event": "spin", "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"]}
-{"kind": "external", "event": "spin", "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"]}
-{"kind": "external", "event": "spin", "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"]}
-{"kind": "external", "event": "spin", "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"]}
+{"kind": "start", "entered": ["on"], "configuration": ["on"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "spin", "data": null, "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "spin", "data": null, "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "spin", "data": null, "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "spin", "data": null, "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "spin", "data": null, "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "spin", "data": null, "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "spin", "data": null, "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "spin", "data": null, "fired": [{"source": "on", "index": 0}], "exited": [], "entered": [], "configuration": ["on"], "datamodel": {}, "called": []}

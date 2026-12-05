@@ -24,12 +24,22 @@
 //! events, its moments and its host's answers, so each lane that replays the
 //! inputs must take the same steps; one that does not is a defect of the
 //! model, the generator or the lane, and is not a verdict about the document.
+//!
+//! Each step says the data too (docs/adr/0156, D17), in the saved form, read
+//! by the kinds the document's model holds them in ([`ModelTables`]): the
+//! datamodel after it, of a `sce-static` document, whose lanes write it; the
+//! data of the event it took, and of each event the environment put on a
+//! queue; and the calls of the host it made, from `told`.
 
 use std::collections::BTreeMap;
 
+use serde_json::{Map, Value as Json};
+
 use super::document_flat::ACTIVE;
-use super::document_model::state_of_field;
-use crate::run_trace::{Fired, Input, InputKind, Microstep, RunTrace, Step};
+use super::document_model::{
+    call_of_tag, case_of_tag, event_of_tag, state_of_field, Held, ModelTables,
+};
+use crate::run_trace::{Called, Fired, Input, InputKind, Microstep, RunTrace, Said, Step};
 
 /// The lane a scenario names: the model made the run, and no lane did.
 pub const MODEL_LANE: &str = "model";
@@ -215,11 +225,18 @@ fn action_of(header: &str) -> Option<String> {
     (!name.is_empty() && !inner.starts_with("Initial predicate")).then_some(name)
 }
 
-/// `behaviour` as a scenario: its steps, the inputs its environment gave and
-/// the cycle it ends in. `rows` is each row of the machine's transitions,
-/// from 1, as [`super::properties::PropertiesModule::rows`] names it.
-pub fn scenario(behaviour: &Behaviour, rows: &[Option<Fired>]) -> Result<RunTrace, String> {
+/// `behaviour` as a scenario: its steps with what each says of the data, the
+/// inputs its environment gave and the cycle it ends in. `rows` is each row
+/// of the machine's transitions, from 1, as
+/// [`super::properties::PropertiesModule::rows`] names it, and `tables` the
+/// machine's model, whose kinds the data are written by.
+pub fn scenario(
+    behaviour: &Behaviour,
+    rows: &[Option<Fired>],
+    tables: &ModelTables,
+) -> Result<RunTrace, String> {
     let mut steps: Vec<Step> = Vec::new();
+    let mut said: Vec<Said> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
     let mut cycle = (behaviour.back_to == Some(0)).then_some(0);
     for (at, state) in behaviour.states.iter().enumerate().skip(1) {
@@ -237,23 +254,38 @@ pub fn scenario(behaviour: &Behaviour, rows: &[Option<Fired>]) -> Result<RunTrac
                 format!("state {place} is reached by `{name}`, no action of a properties module")
             })?;
         match taken {
-            Taken::Start => steps.push(Step::Start {
-                entered: read.told("entered")?,
-                configuration: read.configuration()?,
-            }),
-            Taken::Eventless => steps.push(Step::Eventless(read.microstep(rows)?)),
-            Taken::Internal => steps.push(Step::Internal {
-                event: read.event()?,
-                microstep: read.microstep(rows)?,
-            }),
-            Taken::External => steps.push(Step::External {
-                event: read.event()?,
-                microstep: read.microstep(rows)?,
-            }),
-            Taken::Stop => steps.push(Step::Stop {
-                exited: read.told("exited")?,
-                outcome: read.outcome()?,
-            }),
+            Taken::Start => {
+                steps.push(Step::Start {
+                    entered: read.told("entered")?,
+                    configuration: read.configuration()?,
+                });
+                said.push(read.said(tables, false)?);
+            }
+            Taken::Eventless => {
+                steps.push(Step::Eventless(read.microstep(rows)?));
+                said.push(read.said(tables, false)?);
+            }
+            Taken::Internal => {
+                steps.push(Step::Internal {
+                    event: read.event()?,
+                    microstep: read.microstep(rows)?,
+                });
+                said.push(read.said(tables, true)?);
+            }
+            Taken::External => {
+                steps.push(Step::External {
+                    event: read.event()?,
+                    microstep: read.microstep(rows)?,
+                });
+                said.push(read.said(tables, true)?);
+            }
+            Taken::Stop => {
+                steps.push(Step::Stop {
+                    exited: read.told("exited")?,
+                    outcome: read.outcome()?,
+                });
+                said.push(read.said(tables, false)?);
+            }
             Taken::Arrive | Taken::Due => {
                 if steps.is_empty() {
                     return Err(format!(
@@ -269,10 +301,12 @@ pub fn scenario(behaviour: &Behaviour, rows: &[Option<Fired>]) -> Result<RunTrac
                 } else {
                     (InputKind::Due, read.queue_grown(&before)?)
                 };
+                let (event, data) = read.last_queued(queue, tables)?;
                 inputs.push(Input {
                     kind,
                     after: steps.len(),
-                    event: read.last_queued(queue)?,
+                    event,
+                    data,
                 });
             }
         }
@@ -293,6 +327,7 @@ pub fn scenario(behaviour: &Behaviour, rows: &[Option<Fired>]) -> Result<RunTrac
     Ok(RunTrace {
         lane: MODEL_LANE.to_string(),
         steps,
+        said,
         inputs,
         cycle,
     })
@@ -431,14 +466,124 @@ impl Reading<'_> {
         })
     }
 
-    /// The event `queue` ends in: the one a step that put an event on it
-    /// put there.
-    fn last_queued(&self, queue: &str) -> Result<String, String> {
+    /// The event `queue` ends in, by its name, with its data in the saved
+    /// form: the one a step that put an event on it put there.
+    fn last_queued(
+        &self,
+        queue: &str,
+        tables: &ModelTables,
+    ) -> Result<(String, Option<Map<String, Json>>), String> {
         let count = self.queued_count(queue)?;
         let value = self.value(queue)?;
-        field_of(&value, &format!("s{count}"))
-            .and_then(event_name)
-            .ok_or_else(|| self.refuse(&format!("`{queue}` ends in no event"), &value))
+        let refused = || self.refuse(&format!("`{queue}` ends in no event"), &value);
+        let event = field_of(&value, &format!("s{count}")).ok_or_else(refused)?;
+        let name = event_name(event).ok_or_else(refused)?;
+        Ok((name, self.data_of(tables, event)?))
+    }
+
+    /// What the step says of the data (docs/adr/0156, D17), in the saved form:
+    /// the datamodel after it where the machine's lanes write one (a
+    /// `sce-static` document's, `tables.typed`), the data of the event it
+    /// took where it `took` one, and the calls of the host it made, from
+    /// `told`.
+    fn said(&self, tables: &ModelTables, took: bool) -> Result<Said, String> {
+        let datamodel = match &tables.typed {
+            None => None,
+            Some(typed) => {
+                let value = self.value("datamodel")?;
+                let saved = saved_fields(typed, &value).ok_or_else(|| {
+                    self.refuse(
+                        "`datamodel` is no value of the kinds of its `<data>`",
+                        &value,
+                    )
+                })?;
+                Some(saved)
+            }
+        };
+        let data = if took {
+            self.data_of(tables, &self.value("currentEvent")?)?
+        } else {
+            None
+        };
+        let told = self.value("told")?;
+        let called = field_of(&told, "called")
+            .ok_or_else(|| self.refuse("`told` has no field `called`", &told))?;
+        let Value::Seq(calls) = called else {
+            return Err(self.refuse("`told.called` is no sequence of calls", called));
+        };
+        let called = calls
+            .iter()
+            .map(|call| self.called(tables, call))
+            .collect::<Result<Vec<Called>, String>>()?;
+        Ok(Said {
+            datamodel,
+            data,
+            called,
+        })
+    }
+
+    /// The data `event`, a value of the machine's events, carries, in the
+    /// saved form; none for an event that carries none.
+    fn data_of(
+        &self,
+        tables: &ModelTables,
+        event: &Value,
+    ) -> Result<Option<Map<String, Json>>, String> {
+        let refused = || self.refuse("an event is no value of the machine's events", event);
+        let (tag, carried) = variant_of(event).ok_or_else(refused)?;
+        let name = event_of_tag(tag).ok_or_else(refused)?;
+        if is_unit(carried) {
+            return Ok(None);
+        }
+        let fields = tables.payloads.get(&name).ok_or_else(|| {
+            self.refuse(
+                &format!("the event {name} carries data of kinds the model does not hold"),
+                event,
+            )
+        })?;
+        saved_fields(fields, carried).map(Some).ok_or_else(|| {
+            self.refuse(
+                &format!("the data of the event {name} are no value of its schema's fields"),
+                event,
+            )
+        })
+    }
+
+    /// A call of the host as `told.called` holds it: the operation's name and
+    /// its arguments in the saved form, none for a call of no argument. A
+    /// call one of whose arguments' kinds the model does not hold (a literal,
+    /// or the value of an operation, whose width a lane's type decides) is
+    /// refused: no scenario can say it in the saved form every lane writes.
+    fn called(&self, tables: &ModelTables, call: &Value) -> Result<Called, String> {
+        let refused = || self.refuse("`told.called` holds what is no call of the host", call);
+        let (tag, carried) = variant_of(call).ok_or_else(refused)?;
+        let name = call_of_tag(tag).ok_or_else(refused)?;
+        if is_unit(carried) {
+            return Ok(Called {
+                name,
+                arguments: None,
+            });
+        }
+        let Some(Some(kinds)) = tables.call_arguments.get(&name) else {
+            return Err(self.refuse(
+                &format!(
+                    "the call {name} takes an argument whose kind the model does not hold, a \
+                     literal or the value of an operation, so no scenario says it in the saved \
+                     form"
+                ),
+                call,
+            ));
+        };
+        let arguments = saved_fields(kinds, carried).ok_or_else(|| {
+            self.refuse(
+                &format!("the arguments of the call {name} are no value of their kinds"),
+                call,
+            )
+        })?;
+        Ok(Called {
+            name,
+            arguments: Some(arguments),
+        })
     }
 }
 
@@ -472,18 +617,103 @@ fn strings(value: &Value) -> Option<Vec<String>> {
 /// prints as a record (`[Ev_coin |-> "U_OF_UNIT"]`), or as its one pair. None
 /// for a value that is no event's, and for `NoEvent`, the event of no name.
 fn event_name(value: &Value) -> Option<String> {
-    let tag = match value {
+    let (tag, _) = variant_of(value)?;
+    event_of_tag(tag).filter(|name| !name.is_empty())
+}
+
+/// A value of a variant type, as TLC prints it: a function of its one tag,
+/// printed as a record (`[Ev_coin |-> "U_OF_UNIT"]`) or as its one pair, read
+/// as the tag and what it carries.
+fn variant_of(value: &Value) -> Option<(&str, &Value)> {
+    match value {
         Value::Record(fields) => match fields.as_slice() {
-            [(tag, _)] => tag.as_str(),
-            _ => return None,
+            [(tag, carried)] => Some((tag.as_str(), carried)),
+            _ => None,
         },
         Value::Function(pairs) => match pairs.as_slice() {
-            [(Value::Str(tag), _)] => tag.as_str(),
-            _ => return None,
+            [(Value::Str(tag), carried)] => Some((tag.as_str(), carried)),
+            _ => None,
         },
+        _ => None,
+    }
+}
+
+/// What a variant that carries nothing carries, as TLC prints Apalache's
+/// `UNIT`.
+const UNIT: &str = "U_OF_UNIT";
+
+fn is_unit(value: &Value) -> bool {
+    matches!(value, Value::Str(text) if text == UNIT)
+}
+
+/// `value`, a value of the kind `held` as TLC prints it, in the saved form
+/// (`schemas/sce-saved-state.v4.schema.json`, docs/adr/0156, D17): an integer
+/// of up to 32 bits as a number and one of 64 as the text of its digits, a
+/// boolean as itself, an enum's value as its variant's name, a text from its
+/// code points, a record as the object of its fields, a union's value as one
+/// object of its tag beside its case's fields, and an optional value as
+/// `null` or the value it holds. None where it is no value of the kind.
+fn saved(held: &Held, value: &Value) -> Option<Json> {
+    match (held, value) {
+        (Held::Integer(width), Value::Int(number)) => Some(if width.bits > 32 {
+            Json::String(number.to_string())
+        } else {
+            Json::from(*number)
+        }),
+        (Held::Boolean, Value::Bool(truth)) => Some(Json::Bool(*truth)),
+        (Held::Enum { variants, .. }, Value::Str(name)) => variants
+            .iter()
+            .any(|(variant, _)| variant == name)
+            .then(|| Json::String(name.clone())),
+        (Held::Text { .. }, Value::Seq(points)) => points
+            .iter()
+            .map(|point| match point {
+                Value::Int(code) => u32::try_from(*code).ok().and_then(char::from_u32),
+                _ => None,
+            })
+            .collect::<Option<String>>()
+            .map(Json::String),
+        (Held::Record { fields, .. }, _) => saved_fields(fields, value).map(Json::Object),
+        (Held::Union { tag, cases, .. }, _) => {
+            let (case, carried) = variant_of(value)?;
+            let variant = case_of_tag(case)?;
+            let chosen = cases.iter().find(|case| case.variant == variant)?;
+            let mut object = match &chosen.fields {
+                Some(fields) => saved_fields(fields, carried)?,
+                None if is_unit(carried) => Map::new(),
+                None => return None,
+            };
+            object.insert(tag.clone(), Json::String(variant));
+            Some(Json::Object(object))
+        }
+        (Held::Optional(inner), _) => match variant_of(value)? {
+            ("Absent", carried) if is_unit(carried) => Some(Json::Null),
+            ("Present", carried) => saved(inner, carried),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `value`, a record of `fields` as TLC prints it, as the object of its
+/// fields in the saved form; a record of no field TLC prints as the empty
+/// function. None where it is not exactly a record of the fields.
+fn saved_fields(fields: &[(String, Held)], value: &Value) -> Option<Map<String, Json>> {
+    let printed: &[(String, Value)] = match value {
+        Value::Record(printed) => printed,
+        Value::Seq(items) if items.is_empty() => &[],
         _ => return None,
     };
-    super::document_model::event_of_tag(tag).filter(|name| !name.is_empty())
+    if printed.len() != fields.len() {
+        return None;
+    }
+    fields
+        .iter()
+        .map(|(name, held)| {
+            let (_, field) = printed.iter().find(|(printed, _)| printed == name)?;
+            Some((name.clone(), saved(held, field)?))
+        })
+        .collect()
 }
 
 /// A value as TLC prints it, or why it is none this reader reads.
@@ -677,7 +907,7 @@ impl Cursor<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::document_model::state_field;
+    use super::super::document_model::{state_field, HeldCase, Width};
     use super::*;
 
     /// The turnstile's states, the domain of `active`.
@@ -703,7 +933,8 @@ mod tests {
         format!("[{}]", pairs.join(", "))
     }
 
-    /// One state as TLC prints it, with the variables a scenario reads.
+    /// One state as TLC prints it, with the variables a scenario reads:
+    /// `told` with no calls where it names none.
     fn state(
         header: &str,
         told: &str,
@@ -711,6 +942,12 @@ mod tests {
         event: &str,
         [external, internal]: [&str; 2],
     ) -> String {
+        let told = if told.contains("called |->") {
+            told.to_string()
+        } else {
+            let open = told.trim_end().strip_suffix(']').expect("a record");
+            format!("{open}, called |-> <<>>]")
+        };
         format!(
             "State {header}\n\
              /\\ active = {}\n\
@@ -816,7 +1053,7 @@ mod tests {
         assert_eq!(behaviour.back_to, None);
         assert_eq!(behaviour.states[0].action, None);
         assert_eq!(behaviour.states[3].action.as_deref(), Some("PExternal"));
-        let run = scenario(&behaviour, &rows()).expect("a scenario");
+        let run = scenario(&behaviour, &rows(), &ModelTables::default()).expect("a scenario");
         assert_eq!(run.lane, MODEL_LANE);
         assert_eq!(
             run.steps,
@@ -846,11 +1083,13 @@ mod tests {
                     kind: InputKind::Arrive,
                     after: 1,
                     event: "coin".to_string(),
+                    data: None,
                 },
                 Input {
                     kind: InputKind::Due,
                     after: 2,
                     event: "relock".to_string(),
+                    data: None,
                 },
             ]
         );
@@ -878,7 +1117,7 @@ mod tests {
         assert_eq!(behaviour.states.len(), 6);
         assert_eq!(behaviour.states[5].action.as_deref(), Some("PExternal"));
         assert_eq!(behaviour.states[5].variables, behaviour.states[3].variables);
-        let run = scenario(&behaviour, &rows()).expect("a scenario");
+        let run = scenario(&behaviour, &rows(), &ModelTables::default()).expect("a scenario");
         assert_eq!(run.steps.len(), 3);
         assert_eq!(
             run.cycle,
@@ -906,8 +1145,12 @@ mod tests {
     #[test]
     fn what_is_no_step_of_a_properties_module_is_refused() {
         let renamed = invariant_report().replace("<PExternal line", "<Next line");
-        let refused = scenario(&read(&renamed).expect("a behaviour"), &rows())
-            .expect_err("no action of a properties module");
+        let refused = scenario(
+            &read(&renamed).expect("a behaviour"),
+            &rows(),
+            &ModelTables::default(),
+        )
+        .expect_err("no action of a properties module");
         assert!(
             refused.contains("`Next`, no action of a properties module"),
             "{refused}"
@@ -915,15 +1158,23 @@ mod tests {
         // TLC names a delayed send that came due by `PDue`, the operator
         // `PDueAny` quantifies, and never by `PDueAny`.
         let quantifier = invariant_report().replace("<PDue line", "<PDueAny line");
-        let refused = scenario(&read(&quantifier).expect("a behaviour"), &rows())
-            .expect_err("the quantifier is no step TLC names");
+        let refused = scenario(
+            &read(&quantifier).expect("a behaviour"),
+            &rows(),
+            &ModelTables::default(),
+        )
+        .expect_err("the quantifier is no step TLC names");
         assert!(
             refused.contains("`PDueAny`, no action of a properties module"),
             "{refused}"
         );
         let unwritten = invariant_report().replace("fired |-> <<1>>,\n", "fired |-> <<5>>,\n");
-        let refused = scenario(&read(&unwritten).expect("a behaviour"), &rows())
-            .expect_err("a row that is no written transition");
+        let refused = scenario(
+            &read(&unwritten).expect("a behaviour"),
+            &rows(),
+            &ModelTables::default(),
+        )
+        .expect_err("a row that is no written transition");
         assert!(
             refused.contains("row 5, which is no written transition"),
             "{refused}"
@@ -1062,7 +1313,12 @@ mod tests {
                 NO_EVENT,
                 queues,
             ));
-            let run = scenario(&read(&text).expect("a behaviour"), &rows()).expect("a scenario");
+            let run = scenario(
+                &read(&text).expect("a behaviour"),
+                &rows(),
+                &ModelTables::default(),
+            )
+            .expect("a scenario");
             assert_eq!(run.inputs.len(), 1, "{run:?}");
             assert_eq!(run.inputs[0].kind, InputKind::Due, "{run:?}");
             run.inputs[0].event.clone()
@@ -1100,5 +1356,238 @@ mod tests {
         let over = queue(&[coin, push]).replace("over |-> FALSE", "over |-> TRUE");
         assert!(last(&over).is_err(), "{over}");
         assert!(last(&format!("<<{coin}>>")).is_err());
+    }
+
+    /// The kinds of the turnstile's data, as the model of a `sce-static`
+    /// document holds them: a count of 32 bits, a total of 64, a name, the
+    /// amount a coin carries, and the line a call of `log` takes; `beep`
+    /// takes an argument whose kind the model does not hold.
+    fn typed_tables() -> ModelTables {
+        let int = |signed: bool, bits: u8| Held::Integer(Width { signed, bits });
+        let mut tables = ModelTables {
+            typed: Some(vec![
+                ("count".to_string(), int(true, 32)),
+                ("total".to_string(), int(false, 64)),
+                ("name".to_string(), Held::Text { bound: 8 }),
+            ]),
+            ..ModelTables::default()
+        };
+        tables.payloads.insert(
+            "coin".to_string(),
+            vec![("amount".to_string(), int(false, 8))],
+        );
+        tables.call_arguments.insert(
+            "log".to_string(),
+            Some(vec![("line".to_string(), Held::Text { bound: 8 })]),
+        );
+        tables.call_arguments.insert("beep".to_string(), None);
+        tables
+    }
+
+    /// `state` with the datamodel TLC printed of it.
+    fn with_datamodel(state: &str, datamodel: &str) -> String {
+        state.replacen(
+            "\n/\\ active",
+            &format!("\n/\\ datamodel = {datamodel}\n/\\ active"),
+            1,
+        )
+    }
+
+    /// A report of the turnstile's model that says its data: the start,
+    /// which logs, a coin of an amount from outside, and the coin taken.
+    fn typed_report(started: &str) -> String {
+        let data = |count: i64, total: i64| {
+            format!("[count |-> {count}, total |-> {total}, name |-> <<104, 105>>]")
+        };
+        let coin = "[Ev_coin |-> [amount |-> 200]]";
+        let quiet = [queue(&[]), queue(&[])];
+        let mut text = "Error: Invariant Guarantee1 is violated.\n\
+                        Error: The behavior up to this point is:\n"
+            .to_string();
+        text.push_str(&with_datamodel(
+            &state(
+                "1: <Initial predicate>",
+                NO_TOLD,
+                &[],
+                NO_EVENT,
+                [&quiet[0], &quiet[1]],
+            ),
+            &data(0, 0),
+        ));
+        text.push_str(&with_datamodel(
+            &state(
+                "2: <PStart line 40, col 1 to line 40, col 48 of module turnstileProperties>",
+                started,
+                &["locked"],
+                NO_EVENT,
+                [&quiet[0], &quiet[1]],
+            ),
+            &data(0, 0),
+        ));
+        text.push_str(&with_datamodel(
+            &state(
+                "3: <PArrive line 50, col 1 to line 50, col 80 of module turnstileProperties>",
+                NO_TOLD,
+                &["locked"],
+                NO_EVENT,
+                [&queue(&[coin]), &quiet[1]],
+            ),
+            &data(0, 0),
+        ));
+        text.push_str(&with_datamodel(
+            &state(
+                "4: <PExternal line 44, col 1 to line 44, col 54 of module turnstileProperties>",
+                "[exited |-> <<\"locked\">>, fired |-> <<1>>, entered |-> <<\"unlocked\">>]",
+                &["unlocked"],
+                coin,
+                [&quiet[0], &quiet[1]],
+            ),
+            &data(1, 200),
+        ));
+        text.push_str("5 states generated, 4 distinct states found, 0 states left on queue.\n");
+        text
+    }
+
+    /// docs/adr/0156, D17: a scenario says each step's data in the saved form
+    /// every lane writes, by the kinds the model holds them in: the
+    /// datamodel after it, an integer of 64 bits as the text of its digits and
+    /// a text from its code points, the data of the event it took and of the
+    /// one the environment gave, and the calls of the host it made. Turns red
+    /// if a step's data are dropped or written in another form, or a call
+    /// whose argument's kind the model does not hold is written at all.
+    #[test]
+    fn a_scenario_says_the_data_in_the_saved_form() {
+        let logged = "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>, \
+                      called |-> <<[Call_log |-> [line |-> <<104, 105>>]]>>]";
+        let run = scenario(
+            &read(&typed_report(logged)).expect("a behaviour"),
+            &rows(),
+            &typed_tables(),
+        )
+        .expect("a scenario");
+        let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
+        assert_eq!(run.said.len(), run.steps.len());
+        assert_eq!(
+            run.said[0].datamodel,
+            Some(object(
+                serde_json::json!({"count": 0, "total": "0", "name": "hi"})
+            ))
+        );
+        assert_eq!(
+            run.said[0].called,
+            vec![Called {
+                name: "log".to_string(),
+                arguments: Some(object(serde_json::json!({"line": "hi"}))),
+            }]
+        );
+        assert_eq!(run.said[0].data, None, "the start takes no event");
+        let amount = Some(object(serde_json::json!({"amount": 200})));
+        assert_eq!(run.said[1].data, amount);
+        assert_eq!(
+            run.said[1].datamodel,
+            Some(object(
+                serde_json::json!({"count": 1, "total": "200", "name": "hi"})
+            ))
+        );
+        assert!(run.said[1].called.is_empty());
+        assert_eq!(run.inputs[0].data, amount);
+        assert_eq!(
+            RunTrace::from_json(&run.to_json()).expect("the scenario reads"),
+            run,
+            "a scenario with its data is a run trace"
+        );
+        let beeped = logged.replace(
+            "[Call_log |-> [line |-> <<104, 105>>]]",
+            "[Call_beep |-> [n |-> 3]]",
+        );
+        let refused = scenario(
+            &read(&typed_report(&beeped)).expect("a behaviour"),
+            &rows(),
+            &typed_tables(),
+        )
+        .expect_err("an argument of no kind the model holds");
+        assert!(
+            refused.contains("the call beep takes an argument"),
+            "{refused}"
+        );
+    }
+
+    /// The saved form of each kind the model holds, from the value TLC prints
+    /// of it. Turns red if a kind is written in another form than the saved
+    /// form's, or a value that is none of the kind is written.
+    #[test]
+    fn each_kind_is_written_in_the_saved_form() {
+        let printed = |text: &str| value(text).expect("a value");
+        let int = |signed: bool, bits: u8| Held::Integer(Width { signed, bits });
+        assert_eq!(
+            saved(&int(true, 32), &printed("-5")),
+            Some(serde_json::json!(-5))
+        );
+        assert_eq!(
+            saved(&int(true, 64), &printed("-5")),
+            Some(serde_json::json!("-5"))
+        );
+        assert_eq!(
+            saved(&int(false, 32), &printed("7")),
+            Some(serde_json::json!(7))
+        );
+        assert_eq!(
+            saved(&Held::Boolean, &printed("TRUE")),
+            Some(serde_json::json!(true))
+        );
+        assert_eq!(saved(&Held::Boolean, &printed("1")), None);
+        let colour = Held::Enum {
+            alias: "Colour".to_string(),
+            variants: vec![("red".to_string(), 0), ("green".to_string(), 1)],
+        };
+        assert_eq!(
+            saved(&colour, &printed("\"green\"")),
+            Some(serde_json::json!("green"))
+        );
+        assert_eq!(saved(&colour, &printed("\"blue\"")), None);
+        assert_eq!(
+            saved(&Held::Text { bound: 8 }, &printed("<<128512>>")),
+            Some(serde_json::json!("\u{1F600}"))
+        );
+        assert_eq!(
+            saved(&Held::Text { bound: 8 }, &printed("<<>>")),
+            Some(serde_json::json!(""))
+        );
+        let shape = Held::Union {
+            alias: "Shape".to_string(),
+            tag: "kind".to_string(),
+            tag_enum: "ShapeKind".to_string(),
+            cases: vec![
+                HeldCase {
+                    variant: "circle".to_string(),
+                    value: 0,
+                    fields: Some(vec![("r".to_string(), int(true, 32))]),
+                },
+                HeldCase {
+                    variant: "none".to_string(),
+                    value: 1,
+                    fields: None,
+                },
+            ],
+        };
+        assert_eq!(
+            saved(&shape, &printed("[Case_circle |-> [r |-> 2]]")),
+            Some(serde_json::json!({"kind": "circle", "r": 2}))
+        );
+        assert_eq!(
+            saved(&shape, &printed("[Case_none |-> \"U_OF_UNIT\"]")),
+            Some(serde_json::json!({"kind": "none"}))
+        );
+        assert_eq!(saved(&shape, &printed("[Case_none |-> [r |-> 2]]")), None);
+        assert_eq!(saved(&shape, &printed("[Case_square |-> [r |-> 2]]")), None);
+        let maybe = Held::Optional(Box::new(int(true, 64)));
+        assert_eq!(
+            saved(&maybe, &printed("[Absent |-> \"U_OF_UNIT\"]")),
+            Some(serde_json::Value::Null)
+        );
+        assert_eq!(
+            saved(&maybe, &printed("[Present |-> 9]")),
+            Some(serde_json::json!("9"))
+        );
     }
 }

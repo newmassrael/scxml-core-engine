@@ -11,11 +11,11 @@
 //!
 //! | Step | AppendixD | What it says |
 //! |---|---|---|
-//! | `start` | `Start` | `entered`, `configuration` |
-//! | `eventless` | `Eventless` | `fired`, `exited`, `entered`, `configuration` |
-//! | `internal` | `Internal` | `event`, `fired`, `exited`, `entered`, `configuration` |
-//! | `external` | `External` | `event`, `fired`, `exited`, `entered`, `configuration` |
-//! | `stop` | `Stop` | `exited`, `outcome` |
+//! | `start` | `Start` | `entered`, `configuration`, `datamodel`, `called` |
+//! | `eventless` | `Eventless` | `fired`, `exited`, `entered`, `configuration`, `datamodel`, `called` |
+//! | `internal` | `Internal` | `event`, `data`, `fired`, `exited`, `entered`, `configuration`, `datamodel`, `called` |
+//! | `external` | `External` | `event`, `data`, `fired`, `exited`, `entered`, `configuration`, `datamodel`, `called` |
+//! | `stop` | `Stop` | `exited`, `outcome`, `datamodel`, `called` |
 //!
 //! `fired` is the transitions the step's microstep took, in the order they were
 //! selected, each by its source state and its position among that state's own
@@ -28,7 +28,22 @@
 //! document a runtime resolved it to, nor the wildcard; `outcome` is the
 //! top-level `<final>` a stop ended the run in, or `null`. They are
 //! AppendixD's record `told` and the variables
-//! `configuration`, `currentEvent` and `outcome` after the step. An event step
+//! `configuration`, `currentEvent` and `outcome` after the step.
+//!
+//! Beside them a step says the data the model holds (docs/adr/0156, D17):
+//! `datamodel` is the variables once the step is over, each `<data>` by its
+//! id with its value in the saved form every lane writes (a map as the array
+//! of its entries in put order, a 64-bit integer as the text of its digits;
+//! `schemas/sce-saved-state.v4.schema.json`), computed after the step and not
+//! by `save()`, which is valid only between macrosteps; it is `null` at every
+//! step of a run whose lane writes no saved form of the machine's variables,
+//! a document of a data model other than `sce-static`, and an object at every
+//! step otherwise. `data` is the data of the event an event step took, the
+//! object of its schema's fields in the same form, or `null` for an event
+//! that carries none; and `called` is the calls of the host the step made
+//! (`<sce:action>`), in the order it made them, each by its `name` with its
+//! `arguments`, the object of them, or `null` for a call of none: AppendixD's
+//! `told.called`, `currentEvent`'s data and `datamodel`. An event step
 //! whose event selects nothing says so with no transition, no state exited and
 //! none entered. A macrostep is the steps from a `start` or an `external` step
 //! to the next one.
@@ -46,7 +61,8 @@
 //! lane replays. It says, beside its steps, what its environment did, which a
 //! lane must do to replay it: its `inputs`, each event that came from outside
 //! (`arrive`, AppendixD's `Arrive`) or a delayed send that came due (`due`,
-//! `Due`), with the count of steps taken before it came; and, for a run that
+//! `Due`), with its data and the count of steps taken before it came; and,
+//! for a run that
 //! ends in a cycle the model takes again and again, the place of the step the
 //! `cycle` starts at, which a lane replays once. A lane's trace port writes
 //! neither: what came to it is the harness's, and is not the run's to say.
@@ -57,12 +73,16 @@
 //! `sce-codegen formal traces` reads it ([`RunTrace::from_json`]) and judges it.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::{Map, Value};
 
 pub use crate::history_common::HistoryError as TraceError;
 
 /// The version of the JSON form this module reads and writes. A reader that
-/// meets another refuses the file instead of guessing at it.
-pub const TRACE_FORMAT_VERSION: u64 = 1;
+/// meets another refuses the file instead of guessing at it. Version 2 is
+/// version 1 with each step's data (docs/adr/0156, D17): a reader of one never
+/// reads the other, so a run recorded before the data were written is
+/// recorded again rather than judged on its control alone.
+pub const TRACE_FORMAT_VERSION: u64 = 2;
 
 /// A transition a step took, by the row of the emitted transition table that
 /// names it (docs/adr/0089).
@@ -141,12 +161,55 @@ impl Step {
 /// The fields each kind of step says, in the order the form lists them.
 pub fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
     match kind {
-        "start" => Some(&["entered", "configuration"]),
-        "eventless" => Some(&["fired", "exited", "entered", "configuration"]),
-        "internal" | "external" => Some(&["event", "fired", "exited", "entered", "configuration"]),
-        "stop" => Some(&["exited", "outcome"]),
+        "start" => Some(&["entered", "configuration", "datamodel", "called"]),
+        "eventless" => Some(&[
+            "fired",
+            "exited",
+            "entered",
+            "configuration",
+            "datamodel",
+            "called",
+        ]),
+        "internal" | "external" => Some(&[
+            "event",
+            "data",
+            "fired",
+            "exited",
+            "entered",
+            "configuration",
+            "datamodel",
+            "called",
+        ]),
+        "stop" => Some(&["exited", "outcome", "datamodel", "called"]),
         _ => None,
     }
+}
+
+/// A call of the host a step made (an `<sce:action>`), as AppendixD tells it
+/// in `told.called` (docs/adr/0156, D17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Called {
+    /// The operation the action names.
+    pub name: String,
+    /// Its arguments, each by its name with its value in the saved form; none
+    /// for a call of no argument.
+    pub arguments: Option<Map<String, Value>>,
+}
+
+/// What a step says of the data the model holds, beside the control the
+/// step's [`Step`] says (docs/adr/0156, D17).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Said {
+    /// The variables once the step was over, each `<data>` by its id with its
+    /// value in the saved form; none where the lane writes no saved form of
+    /// the machine's variables, which a run says at every step or at none.
+    pub datamodel: Option<Map<String, Value>>,
+    /// The data of the event an event step took, the object of its schema's
+    /// fields; none for an event that carries none, and for a step that takes
+    /// no event.
+    pub data: Option<Map<String, Value>>,
+    /// The calls of the host the step made, in the order it made them.
+    pub called: Vec<Called>,
 }
 
 /// Every kind of step the form has.
@@ -180,6 +243,10 @@ pub struct Input {
     pub after: usize,
     /// Its name, as `_event.name` holds it once it is taken.
     pub event: String,
+    /// Its data, the object of its schema's fields in the saved form, which
+    /// a lane replaying the scenario gives the event; none for an event that
+    /// carries none (docs/adr/0156, D17).
+    pub data: Option<Map<String, Value>>,
 }
 
 /// One run of one machine by one lane, or by the model.
@@ -190,6 +257,10 @@ pub struct RunTrace {
     pub lane: String,
     /// Its steps, in the order the run took them.
     pub steps: Vec<Step>,
+    /// What each step says of the data, by the step's place: one for each of
+    /// `steps`, so a judge of the control alone reads `steps` as it did
+    /// before the data were written, and the judge of the data pairs them.
+    pub said: Vec<Said>,
     /// What came from the environment, in the order it came; none in a run a
     /// lane's trace port wrote.
     pub inputs: Vec<Input>,
@@ -224,13 +295,20 @@ enum InputKindWire {
     Due,
 }
 
-/// One input of a scenario.
+/// One input of a scenario. Its `data` is said, `null` where the event
+/// carries none.
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct InputWire {
     kind: InputKindWire,
     after: usize,
     event: String,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    data: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -250,14 +328,31 @@ struct FiredWire {
     index: u32,
 }
 
+/// A call of the host a step made: its `arguments` are said, `null` for a
+/// call of none.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct CalledWire {
+    name: String,
+    arguments: Value,
+}
+
 /// One step. Which fields it carries is its kind's; `outcome` is `null` when a
-/// stop ended no run in a top-level final state, which is not its absence.
+/// stop ended no run in a top-level final state, `data` when the event
+/// carries none and `datamodel` when the lane writes no saved form of the
+/// variables, each of which is not its absence.
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct StepWire {
     kind: KindWire,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     event: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    data: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fired: Option<Vec<FiredWire>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -272,6 +367,14 @@ struct StepWire {
         skip_serializing_if = "Option::is_none"
     )]
     outcome: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    datamodel: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    called: Option<Vec<CalledWire>>,
 }
 
 /// A field that is present, even as `null`: `Some` of what it holds.
@@ -317,12 +420,33 @@ impl RunTrace {
                 "a run trace of no step shows nothing".to_string(),
             ));
         }
-        let steps = document
+        let (steps, said): (Vec<Step>, Vec<Said>) = document
             .steps
             .into_iter()
             .enumerate()
             .map(|(at, step)| step.observed(at))
-            .collect::<Result<Vec<Step>, TraceError>>()?;
+            .collect::<Result<Vec<(Step, Said)>, TraceError>>()?
+            .into_iter()
+            .unzip();
+        if let Some(at) = said
+            .iter()
+            .position(|step| step.datamodel.is_some() != said[0].datamodel.is_some())
+        {
+            return Err(TraceError(format!(
+                "steps[{at}] {} the datamodel and steps[0] {}: a run says it at every step or \
+                 at none",
+                if said[at].datamodel.is_some() {
+                    "says"
+                } else {
+                    "does not say"
+                },
+                if said[0].datamodel.is_some() {
+                    "does"
+                } else {
+                    "does not"
+                },
+            )));
+        }
         let inputs = inputs_read(document.inputs, steps.len())?;
         if let Some(cycle) = document.cycle.filter(|cycle| *cycle >= steps.len()) {
             return Err(TraceError(format!(
@@ -333,9 +457,16 @@ impl RunTrace {
         Ok(RunTrace {
             lane: document.lane,
             steps,
+            said,
             inputs,
             cycle: document.cycle,
         })
+    }
+
+    /// Whether the run says the datamodel, which it does at every step or at
+    /// none ([`Said::datamodel`]).
+    pub fn says_datamodel(&self) -> bool {
+        self.said.iter().any(|said| said.datamodel.is_some())
     }
 
     /// Write the run in its JSON form, as [`RunTrace::from_json`] reads it.
@@ -348,7 +479,12 @@ impl RunTrace {
         TraceDocument {
             version: TRACE_FORMAT_VERSION,
             lane: self.lane.clone(),
-            steps: self.steps.iter().map(StepWire::of).collect(),
+            steps: self
+                .steps
+                .iter()
+                .enumerate()
+                .map(|(at, step)| StepWire::of(step, self.said.get(at)))
+                .collect(),
             inputs: self
                 .inputs
                 .iter()
@@ -359,6 +495,7 @@ impl RunTrace {
                     },
                     after: input.after,
                     event: input.event.clone(),
+                    data: Some(object_or_null(input.data.as_ref())),
                 })
                 .collect(),
             cycle: self.cycle,
@@ -410,6 +547,16 @@ fn inputs_read(inputs: Vec<InputWire>, steps: usize) -> Result<Vec<Input>, Trace
                 input.event
             )));
         }
+        let data = match input.data {
+            None => {
+                return Err(refuse(
+                    "`data` is unsaid: an input says its event's data, `null` where it \
+                     carries none"
+                        .to_string(),
+                ))
+            }
+            Some(data) => object_read(data).map_err(|what| refuse(format!("`data` {what}")))?,
+        };
         read.push(Input {
             kind: match input.kind {
                 InputKindWire::Arrive => InputKind::Arrive,
@@ -417,27 +564,64 @@ fn inputs_read(inputs: Vec<InputWire>, steps: usize) -> Result<Vec<Input>, Trace
             },
             after: input.after,
             event: input.event,
+            data,
         });
     }
     Ok(read)
 }
 
+/// An object of values said by name, or `null`, read as the object it is or
+/// none; or what else it is.
+fn object_read(value: Value) -> Result<Option<Map<String, Value>>, String> {
+    match value {
+        Value::Null => Ok(None),
+        Value::Object(fields) => match fields.keys().find(|name| name.is_empty()) {
+            Some(_) => Err("names a value by an empty name".to_string()),
+            None => Ok(Some(fields)),
+        },
+        other => Err(format!("is {other}, which is neither an object nor null")),
+    }
+}
+
+/// An object of values said by name as the form writes it: the object, or
+/// `null` for none.
+fn object_or_null(fields: Option<&Map<String, Value>>) -> Value {
+    fields.map_or(Value::Null, |fields| Value::Object(fields.clone()))
+}
+
 impl StepWire {
-    fn of(step: &Step) -> StepWire {
-        let empty = StepWire {
+    /// `step` as the form writes it, with what `said` says of its data; a
+    /// step with nothing said of its data says no datamodel, no event data
+    /// and no call.
+    fn of(step: &Step, said: Option<&Said>) -> StepWire {
+        let nothing = Said::default();
+        let said = said.unwrap_or(&nothing);
+        let empty = || StepWire {
             kind: KindWire::Start,
             event: None,
+            data: None,
             fired: None,
             exited: None,
             entered: None,
             configuration: None,
             outcome: None,
+            datamodel: Some(object_or_null(said.datamodel.as_ref())),
+            called: Some(
+                said.called
+                    .iter()
+                    .map(|call| CalledWire {
+                        name: call.name.clone(),
+                        arguments: object_or_null(call.arguments.as_ref()),
+                    })
+                    .collect(),
+            ),
         };
-        let microstep = |kind: KindWire, event: Option<&String>, said: &Microstep| StepWire {
+        let microstep = |kind: KindWire, event: Option<&String>, took: &Microstep| StepWire {
             kind,
             event: event.cloned(),
+            data: event.map(|_| object_or_null(said.data.as_ref())),
             fired: Some(
-                said.fired
+                took.fired
                     .iter()
                     .map(|fired| FiredWire {
                         source: fired.source.clone(),
@@ -445,10 +629,10 @@ impl StepWire {
                     })
                     .collect(),
             ),
-            exited: Some(said.exited.clone()),
-            entered: Some(said.entered.clone()),
-            configuration: Some(said.configuration.clone()),
-            outcome: None,
+            exited: Some(took.exited.clone()),
+            entered: Some(took.entered.clone()),
+            configuration: Some(took.configuration.clone()),
+            ..empty()
         };
         match step {
             Step::Start {
@@ -457,22 +641,22 @@ impl StepWire {
             } => StepWire {
                 entered: Some(entered.clone()),
                 configuration: Some(configuration.clone()),
-                ..empty
+                ..empty()
             },
-            Step::Eventless(said) => microstep(KindWire::Eventless, None, said),
+            Step::Eventless(took) => microstep(KindWire::Eventless, None, took),
             Step::Internal {
                 event,
-                microstep: said,
-            } => microstep(KindWire::Internal, Some(event), said),
+                microstep: took,
+            } => microstep(KindWire::Internal, Some(event), took),
             Step::External {
                 event,
-                microstep: said,
-            } => microstep(KindWire::External, Some(event), said),
+                microstep: took,
+            } => microstep(KindWire::External, Some(event), took),
             Step::Stop { exited, outcome } => StepWire {
                 kind: KindWire::Stop,
                 exited: Some(exited.clone()),
                 outcome: Some(outcome.clone()),
-                ..empty
+                ..empty()
             },
         }
     }
@@ -493,6 +677,9 @@ impl StepWire {
         if self.event.is_some() {
             carried.push("event");
         }
+        if self.data.is_some() {
+            carried.push("data");
+        }
         if self.fired.is_some() {
             carried.push("fired");
         }
@@ -508,10 +695,16 @@ impl StepWire {
         if self.outcome.is_some() {
             carried.push("outcome");
         }
+        if self.datamodel.is_some() {
+            carried.push("datamodel");
+        }
+        if self.called.is_some() {
+            carried.push("called");
+        }
         carried
     }
 
-    fn observed(self, at: usize) -> Result<Step, TraceError> {
+    fn observed(self, at: usize) -> Result<(Step, Said), TraceError> {
         let kind = self.kind_name();
         let refuse = |reason: String| TraceError(format!("steps[{at}] ({kind}): {reason}"));
         let says = fields_of(kind).expect("every kind of the wire is a kind of the form");
@@ -568,13 +761,41 @@ impl StepWire {
                 })
                 .collect())
         };
-        Ok(match self.kind {
+        let object =
+            |field: &str, value: Option<Value>| -> Result<Option<Map<String, Value>>, TraceError> {
+                value
+                    .map_or(Ok(None), object_read)
+                    .map_err(|what| refuse(format!("`{field}` {what}")))
+            };
+        let called = self
+            .called
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(place, call)| {
+                if call.name.is_empty() {
+                    return Err(refuse(format!("`called[{place}]` names no operation")));
+                }
+                let arguments = object_read(call.arguments)
+                    .map_err(|what| refuse(format!("`called[{place}].arguments` {what}")))?;
+                Ok(Called {
+                    name: call.name,
+                    arguments,
+                })
+            })
+            .collect::<Result<Vec<Called>, TraceError>>()?;
+        let said = Said {
+            datamodel: object("datamodel", self.datamodel)?,
+            data: object("data", self.data)?,
+            called,
+        };
+        let step = match self.kind {
             KindWire::Start => Step::Start {
                 entered: names("entered", self.entered)?,
                 configuration: configuration(self.configuration)?,
             },
             KindWire::Eventless | KindWire::Internal | KindWire::External => {
-                let said = Microstep {
+                let took = Microstep {
                     fired: fired(self.fired)?,
                     exited: names("exited", self.exited)?,
                     entered: names("entered", self.entered)?,
@@ -583,13 +804,13 @@ impl StepWire {
                 match self.kind {
                     KindWire::Internal => Step::Internal {
                         event: event(self.event)?,
-                        microstep: said,
+                        microstep: took,
                     },
                     KindWire::External => Step::External {
                         event: event(self.event)?,
-                        microstep: said,
+                        microstep: took,
                     },
-                    _ => Step::Eventless(said),
+                    _ => Step::Eventless(took),
                 }
             }
             KindWire::Stop => {
@@ -602,7 +823,8 @@ impl StepWire {
                     outcome,
                 }
             }
-        })
+        };
+        Ok((step, said))
     }
 }
 
@@ -611,7 +833,7 @@ mod tests {
     use super::*;
 
     fn trace(steps: &str) -> String {
-        format!(r#"{{"version": 1, "lane": "rust", "steps": [{steps}]}}"#)
+        format!(r#"{{"version": 2, "lane": "rust", "steps": [{steps}]}}"#)
     }
 
     fn refused(text: &str) -> String {
@@ -620,19 +842,29 @@ mod tests {
             .to_string()
     }
 
-    const START: &str = r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"]}"#;
+    /// What a step of a run that writes no saved form says of the data.
+    const NO_DATA: &str = r#""datamodel": null, "called": []"#;
+
+    const START: &str = r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null, "called": []}"#;
+
+    fn object(text: &str) -> Map<String, Value> {
+        match serde_json::from_str(text).expect("JSON") {
+            Value::Object(fields) => fields,
+            other => panic!("{other} is no object"),
+        }
+    }
 
     #[test]
     fn each_kind_reads_with_what_it_says() {
         let read = RunTrace::from_json(&trace(&format!(
             "{START}, \
              {{\"kind\": \"eventless\", \"fired\": [{{\"source\": \"s0\", \"index\": 1}}], \
-               \"exited\": [\"s0\"], \"entered\": [\"s1\"], \"configuration\": [\"s1\"]}}, \
-             {{\"kind\": \"internal\", \"event\": \"a.b\", \"fired\": [], \"exited\": [], \
-               \"entered\": [], \"configuration\": [\"s1\"]}}, \
-             {{\"kind\": \"external\", \"event\": \"go\", \"fired\": [], \"exited\": [], \
-               \"entered\": [], \"configuration\": [\"s1\"]}}, \
-             {{\"kind\": \"stop\", \"exited\": [\"s1\"], \"outcome\": null}}"
+               \"exited\": [\"s0\"], \"entered\": [\"s1\"], \"configuration\": [\"s1\"], {NO_DATA}}}, \
+             {{\"kind\": \"internal\", \"event\": \"a.b\", \"data\": null, \"fired\": [], \"exited\": [], \
+               \"entered\": [], \"configuration\": [\"s1\"], {NO_DATA}}}, \
+             {{\"kind\": \"external\", \"event\": \"go\", \"data\": null, \"fired\": [], \"exited\": [], \
+               \"entered\": [], \"configuration\": [\"s1\"], {NO_DATA}}}, \
+             {{\"kind\": \"stop\", \"exited\": [\"s1\"], \"outcome\": null, {NO_DATA}}}"
         )))
         .expect("every kind reads");
         let kinds: Vec<&str> = read.steps.iter().map(Step::kind).collect();
@@ -656,44 +888,130 @@ mod tests {
                 outcome: None
             }
         );
+        assert_eq!(read.said, vec![Said::default(); 5]);
+        assert!(!read.says_datamodel());
         let again = RunTrace::from_json(&read.to_json()).expect("what is written reads");
         assert_eq!(again, read, "a written run reads back the same");
     }
 
+    /// Turns red if a step's datamodel, its event's data or its calls are
+    /// dropped on the way through the form, or read as another value.
+    #[test]
+    fn a_step_says_the_data_the_model_holds() {
+        let read = RunTrace::from_json(&trace(
+            r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"],
+                "datamodel": {"count": 0, "big": "4294967296", "name": "a"},
+                "called": [{"name": "show", "arguments": {"count": 0}}, {"name": "open", "arguments": null}]},
+               {"kind": "external", "event": "go", "data": {"by": 2},
+                "fired": [], "exited": [], "entered": [], "configuration": ["s0"],
+                "datamodel": {"count": 2, "big": "4294967296", "name": "a"}, "called": []}"#,
+        ))
+        .expect("a run with its data reads");
+        assert!(read.says_datamodel());
+        assert_eq!(
+            read.said[0],
+            Said {
+                datamodel: Some(object(r#"{"count": 0, "big": "4294967296", "name": "a"}"#)),
+                data: None,
+                called: vec![
+                    Called {
+                        name: "show".to_string(),
+                        arguments: Some(object(r#"{"count": 0}"#)),
+                    },
+                    Called {
+                        name: "open".to_string(),
+                        arguments: None,
+                    },
+                ],
+            }
+        );
+        assert_eq!(read.said[1].data, Some(object(r#"{"by": 2}"#)));
+        assert_eq!(
+            RunTrace::from_json(&read.to_json()).expect("what is written reads"),
+            read
+        );
+    }
+
+    /// Turns red if a run that says the datamodel at some steps and not at
+    /// others, or a value of the data that is no object, is read.
+    #[test]
+    fn the_data_are_said_at_every_step_or_at_none() {
+        assert!(refused(&trace(&format!(
+            r#"{START}, {{"kind": "stop", "exited": ["s0"], "outcome": null, "datamodel": {{"n": 1}}, "called": []}}"#
+        )))
+        .contains("steps[1] says the datamodel and steps[0] does not"));
+        assert!(refused(&trace(
+            r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": 3, "called": []}"#
+        ))
+        .contains("`datamodel` is 3, which is neither an object nor null"));
+        assert!(refused(&trace(&format!(
+            r#"{START}, {{"kind": "internal", "event": "e", "data": [1], "fired": [], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
+        )))
+        .contains("`data` is [1], which is neither an object nor null"));
+        assert!(refused(&trace(
+            r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null, "called": [{"name": "", "arguments": null}]}"#
+        ))
+        .contains("`called[0]` names no operation"));
+        assert!(refused(&trace(
+            r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null, "called": [{"name": "show"}]}"#
+        ))
+        .contains("not a run trace"));
+    }
+
     #[test]
     fn a_step_says_every_field_its_kind_has_and_no_other() {
-        assert!(refused(&trace(r#"{"kind": "start", "entered": ["s0"]}"#))
-            .contains("steps[0] (start): `configuration` is unsaid"));
         assert!(refused(&trace(&format!(
-            r#"{START}, {{"kind": "stop", "exited": ["s0"]}}"#
+            r#"{{"kind": "start", "entered": ["s0"], {NO_DATA}}}"#
+        )))
+        .contains("steps[0] (start): `configuration` is unsaid"));
+        assert!(refused(&trace(&format!(
+            r#"{START}, {{"kind": "stop", "exited": ["s0"], {NO_DATA}}}"#
         )))
         .contains("steps[1] (stop): `outcome` is unsaid"));
         assert!(refused(&trace(&format!(
-            r#"{START}, {{"kind": "internal", "fired": [], "exited": [], "entered": [], "configuration": []}}"#
+            r#"{START}, {{"kind": "internal", "data": null, "fired": [], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
         )))
         .contains("steps[1] (internal): `event` is unsaid"));
+        assert!(refused(&trace(&format!(
+            r#"{START}, {{"kind": "internal", "event": "e", "fired": [], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
+        )))
+        .contains("steps[1] (internal): `data` is unsaid"));
         assert!(refused(&trace(
-            r#"{"kind": "start", "event": "e", "entered": ["s0"], "configuration": ["s0"]}"#
+            r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "called": []}"#
         ))
+        .contains("steps[0] (start): `datamodel` is unsaid"));
+        assert!(refused(&trace(
+            r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null}"#
+        ))
+        .contains("steps[0] (start): `called` is unsaid"));
+        assert!(refused(&trace(&format!(
+            r#"{{"kind": "start", "event": "e", "entered": ["s0"], "configuration": ["s0"], {NO_DATA}}}"#
+        )))
         .contains("steps[0] (start): `event` is no field of this kind"));
         assert!(refused(&trace(&format!(
-            r#"{START}, {{"kind": "eventless", "event": "e", "fired": [], "exited": [], "entered": [], "configuration": []}}"#
+            r#"{START}, {{"kind": "eventless", "event": "e", "fired": [], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
         )))
         .contains("steps[1] (eventless): `event` is no field of this kind"));
+        assert!(refused(&trace(&format!(
+            r#"{START}, {{"kind": "eventless", "data": null, "fired": [], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
+        )))
+        .contains("steps[1] (eventless): `data` is no field of this kind"));
     }
 
-    /// Turns red if a scenario's inputs or its cycle are dropped on the way
-    /// through the form, or one that cannot be the run's is read.
+    /// Turns red if a scenario's inputs, their data or its cycle are dropped
+    /// on the way through the form, or one that cannot be the run's is read.
     #[test]
     fn a_scenario_says_its_inputs_and_its_cycle() {
-        let microstep = r#""fired": [], "exited": [], "entered": [], "configuration": ["s0"]"#;
+        let microstep = format!(
+            r#""data": null, "fired": [], "exited": [], "entered": [], "configuration": ["s0"], {NO_DATA}"#
+        );
         let scenario = |inputs: &str, cycle: &str| {
             format!(
-                r#"{{"version": 1, "lane": "model", "steps": [{START}, {{"kind": "external", "event": "go", {microstep}}}], "inputs": [{inputs}]{cycle}}}"#
+                r#"{{"version": 2, "lane": "model", "steps": [{START}, {{"kind": "external", "event": "go", {microstep}}}], "inputs": [{inputs}]{cycle}}}"#
             )
         };
         let read = RunTrace::from_json(&scenario(
-            r#"{"kind": "arrive", "after": 1, "event": "go"}, {"kind": "due", "after": 1, "event": "late.one"}"#,
+            r#"{"kind": "arrive", "after": 1, "event": "go", "data": {"by": 1}}, {"kind": "due", "after": 1, "event": "late.one", "data": null}"#,
             r#", "cycle": 1"#,
         ))
         .expect("a scenario reads");
@@ -704,11 +1022,13 @@ mod tests {
                     kind: InputKind::Arrive,
                     after: 1,
                     event: "go".to_string(),
+                    data: Some(object(r#"{"by": 1}"#)),
                 },
                 Input {
                     kind: InputKind::Due,
                     after: 1,
                     event: "late.one".to_string(),
+                    data: None,
                 },
             ]
         );
@@ -719,27 +1039,37 @@ mod tests {
         );
         for (inputs, cycle, refusal) in [
             (
-                r#"{"kind": "arrive", "after": 0, "event": "go"}"#,
+                r#"{"kind": "arrive", "after": 0, "event": "go", "data": null}"#,
                 "",
                 "inputs[0]: comes after step 0",
             ),
             (
-                r#"{"kind": "arrive", "after": 3, "event": "go"}"#,
+                r#"{"kind": "arrive", "after": 3, "event": "go", "data": null}"#,
                 "",
                 "inputs[0]: comes after step 3",
             ),
             (
-                r#"{"kind": "arrive", "after": 2, "event": "go"}, {"kind": "arrive", "after": 1, "event": "go"}"#,
+                r#"{"kind": "arrive", "after": 2, "event": "go", "data": null}, {"kind": "arrive", "after": 1, "event": "go", "data": null}"#,
                 "",
                 "inputs[1]: comes after step 1, before the input ahead of it",
             ),
             (
-                r#"{"kind": "due", "after": 1, "event": "a..b"}"#,
+                r#"{"kind": "due", "after": 1, "event": "a..b", "data": null}"#,
                 "",
                 "is no event name",
             ),
             (
                 r#"{"kind": "arrive", "after": 1, "event": "go"}"#,
+                "",
+                "inputs[0]: `data` is unsaid",
+            ),
+            (
+                r#"{"kind": "arrive", "after": 1, "event": "go", "data": "x"}"#,
+                "",
+                "inputs[0]: `data` is \"x\", which is neither an object nor null",
+            ),
+            (
+                r#"{"kind": "arrive", "after": 1, "event": "go", "data": null}"#,
                 r#", "cycle": 2"#,
                 "`cycle` starts at step 2, and the run has 2 steps",
             ),
@@ -758,32 +1088,33 @@ mod tests {
     #[test]
     fn the_reader_refuses_what_is_not_the_form() {
         assert!(refused("not json").contains("not a run trace"));
-        assert!(
-            refused(r#"{"version": 2, "lane": "rust", "steps": []}"#).contains(&format!(
-                "is not the version this reader reads ({TRACE_FORMAT_VERSION})"
-            ))
-        );
-        assert!(refused(&trace("")).contains("of no step shows nothing"));
-        assert!(refused(r#"{"version": 1, "lane": "", "steps": []}"#).contains("names its lane"));
         assert!(refused(&format!(
-            r#"{{"version": 1, "lane": "rust", "steps": [{START}], "note": 1}}"#
+            r#"{{"version": 1, "lane": "rust", "steps": [{START}]}}"#
+        ))
+        .contains(&format!(
+            "is not the version this reader reads ({TRACE_FORMAT_VERSION})"
+        )));
+        assert!(refused(&trace("")).contains("of no step shows nothing"));
+        assert!(refused(r#"{"version": 2, "lane": "", "steps": []}"#).contains("names its lane"));
+        assert!(refused(&format!(
+            r#"{{"version": 2, "lane": "rust", "steps": [{START}], "note": 1}}"#
         ))
         .contains("not a run trace"));
         assert!(refused(&trace(r#"{"kind": "pause"}"#)).contains("not a run trace"));
-        assert!(refused(&trace(
-            r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0", "s0"]}"#
-        ))
+        assert!(refused(&trace(&format!(
+            r#"{{"kind": "start", "entered": ["s0"], "configuration": ["s0", "s0"], {NO_DATA}}}"#
+        )))
         .contains("names `s0` twice"));
-        assert!(refused(&trace(
-            r#"{"kind": "start", "entered": [""], "configuration": []}"#
-        ))
+        assert!(refused(&trace(&format!(
+            r#"{{"kind": "start", "entered": [""], "configuration": [], {NO_DATA}}}"#
+        )))
         .contains("an empty id"));
         assert!(refused(&trace(&format!(
-            r#"{START}, {{"kind": "internal", "event": "a..b", "fired": [], "exited": [], "entered": [], "configuration": []}}"#
+            r#"{START}, {{"kind": "internal", "event": "a..b", "data": null, "fired": [], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
         )))
         .contains("is no event name"));
         assert!(refused(&trace(&format!(
-            r#"{START}, {{"kind": "eventless", "fired": [{{"source": "s0", "index": -1}}], "exited": [], "entered": [], "configuration": []}}"#
+            r#"{START}, {{"kind": "eventless", "fired": [{{"source": "s0", "index": -1}}], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
         )))
         .contains("not a run trace"));
     }

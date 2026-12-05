@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use sce_build::run_trace::{
-    Fired, Input, InputKind, Microstep, RunTrace, Step, KINDS, TRACE_FORMAT_VERSION,
+    Called, Fired, Input, InputKind, Microstep, RunTrace, Said, Step, KINDS, TRACE_FORMAT_VERSION,
 };
 
 fn repo_root() -> PathBuf {
@@ -65,62 +65,95 @@ fn every_recorded_run_is_a_run_trace() {
     }
 }
 
-const START: &str = r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"]}"#;
+/// What a step of a run that writes no saved form says of the data.
+const NO_DATA: &str = r#""datamodel": null, "called": []"#;
+
+const START: &str = r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null, "called": []}"#;
 
 fn run(steps: &str) -> String {
-    format!(r#"{{"version": 1, "lane": "rust", "steps": [{steps}]}}"#)
+    format!(r#"{{"version": 2, "lane": "rust", "steps": [{steps}]}}"#)
 }
 
 /// Documents, each with a name that says what it is: those named `run_` are
 /// runs, the others are not.
 fn corpus() -> Vec<(&'static str, String)> {
-    let microstep = r#""fired": [{"source": "s0", "index": 0}], "exited": ["s0"], "entered": ["s1"], "configuration": ["s1"]"#;
+    let microstep = format!(
+        r#""fired": [{{"source": "s0", "index": 0}}], "exited": ["s0"], "entered": ["s1"], "configuration": ["s1"], {NO_DATA}"#
+    );
+    let empty =
+        format!(r#""fired": [], "exited": [], "entered": [], "configuration": [], {NO_DATA}"#);
     vec![
         ("run_start_alone", run(START)),
         (
             "run_every_kind",
             run(&format!(
-                r#"{START}, {{"kind": "eventless", {microstep}}}, {{"kind": "internal", "event": "a.b", {microstep}}}, {{"kind": "external", "event": "go", {microstep}}}, {{"kind": "stop", "exited": ["s1"], "outcome": "s1"}}"#
+                r#"{START}, {{"kind": "eventless", {microstep}}}, {{"kind": "internal", "event": "a.b", "data": null, {microstep}}}, {{"kind": "external", "event": "go", "data": null, {microstep}}}, {{"kind": "stop", "exited": ["s1"], "outcome": "s1", {NO_DATA}}}"#
             )),
         ),
         (
             "run_an_event_that_selects_nothing",
             run(&format!(
-                r#"{START}, {{"kind": "internal", "event": "e", "fired": [], "exited": [], "entered": [], "configuration": ["s0"]}}"#
+                r#"{START}, {{"kind": "internal", "event": "e", "data": null, "fired": [], "exited": [], "entered": [], "configuration": ["s0"], {NO_DATA}}}"#
             )),
         ),
         (
             "run_a_stop_that_ends_in_no_final_state",
             run(&format!(
-                r#"{START}, {{"kind": "stop", "exited": ["s0"], "outcome": null}}"#
+                r#"{START}, {{"kind": "stop", "exited": ["s0"], "outcome": null, {NO_DATA}}}"#
             )),
+        ),
+        (
+            "run_with_its_data",
+            run(
+                r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": {"n": 0, "big": "4294967296", "kept": [{"k": "a", "v": 1}], "name": null}, "called": [{"name": "show", "arguments": {"n": 0}}, {"name": "open", "arguments": null}]}, {"kind": "external", "event": "go", "data": {"by": 2}, "fired": [], "exited": [], "entered": [], "configuration": ["s0"], "datamodel": {"n": 2, "big": "4294967296", "kept": [], "name": "x"}, "called": []}"#,
+            ),
         ),
         ("not_json", "not json".to_string()),
         (
             "another_version",
-            format!(r#"{{"version": 2, "lane": "rust", "steps": [{START}]}}"#),
+            format!(r#"{{"version": 1, "lane": "rust", "steps": [{START}]}}"#),
         ),
         (
             "no_lane",
-            format!(r#"{{"version": 1, "steps": [{START}]}}"#),
+            format!(r#"{{"version": 2, "steps": [{START}]}}"#),
         ),
         (
             "an_empty_lane",
-            format!(r#"{{"version": 1, "lane": "", "steps": [{START}]}}"#),
+            format!(r#"{{"version": 2, "lane": "", "steps": [{START}]}}"#),
         ),
         ("no_step", run("")),
         (
             "an_unknown_field",
-            format!(r#"{{"version": 1, "lane": "rust", "steps": [{START}], "note": "x"}}"#),
+            format!(r#"{{"version": 2, "lane": "rust", "steps": [{START}], "note": "x"}}"#),
         ),
         ("an_unknown_kind", run(r#"{"kind": "pause"}"#)),
         (
             "a_start_without_its_configuration",
-            run(r#"{"kind": "start", "entered": ["s0"]}"#),
+            run(&format!(
+                r#"{{"kind": "start", "entered": ["s0"], {NO_DATA}}}"#
+            )),
+        ),
+        (
+            "a_start_without_its_datamodel",
+            run(r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "called": []}"#),
+        ),
+        (
+            "a_start_without_its_calls",
+            run(
+                r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null}"#,
+            ),
         ),
         (
             "a_start_with_an_event",
-            run(r#"{"kind": "start", "event": "e", "entered": ["s0"], "configuration": ["s0"]}"#),
+            run(&format!(
+                r#"{{"kind": "start", "event": "e", "entered": ["s0"], "configuration": ["s0"], {NO_DATA}}}"#
+            )),
+        ),
+        (
+            "a_start_with_event_data",
+            run(&format!(
+                r#"{{"kind": "start", "data": null, "entered": ["s0"], "configuration": ["s0"], {NO_DATA}}}"#
+            )),
         ),
         (
             "an_eventless_step_with_an_event",
@@ -130,95 +163,154 @@ fn corpus() -> Vec<(&'static str, String)> {
         ),
         (
             "an_internal_step_without_its_event",
-            run(&format!(r#"{START}, {{"kind": "internal", {microstep}}}"#)),
+            run(&format!(
+                r#"{START}, {{"kind": "internal", "data": null, {microstep}}}"#
+            )),
+        ),
+        (
+            "an_internal_step_without_its_event_data",
+            run(&format!(
+                r#"{START}, {{"kind": "internal", "event": "e", {microstep}}}"#
+            )),
         ),
         (
             "an_external_step_without_what_it_exited",
             run(&format!(
-                r#"{START}, {{"kind": "external", "event": "e", "fired": [], "entered": [], "configuration": []}}"#
+                r#"{START}, {{"kind": "external", "event": "e", "data": null, "fired": [], "entered": [], "configuration": [], {NO_DATA}}}"#
             )),
         ),
         (
             "a_stop_without_its_outcome",
-            run(&format!(r#"{START}, {{"kind": "stop", "exited": ["s0"]}}"#)),
+            run(&format!(
+                r#"{START}, {{"kind": "stop", "exited": ["s0"], {NO_DATA}}}"#
+            )),
         ),
         (
             "a_stop_with_a_configuration",
             run(&format!(
-                r#"{START}, {{"kind": "stop", "exited": ["s0"], "outcome": null, "configuration": []}}"#
+                r#"{START}, {{"kind": "stop", "exited": ["s0"], "outcome": null, "configuration": [], {NO_DATA}}}"#
             )),
         ),
         (
             "an_event_name_with_an_empty_token",
             run(&format!(
-                r#"{START}, {{"kind": "internal", "event": "a..b", {microstep}}}"#
+                r#"{START}, {{"kind": "internal", "event": "a..b", "data": null, {microstep}}}"#
             )),
         ),
         (
             "a_configuration_that_names_a_state_twice",
-            run(r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0", "s0"]}"#),
+            run(&format!(
+                r#"{{"kind": "start", "entered": ["s0"], "configuration": ["s0", "s0"], {NO_DATA}}}"#
+            )),
         ),
         (
             "a_state_of_an_empty_id",
-            run(r#"{"kind": "start", "entered": [""], "configuration": []}"#),
+            run(&format!(
+                r#"{{"kind": "start", "entered": [""], "configuration": [], {NO_DATA}}}"#
+            )),
         ),
         (
             "a_negative_index",
             run(&format!(
-                r#"{START}, {{"kind": "eventless", "fired": [{{"source": "s0", "index": -1}}], "exited": [], "entered": [], "configuration": []}}"#
+                r#"{START}, {{"kind": "eventless", "fired": [{{"source": "s0", "index": -1}}], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
             )),
         ),
         (
             "a_row_with_an_unknown_field",
             run(&format!(
-                r#"{START}, {{"kind": "eventless", "fired": [{{"source": "s0", "index": 0, "event": "e"}}], "exited": [], "entered": [], "configuration": []}}"#
+                r#"{START}, {{"kind": "eventless", "fired": [{{"source": "s0", "index": 0, "event": "e"}}], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
             )),
+        ),
+        (
+            "a_datamodel_that_is_no_object",
+            run(
+                r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": [1], "called": []}"#,
+            ),
+        ),
+        (
+            "a_datamodel_of_an_empty_name",
+            run(
+                r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": {"": 1}, "called": []}"#,
+            ),
+        ),
+        (
+            "event_data_that_is_no_object",
+            run(&format!(
+                r#"{START}, {{"kind": "external", "event": "e", "data": 1, {empty}}}"#
+            )),
+        ),
+        (
+            "a_call_of_no_name",
+            run(
+                r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null, "called": [{"name": "", "arguments": null}]}"#,
+            ),
+        ),
+        (
+            "a_call_without_its_arguments",
+            run(
+                r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null, "called": [{"name": "show"}]}"#,
+            ),
+        ),
+        (
+            "a_call_with_an_unknown_field",
+            run(
+                r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null, "called": [{"name": "show", "arguments": null, "answer": 1}]}"#,
+            ),
         ),
         (
             "run_a_scenario_with_its_inputs_and_its_cycle",
             format!(
-                r#"{{"version": 1, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go"}}, {{"kind": "due", "after": 1, "event": "a.b"}}], "cycle": 0}}"#
+                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go", "data": {{"by": 1}}}}, {{"kind": "due", "after": 1, "event": "a.b", "data": null}}], "cycle": 0}}"#
             ),
         ),
         (
             "an_input_before_the_start",
             format!(
-                r#"{{"version": 1, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 0, "event": "go"}}]}}"#
+                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 0, "event": "go", "data": null}}]}}"#
             ),
         ),
         (
             "an_input_of_an_unknown_kind",
             format!(
-                r#"{{"version": 1, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "sent", "after": 1, "event": "go"}}]}}"#
+                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "sent", "after": 1, "event": "go", "data": null}}]}}"#
             ),
         ),
         (
             "an_input_with_an_unknown_field",
             format!(
-                r#"{{"version": 1, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go", "data": 1}}]}}"#
+                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go", "data": null, "at": 1}}]}}"#
+            ),
+        ),
+        (
+            "an_input_without_its_data",
+            format!(
+                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go"}}]}}"#
             ),
         ),
         (
             "an_input_whose_event_has_an_empty_token",
             format!(
-                r#"{{"version": 1, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "a..b"}}]}}"#
+                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "a..b", "data": null}}]}}"#
             ),
         ),
         (
             "a_negative_cycle",
-            format!(r#"{{"version": 1, "lane": "model", "steps": [{START}], "cycle": -1}}"#),
+            format!(r#"{{"version": 2, "lane": "model", "steps": [{START}], "cycle": -1}}"#),
         ),
         (
             "an_outcome_of_an_empty_id",
             run(&format!(
-                r#"{START}, {{"kind": "stop", "exited": [], "outcome": ""}}"#
+                r#"{START}, {{"kind": "stop", "exited": [], "outcome": "", {NO_DATA}}}"#
             )),
         ),
     ]
 }
 
 /// The schema is as strict as the reader: a run the reader takes validates
-/// against it, and one the reader refuses does not.
+/// against it, and one the reader refuses does not. A run that says the
+/// datamodel at some steps and not at others is the one refusal the schema,
+/// which reads each step alone, does not state; the reader's own test holds
+/// it.
 #[test]
 fn the_schema_accepts_what_the_reader_accepts() {
     let validator = validator();
@@ -244,8 +336,17 @@ fn the_schema_accepts_what_the_reader_accepts() {
     }
 }
 
+/// The values of a step's data as the saved form writes them.
+fn object(text: &str) -> serde_json::Map<String, serde_json::Value> {
+    match serde_json::from_str(text).expect("JSON") {
+        serde_json::Value::Object(fields) => fields,
+        other => panic!("{other} is no object"),
+    }
+}
+
 /// What the writer writes, the reader reads back, every kind of step and an
-/// index past 2^31 among it, with a scenario's inputs and its cycle.
+/// index past 2^31 among it, each with its data, with a scenario's inputs
+/// and their data, and its cycle.
 #[test]
 fn a_written_run_reads_back_the_same() {
     let names = |listed: &[&str]| -> Vec<String> { listed.iter().map(|n| n.to_string()).collect() };
@@ -257,6 +358,13 @@ fn a_written_run_reads_back_the_same() {
         exited: names(&["s01", "s0"]),
         entered: names(&["s1"]),
         configuration: names(&["s1"]),
+    };
+    let held = |n: u32| Said {
+        datamodel: Some(object(&format!(
+            r#"{{"n": {n}, "big": "18446744073709551615"}}"#
+        ))),
+        data: None,
+        called: Vec::new(),
     };
     let run = RunTrace {
         lane: "c11".to_string(),
@@ -279,16 +387,40 @@ fn a_written_run_reads_back_the_same() {
                 outcome: None,
             },
         ],
+        said: vec![
+            Said {
+                called: vec![
+                    Called {
+                        name: "show".to_string(),
+                        arguments: Some(object(r#"{"count": 1}"#)),
+                    },
+                    Called {
+                        name: "open".to_string(),
+                        arguments: None,
+                    },
+                ],
+                ..held(0)
+            },
+            held(1),
+            held(2),
+            Said {
+                data: Some(object(r#"{"by": 3}"#)),
+                ..held(5)
+            },
+            held(5),
+        ],
         inputs: vec![
             Input {
                 kind: InputKind::Arrive,
                 after: 1,
                 event: "go".to_string(),
+                data: Some(object(r#"{"by": 3}"#)),
             },
             Input {
                 kind: InputKind::Due,
                 after: 3,
                 event: "late".to_string(),
+                data: None,
             },
         ],
         cycle: Some(2),

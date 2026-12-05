@@ -1466,6 +1466,19 @@ pub struct ModelTables {
     /// of `data`, `guards` and `blocks`, which it leaves empty; none for a
     /// document of another data model.
     pub typed: Option<Vec<(String, Held)>>,
+    /// The fields of the data of each event of a `sce-static` document whose
+    /// schema declares fields the model holds, each with its kind in the
+    /// schema's order, by the event's name: what a scenario writes the data of
+    /// an event it takes by (docs/adr/0156, D17). An event of no field, or of
+    /// a field the model does not hold, is not here.
+    pub payloads: BTreeMap<String, Vec<(String, Held)>>,
+    /// The arguments of each call of the host a `sce-static` document makes
+    /// with arguments, by the operation's name: each argument with its kind
+    /// where the model holds the kind of every one (the value of a place or of
+    /// a field), and none where it does not, as of the value of an operation
+    /// or a literal, whose width is not the model's to say (docs/adr/0156,
+    /// D17).
+    pub call_arguments: BTreeMap<String, Option<Vec<(String, Held)>>>,
     /// Each integer literal the module writes that TLC cannot hold, past a
     /// signed 32-bit integer's range: TLC refuses such a numeral where it reads
     /// the module, so a run of TLC is refused by its name, and Apalache reads
@@ -2904,10 +2917,11 @@ impl<'m> Writer<'m> {
         format!(
             "(*\n  @typeAlias: data = {data};\n  @typeAlias: event =\n          {};\n  \
              @typeAlias: call =\n          {};\n  @typeAlias: services = {};\n*)\n\
-             {DOCUMENT_PREFIX}Types == TRUE\n\n",
+             {DOCUMENT_PREFIX}Types == TRUE\n\n{}",
             variant(&events, "Str"),
             variant(&calls, "Str"),
             self.services,
+            data_saved_text(self.statics.is_some()),
         )
     }
 
@@ -2963,6 +2977,13 @@ impl<'m> Writer<'m> {
         }
         self.events.insert(String::new());
         self.values.events = self.events.iter().cloned().collect();
+        if let Some(statics) = &self.statics {
+            self.values.payloads = statics
+                .payloads
+                .iter()
+                .filter_map(|(event, fields)| Some((event.clone(), fields.clone()?)))
+                .collect();
+        }
         let tags: Vec<String> = self
             .events
             .iter()
@@ -4729,6 +4750,7 @@ impl<'m> Writer<'m> {
             return Some(format!("Called({d}, {})", call_value(name)));
         }
         let mut arguments: Vec<(String, Computation, String)> = Vec::new();
+        let mut kinds: Vec<Option<(String, Held)>> = Vec::new();
         let mut whole = true;
         for param in &action.params {
             if !is_tla_identifier(&param.name) {
@@ -4751,7 +4773,10 @@ impl<'m> Writer<'m> {
                     );
                     whole = false;
                 }
-                Some(got) => arguments.push((param.name.clone(), got.value, got.ty)),
+                Some(got) => {
+                    kinds.push(got.kind.map(|kind| (param.name.clone(), kind)));
+                    arguments.push((param.name.clone(), got.value, got.ty));
+                }
                 None => whole = false,
             }
         }
@@ -4764,6 +4789,10 @@ impl<'m> Writer<'m> {
                 .map(|(argument, _, ty)| (argument.clone(), ty.clone()))
                 .collect()
         });
+        self.values
+            .call_arguments
+            .entry(name.clone())
+            .or_insert_with(|| kinds.into_iter().collect());
         let tag = tla_string(&call_tag(name));
         let printed: Vec<Printed> = arguments
             .iter()
@@ -5074,6 +5103,41 @@ pub(super) fn written_event_names(module_text: &str) -> Option<BTreeSet<String>>
             _ => None,
         })
         .collect()
+}
+
+/// What a document's module is named by after its prefix where it says
+/// whether every lane writes the document's variables in the saved form
+/// (docs/adr/0156, D17).
+pub const DATA_SAVED: &str = "DataSaved";
+
+/// The definition that says whether every lane writes the variables of the
+/// document in the saved form after each step, which a run trace of it then
+/// says (docs/adr/0156, D17): a `sce-static` document's, `saved`, and no
+/// other's. The judge of a run reads it ([`written_data_saved`]), and no
+/// step of the model does.
+fn data_saved_text(saved: bool) -> String {
+    format!(
+        "\\* Whether every lane writes the document's variables in the saved form\n\
+         \\* after each step, which a run trace of it says (docs/adr/0156, D17).\n\
+         \\* @type: Bool;\n{DOCUMENT_PREFIX}{DATA_SAVED} == {}\n\n",
+        if saved { "TRUE" } else { "FALSE" }
+    )
+}
+
+/// Whether a document's module, of which `module_text` is the text with the
+/// modules it extends, says every lane writes the document's variables in
+/// the saved form ([`data_saved_text`]); none where it says nothing, a module
+/// this generator wrote before it said so or one it did not write.
+pub(super) fn written_data_saved(module_text: &str) -> Option<bool> {
+    let head = format!("{DOCUMENT_PREFIX}{DATA_SAVED} == ");
+    module_text
+        .lines()
+        .find_map(|line| line.strip_prefix(&head))
+        .and_then(|value| match value.trim() {
+            "TRUE" => Some(true),
+            "FALSE" => Some(false),
+            _ => None,
+        })
 }
 
 /// The set of descriptors of a written row, `rest` being the row after its
@@ -5766,6 +5830,18 @@ pub(super) fn case_tag(name: &str) -> String {
 /// none for a tag that is no event's, the empty name for `NoEvent`.
 pub(super) fn event_of_tag(tag: &str) -> Option<String> {
     untagged(tag.strip_prefix(EVENT_TAG)?)
+}
+
+/// The operation whose call's variant `tag` is, read back as [`call_tag`]
+/// writes it; none for a tag that is no call's.
+pub(super) fn call_of_tag(tag: &str) -> Option<String> {
+    untagged(tag.strip_prefix(CALL_TAG)?)
+}
+
+/// The variant of a tag's enum whose case's variant `tag` is, read back as
+/// [`case_tag`] writes it; none for a tag that is no case's.
+pub(super) fn case_of_tag(tag: &str) -> Option<String> {
+    untagged(tag.strip_prefix(CASE_TAG)?)
 }
 
 /// What a record field of the flat module's configuration and of each of its
@@ -9055,5 +9131,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// docs/adr/0156, D17: a document's module says whether every lane writes
+    /// its variables in the saved form, a `sce-static` document's alone, and
+    /// the judge of a run reads it back. Turns red if the definition is not
+    /// typed, says the other, or is not read back, or a module that says
+    /// nothing is read as saying either.
+    #[test]
+    fn a_module_says_whether_its_lanes_write_the_variables() {
+        for saved in [true, false] {
+            let text = data_saved_text(saved);
+            assert!(text.contains("\\* @type: Bool;\n"), "{text}");
+            assert_eq!(written_data_saved(&text), Some(saved), "{text}");
+        }
+        assert_eq!(written_data_saved("DocTypes == TRUE\n"), None);
     }
 }
