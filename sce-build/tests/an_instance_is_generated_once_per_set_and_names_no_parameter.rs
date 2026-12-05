@@ -783,3 +783,90 @@ fn the_interpreter_lowers_the_instance_its_command_line_names() {
         bare.stderr
     );
 }
+
+/// A build lists each fixture's document with the flags that give it its
+/// fixture's arguments (`list-fixtures --documents --with-arguments`), so
+/// every lane generates the instance a fixture runs: a written document is its
+/// path alone, a generic is followed by its flags. A listing of documents
+/// alone, which would name the generic, is refused, and so is a format that
+/// cannot keep the parts apart.
+#[test]
+fn a_fixture_document_is_listed_with_the_arguments_its_fixture_gives_it() {
+    let root = repo_root();
+    let manifest = root.join("tests/forge/conformance/fixtures.json");
+    let resources = root.join("tests/forge/resources");
+    let (manifest, resources) = (
+        manifest.to_str().expect("a UTF-8 path"),
+        resources.to_str().expect("a UTF-8 path"),
+    );
+    let head = [
+        "list-fixtures",
+        "--manifest",
+        manifest,
+        "--resource-dir",
+        resources,
+    ];
+    let list = |rest: &[&str]| codegen(&root, &[&head[..], rest].concat());
+
+    let names = list(&[]);
+    let plain = list(&["--documents", "--with-arguments"]);
+    assert!(plain.ok, "{}\n{}", plain.stdout, plain.stderr);
+    assert_eq!(
+        plain.stdout.lines().count(),
+        names.stdout.lines().count(),
+        "one line per fixture"
+    );
+    let union = plain
+        .stdout
+        .lines()
+        .find(|line| line.contains("merge_entries=1024"))
+        .unwrap_or_else(|| panic!("the union at 1024 is listed: {}", plain.stdout));
+    let parts: Vec<&str> = union.split('\t').collect();
+    assert!(
+        parts[0].ends_with("sce-build/tests/fixtures/instance/orset_union.scxml"),
+        "{union}"
+    );
+    assert_eq!(
+        parts[1..],
+        [
+            "--type-arg",
+            "E=uint64",
+            "--bound-arg",
+            "merge_entries=1024"
+        ]
+    );
+    assert!(
+        plain
+            .stdout
+            .lines()
+            .any(|line| line == "sce:std/merge/orset_union.scxml"),
+        "a written document is its path alone: {}",
+        plain.stdout
+    );
+
+    let cmake = list(&["--documents", "--with-arguments", "--format", "cmake"]);
+    assert!(cmake.ok, "{}\n{}", cmake.stdout, cmake.stderr);
+    assert!(
+        cmake
+            .stdout
+            .trim()
+            .split(';')
+            .any(|element| element.ends_with(
+                "instance/orset_union.scxml|--type-arg|E=uint32|--bound-arg|merge_entries=4"
+            )),
+        "{}",
+        cmake.stdout
+    );
+
+    let bare = list(&["--documents"]);
+    assert!(
+        !bare.ok,
+        "a generic is listed without its arguments: {}",
+        bare.stdout
+    );
+    assert!(bare.stderr.contains("--with-arguments"), "{}", bare.stderr);
+    let space = list(&["--documents", "--with-arguments", "--format", "space"]);
+    assert!(!space.ok, "{}", space.stdout);
+    let alone = list(&["--with-arguments"]);
+    assert!(!alone.ok, "{}", alone.stdout);
+}

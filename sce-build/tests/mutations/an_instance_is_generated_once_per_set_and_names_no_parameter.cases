@@ -18,13 +18,15 @@
 #   a record an import holds is named by its file;
 #   the import pass keeps the generic it read before the instance;
 #   a unit's name keeps the `_` that ends its arguments' encoding;
-#   the Interpreter lowers the generic in the place of its instance.
+#   the Interpreter lowers the generic in the place of its instance;
+#   a fixture's document is listed without the arguments its fixture gives it;
+#   a generic is listed bare where its fixture gives it arguments.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test an_instance_is_generated_once_per_set_and_names_no_parameter
-mutation_targets sce-build/src/import_closure.rs sce-build/src/forge/import_source.rs sce-build/src/lib.rs sce-build/src/forge/symbol_mangling.rs sce-build/src/forge/static_js.rs
+mutation_targets sce-build/src/import_closure.rs sce-build/src/forge/import_source.rs sce-build/src/lib.rs sce-build/src/forge/symbol_mangling.rs sce-build/src/forge/static_js.rs sce-build/src/cli/mod.rs
 mutation_oracles sce-build/tests/an_instance_is_generated_once_per_set_and_names_no_parameter.rs
 
 # The second instance under one unit's name stands for the first.
@@ -72,4 +74,20 @@ mutation_case "the Interpreter lowers the generic in the place of its instance" 
 edit("sce-build/src/forge/static_js.rs",
      "        Some(instance) => instance.parsed,\n        None => parsed,\n",
      "        Some(_) | None => parsed,\n")
+PY
+
+# A lane's build generates the generic of an instance fixture, which is refused
+# as uninstantiated, since the listing names no argument after the document.
+mutation_case "a fixture's document is listed without the arguments its fixture gives it" <<'PY'
+edit("sce-build/src/cli/mod.rs",
+     "    parts.extend(fixture.argument_flags());\n",
+     "")
+PY
+
+# A build that asks for documents alone is handed the generic of an instance
+# fixture as if it were a written document.
+mutation_case "a generic is listed bare where its fixture gives it arguments" <<'PY'
+edit("sce-build/src/cli/mod.rs",
+     "        if fixture.arguments.is_empty() {\n            return Ok(document);\n        }\n",
+     "        return Ok(document);\n")
 PY

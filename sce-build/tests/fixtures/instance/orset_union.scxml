@@ -16,9 +16,9 @@
   The body compares the elements of two entries with ===, the equality the
   class key grants (D2).
 
-
-  Read by
-  sce-build/tests/an_instance_is_the_document_its_arguments_make.rs.
+  Read by sce-build/tests/an_instance_is_the_document_its_arguments_make.rs,
+  and run as two instances by the conformance catalog
+  (tests/forge/conformance/fixtures.json, docs/adr/0166, D6).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="orset_union" version="1.0">
   <sce:type-param name="E" of="key entry"/>
