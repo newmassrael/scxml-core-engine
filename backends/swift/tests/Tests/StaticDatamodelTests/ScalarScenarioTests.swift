@@ -48,18 +48,26 @@ private func eventWildcard() -> Machine {
     )
 }
 
-private func overflow() -> Machine {
+/// `start` starts the machine: a traced replay sets its trace port first
+/// (`ARunOfAScenarioIsABehaviourOfItsModel`, docs/adr/0156, D17).
+func overflow(
+    start: @escaping (Engine<StaticOverflowPolicy>) -> Void = { startRecordingARefusal($0) }
+) -> Machine {
     let policy = StaticOverflowPolicy()
     return drive(
         policy,
         variables: [
             "level": { integer(policy.level) },
             "refusals": { integer(policy.refusals) },
-        ]
+        ],
+        start: start
     )
 }
 
-private func wrappingCounter() -> Machine {
+/// `start` starts the machine, as `overflow`'s does.
+func wrappingCounter(
+    start: @escaping (Engine<StaticWrappingCounterPolicy>) -> Void = { startRecordingARefusal($0) }
+) -> Machine {
     let policy = StaticWrappingCounterPolicy()
     return drive(
         policy,
@@ -67,7 +75,8 @@ private func wrappingCounter() -> Machine {
             "ticks": { integer(policy.ticks) },
             "fuel": { integer(policy.fuel) },
             "refusals": { integer(policy.refusals) },
-        ]
+        ],
+        start: start
     )
 }
 
@@ -239,7 +248,10 @@ private func optionalBool(_ value: Bool?) -> JSONValue {
     value.map { .bool($0) } ?? .null
 }
 
-private func hostCalling() -> Machine {
+/// `start` starts the machine, as `overflow`'s does.
+func hostCalling(
+    start: @escaping (Engine<StaticHostCallPolicy>) -> Void = { startRecordingARefusal($0) }
+) -> Machine {
     let host = RecordingStaticHostCallActions()
     let policy = StaticHostCallPolicy(actions: host)
     return drive(
@@ -255,7 +267,8 @@ private func hostCalling() -> Machine {
                     return hostCall("showDue", [optionalInteger(day), optionalBool(urgent)])
                 }
             }
-        }
+        },
+        start: start
     )
 }
 
