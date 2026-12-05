@@ -24,6 +24,11 @@
  * interrupt-masked ring refuse a push only at capacity (`at-capacity`, the strict
  * reading); SCQ may also refuse while other participants' operations hold slots
  * (`while-slots-are-held`).
+ *
+ * The locked ring of ADR 0157 D3 (sce/forge/queue_locked.h, under the hosted
+ * critical section) is recorded with its policy, its close, a reader of the loss
+ * count and what a drain after the run handed back, which the checker judges
+ * against the table of D1.
  */
 
 /* mkdir and sched_yield are POSIX, and the build asks for strict C11. */
@@ -41,6 +46,7 @@
 #include "host_irq.h"
 #include <sce/forge/queue.h>
 #include <sce/forge/queue_irq.h>
+#include <sce/forge/queue_locked.h>
 #include <sce/forge/queue_segmented.h>
 
 /* ---- Runs per shape ---- */
@@ -72,10 +78,12 @@ static const shape_t kShapes[] = {
 /* ---- The recording ---- */
 
 typedef struct operation {
-    int is_push;
+    const char *call;
     int has_value;
     const char *outcome;
     uint64_t value;
+    int has_evicted;
+    uint64_t evicted;
     uint64_t invoked;
     uint64_t returned;
 } operation_t;
@@ -86,8 +94,10 @@ typedef struct log {
     size_t reserved;
 } log_t;
 
-static void log_add(log_t *log, int is_push, int has_value, uint64_t value, const char *outcome, uint64_t invoked,
-                    uint64_t returned) {
+/* One operation of any call: `call` is "push", "pop", "close" or "lost", and
+ * `evicted` is written only for a push that evicted (`has_evicted`). */
+static void log_record(log_t *log, const char *call, int has_value, uint64_t value, const char *outcome,
+                       int has_evicted, uint64_t evicted, uint64_t invoked, uint64_t returned) {
     operation_t *op;
     if (log->count == log->reserved) {
         log->reserved = log->reserved == 0u ? 256u : log->reserved * 2u;
@@ -98,12 +108,20 @@ static void log_add(log_t *log, int is_push, int has_value, uint64_t value, cons
         }
     }
     op = &log->ops[log->count++];
-    op->is_push = is_push;
+    op->call = call;
     op->has_value = has_value;
     op->value = value;
     op->outcome = outcome;
+    op->has_evicted = has_evicted;
+    op->evicted = evicted;
     op->invoked = invoked;
     op->returned = returned;
+}
+
+/* A push (`is_push`) or a pop of the queues that answer nothing else. */
+static void log_add(log_t *log, int is_push, int has_value, uint64_t value, const char *outcome, uint64_t invoked,
+                    uint64_t returned) {
+    log_record(log, is_push ? "push" : "pop", has_value, value, outcome, 0, 0u, invoked, returned);
 }
 
 /* ---- One interface over every queue ---- */
@@ -402,9 +420,19 @@ static void *consume(void *arg) {
     return NULL;
 }
 
-/* Writes `<dir>/<name>.json`. */
+/* What a history of a ring of ADR 0157 D3 states besides the rest: the policy, the
+ * close, and what the drain after the run handed back, oldest first. */
+typedef struct ring_facts {
+    const char *on_full;
+    int closable;
+    const uint64_t *drained;
+    size_t drained_count;
+} ring_facts_t;
+
+/* Writes `<dir>/<name>.json`; `ring` is NULL for a queue that refuses, does not
+ * close and is not drained. */
 static void write_history(const char *dir, const char *name, uint32_t capacity, const char *refusal,
-                          const char *empty_pops, const log_t *logs, unsigned participants) {
+                          const char *empty_pops, const ring_facts_t *ring, const log_t *logs, unsigned participants) {
     char path[1024];
     FILE *file;
     unsigned who;
@@ -418,15 +446,27 @@ static void write_history(const char *dir, const char *name, uint32_t capacity, 
     if (empty_pops != NULL) {
         (void)fprintf(file, "\"empty_pops\":\"%s\",", empty_pops);
     }
+    if (ring != NULL) {
+        size_t at;
+        (void)fprintf(file, "\"on_full\":\"%s\",\"closable\":%s,\"drained\":[", ring->on_full,
+                      ring->closable ? "true" : "false");
+        for (at = 0; at < ring->drained_count; at++) {
+            (void)fprintf(file, "%s%llu", at == 0u ? "" : ",", (unsigned long long)ring->drained[at]);
+        }
+        (void)fputs("],", file);
+    }
     (void)fputs("\"participants\":[", file);
     for (who = 0; who < participants; who++) {
         size_t at;
         (void)fputs(who == 0u ? "[" : ",[", file);
         for (at = 0; at < logs[who].count; at++) {
             const operation_t *op = &logs[who].ops[at];
-            (void)fprintf(file, "%s{\"call\":\"%s\"", at == 0u ? "" : ",", op->is_push ? "push" : "pop");
+            (void)fprintf(file, "%s{\"call\":\"%s\"", at == 0u ? "" : ",", op->call);
             if (op->has_value) {
                 (void)fprintf(file, ",\"value\":%llu", (unsigned long long)op->value);
+            }
+            if (op->has_evicted) {
+                (void)fprintf(file, ",\"evicted\":%llu", (unsigned long long)op->evicted);
             }
             (void)fprintf(file, ",\"outcome\":\"%s\",\"invoked\":%llu,\"returned\":%llu}", op->outcome,
                           (unsigned long long)op->invoked, (unsigned long long)op->returned);
@@ -472,7 +512,7 @@ static void record_run(const char *dir, const char *name, kind_t kind, uint32_t 
         (void)fprintf(stderr, "%s: the elements did not all arrive before the deadline\n", name);
         exit(1);
     }
-    write_history(dir, name, capacity, refusal, NULL, run.logs, participants);
+    write_history(dir, name, capacity, refusal, NULL, NULL, run.logs, participants);
     for (i = 0; i < participants; i++) {
         free(run.logs[i].ops);
     }
@@ -620,7 +660,7 @@ static void record_list_run(const char *dir, const char *name, list_kind_t kind,
         exit(1);
     }
     write_history(dir, name, (uint32_t)total, "at-capacity", kind == LIST_ATOMIC ? "while-a-push-is-in-flight" : NULL,
-                  run.logs, participants);
+                  NULL, run.logs, participants);
     for (i = 0; i < participants; i++) {
         free(run.logs[i].ops);
     }
@@ -826,11 +866,215 @@ static void record_segmented_run(const char *dir, const char *name, int many, un
         (void)fprintf(stderr, "%s: the elements did not all arrive before the deadline\n", name);
         exit(1);
     }
-    write_history(dir, name, (uint32_t)total, "at-capacity", NULL, run.logs, participants);
+    write_history(dir, name, (uint32_t)total, "at-capacity", NULL, NULL, run.logs, participants);
     for (i = 0; i < participants; i++) {
         free(run.logs[i].ops);
     }
     free(run.logs);
+    free(actors);
+}
+
+/* ---- The locked ring (ADR 0157 D3) ---- */
+
+/* Runs of each shape of the locked ring: the Rust arm's shapes, ten times each. */
+#define RUNS_PER_RING_SHAPE 10
+
+typedef struct ring_run {
+    sce_queue_ring_t state;
+    element_t *slots;
+    uint32_t capacity;
+    sce_queue_on_full_t on_full;
+    int closable;
+    uint64_t clock;
+    uint64_t finished;
+    uint64_t total;
+    uint64_t per_producer;
+    uint64_t pops;
+    unsigned producers;
+    uint32_t failed;
+    log_t *logs; /* the producers, then the reader of the loss count, then the consumer */
+} ring_run_t;
+
+typedef struct ring_actor {
+    ring_run_t *run;
+    unsigned index;
+    pthread_t thread;
+} ring_actor_t;
+
+static uint64_t ring_tick(ring_run_t *run) {
+    return sce_atomic_fetch_add_acq_rel_u64(&run->clock, 1u) + 1u;
+}
+
+static void *ring_produce(void *arg) {
+    ring_actor_t *a = (ring_actor_t *)arg;
+    ring_run_t *run = a->run;
+    log_t *log = &run->logs[a->index];
+    uint64_t i;
+    for (i = 0; i < run->per_producer; i++) {
+        element_t element;
+        element_t evicted;
+        uint64_t invoked;
+        uint64_t returned;
+        sce_queue_ring_push_t answer;
+        element.value = (uint64_t)a->index * run->per_producer + i + 1u;
+        evicted.value = 0u;
+        invoked = ring_tick(run);
+        answer = sce_queue_locked_push(&run->state, (unsigned char *)run->slots, run->capacity, sizeof(element_t),
+                                       run->on_full, &element, &evicted);
+        returned = ring_tick(run);
+        switch (answer) {
+        case SCE_QUEUE_RING_PUSH_PUSHED:
+            log_record(log, "push", 1, element.value, "pushed", 0, 0u, invoked, returned);
+            break;
+        case SCE_QUEUE_RING_PUSH_EVICTED:
+            log_record(log, "push", 1, element.value, "evicted", 1, evicted.value, invoked, returned);
+            break;
+        case SCE_QUEUE_RING_PUSH_DROPPED:
+            log_record(log, "push", 1, element.value, "dropped", 0, 0u, invoked, returned);
+            break;
+        case SCE_QUEUE_RING_PUSH_CLOSED:
+            log_record(log, "push", 1, element.value, "closed", 0, 0u, invoked, returned);
+            break;
+        case SCE_QUEUE_RING_PUSH_FULL:
+        default:
+            log_record(log, "push", 1, element.value, "full", 0, 0u, invoked, returned);
+            break;
+        }
+        (void)sce_atomic_fetch_add_acq_rel_u64(&run->finished, 1u);
+    }
+    return NULL;
+}
+
+/* Reads the loss count; on a closable queue, once half the pushes are done, it
+ * reads it twice and then closes the queue, so the later pushes race the close. */
+static void *ring_read(void *arg) {
+    ring_actor_t *a = (ring_actor_t *)arg;
+    ring_run_t *run = a->run;
+    log_t *log = &run->logs[run->producers];
+    uint64_t spins = 0;
+    unsigned reads;
+    if (run->closable) {
+        while (sce_atomic_load_acquire_u64(&run->finished) < run->total / 2u) {
+            if (++spins > DEADLINE_SPINS) {
+                (void)sce_atomic_fetch_add_acq_rel_u32(&run->failed, 1u);
+                return NULL;
+            }
+            (void)sched_yield();
+        }
+    }
+    for (reads = 0; reads < (run->closable ? 2u : 3u); reads++) {
+        const uint64_t invoked = ring_tick(run);
+        const uint64_t lost = sce_queue_locked_lost(&run->state);
+        const uint64_t returned = ring_tick(run);
+        log_record(log, "lost", 1, lost, "lost", 0, 0u, invoked, returned);
+        (void)sched_yield();
+    }
+    if (run->closable) {
+        const uint64_t invoked = ring_tick(run);
+        uint64_t returned;
+        sce_queue_locked_close(&run->state);
+        returned = ring_tick(run);
+        log_record(log, "close", 0, 0u, "done", 0, 0u, invoked, returned);
+    }
+    return NULL;
+}
+
+/* Pops until the queue answers closed (a closable queue), or until it has popped
+ * `pops` values or found the queue empty once every push was done. */
+static void *ring_consume(void *arg) {
+    ring_actor_t *a = (ring_actor_t *)arg;
+    ring_run_t *run = a->run;
+    log_t *log = &run->logs[run->producers + 1u];
+    uint64_t popped = 0;
+    uint64_t spins = 0;
+    for (;;) {
+        element_t got;
+        const uint64_t invoked = ring_tick(run);
+        const sce_queue_ring_pop_t answer =
+            sce_queue_locked_pop(&run->state, (unsigned char *)run->slots, run->capacity, sizeof(element_t), &got);
+        const uint64_t returned = ring_tick(run);
+        if (answer == SCE_QUEUE_RING_POP_POPPED) {
+            spins = 0;
+            log_record(log, "pop", 1, got.value, "popped", 0, 0u, invoked, returned);
+            if (!run->closable && ++popped == run->pops) {
+                return NULL;
+            }
+            continue;
+        }
+        if (answer == SCE_QUEUE_RING_POP_CLOSED) {
+            log_record(log, "pop", 0, 0u, "closed", 0, 0u, invoked, returned);
+            return NULL;
+        }
+        log_record(log, "pop", 0, 0u, "empty", 0, 0u, invoked, returned);
+        if (!run->closable && sce_atomic_load_acquire_u64(&run->finished) == run->total) {
+            return NULL;
+        }
+        if (++spins > DEADLINE_SPINS) {
+            (void)sce_atomic_fetch_add_acq_rel_u32(&run->failed, 1u);
+            return NULL;
+        }
+        (void)sched_yield();
+    }
+}
+
+/* One run of `producers` on a locked ring of `capacity` under `on_full`, with a
+ * reader of the loss count (and closer, when `closable`) and one consumer, under
+ * the deployment's critical section (sce_critical_host.c). What the queue still
+ * holds is drained after the run, and the history says so. */
+static void record_ring_run(const char *dir, const char *name, uint32_t capacity, sce_queue_on_full_t on_full,
+                            int closable, unsigned producers, uint64_t per_producer, uint64_t pops) {
+    ring_run_t run;
+    ring_facts_t facts;
+    const unsigned participants = producers + 2u;
+    ring_actor_t *actors = (ring_actor_t *)calloc(participants, sizeof(ring_actor_t));
+    uint64_t *drained = (uint64_t *)calloc(capacity, sizeof(uint64_t));
+    size_t drained_count = 0;
+    element_t left;
+    unsigned i;
+    memset(&run, 0, sizeof run);
+    run.slots = (element_t *)calloc(capacity, sizeof(element_t));
+    run.capacity = capacity;
+    run.on_full = on_full;
+    run.closable = closable;
+    run.total = (uint64_t)producers * per_producer;
+    run.per_producer = per_producer;
+    run.pops = pops;
+    run.producers = producers;
+    run.logs = (log_t *)calloc(participants, sizeof(log_t));
+    if (actors == NULL || drained == NULL || run.slots == NULL || run.logs == NULL ||
+        !sce_queue_ring_init(&run.state, capacity, capacity)) {
+        die("the locked ring refused its shape");
+    }
+    for (i = 0; i < producers; i++) {
+        actors[i].run = &run;
+        actors[i].index = i;
+        (void)pthread_create(&actors[i].thread, NULL, ring_produce, &actors[i]);
+    }
+    actors[producers].run = &run;
+    (void)pthread_create(&actors[producers].thread, NULL, ring_read, &actors[producers]);
+    actors[producers + 1u].run = &run;
+    (void)pthread_create(&actors[producers + 1u].thread, NULL, ring_consume, &actors[producers + 1u]);
+    for (i = 0; i < participants; i++) {
+        (void)pthread_join(actors[i].thread, NULL);
+    }
+    if (run.failed != 0u) {
+        (void)fprintf(stderr, "%s: the run did not end before the deadline\n", name);
+        exit(1);
+    }
+    while (sce_queue_ring_drain(&run.state, (unsigned char *)run.slots, capacity, sizeof(element_t), &left)) {
+        drained[drained_count++] = left.value;
+    }
+    facts.on_full = on_full == SCE_QUEUE_ON_FULL_EVICT_OLDEST ? "evict-oldest" : "drop-newest";
+    facts.closable = closable;
+    facts.drained = drained;
+    facts.drained_count = drained_count;
+    write_history(dir, name, capacity, "at-capacity", NULL, &facts, run.logs, participants);
+    for (i = 0; i < participants; i++) {
+        free(run.logs[i].ops);
+    }
+    free(run.logs);
+    free(run.slots);
+    free(drained);
     free(actors);
 }
 
@@ -912,6 +1156,31 @@ int main(int argc, char **argv) {
                                segmented_shapes[s].producers, segmented_shapes[s].consumers, run);
                 record_segmented_run(dir, name, segmented_shapes[s].many, segmented_shapes[s].producers,
                                      segmented_shapes[s].consumers, segmented_shapes[s].per_producer);
+            }
+        }
+    }
+    {
+        /* The locked ring: an evicting, closable queue at two capacities, and a
+         * dropping one, as the Rust arm records them. */
+        static const struct {
+            const char *name;
+            uint32_t capacity;
+            sce_queue_on_full_t on_full;
+            int closable;
+            unsigned producers;
+            uint64_t per_producer;
+            uint64_t pops;
+        } ring_shapes[] = {
+            {"locked_evict_close_n2_p2", 2u, SCE_QUEUE_ON_FULL_EVICT_OLDEST, 1, 2u, 60u, 0u},
+            {"locked_evict_close_n4_p3", 4u, SCE_QUEUE_ON_FULL_EVICT_OLDEST, 1, 3u, 40u, 0u},
+            {"locked_drop_n3_p2", 3u, SCE_QUEUE_ON_FULL_DROP_NEWEST, 0, 2u, 60u, 40u},
+        };
+
+        for (s = 0; s < sizeof ring_shapes / sizeof ring_shapes[0]; s++) {
+            for (run = 0; run < RUNS_PER_RING_SHAPE; run++) {
+                (void)snprintf(name, sizeof name, "c11_%s_%d", ring_shapes[s].name, run);
+                record_ring_run(dir, name, ring_shapes[s].capacity, ring_shapes[s].on_full, ring_shapes[s].closable,
+                                ring_shapes[s].producers, ring_shapes[s].per_producer, ring_shapes[s].pops);
             }
         }
     }

@@ -289,16 +289,19 @@ add_test(NAME total_arith_runtime_c COMMAND total_arith_runtime_test_c)
 # The queue kind (SCE Protocol-Synthesis RFC §synth-5-P)
 # ---------------------------------------------------------------------------
 #
-# The runtime's queues on their own (sce/forge/queue.h, queue_irq.h), under the
-# same -Werror bar, against a hosted implementation of the `sce_atomic_*` and
-# `sce_irq_*` symbols they are built on (sce_atomic_host.c, sce_irq_host.c: a
-# bare-metal target supplies its own). What a generated header does with them is
+# The runtime's queues on their own (sce/forge/queue.h, queue_irq.h, and the
+# rings of ADR 0157 D3 in queue_ring.h and queue_locked.h), under the same
+# -Werror bar, against a hosted implementation of the `sce_atomic_*` and
+# `sce_irq_*` symbols and of the deployment's critical section they are built on
+# (sce_atomic_host.c, sce_irq_host.c, sce_critical_host.c: a bare-metal target
+# supplies its own). What a generated header does with them is
 # judged by queue_generated_test_c further down.
 find_package(Threads REQUIRED)
 
 add_library(sce_queue_host_intrinsics STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/sce_atomic_host.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/sce_irq_host.c")
+    "${CMAKE_CURRENT_SOURCE_DIR}/sce_irq_host.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/sce_critical_host.c")
 target_include_directories(sce_queue_host_intrinsics PUBLIC
     "${RUNTIME_INCLUDE_DIR}"
     "${CORE_RUNTIME_INCLUDE_DIR}"
@@ -422,9 +425,18 @@ target_compile_options(queue_runtime_test_c PRIVATE -Wall -Wextra -Wpedantic -We
 target_link_libraries(queue_runtime_test_c PRIVATE sce_queue_host_intrinsics)
 add_test(NAME queue_runtime_c COMMAND queue_runtime_test_c)
 
+# The table of ADR 0157 D1 as the rings of D3 run it, and the two locks it runs
+# under: the deployment's critical section and the interrupt-masked one.
+add_executable(queue_ring_runtime_test_c "${CMAKE_CURRENT_SOURCE_DIR}/queue_ring_runtime_test.c")
+target_compile_options(queue_ring_runtime_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(queue_ring_runtime_test_c PRIVATE sce_queue_host_intrinsics)
+add_test(NAME queue_ring_runtime_c COMMAND queue_ring_runtime_test_c)
+
 # Layer 2: the stress runs written as histories, judged by the command every
 # backend's histories are judged by. 4 Lamport capacities recorded 3 times, and 6
-# shapes recorded 25 times on each of the three queues that serve a `many` side.
+# shapes recorded 25 times on each of the three queues that serve a `many` side;
+# the intrusive lists and the segmented queues; and 3 shapes of the locked ring of
+# ADR 0157 D3 recorded 10 times each.
 add_executable(queue_history_recorder_c "${CMAKE_CURRENT_SOURCE_DIR}/queue_history_recorder.c")
 target_compile_options(queue_history_recorder_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(queue_history_recorder_c PRIVATE sce_queue_host_intrinsics)
@@ -435,7 +447,7 @@ add_test(NAME queue_history_check_c
     COMMAND "${CMAKE_COMMAND}"
             "-DCODEGEN=${SCE_CODEGEN}"
             "-DDIR=${QUEUE_HISTORIES_DIR}"
-            -DMINIMUM=837
+            -DMINIMUM=867
             -P "${REPO_ROOT}/tests/forge/conformance/check_queue_histories.cmake")
 set_tests_properties(queue_history_check_c PROPERTIES FIXTURES_REQUIRED queue_histories_c)
 
