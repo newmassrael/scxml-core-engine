@@ -3886,6 +3886,35 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0156, D17: the same machine with its trace port on. The driver
+    # holds what each step says of the data, the variables once it is over and
+    # the calls of the host it made, to the text the Rust lane's port says of
+    # the same run, and that every call still reaches the host.
+    add_executable(sce_c_integration_traced_static_run
+        integration/test_a_traced_static_run_says_its_data.c
+        ${INTEGRATION_C_TEST_static_host_call_SOURCES}
+    )
+    target_compile_definitions(sce_c_integration_traced_static_run PRIVATE
+        SCE_TRACE_PORT=1
+    )
+    sce_c_link_runtime(sce_c_integration_traced_static_run)
+    target_include_directories(sce_c_integration_traced_static_run PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    set_target_properties(sce_c_integration_traced_static_run PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_traced_static_run
+        COMMAND sce_c_integration_traced_static_run
+    )
+    set_tests_properties(c11_integration_traced_static_run PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # What a host says it does with the duties of a machine that states one
     # (docs/adr/0038): a table that performs, one that only simulates, one that
     # says nothing, the entry that names a simulated host, and the child a parent

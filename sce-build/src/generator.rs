@@ -6073,6 +6073,11 @@ fn render_c11(
         has_native_duties => native.has_duty,
         native_actions_interface => &native.interface_name,
         native_action_ops => &native.operation_names,
+        // docs/adr/0156, D17: what the trace port says of each step's data: the
+        // calls of the host, through the table the machine calls in their
+        // place, and the data of the events whose data the model gives a type.
+        native_actions_trace_calls => &native.trace_calls_def,
+        trace_data_events => crate::formal::document_model::events_with_data(model),
         csym_prefix => &csym_prefix,
         compiled => minijinja::Value::from_serialize(&compiled),
         data_slot => &data_slot,
@@ -6136,6 +6141,9 @@ fn render_c11(
         native_actions_defs => &native.interface_def,
         native_actions_interface => &native.interface_name,
         native_action_ops => &native.operation_names,
+        // docs/adr/0156, D17: whether the machine keeps its host's table beside
+        // the one it calls in its place while its trace port is on.
+        native_actions_trace_calls => &native.trace_calls_def,
         csym_prefix => &csym_prefix,
         compiled => minijinja::Value::from_serialize(&compiled),
         data_slot => &data_slot,

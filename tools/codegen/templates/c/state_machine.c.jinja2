@@ -5628,6 +5628,13 @@ SCE_SM_FN static sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_cons
        act, and a vtable written afterwards would arrive one act too late — and
        a value this call MEMSETS cannot be set before it. */
     sm->actions = *actions;
+{% if native_actions_trace_calls %}
+#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
+    /* docs/adr/0156, D17: each call of the host is told to the step that makes
+       it, by the table the machine calls in place of the host's own. */
+    trace_port_tell_calls(sm);
+#endif
+{% endif %}
 {% endif %}
 {% if host_duty_children.any %}
     /* docs/adr/0038: the opt-in is kept for the children this machine begins

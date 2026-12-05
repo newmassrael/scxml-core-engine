@@ -60,7 +60,9 @@
 #include <sce/trace_port.h>
 
 #include "../require_started.h"
+#include "sim_door_saved.h"
 #include "sim_door_sm.h"
+#include "sim_spin_saved.h"
 #include "sim_spin_sm.h"
 
 #include <sce/sim_machine.h>
@@ -439,7 +441,9 @@ static bool g_tracing;
 static any_input_t g_door_inputs[MAX_INPUTS];
 static sce_sim_input_t g_inputs[MAX_INPUTS];
 
-static void told_step(const void *machine, const sce_trace_step_t *step) {
+/* A step of `machine`, written with the variables `datamodel` writes of it once
+   the step is over (docs/adr/0156, D17). */
+static void told_step(const void *machine, const sce_trace_step_t *step, sce_trace_json_datamodel_fn datamodel) {
     if (!g_tracing) {
         return;
     }
@@ -450,7 +454,7 @@ static void told_step(const void *machine, const sce_trace_step_t *step) {
         }
         sce_jw_t w;
         sce_jw_init(&w, t->steps + t->len, sizeof(t->steps) - t->len);
-        if (!sce_trace_json_step(&w, step)) {
+        if (!sce_trace_json_step_of(&w, step, datamodel, machine)) {
             t->lost = true;
             return;
         }
@@ -466,11 +470,11 @@ static void told_step(const void *machine, const sce_trace_step_t *step) {
 
 /* docs/adr/0115, D4: each machine type's trace port. */
 void sim_door_trace_step(const sim_door_t *sm, const sce_trace_step_t *step) {
-    told_step(sm, step);
+    told_step(sm, step, sim_door_trace_datamodel);
 }
 
 void sim_spin_trace_step(const sim_spin_t *sm, const sce_trace_step_t *step) {
-    told_step(sm, step);
+    told_step(sm, step, sim_spin_trace_datamodel);
 }
 
 /* Track the steps of `machine`, which is about to start. */

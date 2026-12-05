@@ -129,6 +129,14 @@ static int replay(const char *path) {
             bad = 1;
             break;
         }
+        if (input->has_data) {
+            // The turnstile's events carry no data (docs/adr/0156, D17), and
+            // this harness gives its machine none to replay one that does.
+            (void)fprintf(stderr, "scenario: FAIL - %s: `%s` carries data, which the turnstile takes none of\n", name,
+                          input->event);
+            bad = 1;
+            break;
+        }
         if (input->kind == SCENARIO_ARRIVE) {
             turnstile_event_t event;
             if (!turnstile_resolve_event_by_name(input->event, &event)) {

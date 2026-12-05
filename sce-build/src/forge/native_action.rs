@@ -1481,6 +1481,10 @@ pub struct NativeActions {
     /// out of [`Self::interface_def`] because it holds its calls in a `Vec`:
     /// the template emits it only for a profile with `alloc`.
     pub recording_def: String,
+    /// The table a C11 machine with its trace port on calls in place of its
+    /// host's own ([`c11_trace_calls`]), or empty for every other backend and
+    /// for a machine that performs no act (docs/adr/0156, D17).
+    pub trace_calls_def: String,
     /// Whether the document states any duty (docs/adr/0038): an action whose
     /// effect is `duty`. Drives the realization member of the interface and the
     /// refusal, at the machine's construction, of a host that only simulates.
@@ -1970,6 +1974,19 @@ fn render_with_options(
     } else {
         String::new()
     };
+    // docs/adr/0156, D17: a C11 machine has no recording host of its own to
+    // tell its calls, so with its trace port on it tells them itself, through a
+    // table it calls in place of the host's.
+    let trace_calls_def = if any && lang == Language::C11 {
+        c11_trace_calls(
+            &format!("{symbol_prefix}{machine_name}"),
+            &sigs,
+            &child_hosts,
+            &inputs,
+        )
+    } else {
+        String::new()
+    };
 
     NativeActions {
         interface_def,
@@ -1978,7 +1995,135 @@ fn render_with_options(
         any,
         operation_names,
         recording_def,
+        trace_calls_def,
         has_duty,
+    }
+}
+
+/// docs/adr/0156, D17: the table a C11 machine whose trace port is on calls in
+/// place of its host's own, so the step that makes a call of the host is told
+/// it, as a recording host tells the calls it holds on the other lanes. One
+/// function per operation of the host's table: an act's tells the open step the
+/// act by its name and each argument by its parameter, and hands the call on to
+/// the host; a child's host and an input, which are no acts, are handed on
+/// untold. `trace_port_tell_calls` keeps the host's table in `trace_host` and
+/// puts these in its place, with the machine as what each is handed back, so the
+/// call sites the machine makes are the ones it makes with its port off. Empty
+/// for a machine that performs no act, whose table is left as the host gave it.
+/// `symbol` is the machine's C name, its suite prefix and its name.
+fn c11_trace_calls(
+    symbol: &str,
+    sigs: &BTreeMap<String, Signature>,
+    children: &[ChildHost],
+    inputs: &[HostInput],
+) -> String {
+    if sigs.is_empty() {
+        return String::new();
+    }
+    let lang = Language::C11;
+    let machine = format!("{symbol}_t");
+    let mut out = String::new();
+    let mut install = String::new();
+    for (name, sig) in sigs {
+        let method = method_name(lang, name);
+        let thunk = format!("trace_port_act_{method}");
+        let mut params = vec!["void *user_data".to_string()];
+        params.extend(sig.iter().flat_map(|(n, t)| params_for(lang, n, t)));
+        let mut args = vec!["sm->trace_host.user_data".to_string()];
+        let mut told = String::new();
+        for (n, t) in sig {
+            let id = param_ident(lang, n);
+            args.push(id.clone());
+            if matches!(t, EntryType::Scalar(SceType::Bytes)) {
+                args.push(format!("{id}_len"));
+            }
+            told.push_str(&format!(
+                "    {}\n",
+                c11_told_argument(&filters::escape_c(n.clone()), &id, t)
+            ));
+        }
+        out.push_str(&format!(
+            "/* The act `{name}`, told to the open step and handed on to the host. */\n\
+             SCE_SM_FN static void {thunk}({}) {{\n    \
+             {machine} *sm = ({machine} *)user_data;\n    \
+             sce_trace_called(&sm->trace, \"{}\", {});\n\
+             {told}    sm->trace_host.{method}({});\n}}\n\n",
+            params.join(", "),
+            filters::escape_c(name.clone()),
+            !sig.is_empty(),
+            args.join(", ")
+        ));
+        install.push_str(&format!("    sm->actions.{method} = {thunk};\n"));
+    }
+    for child in children {
+        let method = method_name(lang, &child.operation);
+        let thunk = format!("trace_port_child_{method}");
+        out.push_str(&format!(
+            "/* The host of a child, which is no act: handed on untold. */\n\
+             SCE_SM_FN static const {} *{thunk}(void *user_data) {{\n    \
+             {machine} *sm = ({machine} *)user_data;\n    \
+             return sm->trace_host.{method}(sm->trace_host.user_data);\n}}\n\n",
+            child.child_interface
+        ));
+        install.push_str(&format!("    sm->actions.{method} = {thunk};\n"));
+    }
+    for input in inputs {
+        let HostInput { method, ty, .. } = input;
+        let thunk = format!("trace_port_input_{method}");
+        out.push_str(&format!(
+            "/* An input, which is no act: handed on untold. */\n\
+             SCE_SM_FN static {ty} {thunk}(void *user_data) {{\n    \
+             {machine} *sm = ({machine} *)user_data;\n    \
+             return sm->trace_host.{method}(sm->trace_host.user_data);\n}}\n\n"
+        ));
+        install.push_str(&format!("    sm->actions.{method} = {thunk};\n"));
+    }
+    out.push_str(&format!(
+        "/* Keep the host's table and call the one above in its place, which hands\n   \
+         each operation the machine back. */\n\
+         SCE_SM_FN static void trace_port_tell_calls({machine} *sm) {{\n    \
+         sm->trace_host = sm->actions;\n{install}    sm->actions.user_data = sm;\n}}\n"
+    ));
+    out
+}
+
+/// The statement that tells the open step of the machine `sm` the argument
+/// `key` (a C string's text) of the call told last, `id` of the type `ty`, in
+/// the form a saved state writes it (`sce/trace_port.h`). An argument that may
+/// be absent is null where it is.
+fn c11_told_argument(key: &str, id: &str, ty: &EntryType) -> String {
+    match ty {
+        EntryType::Scalar(scalar) => c11_told_value(key, id, scalar),
+        EntryType::Optional { elem } => format!(
+            "if ({id}.present) {{ {} }} else {{ sce_trace_argument_null(&sm->trace, \"{key}\"); }}",
+            c11_told_value(key, &format!("{id}.value"), elem)
+        ),
+    }
+}
+
+/// [`c11_told_argument`] of a value that is there, `expr` of the scalar type
+/// `ty`: a byte string is told with its length, which the host is handed as
+/// `<id>_len`.
+fn c11_told_value(key: &str, expr: &str, ty: &SceType) -> String {
+    let told = |kind: &str, value: String| {
+        format!("sce_trace_argument_{kind}(&sm->trace, \"{key}\", {value});")
+    };
+    match ty {
+        SceType::Bool => told("bool", expr.to_string()),
+        SceType::Int8 | SceType::Int16 | SceType::Int32 => told("int", format!("(int64_t){expr}")),
+        SceType::Uint8 | SceType::Uint16 | SceType::Uint32 => {
+            told("uint", format!("(uint64_t){expr}"))
+        }
+        SceType::Int64 => told("int64", expr.to_string()),
+        SceType::Uint64 => told("uint64", expr.to_string()),
+        SceType::Float32 | SceType::Float64 => told("real", format!("(double){expr}")),
+        SceType::String => told("text", expr.to_string()),
+        SceType::Bytes => told("bytes", format!("{expr}, {expr}_len")),
+        SceType::Enum(reference) => panic!(
+            "a host argument of the enum {} was told: `static_argument_type` refuses an \
+             enum where a host is called",
+            reference.alias
+        ),
     }
 }
 
@@ -4554,6 +4699,82 @@ mod tests {
         );
         let idle = rust_recording_host("MActions", &BTreeMap::new(), &children, false, &[]);
         assert!(!idle.contains("fn told_calls"), "{idle}");
+    }
+
+    /// docs/adr/0156, D17: a C11 machine with its trace port on calls, in place
+    /// of each operation of its host's table, a function that tells the open
+    /// step an act by its name with each argument in the saved form (a byte
+    /// string with its length, an argument that may be absent as null where it
+    /// is) and hands the call on to the host's own table, and hands a child's
+    /// host and an input on untold. Turns red if an act is not told, an
+    /// argument is told in another form, the call is not handed on with the
+    /// host's own `user_data`, a question that is no act is told, or a machine
+    /// of no act gets a table in place of its host's.
+    #[test]
+    fn the_c11_trace_port_tells_each_act_and_hands_it_on() {
+        let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
+        sigs.insert(
+            "append_fragment".to_string(),
+            vec![
+                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
+                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
+                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+            ],
+        );
+        sigs.insert("reset_slot".to_string(), Vec::new());
+        sigs.insert(
+            "show_due".to_string(),
+            vec![(
+                "day".to_string(),
+                EntryType::Optional {
+                    elem: SceType::Int32,
+                },
+            )],
+        );
+        let children = [ChildHost {
+            operation: "actions_for_worker".to_string(),
+            child_interface: child_interface_type(Language::C11, "worker", ""),
+        }];
+        let inputs = [HostInput {
+            id: "level".to_string(),
+            method: "level".to_string(),
+            ty: "uint8_t".to_string(),
+            ty_def: None,
+        }];
+        let out = c11_trace_calls("m", &sigs, &children, &inputs);
+        for needle in [
+            "SCE_SM_FN static void trace_port_act_append_fragment(void *user_data, const uint8_t *payload, \
+             size_t payload_len, uint32_t offset, int64_t total) {\n    m_t *sm = (m_t *)user_data;",
+            "sce_trace_called(&sm->trace, \"append_fragment\", true);",
+            "sce_trace_argument_bytes(&sm->trace, \"payload\", payload, payload_len);",
+            "sce_trace_argument_uint(&sm->trace, \"offset\", (uint64_t)offset);",
+            "sce_trace_argument_int64(&sm->trace, \"total\", total);",
+            "sm->trace_host.append_fragment(sm->trace_host.user_data, payload, payload_len, offset, total);",
+            "sce_trace_called(&sm->trace, \"reset_slot\", false);\n    \
+             sm->trace_host.reset_slot(sm->trace_host.user_data);",
+            "if (day.present) { sce_trace_argument_int(&sm->trace, \"day\", (int64_t)day.value); } \
+             else { sce_trace_argument_null(&sm->trace, \"day\"); }",
+            "return sm->trace_host.actions_for_worker(sm->trace_host.user_data);",
+            "SCE_SM_FN static uint8_t trace_port_input_level(void *user_data) {",
+            "return sm->trace_host.level(sm->trace_host.user_data);",
+            "sm->trace_host = sm->actions;\n",
+            "    sm->actions.append_fragment = trace_port_act_append_fragment;\n",
+            "    sm->actions.actions_for_worker = trace_port_child_actions_for_worker;\n",
+            "    sm->actions.level = trace_port_input_level;\n",
+            "    sm->actions.user_data = sm;\n}",
+        ] {
+            assert!(out.contains(needle), "`{needle}` in:\n{out}");
+        }
+        assert!(
+            !out.contains("sce_trace_called(&sm->trace, \"actions_for_worker")
+                && !out.contains("sce_trace_called(&sm->trace, \"level"),
+            "a question that is no act is not told:\n{out}"
+        );
+        assert_eq!(
+            c11_trace_calls("m", &BTreeMap::new(), &children, &inputs),
+            "",
+            "a machine of no act calls its host's own table"
+        );
     }
 
     /// The Rust trait of a parent declares, for each child, an associated type
