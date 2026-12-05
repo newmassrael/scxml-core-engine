@@ -14482,6 +14482,7 @@ fn parse_algorithm_stmt(
                 name,
                 name_spelling: AttributeSpelling::of(node, None, "name"),
                 sce_type,
+                type_spelling: AttributeSpelling::of(node, None, "type"),
                 init,
                 init_spelling: AttributeSpelling::of(node, None, "init"),
                 // The bound is the type's; a refusal of it is placed on the legacy
@@ -14772,7 +14773,10 @@ struct AppendBuffer<'a> {
     name_spelling: Option<&'a AttributeSpelling>,
     /// The buffer's type, its bound inside it.
     ty: &'a AlgorithmValueType,
-    capacity_spelling: Option<&'a AttributeSpelling>,
+    /// The attribute that states the buffer's bound, where a refusal of that
+    /// bound is placed: the legacy `capacity` where one states it, and else
+    /// the `type` whose bracket does.
+    bound_spelling: Option<&'a AttributeSpelling>,
 }
 
 /// SCE byte-buffer-build (SCE_FORGE.md §4.12): every `bytes` or `list<T>`
@@ -14786,6 +14790,7 @@ fn collect_append_buffers<'a>(stmts: &'a [AlgorithmStmt], buffers: &mut Vec<Appe
                 name,
                 name_spelling,
                 sce_type,
+                type_spelling,
                 init,
                 capacity_spelling,
                 ..
@@ -14793,7 +14798,7 @@ fn collect_append_buffers<'a>(stmts: &'a [AlgorithmStmt], buffers: &mut Vec<Appe
                 name,
                 name_spelling: name_spelling.as_ref(),
                 ty: sce_type,
-                capacity_spelling: capacity_spelling.as_ref(),
+                bound_spelling: capacity_spelling.as_ref().or(type_spelling.as_ref()),
             }),
             AlgorithmStmt::If {
                 then_body,
@@ -14839,8 +14844,9 @@ fn collect_append_buffers<'a>(stmts: &'a [AlgorithmStmt], buffers: &mut Vec<Appe
 /// or the signature's `<sce:return>` breaks on its own is refused when that
 /// element is read.
 ///
-/// Each refusal is placed at the buffer it is about — its `name`, or its
-/// `capacity` — however deeply the buffer is nested. Each spells the buffer's
+/// Each refusal is placed at the buffer it is about — its `name`, or the
+/// attribute that states its bound, its `capacity` or its `type` — however
+/// deeply the buffer is nested. Each spells the buffer's
 /// type through [`AlgorithmValueType::as_attr`], which is `bytes` for a byte
 /// buffer, so every message a `bytes` document could already receive is
 /// unchanged.
@@ -14916,7 +14922,7 @@ fn validate_byte_buffer_build(
     if let (Some(returned), Some(held)) = (returned, held) {
         if (returned.expr.is_some() || held.expr.is_some()) && returned.expr != held.expr {
             return Err(place(
-                WrittenAt::value(buffer.capacity_spelling),
+                WrittenAt::value(buffer.bound_spelling),
                 ValidationError::BoundExprNotComparable {
                     site: format!("<sce:var name=\"{}\" type=\"{buffer_attr}\">", buffer.name),
                     value: held.upper(),
@@ -14935,7 +14941,7 @@ fn validate_byte_buffer_build(
         .expect("a buffer <sce:var> without capacity is refused when it is read");
     if capacity != rms {
         return Err(place(
-            WrittenAt::value(buffer.capacity_spelling),
+            WrittenAt::value(buffer.bound_spelling),
             ValidationError::InvalidAttribute {
                 element: format!("<sce:var name=\"{}\" type=\"{buffer_attr}\">", buffer.name),
                 attr: "capacity".into(),
