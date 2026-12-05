@@ -2646,15 +2646,15 @@ toward the capacity, so no slot is named twice by one generation. Under
 `ordering="insertion"` the collection keeps its entries' insertion order as
 an intrusive doubly linked list over its slots (the head the oldest, the
 tail the newest), which an insert links at the tail and a remove or an
-eviction unlinks, each in O(1); no count orders the slots, so nothing wraps,
-and a retired slot is never linked. `iter`, and an algorithm's
-`<sce:foreach>` over the collection, walk that list from head to tail
-whatever the overflow policy, so an entry in a slot taken again comes where
-it was inserted; under any other ordering they walk the occupied slots in
-slot order, and the collection keeps no list. Under `oldest-wins` a full
-collection evicts the head, the entry inserted longest ago and still held,
-whatever slot it sits in. An eviction that retires its slot evicts the next
-oldest, and only a collection whose every slot is retired refuses an insert.
+eviction unlinks, each in O(1); no count orders the slots, so nothing wraps.
+Under `sorted-by(index-by)` the list holds the ascending order of the index
+field (an integer or an enumeration's value), ties in insertion order: an
+insert links its slot after the last whose key is not above its own, found
+from the tail in O(n). `iter` and an algorithm's `<sce:foreach>` walk the
+list from head to tail whatever the overflow policy. Under `oldest-wins`,
+which requires `insertion`, a full collection evicts the head, the oldest
+entry still held, whatever its slot. An eviction that retires its slot evicts
+the next oldest, and only a collection of retired slots refuses an insert.
 
 **MCU codegen shape (C):**
 
@@ -2686,6 +2686,7 @@ time, satisfying `max-iter` requirement.
 - `collection/element-type-not-a-kind` — element-type is a primitive, not a kind reference
 - `collection/index-by-field-missing` — index field not in element struct
 - `collection/multi-writer-without-atomics` — multi-writer mode without §5.I atomics imported
+- `collection/ordering-sorted-index-not-orderable` — sorted by an index field that is neither an integer nor an enumeration
 - `collection/ordering-sorted-requires-index-by`
 - `collection/overflow-policy-oldest-wins-requires-ordering-insertion`
 

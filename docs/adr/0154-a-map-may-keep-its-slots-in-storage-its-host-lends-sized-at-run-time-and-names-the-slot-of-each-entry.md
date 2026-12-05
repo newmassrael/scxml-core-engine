@@ -332,9 +332,9 @@ Accepted by the owner's delegation to the main session, under the standing rule.
    never one. A link that names no slot is a sentinel: `u32::MAX`, the number no slot has, in Rust and C++, and -1
    where the language indexes by a signed integer (Kotlin, Python, Swift); C11 and Go hold a slot's number plus one
    and 0 for none, so a table in zeroed storage is an empty order as it is an empty table. The rule is written once
-   in each runtime, `sce_portable_bytes::InsertionOrder<N>` (`insertion_order.rs`, reached as
-   `::sce_forge_runtime::portable::InsertionOrder`) and `sce_insertion_order_t` with `sce_insertion_link_t` in
-   `sce/insertion_order.h` of the C runtime, and once in each other backend's template, as two private helpers beside
+   in each runtime, `sce_portable_bytes::SlotOrder<N>` (`slot_order.rs`, reached as
+   `::sce_forge_runtime::portable::SlotOrder`) and `sce_slot_order_t` with `sce_slot_order_link_t` in
+   `sce/slot_order.h` of the C runtime, and once in each other backend's template, as two private helpers beside
    the slot helpers. The operations and their signatures do not change. Every backend runs the case that caught it:
    four inserts into two slots leave the third and the fourth, an overflow after a remove evicts the oldest entry
    still held, and over three slots a remove in the middle leaves the others in their order (the C11, C++, Go, Kotlin
@@ -345,16 +345,45 @@ Accepted by the owner's delegation to the main session, under the standing rule.
    slots in slot order, which is not the order of insertion once a freed slot is taken again: after inserts a, b and
    c, a remove of a and an insert of d into a's slot, it visited d, b, c. So the list above is kept whenever the
    ordering is `insertion`, the default, and not only under `oldest-wins`; the walk goes from its head to its tail,
-   and an entry in a slot taken again comes where it was inserted: b, c, d. Under any other ordering the walk stays
-   the order of the slots and the collection keeps no list. Each collection states the rule once, as its first slot
-   and the slot after a slot (`first_slot`/`next_slot` in Rust, C++ and Python, with `walk` in Rust and Python;
+   and an entry in a slot taken again comes where it was inserted: b, c, d. Each collection states the rule once,
+   as its first slot and the slot after a slot (`first_slot`/`next_slot` in Rust, C++ and Python, with `walk` in
+   Rust and Python;
    `firstSlot`/`nextSlot` and `walk` in Kotlin and Swift; `FirstSlot`/`NextSlot` in Go;
    `<name>_first_slot`/`<name>_next_slot` in C11, the capacity naming no slot), and its iteration (`iter`,
    `begin`/`end`, `ForEach`, `_foreach`, `__iter__`, `iterator`, `makeIterator`) and an algorithm's `<sce:foreach>`
-   over it both follow that walk, so the two cannot disagree; the runtimes add `InsertionOrder::after` and
-   `sce_insertion_order_after` for the step. Every backend runs the case that catches it: inserts a, b, c, a remove
+   over it both follow that walk, so the two cannot disagree; the runtimes add `SlotOrder::after` and
+   `sce_slot_order_after` for the step. Every backend runs the case that catches it: inserts a, b, c, a remove
    of a and an insert of d into a's slot, and the walk is b, c, d (the `walks_its_entries_in_insertion_order` drivers
    beside the eviction ones, the Rust probe's `an_entry_in_a_reused_slot_is_walked_where_it_was_inserted`, and
    Swift's `testIterationWalksTheEntriesInTheOrderTheyWereInserted`, which had asserted the slot order). A C11
    collection under `ordering="insertion"` and `reject` or `diagnostic-event` holds the links too: its struct grows
    by its links and its order.
+
+   A second defect, found by the same reading: `sorted-by(index-by)` walked the occupied slots in slot order. The
+   RFC's `sorted-by(index-by)` promises a walk in the order of the index field, and slot order is that only while
+   the entries arrive in ascending order and no slot is taken again: after inserts of the keys 3, 1 and 2 into an
+   empty table, the walk visited 3, 1, 2. Decided: under `sorted-by(index-by)` a collection is walked in ascending
+   order of its index field, and entries of equal keys in the order they were inserted in, so the order is total
+   and does not move an entry already held. The order is kept as an index over the slots maintained on insert and
+   remove, in the list above: the runtimes' type is renamed `SlotOrder` (`sce_slot_order_t`), since it now holds
+   an order of slots that is not always the order of insertion. An insert links its slot after the last linked slot
+   whose key is not above its own, searching back from the tail, or first when every key is above it
+   (`SlotOrder::insert_ordered`, `sce_slot_order_insert_ordered` with the collection's own comparison of two
+   slots' keys, and a `link_by_key` helper in each other backend); a remove or an eviction unlinks its slot as
+   before. Searching back from the tail makes ties land after their equals and an insert in ascending order O(1).
+   The insert is O(n) in the number of entries held, which the capacity bounds; a structure with a logarithmic
+   insert (a balanced tree or a skip list threaded through the slots) would need more links a slot and a
+   rebalancing step in every backend, for a gain only at capacities well above those a bounded collection is
+   declared with, and an insert into a collection is already O(n) in its search for a free slot. The walk, the
+   iteration and `<sce:foreach>` follow the list unchanged, so they agree under every ordering, and every
+   collection now keeps the list. The key is an integer or an enumeration, compared by its value (an
+   enumeration's underlying value in Rust, Kotlin and Swift, where its type does not order it): a float, a boolean,
+   a text or a byte string as the index field of a sorted collection is refused with the build's documents in
+   hand, before any backend renders it (`collection/ordering-sorted-index-not-orderable`), since the backends
+   would not order them alike (a NaN, a text by its UTF-8 bytes against its UTF-16 units). Every backend runs the
+   case that catches it: inserts of the keys 3, 1 and 2 walk 1, 2, 3, a second 2 is walked after the first, and
+   after a remove of 1 an insert of 0 into its slot is walked first (the `walks_sorted_by_its_key` drivers of
+   `a_collection_keeps_the_order_its_entries_were_inserted_in` for C11, C++, Go, Kotlin and Python, the Rust
+   probe's `a_sorted_table_walks_its_entries_in_ascending_order_of_the_key` and the runtime's own test of
+   `SlotOrder::insert_ordered`, and Swift's `testASortedCollectionWalksInAscendingOrderOfItsKey` over
+   `BcSortedTable`).
