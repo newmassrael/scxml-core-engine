@@ -1380,6 +1380,27 @@ pub enum ValidationError {
         observed: String,
     },
 
+    /// docs/adr/0193, D6: a `<param>` of a field the request record marks
+    /// `sce:sensitivity="secret"` (a password, a derivation's input keying
+    /// material, a key's material) gives a value that is neither a read of a
+    /// place whose last step is a field an event schema marks secret nor the
+    /// empty literal, so the secret would reach its host as a value of no mark:
+    /// a literal of it, or a variable a `<log>` writes in the clear. `field`
+    /// is the request's field and `expr` the value as written, the record's
+    /// `actual`.
+    #[error(
+        "<invoke id=\"{invoke_id}\" sce:request=\"{alias}\">: <param name=\"{field}\"> gives \
+         `{expr}`, and '{field}' is a field the request marks secret: give it a read of a \
+         field an event schema marks sce:sensitivity=\"secret\" (keep the value in a field of a \
+         record whose schema marks it), or the empty value ''"
+    )]
+    SecretRequestFieldUnmarked {
+        invoke_id: String,
+        alias: String,
+        field: String,
+        expr: String,
+    },
+
     /// docs/adr/0087, section 2.1: a `<sce:lift>` whose `location` is not a
     /// variable of `record:R` or `optional<record:R>`, `R` the document its
     /// `schema` names, or whose `refusal` is not a variable of

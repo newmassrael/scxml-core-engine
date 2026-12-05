@@ -348,3 +348,26 @@ Each a commit with its test.
    lowering test names the fixture among those refused as unserved.
 7. `docs/SCE_HOST_FEATURES.md` sections 7, 9, 11, 12 and 13, `docs/SCE_ACCEPTED_SUBSET.md` §2.12, and the
    "Amended by: ADR 0193" lines of the documents each step moved.
+
+## Decided while building
+
+Steps 2 and 3, the library and the boundary rule (2026-12-05), each fork decided where the record left it open.
+
+1. **The row `sce-host-key-import` is the last of the table**, after the generation of a key, and the test that the
+   table and the library name each other walks each enum a request imports (`key_use` for a generation,
+   `key_algorithm` for an import), so a request whose enum is renamed fails the test that names it.
+2. **The boundary rule is asked of a host-run `<invoke>` before its request's fields are typed**, so a literal or a
+   conditional handed to a secret field is refused for the secret it would carry, on the `<param>`'s row, and not for
+   a type the value happens to have (`static_datamodel.rs`, `Judge::secret_request_field`).
+3. **A read is marked when its last step is a field its record marks** (`sensitivity::read_field_mark`): the place
+   the `<param>` writes is walked from its root, and the mark read is that of the field the last step names in the
+   record the step before it reaches. A whole record is no read of a marked field, nor is a field of no mark inside a
+   record a marked field holds; a value computed from marked places (a conditional, a concatenation, a length) is
+   no read at all, as D6 says, since the rule follows no mark through an expression. The one literal taken is the
+   empty one.
+4. **`static_host_cose` keeps its derivation in a variable of the request's own record**, `record:KeyDeriveRequest`,
+   assigned whole from the event that asks for it: the library's schema marks `secret`, so the fixture needs no schema
+   of its own.
+5. **The probes of `the_standard_host_features_are_one_set.rs` keep each secret in a schema of their own** whose
+   fields carry the marks the library's request carries, read from the library's text, so a mark the library adds
+   moves the probes with it and no probe hands a secret from an unmarked variable.
