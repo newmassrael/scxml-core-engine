@@ -9262,15 +9262,22 @@ fn validate_and_enrich_imports(
         //      • type information (param/return types for stateless kinds,
         //        member field types for stateful kinds) used by the typed
         //        expression transpiler pipeline in `forge::type_ctx`.
-        let imported = forge::import_source::imported(base_dir, imp).map_err(|failure| {
-            failure.located(|e| Located::new(e.into(), importing_doc, imp.line, None))
-        })?;
+        //
+        //    From here the document is the one the import reads: the
+        //    instance its arguments make where it passes any, named by that
+        //    instance's identity (docs/adr/0166, D5 and D6), so two imports
+        //    of one instance name one type and two instances of one generic
+        //    two.
+        let forge::import_source::Imported { source, parsed } =
+            forge::import_source::imported(base_dir, imp).map_err(|failure| {
+                failure.located(|e| Located::new(e.into(), importing_doc, imp.line, None))
+            })?;
         // docs/adr/0166, D5 and D6: an import that passes a generic its
         // arguments has its instance read and judged above, named for its
         // unit, which the importer generated here calls by that name. A lane
         // that does not generate an instance's unit refuses the import.
         let lane = forge::standard_host::HostLane::Generated(*language);
-        if imported.source.instance.is_some() && !forge::instance::generates_instances(lane) {
+        if source.instance.is_some() && !forge::instance::generates_instances(lane) {
             return Err(Located::new(
                 forge::instance::unit_not_generated(&imp.src, lane).into(),
                 importing_doc,
@@ -9278,7 +9285,7 @@ fn validate_and_enrich_imports(
                 None,
             ));
         }
-        if let Some(parsed) = imported.parsed {
+        if let Some(parsed) = parsed {
             // A union this one imports is held to the rules that read its own
             // imports here, at the import, and refused in its own words
             // (docs/adr/0092, section 1.1). Its imports are written relative
@@ -9814,7 +9821,7 @@ fn validate_and_enrich_imports(
                 // The enum as the one type grammar reads it, which a type that
                 // holds it is sized by (docs/adr/0086).
                 ctx.enum_type = Some(forge::import_source::scoped_enum(em));
-                ctx.enum_identity = Some(forge::stdlib::identity(&source.path));
+                ctx.enum_identity = Some(source.identity());
                 // A union whose tag is a value of the enum takes its revision
                 // (docs/adr/0092, section 8.1).
                 ctx.enum_revision = Some(em.revision());
@@ -9863,7 +9870,7 @@ fn validate_and_enrich_imports(
             // grammar written without reopening it.
             if let forge::model::ForgeDocument::Union(um) = &doc {
                 ctx.union_type = forge::import_source::scoped_union(
-                    &source.path,
+                    &source,
                     um,
                     &parsed.imports,
                     source.path.parent().unwrap_or(base_dir),
@@ -9875,7 +9882,7 @@ fn validate_and_enrich_imports(
                 // The record as the one type grammar reads it, sized in its own
                 // document's scope wherever a type holds it (docs/adr/0086).
                 ctx.record_type = Some(forge::import_source::scoped_record(
-                    &source.path,
+                    &source,
                     full,
                     &parsed.imports,
                     schema_base,
@@ -9970,10 +9977,7 @@ fn validate_and_enrich_imports(
                             },
                         })
                         .collect(),
-                    id: forge::types::RecordId::intern(
-                        &forge::stdlib::identity(&source.path),
-                        &sm.name,
-                    ),
+                    id: forge::types::RecordId::intern(&source.identity(), &sm.name),
                     lists: std::mem::take(&mut lists),
                 });
             }
@@ -11869,14 +11873,14 @@ fn algorithm_record_slots(
         let generic = language == generator::Language::Rust
             && forge::schema_unit_type::rust_record_holds_storage(
                 &forge::import_source::scoped_record(
-                    &source.path,
+                    &source,
                     sm,
                     &parsed.imports,
                     source.path.parent().unwrap_or(callee_base),
                 ),
             );
         Some((
-            forge::types::RecordId::intern(&forge::stdlib::identity(&source.path), &sm.name),
+            forge::types::RecordId::intern(&source.identity(), &sm.name),
             format!(
                 "{}{}",
                 forge::generator::event_schema_payload_type(&sm.name, language),
@@ -11897,7 +11901,7 @@ fn algorithm_record_slots(
             return None;
         };
         Some(forge::types::UnionParam {
-            identity: forge::stdlib::identity(&source.path),
+            identity: source.identity(),
             document: um.name.clone(),
         })
     };

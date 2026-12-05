@@ -414,15 +414,27 @@ pub fn scoped_enum(model: &crate::forge::model::EnumModel) -> ScopedEnum {
 /// (docs/adr/0086, section 2): its identity, its fields of the one value type,
 /// and the scope its own imports (`imports`, written relative to `base_dir`,
 /// the schema's directory) name enums and records in, at every depth.
+///
+/// The record is named by the identity of the document `source` holds, an
+/// instance's where it is one (docs/adr/0166, D6), and its scope reads the
+/// imports an instance added as such: two imports of one instance are one
+/// record, and two instances of one generic two.
 pub fn scoped_record(
-    path: &Path,
+    source: &ImportSource,
     schema: &crate::forge::model::EventSchemaModel,
     imports: &[ForgeImport],
     base_dir: &Path,
 ) -> ScopedRecord {
-    let mut walk = ScopeWalk::starting_at(path);
-    let identity = crate::forge::stdlib::identity(path);
-    scoped_record_at(identity, schema, imports, base_dir, &[], &mut walk)
+    let identity = source.identity();
+    let mut walk = ScopeWalk::starting_at(&source.path, identity.clone());
+    scoped_record_at(
+        identity,
+        schema,
+        imports,
+        base_dir,
+        source.added(),
+        &mut walk,
+    )
 }
 
 /// What a walk of a document's imports carries down: the documents on the
@@ -437,10 +449,10 @@ struct ScopeWalk {
 }
 
 impl ScopeWalk {
-    /// A walk that starts in the document at `path`.
-    fn starting_at(path: &Path) -> Self {
+    /// A walk that starts in the document at `path`, of identity `identity`.
+    fn starting_at(path: &Path, identity: String) -> Self {
         Self {
-            on_path: vec![(path.to_path_buf(), crate::forge::stdlib::identity(path))],
+            on_path: vec![(path.to_path_buf(), identity)],
             ..Self::default()
         }
     }
@@ -761,14 +773,37 @@ fn type_scope_at(
 /// and number, and the scope its own imports name the enum and the cases'
 /// records in. `None` when its tag's enum cannot be read, which the import
 /// pass reports: a type that names the union then has no size.
+///
+/// The union is named by the identity of the document `source` holds, as
+/// [`scoped_record`] names a record.
 pub fn scoped_union(
+    source: &ImportSource,
+    model: &crate::forge::model::UnionModel,
+    imports: &[ForgeImport],
+    base_dir: &Path,
+) -> Option<ScopedUnion> {
+    let identity = source.identity();
+    let mut walk = ScopeWalk::starting_at(&source.path, identity.clone());
+    scoped_union_at(
+        identity,
+        model,
+        imports,
+        base_dir,
+        source.added(),
+        &mut walk,
+    )
+}
+
+/// [`scoped_union`] of the union document written at `path`, read as itself
+/// and not through an import: no instance, so its identity is its file's.
+pub fn scoped_written_union(
     path: &Path,
     model: &crate::forge::model::UnionModel,
     imports: &[ForgeImport],
     base_dir: &Path,
 ) -> Option<ScopedUnion> {
-    let mut walk = ScopeWalk::starting_at(path);
     let identity = crate::forge::stdlib::identity(path);
+    let mut walk = ScopeWalk::starting_at(path, identity.clone());
     scoped_union_at(identity, model, imports, base_dir, &[], &mut walk)
 }
 

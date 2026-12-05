@@ -268,7 +268,7 @@ impl Place {
                 .map(Path::to_path_buf)
                 .unwrap_or_default(),
             label: source.label().diagnostic_label.to_string(),
-            identity: stdlib::identity(&source.path),
+            identity: source.identity(),
         }
     }
 
