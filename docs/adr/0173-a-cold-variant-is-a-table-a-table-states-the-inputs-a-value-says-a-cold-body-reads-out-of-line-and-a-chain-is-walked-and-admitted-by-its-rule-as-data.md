@@ -15,7 +15,9 @@
 - Amended by: ADR 0180 (proposed 2026-12-02), each on the landing of the step that moves it: decision 1's variant row
   reads its arm into the value's `#[repr(C, uN)]` variant at the offsets its table states; decision 2's inputs a value
   says are fields its table reads; decision 3 is the form of a codec the build keeps printed off its hot path by name;
-  decisions 4 and 5 are its chain row, whose admission may name the field each known entry is kept in.
+  decisions 4 and 5 are its chain row, whose admission may name the field each known entry is kept in. ADR 0195
+  (proposed 2026-12-06), decision 2: what decision 4's scan hands each entry it counts to is a value it is handed, not
+  a type it is instantiated at.
 - Related: ADR 0100 sections 1.1 and 1.2 (the masked tag and dispatch at every use, landed 2026-11-30 as the request
   SR6 of the same lane), ADR 0171 decisions 2 and 6 (an arm's entry; the length of an embedded body), ADR 0128 (every
   read total, one verdict), ADR 0137 (a body is read by one function placed by its sites), ADR 0077 section 7 (storage
@@ -161,6 +163,13 @@ Decided:
 The constraint of SR7 holds: no value of the rule is a branch in an instance's loop, and no rule is inlined into an
 instance. What an image links is what its chains state: `next`, `after` and `close` for any chain scanned by its
 table, and the judgement only where a chain states its admission.
+
+Amended 2026-12-06 (ADR 0195, decision 2). What the scan hands each entry it counts to, the law's judgement or what
+the view notes of the chain, was the type `J`, which each site that notes something declares, so each such site was
+an instance of its own and the count of instances grew with the sites. It is a value: `walk_chain_with::<W, H, A,
+K>(reader, rule, hook, scan, judge)` and `walk_chain::<W, C, H, K>(reader, hook, scan, judge)`, with `judge:
+Option<&mut dyn Judge<W::Entry<'f>>>`, `None` where nothing is judged. The admission stays a type, for the reason
+above. An instance is one per entry walk, hook and admission.
 
 ### 5. The document says which entries a chain admits, and the walk judges it (SR5)
 
