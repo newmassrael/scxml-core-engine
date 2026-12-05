@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: f6fdeb6c6f161e367bf630cfc029148e23a92e2d8aea088553980845f339f384
+// source-hash: 9be8335550e482caa83ac9114ddce488de97fbc608984d3420110e2a421eb831
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -5741,30 +5741,6 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         let expected = try oracleTruth(testCase.member("expected"))
         #expect(returned == expected, "utf8_within")
-    }}
-
-// MARK: - algorithm: base64url_32
-
-@Test func base64url32MatchesReference() throws {
-
-    for testCase in try oracleCases("pure_functions", "base64url_32") {
-        let args = try oracleArray(testCase.member("args"))
-        let arg0 = try oracleBytes(args[0])
-        let returned = Base64url32.base64url32(arg0)
-        let expected = try oracleText(testCase.member("expected"))
-        #expect(returned == expected, "base64url_32")
-    }}
-
-// MARK: - algorithm: hex_32
-
-@Test func hex32MatchesReference() throws {
-
-    for testCase in try oracleCases("pure_functions", "hex_32") {
-        let args = try oracleArray(testCase.member("args"))
-        let arg0 = try oracleBytes(args[0])
-        let returned = Hex32.hex32(arg0)
-        let expected = try oracleText(testCase.member("expected"))
-        #expect(returned == expected, "hex_32")
     }}
 
 // MARK: - algorithm: algorithm_text_buffer
