@@ -120,10 +120,15 @@
     <data id="open_key" sce:type="string[64]" expr="''"/>
     <data id="open_cose" sce:type="bytes[cose_sealed=4480]" expr="''"/>
     <data id="open_aad" sce:type="bytes[256]" expr="''"/>
-    <data id="secret" sce:type="bytes[256]" expr="''"/>
-    <data id="input_key" sce:type="string[64]" expr="''"/>
-    <data id="salt" sce:type="bytes[64]" expr="''"/>
-    <data id="info" sce:type="bytes[256]" expr="''"/>
+    <!-- A derivation's request as it was asked, held whole: its schema marks
+         the input keying material secret, and the machine hands the secret to
+         its host only from that field (docs/adr/0193, D6). -->
+    <data id="derivation" sce:type="record:KeyDeriveRequest">
+      <sce:set name="secret" expr="''"/>
+      <sce:set name="input_key_id" expr="''"/>
+      <sce:set name="salt" expr="''"/>
+      <sce:set name="info" expr="''"/>
+    </data>
     <data id="draw_length" sce:type="uint16" expr="0"/>
     <data id="tag_key" sce:type="string[64]" expr="''"/>
     <data id="tag_message" sce:type="bytes[mac_message=4096]" expr="''"/>
@@ -206,10 +211,7 @@
       <assign location="open_aad" expr="_event.data.external_aad"/>
     </transition>
     <transition event="host.key.derive.request" target="deriving">
-      <assign location="secret" expr="_event.data.secret"/>
-      <assign location="input_key" expr="_event.data.input_key_id"/>
-      <assign location="salt" expr="_event.data.salt"/>
-      <assign location="info" expr="_event.data.info"/>
+      <assign location="derivation" expr="_event.data"/>
     </transition>
     <transition event="host.random.bytes.request" target="drawing">
       <assign location="draw_length" expr="_event.data.length"/>
@@ -335,10 +337,10 @@
 
   <state id="deriving">
     <invoke type="sce-host-key-derive" id="derive" sce:request="KeyDeriveRequest" sce:result="KeyDeriveResult">
-      <param name="secret" expr="secret"/>
-      <param name="input_key_id" expr="input_key"/>
-      <param name="salt" expr="salt"/>
-      <param name="info" expr="info"/>
+      <param name="secret" expr="derivation.secret"/>
+      <param name="input_key_id" expr="derivation.input_key_id"/>
+      <param name="salt" expr="derivation.salt"/>
+      <param name="info" expr="derivation.info"/>
     </invoke>
     <transition event="done.invoke.derive" cond="_event.data.error === ''" target="idle">
       <assign location="derived" expr="_event.data.key_id"/>

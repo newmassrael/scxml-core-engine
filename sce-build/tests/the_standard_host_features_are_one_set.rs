@@ -389,10 +389,66 @@ fn signing_is_served_on_rust_and_cpp_and_refused_on_every_other_lane() {
 
 // ── Random bytes, keyed digests and keys (docs/SCE_HOST_FEATURES.md, sections 11 to 13) ──
 
+/// The fields of the library's record `request` it marks
+/// `sce:sensitivity="secret"`, which a machine hands only from a field a schema
+/// marks secret (docs/adr/0193, D6).
+fn secret_fields(request: &str) -> Vec<String> {
+    let path = repo_root().join(format!("stdlib/host/{request}.scxml"));
+    let text = std::fs::read_to_string(&path).expect("a record of the library");
+    text.lines()
+        .filter(|line| line.contains(r#"sce:sensitivity="secret""#))
+        .filter_map(|line| {
+            let start = line.find(r#"id=""#)? + r#"id=""#.len();
+            let end = line[start..].find('"')? + start;
+            Some(line[start..end].to_string())
+        })
+        .collect()
+}
+
+/// The schema `held.scxml` a probe of [`host_operation`] keeps the secret
+/// fields of `request` in, among `fields`: each of the type the probe gives
+/// it, marked secret. Written beside every probe, and imported by one whose
+/// request marks a field.
+fn held_schema(request: &str, fields: &[(&str, &str, &str)]) -> String {
+    let secret = secret_fields(request);
+    let declared: String = fields
+        .iter()
+        .filter(|(name, _, _)| secret.iter().any(|s| s == name))
+        .map(|(name, ty, _)| {
+            format!(
+                "    <data id=\"{name}\" sce:type=\"{ty}\" sce:direction=\"in\" \
+                 sce:sensitivity=\"secret\"/>\n"
+            )
+        })
+        .collect();
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="held" sce:event-name="probe.held">
+  <datamodel>
+{declared}  </datamodel>
+</scxml>"#
+    )
+}
+
+/// `sce-codegen <args…>` of a probe of [`host_operation`] for `request` with
+/// `fields`, beside the schema it keeps its secrets in ([`held_schema`]).
+fn run_held(
+    args: &[&str],
+    doc: &str,
+    request: &str,
+    fields: &[(&str, &str, &str)],
+) -> (bool, String) {
+    let held = held_schema(request, fields);
+    run(args, doc, &[("held.scxml", held.as_str())])
+}
+
 /// A `sce-static` statechart that runs `invoke_type` with the library's records
 /// `request` and `result`, importing besides them the library's enums
 /// `enums`, `(document, alias)`, each request field given from a variable of
-/// the field's own type: `(field, type, initial value)`.
+/// the field's own type: `(field, type, initial value)`. A field the request
+/// marks secret is given from the field of that name of the record variable
+/// `held`, of the schema [`held_schema`] writes, which marks it: the one
+/// place a secret of a request is read from (docs/adr/0193, D6).
 fn host_operation(
     invoke_type: &str,
     request: &str,
@@ -408,15 +464,37 @@ fn host_operation(
             )
         })
         .collect();
-    let variables: String = fields
+    let secret = secret_fields(request);
+    let is_secret = |name: &str| secret.iter().any(|s| s == name);
+    let mut variables: String = fields
         .iter()
+        .filter(|(name, _, _)| !is_secret(name))
         .map(|(name, ty, init)| {
             format!("    <data id=\"{name}\" sce:type=\"{ty}\" expr=\"{init}\"/>\n")
         })
         .collect();
+    let held: String = fields
+        .iter()
+        .filter(|(name, _, _)| is_secret(name))
+        .map(|(name, _, init)| format!("      <sce:set name=\"{name}\" expr=\"{init}\"/>\n"))
+        .collect();
+    let mut imports = imports;
+    if !held.is_empty() {
+        imports.push_str("  <sce:import kind=\"event-schema\" src=\"held.scxml\" as=\"Held\"/>\n");
+        variables.push_str(&format!(
+            "    <data id=\"held\" sce:type=\"record:Held\">\n{held}    </data>\n"
+        ));
+    }
     let params: String = fields
         .iter()
-        .map(|(name, _, _)| format!("      <param name=\"{name}\" expr=\"{name}\"/>\n"))
+        .map(|(name, _, _)| {
+            let read = if is_secret(name) {
+                format!("held.{name}")
+            } else {
+                name.to_string()
+            };
+            format!("      <param name=\"{name}\" expr=\"{read}\"/>\n")
+        })
         .collect();
     format!(
         r#"<?xml version="1.0"?>
@@ -574,7 +652,7 @@ fn held_to(serving: &[&str], operations: &[ProbedOperation<'_>]) {
         let doc = host_operation(invoke_type, request, result, enums, fields);
         let mut refused_on = 0;
         for &language in &lanes {
-            let (ok, text) = run(&["check", "-l", language], &doc, &[]);
+            let (ok, text) = run_held(&["check", "-l", language], &doc, request, fields);
             if serving.contains(&language) {
                 assert!(ok, "{language} refused {invoke_type}: {text}");
                 assert!(
@@ -634,17 +712,25 @@ fn passwords_are_served_on_rust_and_refused_elsewhere() {
 }
 
 /// A password held with a bound past the request's 1024 bytes might not fit,
-/// and is refused where it is written, on the lane that serves the operation.
+/// and is refused where it is written, on the lane that serves the operation,
+/// though it is read from a field that marks it.
 #[test]
 fn a_password_past_its_fields_bound_is_refused_where_it_is_written() {
+    let fields = [("password", "string[1025]", "''")];
     let doc = host_operation(
         "sce-host-password-hash",
         "password_hash_request",
         "password_hash_result",
         &[],
-        &[("password", "string[1025]", "''")],
+        &fields,
     );
-    let (ok, text) = run(&["check", "-l", "rust"], &doc, &[]);
+    assert!(doc.contains(r#"expr="held.password""#), "{doc}");
+    let (ok, text) = run_held(
+        &["check", "-l", "rust"],
+        &doc,
+        "password_hash_request",
+        &fields,
+    );
     assert!(
         !ok,
         "a text of 1025 bytes was taken for a field of 1024: {text}"
@@ -702,6 +788,13 @@ fn a_key_use_that_is_no_value_of_its_enum_is_refused_where_it_is_written() {
 /// machine imports it by.
 const KEY_ALGORITHM_ENUM: (&str, &str) = ("key_algorithm", "KeyAlgorithm");
 
+/// The library's request of a key's import.
+const KEY_IMPORT: &str = "key_import_request";
+
+/// A key's material at its field's bound, which the probe keeps in a field
+/// that marks it secret ([`host_operation`]).
+const KEY_MATERIAL: (&str, &str, &str) = ("material", "bytes[64]", "''");
+
 /// An imported key's algorithm as a variable of that enum, the field's own
 /// type.
 const KEY_ALGORITHM_SHA1: (&str, &str, &str) =
@@ -716,12 +809,12 @@ const KEY_ALGORITHM_SHA1: (&str, &str, &str) =
 fn a_key_import_is_served_on_rust_and_refused_elsewhere() {
     let operations = [(
         "sce-host-key-import",
-        "key_import_request",
+        KEY_IMPORT,
         "key_import_result",
         vec![KEY_ALGORITHM_ENUM],
         vec![
             KEY_ALGORITHM_SHA1,
-            ("material", "bytes[64]", "''"),
+            KEY_MATERIAL,
             ("label", "string[64]", "''"),
         ],
     )];
@@ -739,14 +832,10 @@ fn a_key_algorithm_that_is_no_value_of_its_enum_is_refused_where_it_is_written()
     let key_import = |enums: &[(&str, &str)], algorithm: (&str, &str, &str)| {
         host_operation(
             "sce-host-key-import",
-            "key_import_request",
+            KEY_IMPORT,
             "key_import_result",
             enums,
-            &[
-                algorithm,
-                ("material", "bytes[64]", "''"),
-                ("label", "string[64]", "''"),
-            ],
+            &[algorithm, KEY_MATERIAL, ("label", "string[64]", "''")],
         )
     };
     let accepted = key_import(&[KEY_ALGORITHM_ENUM], KEY_ALGORITHM_SHA1);
@@ -755,7 +844,7 @@ fn a_key_algorithm_that_is_no_value_of_its_enum_is_refused_where_it_is_written()
             &[KEY_ALGORITHM_ENUM],
             ("algorithm", "enum:KeyAlgorithm", algorithm),
         );
-        let (ok, text) = run(&["check", "-l", "rust"], &doc, &[]);
+        let (ok, text) = run_held(&["check", "-l", "rust"], &doc, KEY_IMPORT, &[KEY_MATERIAL]);
         assert!(ok, "rust refused the algorithm {algorithm}: {text}");
     }
 
@@ -764,7 +853,7 @@ fn a_key_algorithm_that_is_no_value_of_its_enum_is_refused_where_it_is_written()
         r#"<param name="algorithm" expr="'hmac_sha1'"/>"#,
     );
     assert_ne!(named, accepted, "the probe's <param> was not rewritten");
-    let (ok, text) = run(&["check"], &named, &[]);
+    let (ok, text) = run_held(&["check"], &named, KEY_IMPORT, &[KEY_MATERIAL]);
     assert!(
         !ok,
         "the name of an algorithm was taken as the algorithm: {text}"
@@ -776,7 +865,7 @@ fn a_key_algorithm_that_is_no_value_of_its_enum_is_refused_where_it_is_written()
         (&[][..], "does not import"),
     ] {
         let doc = key_import(enums, ("algorithm", "string[16]", "'hmac_sha1'"));
-        let (ok, text) = run(&["check"], &doc, &[]);
+        let (ok, text) = run_held(&["check"], &doc, KEY_IMPORT, &[KEY_MATERIAL]);
         assert!(!ok, "a text was taken as a key's algorithm: {text}");
         assert!(
             text.contains("scxml/static-datamodel-rule") && text.contains(why),
