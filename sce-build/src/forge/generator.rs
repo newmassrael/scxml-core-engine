@@ -33794,6 +33794,9 @@ fn render_queue_cpp(
         // (sce/forge/queue_rings.h), whose policy and close are template
         // arguments, so the queue offers only what its document declared.
         ring_row => ring_row,
+        // The locked ring's lock, the language's mutex (ADR 0157 D3), as the
+        // last template argument; the sequential ring takes none.
+        ring_lock => if inputs.runtime_type == "LockedRing" { ", std::mutex" } else { "" },
         on_full => m.on_full.word(),
         on_full_enumerator => match m.on_full {
             crate::forge::model::QueueOnFull::Refuse => "Refuse",
