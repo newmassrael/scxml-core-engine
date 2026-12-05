@@ -1217,7 +1217,8 @@ pub fn shard_runs(
 }
 
 /// Where the lines of a judge's report go: one line per run and per problem on
-/// `out`, and what TLC printed of a run that is not as declared on `detail`.
+/// `out`, and on `detail` what TLC printed of a run that is not as declared
+/// and what else shows a long judgement as it goes.
 pub struct Report<'a> {
     pub out: &'a mut dyn FnMut(&str),
     pub detail: &'a mut dyn FnMut(&str),
