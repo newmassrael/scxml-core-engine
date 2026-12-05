@@ -82,7 +82,11 @@ CONSTANTS
     \* @type: Bool;
     RunToCompletion,
     \* @type: Bool;
-    ExitOneByOne
+    ExitOneByOne,
+    \* @type: Bool;
+    EntryUpToActive,
+    \* @type: Bool;
+    HistoryEntryInactive
 
 VARIABLES
     \* the active states, as the characteristic function of FlatStates

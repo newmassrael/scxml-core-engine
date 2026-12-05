@@ -83,6 +83,10 @@ CONSTANTS
     RunToCompletion,
     \* @type: Bool;
     ExitOneByOne,
+    \* @type: Bool;
+    EntryUpToActive,
+    \* @type: Bool;
+    HistoryEntryInactive,
     \* the milliseconds of one tick
     \* @type: Int;
     DelayUnit,
