@@ -298,7 +298,7 @@ fn overflow_reject_emits_err_return() {
     // order and walks it (docs/adr/0154, item 7 of its amendment), but a
     // reject table evicts nothing.
     assert!(
-        code.contains("order: ::sce_forge_runtime::portable::InsertionOrder<CAPACITY>,"),
+        code.contains("order: ::sce_forge_runtime::portable::SlotOrder<CAPACITY>,"),
         "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
     );
     assert!(
@@ -306,18 +306,23 @@ fn overflow_reject_emits_err_return() {
         "an insertion-ordered table walks its insertion order; got:\n{code}"
     );
     assert!(
-        !code.contains("while let Some(oldest) = self.order.oldest()"),
+        code.contains("        self.order.push_last(slot);\n"),
+        "an insertion-ordered table links each entry after the last; got:\n{code}"
+    );
+    assert!(
+        !code.contains("while let Some(oldest) = self.order.first()"),
         "reject policy must NOT evict"
     );
 }
 
-// ─── 4b. sorted_ordering_keeps_no_insertion_order ─────────────────────
+// ─── 4b. sorted_ordering_links_each_entry_by_its_key ──────────────────
 
 #[test]
-fn sorted_ordering_keeps_no_insertion_order() {
-    // Under any ordering but `insertion` the walk is the order of the
-    // slots, and the table keeps no list (docs/adr/0154, item 7 of its
-    // amendment).
+fn sorted_ordering_links_each_entry_by_its_key() {
+    // Under `sorted-by(index-by)` the table keeps its entries in the
+    // ascending order of the index field, ties in insertion order, in the
+    // same runtime list an insertion-ordered table keeps, and walks that
+    // list (docs/adr/0154, item 7 of its amendment).
     let codec = codec_doc("subscription_entry");
     let bc = bc_doc(
         "local_sub_table",
@@ -332,16 +337,139 @@ fn sorted_ordering_keeps_no_insertion_order() {
         "local_sub_table.scxml",
     );
 
-    assert_parses("sorted_ordering_keeps_no_insertion_order", &code);
+    assert_parses("sorted_ordering_links_each_entry_by_its_key", &code);
     assert!(
-        !code.contains("InsertionOrder"),
-        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+        code.contains("order: ::sce_forge_runtime::portable::SlotOrder<CAPACITY>,"),
+        "a sorted table keeps its order in the runtime's list; got:\n{code}"
     );
     assert!(
-        code.contains("        self.occupied_from(slot + 1)\n"),
-        "a table not ordered by insertion walks its slots in order; got:\n{code}"
+        code.contains(
+            "        let key = |at: usize| slots[at].as_ref().map(|elem| elem.key_expr_id);\n"
+        ) && code.contains("        self.order.insert_ordered(slot, |other| key(other) <= own);\n"),
+        "a sorted table links an entry after every entry whose key is not above its own; got:\n{code}"
+    );
+    assert!(
+        !code.contains("self.order.push_last(slot)"),
+        "a sorted table does not link by insertion; got:\n{code}"
+    );
+    assert!(
+        code.contains("        self.order.after(slot).map(|next| next as u32)\n"),
+        "a sorted table walks its list; got:\n{code}"
     );
     assert!(code.contains("pub fn walk(&self) -> impl Iterator<Item = u32> + '_"));
+}
+
+/// The enumeration the enum-keyed sorted table is keyed by: a closed set of
+/// `uint8` values that does not start at zero.
+const SESSION_STATE_ENUM: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="enum_session_state" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="defaultSession" value="1"/>
+      <sce:variant name="programming" value="2"/>
+      <sce:variant name="safetySystem" value="64"/>
+    </data>
+  </datamodel>
+</scxml>"##;
+
+/// A codec of one field, `key`, declared by `field`, which `imports` may
+/// bring a type into scope for.
+fn keyed_codec_doc(name: &str, imports: &str, field: &str) -> String {
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}" version="1.0">{imports}
+  <datamodel>
+    {field}
+  </datamodel>
+</scxml>"##
+    )
+}
+
+/// Generate for Rust a table of four slots over the codec `codec_xml`, sorted
+/// by its `key`, beside the enumeration a key of an enum's type imports.
+fn compile_sorted_by_key(codec_xml: &str) -> Result<String, String> {
+    let dir = tempdir().expect("tempdir");
+    let states = write_doc(dir.path(), "enum_session_state.scxml", SESSION_STATE_ENUM);
+    let codec = write_doc(dir.path(), "keyed_entry.scxml", codec_xml);
+    let bc = write_doc(
+        dir.path(),
+        "keyed_table.scxml",
+        &bc_doc(
+            "keyed_table",
+            "keyed_entry",
+            4,
+            "\n  <sce:index-by field=\"key\"/>\n  <sce:ordering>sorted-by(index-by)</sce:ordering>",
+        ),
+    );
+    let outputs = compile_scxml_with_imports(
+        &[],
+        &[states.as_path(), codec.as_path(), bc.as_path()],
+        &template_dir(),
+        Language::Rust,
+        &ForgeCompileOptions::default(),
+        None,
+    )
+    .map_err(|e| e.error.to_string())?;
+    let (_, table) = outputs
+        .iter()
+        .find(|(name, _)| name == "keyed_table.scxml")
+        .expect("the table's output is present");
+    Ok(table
+        .files
+        .iter()
+        .map(|(_, content)| content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n"))
+}
+
+// ─── 4c. sorted_ordering_over_an_enum_compares_its_underlying_value ───
+
+#[test]
+fn sorted_ordering_over_an_enum_compares_its_underlying_value() {
+    // A Rust enum's derives promise no order, so a table sorted by a key of
+    // an enum's type compares the key's underlying value (docs/adr/0154,
+    // item 7 of its amendment).
+    let codec = keyed_codec_doc(
+        "keyed_entry",
+        "\n  <sce:import src=\"enum_session_state.scxml\" kind=\"enum\" as=\"enum_session_state\"/>",
+        r#"<sce:field id="key" sce:type="enum:enum_session_state" sce:byte="0" sce:bit-size="8"/>"#,
+    );
+    let code = compile_sorted_by_key(&codec).expect("a table sorted by an enum's value generates");
+    assert_parses(
+        "sorted_ordering_over_an_enum_compares_its_underlying_value",
+        &code,
+    );
+    assert!(
+        code.contains(
+            "        let key = |at: usize| slots[at].as_ref().map(|elem| elem.key.to_underlying());\n"
+        ),
+        "a table sorted by an enum compares its underlying value; got:\n{code}"
+    );
+}
+
+// ─── 4d. sorted_ordering_over_a_float_is_refused ──────────────────────
+
+#[test]
+fn sorted_ordering_over_a_float_is_refused() {
+    // A float has no order every backend reads alike (a NaN), so a table
+    // sorted by one is refused by name before any backend renders it
+    // (`collection/ordering-sorted-index-not-orderable`, docs/adr/0154,
+    // item 7 of its amendment).
+    let codec = keyed_codec_doc(
+        "keyed_entry",
+        "",
+        r#"<sce:field id="key" sce:type="float32" sce:byte="0" sce:bit-size="32"/>"#,
+    );
+    let error = compile_sorted_by_key(&codec).expect_err("a table sorted by a float is refused");
+    assert!(
+        error.contains("bounded-collection 'keyed_table'")
+            && error.contains("a field of type `float32` on element-type 'keyed_entry'")
+            && error.contains("so the field is an integer or an enumeration"),
+        "the refusal names the table and the key's type; got: {error}"
+    );
 }
 
 // ─── 5. overflow_oldest_wins_evicts ────────────────────────────────────
@@ -351,7 +479,7 @@ fn overflow_oldest_wins_evicts() {
     // `<sce:on-overflow>oldest-wins</sce:on-overflow>` combined with
     // the default `<sce:ordering>insertion`. insert's full-table arm
     // must evict the head of the table's insertion order, the runtime's
-    // `InsertionOrder` (docs/adr/0154, item 7 of its amendment), moving
+    // `SlotOrder` (docs/adr/0154, item 7 of its amendment), moving
     // its slot's generation on, and take the slot it frees; it answers
     // `Err` only after the evictions, when every slot is retired.
     let codec = codec_doc("subscription_entry");
@@ -370,11 +498,11 @@ fn overflow_oldest_wins_evicts() {
 
     assert_parses("overflow_oldest_wins_evicts", &code);
     assert!(
-        code.contains("order: ::sce_forge_runtime::portable::InsertionOrder<CAPACITY>,"),
+        code.contains("order: ::sce_forge_runtime::portable::SlotOrder<CAPACITY>,"),
         "oldest-wins must hold the runtime's insertion order; got:\n{code}"
     );
     assert!(
-        code.contains("        self.order.push_newest(slot);\n")
+        code.contains("        self.order.push_last(slot);\n")
             && code.contains("        self.order.unlink(slot);\n"),
         "take must link its slot and vacate unlink it; got:\n{code}"
     );
@@ -387,7 +515,7 @@ fn overflow_oldest_wins_evicts() {
             .expect("remove method must follow insert");
     let insert_body = &code[insert_start..insert_end];
     let evict = insert_body
-        .find("while let Some(oldest) = self.order.oldest() {\n            self.vacate(oldest);")
+        .find("while let Some(oldest) = self.order.first() {\n            self.vacate(oldest);")
         .unwrap_or_else(|| panic!("oldest-wins must evict the oldest entry; got:\n{insert_body}"));
     // The table refuses only once no entry is left to evict, which is a
     // table whose every slot is retired.
@@ -716,6 +844,47 @@ mod walk {
 }
 "#;
 
+/// The order a table under `sorted-by(index-by)` is walked in (docs/adr/0154,
+/// item 7 of its amendment): the ascending order of its index field, and an
+/// entry of a key already held after the entries of that key inserted before
+/// it. A walk in insertion order visits 3 first; a walk of the slots does too.
+const WALK_SORTED_BY_KEY: &str = r#"
+#[cfg(test)]
+mod sorted_walk {
+    use super::*;
+
+    fn insert(table: &mut SortedSubTable, key: u32) -> SortedSubTableHandle {
+        table
+            .insert(SubscriptionEntry { key_expr_id: key, ..SubscriptionEntry::default() })
+            .expect("a free slot is left")
+    }
+
+    fn keys(table: &SortedSubTable) -> Vec<u32> {
+        table.iter().map(|entry| entry.key_expr_id).collect()
+    }
+
+    #[test]
+    fn a_sorted_table_walks_its_entries_in_ascending_order_of_the_key() {
+        let mut table = SortedSubTable::new();
+        let three = insert(&mut table, 3);
+        let one = insert(&mut table, 1);
+        let two = insert(&mut table, 2);
+        assert_eq!(keys(&table), [1, 2, 3]);
+        assert_eq!(table.walk().collect::<Vec<_>>(), [one.slot, two.slot, three.slot]);
+        let second_two = insert(&mut table, 2);
+        assert_eq!(
+            table.walk().collect::<Vec<_>>(),
+            [one.slot, two.slot, second_two.slot, three.slot],
+            "an equal key comes after the entries of that key inserted before it"
+        );
+        assert!(table.remove(one));
+        let zero = insert(&mut table, 0);
+        assert_eq!(zero.slot, one.slot, "the freed slot is taken");
+        assert_eq!(keys(&table), [0, 2, 2, 3]);
+    }
+}
+"#;
+
 /// The same over three slots, with an entry removed between two others.
 const ORDER_OF_THREE: &str = r#"
 #[cfg(test)]
@@ -750,7 +919,7 @@ mod insertion_order {
 /// itself: tests appended to each table's module run under `cargo test`, for a
 /// remove under `reject`, for an eviction under `oldest-wins`, for the
 /// entry an overflow evicts over two slots and over three, and for the order a
-/// table is walked in. A text grep cannot see that a retired slot is skipped,
+/// table is walked in, by insertion and sorted by its key. A text grep cannot see that a retired slot is skipped,
 /// which entry is the oldest or where a walk goes; this build does.
 #[test]
 fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
@@ -785,6 +954,16 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
             "\n  <sce:on-overflow>oldest-wins</sce:on-overflow>",
         ),
     );
+    let sorted = write_doc(
+        dir.path(),
+        "sorted_sub_table.scxml",
+        &bc_doc(
+            "sorted_sub_table",
+            "subscription_entry",
+            4,
+            "\n  <sce:index-by field=\"key_expr_id\"/>\n  <sce:ordering>sorted-by(index-by)</sce:ordering>",
+        ),
+    );
     let outputs = compile_scxml_with_imports(
         &[],
         &[
@@ -792,6 +971,7 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
             reject.as_path(),
             oldest_wins.as_path(),
             window.as_path(),
+            sorted.as_path(),
         ],
         &template_dir(),
         Language::Rust,
@@ -810,6 +990,7 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
                 "local_sub_table.rs" => &[RETIRE_ON_REMOVE, WALK_IN_INSERTION_ORDER],
                 "recent_sub_table.rs" => &[RETIRE_ON_EVICTION, ORDER_OF_TWO],
                 "window_sub_table.rs" => &[ORDER_OF_THREE],
+                "sorted_sub_table.rs" => &[WALK_SORTED_BY_KEY],
                 _ => &[],
             };
             fs::write(
@@ -824,7 +1005,12 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
             }
         }
     }
-    for table in ["local_sub_table", "recent_sub_table", "window_sub_table"] {
+    for table in [
+        "local_sub_table",
+        "recent_sub_table",
+        "window_sub_table",
+        "sorted_sub_table",
+    ] {
         assert!(
             modules.iter().any(|m| m == table),
             "the {table} module must be generated; got {modules:?}"
@@ -884,6 +1070,7 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
         "an_overflow_after_a_remove_evicts_the_oldest_entry_still_held",
         "a_remove_in_the_middle_leaves_the_others_in_their_order",
         "an_entry_in_a_reused_slot_is_walked_where_it_was_inserted",
+        "a_sorted_table_walks_its_entries_in_ascending_order_of_the_key",
     ] {
         assert!(
             stdout.contains(&format!("{test} ... ok")),

@@ -5,7 +5,9 @@
 //! section synth-5-L, and docs/adr/0154, item 7 of its amendment on acceptance):
 //! under `ordering="insertion"` it is walked in that order, whatever its overflow
 //! policy, and under `oldest-wins` an overflow evicts the entry inserted longest
-//! ago and still held, whatever slot it sits in.
+//! ago and still held, whatever slot it sits in. Under
+//! `sorted-by(index-by)` it is walked in ascending order of its index field,
+//! and entries of equal keys in the order they were inserted in.
 //!
 //! Each backend once took the order of the slots for both. Into two slots, the
 //! third insert evicted the first and took slot 0, and the fourth then evicted
@@ -13,9 +15,10 @@
 //! freed was evicted before the older entry beside it, and walked before the
 //! entries inserted ahead of it. The tables now keep their entries' insertion
 //! order as an intrusive doubly linked list over the slots, walk it head to tail
-//! and evict its head.
+//! and evict its head. A sorted table walked its slots too; it now links each
+//! entry into the same list after the last entry whose key is not above its own.
 //!
-//! The same four documents are generated for C11, C++, Go, Kotlin and Python
+//! The same five documents are generated for C11, C++, Go, Kotlin and Python
 //! and RUN where the toolchain is present. The eviction drivers hold the
 //! `oldest-wins` tables to:
 //!
@@ -29,6 +32,11 @@
 //! The walk drivers hold a `reject` table to: after inserts a, b and c, a
 //! remove of a and an insert of d into a's slot, the walk is b, c, d, and so is
 //! the backend's own iteration.
+//!
+//! The sort drivers hold a `sorted-by(index-by)` table to: after inserts of the
+//! keys 3, 1 and 2 the walk is 1, 2, 3; a second 2 is walked after the first;
+//! and after a remove of 1 and an insert of 0 into its slot the backend's own
+//! iteration visits 0, 2, 2, 3.
 //!
 //! Rust runs the same scenarios in `c6_bounded_collection_rust_emit` (its probe crate)
 //! and Swift in its `BoundedCollectionUnitTests`. An entry is told apart by its
@@ -75,6 +83,23 @@ fn table_doc(name: &str, capacity: u32, on_overflow: &str) -> String {
     )
 }
 
+/// A table of `capacity` slots over `aged_entry`, sorted by its `callback_id`,
+/// that refuses an insert into a full table.
+fn sorted_table_doc(name: &str, capacity: u32) -> String {
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="bounded-collection" name="{name}" version="1.0">
+  <sce:element-type>aged_entry</sce:element-type>
+  <sce:capacity const="{capacity}"/>
+  <sce:index-by field="callback_id"/>
+  <sce:ordering>sorted-by(index-by)</sce:ordering>
+  <sce:on-overflow>reject</sce:on-overflow>
+</scxml>"##
+    )
+}
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -82,8 +107,9 @@ fn repo_root() -> PathBuf {
         .expect("canonicalize repo root")
 }
 
-/// The entry codec, the `oldest-wins` tables of two slots and of three and the
-/// `reject` table of three, generated together for `lang`.
+/// The entry codec, the `oldest-wins` tables of two slots and of three, the
+/// `reject` table of three and the sorted table of four, generated together
+/// for `lang`.
 fn generate(lang: Language) -> (TempDir, Vec<(String, GeneratedOutput)>) {
     let dir = tempdir().expect("tempdir");
     let write = |name: &str, content: &str| -> PathBuf {
@@ -101,6 +127,7 @@ fn generate(lang: Language) -> (TempDir, Vec<(String, GeneratedOutput)>) {
         &table_doc("trio_table", 3, "oldest-wins"),
     );
     let walk = write("walk_table.scxml", &table_doc("walk_table", 3, "reject"));
+    let sorted = write("sorted_table.scxml", &sorted_table_doc("sorted_table", 4));
     let mut options = ForgeCompileOptions::default();
     if matches!(lang, Language::Go) {
         options.go_module_prefix = Some(GO_PREFIX.to_string());
@@ -112,6 +139,7 @@ fn generate(lang: Language) -> (TempDir, Vec<(String, GeneratedOutput)>) {
             pair.as_path(),
             trio.as_path(),
             walk.as_path(),
+            sorted.as_path(),
         ],
         &sce_build::find_template_dir_for(lang),
         lang,
@@ -374,6 +402,87 @@ fn the_c11_collection_walks_its_entries_in_insertion_order() {
     }
 }
 
+const C_SORT_DRIVER: &str = r#"#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "sorted_table.h"
+
+static void expect_that(bool ok, const char *what) {
+    if (!ok) {
+        fprintf(stderr, "FAIL: %s\n", what);
+        exit(1);
+    }
+}
+
+static sorted_table_handle_t put(sorted_table_t *table, uint32_t key) {
+    aged_entry_t entry;
+    memset(&entry, 0, sizeof entry);
+    entry.callback_id = key;
+    const sorted_table_insert_result_t result = sorted_table_insert(table, &entry);
+    expect_that(result.ok, "a free slot is left");
+    return result.handle;
+}
+
+/* Whether the walk of `table` visits the `count` slots of `slots` in order and no other. */
+static bool walks(const sorted_table_t *table, const uint32_t *slots, uint32_t count) {
+    uint32_t slot = sorted_table_first_slot(table);
+    for (uint32_t i = 0u; i < count; ++i) {
+        if (slot != slots[i]) {
+            return false;
+        }
+        slot = sorted_table_next_slot(table, slot);
+    }
+    return slot == SORTED_TABLE_CAPACITY;
+}
+
+typedef struct {
+    uint32_t keys[SORTED_TABLE_CAPACITY];
+    uint32_t count;
+} seen_t;
+
+static void note(const aged_entry_t *entry, void *user) {
+    seen_t *seen = (seen_t *)user;
+    if (seen->count < SORTED_TABLE_CAPACITY) {
+        seen->keys[seen->count] = entry->callback_id;
+    }
+    ++seen->count;
+}
+
+int main(void) {
+    sorted_table_t table;
+    sorted_table_init(&table);
+    const sorted_table_handle_t three = put(&table, 3u);
+    const sorted_table_handle_t one = put(&table, 1u);
+    const sorted_table_handle_t two = put(&table, 2u);
+    const uint32_t ascending[3] = {one.slot, two.slot, three.slot};
+    expect_that(walks(&table, ascending, 3u), "the walk is 1, 2, 3");
+    const sorted_table_handle_t second_two = put(&table, 2u);
+    const uint32_t with_tie[4] = {one.slot, two.slot, second_two.slot, three.slot};
+    expect_that(walks(&table, with_tie, 4u), "an equal key comes after the entries of that key inserted before it");
+    expect_that(sorted_table_remove(&table, one), "1 is removed");
+    const sorted_table_handle_t zero = put(&table, 0u);
+    expect_that(zero.slot == one.slot, "0 takes the slot 1 freed");
+    seen_t seen;
+    memset(&seen, 0, sizeof seen);
+    sorted_table_foreach(&table, note, &seen);
+    expect_that(seen.count == 4u && seen.keys[0] == 0u && seen.keys[1] == 2u && seen.keys[2] == 2u &&
+                    seen.keys[3] == 3u,
+                "foreach visits 0, 2, 2 and 3 in that order");
+    puts("ok");
+    return 0;
+}
+"#;
+
+#[test]
+fn the_c11_collection_walks_sorted_by_its_key() {
+    if let Some(printed) = c11_prints(C_SORT_DRIVER, "the_c11_collection_walks_sorted_by_its_key") {
+        assert_eq!(printed, "ok");
+    }
+}
+
 const CPP_DRIVER: &str = r#"#include <cstdio>
 #include <cstdlib>
 
@@ -461,7 +570,8 @@ fn cpp_prints(driver: &str, test: &str) -> Option<String> {
     let driver = driver
         .replace("@PAIR@", &class_in("PairTable"))
         .replace("@TRIO@", &class_in("TrioTable"))
-        .replace("@WALK@", &class_in("WalkTable"));
+        .replace("@WALK@", &class_in("WalkTable"))
+        .replace("@SORTED@", &class_in("SortedTable"));
     let out = dir.path().join("cpp_out");
     lay_out(&outputs, &out, |name| !name.ends_with(".h"));
     fs::write(out.join("main.cpp"), driver).expect("write the driver");
@@ -545,6 +655,73 @@ fn the_cpp_collection_walks_its_entries_in_insertion_order() {
     if let Some(printed) = cpp_prints(
         CPP_WALK_DRIVER,
         "the_cpp_collection_walks_its_entries_in_insertion_order",
+    ) {
+        assert_eq!(printed, "ok");
+    }
+}
+
+const CPP_SORT_DRIVER: &str = r#"#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+#include "sorted_table.h"
+
+namespace {
+
+void expect_that(bool ok, const char* what) {
+    if (!ok) {
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        std::exit(1);
+    }
+}
+
+template <typename Table>
+auto put(Table& table, std::uint32_t key) {
+    const auto result = table.insert(typename Table::value_type(key));
+    expect_that(result.is_ok(), "a free slot is left");
+    return result.handle;
+}
+
+template <typename Table>
+std::vector<std::uint32_t> walk(const Table& table) {
+    std::vector<std::uint32_t> walked;
+    for (auto slot = table.first_slot(); slot.has_value(); slot = table.next_slot(*slot)) {
+        walked.push_back(*slot);
+    }
+    return walked;
+}
+
+}  // namespace
+
+int main() {
+    using Sorted = @SORTED@;
+    Sorted table;
+    const auto three = put(table, 3u);
+    const auto one = put(table, 1u);
+    const auto two = put(table, 2u);
+    expect_that(walk(table) == std::vector<std::uint32_t>{one.slot, two.slot, three.slot}, "the walk is 1, 2, 3");
+    const auto second_two = put(table, 2u);
+    expect_that(walk(table) == std::vector<std::uint32_t>{one.slot, two.slot, second_two.slot, three.slot},
+                "an equal key comes after the entries of that key inserted before it");
+    expect_that(table.remove(one), "1 is removed");
+    const auto zero = put(table, 0u);
+    expect_that(zero.slot == one.slot, "0 takes the slot 1 freed");
+    std::vector<std::uint32_t> keys;
+    for (const auto& entry : table) {
+        keys.push_back(entry.callback_id());
+    }
+    expect_that(keys == std::vector<std::uint32_t>{0u, 2u, 2u, 3u}, "iteration visits 0, 2, 2 and 3 in that order");
+    std::puts("ok");
+    return 0;
+}
+"#;
+
+#[test]
+fn the_cpp_collection_walks_sorted_by_its_key() {
+    if let Some(printed) = cpp_prints(
+        CPP_SORT_DRIVER,
+        "the_cpp_collection_walks_sorted_by_its_key",
     ) {
         assert_eq!(printed, "ok");
     }
@@ -665,7 +842,9 @@ fn go_prints(driver: &str, test: &str) -> Option<String> {
         .replace("@PREFIX@", GO_PREFIX)
         .replace("@PAIR@", &package_of("type PairTable struct"))
         .replace("@TRIO@", &package_of("type TrioTable struct"))
-        .replace("@WALK@", &package_of("type WalkTable struct"));
+        .replace("@WALK@", &package_of("type WalkTable struct"))
+        .replace("@SORTED@", &package_of("type SortedTable struct"))
+        .replace("@ENTRY@", &package_of("type AgedEntry struct"));
     fs::write(out.join("main.go"), driver).expect("write the driver");
     Some(run(
         Command::new(&go)
@@ -742,6 +921,64 @@ fn the_go_collection_walks_its_entries_in_insertion_order() {
         GO_WALK_DRIVER,
         "the_go_collection_walks_its_entries_in_insertion_order",
     ) {
+        assert_eq!(printed, "ok");
+    }
+}
+
+const GO_SORT_DRIVER: &str = r#"package main
+
+import (
+	"fmt"
+	"os"
+	"slices"
+
+	entry "@PREFIX@/@ENTRY@"
+	sorted "@PREFIX@/@SORTED@"
+)
+
+func expectThat(ok bool, what string) {
+	if !ok {
+		fmt.Fprintln(os.Stderr, "FAIL:", what)
+		os.Exit(1)
+	}
+}
+
+func put(table *sorted.SortedTable, key uint32) sorted.SortedTableHandle {
+	handle, err := table.Insert(entry.MakeAgedEntry(key))
+	expectThat(err == nil, "a free slot is left")
+	return handle
+}
+
+func walk(table *sorted.SortedTable) []uint32 {
+	var walked []uint32
+	for slot, ok := table.FirstSlot(); ok; slot, ok = table.NextSlot(slot) {
+		walked = append(walked, slot)
+	}
+	return walked
+}
+
+func main() {
+	table := sorted.NewSortedTable()
+	three := put(table, 3)
+	one := put(table, 1)
+	two := put(table, 2)
+	expectThat(slices.Equal(walk(table), []uint32{one.Slot, two.Slot, three.Slot}), "the walk is 1, 2, 3")
+	secondTwo := put(table, 2)
+	expectThat(slices.Equal(walk(table), []uint32{one.Slot, two.Slot, secondTwo.Slot, three.Slot}),
+		"an equal key comes after the entries of that key inserted before it")
+	expectThat(table.Remove(one), "1 is removed")
+	zero := put(table, 0)
+	expectThat(zero.Slot == one.Slot, "0 takes the slot 1 freed")
+	var keys []uint32
+	table.ForEach(func(e entry.AgedEntry) { keys = append(keys, e.CallbackId()) })
+	expectThat(slices.Equal(keys, []uint32{0, 2, 2, 3}), "ForEach visits 0, 2, 2 and 3 in that order")
+	fmt.Println("ok")
+}
+"#;
+
+#[test]
+fn the_go_collection_walks_sorted_by_its_key() {
+    if let Some(printed) = go_prints(GO_SORT_DRIVER, "the_go_collection_walks_sorted_by_its_key") {
         assert_eq!(printed, "ok");
     }
 }
@@ -834,6 +1071,7 @@ fn kotlin_prints(driver: &str, test: &str) -> Option<String> {
         .replace("@PAIR@", &package_of("class PairTable :"))
         .replace("@TRIO@", &package_of("class TrioTable :"))
         .replace("@WALK@", &package_of("class WalkTable :"))
+        .replace("@SORTED@", &package_of("class SortedTable :"))
         .replace("@ENTRY@", &package_of("class AgedEntry("));
     // A `*TestVectors.kt` sidecar needs the kotlin-test dependency, which no
     // driver here asks for.
@@ -916,6 +1154,54 @@ fn the_kotlin_collection_walks_its_entries_in_insertion_order() {
     }
 }
 
+const KOTLIN_SORT_DRIVER: &str = r#"import @SORTED@.SortedTable
+import @SORTED@.SortedTableHandle
+import @SORTED@.SortedTableInsertResult
+import @ENTRY@.AgedEntry
+import kotlin.system.exitProcess
+
+fun expectThat(ok: Boolean, what: String) {
+    if (!ok) {
+        System.err.println("FAIL: $what")
+        exitProcess(1)
+    }
+}
+
+fun put(table: SortedTable, key: UInt): SortedTableHandle {
+    val result = table.insert(AgedEntry(callback_id = key))
+    expectThat(result is SortedTableInsertResult.Ok, "a free slot is left")
+    return (result as SortedTableInsertResult.Ok).handle
+}
+
+fun main() {
+    val table = SortedTable()
+    val three = put(table, 3u)
+    val one = put(table, 1u)
+    val two = put(table, 2u)
+    expectThat(table.walk().toList() == listOf(one.slot, two.slot, three.slot), "the walk is 1, 2, 3")
+    val secondTwo = put(table, 2u)
+    expectThat(
+        table.walk().toList() == listOf(one.slot, two.slot, secondTwo.slot, three.slot),
+        "an equal key comes after the entries of that key inserted before it",
+    )
+    expectThat(table.remove(one), "1 is removed")
+    val zero = put(table, 0u)
+    expectThat(zero.slot == one.slot, "0 takes the slot 1 freed")
+    expectThat(table.map { it.callback_id } == listOf(0u, 2u, 2u, 3u), "iteration visits 0, 2, 2 and 3 in that order")
+    println("ok")
+}
+"#;
+
+#[test]
+fn the_kotlin_collection_walks_sorted_by_its_key() {
+    if let Some(printed) = kotlin_prints(
+        KOTLIN_SORT_DRIVER,
+        "the_kotlin_collection_walks_sorted_by_its_key",
+    ) {
+        assert_eq!(printed, "ok");
+    }
+}
+
 const PYTHON_DRIVER: &str = r#"from probepkg.@PAIR@ import PairTable
 from probepkg.@TRIO@ import TrioTable
 from probepkg.@ENTRY@ import AgedEntry
@@ -984,6 +1270,7 @@ fn python_prints(driver: &str, test: &str) -> Option<String> {
         .replace("@PAIR@", &module_of("class PairTable:"))
         .replace("@TRIO@", &module_of("class TrioTable:"))
         .replace("@WALK@", &module_of("class WalkTable:"))
+        .replace("@SORTED@", &module_of("class SortedTable:"))
         .replace("@ENTRY@", &module_of("class AgedEntry"));
     // One package holds every module; the codec imports the runtime package,
     // which PYTHONPATH supplies.
@@ -1046,6 +1333,48 @@ fn the_python_collection_walks_its_entries_in_insertion_order() {
     if let Some(printed) = python_prints(
         PYTHON_WALK_DRIVER,
         "the_python_collection_walks_its_entries_in_insertion_order",
+    ) {
+        assert_eq!(printed, "ok");
+    }
+}
+
+const PYTHON_SORT_DRIVER: &str = r#"from probepkg.@SORTED@ import SortedTable
+from probepkg.@ENTRY@ import AgedEntry
+
+
+def expect_that(ok, what):
+    if not ok:
+        raise SystemExit("FAIL: " + what)
+
+
+def put(table, key):
+    handle = table.insert(AgedEntry(callback_id=key))
+    expect_that(handle is not None, "a free slot is left")
+    return handle
+
+
+table = SortedTable()
+three = put(table, 3)
+one = put(table, 1)
+two = put(table, 2)
+expect_that(list(table.walk()) == [one.slot, two.slot, three.slot], "the walk is 1, 2, 3")
+second_two = put(table, 2)
+expect_that(
+    list(table.walk()) == [one.slot, two.slot, second_two.slot, three.slot],
+    "an equal key comes after the entries of that key inserted before it",
+)
+expect_that(table.remove(one), "1 is removed")
+zero = put(table, 0)
+expect_that(zero.slot == one.slot, "0 takes the slot 1 freed")
+expect_that([entry.callback_id for entry in table] == [0, 2, 2, 3], "iteration visits 0, 2, 2 and 3 in that order")
+print("ok")
+"#;
+
+#[test]
+fn the_python_collection_walks_sorted_by_its_key() {
+    if let Some(printed) = python_prints(
+        PYTHON_SORT_DRIVER,
+        "the_python_collection_walks_sorted_by_its_key",
     ) {
         assert_eq!(printed, "ok");
     }

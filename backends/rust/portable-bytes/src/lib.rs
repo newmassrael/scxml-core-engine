@@ -55,11 +55,12 @@
 extern crate alloc;
 
 pub mod compare;
-// The order in which a table's slots were filled, oldest first, as an intrusive
-// doubly linked list over the slot numbers: the order a bounded collection that
-// evicts its oldest entry evicts by (docs/adr/0154, item 7 of its amendment).
-pub mod insertion_order;
+// The order a table walks its filled slots in, the order of insertion or the
+// ascending order of a key, as an intrusive doubly linked list over the slot
+// numbers: the order a bounded collection walks and, under oldest-wins, evicts
+// by (docs/adr/0154, item 7 of its amendment).
 pub mod map;
+pub mod slot_order;
 // The one generational index of SCE: the name a slot of a map a host lends,
 // of a buffer pool, of a link table or of a door's table crosses an interface
 // by (docs/adr/0154, D2, and docs/adr/0111, D4, as amended 2026-12-05).
@@ -76,7 +77,6 @@ pub mod raw;
 /// by this path.
 pub use sce_decimal as decimal;
 
-pub use insertion_order::InsertionOrder;
 /// A collection's storage on the heap ([`map::Heap`]), beside [`Inline`] in one
 /// build.
 #[cfg(feature = "alloc")]
@@ -87,6 +87,7 @@ pub use map::{
     MapSlot, MapStorage, PutOutcome, RecordAtoms, RemoveOutcome,
 };
 pub use slot_index::SlotIndex;
+pub use slot_order::SlotOrder;
 
 pub use list_storage::Drain;
 use list_storage::ElementStore;

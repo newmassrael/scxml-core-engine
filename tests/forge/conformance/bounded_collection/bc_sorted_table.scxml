@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (RFC section synth-5-L): a bounded collection of four slots under
+     `sorted-by(index-by)`: it is walked in ascending order of `callback_id`, and entries of equal
+     keys in the order they were inserted in (docs/adr/0154, item 7 of its amendment). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="bounded-collection"
+       name="bc_sorted_table"
+       version="1.0">
+  <sce:element-type>bc_entry</sce:element-type>
+  <sce:capacity const="4"/>
+  <sce:index-by field="callback_id"/>
+  <sce:on-overflow>reject</sce:on-overflow>
+  <sce:ordering>sorted-by(index-by)</sce:ordering>
+</scxml>

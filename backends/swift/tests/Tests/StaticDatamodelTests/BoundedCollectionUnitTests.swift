@@ -10,7 +10,8 @@ import XCTest
 // a handle that names a slot and its generation so a handle taken before a removal finds nothing.
 // `BcIndexedTable` has capacity 3, an index on `callback_id` and the `reject` overflow policy;
 // `BcRecentTable` has capacity 2 and `BcWindowTable` capacity 3, both `oldest-wins`, which evicts the
-// entry inserted longest ago and still held (docs/adr/0154, item 7 of its amendment).
+// entry inserted longest ago and still held (docs/adr/0154, item 7 of its amendment); `BcSortedTable`
+// has capacity 4 under `sorted-by(index-by)` on `callback_id`, which it is walked in ascending order of.
 final class BoundedCollectionUnitTests: XCTestCase {
     private func entry(_ id: UInt32) -> BcEntry { BcEntry(callback_id: id) }
 
@@ -20,6 +21,11 @@ final class BoundedCollectionUnitTests: XCTestCase {
     }
 
     private func window(_ result: BcWindowTableInsertResult) -> BcWindowTableHandle? {
+        guard case .ok(let handle) = result else { return nil }
+        return handle
+    }
+
+    private func sorted(_ result: BcSortedTableInsertResult) -> BcSortedTableHandle? {
         guard case .ok(let handle) = result else { return nil }
         return handle
     }
@@ -182,5 +188,25 @@ final class BoundedCollectionUnitTests: XCTestCase {
         XCTAssertEqual(table.get(e), entry(5))
         XCTAssertEqual(table.get(f), entry(6))
         XCTAssertEqual(Set(table.map(\.callback_id)), [4, 5, 6])
+    }
+
+    // Under `sorted-by(index-by)` the collection is walked in ascending order of its key, whatever slot an
+    // entry sits in, and an entry of a key already held comes after the entries of that key inserted
+    // before it (docs/adr/0154, item 7 of its amendment).
+    func testASortedCollectionWalksInAscendingOrderOfItsKey() throws {
+        var table = BcSortedTable()
+        let three = try XCTUnwrap(sorted(table.insert(entry(3))))
+        let one = try XCTUnwrap(sorted(table.insert(entry(1))))
+        let two = try XCTUnwrap(sorted(table.insert(entry(2))))
+        XCTAssertEqual(table.map(\.callback_id), [1, 2, 3])
+        XCTAssertEqual(Array(table.walk()), [one.slot, two.slot, three.slot])
+        let secondTwo = try XCTUnwrap(sorted(table.insert(entry(2))))
+        XCTAssertEqual(
+            Array(table.walk()), [one.slot, two.slot, secondTwo.slot, three.slot],
+            "an equal key comes after the entries of that key inserted before it")
+        XCTAssertTrue(table.remove(one))
+        let zero = try XCTUnwrap(sorted(table.insert(entry(0))))
+        XCTAssertEqual(zero.slot, one.slot, "the freed slot is taken")
+        XCTAssertEqual(table.map(\.callback_id), [0, 2, 2, 3])
     }
 }

@@ -223,7 +223,8 @@ fn cpp_overflow_reject_emits_err_return() {
     // order and walks it (docs/adr/0154, item 7 of its amendment), but a
     // reject table evicts nothing.
     assert!(
-        code.contains("        link_newest(slot);\n") && code.contains("        unlink(slot);\n"),
+        code.contains("        link_after(slot, order_tail_);\n")
+            && code.contains("        unlink(slot);\n"),
         "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
     );
     assert!(
@@ -237,9 +238,11 @@ fn cpp_overflow_reject_emits_err_return() {
 }
 
 #[test]
-fn cpp_sorted_ordering_keeps_no_insertion_order() {
-    // Under any ordering but `insertion` the walk is the order of the slots,
-    // and the table keeps no list (docs/adr/0154, item 7 of its amendment).
+fn cpp_sorted_ordering_links_each_entry_by_its_key() {
+    // Under `sorted-by(index-by)` the table keeps its entries in the
+    // ascending order of the index field, ties in insertion order, in the
+    // list an insertion-ordered table keeps, and walks that list
+    // (docs/adr/0154, item 7 of its amendment).
     let codec = codec_doc("subscription_entry");
     let bc = bc_doc(
         "local_sub_table",
@@ -256,12 +259,20 @@ fn cpp_sorted_ordering_keeps_no_insertion_order() {
     );
 
     assert!(
-        !code.contains("order_head_") && !code.contains("link_newest"),
-        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+        code.contains("        link_by_key(slot);\n")
+            && !code.contains("        link_after(slot, order_tail_);\n"),
+        "a sorted table links an entry by its key, not after the last; got:\n{code}"
     );
     assert!(
-        code.contains("        return occupied_from(static_cast<std::size_t>(slot) + 1);\n"),
-        "a table not ordered by insertion walks its slots in order; got:\n{code}"
+        code.contains("        const auto key = slots_[slot].key_expr_id();\n")
+            && code.contains(
+                "        while (after != ORDER_NONE && key < slots_[after].key_expr_id()) {\n            after = order_prev_[after];\n"
+            ),
+        "a sorted table links an entry after every entry whose key is not above its own; got:\n{code}"
+    );
+    assert!(
+        code.contains("        const std::uint32_t next = order_next_[slot];\n"),
+        "a sorted table walks its list; got:\n{code}"
     );
 }
 
@@ -286,12 +297,13 @@ fn cpp_overflow_oldest_wins_evicts() {
     // the slots: an insert links at the tail, a vacate unlinks, and an
     // overflow evicts the head (docs/adr/0154, item 7 of its amendment).
     assert!(
-        code.contains("void link_newest(std::size_t slot)")
+        code.contains("void link_after(std::size_t slot, std::uint32_t after)")
             && code.contains("void unlink(std::size_t slot)"),
         "oldest-wins must emit the insertion-order helpers; got:\n{code}"
     );
     assert!(
-        code.contains("        link_newest(slot);\n") && code.contains("        unlink(slot);\n"),
+        code.contains("        link_after(slot, order_tail_);\n")
+            && code.contains("        unlink(slot);\n"),
         "insert must link its slot and vacate unlink it; got:\n{code}"
     );
     assert!(
@@ -505,7 +517,7 @@ fn kotlin_overflow_reject_emits_err_return() {
     // order and walks it (docs/adr/0154, item 7 of its amendment), but a
     // reject table evicts nothing.
     assert!(
-        code.contains("        linkNewest(freeSlot)\n")
+        code.contains("        linkAfter(freeSlot, orderTail)\n")
             && code.contains("        unlink(slotIdx)\n"),
         "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
     );
@@ -520,9 +532,11 @@ fn kotlin_overflow_reject_emits_err_return() {
 }
 
 #[test]
-fn kotlin_sorted_ordering_keeps_no_insertion_order() {
-    // Under any ordering but `insertion` the walk is the order of the slots,
-    // and the table keeps no list (docs/adr/0154, item 7 of its amendment).
+fn kotlin_sorted_ordering_links_each_entry_by_its_key() {
+    // Under `sorted-by(index-by)` the table keeps its entries in the
+    // ascending order of the index field, ties in insertion order, in the
+    // list an insertion-ordered table keeps, and walks that list
+    // (docs/adr/0154, item 7 of its amendment).
     let codec = codec_doc("subscription_entry");
     let bc = bc_doc(
         "local_sub_table",
@@ -539,12 +553,20 @@ fn kotlin_sorted_ordering_keeps_no_insertion_order() {
     );
 
     assert!(
-        !code.contains("orderHead") && !code.contains("linkNewest"),
-        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+        code.contains("        linkByKey(freeSlot)\n")
+            && !code.contains("        linkAfter(freeSlot, orderTail)\n"),
+        "a sorted table links an entry by its key, not after the last; got:\n{code}"
     );
     assert!(
-        code.contains("        return occupiedFrom(slot.toInt() + 1)\n"),
-        "a table not ordered by insertion walks its slots in order; got:\n{code}"
+        code.contains("        val key = slots[slotIdx]!!.key_expr_id\n")
+            && code.contains(
+                "        while (after != NO_SLOT && key < slots[after]!!.key_expr_id) after = orderPrev[after]\n"
+            ),
+        "a sorted table links an entry after every entry whose key is not above its own; got:\n{code}"
+    );
+    assert!(
+        code.contains("        val next = orderNext[slot.toInt()]\n"),
+        "a sorted table walks its list; got:\n{code}"
     );
 }
 
@@ -568,12 +590,12 @@ fn kotlin_overflow_oldest_wins_evicts() {
     // The entries' insertion order is an intrusive doubly linked list over
     // the slots (docs/adr/0154, item 7 of its amendment).
     assert!(
-        code.contains("private fun linkNewest(slotIdx: Int)")
+        code.contains("private fun linkAfter(slotIdx: Int, after: Int)")
             && code.contains("private fun unlink(slotIdx: Int)"),
         "oldest-wins must emit the insertion-order helpers; got:\n{code}"
     );
     assert!(
-        code.contains("        linkNewest(freeSlot)\n")
+        code.contains("        linkAfter(freeSlot, orderTail)\n")
             && code.contains("        unlink(slotIdx)\n"),
         "insert must link its slot and vacate unlink it; got:\n{code}"
     );

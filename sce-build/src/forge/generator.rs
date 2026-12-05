@@ -33357,11 +33357,16 @@ struct BoundedCollectionRenderInputs {
     index_imports: Vec<String>,
     on_overflow_str: &'static str,
     overflow_is_oldest_wins: bool,
-    /// `<sce:ordering>insertion</sce:ordering>`: the table keeps its entries'
-    /// insertion order as a list over its slots and walks it, oldest first
-    /// (docs/adr/0154, item 7 of its amendment); any other ordering walks the
-    /// slots in their order and keeps no list.
-    ordering_is_insertion: bool,
+    /// `<sce:ordering>sorted-by(index-by)</sce:ordering>`: the table links an
+    /// entry into its walk by its index field, in ascending order of it, and
+    /// not at the tail, which is the order of insertion (docs/adr/0154, item 7
+    /// of its amendment).
+    ordering_is_sorted: bool,
+    /// What a backend writes after an element's index field to read the
+    /// value a sorted table orders it by: nothing for an integer, the
+    /// enumeration's carrier value where the language's own order of the
+    /// type is not its value (`sorted_key_suffix`).
+    sort_key_suffix: &'static str,
     ordering_str: &'static str,
     concurrency_str: &'static str,
 }
@@ -33468,10 +33473,14 @@ fn resolve_bounded_collection_inputs(
         m.on_overflow,
         crate::forge::model::OverflowPolicy::OldestWins
     );
-    let ordering_is_insertion = matches!(
+    let ordering_is_sorted = matches!(
         m.ordering,
-        crate::forge::model::CollectionOrdering::Insertion
+        crate::forge::model::CollectionOrdering::SortedByIndex
     );
+    let sort_key_suffix = match (&index_by_sce_type, ordering_is_sorted) {
+        (Some(ty), true) => sorted_key_suffix(ty, language),
+        _ => "",
+    };
 
     Ok(BoundedCollectionRenderInputs {
         capacity,
@@ -33479,10 +33488,35 @@ fn resolve_bounded_collection_inputs(
         index_imports,
         on_overflow_str,
         overflow_is_oldest_wins,
-        ordering_is_insertion,
+        ordering_is_sorted,
+        sort_key_suffix,
         ordering_str,
         concurrency_str,
     })
+}
+
+/// What `language` writes after the index field of an element, of the type
+/// `key`, to read the value a table under
+/// `<sce:ordering>sorted-by(index-by)</sce:ordering>` orders its entries by,
+/// ascending (docs/adr/0154, item 7 of its amendment).
+///
+/// The cross-document validation admits as the key of a sorted table only a
+/// type every backend orders alike by its value
+/// ([`SceType::is_ordered_alike_on_every_backend`], refused otherwise as
+/// `collection/ordering-sorted-index-not-orderable`): an integer, compared as
+/// it is, or an enumeration, compared by its underlying value where the
+/// language's own order of the type is not that value: a Rust enum (whose
+/// derives promise no order), a Kotlin `enum class` (ordered by declaration)
+/// and a Swift enum (not `Comparable`). C, C++, Go and Python order an
+/// enumeration by its value already.
+fn sorted_key_suffix(key: &SceType, language: crate::generator::Language) -> &'static str {
+    use crate::generator::Language;
+    match (key, language) {
+        (SceType::Enum(_), Language::Rust) => ".to_underlying()",
+        (SceType::Enum(_), Language::Kotlin) => ".toUnderlying()",
+        (SceType::Enum(_), Language::Swift) => ".rawValue",
+        _ => "",
+    }
 }
 
 /// How a Rust container stores the element document it names: the names to
@@ -35722,7 +35756,8 @@ fn render_bounded_collection_rust(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
-        ordering_is_insertion => inputs.ordering_is_insertion,
+        ordering_is_sorted => inputs.ordering_is_sorted,
+        sort_key_suffix => inputs.sort_key_suffix,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -35780,7 +35815,8 @@ fn render_bounded_collection_cpp(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
-        ordering_is_insertion => inputs.ordering_is_insertion,
+        ordering_is_sorted => inputs.ordering_is_sorted,
+        sort_key_suffix => inputs.sort_key_suffix,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -35865,7 +35901,8 @@ fn render_bounded_collection_kotlin(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
-        ordering_is_insertion => inputs.ordering_is_insertion,
+        ordering_is_sorted => inputs.ordering_is_sorted,
+        sort_key_suffix => inputs.sort_key_suffix,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -35907,7 +35944,8 @@ fn render_bounded_collection_swift(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
-        ordering_is_insertion => inputs.ordering_is_insertion,
+        ordering_is_sorted => inputs.ordering_is_sorted,
+        sort_key_suffix => inputs.sort_key_suffix,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -36200,7 +36238,8 @@ fn render_bounded_collection_c(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
-        ordering_is_insertion => inputs.ordering_is_insertion,
+        ordering_is_sorted => inputs.ordering_is_sorted,
+        sort_key_suffix => inputs.sort_key_suffix,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -36291,7 +36330,8 @@ fn render_bounded_collection_go(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
-        ordering_is_insertion => inputs.ordering_is_insertion,
+        ordering_is_sorted => inputs.ordering_is_sorted,
+        sort_key_suffix => inputs.sort_key_suffix,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -36376,7 +36416,8 @@ fn render_bounded_collection_python(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
-        ordering_is_insertion => inputs.ordering_is_insertion,
+        ordering_is_sorted => inputs.ordering_is_sorted,
+        sort_key_suffix => inputs.sort_key_suffix,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
