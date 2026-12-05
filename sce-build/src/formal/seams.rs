@@ -13,10 +13,17 @@
 //! - INIT and STEP: the harness of the init, and that of each operation, each
 //!   reported `VERIFICATION:- SUCCESSFUL` by the pinned Kani.
 //! - COVERED: every cover of every harness satisfied, read by its status.
+//! - SPECIFIED, of an implementation of a pure seam alone (one of no abstract
+//!   state, no init and no world; docs/adr/0170, D4, and the amendment in
+//!   order step 7): the body verified by the pinned Verus against the
+//!   specification the generator writes of the seam's contracts
+//!   ([`super::seam_verus`]). Its harness is obligation 2 alone.
 //! - Each MUTANT, a change of the body that breaks what a user relies on, is
 //!   refused: by the rule, by a harness that fails, or by a cover not
-//!   satisfied. A mutant whose text is not in the file once, or that does not
-//!   build, shows nothing, and is refused as a declaration.
+//!   satisfied; and a mutant of a pure seam's body the rule admits is refused
+//!   by Verus too, so each of the two proofs is shown able to fail. A mutant
+//!   whose text is not in the file once, or that does not build, shows
+//!   nothing, and is refused as a declaration.
 //!
 //! Each implementation is judged in a copy of the work tree of its own (item
 //! 1): every entry linked, the directories above the body's file made and the
@@ -25,9 +32,10 @@
 //!
 //! An implementation whose every verdict held is kept in the discharge cache
 //! under [`Discharger::Kani`] (item 10), and a later run whose every input is
-//! the same reads it instead of running Kani; a refused mutant is a
-//! refutation, which the store never keeps, so every mutant is judged on every
-//! run.
+//! the same reads it instead of running Kani; a pure seam's specification
+//! that verified is kept under [`Discharger::Verus`] alike. A refused mutant
+//! is a refutation, which the store never keeps, so every mutant is judged on
+//! every run.
 //!
 //! An implementation names the limits its deployment builds it with (the
 //! amendment for the first seam written above another, item 4): its seam is
@@ -43,7 +51,8 @@
 //! the declaration.
 //!
 //! `--list` writes every seam document the work tree holds and each
-//! implementation the manifest names of it (item 11).
+//! implementation the manifest names of it, with the checkers that judge it
+//! (item 11, and the amendment in order step 7).
 //!
 //! Beside the bodies D5 refuses, the judge lists every premise no seam covers
 //! in the statecharts the manifest names (the amendment of order step 6, item
@@ -65,10 +74,11 @@ use super::discharge::{self, Discharger, Key, KeyInputs, Record, Store};
 use super::kani::{self, Kani};
 use super::models::Report;
 use super::seam_rule;
+use super::seam_verus::{self, Verus};
 use super::toolchain::{self, KaniPin};
 use super::{FormalError, WorkDir};
 use crate::forge::drift;
-use crate::forge::generator::{HarnessTarget, HARNESS_MODULE};
+use crate::forge::generator::{HarnessTarget, VerusTarget, HARNESS_MODULE};
 use crate::limits::{LimitError, Limits};
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
@@ -696,10 +706,27 @@ fn read_manifest(manifest_path: &Path) -> Result<(Manifest, PathBuf), FormalErro
     Ok((manifest, root))
 }
 
-/// The lines of `--list` (the amendment of order step 3, item 11): each
-/// implementation of each document, `<document> <lane> <crate> <type>`, and a
-/// document no implementation names alone on its line.
-pub fn listing(documents: &BTreeSet<String>, implementations: &[Implementation]) -> Vec<String> {
+/// The checkers that judge an implementation of a seam, as `--list` names
+/// them: Kani, and Verus beside it where the seam is pure (the amendment in
+/// order step 7).
+pub fn checkers(pure: bool) -> &'static str {
+    if pure {
+        "kani,verus"
+    } else {
+        "kani"
+    }
+}
+
+/// The lines of `--list` (the amendment of order step 3, item 11, and the
+/// amendment in order step 7): each implementation of each document,
+/// `<document> <lane> <crate> <type> <checkers>`, its checkers those of
+/// [`checkers`] by whether its document is among `pure`, and a document no
+/// implementation names alone on its line.
+pub fn listing(
+    documents: &BTreeSet<String>,
+    implementations: &[Implementation],
+    pure: &BTreeSet<String>,
+) -> Vec<String> {
     documents
         .iter()
         .flat_map(|document| {
@@ -708,8 +735,11 @@ pub fn listing(documents: &BTreeSet<String>, implementations: &[Implementation])
                 .filter(|implementation| &implementation.seam == document)
                 .map(|implementation| {
                     format!(
-                        "{document} {} {} {}",
-                        implementation.lane, implementation.krate, implementation.ty
+                        "{document} {} {} {} {}",
+                        implementation.lane,
+                        implementation.krate,
+                        implementation.ty,
+                        checkers(pure.contains(document))
                     )
                 })
                 .collect();
@@ -773,9 +803,48 @@ pub fn list(manifest_path: &Path) -> Result<Vec<String>, FormalError> {
         });
     }
     let implementations = implementations_of(&manifest);
+    let mut pure = BTreeSet::new();
+    let mut problems = Vec::new();
+    for implementation in &implementations {
+        match is_pure(&root, implementation) {
+            Ok(true) => {
+                pure.insert(implementation.seam.clone());
+            }
+            Ok(false) => {}
+            Err(problem) => problems.push(problem),
+        }
+    }
+    if !problems.is_empty() {
+        return Err(FormalError::Declaration {
+            manifest: manifest_path.display().to_string(),
+            problems,
+        });
+    }
     let mut documents = seam_documents(&root)?;
     documents.extend(implementations.iter().map(|i| i.seam.clone()));
-    Ok(listing(&documents, &implementations))
+    Ok(listing(&documents, &implementations, &pure))
+}
+
+/// Whether the seam of `implementation` is pure (the amendment in order step
+/// 7), read under the limits it is built with; or why it cannot be read.
+fn is_pure(root: &Path, implementation: &Implementation) -> Result<bool, String> {
+    let _limits = crate::limits::scope(&implementation.limits);
+    seam_of(root, implementation).map(|reading| reading.pure)
+}
+
+/// The reading of the seam of `implementation`, under the limits the caller
+/// holds; or why it cannot be read.
+fn seam_of(root: &Path, implementation: &Implementation) -> Result<crate::SeamReading, String> {
+    let label = implementation.label();
+    match crate::seam_reading_file(
+        &root.join(&implementation.seam),
+        &[],
+        &crate::ForgeCompileOptions::default(),
+    ) {
+        Ok(Some(reading)) => Ok(reading),
+        Ok(None) => Err(format!("{label}: {} is no seam", implementation.seam)),
+        Err(err) => Err(format!("{label}: {}: {err}", implementation.seam)),
+    }
 }
 
 /// Lay the work tree at `root` out in `into` for the body at `file` (the
@@ -926,6 +995,36 @@ struct Staged {
     target: PathBuf,
 }
 
+/// Why no Verus specification of a body of a pure seam was written.
+enum Unwritten {
+    /// An operation of the body is no function of its arguments, one line
+    /// per refusal: the body's to answer.
+    Body(Vec<String>),
+    /// The seam's specification cannot be written: the declaration's.
+    Seam(String),
+}
+
+/// One run of Verus on a specification.
+struct VerusRun {
+    /// The lines of the specification that would make Verus take something
+    /// on trust; Verus is not run where there is one.
+    trusted: Vec<String>,
+    status: i32,
+    output: String,
+    /// Where its output is kept.
+    log: PathBuf,
+}
+
+/// What became of a mutant of a pure seam's body under Verus.
+enum MutantSpecified {
+    /// Refused, by what.
+    Refused(String),
+    /// Not refused, and why.
+    Held(String),
+    /// No specification of it can be written, a problem of the declaration.
+    Unwritten(String),
+}
+
 /// What the rule read of one text of the body.
 enum Read {
     /// The crate did not expand; what cargo and the compiler said.
@@ -941,8 +1040,13 @@ struct Judge<'a> {
     root: &'a Path,
     kani: &'a Kani,
     pin: &'a KaniPin,
+    /// The pinned Verus, admitted where an implementation of a pure seam is
+    /// declared (the amendment in order step 7).
+    verus: Option<&'a Verus>,
     store: Option<&'a Store>,
     logs: &'a Path,
+    /// Where each specification Verus verifies and its output are kept.
+    verus_logs: &'a Path,
 }
 
 impl Judge<'_> {
@@ -1122,6 +1226,209 @@ impl Judge<'_> {
         Ok(Some(BuiltFrom { files, lock }))
     }
 
+    /// The Verus specification of `text`, a text of the body's file of
+    /// `implementation`, as the generator writes it of the seam (the
+    /// amendment in order step 7); or why none is written.
+    fn specification(
+        &self,
+        implementation: &Implementation,
+        reading: &crate::SeamReading,
+        text: &str,
+    ) -> Result<String, Unwritten> {
+        let module = module_path(&implementation.krate, &implementation.file).unwrap_or_default();
+        let body = seam_rule::Body {
+            file: &implementation.file,
+            module: &module,
+            type_spelling: &implementation.ty,
+        };
+        let operations =
+            seam_verus::operations(text, &body, &reading.names).map_err(Unwritten::Body)?;
+        let target = VerusTarget {
+            body: implementation.ty.clone(),
+            operations,
+        };
+        match crate::seam_verus_file(
+            &self.root.join(&implementation.seam),
+            &[],
+            &crate::ForgeCompileOptions::default(),
+            &target,
+        ) {
+            Ok(Some(specification)) => Ok(specification),
+            Ok(None) => Err(Unwritten::Seam(format!(
+                "{} is no seam",
+                implementation.seam
+            ))),
+            Err(err) => Err(Unwritten::Seam(err.to_string())),
+        }
+    }
+
+    /// The pinned Verus, which an implementation of a pure seam needs.
+    fn verus(&self, implementation: &Implementation) -> Result<&Verus, FormalError> {
+        self.verus.ok_or_else(|| FormalError::ToolUnavailable {
+            tool: "Verus".to_string(),
+            detail: format!(
+                "{} is of a pure seam, whose specification Verus verifies, and no Verus was admitted",
+                implementation.label()
+            ),
+        })
+    }
+
+    /// Run Verus on `specification` for the `run`th run of `implementation`
+    /// (0 for the body as it stands, `n` for its `n`th mutant), the
+    /// specification and Verus's output kept whole; Verus is not run of a
+    /// specification that would take something on trust.
+    fn run_verus(
+        &self,
+        implementation: &Implementation,
+        run: usize,
+        specification: &str,
+    ) -> Result<VerusRun, FormalError> {
+        let verus = self.verus(implementation)?;
+        let (kept_specification, log) =
+            seam_verus::kept_paths(self.verus_logs, implementation, run);
+        let unkept = |path: &Path, e: std::io::Error| FormalError::ToolUnavailable {
+            tool: "a working directory".to_string(),
+            detail: format!("cannot keep {}: {e}", path.display()),
+        };
+        super::proofs::keep(&kept_specification, specification)
+            .map_err(|e| unkept(&kept_specification, e))?;
+        let trusted = seam_verus::taken_on_trust(specification);
+        if !trusted.is_empty() {
+            return Ok(VerusRun {
+                trusted,
+                status: -1,
+                output: String::new(),
+                log,
+            });
+        }
+        let (status, output) = seam_verus::verify(verus, specification)?;
+        super::proofs::keep(&log, &output).map_err(|e| unkept(&log, e))?;
+        Ok(VerusRun {
+            trusted,
+            status,
+            output,
+            log,
+        })
+    }
+
+    /// The verdict `specified` of the body of `implementation` as it stands,
+    /// `source`: its Verus specification verified, or read from the
+    /// discharge cache where it was kept (the amendment in order step 7).
+    fn specify(
+        &self,
+        implementation: &Implementation,
+        reading: &crate::SeamReading,
+        source: &str,
+        outcome: &mut Outcome,
+        report: &mut Report<'_>,
+    ) -> Result<(), FormalError> {
+        let label = implementation.label();
+        let verus = self.verus(implementation)?;
+        let specification = match self.specification(implementation, reading, source) {
+            Ok(specification) => specification,
+            Err(Unwritten::Body(refusals)) => {
+                (report.out)(&format!(
+                    "FAIL {label}: specified: {} refusal(s)",
+                    refusals.len()
+                ));
+                for refusal in &refusals {
+                    (report.detail)(&format!("     {refusal}"));
+                }
+                outcome.failures.extend(
+                    refusals
+                        .into_iter()
+                        .map(|refusal| format!("{label}: specified: {refusal}")),
+                );
+                return Ok(());
+            }
+            Err(Unwritten::Seam(why)) => {
+                outcome.refuse(
+                    report,
+                    format!("{label}: its specification cannot be written: {why}"),
+                );
+                return Ok(());
+            }
+        };
+        let key = seam_verus::key_of(&verus.pin, implementation, reading, &specification);
+        if self
+            .store
+            .and_then(|store| store.get(&key, Discharger::Verus))
+            .is_some()
+        {
+            (report.out)(&format!("ok   {label}: specified (cached)"));
+            return Ok(());
+        }
+        outcome.runs += 1;
+        let ran = self.run_verus(implementation, 0, &specification)?;
+        let wrong = if ran.trusted.is_empty() {
+            seam_verus::specified(&ran.output, ran.status, reading.names.operations.len())
+        } else {
+            Some(format!("taken on trust: {}", ran.trusted.join("; ")))
+        };
+        match wrong {
+            None => {
+                (report.out)(&format!("ok   {label}: specified"));
+                if let Some(store) = self.store {
+                    let record = seam_verus::record_of(
+                        &key,
+                        &verus.pin,
+                        &label,
+                        &reading.names.operations,
+                        &ran.output,
+                    );
+                    if let Err(problem) = store.put(&record) {
+                        (report.detail)(&format!("the discharge cache was not written: {problem}"));
+                    }
+                }
+            }
+            Some(why) => {
+                (report.out)(&format!("FAIL {label}: specified: {why}"));
+                (report.detail)(&format!(
+                    "the whole output: {}\n{}",
+                    ran.log.display(),
+                    tail(&ran.output)
+                ));
+                outcome.failures.push(format!("{label}: specified: {why}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// What Verus makes of `text`, the `run`th mutant of the body of
+    /// `implementation`, a pure seam's: refused where its specification does
+    /// not verify.
+    fn mutant_specified(
+        &self,
+        implementation: &Implementation,
+        reading: &crate::SeamReading,
+        text: &str,
+        run: usize,
+    ) -> Result<MutantSpecified, FormalError> {
+        let specification = match self.specification(implementation, reading, text) {
+            Ok(specification) => specification,
+            Err(Unwritten::Body(refusals)) => {
+                return Ok(MutantSpecified::Refused(format!(
+                    "by the specification: {}",
+                    refusals.first().map_or("", String::as_str)
+                )))
+            }
+            Err(Unwritten::Seam(why)) => return Ok(MutantSpecified::Unwritten(why)),
+        };
+        let ran = self.run_verus(implementation, run, &specification)?;
+        if !ran.trusted.is_empty() {
+            return Ok(MutantSpecified::Held(format!(
+                "taken on trust: {}",
+                ran.trusted.join("; ")
+            )));
+        }
+        Ok(match super::proofs::mutant_judged(&ran.output) {
+            None => MutantSpecified::Refused("by the specification".to_string()),
+            Some(why) => {
+                MutantSpecified::Held(format!("{why} (the whole output: {})", ran.log.display()))
+            }
+        })
+    }
+
     /// Judge one implementation: the body as the tree holds it, then each
     /// mutant.
     fn implementation(
@@ -1134,21 +1441,10 @@ impl Judge<'_> {
         // The seam, its harness and every mutant's are read under the limits
         // the deployment builds it with, for the whole of its judgement.
         let _limits = crate::limits::scope(&implementation.limits);
-        let reading = match crate::seam_reading_file(
-            &self.root.join(&implementation.seam),
-            &[],
-            &crate::ForgeCompileOptions::default(),
-        ) {
-            Ok(Some(reading)) => reading,
-            Ok(None) => {
-                outcome.refuse(
-                    report,
-                    format!("{label}: {} is no seam", implementation.seam),
-                );
-                return Ok(());
-            }
-            Err(err) => {
-                outcome.refuse(report, format!("{label}: {}: {err}", implementation.seam));
+        let reading = match seam_of(self.root, implementation) {
+            Ok(reading) => reading,
+            Err(refusal) => {
+                outcome.refuse(report, refusal);
                 return Ok(());
             }
         };
@@ -1266,6 +1562,9 @@ impl Judge<'_> {
                 }
             }
         }
+        if reading.pure {
+            self.specify(implementation, &reading, &source, outcome, report)?;
+        }
 
         for (n, mutant) in implementation.mutants.iter().enumerate() {
             outcome.runs += 1;
@@ -1273,7 +1572,7 @@ impl Judge<'_> {
             let what = format!("{label}: refused: {}", mutant.breaks);
             let text = source.replacen(&mutant.from, &mutant.to, 1);
             let (read, messages) = self.read(&staged, implementation, &reading, &text)?;
-            let by = match read {
+            let (by, admitted) = match read {
                 Read::Unexpanded(messages) => {
                     let kept = self.keep(implementation, run, &messages)?;
                     outcome.refuse(
@@ -1286,10 +1585,13 @@ impl Judge<'_> {
                     );
                     continue;
                 }
-                Read::Refused(refusals) => Some(format!(
-                    "by the rule: {}",
-                    refusals.first().map_or("", String::as_str)
-                )),
+                Read::Refused(refusals) => (
+                    Some(format!(
+                        "by the rule: {}",
+                        refusals.first().map_or("", String::as_str)
+                    )),
+                    false,
+                ),
                 Read::Admitted(Err(why)) => {
                     outcome.refuse(
                         report,
@@ -1317,18 +1619,56 @@ impl Judge<'_> {
                         );
                         continue;
                     }
-                    verdicts(&proved, &harnesses)
-                        .into_iter()
-                        .find_map(|(verdict, why)| why.map(|why| format!("by {verdict}: {why}")))
+                    (
+                        verdicts(&proved, &harnesses)
+                            .into_iter()
+                            .find_map(|(verdict, why)| {
+                                why.map(|why| format!("by {verdict}: {why}"))
+                            }),
+                        true,
+                    )
                 }
             };
-            match by {
-                Some(by) => (report.out)(&format!("ok   {what} ({by})")),
-                None => {
-                    let why = "the proof holds of it, so it says nothing of what the mutant breaks";
-                    (report.out)(&format!("FAIL {what}: {why}"));
-                    outcome.failures.push(format!("{what}: {why}"));
+            // A mutant of a pure seam's body the rule admits is refused by
+            // Verus too (the amendment in order step 7).
+            let specified = if admitted && reading.pure {
+                outcome.runs += 1;
+                match self.mutant_specified(implementation, &reading, &text, run)? {
+                    MutantSpecified::Unwritten(why) => {
+                        outcome.refuse(
+                            report,
+                            format!(
+                                "{label}: mutant \"{}\": its specification cannot be written: {why}",
+                                mutant.breaks
+                            ),
+                        );
+                        continue;
+                    }
+                    other => Some(other),
                 }
+            } else {
+                None
+            };
+            let mut refused_by = Vec::new();
+            let mut held = Vec::new();
+            match by {
+                Some(by) => refused_by.push(by),
+                None => held.push(
+                    "the proof holds of it, so it says nothing of what the mutant breaks"
+                        .to_string(),
+                ),
+            }
+            match specified {
+                Some(MutantSpecified::Refused(by)) => refused_by.push(by),
+                Some(MutantSpecified::Held(why)) => held.push(format!("specified: {why}")),
+                Some(MutantSpecified::Unwritten(_)) | None => {}
+            }
+            if held.is_empty() {
+                (report.out)(&format!("ok   {what} ({})", refused_by.join("; ")));
+            }
+            for why in held {
+                (report.out)(&format!("FAIL {what}: {why}"));
+                outcome.failures.push(format!("{what}: {why}"));
             }
         }
         Ok(())
@@ -1555,12 +1895,35 @@ pub fn check(
         "kani {} on Rust {}: {} megabytes of data for each process",
         pin.version, pin.toolchain, options.megabytes
     ));
+    // Verus is admitted where an implementation is of a pure seam (the
+    // amendment in order step 7); a seam that cannot be read is refused when
+    // its implementation is judged.
+    let verus = if implementations_of(&manifest)
+        .iter()
+        .any(|implementation| is_pure(&root, implementation) == Ok(true))
+    {
+        let verus = Verus::admitted()?;
+        (report.out)(&format!(
+            "verus {} on Rust {}",
+            verus.pin.version, verus.pin.toolchain
+        ));
+        Some(verus)
+    } else {
+        None
+    };
+    let verus_logs = super::log_dir_of(
+        &root,
+        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+        "verus",
+    );
     let judge = Judge {
         root: &root,
         kani: &kani,
         pin: &pin,
         store: store.as_ref(),
         logs: &logs,
+        verus: verus.as_ref(),
+        verus_logs: &verus_logs,
     };
     let mut outcome = Outcome::default();
     for implementation in implementations_of(&manifest) {
@@ -2128,6 +2491,7 @@ mod tests {
                 below: Vec::new(),
             },
             documents: vec![("seams/link_tx.scxml".to_string(), SEAM.to_string())],
+            pure: false,
         };
         let declared = implementations_of(&parse(&example().to_string()).expect("a manifest"));
         let at = |words: &[&str]| Implementation {
@@ -2271,8 +2635,10 @@ mod tests {
         );
     }
 
-    /// Turns red if a document no implementation names leaves the list, or an
-    /// implementation is listed otherwise than `<document> <lane> <crate> <type>`.
+    /// Turns red if a document no implementation names leaves the list, an
+    /// implementation is listed otherwise than
+    /// `<document> <lane> <crate> <type> <checkers>`, or an implementation of a
+    /// pure seam is listed without Verus.
     #[test]
     fn the_list_names_each_implementation_and_each_seam_none_implements() {
         let manifest = parse(&example().to_string()).expect("a manifest");
@@ -2282,10 +2648,18 @@ mod tests {
             "seams/link_tx.scxml".to_string(),
         ]);
         assert_eq!(
-            listing(&documents, &implementations),
+            listing(&documents, &implementations, &BTreeSet::new()),
             [
                 "seams/link_rx.scxml",
-                "seams/link_tx.scxml rust bodies CopyingLinkTx"
+                "seams/link_tx.scxml rust bodies CopyingLinkTx kani"
+            ]
+        );
+        let pure = BTreeSet::from(["seams/link_tx.scxml".to_string()]);
+        assert_eq!(
+            listing(&documents, &implementations, &pure),
+            [
+                "seams/link_rx.scxml",
+                "seams/link_tx.scxml rust bodies CopyingLinkTx kani,verus"
             ]
         );
     }

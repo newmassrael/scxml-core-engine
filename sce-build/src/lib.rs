@@ -3696,6 +3696,11 @@ fn resolve_below_imports(
 pub struct SeamReading {
     /// The names the rule reads a body by.
     pub names: forge::generator::SeamRustNames,
+    /// Whether the seam is pure, a function of its arguments
+    /// ([`forge::model::SeamModel::is_pure`]): its body is verified by Verus
+    /// against its contracts too (docs/adr/0170, the amendment in order step
+    /// 7).
+    pub pure: bool,
     /// The seam's text as it was read, by its path, then the text of each
     /// document it imports, by its `src`.
     pub documents: Vec<(String, String)>,
@@ -3722,6 +3727,7 @@ pub fn seam_reading_file(
         push_below_documents(&mut documents, seam.below, "world")?;
         Ok(SeamReading {
             names: forge::generator::seam_rust_names(seam.model, seam.imports, seam.below),
+            pure: seam.model.is_pure(),
             documents,
         })
     })

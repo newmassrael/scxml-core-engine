@@ -135,7 +135,7 @@ fn includes_of(entry: &BTreeMap<String, Value>) -> Vec<String> {
 
 /// The lines of `text` that make Verus take something on trust, each named as
 /// a line of `name`.
-fn taken_on_trust(name: &str, text: &str) -> Vec<String> {
+pub(super) fn taken_on_trust(name: &str, text: &str) -> Vec<String> {
     text.lines()
         .enumerate()
         .filter(|(_, line)| TRUSTED.is_match(line.split("//").next().unwrap_or("")))
@@ -168,6 +168,22 @@ pub fn named_by_path(file: &str, text: &str) -> BTreeSet<String> {
         .flat_map(|code| PATH_ATTRIBUTE.captures_iter(code))
         .map(|found| lexically_normal(&directory.join(&found[1])))
         .collect()
+}
+
+/// The counts of the line of results Verus printed in `output`: the
+/// functions it verified and the errors it found; None where it printed no
+/// such line, so it judged nothing.
+pub(super) fn results(output: &str) -> Option<(u64, u64)> {
+    let found = RESULTS.captures(output)?;
+    Some((
+        found[1].parse().unwrap_or(0),
+        found[2].parse().unwrap_or(u64::MAX),
+    ))
+}
+
+/// Whether Verus warned of anything in `output`.
+pub(super) fn warned(output: &str) -> bool {
+    WARNING.is_match(output)
 }
 
 /// What is wrong with a run of a proof that must hold, or None.
@@ -415,7 +431,9 @@ pub fn jobserver_handoff(
         .collect()
 }
 
-fn run_verus(tool: &Path, file: &Path) -> Result<(i32, String), FormalError> {
+/// Run the Verus at `tool` on the crate root `file`, from its directory, and
+/// answer its exit status and everything it printed.
+pub(super) fn run_verus(tool: &Path, file: &Path) -> Result<(i32, String), FormalError> {
     let environ: Vec<(String, String)> = std::env::vars().collect();
     let mut command = Command::new(tool);
     command

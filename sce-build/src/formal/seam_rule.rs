@@ -93,7 +93,7 @@ pub struct Body<'b> {
 impl Body<'_> {
     /// The name the type is declared by: its spelling's last segment, its
     /// arguments left off.
-    fn ident(&self) -> &str {
+    pub(super) fn ident(&self) -> &str {
         let head = self
             .type_spelling
             .split('<')
@@ -259,7 +259,7 @@ fn under_kani(attr: &syn::Attribute) -> bool {
 }
 
 /// Whether `tokens` hold the identifier `ident`, at any depth.
-fn names_ident(tokens: TokenStream, ident: &str) -> bool {
+pub(super) fn names_ident(tokens: TokenStream, ident: &str) -> bool {
     tokens.into_iter().any(|tree| match tree {
         TokenTree::Ident(i) => i == ident,
         TokenTree::Group(g) => names_ident(g.stream(), ident),
@@ -364,7 +364,7 @@ fn literal_int(expr: &Expr) -> Option<i128> {
 }
 
 /// The last segment of a path type.
-fn type_ident(ty: &Type) -> Option<String> {
+pub(super) fn type_ident(ty: &Type) -> Option<String> {
     match ty {
         Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
         Type::Paren(p) => type_ident(&p.elem),
@@ -640,7 +640,7 @@ fn last_ident(path: &syn::Path) -> Option<String> {
 
 /// The name of the world parameter of an operation: the first after the
 /// receiver, or the first of `init`, which has none.
-fn world_parameter(sig: &syn::Signature) -> Option<String> {
+pub(super) fn world_parameter(sig: &syn::Signature) -> Option<String> {
     let typed = sig.inputs.iter().find_map(|input| match input {
         FnArg::Typed(typed) => Some(typed),
         FnArg::Receiver(_) => None,
