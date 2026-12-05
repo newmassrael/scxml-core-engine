@@ -3475,19 +3475,16 @@
     alone, and the state book is plain cells. `shared`: a driver context
     (another thread, an interrupt) moves slots too, and each transition is
     a compare-and-swap, or runs inside the deployment's critical section
-    on a target with no compare-and-swap.
+    on a target with no compare-and-swap. A queue takes the same two words
+    (docs/adr/0157, D2). The element is a string, as a queue's other words
+    are: each kind's parser refuses another word and names the two, which an
+    enumeration here would only report as a schema failure, with no
+    candidates to replace it by.
   -->
-  <xs:simpleType name="poolSharingType">
-    <xs:restriction base="xs:string">
-      <xs:enumeration value="owner"/>
-      <xs:enumeration value="shared"/>
-    </xs:restriction>
-  </xs:simpleType>
-
   <xs:element name="sharing">
     <xs:complexType>
       <xs:simpleContent>
-        <xs:extension base="sce:poolSharingType"/>
+        <xs:extension base="xs:string"/>
       </xs:simpleContent>
     </xs:complexType>
   </xs:element>
@@ -4098,7 +4095,7 @@
        the element's text (`refuse`, `drop-newest` or `evict-oldest`), and when
        the queue is full for it (`fullness`: `exact` or `at-rest`). Strings for
        the reason `producers` above is. The queue's sharing is `<sce:sharing>`,
-       the pool's element, whose two words a queue takes too. -->
+       the pool's element, a string for the same reason. -->
   <xs:element name="on-full">
     <xs:complexType>
       <xs:simpleContent>
