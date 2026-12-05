@@ -76,6 +76,12 @@ static inline uint32_t sce_insertion_order_newest(const sce_insertion_order_t *o
     return sce_insertion_order_slot_(order->tail);
 }
 
+// The slot filled just after the linked `slot`, or `SCE_INSERTION_ORDER_NONE`
+// when `slot` is the newest: the step of a walk of the table, oldest first.
+static inline uint32_t sce_insertion_order_after(const sce_insertion_link_t *links, uint32_t slot) {
+    return sce_insertion_order_slot_(links[slot].next);
+}
+
 // Whether `slot` is linked: it holds an entry of the table.
 static inline bool sce_insertion_order_is_linked(const sce_insertion_order_t *order, const sce_insertion_link_t *links,
                                                  uint32_t slot) {

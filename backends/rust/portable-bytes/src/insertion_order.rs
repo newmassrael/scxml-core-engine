@@ -75,6 +75,12 @@ impl<const N: usize> InsertionOrder<N> {
         Self::slot_of(self.tail)
     }
 
+    /// The slot filled just after the linked `slot`, or `None` when `slot`
+    /// is the newest: the step of a walk of the table, oldest first.
+    pub fn after(&self, slot: usize) -> Option<usize> {
+        Self::slot_of(self.next[slot])
+    }
+
     /// Whether `slot` is linked: it holds an entry of the table.
     pub fn is_linked(&self, slot: usize) -> bool {
         self.prev[slot] != Self::NONE || self.head == slot as u32
@@ -113,7 +119,7 @@ impl<const N: usize> InsertionOrder<N> {
 
     /// The linked slots, oldest first.
     pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        core::iter::successors(self.oldest(), move |&slot| Self::slot_of(self.next[slot]))
+        core::iter::successors(self.oldest(), move |&slot| self.after(slot))
     }
 }
 
@@ -131,6 +137,10 @@ mod tests {
         }
         assert!(order.iter().eq([2, 0, 3, 1]));
         assert_eq!((order.oldest(), order.newest()), (Some(2), Some(1)));
+        assert_eq!(
+            (order.after(2), order.after(3), order.after(1)),
+            (Some(0), Some(1), None)
+        );
         assert!((0..4).all(|slot| order.is_linked(slot)));
     }
 
