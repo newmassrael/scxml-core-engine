@@ -135,6 +135,30 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
+/**
+ * What `static_host_call` asked of its host since this was last called, oldest
+ * first, each as a scenario's `host_calls` writes it: the name the document
+ * gives the action and its arguments in the order the document gives them. Also
+ * the driver of the traced replay of its scenario
+ * (`com.sce.formal.ARunOfAScenarioIsABehaviourOfItsModelTest`).
+ */
+internal fun staticHostCallCalls(host: RecordingStaticHostCallActions): () -> List<JsonElement> = {
+    val fresh =
+        host.calls.map { call ->
+            when (call) {
+                is RecordingStaticHostCallActions.Call.ShowAttempts ->
+                    hostCall("showAttempts", JsonPrimitive(call.count.toLong()), JsonPrimitive(call.exhausted))
+                // An argument that may be absent is a nullable, which is `null` in the call a
+                // scenario states when it is (docs/adr/0055, step 10): the overloads of
+                // `JsonPrimitive` that take a nullable answer `JsonNull` for it.
+                is RecordingStaticHostCallActions.Call.ShowDue ->
+                    hostCall("showDue", JsonPrimitive(call.day?.toLong()), JsonPrimitive(call.urgent))
+            }
+        }
+    host.clear()
+    fresh
+}
+
 @DisplayName("StaticScenario — sce-static machines replay the scenarios every backend replays (Kotlin AOT)")
 class StaticScenarioTest {
 
@@ -146,28 +170,6 @@ class StaticScenarioTest {
         parseScenario(
             File(repoRoot(), "sce-build/tests/fixtures/static_datamodel/scenarios/$machine.json").readText(),
         )
-
-    /**
-     * What `static_host_call` asked of its host since this was last called, oldest
-     * first, each as a scenario's `host_calls` writes it: the name the document
-     * gives the action and its arguments in the order the document gives them.
-     */
-    private fun staticHostCallCalls(host: RecordingStaticHostCallActions): () -> List<JsonElement> = {
-        val fresh =
-            host.calls.map { call ->
-                when (call) {
-                    is RecordingStaticHostCallActions.Call.ShowAttempts ->
-                        hostCall("showAttempts", JsonPrimitive(call.count.toLong()), JsonPrimitive(call.exhausted))
-                    // An argument that may be absent is a nullable, which is `null` in the call a
-                    // scenario states when it is (docs/adr/0055, step 10): the overloads of
-                    // `JsonPrimitive` that take a nullable answer `JsonNull` for it.
-                    is RecordingStaticHostCallActions.Call.ShowDue ->
-                        hostCall("showDue", JsonPrimitive(call.day?.toLong()), JsonPrimitive(call.urgent))
-                }
-            }
-        host.clear()
-        fresh
-    }
 
     /**
      * What `static_host_duty` asked of its host since this was last called, oldest
