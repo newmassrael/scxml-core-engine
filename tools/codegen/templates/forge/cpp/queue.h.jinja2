@@ -79,7 +79,8 @@
 //   lost()                           how many elements the queue has lost
 {% endif %}
 //   drain(into)                      every element still held, oldest first
-//   capacity()                       a compile-time constant
+//   capacity()                       the most elements the queue holds
+//   {{ pascal }}Over::over(slots, n, c)    the same queue over slots the caller lends
 {% else %}
 // Operations (from `SCE::Forge::Queue`):
 //   producer() / consumer()      a handle, or std::nullopt when every place of
@@ -229,6 +230,15 @@ using {{ pascal }} = ::SCE::Forge::Queue::{{ runtime_type }}<{{ element_pascal }
 
 /// The bytes of storage the queue occupies, for a target that budgets them.
 inline constexpr std::size_t STORAGE_BYTES = sizeof({{ pascal }});
+
+/// One slot of the storage a caller lends the queue.
+using {{ pascal }}Slot = ::SCE::Forge::Queue::RingSlot<{{ element_pascal }}Type>;
+
+/// The same queue over slots its caller lends, sized at run time:
+/// `{{ pascal }}Over::over(slots, slot_count, capacity)` is the queue, or nothing
+/// for a capacity that is not from one to `slot_count`. The slots outlive the
+/// queue.
+using {{ pascal }}Over = ::SCE::Forge::Queue::{{ runtime_type }}Over<{{ element_pascal }}Type, ON_FULL, CLOSABLE>;
 {% else %}
 
 /// The most elements the queue holds (`<sce:bounded>`).

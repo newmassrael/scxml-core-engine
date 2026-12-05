@@ -1848,6 +1848,8 @@ fn a_cpp_ring_row_names_the_runtimes_ring_with_the_documents_policy_and_close() 
         "inline constexpr bool CLOSABLE = true;\n",
         "using FrameQueue = ::SCE::Forge::Queue::LockedRing<RxEventType, CAPACITY, ON_FULL, CLOSABLE>;\n",
         "inline constexpr std::size_t STORAGE_BYTES = sizeof(FrameQueue);\n",
+        "using FrameQueueSlot = ::SCE::Forge::Queue::RingSlot<RxEventType>;\n",
+        "using FrameQueueOver = ::SCE::Forge::Queue::LockedRingOver<RxEventType, ON_FULL, CLOSABLE>;\n",
     ] {
         assert!(code.contains(line), "{line}\n{code}");
     }
@@ -1866,6 +1868,7 @@ fn a_cpp_ring_row_names_the_runtimes_ring_with_the_documents_policy_and_close() 
         compile_for(Language::Cpp, &xml, "frame_queue.scxml").expect("an owner queue emits on C++");
     for line in [
         "using FrameQueue = ::SCE::Forge::Queue::SequentialRing<RxEventType, CAPACITY, ON_FULL, CLOSABLE>;\n",
+        "using FrameQueueOver = ::SCE::Forge::Queue::SequentialRingOver<RxEventType, ON_FULL, CLOSABLE>;\n",
         "inline constexpr ::SCE::Forge::Queue::OnFull ON_FULL = ::SCE::Forge::Queue::OnFull::DropNewest;\n",
         "inline constexpr bool CLOSABLE = false;\n",
         "inline constexpr std::string_view PUSH_PROGRESS = \"wait-free\";\n",
