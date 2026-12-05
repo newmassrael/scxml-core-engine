@@ -6,3 +6,9 @@ commit = "be2fe129730061c3fc97249e5135e64d2caf0b51"
 base = "9bfff1383b05059c0a0274660eafeec82c3e4767"
 machine = "mf977c53d872e"
 at = 1796479160
+
+[return]
+reason = "conflict"
+detail = "embed/MANIFEST.json"
+report = "mb2af4e1c456c:0000000722-df0e573463eb/attempt-7.log"
+at = 1796483578
