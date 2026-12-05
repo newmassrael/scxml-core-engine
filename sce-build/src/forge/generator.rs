@@ -33665,7 +33665,21 @@ fn render_queue_rust(
     _imports: &[ImportContext],
     options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
+    use crate::forge::model::QueueOnFull;
     let inputs = resolve_queue_render_inputs(m, options, crate::generator::Language::Rust)?;
+    let ring = match inputs.runtime_type {
+        "LockedRing" => Some("LockedOver"),
+        "SequentialRing" => Some("SequentialOver"),
+        _ => None,
+    }
+    .map(|over| {
+        let policy = match m.on_full {
+            QueueOnFull::Refuse => "Refuse",
+            QueueOnFull::DropNewest => "DropNewest",
+            QueueOnFull::EvictOldest => "EvictOldest",
+        };
+        (over, policy, if m.closable { "Closable" } else { "Open" })
+    });
     let tmpl = env.get_template("queue.rs.jinja2").map_err(|e| {
         ForgeError::from(GenerateError::TemplateLoad(format!(
             "queue.rs.jinja2 (rust): {e}"
@@ -33683,15 +33697,32 @@ fn render_queue_rust(
         participants => inputs.participants,
         // The runtime module is the lower-case of its type: `Spsc` in
         // `queue::spsc`, `Scq` in `queue::scq`, `Lscq` in `queue::lscq`. The
-        // intrusive list is `Mpsc` in `queue::intrusive`, and the linked
-        // Lamport rings are `LinkedLamport` in `queue::linked`.
-        runtime_module => if inputs.intrusive {
-            "intrusive".to_string()
-        } else if inputs.runtime_type == "LinkedLamport" {
-            "linked".to_string()
-        } else {
-            inputs.runtime_type.to_lowercase()
+        // intrusive list is `Mpsc` in `queue::intrusive`, the linked
+        // Lamport rings are `LinkedLamport` in `queue::linked`, and the rings of
+        // ADR 0157 D3 are `LockedRing` in `queue::locked` and `SequentialRing`
+        // in `queue::sequential`.
+        runtime_module => match inputs.runtime_type {
+            _ if inputs.intrusive => "intrusive".to_string(),
+            "LinkedLamport" => "linked".to_string(),
+            "LockedRing" => "locked".to_string(),
+            "SequentialRing" => "sequential".to_string(),
+            other => other.to_lowercase(),
         },
+        // A ring of ADR 0157 D3 is typed by its full policy and its close (the
+        // runtime's `queue::ring` markers), and has a form over slots its
+        // caller lends.
+        ring_row => ring.is_some(),
+        over_type => ring.map(|(over, _, _)| over),
+        on_full_type => ring.map(|(_, policy, _)| policy),
+        close_type => ring.map(|(_, _, close)| close),
+        on_full => m.on_full.word(),
+        on_full_answer => match m.on_full {
+            QueueOnFull::Refuse => "PushError<element>",
+            QueueOnFull::DropNewest => "Dropped<element>",
+            QueueOnFull::EvictOldest => "Evicted<element>",
+        },
+        closable => m.closable,
+        loses => !m.on_full.is_refuse(),
         intrusive => inputs.intrusive,
         segmented => inputs.segment.is_some(),
         segment => inputs.segment,
