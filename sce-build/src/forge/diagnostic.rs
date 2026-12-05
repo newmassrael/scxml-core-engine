@@ -975,6 +975,11 @@ pub enum DiagnosticCode {
     ValidationTypedInvokeSchema,
     #[serde(rename = "validation/typed-invoke-request")]
     ValidationTypedInvokeRequest,
+    /// A `<param>` of a field a standard host request marks secret given a
+    /// value that is neither a read of a field an event schema marks secret nor
+    /// the empty literal (docs/adr/0193, D6).
+    #[serde(rename = "validation/secret-request-field-unmarked")]
+    ValidationSecretRequestFieldUnmarked,
     /// `<sce:lift>` (docs/adr/0087, section 2.1): a `location` that is not a
     /// variable of the record its `schema` names, or a `refusal` that is not
     /// one of the optional refusal record.
@@ -4664,6 +4669,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationNativeActionPlacement,
         ValidationTypedInvokeSchema,
         ValidationTypedInvokeRequest,
+        ValidationSecretRequestFieldUnmarked,
         ValidationLiftLocation,
         ValidationLiftText,
         ValidationLiftPathBound,
@@ -5880,6 +5886,9 @@ impl DiagnosticCode {
             ValidationTypedInvokeSchema | ValidationTypedInvokeRequest => {
                 Some("SCE Accepted Subset §2.12")
             }
+            // A secret of a standard host request reaches its host only from a
+            // place that marks it (docs/adr/0193, D6).
+            ValidationSecretRequestFieldUnmarked => Some("ADR 0193 D6"),
             // The statement that reads a text into a record, and the record a
             // refusal is kept in, are the ADR's own sections.
             ValidationLiftLocation | ValidationLiftText => Some("ADR 0087 §2.1"),
@@ -6729,6 +6738,7 @@ impl DiagnosticCode {
             | ValidationNativeActionPlacement
             | ValidationTypedInvokeSchema
             | ValidationTypedInvokeRequest
+            | ValidationSecretRequestFieldUnmarked
             | ValidationLiftLocation
             | ValidationLiftText
             | ValidationLiftPathBound
@@ -7393,6 +7403,7 @@ impl DiagnosticCode {
             ValidationNativeActionPlacement => "validation/native-action-placement",
             ValidationTypedInvokeSchema => "validation/typed-invoke-schema",
             ValidationTypedInvokeRequest => "validation/typed-invoke-request",
+            ValidationSecretRequestFieldUnmarked => "validation/secret-request-field-unmarked",
             ValidationLiftLocation => "validation/lift-location",
             ValidationLiftText => "validation/lift-text",
             ValidationLiftPathBound => "validation/lift-path-bound",
@@ -9744,6 +9755,23 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(observed.clone()),
             fix: None,
             key_fragments: vec![invoke_id.clone(), alias.clone(), detail.clone()],
+        },
+        // docs/adr/0193, D6: the value as written is `actual`; which marked
+        // field to keep it in is the author's choice, so neither `expected`
+        // nor `fix`. The value is no key fragment: the refusal is the
+        // field's, whatever value a later edit gives it.
+        ValidationError::SecretRequestFieldUnmarked {
+            invoke_id,
+            alias,
+            field,
+            expr,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationSecretRequestFieldUnmarked,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(expr.clone()),
+            fix: None,
+            key_fragments: vec![invoke_id.clone(), alias.clone(), field.clone()],
         },
         // docs/adr/0087, section 2.1. The name the attribute holds is what the
         // row spells; which variable to name instead, or which type to declare
@@ -16281,6 +16309,19 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:62ef5741e1b27e20","code":"validation/typed-invoke-request","stage":"validation","spec":"SCE Accepted Subset §2.12","message":"<invoke id=\"perm\" sce:request=\"PermRequest\">: <param name=\"colour\"> is not a field of PermRequest (fields: retries, scope)","actual":"colour"}"#,
+            ),
+            (
+                // A key's material handed from a variable of no mark
+                // (docs/adr/0193, D6).
+                "forge/secret-request-field-unmarked",
+                ValidationError::SecretRequestFieldUnmarked {
+                    invoke_id: "import".into(),
+                    alias: "KeyImportRequest".into(),
+                    field: "material".into(),
+                    expr: "seed".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:aeb895aad76411c7","code":"validation/secret-request-field-unmarked","stage":"validation","spec":"ADR 0193 D6","message":"<invoke id=\"import\" sce:request=\"KeyImportRequest\">: <param name=\"material\"> gives `seed`, and 'material' is a field the request marks secret: give it a read of a field an event schema marks sce:sensitivity=\"secret\" (keep the value in a field of a record whose schema marks it), or the empty value ''","actual":"seed"}"#,
             ),
             (
                 // A lift's location names a variable of another type than the
@@ -24880,6 +24921,7 @@ mod tests {
             | ValidationNativeActionPlacement
             | ValidationTypedInvokeSchema
             | ValidationTypedInvokeRequest
+            | ValidationSecretRequestFieldUnmarked
             | ValidationLiftLocation
             | ValidationLiftText
             | ValidationLiftPathBound
@@ -26063,6 +26105,7 @@ mod tests {
                 | ValidationRequireEither | ValidationWrongPipeline
                 | ValidationDynamicFeatures | ValidationNativeActionPlacement
                 | ValidationTypedInvokeSchema | ValidationTypedInvokeRequest
+                | ValidationSecretRequestFieldUnmarked
                 | ValidationLiftLocation | ValidationLiftText | ValidationLiftPathBound
                 | ValidationPrintLocation | ValidationPrintRefusal
                 | ValidationLowerCountPastBound | ValidationLowerCountMisplaced
@@ -26620,9 +26663,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            665,
+            666,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 665 distinct variants to match the DiagnosticCode \
+             expected 666 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -27264,6 +27307,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ValidationNativeActionPlacement
             | ValidationTypedInvokeSchema
             | ValidationTypedInvokeRequest
+            | ValidationSecretRequestFieldUnmarked
             | ValidationLiftLocation
             | ValidationLiftText
             | ValidationLiftPathBound
