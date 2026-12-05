@@ -180,8 +180,8 @@ pub(super) fn render_seam_sim_world_rust(
     }
     for bound in byte_bounds(m) {
         module.take(
-            &names.bytes(bound),
-            format!("the type of a `bytes[{bound}]`"),
+            &names.bytes(&bound),
+            format!("the type of a `bytes[{}]`", bound.written()),
         )?;
     }
     for (name, what) in MODULE_NAMES {
