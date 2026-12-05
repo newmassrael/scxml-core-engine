@@ -179,7 +179,7 @@ using MeshCancelCallback = std::function<bool(const std::string &target, const s
 /// Returns true when the TransportRouter accepted the wire-14 `InvokeStart`
 /// envelope for outbound dispatch; false when no callback is installed
 /// (document rendered without TransportRouter wiring) so the generated code
-/// can fall through to the transport-absent local raise per §mesh-9.6 line 1396.
+/// can fall through to the transport-absent local raise per §mesh-9.6.
 /// * `target`         — deploy.yaml machine name (e.g. `"worker_session_f"`)
 /// * `invokeIdString` — SCXML-side invoke id (W3C 3.12.1 `stateid.ptr.index`),
 ///                      preserved so the eventual `error.execution` raise
@@ -5234,7 +5234,7 @@ public:
      * rendered without TransportRouter wiring for the remote peer; the caller
      * (codegen) falls through to the transport-absent local
      * `error.execution` raise carrying SESSION_F_TRANSPORT_UNAVAILABLE per
-     * SCE_MESH.md §mesh-9.6 line 1396.
+     * SCE_MESH.md §mesh-9.6.
      */
     bool performScxmlInvokeStart(const std::string &target, const std::string &invokeIdString,
                                  const std::string &data) {

@@ -11,7 +11,7 @@ a6e87ffd55102493bd362ee39c85293a35846362 backends/cpp/forge-runtime/include/sce/
 af0a10b9f2ae3cb8206baf2c3768071fd70b9c39 backends/cpp/forge-runtime/include/sce/forge/broadcast_log.h
 c89db24e1b5a3ae9d1137faa7c51f453c6c5259e backends/cpp/forge-runtime/include/sce/forge/broadcast_log_narrow.h
 6971319e774cf47389520a77e1ca81174a4cfd62 backends/cpp/forge-runtime/include/sce/forge/cbor.h
-d2362c50450742854095602ece56551273777d5a backends/cpp/forge-runtime/include/sce/forge/codec.h
+7c942a6fd18b2aaa5d4d7484d41b98bd0014962e backends/cpp/forge-runtime/include/sce/forge/codec.h
 08ab6c0575ff13911cc6289749c2ce70be41d419 backends/cpp/forge-runtime/include/sce/forge/content_line.h
 f90a6703548dfa558d7559f82b5001233ab27405 backends/cpp/forge-runtime/include/sce/forge/filter.h
 6683e655359f8961350c44f99a8168755da9e95f backends/cpp/forge-runtime/include/sce/forge/interpolation.h
@@ -215,7 +215,7 @@ dcfee1b2daf9d51f5d4343ad08b44d2e7417fa0d sce/include/scripting/SessionRegistry.h
 f12393e21b3b9851bf9ac8b36986f49bc5979371 sce/include/scripting/XMLDOMWrapper.h
 f57837b886a94c405c0fdb72c9e8476edcf931de sce/include/scripting/ecma_semantics.lua
 57b84f75c1eff041540d0607e2986b7ff31f65f2 sce/include/scripting/json_builtins.lua
-f6ef65ad469ef4127519102bf81d91c44a022653 sce/include/static/StaticExecutionEngine.h
+a74ffdff809ec26676523b431bfa66b88f5aa945 sce/include/static/StaticExecutionEngine.h
 91380dfbe084a5fadde4f8ece93b297029677e60 sce/include/types.h
 35a5142372c19cc3fc3bc7f116fd30cc7c682bba sce/sce_base_sources.cmake
 e55b5cee00d40f8036b65623966b60e17da8b86a scripts/_embed_manifest_filter.py
