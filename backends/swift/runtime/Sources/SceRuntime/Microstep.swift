@@ -524,9 +524,9 @@ public func microstep<R: Run>(_ run: R, transitions: [EnabledTransition<R.State>
     // §scxml-D-microstepProcedure: every exit, then every transition's content,
     // then every entry, for the whole set at once, which is what lets the regions
     // of a <parallel> each take their own transition in one step.
-    exitStates(run, transitions: transitions)
+    let left = exitStates(run, transitions: transitions)
     executeTransitionContent(run, transitions: transitions)
-    return enterStates(run, transitions: transitions.map(\.entryTransition))
+    return enterStates(run, transitions: transitions.map(\.entryTransition), configuration: left)
 }
 
 /// Takes each of the microstep's transitions, in the order they were selected,
@@ -541,14 +541,21 @@ public func takeTransitions<R: Run>(_ run: R, transitions: [EnabledTransition<R.
 }
 
 /// Appendix D's `exitStates`.
-public func exitStates<R: Run>(_ run: R, transitions: [EnabledTransition<R.State>]) {
+///
+/// Returns the configuration it leaves: the one before the first exit, the exit
+/// set gone. Read off that snapshot rather than asked of the run again, because a
+/// machine may derive its configuration from a current state no exit moves.
+@discardableResult
+public func exitStates<R: Run>(_ run: R, transitions: [EnabledTransition<R.State>]) -> [R.State] {
     // §scxml-D-exitStates: the union of the transitions' exit sets, exited in
     // exitOrder. Every history is recorded from the configuration as it stood
     // before the first exit, which is the snapshot each exit is handed.
     let configuration = run.configuration()
-    for state in computeStatesToExit(run, transitions: transitions, configuration: configuration) {
+    let statesToExit = computeStatesToExit(run, transitions: transitions, configuration: configuration)
+    for state in statesToExit {
         run.exitState(state, configurationBeforeExit: configuration)
     }
+    return configuration.filter { !statesToExit.contains($0) }
 }
 
 /// Appendix D's `executeTransitionContent`.
@@ -565,10 +572,15 @@ public func executeTransitionContent<R: Run>(_ run: R, transitions: [EnabledTran
 ///
 /// Also the whole of the appendix's entry into the initial configuration
 /// (§scxml-D-interpret): hand it the document's initial transition, whose source
-/// is the `<scxml>` element (a nil `source`).
+/// is the `<scxml>` element (a nil `source`), and no configuration.
+/// `configuration` is the one exitStates left (docs/adr/0191).
 @discardableResult
-public func enterStates<R: Run>(_ run: R, transitions: [EntryTransition<R.State>]) -> EntrySet<R.State> {
-    let entry = computeEntrySet(run, transitions: transitions)
+public func enterStates<R: Run>(
+    _ run: R,
+    transitions: [EntryTransition<R.State>],
+    configuration: [R.State]
+) -> EntrySet<R.State> {
+    let entry = computeEntrySet(run, transitions: transitions, configuration: configuration)
     for state in entry.statesToEnter {
         // §scxml-D-enterStates: onentry, then the initial transition's content if
         // and only if this state's initial state is being entered by default, then
@@ -583,30 +595,33 @@ public func enterStates<R: Run>(_ run: R, transitions: [EntryTransition<R.State>
 
 // MARK: - The entry set
 
-/// Appendix D's `computeEntrySet`.
+/// Appendix D's `computeEntrySet`, as docs/adr/0191 amends it.
 ///
 /// `transitions` are the microstep's, in the order they were selected; a
-/// transition without targets enters nothing. Returns the entry set, with
-/// `statesToEnter` sorted into entry order.
-public func computeEntrySet<D: Document>(_ doc: D, transitions: [EntryTransition<D.State>]) -> EntrySet<D.State> {
+/// transition without targets enters nothing. `configuration` is the one
+/// enterStates reads: the microstep's exit set gone, empty as the machine starts.
+/// Returns the entry set, with `statesToEnter` sorted into entry order.
+public func computeEntrySet<D: Document>(
+    _ doc: D,
+    transitions: [EntryTransition<D.State>],
+    configuration: [D.State]
+) -> EntrySet<D.State> {
     var entry = EntrySet<D.State>()
+    let active = Set(configuration)
     for transition in transitions {
         // §scxml-D-computeEntrySet: first every target with its default
-        // descendants, then the ancestors that are entered inside the domain;
-        // ancestors outside it were never exited. The order matters for a target
-        // set: the regions of a <parallel> that another target already descends
-        // into must be seen as taken before the ancestor walk fills the rest with
-        // defaults.
+        // descendants, then the ancestors that are not active. The order matters
+        // for a target set: the regions of a <parallel> that another target
+        // already descends into must be seen as taken before the ancestor walk
+        // fills the rest with defaults.
         for target in transition.targets {
-            addDescendantStatesToEnter(doc, target: target, entry: &entry)
+            addDescendantStatesToEnter(doc, target: target, active: active, entry: &entry)
         }
-        let effective = effectiveTargetStates(doc, targets: transition.targets)
-        if effective.isEmpty {
-            continue
-        }
-        let domain = transitionDomain(doc, transition: transition, effectiveTargets: effective)
-        for state in effective {
-            addAncestorStatesToEnter(doc, target: .state(state), ancestor: domain, entry: &entry)
+        // docs/adr/0191, D2: the ancestors not active, up to the <scxml> element,
+        // are those below the domain exitStates exited below; the domain computed
+        // again here would read a history exitStates has just recorded.
+        for state in effectiveTargetStates(doc, targets: transition.targets) {
+            addAncestorStatesToEnter(doc, target: .state(state), ancestor: nil, active: active, entry: &entry)
         }
     }
 
@@ -621,10 +636,12 @@ public func computeEntrySet<D: Document>(_ doc: D, transitions: [EntryTransition
 ///
 /// Adds `target` and every descendant entering it enters: a history's recorded or
 /// default configuration, a compound state's initial state(s), every region of a
-/// `<parallel>` not already on the set.
+/// `<parallel>` not already on the set. `active` is the configuration
+/// computeEntrySet reads.
 public func addDescendantStatesToEnter<D: Document>(
     _ doc: D,
     target: EntryTarget<D.State>,
+    active: Set<D.State>,
     entry: inout EntrySet<D.State>
 ) {
     switch target {
@@ -639,10 +656,10 @@ public func addDescendantStatesToEnter<D: Document>(
             // history's parent; a deep history records atomic states, which need
             // not be children.
             for state in recorded {
-                addDescendantStatesToEnter(doc, target: .state(state), entry: &entry)
+                addDescendantStatesToEnter(doc, target: .state(state), active: active, entry: &entry)
             }
             for state in recorded {
-                addAncestorStatesToEnter(doc, target: .state(state), ancestor: parent, entry: &entry)
+                addAncestorStatesToEnter(doc, target: .state(state), ancestor: parent, active: active, entry: &entry)
             }
             return
         }
@@ -653,10 +670,10 @@ public func addDescendantStatesToEnter<D: Document>(
         entry.defaultHistoryContent[parent] = history
         let defaults = doc.historyDefaultTargets(history)
         for target in defaults {
-            addDescendantStatesToEnter(doc, target: target, entry: &entry)
+            addDescendantStatesToEnter(doc, target: target, active: active, entry: &entry)
         }
         for target in defaults {
-            addAncestorStatesToEnter(doc, target: target, ancestor: parent, entry: &entry)
+            addAncestorStatesToEnter(doc, target: target, ancestor: parent, active: active, entry: &entry)
         }
 
     case .state(let state):
@@ -670,36 +687,39 @@ public func addDescendantStatesToEnter<D: Document>(
             addOnce(&entry.statesForDefaultEntry, state)
             let initial = doc.initialTargets(state)
             for child in initial {
-                addDescendantStatesToEnter(doc, target: child, entry: &entry)
+                addDescendantStatesToEnter(doc, target: child, active: active, entry: &entry)
             }
             for child in initial {
-                addAncestorStatesToEnter(doc, target: child, ancestor: state, entry: &entry)
+                addAncestorStatesToEnter(doc, target: child, ancestor: state, active: active, entry: &entry)
             }
         } else if doc.isParallel(state) {
-            addRegionDefaults(doc, parallel: state, entry: &entry)
+            addRegionDefaults(doc, parallel: state, active: active, entry: &entry)
         }
     }
 }
 
-/// Appendix D's `addAncestorStatesToEnter`.
+/// Appendix D's `addAncestorStatesToEnter`, as docs/adr/0191 amends it.
 ///
 /// Adds the proper ancestors of `target` up to, not including, `ancestor` (nil: up
-/// to the `<scxml>` element), filling in the regions of every `<parallel>` among
-/// them.
+/// to the `<scxml>` element) that are not in `active`, filling in the regions of
+/// every `<parallel>` among them.
 public func addAncestorStatesToEnter<D: Document>(
     _ doc: D,
     target: EntryTarget<D.State>,
     ancestor: D.State?,
+    active: Set<D.State>,
     entry: inout EntrySet<D.State>
 ) {
-    for anc in properAncestors(doc, target: target, ancestor: ancestor) {
+    // docs/adr/0191, D2: an active state is no state to enter, nor a <parallel>
+    // whose regions to fill again.
+    for anc in properAncestors(doc, target: target, ancestor: ancestor) where !active.contains(anc) {
         // §scxml-D-addAncestorStatesToEnter: an ancestor is entered without its
         // default initial state, since the set already holds the descendant it
         // leads to. A <parallel> still gives its other regions their defaults,
         // because all of them are entered.
         addOnce(&entry.statesToEnter, anc)
         if doc.isParallel(anc) {
-            addRegionDefaults(doc, parallel: anc, entry: &entry)
+            addRegionDefaults(doc, parallel: anc, active: active, entry: &entry)
         }
     }
 }
@@ -740,13 +760,18 @@ private func properAncestors<D: Document>(
     preconditionFailure("properAncestors: cyclic parent relationship detected walking from \(target)")
 }
 
-private func addRegionDefaults<D: Document>(_ doc: D, parallel: D.State, entry: inout EntrySet<D.State>) {
+private func addRegionDefaults<D: Document>(
+    _ doc: D,
+    parallel: D.State,
+    active: Set<D.State>,
+    entry: inout EntrySet<D.State>
+) {
     // §scxml-3.4: every child of an active <parallel> is active, so a region
     // nothing on the set descends into is entered by default.
     for child in doc.childStates(parallel) {
         let taken = entry.statesToEnter.contains { isDescendant(doc, $0, of: child) }
         if !taken {
-            addDescendantStatesToEnter(doc, target: .state(child), entry: &entry)
+            addDescendantStatesToEnter(doc, target: .state(child), active: active, entry: &entry)
         }
     }
 }
