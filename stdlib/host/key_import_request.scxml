@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/host/key_import_request.scxml — the request of
+  `sce-host-key-import` (docs/SCE_HOST_FEATURES.md, "Keys").
+
+  `algorithm` is the key's algorithm, a value of key_algorithm.scxml
+  (`hmac_sha256` or `hmac_sha1`), which fixes its use: a machine imports that
+  enum to write one, and a value of any other type is refused where it is
+  written. It crosses to the host as its name. `material` is the key's bytes,
+  16 to 64: at least the 128 bits RFC 4226 asks of a shared secret, at most
+  the block of either hash, past which HMAC hashes the key first (RFC 2104).
+  It is marked secret, and a machine hands it only from a field a schema marks
+  secret, or as the empty value (`validation/secret-request-field-unmarked`).
+  `label` is what the document calls the key, kept beside it for the
+  operator; empty when there is none.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="key_import_request"
+       sce:event-name="host.key.import.request">
+  <sce:import kind="enum" src="key_algorithm.scxml" as="KeyAlgorithm"/>
+  <datamodel>
+    <data id="algorithm" sce:type="enum:KeyAlgorithm" sce:direction="in"/>
+    <data id="material" sce:type="bytes[64]" sce:direction="in" sce:sensitivity="secret"/>
+    <data id="label" sce:type="string[64]" sce:direction="in"/>
+  </datamodel>
+</scxml>

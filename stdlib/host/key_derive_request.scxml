@@ -9,6 +9,10 @@
   holds) or `input_key_id` (a symmetric key of the host, by its id); the other
   is empty. `salt` and `info` are HKDF's (RFC 5869), each empty when there is
   none.
+
+  `secret` is HKDF's input keying material, and is marked secret: a machine
+  hands it only from a field a schema marks secret, or as the empty value when
+  the input is a key of the host (`validation/secret-request-field-unmarked`).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -17,7 +21,7 @@
        name="key_derive_request"
        sce:event-name="host.key.derive.request">
   <datamodel>
-    <data id="secret" sce:type="bytes[256]" sce:direction="in"/>
+    <data id="secret" sce:type="bytes[256]" sce:direction="in" sce:sensitivity="secret"/>
     <data id="input_key_id" sce:type="string[64]" sce:direction="in"/>
     <data id="salt" sce:type="bytes[64]" sce:direction="in"/>
     <data id="info" sce:type="bytes[256]" sce:direction="in"/>
