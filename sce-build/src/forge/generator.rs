@@ -36340,6 +36340,17 @@ fn render_queue_swift(
             1 => "lockFree",
             _ => "waitFree",
         }),
+        // A ring of ADR 0157 D3 is the runtime's `SequentialRing` or `LockedRing`,
+        // built with the document's full policy; its push and pop answer the
+        // runtime's `RingPush` and `RingPop` (ADR 0157 D1).
+        ring_row => matches!(inputs.runtime_type, "SequentialRing" | "LockedRing"),
+        on_full => m.on_full.word(),
+        on_full_case => match m.on_full {
+            crate::forge::model::QueueOnFull::Refuse => "refuse",
+            crate::forge::model::QueueOnFull::DropNewest => "dropNewest",
+            crate::forge::model::QueueOnFull::EvictOldest => "evictOldest",
+        },
+        closable => m.closable,
         algorithm => inputs.algorithm,
         producers => inputs.producers,
         consumers => inputs.consumers,

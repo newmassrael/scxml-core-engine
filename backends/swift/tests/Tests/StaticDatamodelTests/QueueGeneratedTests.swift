@@ -18,7 +18,8 @@ import XCTest
 //
 // The units come from `tests/forge/resources/queue_conformance_*.scxml`, written by
 // `scripts/materialize.sh swift-static-datamodel`. The two `intrusive` fixtures are not among them: Swift
-// refuses that storage by name.
+// refuses that storage by name. The locked and the sequential ring (ADR 0157 D3) are used through the
+// policy and close their documents declare.
 
 /// An allocator that grants `limit` segments at a time and counts what it was asked. A segment given
 /// back is a segment that may be granted again.
@@ -66,6 +67,8 @@ private func runtimeQueue(_ queue: QueueConformanceSpsc) -> Spsc<QueueConformanc
 private func runtimeQueue(_ queue: QueueConformanceScq) -> Scq<QueueConformanceEvent> { queue }
 private func runtimeQueue(_ queue: QueueConformanceSegmented) -> LinkedLamport<QueueConformanceEvent> { queue }
 private func runtimeQueue(_ queue: QueueConformanceSegmentedMany) -> Lscq<QueueConformanceEvent> { queue }
+private func runtimeQueue(_ queue: QueueConformanceLocked) -> LockedRing<QueueConformanceEvent> { queue }
+private func runtimeQueue(_ queue: QueueConformanceSequential) -> SequentialRing<QueueConformanceEvent> { queue }
 
 final class QueueGeneratedTests: XCTestCase {
     func testTheLamportRingUnitStatesWhatTheDocumentRequiredAndWhatItGives() {
@@ -223,5 +226,64 @@ final class QueueGeneratedTests: XCTestCase {
         XCTAssertNil(
             makeQueueConformanceSegmentedMany(allocator: GrantingAllocator(limit: 0)),
             "an allocator with no segment to give")
+    }
+
+    func testTheLockedRingUnitStatesTheDocumentsPolicyAndEvictsTheOldest() {
+        typealias Contract = QueueConformanceLockedContract
+        XCTAssertEqual(Contract.capacity, 4, "the capacity is the document's: four")
+        XCTAssertEqual(Contract.onFull, .evictOldest, "the policy is the document's")
+        XCTAssertEqual(Contract.onFullWord, "evict-oldest")
+        XCTAssertTrue(Contract.closable, "the document declares a close")
+        for progress in [Contract.declaredProgress, Contract.pushProgress, Contract.popProgress] {
+            XCTAssertEqual(progress, "blocking")
+        }
+        let queue = runtimeQueue(makeQueueConformanceLocked())
+        XCTAssertEqual(queue.capacity, Contract.capacity)
+        for value in 0..<Contract.capacity {
+            XCTAssertEqual(queue.tryPush(event(1, UInt16(value))), .pushed, "push \(value) fits")
+        }
+        XCTAssertEqual(
+            queue.tryPush(event(1, 4)), .evicted(event(1, 0)), "a full queue hands back its oldest")
+        XCTAssertEqual(queue.lost(), 1, "the evicted element is counted lost")
+        queue.close()
+        XCTAssertEqual(queue.tryPush(event(9, 99)), .closed(event(9, 99)), "a closed queue hands the push back")
+        for value in 1...4 {
+            XCTAssertEqual(queue.tryPop(), .popped(event(1, UInt16(value))), "pop \(value): first in, first out")
+        }
+        XCTAssertEqual(queue.tryPop(), .closed, "a closed queue that holds nothing answers closed")
+    }
+
+    func testTheSequentialRingUnitDropsTheNewestOverSlotsItIsLent() throws {
+        typealias Contract = QueueConformanceSequentialContract
+        XCTAssertEqual(Contract.capacity, 3, "the capacity is the document's: three")
+        XCTAssertEqual(Contract.onFull, .dropNewest, "the policy is the document's")
+        XCTAssertEqual(Contract.onFullWord, "drop-newest")
+        XCTAssertFalse(Contract.closable, "the document declares no close")
+        for progress in [Contract.declaredProgress, Contract.pushProgress, Contract.popProgress] {
+            XCTAssertEqual(progress, "wait-free")
+        }
+        XCTAssertEqual(runtimeQueue(makeQueueConformanceSequential()).capacity, Contract.capacity)
+
+        let slots = UnsafeMutableBufferPointer<QueueConformanceEvent?>.allocate(capacity: Contract.capacity)
+        slots.initialize(repeating: nil)
+        defer {
+            slots.deinitialize()
+            slots.deallocate()
+        }
+        XCTAssertNil(
+            makeQueueConformanceSequential(over: slots, capacity: Contract.capacity + 1),
+            "a capacity beyond the slots lent is refused")
+        // The queue ends inside this block, before the slots it was lent are freed.
+        do {
+            let queue = try XCTUnwrap(makeQueueConformanceSequential(over: slots, capacity: Contract.capacity))
+            for value in 0..<Contract.capacity {
+                XCTAssertEqual(queue.tryPush(event(2, UInt16(value))), .pushed, "push \(value) fits")
+            }
+            XCTAssertEqual(
+                queue.tryPush(event(9, 99)), .dropped(event(9, 99)), "a full queue hands the newest back")
+            XCTAssertEqual(queue.lost(), 1, "the dropped element is counted lost")
+            XCTAssertEqual(queue.drain(), (0..<Contract.capacity).map { event(2, UInt16($0)) })
+            XCTAssertEqual(queue.tryPop(), .empty, "a drained open queue is empty")
+        }
     }
 }
