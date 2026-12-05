@@ -227,9 +227,10 @@ fn a_mutual_cycle_is_refused() {
 
 #[test]
 fn a_self_reference_is_refused() {
-    // Caught separately because the per-output rename map EXCLUDES the
-    // output's own id — that exclusion is what lets a legal document avoid
-    // calling itself, so the self case cannot be left to the general walk.
+    // Caught separately because the per-output map of sibling calls
+    // (`TypeCtx::output_calls`) EXCLUDES the output's own id — that
+    // exclusion is what lets a legal document avoid calling itself, so the
+    // self case cannot be left to the general walk.
     let t = Tmp::new("selfref");
     let doc = t.write("selfref.scxml", SELF_REF);
     let (code, stderr) = generate(&doc, &t.0, "python");

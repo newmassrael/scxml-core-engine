@@ -1492,6 +1492,18 @@ impl FuncSig {
     }
 }
 
+/// The call a read of a transform's output is ([`TypeCtx::output_calls`]):
+/// the output's own function, handed the parameters the reading function was
+/// handed. Every output function of a transform takes the same parameters, so
+/// the reader forwards its own unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputCall {
+    /// The function, as the target spells it.
+    pub function: String,
+    /// The parameters handed on, in order, as the target spells each.
+    pub args: Vec<String>,
+}
+
 /// Type context for expression inference. Built by the generator from a
 /// kind model (transform/condition/validator/procedure/etc.) and passed
 /// into `expr::transpile_typed` at every call site.
@@ -1661,6 +1673,16 @@ pub struct TypeCtx<'a> {
     /// `previous(…)` exactly what it was: a call of a name the context does
     /// not carry.
     pub previous_cells: HashMap<&'a str, &'a str>,
+    /// A transform's outputs the expression may read, each with the call of
+    /// its own function that a read of it is (`forge::transform_dep_check`
+    /// refuses the cycle such a call could not serve).
+    ///
+    /// Empty everywhere but a transform with more than one output, and
+    /// emptiness is what keeps every other context's names exactly what they
+    /// were. A read is lowered to the call as a call node, not as a rename's
+    /// fragment, so an emitter reads it as a value a call makes and not as a
+    /// place that stands where it is read.
+    pub output_calls: HashMap<&'a str, OutputCall>,
     /// The bound, in UTF-8 bytes, of each string variable the data model
     /// declares one for (`sce:capacity`, docs/SCE_ACCEPTED_SUBSET.md §2.15) —
     /// what a value that joins strings is sized from where the target holds a
@@ -2014,6 +2036,7 @@ impl<'a> TypeCtx<'a> {
             member_len_fields: HashMap::new(),
             records: HashMap::new(),
             previous_cells: HashMap::new(),
+            output_calls: HashMap::new(),
             string_capacities: HashMap::new(),
             joins_into_buffers: false,
             texts_stand_as_bytes: false,

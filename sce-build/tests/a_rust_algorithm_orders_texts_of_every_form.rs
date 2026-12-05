@@ -47,6 +47,13 @@
 //!   temporary of an arm was dropped while the arm's slice was still read
 //!   (E0716). Each pair of five byte-string forms is chosen, lowered, spliced,
 //!   compiled and run.
+//! * A read of a transform's output is a call of the output's function, a
+//!   `String` made where it is read, and a choice over it is made owned and
+//!   lent whole. Before, the read was a rename's fragment, read as a place, so
+//!   each arm was lent and the call's `String` was dropped while its slice was
+//!   still read (E0716). The choice is read as an operand of `===` on each
+//!   side and as a part of a concatenation by a generated transform, compiled
+//!   and run under `flag` true and false.
 
 mod common;
 
@@ -317,6 +324,46 @@ fn choosing() -> String {
     )
 }
 
+/// A transform whose output `label` joins `~` to `word`, and whose output
+/// `picked` reads a choice of `label` and a literal by `flag` as an operand of
+/// `===` on the left and on the right and as a part of a concatenation: 0
+/// where each read answers the text chosen, else the number of the first that
+/// does not. A read of `label` is a call of its function, a `String` made
+/// where it is read.
+fn labelling() -> String {
+    let choice = "(flag ? label : 'rc.1')";
+    let want = "(flag ? 'rc~' : 'rc.1')";
+    let reads = [
+        format!("{choice} === {want}"),
+        format!("{want} === {choice}"),
+        format!("({choice} + '|') === ({want} + '|')"),
+    ];
+    let picked = reads
+        .iter()
+        .enumerate()
+        .rev()
+        .fold("0".to_string(), |rest, (at, read)| {
+            format!("(!({read}) ? {} : {rest})", at + 1)
+        });
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="transform" name="probe_label">
+  <datamodel>
+    <data id="word" sce:type="string" sce:direction="in"/>
+    <data id="flag" sce:type="bool" sce:direction="in"/>
+    <data id="label" sce:type="string" sce:direction="out" expr="word + '~'"/>
+    <data id="picked" sce:type="uint8" sce:direction="out" expr="{}"/>
+  </datamodel>
+</scxml>
+"#,
+        attribute(&picked)
+    )
+}
+
+/// The function of the output `picked` of [`labelling`].
+const PICKED: &str = "probe_label::compute_picked";
+
 /// The documents of the generated crate, by their file names.
 fn documents() -> Vec<(&'static str, String)> {
     vec![
@@ -324,6 +371,7 @@ fn documents() -> Vec<(&'static str, String)> {
         ("probe_same.scxml", SAME.to_string()),
         ("probe_pick.scxml", picking()),
         ("probe_choose.scxml", choosing()),
+        ("probe_label.scxml", labelling()),
     ]
 }
 
@@ -500,16 +548,39 @@ fn every_text_is_lent_to_a_string_parameter() {
     );
 }
 
+/// A choice over a transform's output, whose read is a call of the output's
+/// function, is made owned and lent whole where it is read as a value: an arm
+/// that lent the call's `String` dropped it when the arm ended (E0716). Turns
+/// red where `lower_output_reads` (`sce-build/src/forge/expr.rs`) is taken
+/// out, or where `render_transform` lowers the read to a rename's fragment.
+#[test]
+fn a_choice_over_a_transforms_output_is_made_owned_and_lent_whole() {
+    let dir = fixture(&[("probe_label.scxml", labelling())]);
+    let (_, text) = unit(&dir.path().join("probe_label.scxml"));
+    let code = compact(&text);
+    let lent = "&(ifflag{compute_label(word,flag).to_string()}else{\"rc.1\".to_string()})[..]";
+    assert_eq!(
+        code.matches(lent).count(),
+        3,
+        "the choice is not made owned and lent whole where each read reads it:\n{text}"
+    );
+    assert!(
+        !code.contains("&compute_label("),
+        "an arm lends the `String` the call makes:\n{text}"
+    );
+}
+
 /// What the program of the generated crate prints: the answer of each call
 /// [`generated_program`] makes, separated by spaces.
 fn expected_run() -> String {
-    "0 0 0 0".to_string()
+    "0 0 0 0 0 0".to_string()
 }
 
 /// A program of the generated crate: it calls each algorithm and prints what it
 /// answers. `probe_pick` is called under `flag` true and false; `probe_choose`
 /// is called for each pair under each, and the program answers the number of
-/// the first pair whose text is not the one chosen, or 0.
+/// the first pair whose text is not the one chosen, or 0; the output `picked`
+/// of `probe_label` is called under `flag` true and false.
 fn generated_program(generated: &GeneratedCrate) -> String {
     let order = generated.call("probe_order");
     let pick = generated.call("probe_pick");
@@ -540,6 +611,8 @@ fn generated_program(generated: &GeneratedCrate) -> String {
          \x20       {pick}({WORD:?}, true).to_string(),\n\
          \x20       {pick}({WORD:?}, false).to_string(),\n\
          \x20       chosen_wrong().to_string(),\n\
+         \x20       {PICKED}({WORD:?}, true).to_string(),\n\
+         \x20       {PICKED}({WORD:?}, false).to_string(),\n\
          \x20   ];\n\
          \x20   println!(\"{{}}\", said.join(\" \"));\n\
          }}\n",

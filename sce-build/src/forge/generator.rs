@@ -2980,7 +2980,7 @@ fn render_transform(
 
     let go_renames = l.go_rename_pairs(param_fields.iter().map(|f| f.id.as_str()));
 
-    let type_ctx = crate::forge::type_ctx::transform(m, &cells, imports);
+    let mut type_ctx = crate::forge::type_ctx::transform(m, &cells, imports);
 
     // Whether an output reads another output, which is lowered to a call of
     // that output's function (below), `now` being what it reads this
@@ -3058,23 +3058,26 @@ fn render_transform(
     // own parameters unchanged. The cycle that this lowering cannot
     // serve is refused before rendering — `forge::transform_dep_check`.
     //
-    // Rides the existing rename map rather than a second mechanism:
-    // renames run AFTER inference and replace an `Ident` with a `Raw`
-    // fragment while leaving the inferred type intact, which is exactly
-    // what a call-shaped replacement needs (and is how C11 already
-    // lowers `_st->member.field`).
-    let args = param_fields
-        .iter()
-        .map(|f| l.local_id(&f.id))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let sibling_calls: Vec<(String, String)> = m
+    // The read is lowered to a call NODE (`TypeCtx::output_calls`), typed
+    // as the output, after inference: not to a rename's `Raw` fragment,
+    // which is what a place a rename spells is too, so an emitter could not
+    // tell the value a call makes from a place that stands where it is read
+    // (a Rust conditional over a sibling's `String` lent each arm, and the
+    // arm's temporary was dropped while it was read).
+    let args: Vec<String> = param_fields.iter().map(|f| l.local_id(&f.id)).collect();
+    let sibling_calls: Vec<(&str, crate::forge::types::OutputCall)> = m
         .outputs
         .iter()
         .map(|o| {
-            let fname =
+            let function =
                 forge_stateless_def_symbol(&m.name, &forge_transform_symbol(&o.id, lang), lang);
-            (o.id.clone(), format!("{fname}({args})"))
+            (
+                o.id.as_str(),
+                crate::forge::types::OutputCall {
+                    function,
+                    args: args.clone(),
+                },
+            )
         })
         .collect();
 
@@ -3148,15 +3151,14 @@ fn render_transform(
             // optimisation: a self-reference is a cycle and was already
             // refused, so leaving it in could only produce a call that
             // recurses forever.
+            type_ctx.output_calls = sibling_calls
+                .iter()
+                .filter(|(id, _)| *id != out.id)
+                .cloned()
+                .collect();
             let pairs: Vec<(String, String)> = go_renames
                 .iter()
                 .cloned()
-                .chain(
-                    sibling_calls
-                        .iter()
-                        .filter(|(id, _)| *id != out.id)
-                        .cloned(),
-                )
                 // `<alias>.<variant>` collapses to the backend's own
                 // qualified reference. The rename pass already handles a
                 // two-segment path this way (it is how `_event.data`

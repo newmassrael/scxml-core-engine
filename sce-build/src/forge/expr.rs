@@ -1058,6 +1058,10 @@ fn resolve_then_rename(
     if matches!(target, ExprTarget::C) {
         read_composed_texts_through_buffers(ast, ctx, renames);
     }
+    // A read of another output of a transform is the call of that output's
+    // function: after every lowering that reads the name the author wrote,
+    // and before rename, which would read the call's spelling as a name.
+    lower_output_reads(ast, ctx);
     if !renames.is_empty() {
         rename_identifiers(ast, renames);
     }
@@ -10844,6 +10848,50 @@ fn expr_children_mut(expr: &mut TypedExpr) -> Vec<&mut TypedExpr> {
     }
 }
 
+/// A read of another output of a transform → the call of that output's own
+/// function ([`TypeCtx::output_calls`]), a call node typed as the output was.
+///
+/// A call and not a rename's fragment: a fragment is what a place a rename
+/// spells is too (a machine's variable, a record's field), so an emitter
+/// cannot tell the value a call makes from a place that stands where it is
+/// read. Rust can lend a place in an arm of a conditional, and not a value made
+/// in the arm, which is dropped when the arm ends ([`rust_stands_in_place`]).
+///
+/// The callee of a call is no read of a value, and is left to the callee check.
+fn lower_output_reads(ast: &mut TypedExpr, ctx: &TypeCtx<'_>) {
+    if ctx.output_calls.is_empty() {
+        return;
+    }
+    let read = match &ast.kind {
+        ExprKind::Ident(name) => ctx.output_calls.get(name.as_str()),
+        _ => None,
+    };
+    if let Some(call) = read {
+        ast.kind = ExprKind::Call {
+            callee: Box::new(TypedExpr::new(ExprKind::Raw(call.function.clone()))),
+            args: call
+                .args
+                .iter()
+                .map(|arg| TypedExpr::new(ExprKind::Raw(arg.clone())))
+                .collect(),
+            params: Vec::new(),
+            fails: false,
+            into_destination: false,
+            storage: None,
+        };
+        return;
+    }
+    if let ExprKind::Call { args, .. } = &mut ast.kind {
+        for arg in args {
+            lower_output_reads(arg, ctx);
+        }
+        return;
+    }
+    for child in expr_children_mut(ast) {
+        lower_output_reads(child, ctx);
+    }
+}
+
 /// `previous(<field>)` → the identifier of that field's cell, for every
 /// field `ctx` holds a cell for (`TypeCtx::previous_cells`).
 ///
@@ -13002,10 +13050,11 @@ fn rust_list_operand(left: &TypedExpr) -> Result<RustExpr, Refusal> {
 /// * a conditional lowers each arm on its own, because both arms of a Rust
 ///   `if` must be ONE type, and an arm that is already owned next to one
 ///   that is not would still disagree if only the whole were converted;
-/// * a call is already owned — a sibling output's own function (the rename
-///   pass has lowered it to a `Raw` call by now) returns `String`, as does
-///   an imported transform's;
-/// * anything else is borrowed, and takes `.to_string()`.
+/// * a call is already owned — a sibling output's own function
+///   ([`lower_output_reads`]) returns `String`, as does an imported
+///   transform's;
+/// * anything else is borrowed, and takes `.to_string()`: a rename's `Raw`
+///   fragment among them, which is a place.
 fn emit_rust_returned_str(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
     match &expr.kind {
         ExprKind::Conditional {
@@ -13017,7 +13066,7 @@ fn emit_rust_returned_str(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             emit_rust_returned_str(consequent)?,
             emit_rust_returned_str(alternate)?,
         )),
-        ExprKind::Call { .. } | ExprKind::Raw(_) => emit_rust(expr, InferredType::Str),
+        ExprKind::Call { .. } => emit_rust(expr, InferredType::Str),
         _ => Ok(emit_rust(expr, InferredType::Str)?.method("to_string", Vec::new())),
     }
 }
@@ -19896,6 +19945,52 @@ mod tests {
         assert_eq!(argument("above", ExprTarget::Rust), "&above[..]");
         assert_eq!(argument("'rc'", ExprTarget::Rust), "\"rc\"");
         assert_eq!(argument("above", ExprTarget::Kotlin), "above");
+    }
+
+    /// A read of another output of a transform is the call of that output's
+    /// function, a value made where it is read and not a place: a conditional
+    /// over it is made owned and lent whole where it is read as a value, and
+    /// returned as the `String` the call makes. Turns red where
+    /// `lower_output_reads` leaves the read a name, or where the output's call
+    /// is a `Raw` fragment again, which Rust lends in an arm (E0716).
+    #[test]
+    fn rust_reads_a_transforms_output_as_the_call_of_its_function() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("word", InferredType::Str);
+        ctx.insert_var("flag", InferredType::Bool);
+        ctx.insert_var("label", InferredType::Str);
+        ctx.output_calls.insert(
+            "label",
+            crate::forge::types::OutputCall {
+                function: "compute_label".to_string(),
+                args: vec!["word".to_string(), "flag".to_string()],
+            },
+        );
+        let returned = |expr: &str, ty: InferredType| {
+            transpile_returned(expr, ExprTarget::Rust, &ctx, &empty_renames(), ty)
+                .expect("the output lowers")
+        };
+        assert_eq!(
+            returned("(flag ? label : 'x') === 'rc~'", InferredType::Bool),
+            "&(if flag { compute_label(word, flag).to_string() } else { \"x\".to_string() })[..] == \"rc~\""
+        );
+        assert_eq!(
+            returned("flag ? label : 'x'", InferredType::Str),
+            "if flag { compute_label(word, flag) } else { \"x\".to_string() }"
+        );
+        // Every target reads the call as it reads any other.
+        let python = transpile_returned(
+            "label + '|'",
+            ExprTarget::Python,
+            &ctx,
+            &empty_renames(),
+            InferredType::Str,
+        )
+        .expect("the output lowers");
+        assert!(
+            python.starts_with("compute_label(word, flag) + "),
+            "{python}"
+        );
     }
 
     #[test]
