@@ -8,6 +8,12 @@ EXTENDS Integers, Sequences
 
 CONSTANTS ByteValues, MaxBytesLength, IntValues
 
+\* The bounds the configuration binds the constants to, by name: a
+\* configuration of TLC holds no negative integer.
+ExploredByteValues == {0, 1}
+ExploredMaxBytesLength == 2
+ExploredIntValues == {-1, 0, 1}
+
 VARIABLES state, world
 
 vars == <<state, world>>
