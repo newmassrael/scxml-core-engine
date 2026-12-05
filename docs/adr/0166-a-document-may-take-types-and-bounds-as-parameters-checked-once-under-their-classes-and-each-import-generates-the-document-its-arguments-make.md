@@ -1243,8 +1243,10 @@ writes each expression as its value (D4). Each fork was decided by the textbook 
    check of an import's arguments takes each parameter's declared `min`. A bound argument is held to its parameter's
    `min` by its least value; one that names a parameter the importer does not declare is the importer's own refusal.
    The rule that the buffer a body builds is of the bound it returns compares two forms by equality, and refuses two
-   it cannot decide as `bound-expr/not-comparable` at the attribute that states the buffer's bound (its `capacity`,
-   or the `type` whose bracket states it), whose text the record reports; elsewhere a value held to a place whose
+   it cannot decide as `bound-expr/not-comparable` at the buffer's bound as written, the token the refusal is about:
+   its `capacity` where one states it, and else the upper part of its `type`'s outermost bracket, which the record
+   reports as its `actual` (SCE_ERROR_CONTRACT.md section 3.1.1). The refusal that a buffer's number is not the
+   return's (`validation/invalid-attribute`) is placed the same way, where it stood nowhere for a bound in a bracket; elsewhere a value held to a place whose
    forms decide nothing says so in the refusal of the rule that holds it (`MisfitReason::NotComparable`). A generic's
    body is judged in each of its instances (D5), whose bounds are numbers, so a call's argument is never compared by
    forms.
