@@ -807,7 +807,8 @@ The supported way for a build outside this repository to generate code is the `s
    returns, `Drop` of SCE's values reported as `link/dropped` and `handle/dropped` through the contract observer
    (Rust's type parameter, C11's seam), an end held while the inbox is full, `<sce:link-limit>`, and the steps of
    `LinkChannel.tla` and `HostHandle.tla` with `NoRunAfterDeliveryEnded`; each with a fixture that ends explicitly
-   and one that drops, whose trace the model refuses.
+   and one that drops, whose trace the model refuses. Amended (2026-12-05): the decisions its first part made, and
+   the order of what remains of it, are the amendment of that date at the end of this record.
 3a. A machine asks for a dial (D1, amended 2026-11-28), before step 4, whose fixtures open their links by it; the link
    table and its handle type are taken into this step from step 4. `sce:link-dial`, one locator per invocation, its
    registration per link kind, the deadline of the dial alone, the minted handle and the `opened` record with
@@ -853,3 +854,77 @@ text above carries the answer.
 | 11(b) | No cost for the reports | The goal taken, the means changed: an observer seam (a Rust type parameter whose empty case is of size zero; a C11 seam with an empty definition), not a build switch, which ADR 0110 D2 refuses | D3, "A violation is reported through a seam"; Alternatives rejected, 18 |
 | 11(c) | The generations' save code only where a machine saves | Taken: generated only into the saved unit | D1, "A saved state holds the table's generations" |
 | 12 | The consumer's own release of a link by `Drop` | The consumer's: it moves to the explicit `close(instance, peer \| host)`; nothing in this record | (none) |
+
+## Amendment, 2026-12-05: what the host holds, it ends by saying so
+
+The first part of order step 3 is written: the observer of the host's contract, the door's table of host handles in
+Rust and C11, the records an end carries, and the declaration of a handle's kind. Writing them decided what D3 left
+open. Each decision is recorded here, and D3's text above is read with them.
+
+- **The observer is a crate both runtimes share.** `ContractObserver`, `Unobserved` (of size zero), `Counting` and
+  the reports they are told are the no_std crate `sce-contract-observer` (`backends/rust/contract-observer`), which
+  depends on nothing. `sce-link-runtime` and `sce-rust-runtime` both depend on it and re-export it as `contract`,
+  so a deployment gives one observer type for a link instance's drop and a host handle's. The reports are one enum,
+  `Report`: `LinkDropped` (`link/dropped`), `HandleDropped` (`handle/dropped`), `HandleAfterDeliveryEnd`
+  (`handle/after-delivery-end`) and `LinkUnclaimed` (`link/unclaimed`); `is_violation` holds of the first two only.
+  The C11 seam is declared in `sce/contract.h`: `_sce_contract_violation(report, index)`, with
+  `sce_contract_report_t` taking the same values as `Report`.
+- **A handle's index is D4's generational index.** A handle is named by `SlotIndex` (C11 `sce_slot_index_t`), the
+  index every lent entry has, whose generation is widened to 64 bits so it never wraps in a deployment's life. The
+  record `sce:std/collection/slot_index.scxml` (`slot`, `generation`) is that index as a field. The record an end
+  carries is `sce:std/host/handle_end.scxml`: `handle` (the index), `how` (`sce:std/host/handle_end_how.scxml`,
+  `explicit` or `dropped`) and `scoped` (how many handles ended with it, at any depth; 0 for a `delivery-ended`).
+- **The word holds the entry's state; the generation sits beside it.** D3 asked for one atomic word holding the
+  generation, the state, the delivery-ended bit and the adapter's latch. A 64-bit generation cannot share a word that
+  a 32-bit target compares and swaps in one instruction. So the entry is one 32-bit atomic word, with the generation
+  and the scope link beside it. The word holds:
+  - the host's value (none, live, ended) and the machine's hold;
+  - the delivery-ended bit, and whether the kind's `delivery-ended` was made;
+  - the ends held for a full inbox, with how each came about;
+  - the end-with-scope mark;
+  - a phase (settled, reserved, taking, refused, closing, retired);
+  - the count of runs in progress in its high half.
+
+  The fields beside the word change only while the word gives the entry to one party: the taker, between its
+  reservation and its publication, or the step that let the entry go, while the word is closing. Every transition is
+  still one compare-and-swap of the word, so the check that the delivery has not ended and the latch that admits a
+  run remain one step (`NoRunAfterDeliveryEnded`). An empty entry is all zero. An entry whose generation reaches the
+  retired value is never taken again (ADR 0154, D2). The layout is published: Rust `host_handle::word`, C11
+  `SCE_HOST_HANDLE_WORD_*`.
+- **A scope is linked by its index, and in C11 by its slot.** A handle taken in a scope keeps the scope's index beside
+  its word. A take in a scope and the end of that scope order themselves through the reservation phase and a
+  sequentially consistent fence on both sides: either the take sees the scope ended and gives the entry back, or the
+  scope's end sees the taken handle and ends it. The C11 table keeps the scope's slot alone, which needs no 64-bit
+  atomic. That is sound because a scope's slot is free again only after every handle taken in it has ended.
+- **The API.** Rust `sce_rust_runtime::host_handle`:
+  - the table and its operations: `HandleTable::over` (over a lent span of `HandleEntry`), `take`, `take_in`,
+    `holds`, `machine_end`, `taken`, `flush` and `end_run`;
+  - the host's value: `HostHandle`, with `release`, `end_delivery`, `close_delivery`, `runs` and `start_run`
+    (a `Run` guard);
+  - the inbox, behind `EndSink`, whose `post` gives an end back when the inbox is full;
+  - the answers: `EndAnswer` (`Posted`, `Held`, `Untold`, `Ended`), `TakeRefused` and `RunRefused`.
+
+  C11 `sce/host_handle.h`: `sce_host_handle_table_init`, `_take`, `_take_in`, `_release`, `_end_delivery`,
+  `_close_delivery`, `_runs`, `_start_run`, `_finish_run`, `_holds`, `_machine_end`, `_taken`, `_flush` and
+  `_end_run`. The door's generated names (`inbox.host_handle::<Session>()`, `<machine>_host_handle_take_<kind>`)
+  call these.
+- **The machine-side end of a scope in C11 is two steps.** It marks the end on the scope while keeping its hold, ends
+  the handles taken in it, and only then lets go. So no take in the scope's slot can begin before every handle of
+  the scope has ended.
+- **C11's ends are explicit.** C11 has no destructor, so a C11 host's value is ended only by its calls, and the
+  C11 runtime raises only the reports that are no violation of the host's.
+- **The declaration.** `<sce:host-handle kind capacity [scope] released [delivery-ended]>` is a direct child of
+  the `<scxml>` root, in `schemas/sce-forge-ext.xsd`, read into `SCXMLModel::host_handles`, rendered on the
+  statechart page and read back. `kind` is an identifier (a letter, then letters, digits or `_`) and `capacity` a
+  positive `u32` (`validation/attribute-rule-violated`). Two declarations of one kind are `validation/duplicate-id`.
+  A `scope` that names no declared kind, or scopes that lead back to the kind they start from, are
+  `validation/host-handle-scope`. A fault met further along the scopes is refused at the declaration it belongs to.
+- **What remains of step 3, in order, each built before the next.**
+  - (a)-(d), one step: the datamodel type `handle:<kind>`, the typing of each kind's `released` and
+    `delivery-ended` by `handle_end`, `<sce:handle-end>`, and the generated door with a table per kind over
+    static storage. In that door, the table's `EndSink` posts into the inbox, and its `flush` and `taken` are
+    part of the run loop.
+  - (e): the `Tracing` observer and the trace's refusal of a dropped end. The steps of `HostHandle.tla` go into
+    the next version of the one run trace format, through the versioning D17 2c is giving it now, so there is
+    one format, one reader and one judge, not a second trace.
+  - Then step 3a.
