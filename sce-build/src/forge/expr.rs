@@ -13361,6 +13361,25 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
                 vec![RustExpr::atom("\"{}{}\""), operand(left)?, operand(right)?],
             )
         }
+        // Rust orders two texts only when they are one type: `PartialOrd` is
+        // implemented for `str` and for `String` each against itself alone, and
+        // for a bounded `SceString` not at all, so a `&str` parameter, a
+        // `String` local or concatenation and a record's `SceString` field
+        // meet at no common `<`. Each side is read as the `&str` a copied text
+        // is ([`emit_rust_copied`]): a literal as the one it is, the arms of a
+        // conditional one by one, and every other text sliced whole. Equality is
+        // left as written: `PartialEq` is implemented across every pair of them.
+        ExprKind::Binary { op, left, right }
+            if matches!(op, BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq)
+                && left.ty == InferredType::Str
+                && right.ty == InferredType::Str =>
+        {
+            RustExpr::binary(
+                rust_binop(*op),
+                emit_rust_copied(left, InferredType::Str)?,
+                emit_rust_copied(right, InferredType::Str)?,
+            )
+        }
         ExprKind::Binary { op, left, right } => {
             let operand_ty = binary_operand_type(*op, left.ty, right.ty);
             RustExpr::binary(
@@ -19589,6 +19608,46 @@ mod tests {
         let mut ctx = TypeCtx::new();
         ctx.insert_var(name, int(false, bits));
         ctx
+    }
+
+    /// Rust orders two texts only when they are one type, so each side of an
+    /// ordering of two texts is read as a `&str`: a literal as the one it is,
+    /// a place and a concatenation's `String` sliced whole, the arms of a
+    /// conditional one by one. Equality, implemented across every text type,
+    /// is left as written. Turns red where the ordering arm of
+    /// `rust_emit_value` is taken out.
+    #[test]
+    fn rust_orders_two_texts_as_str_slices() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("word", InferredType::Str);
+        ctx.insert_var("above", InferredType::Str);
+        ctx.insert_var("flag", InferredType::Bool);
+        let rust = |expr: &str| {
+            transpile_into(
+                expr,
+                ExprTarget::Rust,
+                &ctx,
+                &empty_renames(),
+                InferredType::Bool,
+            )
+            .expect("the comparison lowers")
+        };
+        assert_eq!(rust("word < above"), "&word[..] < &above[..]");
+        assert_eq!(rust("word <= above"), "&word[..] <= &above[..]");
+        assert_eq!(rust("word > above"), "&word[..] > &above[..]");
+        assert_eq!(rust("word >= 'rc'"), "&word[..] >= \"rc\"");
+        assert_eq!(rust("'rc' < word"), "\"rc\" < &word[..]");
+        assert_eq!(rust("'rc' < 'rc~'"), "\"rc\" < \"rc~\"");
+        assert_eq!(
+            rust("word < word + '~'"),
+            "&word[..] < &format!(\"{}{}\", word, \"~\")[..]"
+        );
+        assert_eq!(
+            rust("(flag ? word : 'rc') < above"),
+            "(if flag { &word[..] } else { \"rc\" }) < &above[..]"
+        );
+        assert_eq!(rust("word === above"), "word == above");
+        assert_eq!(rust("word !== 'rc'"), "word != \"rc\"");
     }
 
     #[test]
