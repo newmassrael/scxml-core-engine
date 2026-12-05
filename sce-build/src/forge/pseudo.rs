@@ -1124,9 +1124,19 @@ fn render_algorithm(m: &AlgorithmModel) -> Vec<Node> {
     if let Some(ret) = &m.signature.return_type {
         head.push(Part::Word(Word::Arrow));
         // The page writes the return's shape and its bound as two clauses, as
-        // it always has; the reader folds the bound back into the type.
-        head.push(Part::Text(ret.without_outer_bound().as_attr()));
-        if let Some(max) = m.signature.returns_max_size() {
+        // it always has; the reader folds the bound back into the type. A
+        // bound of bound parameters has no number before its instance, so it
+        // stays in the type's bracket, as the document writes it
+        // (docs/adr/0192, D1), and the reader reads it there.
+        let of_parameters = ret
+            .stated_outer_bound()
+            .is_some_and(|bound| bound.expr.is_some());
+        if of_parameters {
+            head.push(Part::Text(ret.as_attr()));
+        } else {
+            head.push(Part::Text(ret.without_outer_bound().as_attr()));
+        }
+        if let Some(max) = m.signature.returns_max_size().filter(|_| !of_parameters) {
             head.push(Part::Word(Word::ReturnsMax));
             head.push(Part::Text(max.to_string()));
             // The name a build gives another number for, as `cap` is written in a
@@ -1273,16 +1283,25 @@ fn render_stmt(stmt: &AlgorithmStmt, out: &mut Out<'_>) {
             ..
         } => {
             // The shape and the bound are two clauses of the page, as a return's
-            // are; the reader folds the bound back into the type.
-            let cap = match sce_type.stated_outer_bound() {
+            // are; the reader folds the bound back into the type. A bound of
+            // bound parameters stays in the type's bracket, as the return's
+            // does (docs/adr/0192, D1).
+            let (shape, cap) = match sce_type.stated_outer_bound() {
+                Some(bound) if bound.expr.is_some() => (sce_type.as_attr(), String::new()),
                 // A local states no lower count (docs/adr/0086, section 15.7).
                 Some(crate::forge::value_type::Bound {
                     max,
                     limit: Some(name),
                     ..
-                }) => format!(" cap {max} limit {}", text(name)),
-                Some(bound) => format!(" cap {}", bound.max),
-                None => String::new(),
+                }) => (
+                    sce_type.without_outer_bound().as_attr(),
+                    format!(" cap {max} limit {}", text(name)),
+                ),
+                Some(bound) => (
+                    sce_type.without_outer_bound().as_attr(),
+                    format!(" cap {}", bound.max),
+                ),
+                None => (sce_type.without_outer_bound().as_attr(), String::new()),
             };
             // A bytes buffer starts empty: there is no initializer to
             // show, so the line ends at its declaration rather than at a
@@ -1293,13 +1312,7 @@ fn render_stmt(stmt: &AlgorithmStmt, out: &mut Out<'_>) {
             };
             out.line_of(vec![
                 Part::Word(Word::Var),
-                Part::Text(format!(
-                    "{}: {}{}{}",
-                    text(name),
-                    sce_type.without_outer_bound().as_attr(),
-                    cap,
-                    init
-                )),
+                Part::Text(format!("{}: {}{}{}", text(name), shape, cap, init)),
             ]);
         }
         // A record local is built whole: the declaration, then one nested
