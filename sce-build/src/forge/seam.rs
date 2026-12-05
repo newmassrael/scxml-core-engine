@@ -117,7 +117,7 @@ pub fn document_ungenerated(m: &SeamModel) -> GenerateError {
 /// every number but the written one.
 pub fn admits(ty: &ValueType) -> bool {
     match ty {
-        TypeOf::Bytes { max } => max.param.is_none(),
+        TypeOf::Bytes { max } => max.expr.is_none(),
         TypeOf::List { elem, max } => {
             written(max) && max.min == max.max && max.max > 0 && admits_scalar(elem)
         }
@@ -128,7 +128,7 @@ pub fn admits(ty: &ValueType) -> bool {
 /// A bound the document writes as a number: no name a build moves it by and
 /// no parameter of a generic document.
 fn written(bound: &Bound) -> bool {
-    bound.limit.is_none() && bound.param.is_none()
+    bound.limit.is_none() && bound.expr.is_none()
 }
 
 /// `bool`, a fixed-width integer or `enum:<alias>`.

@@ -12972,6 +12972,10 @@ Codes that the author can avoid by writing a better SCXML /
 | `type-param/instance-breaks-its-generic` | Validation |
 | `type-param/uninstantiated` | Cli |
 | `type-param/instance-name-collision` | Generate |
+| `bound-expr/no-parameter` | Validation |
+| `bound-expr/constant` | Validation |
+| `bound-expr/not-comparable` | Validation |
+| `bound-expr/value-out-of-range` | Validation |
 
 ### Diagnostic-only
 
