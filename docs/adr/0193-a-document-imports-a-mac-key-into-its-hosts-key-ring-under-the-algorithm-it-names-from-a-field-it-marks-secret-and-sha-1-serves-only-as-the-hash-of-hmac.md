@@ -391,3 +391,18 @@ Step 4, the key ring and HMAC-SHA-1 (2026-12-05).
 10. **The workspace's `clippy.toml` marks the entry `allow-invalid`**: a crate with no `sha1` among its
     dependencies cannot name the type, and clippy otherwise warns that the path reaches nothing.
     `backends/rust/runtime/clippy.toml`, which clippy reads in place of the workspace's for that crate, repeats it.
+
+Step 5, the Rust host (2026-12-05).
+
+11. **One table names what a start records as `sce-secret`** (`SECRET_FIELDS` of the host's `lib.rs`), in place of
+    the password module's own: a derivation's `secret`, a password and a hash, and an import's `material`. A test
+    reads every request of the library that marks a field and holds the table to it
+    (`each_field_a_request_marks_secret_is_recorded_as_sce_secret`), so a mark the library adds without the host is
+    red.
+12. **The host tags through `MacKey` for every key**: a key of the ring is handed with its algorithm, and a configured
+    one is `MacKey::hmac_sha256`, so no path of the host names an algorithm apart from its key.
+13. **`sce-host-key-import` is the last type of every list** (the host's `TYPES`, `HostOperation`,
+    `tests/metrics/metric_names.json`, `host/Metrics.h`), as it is of the build's table: the C++ registry's
+    operations are positional, and no label of a type that exists moves.
+14. **The request's `algorithm` is read by its variant's declared name** (`hmac_sha256`, `hmac_sha1`); the name a
+    store writes (`HMAC-SHA-1`) is refused, as any other text is.
