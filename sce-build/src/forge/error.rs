@@ -8660,6 +8660,26 @@ pub enum GenerateError {
         refusal: Box<ValidationError>,
         at: Option<SourceLocation>,
     },
+
+    /// docs/adr/0166, D6: two instances of one set whose units are named
+    /// alike, so one unit would stand for two documents. A unit's name is its
+    /// generic's name and the injective encoding of its arguments, so two
+    /// names agree only for two generics of one name at one argument, or for
+    /// two names a build that holds its identifiers to C11's 63 characters
+    /// shortens alike. `unit` is the name, `first` and `second` the two
+    /// instances' identities, the first as the walk of the set met it.
+    ///
+    /// Wire code: `type-param/instance-name-collision`.
+    #[error(
+        "the instances {first} and {second} of one set both name their unit `{unit}`, so one \
+         unit would stand for two documents: a unit is named by its generic's name and its \
+         arguments, so give one of the two generics another name (docs/adr/0166, D6)"
+    )]
+    InstanceNameCollision {
+        unit: String,
+        first: String,
+        second: String,
+    },
 }
 
 impl GenerateError {
