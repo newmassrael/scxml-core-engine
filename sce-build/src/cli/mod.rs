@@ -2719,8 +2719,24 @@ struct ListFixturesArgs {
     /// `sce:std/...` name of a standard document. A build hands this to
     /// `generate` as it is, so no build spells where a fixture's
     /// document lives. Forge catalog only.
+    ///
+    /// A fixture that gives its document arguments (docs/adr/0166, D6)
+    /// runs the instance they make, which the document alone does not
+    /// name: such a listing is refused unless `--with-arguments` asks for
+    /// the arguments beside each document.
     #[arg(long)]
     documents: bool,
+    /// With `--documents`, list each document with the arguments its
+    /// fixture gives it, as the flags `generate` takes after the document
+    /// (`--type-arg E=uint64`, `--bound-arg merge_entries=1024`, ...), so
+    /// a build generates every fixture's unit as the harness reads it.
+    /// `plain` writes a line per fixture, its document and then each flag,
+    /// tab-separated; `cmake` writes a list element per fixture, its
+    /// document and then each flag, separated by `|`. A written document
+    /// is its document alone. `space` is refused, since a space can be
+    /// part of a document's path.
+    #[arg(long, requires = "documents")]
+    with_arguments: bool,
 }
 
 /// CLI arguments for the `generate-w3c` subcommand. Extracted into an
@@ -17122,6 +17138,49 @@ fn emit_fixture_names(names: &[&str], format: &str) {
     }
 }
 
+/// The entry `list-fixtures --documents` writes for `fixture`, whose document
+/// is `document`: the document, and with `--with-arguments` (`separator`)
+/// each flag that gives it the fixture's arguments after it, `separator`
+/// between them.
+///
+/// A fixture that gives its document arguments runs the instance they make
+/// (docs/adr/0166, D6), so a listing without them, which would name a generic
+/// that `generate` refuses to generate as it is, is refused here; and a part
+/// that holds the separator, or what separates one entry from the next in
+/// `format`, would be read back as two, so it is refused too.
+fn fixture_document_entry(
+    fixture: &crate::conformance::Fixture,
+    document: String,
+    separator: Option<char>,
+    format: &str,
+) -> Result<String, String> {
+    let Some(separator) = separator else {
+        if fixture.arguments.is_empty() {
+            return Ok(document);
+        }
+        return Err(format!(
+            "fixture {} gives its document arguments, and runs the instance they make \
+             (docs/adr/0166, D6): list it with --with-arguments, which writes them beside \
+             the document",
+            fixture.name
+        ));
+    };
+    let entry_separator = if format == "cmake" { ';' } else { '\n' };
+    let mut parts = vec![document];
+    parts.extend(fixture.argument_flags());
+    if let Some(part) = parts
+        .iter()
+        .find(|part| part.contains(separator) || part.contains(entry_separator))
+    {
+        return Err(format!(
+            "fixture {}: `{part}` holds {separator:?} or {entry_separator:?}, which separate \
+             what --with-arguments lists in the {format} format",
+            fixture.name
+        ));
+    }
+    Ok(parts.join(&separator.to_string()))
+}
+
 /// Refuse a registered fixture whose AOT test header's brief states the
 /// spec section the fixture targets. See `Commands::CheckAotBriefs`.
 ///
@@ -18283,7 +18342,7 @@ fn cmd_list_fixtures(args: &ListFixturesArgs) {
         let lang_for_enrich: Option<crate::generator::Language> =
             language.and_then(|s| s.parse::<crate::generator::Language>().ok());
         for f in manifest.fixtures.iter_mut() {
-            let scxml_path = f.document_path(&resource_root);
+            let document = f.document(&resource_root);
             let (has_tv_slot, kind_supports_sidecar) = match &mut f.spec {
                 crate::conformance::FixtureSpec::Algorithm {
                     has_test_vectors, ..
@@ -18315,8 +18374,8 @@ fn cmd_list_fixtures(args: &ListFixturesArgs) {
                     *slot = false;
                     continue;
                 }
-                if crate::conformance::document_exists(&scxml_path) {
-                    *slot = crate::conformance::has_test_vectors(&scxml_path).unwrap_or(false);
+                if document.exists() {
+                    *slot = crate::conformance::has_test_vectors(&document).unwrap_or(false);
                 }
             }
         }
@@ -18387,16 +18446,35 @@ fn cmd_list_fixtures(args: &ListFixturesArgs) {
         })
         .collect();
     if documents {
-        let paths: Vec<String> = listed
+        let separator = match (args.with_arguments, format) {
+            (false, _) => None,
+            (true, "plain") => Some('\t'),
+            (true, "cmake") => Some('|'),
+            (true, other) => cli_exit(CliError::ScxmlGenerate {
+                stage: "list-fixtures",
+                detail: format!(
+                    "--with-arguments lists a document and its arguments in the format \
+                     plain or cmake, which keep each apart from the next; `{other}` does not"
+                ),
+            }),
+        };
+        let entries: Vec<String> = listed
             .iter()
             .map(|f| {
-                f.document_path(&resource_root_for_filter)
+                let document = f
+                    .document_path(&resource_root_for_filter)
                     .to_string_lossy()
-                    .into_owned()
+                    .into_owned();
+                fixture_document_entry(f, document, separator, format).unwrap_or_else(|detail| {
+                    cli_exit(CliError::ScxmlGenerate {
+                        stage: "list-fixtures",
+                        detail,
+                    })
+                })
             })
             .collect();
-        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-        emit_fixture_names(&paths, format);
+        let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
+        emit_fixture_names(&entries, format);
     } else {
         let names: Vec<&str> = listed.iter().map(|f| f.name.as_str()).collect();
         emit_fixture_names(&names, format);

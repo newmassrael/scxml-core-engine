@@ -109,7 +109,8 @@ skip_unsupported = true
 # The catalog's documents are the ones the numerical conformance harness runs
 # on each backend; the directory beside it holds documents that are not
 # fixtures, one invalid on purpose, so the catalog, not the directory, names
-# them.
+# them. A fixture that gives a generic arguments is generated with them, as
+# the instance it runs (docs/adr/0166, D6).
 [[generation]]
 each = { catalog = "tests/forge/conformance/fixtures.json", containing = [
     'sce:kind="algorithm"', 'sce:kind="condition"', 'sce:kind="lookup"',
@@ -158,6 +159,19 @@ each = { paths = "*/*.scxml", under = "stdlib", containing = [
     'sce:kind="event-schema"', 'sce:kind="enum"', 'sce:kind="union"',
 ], as = "unit" }
 arguments = ["generate", "sce:std/{unit}", "-l", "swift", "-o", "{out}"]
+place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+keep = ["*.swift"]
+skip_unsupported = true
+
+# The records, enums and unions of the instances the conformance catalog runs
+# (docs/adr/0166, D6): an instance is no file, so no rule over the files above
+# writes its unit, and an instance of an algorithm the catalog runs is handed
+# it.
+[[generation]]
+each = { catalog = "tests/forge/conformance/fixtures.json", instances = true, containing = [
+    'sce:kind="event-schema"', 'sce:kind="enum"', 'sce:kind="union"',
+], as = "unit" }
+arguments = ["generate", "{unit}", "-l", "swift", "-o", "{out}"]
 place = "backends/swift/tests/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
