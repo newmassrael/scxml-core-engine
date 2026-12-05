@@ -192,7 +192,10 @@ pub struct Each {
     /// The documents of the fixtures a fixture catalog lists
     /// (`tests/forge/conformance/fixtures.json`), each as the generator takes
     /// it: a file of the resources directory beside the catalog's directory,
-    /// relative to the root, or a standard document by its library name.
+    /// relative to the root, or a standard document by its library name. A
+    /// fixture that gives its document arguments runs the instance they make
+    /// (docs/adr/0166, D6), and its member's generation is handed the flags
+    /// that give them after the rule's own arguments ([`Member::arguments`]).
     #[serde(default)]
     pub catalog: Option<String>,
     /// The values written.
@@ -206,11 +209,38 @@ pub struct Each {
     /// this text, or one of these texts.
     #[serde(default)]
     pub containing: Option<Containing>,
+    /// Of a catalog's fixtures, only those that give their document arguments
+    /// (docs/adr/0166, D6): the instances, whose units no rule over the files
+    /// generates, since a file is a generic and no instance.
+    #[serde(default)]
+    pub instances: bool,
     /// Members left out: a rule of their own generates them.
     #[serde(default)]
     pub except: Vec<String>,
     /// The name a member is written by, `{<as>}`.
     pub r#as: String,
+}
+
+/// A member of a rule's set: the value it is written by, `{<as>}`, and the
+/// arguments its generation is handed after the rule's own.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Member {
+    pub value: String,
+    /// The flags that give a catalog fixture's document the arguments the
+    /// fixture gives it (`--type-arg E=uint64` ...), as `list-fixtures
+    /// --documents --with-arguments` writes them; none for a written document
+    /// and for every member that is no fixture's.
+    pub arguments: Vec<String>,
+}
+
+impl Member {
+    /// A member that is a value alone.
+    fn named(value: String) -> Self {
+        Member {
+            value,
+            arguments: Vec::new(),
+        }
+    }
 }
 
 impl Each {
@@ -230,7 +260,7 @@ impl Each {
 
     /// The members, in byte order for a pattern or a catalog and as written
     /// for a list, less those `except` names.
-    fn members(&self, root: &Path) -> Result<Vec<String>, String> {
+    fn members(&self, root: &Path) -> Result<Vec<Member>, String> {
         let name = &self.r#as;
         if self.containing.is_some()
             && self.files.is_none()
@@ -245,6 +275,11 @@ impl Each {
         if self.under.is_some() && self.list.is_some() {
             return Err(format!(
                 "the set named `{name}` matches no pattern under `under`, since it is a `list`"
+            ));
+        }
+        if self.instances && self.catalog.is_none() {
+            return Err(format!(
+                "the set named `{name}` keeps the instances of a catalog, and it is no `catalog`"
             ));
         }
         if self.under.is_some() && self.catalog.is_some() {
@@ -276,25 +311,37 @@ impl Each {
                  `paths`, `catalog` and `list`"
             ));
         }
-        let members: Vec<String> = if let Some(pattern) = &self.directories {
+        let members: Vec<Member> = if let Some(pattern) = &self.directories {
             matching(&base, pattern, Kind::Directory)?
                 .iter()
-                .map(|p| leaf(p).to_string())
+                .map(|p| Member::named(leaf(p).to_string()))
                 .collect()
         } else if let Some(pattern) = &self.files {
-            self.holding(&base, matching(&base, pattern, Kind::File)?)?
+            self.holding(&base, matching(&base, pattern, Kind::File)?, String::as_str)?
                 .iter()
-                .map(|p| stem(p).to_string())
+                .map(|p| Member::named(stem(p).to_string()))
                 .collect()
         } else if let Some(pattern) = &self.paths {
-            self.holding(&base, matching(&base, pattern, Kind::File)?)?
+            self.holding(&base, matching(&base, pattern, Kind::File)?, String::as_str)?
+                .into_iter()
+                .map(Member::named)
+                .collect()
         } else if let Some(catalog) = &self.catalog {
-            self.holding(root, catalog_documents(root, catalog)?)?
+            let mut documents = catalog_documents(root, catalog)?;
+            if self.instances {
+                documents.retain(|member| !member.arguments.is_empty());
+            }
+            self.holding(root, documents, |member: &Member| member.value.as_str())?
         } else {
-            self.list.clone().unwrap_or_default()
+            self.list
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .map(Member::named)
+                .collect()
         };
         for name in &self.except {
-            if !members.contains(name) {
+            if !members.iter().any(|member| member.value == *name) {
                 return Err(format!(
                     "the set named `{}` excepts `{name}`, which is not one of its members",
                     self.r#as
@@ -303,24 +350,30 @@ impl Each {
         }
         Ok(members
             .into_iter()
-            .filter(|m| !self.except.contains(m))
+            .filter(|member| !self.except.contains(&member.value))
             .collect())
     }
 
-    /// Of `documents`, each named relative to `base` or by its library name,
-    /// those holding the text `containing` asks for; all of them when it asks
-    /// for none.
-    fn holding(&self, base: &Path, documents: Vec<String>) -> Result<Vec<String>, String> {
+    /// Of `documents`, each named (`document`) relative to `base` or by its
+    /// library name, those holding the text `containing` asks for; all of them
+    /// when it asks for none.
+    fn holding<T>(
+        &self,
+        base: &Path,
+        documents: Vec<T>,
+        document: impl Fn(&T) -> &str,
+    ) -> Result<Vec<T>, String> {
         let Some(containing) = &self.containing else {
             return Ok(documents);
         };
         let mut kept = Vec::new();
-        for document in documents {
-            let path = crate::forge::stdlib::resolve(base, &document);
+        for member in documents {
+            let named = document(&member);
+            let path = crate::forge::stdlib::resolve(base, named);
             let content =
-                crate::conformance::read_document(&path).map_err(|e| format!("{document}: {e}"))?;
+                crate::conformance::read_document(&path).map_err(|e| format!("{named}: {e}"))?;
             if containing.holds(&content) {
-                kept.push(document);
+                kept.push(member);
             }
         }
         Ok(kept)
@@ -328,11 +381,12 @@ impl Each {
 }
 
 /// The document of every fixture the catalog at `catalog` (relative to
-/// `root`) lists, in byte order, each once: as `list-fixtures --documents`
+/// `root`) lists, with the flags that give it the fixture's arguments, in
+/// byte order, each once: as `list-fixtures --documents --with-arguments`
 /// names it, a file of the resources directory beside the catalog's
 /// directory, relative to the root, or a standard document by its library
-/// name.
-fn catalog_documents(root: &Path, catalog: &str) -> Result<Vec<String>, String> {
+/// name. Two instances of one generic are two members (docs/adr/0166, D6).
+fn catalog_documents(root: &Path, catalog: &str) -> Result<Vec<Member>, String> {
     if catalog.starts_with('/') || catalog.contains("..") {
         return Err(format!("`{catalog}` is not a catalog under the root"));
     }
@@ -342,10 +396,13 @@ fn catalog_documents(root: &Path, catalog: &str) -> Result<Vec<String>, String> 
         .and_then(Path::parent)
         .map(|dir| dir.join("resources"))
         .ok_or_else(|| format!("`{catalog}` has no directory beside which its resources are"))?;
-    let documents: std::collections::BTreeSet<String> = manifest
+    let documents: std::collections::BTreeSet<Member> = manifest
         .fixtures
         .iter()
-        .map(|fixture| fixture.document_path(&resources).display().to_string())
+        .map(|fixture| Member {
+            value: fixture.document_path(&resources).display().to_string(),
+            arguments: fixture.argument_flags(),
+        })
         .collect();
     Ok(documents.into_iter().collect())
 }
@@ -524,8 +581,8 @@ impl TreeManifest {
                 Some(set) => set.arguments(root).map_err(invalid)?,
                 None => Vec::new(),
             };
-            let members: Vec<(Option<&str>, String)> = match &rule.each {
-                None => vec![(None, String::new())],
+            let members: Vec<(Option<&str>, Member)> = match &rule.each {
+                None => vec![(None, Member::named(String::new()))],
                 Some(each) => {
                     let name = &each.r#as;
                     let values = each.members(root).map_err(invalid)?;
@@ -541,12 +598,13 @@ impl TreeManifest {
                         .collect()
                 }
             };
-            for (name, value) in members {
+            for (name, member) in members {
                 let fill = |text: &str| match name {
-                    Some(name) => text.replace(&format!("{{{name}}}"), &value),
+                    Some(name) => text.replace(&format!("{{{name}}}"), &member.value),
                     None => text.to_string(),
                 };
                 let mut arguments: Vec<String> = rule.arguments.iter().map(|a| fill(a)).collect();
+                arguments.extend(member.arguments.iter().cloned());
                 arguments.extend(set.iter().cloned());
                 if !self.externs.is_empty() {
                     if arguments.first().map(String::as_str) != Some(EXTERN_COMMAND) {
@@ -1073,21 +1131,133 @@ mod tests {
             list: None,
             under: None,
             containing: None,
+            instances: false,
             except: Vec::new(),
             r#as: "doc".to_string(),
         };
         let members = each.members(&root).expect("the catalog reads");
         assert!(!members.is_empty());
-        assert!(members.contains(&"sce:std/time/add_months.scxml".to_string()));
+        assert!(members.contains(&Member::named("sce:std/time/add_months.scxml".to_string())));
         assert!(
-            members.iter().all(|m| m.starts_with("sce:std/")
-                || (m.starts_with("tests/forge/resources/") && m.ends_with(".scxml"))),
+            members.iter().all(|m| m.value.starts_with("sce:std/")
+                || (m.value.starts_with("tests/forge/resources/") && m.value.ends_with(".scxml"))),
             "{members:?}"
         );
         let mut sorted = members.clone();
         sorted.sort();
         sorted.dedup();
         assert_eq!(members, sorted, "in byte order, each once");
+        // A fixture that gives its document arguments is the document and the
+        // flags that give them, and two instances of one generic are two
+        // members (docs/adr/0166, D6).
+        let instances: Vec<&Member> = members
+            .iter()
+            .filter(|m| m.value == ORSET_UNION_GENERIC)
+            .collect();
+        assert_eq!(instances.len(), 2, "{instances:?}");
+        assert!(instances.iter().all(|m| !m.arguments.is_empty()));
+        assert!(members.contains(&Member {
+            value: ORSET_UNION_GENERIC.to_string(),
+            arguments: [
+                "--type-arg",
+                "E=uint64",
+                "--bound-arg",
+                "merge_entries=1024"
+            ]
+            .map(String::from)
+            .to_vec(),
+        }));
+    }
+
+    /// `instances` keeps, of a catalog, the fixtures that give their document
+    /// arguments, and of nothing else.
+    #[test]
+    fn a_catalog_instance_set_keeps_only_the_fixtures_given_arguments() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the checkout")
+            .to_path_buf();
+        let each = |text: &str| -> Each { toml::from_str(text).unwrap() };
+        let instances = each(
+            r#"catalog = "tests/forge/conformance/fixtures.json"
+            instances = true
+            as = "unit""#,
+        )
+        .members(&root)
+        .expect("the catalog reads");
+        assert!(
+            instances.iter().all(|m| !m.arguments.is_empty()),
+            "{instances:?}"
+        );
+        assert!(
+            instances.iter().any(|m| m.value == ORSET_UNION_GENERIC),
+            "{instances:?}"
+        );
+        assert!(each(
+            r#"list = ["a"]
+            instances = true
+            as = "m""#
+        )
+        .members(&root)
+        .is_err());
+    }
+
+    /// The generic of the orset union instances the catalog lists, as a
+    /// catalog names it.
+    const ORSET_UNION_GENERIC: &str =
+        "tests/forge/resources/../../../sce-build/tests/fixtures/instance/orset_union.scxml";
+
+    /// A catalog fixture that gives its document arguments is generated with
+    /// the flags that give them after the rule's own arguments, so the tree
+    /// holds the unit of the instance the fixture runs and not a refusal of
+    /// the generic (docs/adr/0166, D6).
+    #[test]
+    fn a_catalog_instance_is_generated_with_its_arguments() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the checkout")
+            .to_path_buf();
+        let manifest: TreeManifest = toml::from_str(
+            r#"
+            [tree]
+            name = "t"
+            roots = ["out"]
+
+            [[generation]]
+            each = { catalog = "tests/forge/conformance/fixtures.json", as = "unit" }
+            arguments = ["generate", "{unit}", "-o", "{out}"]
+            place = "out"
+            "#,
+        )
+        .unwrap();
+        let tree = manifest.expand(&root).expect("the catalog expands");
+        let arguments: Vec<&[String]> = tree
+            .generations
+            .iter()
+            .map(|placed| placed.generation.arguments.as_slice())
+            .filter(|arguments| arguments[1] == ORSET_UNION_GENERIC)
+            .collect();
+        assert!(
+            arguments.contains(
+                &[
+                    "generate",
+                    ORSET_UNION_GENERIC,
+                    "-o",
+                    "{out}",
+                    "--type-arg",
+                    "E=uint64",
+                    "--bound-arg",
+                    "merge_entries=1024",
+                ]
+                .map(String::from)
+                .as_slice()
+            ),
+            "{arguments:?}"
+        );
+        assert!(
+            arguments.iter().all(|arguments| arguments.len() > 4),
+            "a generic is generated with no arguments: {arguments:?}"
+        );
     }
 
     /// A list is written, not matched, so it has nothing to filter by content

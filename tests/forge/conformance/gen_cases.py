@@ -1910,6 +1910,20 @@ def orset_union(a: list, b: list):
     return ("ok", a + [other for other in b if other not in a])
 
 
+def orset_union_within(bound: int):
+    """The union of the instance of the generic orset_union
+    (sce-build/tests/fixtures/instance/orset_union.scxml) whose bound parameter
+    merge_entries is `bound` (docs/adr/0166, D6): the union orset_union answers,
+    or `capacity-exceeded` where it holds more entries than the bound, which the
+    instance's list of the union holds at most."""
+
+    def union(a: list, b: list):
+        answer = orset_union(a, b)
+        return ("fails", "capacity-exceeded") if len(answer[1]) > bound else answer
+
+    return union
+
+
 #: What a cell that holds a number carries in the fields of a formula.
 NUMBER = {"op": 0, "aRef": False, "aRow": 0, "aCol": 0, "aVal": 0, "bRef": False, "bRow": 0, "bCol": 0, "bVal": 0}
 
@@ -3069,6 +3083,9 @@ WALL_EDGES = sorted(
 COUNTER_EDGES = [0, 1, 2, 255, 256, U16_MAX - 1, U16_MAX, U16_MAX + 1, U32_MAX - 1, U32_MAX]
 NODE_EDGES = [0, 1, 2, 255, 2**32 - 1, 2**32, 2**53, 2**63 - 1, 2**63, U64_MAX - 1, U64_MAX]
 ELEMENT_EDGES = [0, 1, 2, 7, 2**63, U64_MAX]
+#: The elements of an entry whose element is a uint32: an instance of the generic
+#: entry (sce-build/tests/fixtures/instance/orset_entry.scxml) at E = uint32.
+ELEMENT32_EDGES = [0, 1, 2, 7, 2**31, U32_MAX]
 REALISTIC_WALL = 1_790_503_200_000
 
 
@@ -3176,13 +3193,14 @@ def stable_point_args(rng: SplitMix64):
     return [cursors, last_seen, now, max_idle]
 
 
-def entry_near(rng: SplitMix64, base: dict) -> dict:
+def entry_near(rng: SplitMix64, base: dict, element_max: int = U64_MAX, element_edges=ELEMENT_EDGES) -> dict:
     """An entry sharing some of `base`'s fields: the same element added twice,
-    or the same tag on another element, are the cases a union must tell apart."""
+    or the same tag on another element, are the cases a union must tell apart.
+    Its element is at most `element_max`, the largest its type holds."""
     element, wall, counter, node = base["element"], base["wallTime"], base["counter"], base["nodeId"]
     changes = rng.below(16)
     if changes & 1:
-        element = bump(rng, element, 0, U64_MAX, ELEMENT_EDGES)
+        element = bump(rng, element, 0, element_max, element_edges)
     if changes & 2:
         wall = bump(rng, wall, I64_MIN, I64_MAX, WALL_EDGES)
     if changes & 4:
@@ -3192,14 +3210,15 @@ def entry_near(rng: SplitMix64, base: dict) -> dict:
     return entry(element, wall, counter, node)
 
 
-def entry_pool(rng: SplitMix64) -> list:
+def entry_pool(rng: SplitMix64, element_max: int = U64_MAX, element_edges=ELEMENT_EDGES) -> list:
     """Distinct entries that share fields with one another, so that a set of them
-    holds the same element twice and the same tag on two elements."""
+    holds the same element twice and the same tag on two elements. Each element
+    is at most `element_max`."""
     stamp = stamp_value(rng)
-    first = entry(rng.pick(ELEMENT_EDGES), stamp["wallTime"], stamp["counter"], stamp["nodeId"])
+    first = entry(rng.pick(element_edges), stamp["wallTime"], stamp["counter"], stamp["nodeId"])
     pool = [first]
     for _ in range(rng.between(1, 8)):
-        candidate = entry_near(rng, rng.pick(pool))
+        candidate = entry_near(rng, rng.pick(pool), element_max, element_edges)
         if candidate not in pool:
             pool.append(candidate)
     return pool
@@ -3211,6 +3230,14 @@ def entry_sample(rng: SplitMix64, pool: list) -> list:
 
 def union_args(rng: SplitMix64):
     pool = entry_pool(rng)
+    return [entry_sample(rng, pool), entry_sample(rng, pool)]
+
+
+def union32_args(rng: SplitMix64):
+    """Two replicas of entries whose element is a uint32. A pool holds up to nine
+    entries, so a union of two samples of it reaches past a small bound as often
+    as it stays within it."""
+    pool = entry_pool(rng, U32_MAX, ELEMENT32_EDGES)
     return [entry_sample(rng, pool), entry_sample(rng, pool)]
 
 
@@ -5039,6 +5066,18 @@ FIXTURES = {
     "hlc_compare": (lambda args: hlc_compare(*args), compare_args, 250, 0xE110_000C),
     "lww_classify": (lambda args: lww_classify(*args), lww_args, 250, 0xE110_000D),
     "orset_union": (lambda args: orset_union(*args), union_args, 300, 0xE110_000E),
+    "orset_union_t1_en6_uint64_b13_merge_entries1024": (
+        lambda args: orset_union_within(1024)(*args),
+        union_args,
+        300,
+        0xE110_0092,
+    ),
+    "orset_union_t1_en6_uint32_b13_merge_entries4": (
+        lambda args: orset_union_within(4)(*args),
+        union32_args,
+        300,
+        0xE110_0093,
+    ),
     "hlc_text": (lambda args: hlc_text(*args), text_args, 300, 0xE110_000F),
     "gcra_admit": (lambda args: gcra_admit(*args), gcra_args, 400, 0xE110_0010),
     "murmur3_32": (lambda args: murmur3_32(*args), murmur_args, 300, 0xE110_0011),

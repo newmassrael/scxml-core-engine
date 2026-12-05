@@ -109,6 +109,10 @@ struct Fixture {
     /// What the catalog says each argument is; empty where no catalog entry
     /// describes the fixture, whose arguments are then handed as written.
     nlohmann::json args = nlohmann::json::array();
+    /// The flags that give a generic document the arguments the fixture gives
+    /// it (`--type-arg E=uint64` ...), so the instance they make is what is
+    /// lowered (docs/adr/0166, D6); empty for a written document.
+    std::vector<std::string> arguments;
 };
 
 /// The fields of each record the catalog declares, by its fixture's name: what
@@ -139,6 +143,11 @@ std::vector<Fixture> algorithmFixtures() {
             fixture.document = (kResources / (fixture.name + ".scxml")).string();
         }
         fixture.args = entry.value("args", nlohmann::json::array());
+        for (const auto &argument : entry.value("arguments", nlohmann::json::array())) {
+            fixture.arguments.push_back("--" + argument.at("sort").get<std::string>() + "-arg");
+            fixture.arguments.push_back(argument.at("name").get<std::string>() + "=" +
+                                        argument.at("value").get<std::string>());
+        }
         found.push_back(std::move(fixture));
     }
     return found;
@@ -218,8 +227,9 @@ bool isMap(const nlohmann::json &descriptor) {
     return descriptor.is_object() && descriptor.contains("map");
 }
 
-/// `sce-codegen lower-algorithm <document>`: the install expression and the name
-/// it installs under when it succeeds; the diagnostic when it refuses.
+/// `sce-codegen lower-algorithm <document> <arguments>...`: the install
+/// expression and the name it installs under when it succeeds; the diagnostic
+/// when it refuses.
 struct Lowered {
     bool ok = false;
     std::string symbol;
@@ -227,14 +237,17 @@ struct Lowered {
     std::string refusal;
 };
 
-Lowered lower(const std::string &document) {
+Lowered lower(const std::string &document, const std::vector<std::string> &arguments = {}) {
     const char *bin = std::getenv("SCE_CODEGEN_BIN");
     EXPECT_NE(bin, nullptr) << "SCE_CODEGEN_BIN must be set by CMake add_test ENVIRONMENT";
     Lowered lowered;
     if (bin == nullptr) {
         return lowered;
     }
-    const std::string base = std::string("\"") + bin + "\" lower-algorithm \"" + document + "\" --error-format=json";
+    std::string base = std::string("\"") + bin + "\" lower-algorithm \"" + document + "\" --error-format=json";
+    for (const std::string &argument : arguments) {
+        base += " \"" + argument + "\"";
+    }
     const Ran ran = capture(base + " 2>/dev/null");
     if (ran.status == 0) {
         const nlohmann::json line = nlohmann::json::parse(ran.output, nullptr, false);
@@ -571,7 +584,7 @@ TEST(AnAlgorithmRunsLoweredUnderTheInterpreter, EveryAlgorithmFixtureIsLoweredOr
     std::vector<std::string> refusals;
 
     for (const Fixture &fixture : fixtures) {
-        const Lowered result = lower(fixture.document);
+        const Lowered result = lower(fixture.document, fixture.arguments);
         if (!result.ok) {
             ++refused;
             // A refusal is the lowering's answer, and it must say what it could
