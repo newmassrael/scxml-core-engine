@@ -47,8 +47,9 @@ sce-build = { path = "../../../sce-build" }
 
 [dev-dependencies]
 # The runtime every generated fixture and every test here is compiled
-# against; the library holds nothing that names it.
-sce-forge-runtime = { path = "../forge-runtime", default-features = false }
+# against; the library holds nothing that names it. `std` gives the locked ring
+# its lock (docs/adr/0157, D3), which a generated queue that evicts names.
+sce-forge-runtime = { path = "../forge-runtime", default-features = false, features = ["std"] }
 # The queue history checker (`sce_build::queue_history`), which the queue arm's
 # tests judge their recorded runs with.
 sce-build = { path = "../../../sce-build" }
