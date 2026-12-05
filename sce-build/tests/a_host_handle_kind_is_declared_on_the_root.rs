@@ -68,10 +68,14 @@ fn a_document_without_a_host_handle_declares_no_kind() {
     assert!(parsed("").host_handles.is_empty());
 }
 
+/// A kind as the document writes it: `kind`, `capacity`, `scope`,
+/// `released` and `delivery-ended`, in that order.
+type Written<'a> = (&'a str, u32, Option<&'a str>, &'a str, Option<&'a str>);
+
 #[test]
 fn each_kind_is_read_in_document_order_with_every_attribute() {
     let m = parsed(KINDS);
-    let read: Vec<(&str, u32, Option<&str>, &str, Option<&str>)> = m
+    let read: Vec<Written<'_>> = m
         .host_handles
         .iter()
         .map(|h| {
