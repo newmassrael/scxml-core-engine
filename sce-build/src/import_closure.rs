@@ -39,15 +39,18 @@
 //! otherwise reported in a file the caller never named, with nothing saying
 //! why it was read.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
 use crate::forge::error::{
-    ForgeError, ImportError, Located, RelatedRole, RelatedSite, SourceLocation, ValidationError,
-    XmlError,
+    ForgeError, GenerateError, ImportError, Located, RelatedRole, RelatedSite, SourceLocation,
+    ValidationError, XmlError,
 };
 use crate::forge::import_source::{element_src, ImportSource};
+use crate::forge::instance::InstanceRecord;
+use crate::forge::model::ParsedForge;
 use crate::forge::stdlib;
+use crate::forge::type_param::Arguments;
 use crate::generator::Language;
 use crate::DocumentLabel;
 
@@ -105,6 +108,23 @@ pub struct Unit {
     /// Whether an `<sce:import>` of a document the run reads names it: a
     /// unit of the run, or a standard statechart one of them starts in-line.
     pub imported: bool,
+    /// The instance the unit is, when an import passes its document
+    /// arguments (docs/adr/0166, D6): [`Self::document`] is then its generic,
+    /// and [`Self::identity`] and [`Self::name`] the instance's. `None` for a
+    /// document generated as it is written.
+    pub instance: Option<UnitInstance>,
+}
+
+/// The instance a [`Unit`] is (docs/adr/0166, D6).
+#[derive(Debug, Clone)]
+pub struct UnitInstance {
+    /// The instance as the manifest and the sourcemap name it.
+    pub record: InstanceRecord,
+    /// The arguments that make it, each document they name named by its
+    /// identity ([`crate::forge::type_param::read_anywhere`]): the arguments
+    /// its generation gives its generic as the root's
+    /// ([`crate::forge::type_param::scope`]), wherever the run is.
+    pub arguments: Arguments,
 }
 
 impl Unit {
@@ -224,6 +244,7 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
             document: document.clone(),
             role: PendingRole::Named,
             reached_from: Vec::new(),
+            instance: None,
         })
         .collect();
     let mut seen: BTreeSet<(String, Option<String>)> = BTreeSet::new();
@@ -231,8 +252,15 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
     // Every document an `<sce:import>` of a document read here names, by
     // identity: what a unit's `imported` answers.
     let mut imported: BTreeSet<String> = BTreeSet::new();
+    // The identity of the instance each instance unit's name was first given
+    // to (docs/adr/0166, D6): one name is one unit, so a second instance
+    // under it is refused.
+    let mut instance_units: BTreeMap<String, String> = BTreeMap::new();
     while let Some(next) = pending.pop_front() {
-        let identity = stdlib::identity(Path::new(&next.document));
+        let identity = match &next.instance {
+            Some(instance) => instance.identity.clone(),
+            None => stdlib::identity(Path::new(&next.document)),
+        };
         // A child is generated into its parent's package, so one document is
         // a unit once per package it is started in.
         let package = package_of(&next.role);
@@ -247,47 +275,50 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
             .map_err(refused)?;
         let text = loaded.text();
         let label = DocumentLabel::for_input_path(&next.document);
-        let (kind, name, references) = match crate::classify_document(text) {
-            crate::Pipeline::Forge => {
-                let parsed = crate::forge::parser::parse_forge_with_imports(text, label)
-                    .map_err(|error| refused(loaded.positions.authored(error)))?
-                    .ok_or_else(|| {
-                        refused(Located::new(
-                            ValidationError::WrongPipeline {
-                                kind: crate::forge::model::ForgeKind::Statechart,
-                                pipeline: crate::Pipeline::Forge,
-                            }
-                            .into(),
-                            label.diagnostic_label,
-                            None,
-                            None,
-                        ))
-                    })?;
-                let references = parsed
-                    .imports
-                    .iter()
-                    .map(|import| Reference {
-                        src: import.src.clone(),
-                        line: import.line,
-                        by: By::Import,
-                        read: None,
-                        arguments: !import.arguments.is_empty(),
-                    })
-                    .chain(element_references(text))
-                    .collect();
-                (
-                    UnitKind::Forge,
-                    parsed.document.name().to_string(),
-                    references,
-                )
+        // An instance reads as the document its arguments make, named for its
+        // unit; its own imports are read from its generic's directory.
+        let (kind, name, references) = if let Some(instance) = &next.instance {
+            (
+                UnitKind::Forge,
+                instance.record.unit.clone(),
+                forge_references(&instance.parsed, &instance.text),
+            )
+        } else {
+            match crate::classify_document(text) {
+                crate::Pipeline::Forge => {
+                    let parsed = crate::forge::parser::parse_forge_with_imports(text, label)
+                        .map_err(|error| refused(loaded.positions.authored(error)))?
+                        .ok_or_else(|| {
+                            refused(Located::new(
+                                ValidationError::WrongPipeline {
+                                    kind: crate::forge::model::ForgeKind::Statechart,
+                                    pipeline: crate::Pipeline::Forge,
+                                }
+                                .into(),
+                                label.diagnostic_label,
+                                None,
+                                None,
+                            ))
+                        })?;
+                    (
+                        UnitKind::Forge,
+                        parsed.document.name().to_string(),
+                        forge_references(&parsed, text),
+                    )
+                }
+                // Named as the statechart parser names the machine: the stem
+                // written as an identifier, which its package is named for.
+                crate::Pipeline::Scxml => {
+                    let mut references = statechart_references(text);
+                    read_statechart_arguments(text, label.diagnostic_label, &mut references)
+                        .map_err(|error| refused(loaded.positions.authored(error)))?;
+                    (
+                        UnitKind::Statechart,
+                        crate::model::statechart_machine_name(label.identifier),
+                        references,
+                    )
+                }
             }
-            // Named as the statechart parser names the machine: the stem
-            // written as an identifier, which its package is named for.
-            crate::Pipeline::Scxml => (
-                UnitKind::Statechart,
-                crate::model::statechart_machine_name(label.identifier),
-                statechart_references(text),
-            ),
         };
         // The package this document's children are generated into: its own,
         // or, for a child, the one it was generated into itself.
@@ -331,13 +362,57 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                         ));
                     }
                     // docs/adr/0166, D5 and D6: the unit an import that passes
-                    // arguments names is the instance they make, which step 5
-                    // of the record generates; the importer's own read has
-                    // judged the instance.
-                    if reference.arguments {
-                        return Err(at_site(
-                            crate::forge::instance::unit_not_generated(&reference.src).into(),
-                        ));
+                    // arguments names is the instance they make, read as the
+                    // importer's own read reads it: one unit per instance,
+                    // however many documents import it, named for it.
+                    if !reference.arguments.is_empty() {
+                        let read = crate::forge::import_source::imported_src(
+                            &base,
+                            &reference.src,
+                            &reference.arguments,
+                        )
+                        .map_err(|failure| {
+                            refused(failure.located(|error| {
+                                Located::new(error.into(), site.file.clone(), site.line, site.col)
+                            }))
+                        })?;
+                        if let (Some(instance), Some(parsed)) = (read.source.instance, read.parsed)
+                        {
+                            let unit = instance.record.unit.clone();
+                            match instance_units.get(&unit) {
+                                Some(first) if *first != instance.identity => {
+                                    return Err(at_site(
+                                        GenerateError::InstanceNameCollision {
+                                            unit,
+                                            first: first.clone(),
+                                            second: instance.identity,
+                                        }
+                                        .into(),
+                                    ));
+                                }
+                                Some(_) => {}
+                                None => {
+                                    instance_units.insert(unit, instance.identity.clone());
+                                }
+                            }
+                            imported.insert(instance.identity.clone());
+                            pending.push_back(Pending {
+                                document: as_generated(&source.path),
+                                role: PendingRole::Imported,
+                                reached_from,
+                                instance: Some(Box::new(PendingInstance {
+                                    identity: instance.identity,
+                                    record: instance.record,
+                                    arguments: crate::forge::type_param::read_anywhere(
+                                        &reference.arguments,
+                                        &base,
+                                    ),
+                                    text: read.source.content,
+                                    parsed,
+                                })),
+                            });
+                            continue;
+                        }
                     }
                     let document = as_generated(&source.path);
                     imported.insert(stdlib::identity(Path::new(&document)));
@@ -419,6 +494,7 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                 document,
                 role,
                 reached_from,
+                instance: None,
             });
         }
         let role = match next.role {
@@ -437,6 +513,10 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
             reached_from: next.reached_from,
             reads: loaded.deps,
             imported: false,
+            instance: next.instance.map(|instance| UnitInstance {
+                record: instance.record,
+                arguments: instance.arguments,
+            }),
         });
     }
     for unit in &mut units {
@@ -593,6 +673,20 @@ struct Pending {
     document: String,
     role: PendingRole,
     reached_from: Vec<RelatedSite>,
+    /// The instance an import that passes arguments names of the document,
+    /// which is then its generic. Boxed, as it holds a whole read document.
+    instance: Option<Box<PendingInstance>>,
+}
+
+/// An instance waiting to be read as a unit (docs/adr/0166, D6): its
+/// identity, its record, the arguments that make it, read anywhere, and the
+/// document they make, its text and its read.
+struct PendingInstance {
+    identity: String,
+    record: InstanceRecord,
+    arguments: Arguments,
+    text: String,
+    parsed: ParsedForge,
 }
 
 /// Why a document is waiting to be read.
@@ -648,10 +742,71 @@ struct Reference {
     /// `<stem>.scxml` (`model::ScxmlInvokeInfo::child_document_path`), which
     /// [`reads`] follows. `None` for every other reference.
     read: Option<PathBuf>,
-    /// Whether an `<sce:import>` passes the document it names arguments
-    /// (docs/adr/0166, D3): the unit it names is then that document's
-    /// instance, not the document's own.
-    arguments: bool,
+    /// The arguments an `<sce:import>` passes the document it names
+    /// (docs/adr/0166, D3), as the forge parse reads them: where it passes
+    /// any, the unit it names is that document's instance, not the document's
+    /// own. Empty for every other reference.
+    arguments: Arguments,
+}
+
+/// Every reference of the forge document `parsed`, read from `text`: each
+/// `<sce:import>`, with the arguments it passes, and each element it holds.
+fn forge_references(parsed: &ParsedForge, text: &str) -> Vec<Reference> {
+    parsed
+        .imports
+        .iter()
+        .map(|import| Reference {
+            src: import.src.clone(),
+            line: import.line,
+            by: By::Import,
+            read: None,
+            arguments: import.arguments.clone(),
+        })
+        .chain(element_references(text))
+        .collect()
+}
+
+/// The arguments each `<sce:import>` of a statechart's text passes
+/// (docs/adr/0166, D3), given to the reference written on its row: read as
+/// the statechart's parse reads them ([`crate::forge::parser::parse_imports`]),
+/// on the root and on each in-line child whose imports pass any, and only
+/// there, so a statechart that passes none is read here as it always was. A
+/// text that is not well-formed passes none here; its own generation reports
+/// why.
+fn read_statechart_arguments(
+    text: &str,
+    doc_name: &str,
+    references: &mut [Reference],
+) -> Result<(), Located<ForgeError>> {
+    let Ok(document) = roxmltree::Document::parse(text) else {
+        return Ok(());
+    };
+    let holders = document.descendants().filter(|node| {
+        node.children()
+            .any(|child| is_sce_import(&child) && passes_arguments(&child))
+    });
+    for holder in holders {
+        for import in crate::forge::parser::parse_imports(&holder, doc_name)? {
+            if import.arguments.is_empty() {
+                continue;
+            }
+            if let Some(reference) = references.iter_mut().find(|reference| {
+                reference.by == By::Import
+                    && reference.line == import.line
+                    && reference.src == import.src
+            }) {
+                reference.arguments = import.arguments;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `node` is an `<sce:import>`.
+fn is_sce_import(node: &roxmltree::Node) -> bool {
+    node.is_element()
+        && node.tag_name().name() == "import"
+        && node.tag_name().namespace() == Some(crate::template::SCE_EXT_NS)
 }
 
 /// The element a bounded collection, a queue or a broadcast log holds, which
@@ -681,7 +836,7 @@ fn element_references(text: &str) -> Vec<Reference> {
             line: Some(document.text_pos_at(node.range().start).row),
             by: By::Element,
             read: None,
-            arguments: false,
+            arguments: Arguments::default(),
         });
     }
     found
@@ -710,7 +865,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                     line,
                     by: By::Import,
                     read: None,
-                    arguments: passes_arguments(&node),
+                    arguments: Arguments::default(),
                 });
             }
         } else if tag.name() == "invoke" && tag.namespace() == Some(crate::model::SCXML_NAMESPACE) {
@@ -723,7 +878,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                     line,
                     by: By::StandardChild,
                     read: None,
-                    arguments: false,
+                    arguments: Arguments::default(),
                 });
             } else if let Some((file, read)) = file_child(&node) {
                 found.push(Reference {
@@ -731,7 +886,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                     line,
                     by: By::FileChild,
                     read: Some(read),
-                    arguments: false,
+                    arguments: Arguments::default(),
                 });
             }
             if let Some(entries) = crate::sce_attr::read(&node, "candidates") {
@@ -742,7 +897,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                             line,
                             by: By::Candidate,
                             read: None,
-                            arguments: false,
+                            arguments: Arguments::default(),
                         });
                     }
                 }
@@ -1307,6 +1462,7 @@ mod tests {
             reached_from: Vec::new(),
             reads: Vec::new(),
             imported: true,
+            instance: None,
         };
         assert_eq!(
             forge.directory(Language::Kotlin, Some("com.acme.app")),

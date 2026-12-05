@@ -121,6 +121,7 @@ fn write_sourcemap(dir: &Path, symbols: &[(&str, &str, u32)]) {
                 wcet_us: None,
                 presence: None,
                 requires: None,
+                instance: None,
             },
         );
     }

@@ -867,6 +867,7 @@ mod tests {
             reached_from: Vec::new(),
             reads: Vec::new(),
             imported,
+            instance: None,
         }
     }
 

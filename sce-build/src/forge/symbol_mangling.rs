@@ -36,6 +36,7 @@ use crate::forge::model::{EnumRef, ForgeDocument, SceType};
 use crate::forge::provenance::forge_doc_source_location;
 use crate::forge::value_type::{Bound, DecimalType, MemberSort, TypeOf, WrittenType};
 use crate::model::{Action, SCXMLModel, State, Transition};
+use sha2::Digest as _;
 use std::collections::BTreeMap;
 
 /// C99 §5.2.4.1 fixes 31 significant characters for external identifiers
@@ -218,6 +219,11 @@ pub struct SymbolEntry {
     /// for a node in every variant, for the machine and for a forge body.
     pub presence: Option<crate::presence_condition::CanonicalCondition>,
     pub requires: Option<crate::presence_condition::CanonicalCondition>,
+    /// The instance whose unit the symbol belongs to (docs/adr/0166, D6): the
+    /// generic its body was written in, which [`Self::location`] names, and
+    /// the arguments that made it. `None` for every symbol of a document
+    /// that is no instance.
+    pub instance: Option<crate::forge::instance::InstanceRecord>,
 }
 
 /// Result of a cross-IR collision scan. Holds the offending symbol
@@ -285,6 +291,32 @@ pub fn build_symbol_table(
     Ok(table)
 }
 
+/// The symbols of an instance's unit (docs/adr/0166, D6): its body, keyed by
+/// the unit's name and placed where its generic's root was written, carrying
+/// the instance it belongs to. An instance's text keeps every node of its
+/// generic on the row it was written on, so the generic's rows are the
+/// instance's.
+pub fn instance_symbols(
+    doc: &ForgeDocument,
+    instance: &crate::forge::instance::InstanceRecord,
+) -> BTreeMap<String, SymbolEntry> {
+    let mut table: BTreeMap<String, SymbolEntry> = BTreeMap::new();
+    if let Some(loc) = forge_doc_source_location(doc) {
+        // The first entry of an empty table meets no other.
+        if let Ok(entry) = push_entry(
+            &mut table,
+            forge_doc_name(doc),
+            "",
+            ARTIFACT_FORGE_BODY,
+            loc,
+            None,
+        ) {
+            entry.instance = Some(instance.clone());
+        }
+    }
+    table
+}
+
 /// Insert a single mangled symbol into the table, detecting collisions
 /// against any prior entry, and hand back the entry so a node's walk can
 /// stamp what the node holds of itself. Internal helper — every push goes
@@ -314,6 +346,8 @@ fn push_entry<'t>(
         // Stamped by the walk of a node that carries them.
         presence: None,
         requires: None,
+        // Stamped by `instance_symbols` on an instance's body.
+        instance: None,
     };
     if let Some(prior) = table.get(&mangled) {
         return Err(Box::new(Collision {
@@ -481,6 +515,83 @@ fn forge_doc_name(doc: &ForgeDocument) -> &str {
 /// the injective encoding of the arguments ([`encode_arguments`]).
 pub fn instance_unit_name(generic: &str, arguments: &[CanonicalArgument]) -> String {
     format!("{generic}_{}", encode_arguments(arguments))
+}
+
+/// The significant initial characters C11 keeps of an internal identifier
+/// or a macro name (ISO/IEC 9899:2011, 5.2.4.1). The identifiers of an
+/// instance's unit are internal or have no linkage (docs/adr/0166, D6), so
+/// this is the limit its name is held to.
+pub const C11_INTERNAL_IDENTIFIER_LIMIT: usize = 63;
+
+/// The hex digits of the digest a shortened unit name ends in: 64 bits of
+/// the name's SHA-256.
+const UNIT_NAME_DIGEST_DIGITS: usize = 16;
+
+/// The name the unit of an instance is generated under (docs/adr/0166, D6):
+/// `name`, its generic's name and the encoding of its arguments
+/// ([`instance_unit_name`]), as it is where it fits in
+/// [`C11_INTERNAL_IDENTIFIER_LIMIT`] or the build keeps long identifiers;
+/// and, under `platform.strict_c99_identifiers` (`strict`), a longer one
+/// written as its first characters, `_` and the first 16 hex digits of the
+/// SHA-256 of `name`, 63 characters at most. The prefix keeps no `_` at its
+/// end, so the name holds no `__` where it is cut.
+pub fn unit_name_within_limit(name: &str, strict: bool) -> String {
+    if !strict || name.len() <= C11_INTERNAL_IDENTIFIER_LIMIT {
+        return name.to_string();
+    }
+    let digest: [u8; 32] = sha2::Sha256::digest(name.as_bytes()).into();
+    let digest = crate::generator_witness::hex_encode(&digest);
+    let mut cut = C11_INTERNAL_IDENTIFIER_LIMIT - UNIT_NAME_DIGEST_DIGITS - 1;
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!(
+        "{}_{}",
+        name[..cut].trim_end_matches('_'),
+        &digest[..UNIT_NAME_DIGEST_DIGITS]
+    )
+}
+
+thread_local! {
+    static STRICT_IDENTIFIERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the names this thread's run generates are held to
+/// [`C11_INTERNAL_IDENTIFIER_LIMIT`] (`platform.strict_c99_identifiers`),
+/// until the guard is dropped.
+pub struct IdentifierScope {
+    before: bool,
+}
+
+impl Drop for IdentifierScope {
+    fn drop(&mut self) {
+        STRICT_IDENTIFIERS.with(|strict| strict.set(self.before));
+    }
+}
+
+/// Run with the names of instances' units held to the limit where `strict`,
+/// until the guard is dropped: what a deployment's
+/// `platform.strict_c99_identifiers` says of the run.
+pub fn identifier_scope(strict: bool) -> IdentifierScope {
+    IdentifierScope {
+        before: STRICT_IDENTIFIERS.with(|cell| cell.replace(strict)),
+    }
+}
+
+/// Whether the run holds the names of instances' units to the limit, read
+/// as an input of the generation (docs/adr/0189, D1): recorded in the
+/// recordings open on the thread ([`crate::query::Read::StrictIdentifiers`]),
+/// so an instance made under one rule is not given again under the other.
+pub(crate) fn strict_identifiers() -> bool {
+    let strict = strict_identifiers_now();
+    crate::query::record_with(|| crate::query::Read::StrictIdentifiers { strict });
+    strict
+}
+
+/// [`strict_identifiers`], read without recording anything: how a kept
+/// fact's read of it is verified.
+pub(crate) fn strict_identifiers_now() -> bool {
+    STRICT_IDENTIFIERS.with(std::cell::Cell::get)
 }
 
 /// The injective encoding of an instance's canonical arguments
@@ -1135,6 +1246,42 @@ mod tests {
             );
             assert!(!encoded.contains("__"), "{encoded}");
         }
+    }
+
+    /// docs/adr/0166, D6: a unit's name past the 63 significant characters
+    /// C11 keeps of an internal identifier is held to them where the run asks
+    /// for strict identifiers, as its first characters and a digest of the
+    /// whole, and left whole otherwise.
+    #[test]
+    fn a_long_unit_name_is_held_to_the_limit_under_strict_identifiers() {
+        let long = format!("{}_T1_En6_uint64", "a_generic_with_a_long_name".repeat(3));
+        assert!(long.len() > C11_INTERNAL_IDENTIFIER_LIMIT);
+        assert_eq!(unit_name_within_limit(&long, false), long);
+        let held = unit_name_within_limit(&long, true);
+        assert!(held.len() <= C11_INTERNAL_IDENTIFIER_LIMIT, "{held}");
+        assert!(!held.contains("__"), "{held}");
+        let (prefix, digest) = held.rsplit_once('_').expect("a digest after `_`");
+        assert!(long.starts_with(prefix), "{held}");
+        assert_eq!(digest.len(), UNIT_NAME_DIGEST_DIGITS, "{held}");
+        assert!(
+            digest.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{held}"
+        );
+        // A name with the same first characters is held to another name.
+        assert_ne!(unit_name_within_limit(&format!("{long}x"), true), held);
+        // A name that fits is left as it is.
+        let fits = "orset_union_T1_En6_uint64B13_merge_entries1024_";
+        assert_eq!(unit_name_within_limit(fits, true), fits);
+    }
+
+    #[test]
+    fn the_strict_identifier_scope_holds_until_its_guard_is_dropped() {
+        assert!(!strict_identifiers_now());
+        {
+            let _strict = identifier_scope(true);
+            assert!(strict_identifiers_now());
+        }
+        assert!(!strict_identifiers_now());
     }
 
     #[test]

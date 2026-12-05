@@ -8800,6 +8800,24 @@ impl DeployConfig {
             .collect()
     }
 
+    /// Whether a machine of this deployment holds the build to C's limits on
+    /// identifiers (`platform.strict_c99_identifiers: true`): a name the
+    /// generator makes of others, an instance's unit among them
+    /// (docs/adr/0166, D6), is then held to the 63 significant characters
+    /// C11 gives an internal identifier.
+    pub fn holds_strict_identifiers(&self) -> bool {
+        self.topology
+            .values()
+            .flat_map(|device| device.machines.values())
+            .any(|machine| {
+                machine
+                    .platform
+                    .as_ref()
+                    .and_then(|platform| platform.strict_c99_identifiers)
+                    == Some(true)
+            })
+    }
+
     /// Find the device config that owns a given machine.
     ///
     /// Since devices are a flat `HashMap`, this is O(devices) — fine for
@@ -15152,6 +15170,38 @@ topology:
             .expect("platform parsed");
         assert_eq!(platform.class, PlatformClass::Ap);
         assert_eq!(platform.os, OsKind::Linux);
+    }
+
+    /// docs/adr/0166, D6: a deployment holds the names the generator makes up
+    /// to C11's limit where a machine of it says
+    /// `platform.strict_c99_identifiers: true`, and only there.
+    #[test]
+    fn a_machine_that_asks_for_strict_identifiers_holds_the_deployment_to_them() {
+        let strict = r##"
+version: "1.0"
+topology:
+  host:
+    machines:
+      ap_node:
+        source: ap.scxml
+        platform:
+          class: ap
+          os: linux
+          strict_c99_identifiers: true
+"##;
+        let held = |yaml: &str| {
+            parse_deploy_str(yaml)
+                .expect("the deployment parses")
+                .holds_strict_identifiers()
+        };
+        assert!(held(strict));
+        assert!(!held(&strict.replace(
+            "strict_c99_identifiers: true",
+            "strict_c99_identifiers: false"
+        )));
+        assert!(!held(
+            &strict.replace("          strict_c99_identifiers: true\n", "")
+        ));
     }
 
     #[test]
