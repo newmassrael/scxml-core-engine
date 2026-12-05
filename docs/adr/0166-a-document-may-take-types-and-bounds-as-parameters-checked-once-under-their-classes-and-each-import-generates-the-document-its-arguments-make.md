@@ -4,8 +4,9 @@
   to, after an independent review; amended on acceptance as listed in "Amended on acceptance".
 - Built: steps 1 to 3 of "Order of work" (`SCE_FORGE.md` §3.7; the grammar, the three declarations, the three
   arguments and the command line's flags, with the codes of step 2; the check once of D4, with the codes of step 3,
-  as "Decided while building" says). Until step 4 makes an instance, a generic and every import of one are refused by
-  name (`generate/unsupported-feature`) where they would be generated.
+  as "Decided while building" says), and of step 4 the computed condition of data independence of D7, which no
+  verdict reads yet. Until step 4 makes an instance, a generic and every import of one are refused by name
+  (`generate/unsupported-feature`) where they would be generated.
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted)
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer needs, Rust by
@@ -947,6 +948,49 @@ Step 3, the check once (D4). Each fork was decided by the textbook structure abo
    by; comparing records by their documents' identity needs both resolved, which the elaboration of step 4 does.
 9. **A record holds `key`** where it is flat in the importer's scope (`type_scope`): each field an integer, a bool, an
    enum or a bounded text.
+
+Step 4, the computed condition of data independence (D7), built before the elaboration of the same step and read by
+no verdict until ADR 0156 D5 states its threshold. Each fork was decided by the textbook structure above and is
+recorded here.
+
+1. **What it is and where it is asked.** `sce-build/src/forge/data_independence.rs`: `conditions` gives each type
+   parameter of a generic one of `Moved`, `MovedAndCompared` and `Neither`, the last with the first operation that
+   makes it so, its file and line, a sentence, and the imports it is reached through. It is a function of a
+   `ParsedForge`, the text it was read from and the directory its imports are read from, and no field of the
+   forge-AST: the AST carries no result of the check once, and the condition needs the imports, which the reader does
+   not hold.
+2. **One walk of the operations.** The check once's walk of an algorithm's body (`check_once::Generic::reach`) is
+   the one both read: the check once follows the parameters of no numeric class, whose operations it holds to the
+   classes, and judges a numeric one at each member; the condition follows every parameter. The positions are read
+   the same way, by the table's sites (`check_once::sites`), and the calls of an algorithm parameter by the reading
+   the reader's rule of a use makes (`type_param::algorithms_called`).
+3. **Compared, and beyond.** `===` and `!==` compare, and so does a map or a set whose key or element is the
+   parameter, in any type the document writes: the structure tells its keys apart by equality (ADR 0108 D1), so its
+   holder relies on equality whether or not its body reads it. Every other operation the walk reports meets neither:
+   a number's arithmetic, order and bits; `_x.types.$W.bits`, which makes what the generic does depend on which type
+   it is given, and `.min` and `.max`, constants of the type; a field read, an index, a condition, a loop over a
+   value, an argument of a builtin.
+4. **An algorithm parameter.** A call of one whose signature names `$T`, in its parameters or its return at any
+   depth, meets neither, and so does its hand-on to an import as an algorithm argument, a use D1 counts, since the
+   import calls it.
+5. **CBOR.** A CBOR codec imported at an argument that holds `$T` meets neither at the import, without reading the
+   codec, and a CBOR codec's own entry that holds its parameter meets neither there: each reads and writes the value's
+   bytes.
+6. **Through an import.** An import of another generic at an argument that holds `$T`, anywhere in its type, carries
+   to `$T` what that generic does with the parameter the argument is given to: an operation on a value of a type that
+   holds `$T` reaches `$T` in kind (an equality of lists compares their elements). The imported document is read as
+   the generic it is (`ImportSource::read` and the reader), never as the instance its arguments make, since the
+   condition is the generic's; one that cannot be read or is refused is refused there, since the condition depends on
+   it. The condition is the join, in the order moved, compared, neither, over every pair of a generic and a parameter
+   reachable through the imports, each generic summarised once by its path: a reachability, so imports that reach each
+   other end with no fixed point to iterate. The witness is the first operation met depth first, in the order the
+   imports are written.
+7. **A literal is no operation of the walk.** The walk follows the values of a parameter, and a literal is not one: a
+   literal lands in a value of a numeric parameter (a local's `init`, a return, an operand of `===`) where the typing
+   of the body would see it, which the check once does at each member and not with the parameter abstract. So a
+   constant of a numeric parameter's type is read as the operation it stands in: `x === 0` compares. Whether a
+   constant of the type moves the threshold is a reading of the theorem (Lazic 1999), which ADR 0156 D5 makes before
+   any verdict reads the condition, and the walk reads a literal where that reading needs it.
 
 ## Sources
 
