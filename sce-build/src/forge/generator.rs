@@ -48,13 +48,15 @@ mod rust_table;
 mod rust_test_tables;
 mod rust_test_template;
 mod rust_view;
-// A seam's Kani harness and the names its reader reads a body by are written
-// only for the native `formal` reader (`sce_build::formal`), which no wasm
-// build holds.
+// A seam's Kani harness, a pure seam's Verus specification and the names its
+// reader reads a body by are written only for the native `formal` reader
+// (`sce_build::formal`), which no wasm build holds.
 mod seam_contract;
 #[cfg(not(target_arch = "wasm32"))]
 mod seam_harness;
 mod seam_interface;
+#[cfg(not(target_arch = "wasm32"))]
+mod seam_verus;
 pub(crate) use seam_interface::seam_caller_names;
 mod source_notation;
 mod swift_codec;
@@ -77,6 +79,8 @@ pub use seam_harness::{BodyFields, HarnessTarget, HARNESS_MODULE};
 pub(crate) use seam_interface::seam_rust_names;
 #[cfg(not(target_arch = "wasm32"))]
 pub use seam_interface::{SeamBelowNames, SeamRustNames};
+#[cfg(not(target_arch = "wasm32"))]
+pub use seam_verus::{VerusOperation, VerusTarget};
 
 /// A replay scenario as a C11 table, for an image that reads no file
 /// (docs/adr/0110, D3 item 3).
@@ -32342,6 +32346,28 @@ pub(crate) fn render_rust_seam_harness(
         options,
     )?;
     seam_harness::render_seam_harness_rust(&env, m, imports, enums, target, below)
+}
+
+/// The Verus specification of `target`, an implementation of the pure seam
+/// `m` (docs/adr/0170, D4, and the amendment in order step 7), rendered from
+/// `forge/rust/seam_verus.rs.jinja2` with the seam's imports resolved for
+/// Rust.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn render_rust_seam_verus(
+    template_dir: &Path,
+    options: &crate::ForgeCompileOptions,
+    m: &SeamModel,
+    imports: &[ImportContext],
+    target: &VerusTarget,
+) -> Result<String, ForgeError> {
+    let mut env = generator::new_env();
+    load_forge_templates(
+        &mut env,
+        &template_dir.join("forge/rust"),
+        crate::generator::Language::Rust,
+        options,
+    )?;
+    seam_verus::render_seam_verus_rust(&env, m, imports, target)
 }
 
 /// Generate Rust code with cross-file import support.
