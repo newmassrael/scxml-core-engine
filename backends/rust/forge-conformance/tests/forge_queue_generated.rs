@@ -616,7 +616,7 @@ fn a_spent_arena_refuses_the_segment_and_the_event_comes_back() {
 fn the_locked_ring_module_evicts_the_oldest_and_delivers_what_it_held_once_closed() {
     assert_eq!(locked::CAPACITY, 4);
     assert_eq!(locked::ON_FULL, "evict-oldest");
-    assert!(locked::CLOSABLE);
+    const { assert!(locked::CLOSABLE) };
     assert_eq!(locked::DECLARED_PROGRESS, "blocking");
     assert_eq!(locked::PUSH_PROGRESS, "blocking");
     assert_eq!(locked::POP_PROGRESS, "blocking");
@@ -684,7 +684,7 @@ fn the_locked_ring_module_is_a_static_that_threads_push_into() {
 fn the_sequential_ring_module_drops_the_newest_and_drains_in_order() {
     assert_eq!(sequential::CAPACITY, 3);
     assert_eq!(sequential::ON_FULL, "drop-newest");
-    assert!(!sequential::CLOSABLE);
+    const { assert!(!sequential::CLOSABLE) };
     assert_eq!(sequential::PUSH_PROGRESS, "wait-free");
     assert_eq!(sequential::POP_PROGRESS, "wait-free");
     assert_eq!(sequential::ALGORITHM, "sequential ring");
