@@ -924,10 +924,24 @@ pub struct Action {
     pub key: String,
     /// `<sce:put outcome>` and `<sce:remove outcome>` (docs/adr/0108, D4): the
     /// variable of the standard outcome enum the statement writes what it did
-    /// to, a full map among it. Empty where the statement names none, and on
-    /// every other action.
+    /// to, a full map among it; and `<sce:append outcome>` (docs/adr/0157, D4),
+    /// the variable of `sce:std/collection/append_outcome.scxml` an append
+    /// writes what it did to, a full, dropped or evicted append among it. Empty
+    /// where the statement names none, and on every other action.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub outcome: String,
+    /// `<sce:append on-full>` (docs/adr/0157, D4): what an append to a full
+    /// list does, `refuse`, `drop-newest` or `evict-oldest`, as written.
+    /// Empty where the append names none, which is `refuse`, and on every
+    /// other action.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub on_full: String,
+    /// `<sce:append limit>` (docs/adr/0157, D4): the integer expression an
+    /// append's list is full at for this statement, evaluated once before it.
+    /// Empty where the append names none, and the list is full at its bound,
+    /// and on every other action.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub limit: String,
     /// `<sce:call>` (docs/adr/0108, D6 items 2 and 3): the arguments the call
     /// hands its algorithm to write in place, read from the callee where the
     /// document's imports are resolved
@@ -1298,7 +1312,7 @@ impl Action {
                 "params",
             ],
             "raise" => &["event"],
-            "sce_append" => &["location", "expr"],
+            "sce_append" => &["location", "expr", "on_full", "limit", "outcome"],
             "sce_call" => &["expr", "location"],
             "sce_clear" => &["location"],
             "sce_put" => &["location", "key", "expr", "outcome"],

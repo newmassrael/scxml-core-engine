@@ -2269,6 +2269,15 @@ name = "a_map_variable_is_judged_by_the_checker_and_generated_by_the_lanes_that_
 path = "tests/a_map_variable_is_judged_by_the_checker_and_generated_by_the_lanes_that_lower_it.rs"
 required-features = ["cli"]
 
+# A statechart's append that declares what it does when its list is full is judged by the
+# checker, lowered for the Interpreter, and refused by name on every generated lane until the
+# ring an evict-oldest append holds its list in lands on it (docs/adr/0157, D4). It runs
+# `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "an_append_declares_what_it_does_when_its_list_is_full"
+path = "tests/an_append_declares_what_it_does_when_its_list_is_full.rs"
+required-features = ["cli"]
+
 # A statechart's `<sce:call>` of an algorithm that writes a map in place is judged by the checker
 # and refused by name on every lane until the call is lowered (docs/adr/0108, D6 item 2). It runs
 # `sce-codegen`, so it carries the `cli` gate.

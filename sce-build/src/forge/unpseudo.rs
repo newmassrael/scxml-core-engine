@@ -4668,6 +4668,30 @@ fn parse_scxml_action_body(
         a.action_type = "sce_append".to_string();
         a.location = undo(target, line.number)?;
         a.expr = undo(expr, line.number)?;
+    } else if let Some(target) = t
+        .strip_prefix("append ")
+        .and_then(|rest| rest.strip_suffix(':'))
+        .filter(|target| !target.is_empty() && !target.contains(' '))
+    {
+        // `append <list>:`, an append that declares what it does when its list
+        // is full (docs/adr/0157, D4): the list one place with no space in it,
+        // and each of the rest a clause of its own.
+        a.action_type = "sce_append".to_string();
+        a.location = undo(target, line.number)?;
+        for k in kids {
+            match split_clause(k.text) {
+                ("expr", v) => a.expr = undo(v, k.number)?,
+                ("on-full", v) => a.on_full = undo(v, k.number)?,
+                ("limit", v) => a.limit = undo(v, k.number)?,
+                ("outcome", v) => a.outcome = undo(v, k.number)?,
+                (other, _) => {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: format!("`{other}` is not an append clause"),
+                    })
+                }
+            }
+        }
     } else if let Some(([text, read, location, refusal], by_codec)) =
         t.strip_prefix("lift ").and_then(|rest| {
             // `lift <text> as <schema> into <location> else <refusal>`, or `by

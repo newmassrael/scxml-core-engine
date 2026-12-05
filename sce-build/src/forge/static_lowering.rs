@@ -2272,6 +2272,45 @@ pub struct NestedWrite<'a> {
     pub full: &'a str,
 }
 
+/// The list an `<sce:append>` that declares what it does when full writes
+/// ([`PolicyAppend`]).
+#[derive(Clone, Copy)]
+pub enum AppendedList<'a> {
+    /// A list variable, as the target names it.
+    Variable(&'a str),
+    /// A list held at a key of a map, or in a field of a record held there
+    /// (docs/adr/0108, D12), as the walk lowered the place.
+    Held(&'a NestedWrite<'a>),
+}
+
+/// An `<sce:append>` that declares a full policy other than `refuse`, a
+/// limit or an outcome (docs/adr/0157, D4), as the walk lowered it, for a
+/// target to spell ([`StaticTarget::policy_append`]). The list is full for
+/// this statement when it holds [`Self::limit`] elements, or its bound where
+/// no limit is written; a limit outside one to the bound appends nothing and
+/// fails the statement, whatever the outcome. A full list under `refuse`
+/// appends nothing, and fails the statement where no outcome is named; under
+/// `drop-newest` the value is dropped; under `evict-oldest` the oldest
+/// elements are removed until the list holds one fewer than the limit, and the
+/// value is appended. The value is computed only where it is appended.
+pub struct PolicyAppend<'a> {
+    /// The list written.
+    pub list: AppendedList<'a>,
+    /// The list's bound, the most elements its type holds.
+    pub capacity: u32,
+    /// The value appended, lowered as the list's element takes it.
+    pub value: &'a str,
+    /// What an append to a full list does.
+    pub on_full: crate::forge::model::QueueOnFull,
+    /// The limit, lowered as an integer expression read once before the
+    /// append; `None` where none is written.
+    pub limit: Option<&'a str>,
+    /// The variable of `sce:std/collection/append_outcome.scxml` the append
+    /// writes what it did to, as the target names it; `None` where none is
+    /// named.
+    pub outcome: Option<&'a str>,
+}
+
 /// What a `<foreach>` over a list, a map or a set held at a key of a map
 /// walks (docs/adr/0108, D12 rule 8), as a target spells it
 /// ([`StaticTarget::nested_walk`]).
@@ -4092,6 +4131,22 @@ pub trait StaticTarget {
     /// refuses before the walk.
     fn nested_append(&self, _at: &NestedWrite<'_>, _capacity: u32, _value: &str) -> Option<String> {
         None
+    }
+    /// The statement an `<sce:append>` that declares a full policy other than
+    /// `refuse`, a limit or an outcome lowers to ([`PolicyAppend`],
+    /// docs/adr/0157, D4), failing the statement where it appends nothing
+    /// under `refuse` with no outcome named, or reads a limit outside one to
+    /// the bound. `None` for a target that lowers none yet, which refuses one
+    /// by name before anything is lowered ([`append_policy_not_lowered`]).
+    fn policy_append(&self, _append: &PolicyAppend<'_>) -> Option<String> {
+        None
+    }
+    /// Whether this target lowers an `<sce:append>` that declares a full
+    /// policy other than `refuse`, a limit or an outcome
+    /// ([`Self::policy_append`]), asked before the walk lowers the limit and
+    /// the value, so the refusal names the policy and not a part of it.
+    fn lowers_append_policy(&self) -> bool {
+        false
     }
     /// The statement an `<sce:clear>` of the list, the map or the set at the
     /// end of `at`'s path lowers to (docs/adr/0108, D12): the value held there
@@ -9932,6 +9987,7 @@ fn lowered_path<'p>(
 /// anything is written (rule 3).
 fn nested_append(
     action: &Action,
+    policy: Option<crate::forge::model::QueueOnFull>,
     ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
@@ -9964,21 +10020,111 @@ fn nested_append(
     let path = steps.path();
     let root = written.variable.id.as_str();
     let construct = format!("<sce:append target='{list}'>");
+    let at = NestedWrite {
+        root: renames.get(root).copied().unwrap_or(root),
+        path: &path,
+        place: &written.place,
+        types: ctx.value_scope,
+        absent: &absent_key(rewrites, &construct),
+        failed: &execution_failure(rewrites, &construct),
+        full: &append_overflow(rewrites, list, max.max),
+    };
+    // docs/adr/0157, D4: one that declares what it does when its list is full
+    // is a policy's append through the place, which the walk asked the target
+    // for before lowering anything of it.
+    let Some(on_full) = policy else {
+        return target
+            .nested_append(&at, max.max, &value.text)
+            .ok_or_else(|| nested_place_not_lowered(&element, target.name()));
+    };
+    let limit = lowered_limit(action, ctx, lower)?;
     target
-        .nested_append(
-            &NestedWrite {
-                root: renames.get(root).copied().unwrap_or(root),
-                path: &path,
-                place: &written.place,
-                types: ctx.value_scope,
-                absent: &absent_key(rewrites, &construct),
-                failed: &execution_failure(rewrites, &construct),
-                full: &append_overflow(rewrites, list, max.max),
-            },
-            max.max,
-            &value.text,
-        )
-        .ok_or_else(|| nested_place_not_lowered(&element, target.name()))
+        .policy_append(&PolicyAppend {
+            list: AppendedList::Held(&at),
+            capacity: max.max,
+            value: &value.text,
+            on_full,
+            limit: limit.as_ref().map(|limit| limit.text.as_str()),
+            outcome: appended_outcome(action, renames),
+        })
+        .ok_or_else(|| append_policy_not_lowered(action, target.name()))
+}
+
+/// The limit an `<sce:append>` names, lowered as the integer expression it is,
+/// in the type it was judged to have (docs/adr/0157, D4); `None` where it
+/// names none.
+fn lowered_limit(
+    action: &Action,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    lower: &dyn Fn(&str, InferredType) -> Result<Receiving, GenerateError>,
+) -> Result<Option<Receiving>, GenerateError> {
+    let written = action.limit.trim();
+    if written.is_empty() {
+        return Ok(None);
+    }
+    let ty = crate::forge::expr::infer_expr_type(written, ctx).unwrap_or(InferredType::Unknown);
+    lower(written, ty).map(Some)
+}
+
+/// The variable an `<sce:append>` writes what it did to (docs/adr/0157, D4), as
+/// the target names it; `None` where it names none.
+fn appended_outcome<'a>(
+    action: &'a Action,
+    renames: &HashMap<&'a str, &'a str>,
+) -> Option<&'a str> {
+    let written = action.outcome.trim();
+    (!written.is_empty()).then(|| renames.get(written).copied().unwrap_or(written))
+}
+
+/// What an `<sce:append>` declares it does when its list is full
+/// (docs/adr/0157, D4): `None` for the append every target lowers
+/// ([`StaticTarget::append`]), which declares no limit and no outcome and
+/// whose full policy is `refuse`, written or not; and the policy otherwise,
+/// which [`StaticTarget::policy_append`] spells. A word that names no policy
+/// was refused by the checker, and is refused here by name all the same.
+fn declared_policy(
+    action: &Action,
+) -> Result<Option<crate::forge::model::QueueOnFull>, GenerateError> {
+    use crate::forge::model::QueueOnFull;
+    let written = action.on_full.trim();
+    let on_full = if written.is_empty() {
+        QueueOnFull::Refuse
+    } else {
+        QueueOnFull::from_word(written).ok_or_else(|| {
+            GenerateError::unsupported(format!(
+                "<sce:append target='{}' on-full='{written}'>: on-full is refuse, drop-newest or \
+                 evict-oldest (docs/adr/0157, D4)",
+                action.location.trim()
+            ))
+        })?
+    };
+    let plain =
+        on_full.is_refuse() && action.limit.trim().is_empty() && action.outcome.trim().is_empty();
+    Ok((!plain).then_some(on_full))
+}
+
+/// The refusal of an `<sce:append>` that declares a full policy other than
+/// `refuse`, a limit or an outcome (docs/adr/0157, D4) on a target that lowers
+/// none yet ([`StaticTarget::lowers_append_policy`]): the list such an append
+/// writes is held as a ring with a start index once any append to it may
+/// evict, and each generated lane lowers the three with that ring.
+fn append_policy_not_lowered(action: &Action, lang: &str) -> GenerateError {
+    let declared: String = [
+        ("on-full", &action.on_full),
+        ("limit", &action.limit),
+        ("outcome", &action.outcome),
+    ]
+    .into_iter()
+    .filter(|(_, value)| !value.trim().is_empty())
+    .map(|(attribute, value)| format!(" {attribute}='{}'", value.trim()))
+    .collect();
+    GenerateError::unsupported(format!(
+        "<sce:append target='{}'{declared}>: an append that declares its full policy, a limit or \
+         an outcome has no {lang} lowering yet; the Interpreter's lowering holds one, and each \
+         generated lane's lands with the ring an evict-oldest append holds its list in \
+         (docs/adr/0157, D4)",
+        action.location.trim()
+    ))
 }
 
 /// The statement that raises `error.execution` for an `<sce:append>` to the
@@ -29648,12 +29794,29 @@ fn lower_action(
         "sce_append" => {
             reads_payload = reads(&action.expr);
             let list = action.location.trim();
+            // docs/adr/0157, D4: an append that declares what it does when its
+            // list is full is lowered by a target that holds one, and refused
+            // by name, before anything of it is lowered, by every other.
+            let policy = declared_policy(action)?;
+            if policy.is_some() {
+                if !target.lowers_append_policy() {
+                    return Err(append_policy_not_lowered(action, lang));
+                }
+                reads_payload |= reads(&action.limit);
+            }
             // A list held at a key of a map, or in a field of a record held
             // there, is appended to through its place (docs/adr/0108, D12).
             if !rewrites.lists.contains_key(list) {
                 reads_payload |= reads(&action.location);
-                action.native_code =
-                    nested_append(action, ctx, renames, rewrites, &lower, &lower_bounded)?;
+                action.native_code = nested_append(
+                    action,
+                    policy,
+                    ctx,
+                    renames,
+                    rewrites,
+                    &lower,
+                    &lower_bounded,
+                )?;
                 action.native_fails = true;
                 rewrites.note_element(action.spellings.get("target"), &action.native_code);
                 return Ok(reads_payload);
@@ -29742,15 +29905,29 @@ fn lower_action(
                 }
             };
             let name = renames.get(list).copied().unwrap_or(list);
-            let overflow = append_overflow(rewrites, list, *capacity);
-            action.native_code = target.append(
-                name,
-                *capacity,
-                &value.text,
-                value.can_fail,
-                &overflow,
-                &failed(format!("<sce:append target='{list}'>")),
-            );
+            action.native_code = match policy {
+                None => target.append(
+                    name,
+                    *capacity,
+                    &value.text,
+                    value.can_fail,
+                    &append_overflow(rewrites, list, *capacity),
+                    &failed(format!("<sce:append target='{list}'>")),
+                ),
+                Some(on_full) => {
+                    let limit = lowered_limit(action, ctx, &lower)?;
+                    target
+                        .policy_append(&PolicyAppend {
+                            list: AppendedList::Variable(name),
+                            capacity: *capacity,
+                            value: &value.text,
+                            on_full,
+                            limit: limit.as_ref().map(|limit| limit.text.as_str()),
+                            outcome: appended_outcome(action, renames),
+                        })
+                        .ok_or_else(|| append_policy_not_lowered(action, lang))?
+                }
+            };
             action.native_fails = true;
             // The whole element, for a target that rewrites the document
             // itself: its statement is the element that does the append, and

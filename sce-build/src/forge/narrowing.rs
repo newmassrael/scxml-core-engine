@@ -389,7 +389,8 @@ pub trait Statement: Sized {
 }
 
 /// A `sce-static` statechart's executable content: an `<assign>`, an
-/// `<sce:append>` and an `<sce:clear>` write their location, a `<send>` that
+/// `<sce:append>` and an `<sce:clear>` write their location (and an append
+/// its outcome), a `<send>` that
 /// names an `idlocation` writes the id there, and a `<script>` (a native block,
 /// the one this data model admits) may write anything. An `<invoke>`'s
 /// `idlocation` is written when the invocation starts, at the end of a
@@ -399,7 +400,13 @@ impl Statement for Action {
     fn writes(&self, into: &mut Writes) {
         match self.action_type.as_str() {
             // A `<sce:render>` replaces its location whole (docs/adr/0087).
-            "assign" | "sce_append" | "sce_clear" | "sce_render" => into.write(&self.location),
+            "assign" | "sce_clear" | "sce_render" => into.write(&self.location),
+            // An append writes its list, and its outcome where it names one
+            // (docs/adr/0157, D4).
+            "sce_append" => {
+                into.write(&self.location);
+                into.write(&self.outcome);
+            }
             // A put and a remove write their map, and their outcome where they
             // name one (docs/adr/0108, D3 and D4).
             "sce_put" | "sce_remove" => {

@@ -4195,10 +4195,40 @@ fn render_scxml_action_body(a: &crate::model::Action, traced: &Traced<'_>, out: 
         "send" => render_send(a, out),
         // A `sce-static` list's statements, in the form an algorithm's
         // `<sce:append>` already renders — one statement, one spelling.
-        "sce_append" => out.line_of(vec![
-            Part::Word(Word::Append),
-            Part::Text(format!("{} <- {}", text(&a.location), text(&a.expr))),
-        ]),
+        "sce_append" if a.on_full.is_empty() && a.limit.is_empty() && a.outcome.is_empty() => out
+            .line_of(vec![
+                Part::Word(Word::Append),
+                Part::Text(format!("{} <- {}", text(&a.location), text(&a.expr))),
+            ]),
+        // docs/adr/0157, D4: an append that declares what it does when its list
+        // is full names the list alone, and its value, its policy, its limit and
+        // its outcome each stand last on a line of their own, as a map's write
+        // does, since a value or a limit is an expression and may hold any word.
+        "sce_append" => {
+            out.line_of(vec![
+                Part::Word(Word::Append),
+                Part::Text(text(&a.location).into_owned()),
+                Part::Glued(":".into()),
+            ]);
+            out.nested(|out| {
+                out.line_of(vec![
+                    Part::Word(Word::Expr),
+                    Part::Text(text(&a.expr).into_owned()),
+                ]);
+                if !a.on_full.is_empty() {
+                    out.line(&format!("on-full {}", text(&a.on_full)));
+                }
+                if !a.limit.is_empty() {
+                    out.line(&format!("limit {}", text(&a.limit)));
+                }
+                if !a.outcome.is_empty() {
+                    out.line_of(vec![
+                        Part::Word(Word::Outcome),
+                        Part::Text(text(&a.outcome).into_owned()),
+                    ]);
+                }
+            });
+        }
         "sce_clear" => out.line_of(vec![
             Part::Word(Word::Clear),
             Part::Text(text(&a.location).into_owned()),

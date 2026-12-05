@@ -14492,6 +14492,27 @@ fn parse_algorithm_stmt(
         "append" => {
             let target = require_attr(node, "target", "<sce:append>", doc_name)?;
             let expr = require_attr(node, "expr", "<sce:append>", doc_name)?;
+            // docs/adr/0157, D4: a full policy, a limit and an outcome are a
+            // statechart list's append's. An algorithm's append fills a buffer
+            // its own bound holds, which declares none of them.
+            if let Some((attr, value)) = ["on-full", "limit", "outcome"]
+                .into_iter()
+                .find_map(|attr| node.attribute(attr).map(|value| (attr, value)))
+            {
+                return Err(located(
+                    node,
+                    doc_name,
+                    ValidationError::AttributeRuleViolated {
+                        element: format!("<sce:append target=\"{target}\">"),
+                        attr: attr.into(),
+                        value: value.into(),
+                        rule: "omitted: on-full, limit and outcome declare what a statechart's \
+                               append does when its list is full (docs/adr/0157, D4), and an \
+                               algorithm's append fills a buffer, which declares none of them"
+                            .into(),
+                    },
+                ));
+            }
             Ok(AlgorithmStmt::Append {
                 target,
                 target_spelling: AttributeSpelling::of(node, None, "target"),
@@ -17048,18 +17069,16 @@ fn parse_queue(
         None => (QueueOnFull::Refuse, None),
         Some(node) => {
             let text = node.text().unwrap_or("").trim();
-            let on_full = match text {
-                "refuse" => QueueOnFull::Refuse,
-                "drop-newest" => QueueOnFull::DropNewest,
-                "evict-oldest" => QueueOnFull::EvictOldest,
-                other => {
+            let on_full = match QueueOnFull::from_word(text) {
+                Some(on_full) => on_full,
+                None => {
                     return Err(located(
                         &node,
                         diag,
                         ValidationError::InvalidAttribute {
                             element: "<sce:on-full>".into(),
                             attr: "body text".into(),
-                            value: other.to_string(),
+                            value: text.to_string(),
                             allowed: vec![
                                 "refuse".into(),
                                 "drop-newest".into(),

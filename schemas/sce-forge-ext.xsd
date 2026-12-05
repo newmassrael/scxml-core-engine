@@ -2929,11 +2929,24 @@
     by its static type — a `uint8` value pushes one byte, a `bytes` value
     extends the buffer. Index writes (`buf[i]=x`) are deliberately excluded;
     `<sce:append>` is the only buffer-mutation statement.
+
+    In a `sce-static` statechart the element appends to a list variable, or
+    to a list held at a key of a map, and may declare what it does when the
+    list is full (docs/adr/0157, D4): `on-full` is `refuse` (the default),
+    `drop-newest` or `evict-oldest`; `limit` an integer expression, the
+    list's capacity for this append, evaluated once before it; `outcome` a
+    variable of the standard enum `sce:std/collection/append_outcome.scxml`
+    the append writes what it did to. The words and the types are the
+    checker's to judge (scxml/static-datamodel-rule), and an algorithm's
+    append, which fills a buffer, declares none of the three.
   -->
   <xs:element name="append">
     <xs:complexType>
       <xs:attribute name="target" type="xs:string" use="required"/>
       <xs:attribute name="expr" type="xs:string" use="required"/>
+      <xs:attribute name="on-full" type="xs:string"/>
+      <xs:attribute name="limit" type="xs:string"/>
+      <xs:attribute name="outcome" type="xs:NCName"/>
     </xs:complexType>
   </xs:element>
 
