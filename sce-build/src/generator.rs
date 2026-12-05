@@ -6489,6 +6489,11 @@ fn render_kotlin(
         accepts_simulated_host => native.has_duty || model.any_child_states_duties(),
         native_actions_defs => &native.interface_def,
         native_actions_interface => &native.interface_name,
+        // docs/adr/0156, D17: the host a machine whose trace port is set calls
+        // in place of its own, which tells each act to the step that makes it,
+        // and the events whose data its run trace says.
+        native_actions_trace_calls => &native.trace_calls_def,
+        trace_data_events => crate::formal::document_model::events_with_data(model),
         // docs/SCE_TEST_PROFILE.md §12.3: the doors a test component's machine
         // reaches its runtime through, which the component the runtime drives
         // registers and delivers the snapshot by.

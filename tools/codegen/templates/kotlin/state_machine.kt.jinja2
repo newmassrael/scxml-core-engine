@@ -134,6 +134,10 @@ object {{ machine_name }}Transitions {
 {% if has_native_actions %}
 // ── W3C SCXML G.7: `<sce:action>` host dispatch ───────────────────────
 {{ native_actions_defs }}
+{% if native_actions_trace_calls %}
+
+{{ native_actions_trace_calls }}
+{% endif %}
 {% endif %}
 {% if host_invoker_defs %}
 // ── SCE Accepted Subset 2.12: typed host-run invoke interface ─────────
@@ -248,7 +252,11 @@ class {{ machine_name }}StateMachine(
      * so it stays in the same position whether or not this machine also
      * takes a script engine.
      */
+{% if native_actions_trace_calls %}
+    actions: {{ native_actions_interface }},
+{% else %}
     private val actions: {{ native_actions_interface }},
+{% endif %}
 {% endif %}
 {% for ctx in model.context_objects %}
     val {{ ctx.id | to_camel_case }}: {{ ctx.kt_type if ctx.kt_type else 'Any' }},
@@ -293,6 +301,33 @@ class {{ machine_name }}StateMachine(
     init {
         bindRootSessionId(sessionId)
     }
+{% endif %}
+{% if native_actions_trace_calls %}
+
+    /**
+     * The host every act is handed to: the one this machine was built with, or,
+     * while a trace port is set, one that tells each act to the step that makes
+     * it and hands it on (docs/adr/0156, D17).
+     */
+    private var actions: {{ native_actions_interface }} = actions
+
+    override fun tellTraceCalls(tell: ((String, String?) -> Unit)?) {
+        actions = Traced{{ native_actions_interface }}.told(actions, tell)
+    }
+{% endif %}
+{% set traced_data = namespace(any=false) %}
+{% for event_name in trace_data_events if event_name in model.events %}{% set traced_data.any = true %}{% endfor %}
+{% if traced_data.any %}
+
+    // docs/adr/0156, D17: the events whose data the document's model gives a
+    // type, whose delivery's data a run trace says.
+    private val sceTracedDataEvents: Set<{{ machine_name }}Event> = setOf(
+{% for event_name in trace_data_events if event_name in model.events %}
+        {{ machine_name }}Event.{{ event_name | to_event_ref }},
+{% endfor %}
+    )
+
+    override fun tracesEventData(event: {{ machine_name }}Event): Boolean = event in sceTracedDataEvents
 {% endif %}
 {% if has_native_duties %}
 
@@ -725,13 +760,22 @@ SavedValues.of({{ name }})
    JVM method holds (dispatch.kt.jinja2). The order is the declaration order;
    a restore still reads every value before it writes any. #}
 {% set saved_parts = static_fields | batch(kotlin_method_items) | list %}
-    fun save(wallNowMs: Long): SavedState {
+    fun save(wallNowMs: Long): SavedState = savedState(savedShape, savedVariables(), wallNowMs)
+
+    /**
+     * Each `<data>` by its id with its value in the saved form, in declaration
+     * order: what a saved state holds of the variables, and what a run trace says
+     * of them once a step is over (docs/adr/0156, D17).
+     */
+    private fun savedVariables(): LinkedHashMap<String, Any?> {
         val variables = LinkedHashMap<String, Any?>()
 {% for part in saved_parts %}
         saveVariablesPart{{ loop.index0 }}(variables)
 {% endfor %}
-        return savedState(savedShape, variables, wallNowMs)
+        return variables
     }
+
+    override fun traceDatamodel(): String? = Json.write(savedVariables())
 {% for part in saved_parts %}
 
     private fun saveVariablesPart{{ loop.index0 }}(variables: MutableMap<String, Any?>) {

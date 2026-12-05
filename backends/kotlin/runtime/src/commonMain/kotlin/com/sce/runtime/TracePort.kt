@@ -50,6 +50,19 @@ data class TraceFired(
 )
 
 /**
+ * A call of the host a step made (an `<sce:action>`), as the machine told it
+ * (docs/adr/0156, D17).
+ *
+ * @param name The act's name, as the document writes it
+ * @param arguments The JSON object of its arguments in the saved form, `null`
+ *   for an act of no argument
+ */
+data class TraceCall(
+    val name: String,
+    val arguments: String? = null,
+)
+
+/**
  * One step a run took, as the trace port is told it.
  *
  * Each kind says what the run trace format asks of it and no more: a start what
@@ -72,6 +85,13 @@ data class TraceFired(
  *   empty for a stop
  * @param outcome The top-level `<final>` the run ended in, of a stop that ends
  *   one
+ * @param data The data of the event an event step took, the JSON its delivery
+ *   carried, for an event whose data the model gives a type; `null` for another
+ *   event, a delivery that carried none, and any other step (docs/adr/0156, D17)
+ * @param datamodel The machine's variables once the step was over, the JSON
+ *   object of them in the saved form; `null` for a machine that writes none, at
+ *   every step of its run
+ * @param called The calls of the host the step made, in the order it made them
  */
 data class TraceStep(
     val kind: TraceStepKind,
@@ -81,6 +101,9 @@ data class TraceStep(
     val entered: List<String> = emptyList(),
     val configuration: List<String> = emptyList(),
     val outcome: String? = null,
+    val data: String? = null,
+    val datamodel: String? = null,
+    val called: List<TraceCall> = emptyList(),
 ) {
     /**
      * The step as one object of the run trace format: the fields its kind says,
@@ -97,6 +120,7 @@ data class TraceStep(
             TraceStepKind.EVENTLESS, TraceStepKind.INTERNAL, TraceStepKind.EXTERNAL -> {
                 if (kind != TraceStepKind.EVENTLESS) {
                     out.append(", \"event\": ").append(Json.quote(event ?: ""))
+                    out.append(", \"data\": ").append(data ?: "null")
                 }
                 out.append(", \"fired\": [")
                 fired.forEachIndexed { at, taken ->
@@ -114,7 +138,14 @@ data class TraceStep(
                 out.append(", \"outcome\": ").append(outcome?.let { Json.quote(it) } ?: "null")
             }
         }
-        out.append('}')
+        out.append(", \"datamodel\": ").append(datamodel ?: "null")
+        out.append(", \"called\": [")
+        called.forEachIndexed { at, call ->
+            if (at > 0) out.append(", ")
+            out.append("{\"name\": ").append(Json.quote(call.name))
+            out.append(", \"arguments\": ").append(call.arguments ?: "null").append('}')
+        }
+        out.append("]}")
         return out.toString()
     }
 
@@ -169,12 +200,30 @@ class RunTrace {
     companion object {
         /**
          * The version of the run trace format [toJson] writes, the
-         * `TRACE_FORMAT_VERSION` its reader in `sce-build` checks.
+         * `TRACE_FORMAT_VERSION` its reader in `sce-build` checks: 2, each step
+         * with its data (docs/adr/0156, D17).
          */
-        const val FORMAT_VERSION: Int = 1
+        const val FORMAT_VERSION: Int = 2
 
         /** The lane this runtime is, as a run trace names it. */
         const val LANE: String = "kotlin"
+    }
+}
+
+/**
+ * The data a delivery carried, [data], as a step says it (docs/adr/0156, D17):
+ * the JSON value its text is, written again as one compact value with each
+ * number in the spelling it came in, or `null` for a delivery that carried
+ * nothing. A text that is no JSON is said as the string it is, which the reader
+ * of the format refuses where it reads an object: the step says what came, and
+ * does not guess at what was meant.
+ */
+fun saidData(data: String): String? {
+    if (data.isEmpty()) return null
+    return try {
+        Json.write(Json.parse(data))
+    } catch (_: Json.Error) {
+        Json.write(data)
     }
 }
 
@@ -195,10 +244,11 @@ internal class TraceRecorder {
     private var open: OpenStep? = null
 
     /** The step being told, as the engine fills it. */
-    private class OpenStep(val kind: TraceStepKind, val event: String?) {
+    private class OpenStep(val kind: TraceStepKind, val event: String?, val data: String?) {
         val fired = mutableListOf<TraceFired>()
         val exited = mutableListOf<String>()
         val entered = mutableListOf<String>()
+        val called = mutableListOf<TraceCall>()
     }
 
     /** Tell [port] each step from now on, or no port anything when it is `null`. */
@@ -217,11 +267,11 @@ internal class TraceRecorder {
     val isStop: Boolean get() = open?.kind == TraceStepKind.STOP
 
     /**
-     * Begin a step of [kind], which took the event named [event] when it is an
-     * event step. Nothing when no port is set.
+     * Begin a step of [kind], which took the event named [event], which carried
+     * [data], when it is an event step. Nothing when no port is set.
      */
-    fun begin(kind: TraceStepKind, event: String?) {
-        if (port != null) open = OpenStep(kind, event)
+    fun begin(kind: TraceStepKind, event: String?, data: String?) {
+        if (port != null) open = OpenStep(kind, event, data)
     }
 
     /** The step's microstep takes the transition written [index]-th in [source]. */
@@ -240,10 +290,20 @@ internal class TraceRecorder {
     }
 
     /**
-     * The step is over: tell the port it, with the [configuration] it left, or,
-     * for a stop, the top-level `<final>` the run ended in, [outcome].
+     * The step calls the host's act [name], with [arguments], the JSON object of
+     * them in the saved form, `null` for an act of none (docs/adr/0156, D17).
      */
-    fun end(configuration: List<String>, outcome: String?) {
+    fun called(name: String, arguments: String?) {
+        open?.called?.add(TraceCall(name, arguments))
+    }
+
+    /**
+     * The step is over: tell the port it, with the [configuration] it left, or,
+     * for a stop, the top-level `<final>` the run ended in, [outcome], and the
+     * machine's variables once it was over, [datamodel] (`null` for a machine
+     * that writes none).
+     */
+    fun end(configuration: List<String>, outcome: String?, datamodel: String?) {
         val told = port ?: return
         val step = open ?: return
         open = null
@@ -257,6 +317,9 @@ internal class TraceRecorder {
                 entered = step.entered.toList(),
                 configuration = if (stop) emptyList() else configuration,
                 outcome = if (stop) outcome else null,
+                data = step.data,
+                datamodel = datamodel,
+                called = step.called.toList(),
             )
         )
     }
