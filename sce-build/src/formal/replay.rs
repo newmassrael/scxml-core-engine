@@ -16,13 +16,19 @@
 //! generator or the lane, settled as D8 settles one, and not a verdict about
 //! the document. A scenario that ends in a cycle is replayed once.
 //!
+//! The steps say the data too (docs/adr/0156, D17): the same datamodel after
+//! each step, the same data of the event it took and the same calls of the
+//! host, each value in the saved form, which writes one value one way. A
+//! scenario of a machine whose lanes write no saved form of its variables
+//! says none, and a lane's run of it says none either.
+//!
 //! The replays are sound and no more (Tretmans 1996): a lane that passes them
 //! conforms on the behaviours they are and on no other.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::run_trace::{Microstep, RunTrace, Step};
+use crate::run_trace::{Microstep, RunTrace, Said, Step};
 
 /// What a scenario's file is named by after its name.
 pub const SCENARIO_SUFFIX: &str = ".scenario.json";
@@ -31,12 +37,18 @@ pub const SCENARIO_SUFFIX: &str = ".scenario.json";
 /// made: the first step where they part, or the count of steps where one ends
 /// first. `None` when it is the same run.
 pub fn parting(scenario: &RunTrace, run: &RunTrace) -> Option<String> {
+    let nothing = Said::default();
     for (at, (model, lane)) in scenario.steps.iter().zip(&run.steps).enumerate() {
         if !same_step(model, lane) {
             return Some(format!(
                 "step {at}: the model took {model:?}, and the lane {} took {lane:?}",
                 run.lane
             ));
+        }
+        let model_said = scenario.said.get(at).unwrap_or(&nothing);
+        let lane_said = run.said.get(at).unwrap_or(&nothing);
+        if let Some(parted) = said_parting(model_said, lane_said) {
+            return Some(format!("step {at}: {parted} (the lane {})", run.lane));
         }
     }
     (scenario.steps.len() != run.steps.len()).then(|| {
@@ -47,6 +59,31 @@ pub fn parting(scenario: &RunTrace, run: &RunTrace) -> Option<String> {
             run.steps.len()
         )
     })
+}
+
+/// Where what a lane's step says of the data parts from what the model's
+/// says: the datamodel after it, the data of the event it took, or the calls
+/// of the host it made, each in the saved form; none where it does not.
+fn said_parting(model: &Said, lane: &Said) -> Option<String> {
+    if model.datamodel != lane.datamodel {
+        return Some(format!(
+            "the model's datamodel is {:?}, and the lane's {:?}",
+            model.datamodel, lane.datamodel
+        ));
+    }
+    if model.data != lane.data {
+        return Some(format!(
+            "the model took an event of the data {:?}, and the lane one of {:?}",
+            model.data, lane.data
+        ));
+    }
+    if model.called != lane.called {
+        return Some(format!(
+            "the model called {:?}, and the lane {:?}",
+            model.called, lane.called
+        ));
+    }
+    None
 }
 
 /// A configuration, as the set it is.
@@ -231,11 +268,13 @@ mod tests {
 
     fn scenario() -> RunTrace {
         RunTrace::from_json(
-            r#"{"version": 1, "lane": "model", "steps": [
-                {"kind": "start", "entered": ["a"], "configuration": ["a"]},
-                {"kind": "external", "event": "go", "fired": [{"source": "a", "index": 0}],
-                 "exited": ["a"], "entered": ["p", "p1", "p2"], "configuration": ["p", "p1", "p2"]}],
-               "inputs": [{"kind": "arrive", "after": 1, "event": "go"}]}"#,
+            r#"{"version": 2, "lane": "model", "steps": [
+                {"kind": "start", "entered": ["a"], "configuration": ["a"],
+                 "datamodel": {"n": 0}, "called": [{"name": "open", "arguments": null}]},
+                {"kind": "external", "event": "go", "data": {"by": 2}, "fired": [{"source": "a", "index": 0}],
+                 "exited": ["a"], "entered": ["p", "p1", "p2"], "configuration": ["p", "p1", "p2"],
+                 "datamodel": {"n": 2}, "called": []}],
+               "inputs": [{"kind": "arrive", "after": 1, "event": "go", "data": {"by": 2}}]}"#,
         )
         .expect("a scenario")
     }
@@ -244,9 +283,31 @@ mod tests {
         RunTrace {
             lane: name.to_string(),
             steps: scenario.steps.clone(),
+            said: scenario.said.clone(),
             inputs: Vec::new(),
             cycle: None,
         }
+    }
+
+    /// Turns red if a lane whose datamodel, event data or calls are not the
+    /// model's is taken for the scenario's run (docs/adr/0156, D17).
+    #[test]
+    fn a_run_is_the_scenarios_only_with_its_data() {
+        let scenario = scenario();
+        let mut altered = lane(&scenario, "go");
+        if let Some(datamodel) = altered.said[1].datamodel.as_mut() {
+            datamodel.insert("n".to_string(), serde_json::Value::from(3));
+        }
+        assert!(parting(&scenario, &altered)
+            .is_some_and(|why| why.starts_with("step 1: the model's datamodel is")));
+        let mut other_data = lane(&scenario, "go");
+        other_data.said[1].data = None;
+        assert!(parting(&scenario, &other_data)
+            .is_some_and(|why| why.starts_with("step 1: the model took an event of the data")));
+        let mut uncalled = lane(&scenario, "go");
+        uncalled.said[0].called.clear();
+        assert!(parting(&scenario, &uncalled)
+            .is_some_and(|why| why.starts_with("step 0: the model called")));
     }
 
     /// Turns red if a lane's run that takes the model's steps is refused for

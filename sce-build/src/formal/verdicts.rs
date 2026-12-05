@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::document_flat::NO_OVERFLOW;
-use super::document_model::{DocumentModel, SEMANTICS_MODULES};
+use super::document_model::{DocumentModel, ModelTables, SEMANTICS_MODULES};
 use super::models::Report;
 use super::properties::{
     Check, Documents, Judged, PropertiesModule, Spec, INTEGER_RANGE, MACROSTEPS_END, SETTLES_AGAIN,
@@ -909,7 +909,12 @@ impl Runner<'_> {
     /// `verdict` with the scenario of the run TLC gave in `output`
     /// ([`with_scenario`]).
     fn read_scenario(&self, verdict: Verdict, output: &str) -> Verdict {
-        with_scenario(verdict, output, &self.written.rows)
+        with_scenario(
+            verdict,
+            output,
+            &self.written.rows,
+            &self.written.machine.tables,
+        )
     }
 
     /// The witness of a `<sce:possible>` that holds: the run TLC finds to
@@ -918,7 +923,12 @@ impl Runner<'_> {
     fn witness(&self, unseen: &str) -> Result<Result<RunTrace, String>, FormalError> {
         let answer = self.run(Spec::Safe, Check::Invariant(unseen))?;
         Ok(match answer.status {
-            tlc::SAFETY => scenario_of(&answer.output, &self.written.rows).map_err(|why| {
+            tlc::SAFETY => scenario_of(
+                &answer.output,
+                &self.written.rows,
+                &self.written.machine.tables,
+            )
+            .map_err(|why| {
                 format!(
                     "the run TLC found to a state where it holds is not read as a scenario \
                      every lane replays: {why}"
@@ -1111,13 +1121,19 @@ fn beyond_tlc(module: &str, machine: &DocumentModel) -> Option<FormalError> {
 
 /// `verdict` with the scenario of the run TLC gave in `output`, where it is
 /// a violation: one whose behaviour cannot be read as a scenario is not
-/// judged, since no lane could replay it.
-fn with_scenario(verdict: Verdict, output: &str, rows: &[Option<Fired>]) -> Verdict {
+/// judged, since no lane could replay it. `rows` and `tables` are the
+/// machine's, as [`scenario_of`] reads them.
+fn with_scenario(
+    verdict: Verdict,
+    output: &str,
+    rows: &[Option<Fired>],
+    tables: &ModelTables,
+) -> Verdict {
     match verdict {
         Verdict::Violated {
             run,
             scenario: None,
-        } => match scenario_of(output, rows) {
+        } => match scenario_of(output, rows, tables) {
             Ok(scenario) => Verdict::Violated {
                 run,
                 scenario: Some(Box::new(scenario)),
@@ -1134,9 +1150,14 @@ fn with_scenario(verdict: Verdict, output: &str, rows: &[Option<Fired>]) -> Verd
 }
 
 /// The scenario of the behaviour TLC reports in `output`, the machine's rows
-/// numbered as `rows` names them.
-pub(super) fn scenario_of(output: &str, rows: &[Option<Fired>]) -> Result<RunTrace, String> {
-    behaviour::read(output).and_then(|read| behaviour::scenario(&read, rows))
+/// numbered as `rows` names them and its data written by the kinds its model
+/// `tables` holds them in (docs/adr/0156, D17).
+pub(super) fn scenario_of(
+    output: &str,
+    rows: &[Option<Fired>],
+    tables: &ModelTables,
+) -> Result<RunTrace, String> {
+    behaviour::read(output).and_then(|read| behaviour::scenario(&read, rows, tables))
 }
 
 /// What a run of TLC says of the property it checked: `holding` where it
@@ -1318,11 +1339,14 @@ mod tests {
     fn scenario() -> Box<RunTrace> {
         Box::new(
             RunTrace::from_json(
-                r#"{"version": 1, "lane": "model", "steps": [
-                    {"kind": "start", "entered": ["a"], "configuration": ["a"]},
-                    {"kind": "external", "event": "go", "fired": [{"source": "a", "index": 0}],
-                     "exited": ["a"], "entered": ["b"], "configuration": ["b"]}],
-                   "inputs": [{"kind": "arrive", "after": 1, "event": "go"}]}"#,
+                r#"{"version": 2, "lane": "model", "steps": [
+                    {"kind": "start", "entered": ["a"], "configuration": ["a"],
+                     "datamodel": null, "called": []},
+                    {"kind": "external", "event": "go", "data": null,
+                     "fired": [{"source": "a", "index": 0}],
+                     "exited": ["a"], "entered": ["b"], "configuration": ["b"],
+                     "datamodel": null, "called": []}],
+                   "inputs": [{"kind": "arrive", "after": 1, "event": "go", "data": null}]}"#,
             )
             .expect("a scenario"),
         )
@@ -1898,7 +1922,12 @@ mod tests {
             scenario: None,
         };
         assert!(matches!(
-            with_scenario(violated.clone(), "Error: Invariant G is violated.\n", &[]),
+            with_scenario(
+                violated.clone(),
+                "Error: Invariant G is violated.\n",
+                &[],
+                &ModelTables::default()
+            ),
             Verdict::NotJudged { why }
                 if why.starts_with("TLC found a run that breaks it, which is not read as a scenario")
         ));
@@ -1910,9 +1939,9 @@ mod tests {
                       \n\
                       State 2: <PStart line 1, col 1 to line 1, col 9 of module M>\n\
                       /\\ active = [s_a |-> TRUE]\n\
-                      /\\ told = [exited |-> <<>>, fired |-> <<1>>, entered |-> <<\"a\">>]\n\
+                      /\\ told = [exited |-> <<>>, fired |-> <<1>>, entered |-> <<\"a\">>, called |-> <<>>]\n\
                       \n";
-        match with_scenario(violated, output, &[]) {
+        match with_scenario(violated, output, &[], &ModelTables::default()) {
             Verdict::Violated {
                 scenario: Some(run),
                 ..
@@ -1920,7 +1949,12 @@ mod tests {
             other => panic!("expected a violation with its scenario, got {other:?}"),
         }
         assert_eq!(
-            with_scenario(Verdict::HoldsOfTheWholeSpace, "", &[]),
+            with_scenario(
+                Verdict::HoldsOfTheWholeSpace,
+                "",
+                &[],
+                &ModelTables::default()
+            ),
             Verdict::HoldsOfTheWholeSpace
         );
     }

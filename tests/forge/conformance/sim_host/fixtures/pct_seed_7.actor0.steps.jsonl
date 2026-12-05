@@ -1,5 +1,5 @@
-{"kind": "start", "entered": ["idle"], "configuration": ["idle"]}
-{"kind": "external", "event": "poke", "fired": [{"source": "idle", "index": 1}], "exited": [], "entered": [], "configuration": ["idle"]}
-{"kind": "external", "event": "go", "fired": [{"source": "idle", "index": 0}], "exited": ["idle"], "entered": ["armed"], "configuration": ["armed"]}
-{"kind": "external", "event": "go", "fired": [{"source": "armed", "index": 1}], "exited": [], "entered": [], "configuration": ["armed"]}
-{"kind": "external", "event": "settle", "fired": [{"source": "armed", "index": 0}], "exited": ["armed"], "entered": ["idle"], "configuration": ["idle"]}
+{"kind": "start", "entered": ["idle"], "configuration": ["idle"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "poke", "data": null, "fired": [{"source": "idle", "index": 1}], "exited": [], "entered": [], "configuration": ["idle"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "go", "data": null, "fired": [{"source": "idle", "index": 0}], "exited": ["idle"], "entered": ["armed"], "configuration": ["armed"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "go", "data": null, "fired": [{"source": "armed", "index": 1}], "exited": [], "entered": [], "configuration": ["armed"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "settle", "data": null, "fired": [{"source": "armed", "index": 0}], "exited": ["armed"], "entered": ["idle"], "configuration": ["idle"], "datamodel": {}, "called": []}

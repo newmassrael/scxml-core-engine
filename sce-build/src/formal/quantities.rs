@@ -959,6 +959,7 @@ mod tests {
                     outcome: Some("pass".to_string()),
                 },
             ],
+            said: vec![crate::run_trace::Said::default(); 3],
             inputs: Vec::new(),
             cycle: None,
         }

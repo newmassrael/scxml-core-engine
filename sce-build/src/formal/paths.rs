@@ -531,7 +531,11 @@ pub fn choose(
             let answer =
                 runner.run_module(&module, Spec::Safe, Check::Invariant(&trap.operator))?;
             Ok(match answer.status {
-                tlc::SAFETY => match verdicts::scenario_of(&answer.output, &written.rows) {
+                tlc::SAFETY => match verdicts::scenario_of(
+                    &answer.output,
+                    &written.rows,
+                    &written.machine.tables,
+                ) {
                     Ok(run) => Search::Found(run),
                     Err(why) => Search::Unanswered(format!(
                         "the run TLC gave of its trap is not read as a scenario every lane \
@@ -719,7 +723,7 @@ mod tests {
     /// from outside after the steps before it and taken, with the rows it fired.
     fn run(taken: &[(&str, &[(&str, u32)])]) -> RunTrace {
         let mut steps = vec![
-            r#"{"kind": "start", "entered": ["locked"], "configuration": ["locked"]}"#.to_string(),
+            r#"{"kind": "start", "entered": ["locked"], "configuration": ["locked"], "datamodel": null, "called": []}"#.to_string(),
         ];
         let mut inputs = Vec::new();
         for (at, (event, rows)) in taken.iter().enumerate() {
@@ -728,16 +732,16 @@ mod tests {
                 .map(|(source, index)| format!(r#"{{"source": "{source}", "index": {index}}}"#))
                 .collect();
             steps.push(format!(
-                r#"{{"kind": "external", "event": "{event}", "fired": [{}], "exited": [], "entered": [], "configuration": ["locked"]}}"#,
+                r#"{{"kind": "external", "event": "{event}", "data": null, "fired": [{}], "exited": [], "entered": [], "configuration": ["locked"], "datamodel": null, "called": []}}"#,
                 fired.join(", ")
             ));
             inputs.push(format!(
-                r#"{{"kind": "arrive", "after": {}, "event": "{event}"}}"#,
+                r#"{{"kind": "arrive", "after": {}, "event": "{event}", "data": null}}"#,
                 at + 1
             ));
         }
         RunTrace::from_json(&format!(
-            r#"{{"version": 1, "lane": "model", "steps": [{}], "inputs": [{}]}}"#,
+            r#"{{"version": 2, "lane": "model", "steps": [{}], "inputs": [{}]}}"#,
             steps.join(", "),
             inputs.join(", ")
         ))
@@ -977,6 +981,7 @@ mod tests {
             let run = RunTrace {
                 lane: lane.to_string(),
                 steps: scenario.steps.clone(),
+                said: scenario.said.clone(),
                 inputs: Vec::new(),
                 cycle: None,
             };
