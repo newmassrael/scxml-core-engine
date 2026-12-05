@@ -115,8 +115,10 @@ status=0
 # trace format (docs/adr/0115, D4 and D8) over no document, the runs of the
 # W3C documents `docs/formal` has models of, which it drives from the machines
 # the generation above writes, to the recorded runs `docs/formal/traces.json`
-# declares, and the replay of each scenario of the properties judge's turnstile
-# to its recorded run beside it (D15). It is no fixture stem either.
+# declares, the replay of each scenario of the properties judge's turnstile to
+# its recorded run beside it (D15), and the replay of the scenario of each
+# sce-static fixture `docs/formal` has a model of to its recorded run
+# (docs/adr/0156, D17). It is no fixture stem either.
 #
 # The inbox's recorded runs (docs/adr/0147, D3) write their histories into the
 # directory SCE_INBOX_HISTORY_DIR names, emptied first, and the command every

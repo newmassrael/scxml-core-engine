@@ -31,7 +31,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import pytest
 
@@ -400,13 +400,23 @@ def _machine_stem(machine: str) -> str:
     return machine.rsplit("/", 1)[-1] if machine.startswith("sce:std/") else machine
 
 
-def replay(name: str, machine: str | None = None) -> None:
+def replay(
+    name: str,
+    machine: str | None = None,
+    trace_port: Optional[Callable[[object], None]] = None,
+) -> None:
     """Run scenario ``name`` against the machine it names. Every step names an
     event (or none, for the machine as started) and what it must hold
     afterwards. A name no event of the machine matches is a misspelt step unless
     the step says it expects the drop (``"dropped": true``), which is then what
     is held. A name matches an event of the machine as the policy resolves it
-    (``resolve_event_by_name``, §scxml-3.12.1): the document need not write it."""
+    (``resolve_event_by_name``, §scxml-3.12.1): the document need not write it.
+
+    ``trace_port``, when given, is set on the machine before it starts, so it is
+    told each step of the scenario's run, each step's data with it (docs/adr/0156,
+    D17), as ``trace_port/test_a_run_is_a_behaviour_of_its_model.py`` records
+    the run. A traced run is one machine's, so a scenario that restores is
+    refused with one."""
     scenario = json.loads((_SCENARIOS / f"{name}.json").read_text())
     steps = scenario["steps"]
     assert steps, f"scenario {name} has no steps, which judges nothing"
@@ -467,6 +477,8 @@ def replay(name: str, machine: str | None = None) -> None:
             host.give(input_methods[input_id], value)
 
     give(name, scenario.get("inputs", {}))
+    if trace_port is not None:
+        engine.set_trace_port(trace_port)
     engine.initialize()
     policy = engine.policy
     readers = module.SCE_HOST_NAMES["readers"]
@@ -478,6 +490,9 @@ def replay(name: str, machine: str | None = None) -> None:
         gave the first -- its router and the factory of its children's routers --
         and the children it resumed are asked for theirs when the factory arrives."""
         nonlocal engine, policy
+        assert trace_port is None, (
+            f"{name}: a traced run is one machine's, and a restore puts another in its place"
+        )
         saved = module.save_at(engine, _SAVED_AT_MS)
         through_its_text = saved_state_from_json(saved.to_json())
         arguments = () if host is None else (host,)
