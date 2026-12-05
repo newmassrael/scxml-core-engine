@@ -26,17 +26,24 @@
 // invariant). A slot's generation is 64 bits and a slot whose generation
 // would reach `GENERATION_RETIRED` is retired: it is never taken again and
 // counts as taken toward CAPACITY.
-{% if overflow_is_oldest_wins %}
 //
-// Insertion order (docs/adr/0154 item 7 of its amendment):
-// the entries' order is an intrusive doubly linked list over the slots, each
-// slot holding the number of the slot filled just before and just after it,
-// the head the oldest and the tail the newest. An insert links its slot at
-// the tail, a remove or an eviction unlinks its slot in O(1), and an
-// overflow evicts the head. No count orders the slots, so nothing can wrap,
-// and a retired slot is never filled, so it is never linked. The same rule
-// as the Rust runtime's `InsertionOrder` and the C11 runtime's
-// `sce/insertion_order.h`.
+// Walk (spec line 2633): `first_slot()` and `next_slot()` name the occupied
+// slots in the order the table is walked, and `begin()`/`end()` and an
+// algorithm's `<sce:foreach>` over the table follow them.
+{% if ordering_is_insertion %}
+// Under `<sce:ordering>insertion</sce:ordering>` that is the order the entries
+// were inserted in (docs/adr/0154 item 7 of its amendment), kept as an
+// intrusive doubly linked list over the slots, each slot holding the number
+// of the slot filled just before and just after it, the head the oldest and
+// the tail the newest. An insert links its slot at the tail and a remove or
+// an eviction unlinks its slot in O(1), so a slot taken again is walked where
+// its new entry was inserted{% if overflow_is_oldest_wins %}, and an overflow evicts the head{% endif %}. No count
+// orders the slots, so nothing can wrap, and a retired slot is never filled,
+// so it is never linked. The same rule as the Rust runtime's
+// `InsertionOrder` and the C11 runtime's `sce/insertion_order.h`.
+{% else %}
+// Under any ordering but `insertion` that is the order of the slots, and the
+// table keeps no list.
 {% endif %}
 
 #pragma once
@@ -151,7 +158,7 @@ public:
 
     {{ pascal }}() : count_(0) {
         generation_.fill(0);
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
         order_prev_.fill(ORDER_NONE);
         order_next_.fill(ORDER_NONE);
 {% endif %}
@@ -193,7 +200,7 @@ public:
         slots_[slot] = elem;
         bitmap_.set(slot);
         ++count_;
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
         link_newest(slot);
 {% endif %}
         return {{ pascal }}InsertResult{
@@ -235,7 +242,7 @@ public:
     /// use-after-remove guard is for the Handle-based `get`; slot-
     /// based access is for iteration paths where the caller walks
     /// slot indices directly). Backs the C7 `<sce:foreach in=
-    /// "<bc-alias>">` index-loop lowering across all 6 backends
+    /// "<bc-alias>">` lowering, which visits the slots the table's walk names, across all 6 backends
     /// (locked 2026-05-13).
     std::optional<{{ element_pascal }}Type> get_by_slot(std::uint32_t slot) const {
         const std::size_t s = static_cast<std::size_t>(slot);
@@ -259,10 +266,36 @@ public:
         return std::nullopt;
     }
 {% endif %}
-    /// Forward iterator that exposes only occupied slots (spec line
-    /// 2633). Skips unoccupied entries via the bitset on every
-    /// `operator++`. Conforms to LegacyForwardIterator so it works
-    /// in range-based `for` loops.
+    /// The slot of the first entry a walk of the table visits, or
+    /// `std::nullopt` when the table is empty: {% if ordering_is_insertion %}the slot of the oldest
+    /// entry{% else %}the lowest occupied slot{% endif %}.
+    std::optional<std::uint32_t> first_slot() const {
+{% if ordering_is_insertion %}
+        if (order_head_ == ORDER_NONE) return std::nullopt;
+        return order_head_;
+{% else %}
+        return occupied_from(0);
+{% endif %}
+    }
+
+    /// The slot a walk of the table visits after the occupied `slot`, or
+    /// `std::nullopt` past the last: {% if ordering_is_insertion %}the slot of the entry inserted just
+    /// after its entry{% else %}the next occupied slot above it{% endif %}.
+    std::optional<std::uint32_t> next_slot(std::uint32_t slot) const {
+        if (slot >= CAPACITY) return std::nullopt;
+{% if ordering_is_insertion %}
+        const std::uint32_t next = order_next_[slot];
+        if (next == ORDER_NONE) return std::nullopt;
+        return next;
+{% else %}
+        return occupied_from(static_cast<std::size_t>(slot) + 1);
+{% endif %}
+    }
+
+    /// Forward iterator over the entries in the order the table is
+    /// walked (spec line 2633, `first_slot` then `next_slot`).
+    /// Conforms to LegacyForwardIterator so it works in range-based
+    /// `for` loops.
     class const_iterator {
     public:
         using iterator_category = std::forward_iterator_tag;
@@ -271,17 +304,15 @@ public:
         using pointer = const {{ element_pascal }}Type*;
         using difference_type = std::ptrdiff_t;
 
-        const_iterator(const {{ pascal }}* table, std::size_t slot)
-            : table_(table), slot_(slot) {
-            advance_to_occupied();
-        }
+        const_iterator(const {{ pascal }}* table, std::optional<std::uint32_t> slot)
+            : table_(table), slot_(slot ? static_cast<std::size_t>(*slot) : CAPACITY) {}
 
         reference operator*() const { return table_->slots_[slot_]; }
         pointer operator->() const { return &table_->slots_[slot_]; }
 
         const_iterator& operator++() {
-            ++slot_;
-            advance_to_occupied();
+            const auto next = table_->next_slot(static_cast<std::uint32_t>(slot_));
+            slot_ = next ? static_cast<std::size_t>(*next) : CAPACITY;
             return *this;
         }
         const_iterator operator++(int) {
@@ -300,23 +331,17 @@ public:
     private:
         const {{ pascal }}* table_;
         std::size_t slot_;
-
-        void advance_to_occupied() {
-            while (slot_ < CAPACITY && !table_->bitmap_.test(slot_)) {
-                ++slot_;
-            }
-        }
     };
 
-    const_iterator begin() const { return const_iterator(this, 0); }
-    const_iterator end() const { return const_iterator(this, CAPACITY); }
+    const_iterator begin() const { return const_iterator(this, first_slot()); }
+    const_iterator end() const { return const_iterator(this, std::nullopt); }
 
 private:
     std::array<{{ element_pascal }}Type, CAPACITY> slots_{};
     std::bitset<CAPACITY> bitmap_;
     std::array<std::uint64_t, CAPACITY> generation_{};
     std::uint32_t count_;
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
     /// The link that names no slot: past every slot number.
     static constexpr std::uint32_t ORDER_NONE = std::numeric_limits<std::uint32_t>::max();
     /// For each slot, the slot filled just before it, or `ORDER_NONE`.
@@ -346,11 +371,11 @@ private:
         bitmap_.reset(slot);
         generation_[slot] = next_generation(generation_[slot]);
         --count_;
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
         unlink(slot);
 {% endif %}
     }
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
     /// Link the slot `slot`, just filled, at the tail of the insertion
     /// order: it is the newest entry.
     void link_newest(std::size_t slot) {
@@ -382,6 +407,14 @@ private:
         }
         order_prev_[slot] = ORDER_NONE;
         order_next_[slot] = ORDER_NONE;
+    }
+{% else %}
+    /// The lowest occupied slot at or above `start`, or `std::nullopt`.
+    std::optional<std::uint32_t> occupied_from(std::size_t start) const {
+        for (std::size_t slot = start; slot < CAPACITY; ++slot) {
+            if (bitmap_.test(slot)) return static_cast<std::uint32_t>(slot);
+        }
+        return std::nullopt;
     }
 {% endif %}
 };

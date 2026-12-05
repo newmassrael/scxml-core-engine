@@ -22,16 +22,24 @@
 // Operations contract (spec lines 2626-2636):
 //   insert / remove / get / findByIndex (if index-by set) / iter
 //   (via `Iterable<T>` conformance) / len / capacity.
-{% if overflow_is_oldest_wins %}
 //
-// Insertion order (docs/adr/0154 item 7 of its amendment): the entries'
-// order is an intrusive doubly linked list over the slots, each slot
-// holding the slot filled just before and just after it, the head the
-// oldest and the tail the newest. An insert links its slot at the tail, a
-// remove or an eviction unlinks its slot in O(1), and an overflow evicts
-// the head. No count orders the slots, so nothing can wrap, and a retired
-// slot is never filled, so it is never linked. The same rule as the Rust
-// runtime's `InsertionOrder` and the C11 runtime's `sce/insertion_order.h`.
+// Walk (spec line 2633): `firstSlot()` and `nextSlot()` name the occupied
+// slots in the order the table is walked, and `walk()`, the iterator and an
+// algorithm's `<sce:foreach>` over the table follow them.
+{% if ordering_is_insertion %}
+// Under `<sce:ordering>insertion</sce:ordering>` that is the order the
+// entries were inserted in (docs/adr/0154 item 7 of its amendment), kept as
+// an intrusive doubly linked list over the slots, each slot holding the
+// slot filled just before and just after it, the head the oldest and the
+// tail the newest. An insert links its slot at the tail and a remove or an
+// eviction unlinks its slot in O(1), so a slot taken again is walked where
+// its new entry was inserted{% if overflow_is_oldest_wins %}, and an overflow evicts the head{% endif %}. No count
+// orders the slots, so nothing can wrap, and a retired slot is never
+// filled, so it is never linked. The same rule as the Rust runtime's
+// `InsertionOrder` and the C11 runtime's `sce/insertion_order.h`.
+{% else %}
+// Under any ordering but `insertion` that is the order of the slots, and
+// the table keeps no list.
 {% endif %}
 
 @file:Suppress(
@@ -90,7 +98,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     private val occupied: BooleanArray = BooleanArray(CAPACITY)
     private val generation: LongArray = LongArray(CAPACITY)
     private var count: Int = 0
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
     /// For each slot, the slot filled just before it, or `NO_SLOT`.
     private val orderPrev: IntArray = IntArray(CAPACITY) { NO_SLOT }
     /// For each slot, the slot filled just after it, or `NO_SLOT`.
@@ -135,7 +143,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         slots[freeSlot] = elem
         occupied[freeSlot] = true
         ++count
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
         linkNewest(freeSlot)
 {% endif %}
         return {{ pascal }}InsertResult.Ok(
@@ -174,7 +182,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     /// after-remove guard is for the Handle-based `get`; slot-based
     /// access is for iteration paths where the caller walks slot
     /// indices directly). Backs the C7 `<sce:foreach in="<bc-alias>">`
-    /// index-loop lowering across all 6 backends.
+    /// lowering, which visits the slots the table's walk names, across all 6 backends.
     /// Locked 2026-05-13.
     fun getBySlot(slot: UInt): {{ element_pascal }}? {
         if (slot >= CAPACITY.toUInt()) return null
@@ -199,33 +207,37 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         return null
     }
 {% endif %}
-    /// Iterate occupied entries in slot-index order (spec line
-    /// 2633). The iterator skips unoccupied slots via the
-    /// `BooleanArray` on every `next()`. Slot order is not insertion
-    /// order once a freed slot is taken again.
+    /// The slot of the first entry a walk of the table visits, or `null`
+    /// when the table is empty: {% if ordering_is_insertion %}the slot of the oldest entry{% else %}the lowest occupied slot{% endif %}.
+    fun firstSlot(): UInt? =
+{% if ordering_is_insertion %}
+        if (orderHead == NO_SLOT) null else orderHead.toUInt()
+{% else %}
+        occupiedFrom(0)
+{% endif %}
+
+    /// The slot a walk of the table visits after the occupied `slot`, or
+    /// `null` past the last: {% if ordering_is_insertion %}the slot of the entry inserted just after its
+    /// entry{% else %}the next occupied slot above it{% endif %}.
+    fun nextSlot(slot: UInt): UInt? {
+        if (slot >= CAPACITY.toUInt()) return null
+{% if ordering_is_insertion %}
+        val next = orderNext[slot.toInt()]
+        return if (next == NO_SLOT) null else next.toUInt()
+{% else %}
+        return occupiedFrom(slot.toInt() + 1)
+{% endif %}
+    }
+
+    /// The occupied slots in the order the table is walked (`firstSlot`,
+    /// then `nextSlot` until `null`).
+    fun walk(): Sequence<UInt> = generateSequence(firstSlot()) { slot -> nextSlot(slot) }
+
+    /// Iterate the entries in the order the table is walked (spec line
+    /// 2633, `walk`){% if ordering_is_insertion %}: the order they were inserted in, so an entry in a
+    /// slot taken again comes where it was inserted{% endif %}.
     override fun iterator(): Iterator<{{ element_pascal }}> =
-        object : Iterator<{{ element_pascal }}> {
-            private var idx = 0
-
-            init {
-                advanceToOccupied()
-            }
-
-            override fun hasNext(): Boolean = idx < CAPACITY
-
-            override fun next(): {{ element_pascal }} {
-                val elem = slots[idx]!!
-                ++idx
-                advanceToOccupied()
-                return elem
-            }
-
-            private fun advanceToOccupied() {
-                while (idx < CAPACITY && !occupied[idx]) {
-                    ++idx
-                }
-            }
-        }
+        walk().map { slot -> slots[slot.toInt()]!! }.iterator()
 
     /// The generation of the slot `slotIdx`, held in a `LongArray` as the
     /// bits of a `ULong`.
@@ -249,11 +261,11 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         val gen = generationOf(slotIdx)
         if (gen != GENERATION_RETIRED) generation[slotIdx] = (gen + 1uL).toLong()
         --count
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
         unlink(slotIdx)
 {% endif %}
     }
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
 
     /// Link the slot `slotIdx`, just filled, at the tail of the insertion
     /// order: it is the newest entry.
@@ -278,6 +290,15 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     private companion object {
         /// The link that names no slot.
         const val NO_SLOT: Int = -1
+    }
+{% else %}
+
+    /// The lowest occupied slot at or above `start`, or `null`.
+    private fun occupiedFrom(start: Int): UInt? {
+        for (slotIdx in start until CAPACITY) {
+            if (occupied[slotIdx]) return slotIdx.toUInt()
+        }
+        return null
     }
 {% endif %}
 }

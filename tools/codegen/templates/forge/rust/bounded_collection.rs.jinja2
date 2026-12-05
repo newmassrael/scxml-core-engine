@@ -30,14 +30,23 @@
 // whose generation would reach `SlotIndex::RETIRED` is retired: it is never
 // taken again and counts as taken toward CAPACITY, so a handle kept past the
 // removal of its entry never reads what took the slot after it.
-{% if overflow_is_oldest_wins %}
 //
-// Insertion order: `sce_portable_bytes::InsertionOrder` (docs/adr/0154,
-// item 7 of its amendment), an intrusive doubly linked list over the slots,
-// the head the oldest entry and the tail the newest. An insert links its
-// slot at the tail, a remove or an eviction unlinks its slot in O(1), and an
-// overflow evicts the head. No count orders the slots, so nothing can wrap,
-// and a retired slot is never filled, so it is never linked.
+// Walk (spec line 2633): `walk()` names the occupied slots in the order the
+// table is walked, and `iter()` and an algorithm's `<sce:foreach>` over the
+// table follow it.
+{% if ordering_is_insertion %}
+// Under `<sce:ordering>insertion</sce:ordering>` that is the order the entries
+// were inserted in, kept as `sce_portable_bytes::InsertionOrder`
+// (docs/adr/0154, item 7 of its amendment), an intrusive doubly linked list
+// over the slots, the head the oldest entry and the tail the newest. An
+// insert links its slot at the tail and a remove or an eviction unlinks its
+// slot in O(1), so a slot taken again is walked where its new entry was
+// inserted{% if overflow_is_oldest_wins %}, and an overflow evicts the head{% endif %}. No count orders the
+// slots, so nothing can wrap, and a retired slot is never filled, so it is
+// never linked.
+{% else %}
+// Under any ordering but `insertion` that is the order of the slots, and the
+// table keeps no list.
 {% endif %}
 
 #![allow(clippy::all)]
@@ -119,9 +128,9 @@ pub struct {{ pascal }} {
     generation: [u64; CAPACITY],
     bitmap: [u32; BITMAP_WORDS],
     count: u32,
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
     /// The occupied slots in the order their entries were inserted, oldest
-    /// first: the order `insert` evicts by.
+    /// first: the order the table is walked in{% if overflow_is_oldest_wins %} and an overflow evicts by{% endif %}.
     order: ::sce_forge_runtime::portable::InsertionOrder<CAPACITY>,
 {% endif %}
 }
@@ -149,7 +158,7 @@ impl {{ pascal }} {
             generation: [0; CAPACITY],
             bitmap: [0; BITMAP_WORDS],
             count: 0,
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
             order: ::sce_forge_runtime::portable::InsertionOrder::new(),
 {% endif %}
         }
@@ -210,7 +219,7 @@ impl {{ pascal }} {
         self.slots[slot] = Some(elem);
         self.bit_mark(slot);
         self.count += 1;
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
         self.order.push_newest(slot);
 {% endif %}
         {{ pascal }}Handle::new(slot as u32, self.generation[slot])
@@ -224,10 +233,50 @@ impl {{ pascal }} {
         self.bit_clear(slot);
         self.generation[slot] = {{ pascal }}Handle::next_generation(self.generation[slot]);
         self.count -= 1;
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
         self.order.unlink(slot);
 {% endif %}
     }
+
+    /// The slot of the first entry a walk of the table visits, or `None`
+    /// when the table is empty: {% if ordering_is_insertion %}the slot of the oldest entry{% else %}the lowest occupied slot{% endif %}.
+    pub fn first_slot(&self) -> Option<u32> {
+{% if ordering_is_insertion %}
+        self.order.oldest().map(|slot| slot as u32)
+{% else %}
+        self.occupied_from(0)
+{% endif %}
+    }
+
+    /// The slot a walk of the table visits after the occupied `slot`, or
+    /// `None` past the last: {% if ordering_is_insertion %}the slot of the entry inserted just after its
+    /// entry{% else %}the next occupied slot above it{% endif %}.
+    pub fn next_slot(&self, slot: u32) -> Option<u32> {
+        let slot = slot as usize;
+        if slot >= CAPACITY {
+            return None;
+        }
+{% if ordering_is_insertion %}
+        self.order.after(slot).map(|next| next as u32)
+{% else %}
+        self.occupied_from(slot + 1)
+{% endif %}
+    }
+
+    /// The occupied slots in the order the table is walked
+    /// (`first_slot`, then `next_slot` until `None`).
+    pub fn walk(&self) -> impl Iterator<Item = u32> + '_ {
+        ::core::iter::successors(self.first_slot(), move |&slot| self.next_slot(slot))
+    }
+{% if not ordering_is_insertion %}
+
+    /// The lowest occupied slot at or above `start`.
+    fn occupied_from(&self, start: usize) -> Option<u32> {
+        (start..CAPACITY)
+            .find(|&slot| self.bit_is_set(slot))
+            .map(|slot| slot as u32)
+    }
+{% endif %}
 
     /// Insert `elem` (spec line 2629). Returns a fresh handle on
     /// success, `Err({{ pascal }}OverflowError)` when no slot is free (each
@@ -301,7 +350,7 @@ impl {{ pascal }} {
     /// after-remove guard is for the Handle-based `get`; slot-based
     /// access is for iteration paths where the caller walks slot
     /// indices directly). Backs the C7 `<sce:foreach in="<bc-alias>">`
-    /// index-loop lowering across all 6 backends.
+    /// lowering, which visits the slots the table's walk names, across all 6 backends.
     /// Locked 2026-05-13.
     pub fn get_by_slot(&self, slot: u32) -> Option<&{{ element_stored }}> {
         let slot = slot as usize;
@@ -333,9 +382,11 @@ impl {{ pascal }} {
         None
     }
 {% endif %}
-    /// Iterate occupied entries in slot-index order (spec line 2633),
-    /// which is not insertion order once a freed slot is taken again.
+    /// Iterate the entries in the order the table is walked (spec line
+    /// 2633, `walk`): {% if ordering_is_insertion %}the order they were inserted in, so an entry in a
+    /// slot taken again comes where it was inserted{% else %}the order of their slots{% endif %}.
     pub fn iter(&self) -> impl Iterator<Item = &{{ element_stored }}> {
-        self.slots.iter().filter_map(|s| s.as_ref())
+        self.walk()
+            .filter_map(move |slot| self.slots[slot as usize].as_ref())
     }
 }

@@ -34,20 +34,30 @@
  * again and counts as taken toward the capacity, so no slot is named
  * twice by one generation and a stale handle never reads what took
  * its slot after it.
-{% if overflow_is_oldest_wins %}
  *
- * Insertion order: `sce_insertion_order_t` (`sce/insertion_order.h`,
- * docs/adr/0154, item 7 of its amendment), an intrusive doubly linked
- * list over the slots whose links `order_link` holds, the head the
- * oldest entry and the tail the newest. An insert links its slot at the
- * tail, a remove or an eviction unlinks its slot in O(1), and an
- * overflow evicts the head. No count orders the slots, so nothing can
- * wrap, and a retired slot is never filled, so it is never linked.
+ * Walk (spec line 2633): `<snake>_first_slot` and `<snake>_next_slot`
+ * name the occupied slots in the order the table is walked, and
+ * `<snake>_foreach` and an algorithm's `<sce:foreach>` over the table
+ * follow them.
+{% if ordering_is_insertion %}
+ * Under `<sce:ordering>insertion</sce:ordering>` that is the order the
+ * entries were inserted in, kept as `sce_insertion_order_t`
+ * (`sce/insertion_order.h`, docs/adr/0154, item 7 of its amendment), an
+ * intrusive doubly linked list over the slots whose links `order_link`
+ * holds, the head the oldest entry and the tail the newest. An insert
+ * links its slot at the tail and a remove or an eviction unlinks its slot
+ * in O(1), so a slot taken again is walked where its new entry was
+ * inserted{% if overflow_is_oldest_wins %}, and an overflow evicts the head{% endif %}. No count orders the
+ * slots, so nothing can wrap, and a retired slot is never filled, so it
+ * is never linked.
+{% else %}
+ * Under any ordering but `insertion` that is the order of the slots, and
+ * the table keeps no list.
 {% endif %}
  *
  * Iteration (locked 2026-05-13): exposed as
  * `<snake>_foreach(self, fn, user)` callback iteration. `fn` fires
- * exactly once per occupied slot in ascending slot-index order per
+ * exactly once per occupied slot, in the order the table is walked, per
  * spec line 2633 ("exposes only occupied slots"). MCU-idiomatic, zero
  * allocation, no goroutine/iterator-state baggage.
  *
@@ -70,7 +80,7 @@
  * the whole header into a parse error on one of them. */
 #include <sce/portability.h>
 #include <sce/slot_index.h>
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
 #include <sce/insertion_order.h>
 {% endif %}
 
@@ -104,14 +114,14 @@ SCE_STATIC_ASSERT({{ capacity }}u < UINT32_MAX,
  * put in it (`.generation`). Built with `sce_slot_index`. */
 typedef sce_slot_index_t {{ snake }}_handle_t;
 
-/* Storage shape per spec lines 2590-2592, the generation 64 bits wide{% if overflow_is_oldest_wins %},
- * and the order the entries were inserted in, which an overflow evicts by{% endif %}. */
+/* Storage shape per spec lines 2590-2592, the generation 64 bits wide{% if ordering_is_insertion %},
+ * and the order the entries were inserted in, which the table is walked in{% endif %}. */
 typedef struct {
     {{ element_snake }}_t slots[{{ upper_name }}_CAPACITY];
     uint64_t generation[{{ upper_name }}_CAPACITY];
     uint32_t bitmap[{{ upper_name }}_BITMAP_WORDS];
     uint32_t count;
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
     sce_insertion_link_t order_link[{{ upper_name }}_CAPACITY];
     sce_insertion_order_t order;
 {% endif %}
@@ -171,7 +181,7 @@ static inline {{ snake }}_handle_t {{ snake }}_take_(
     self->slots[slot] = *elem;
     {{ snake }}_bitmap_set_(self, slot);
     self->count += 1u;
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
     sce_insertion_order_push_newest(&self->order, self->order_link, slot);
 {% endif %}
     return sce_slot_index(slot, self->generation[slot]);
@@ -186,10 +196,25 @@ static inline void {{ snake }}_vacate_(
     {{ snake }}_bitmap_clear_(self, slot);
     self->generation[slot] = sce_slot_generation_next(self->generation[slot]);
     self->count -= 1u;
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
     sce_insertion_order_unlink(&self->order, self->order_link, slot);
 {% endif %}
 }
+{% if not ordering_is_insertion %}
+
+/* The lowest occupied slot at or above `start`, or the capacity when
+ * there is none. */
+static inline uint32_t {{ snake }}_occupied_from_(
+    const {{ snake }}_t *self, uint32_t start)
+{
+    for (uint32_t slot = start; slot < {{ upper_name }}_CAPACITY; ++slot) {
+        if ({{ snake }}_bitmap_get_(self, slot)) {
+            return slot;
+        }
+    }
+    return {{ upper_name }}_CAPACITY;
+}
+{% endif %}
 
 /* ── Public API (spec lines 2626-2635) ───────────────────────── */
 
@@ -206,7 +231,7 @@ static inline void {{ snake }}_init({{ snake }}_t *self)
     for (uint32_t i = 0u; i < {{ upper_name }}_CAPACITY; ++i) {
         self->generation[i] = 0u;
     }
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
     sce_insertion_order_init(&self->order, self->order_link,
                              {{ upper_name }}_CAPACITY);
 {% endif %}
@@ -288,7 +313,7 @@ static inline const {{ element_snake }}_t *{{ snake }}_get(
  * unoccupied. No generation check (the use-after-remove guard is for
  * the Handle-based `_get`; slot-based access is for iteration paths
  * where the caller walks slot indices directly via the bitmap order).
- * Backs the C7 `<sce:foreach in="<bc-alias>">` index-loop lowering
+ * Backs the C7 `<sce:foreach in="<bc-alias>">` lowering, which visits the slots the table's walk names,
  * across all 6 backends (locked 2026-05-13). */
 static inline const {{ element_snake }}_t *{{ snake }}_get_by_slot(
     const {{ snake }}_t *self,
@@ -323,18 +348,48 @@ static inline {{ snake }}_insert_result_t {{ snake }}_find_by_index(
 }
 {% endif %}
 
-/* Foreach (spec line 2633). Invokes `fn` once per occupied slot in
- * ascending slot-index order. `user` is passed through opaquely so
- * the callback can carry per-call state without globals. */
+/* The slot of the first entry a walk of the table visits, or the
+ * capacity when the table is empty: {% if ordering_is_insertion %}the slot of the oldest entry{% else %}the
+ * lowest occupied slot{% endif %}. */
+static inline uint32_t {{ snake }}_first_slot(const {{ snake }}_t *self)
+{
+{% if ordering_is_insertion %}
+    const uint32_t slot = sce_insertion_order_oldest(&self->order);
+    return slot == SCE_INSERTION_ORDER_NONE ? {{ upper_name }}_CAPACITY : slot;
+{% else %}
+    return {{ snake }}_occupied_from_(self, 0u);
+{% endif %}
+}
+
+/* The slot a walk of the table visits after the occupied `slot`, or the
+ * capacity past the last: {% if ordering_is_insertion %}the slot of the entry inserted just after
+ * its entry{% else %}the next occupied slot above it{% endif %}. */
+static inline uint32_t {{ snake }}_next_slot(const {{ snake }}_t *self,
+                                             uint32_t slot)
+{
+    if (slot >= {{ upper_name }}_CAPACITY) return {{ upper_name }}_CAPACITY;
+{% if ordering_is_insertion %}
+    const uint32_t next = sce_insertion_order_after(self->order_link, slot);
+    return next == SCE_INSERTION_ORDER_NONE ? {{ upper_name }}_CAPACITY : next;
+{% else %}
+    return {{ snake }}_occupied_from_(self, slot + 1u);
+{% endif %}
+}
+
+/* Foreach (spec line 2633). Invokes `fn` once per entry in the order
+ * the table is walked ({{ snake }}_first_slot, then
+ * {{ snake }}_next_slot){% if ordering_is_insertion %}: the order the entries were inserted in{% endif %}.
+ * `user` is passed through opaquely so the callback can carry per-call
+ * state without globals. */
 static inline void {{ snake }}_foreach(
     const {{ snake }}_t *self,
     void (*fn)(const {{ element_snake }}_t *elem, void *user),
     void *user)
 {
-    for (uint32_t slot = 0u; slot < {{ upper_name }}_CAPACITY; ++slot) {
-        if ({{ snake }}_bitmap_get_(self, slot)) {
-            fn(&self->slots[slot], user);
-        }
+    for (uint32_t slot = {{ snake }}_first_slot(self);
+         slot != {{ upper_name }}_CAPACITY;
+         slot = {{ snake }}_next_slot(self, slot)) {
+        fn(&self->slots[slot], user);
     }
 }
 

@@ -40,16 +40,24 @@
 # (slot, 0); reuse after remove yields (slot, 1), etc. A slot whose
 # generation would reach _GENERATION_RETIRED is retired instead: it is
 # never taken again and counts as taken toward the capacity.
-{% if overflow_is_oldest_wins %}
 #
-# Insertion order (docs/adr/0154 item 7 of its amendment): the entries'
-# order is an intrusive doubly linked list over the slots, each slot
-# holding the slot filled just before and just after it, the head the
-# oldest and the tail the newest. An insert links its slot at the tail, a
-# remove or an eviction unlinks its slot in O(1), and an overflow evicts
-# the head. No count orders the slots, so nothing can wrap, and a retired
-# slot is never filled, so it is never linked. The same rule as the Rust
-# runtime's `InsertionOrder` and the C11 runtime's `sce/insertion_order.h`.
+# Walk (spec line 2633): `first_slot` and `next_slot` name the occupied
+# slots in the order the table is walked, and `walk`, `__iter__`,
+# `for_each` and an algorithm's `<sce:foreach>` over the table follow them.
+{% if ordering_is_insertion %}
+# Under `<sce:ordering>insertion</sce:ordering>` that is the order the
+# entries were inserted in (docs/adr/0154 item 7 of its amendment), kept as
+# an intrusive doubly linked list over the slots, each slot holding the
+# slot filled just before and just after it, the head the oldest and the
+# tail the newest. An insert links its slot at the tail and a remove or an
+# eviction unlinks its slot in O(1), so a slot taken again is walked where
+# its new entry was inserted{% if overflow_is_oldest_wins %}, and an overflow evicts the head{% endif %}. No count
+# orders the slots, so nothing can wrap, and a retired slot is never
+# filled, so it is never linked. The same rule as the Rust runtime's
+# `InsertionOrder` and the C11 runtime's `sce/insertion_order.h`.
+{% else %}
+# Under any ordering but `insertion` that is the order of the slots, and
+# the table keeps no list.
 {% endif %}
 
 from __future__ import annotations
@@ -78,7 +86,7 @@ assert CAPACITY < 0xFFFF_FFFF, (
 # The generation of a retired slot, which no entry ever has: a slot freed
 # at the generation before it is retired, never taken again.
 _GENERATION_RETIRED: int = 0xFFFF_FFFF_FFFF_FFFF
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
 
 # The link that names no slot in the insertion order.
 _NO_SLOT: int = -1
@@ -107,7 +115,7 @@ class {{ pascal }}:
     ordering ``{{ ordering }}``, concurrency ``{{ concurrency }}``.
     """
 
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
     __slots__ = (
         "_slots",
         "_generation",
@@ -127,7 +135,7 @@ class {{ pascal }}:
         self._generation: list[int] = [0] * CAPACITY
         self._occupied: bytearray = bytearray(CAPACITY)
         self._count: int = 0
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
         # For each slot, the slot filled just before and just after it, or
         # _NO_SLOT; the head is the oldest linked slot and the tail the
         # newest.
@@ -159,7 +167,7 @@ class {{ pascal }}:
         if self._generation[slot] != _GENERATION_RETIRED:
             self._generation[slot] += 1
         self._count -= 1
-{% if overflow_is_oldest_wins %}
+{% if ordering_is_insertion %}
         self._unlink(slot)
 
     def _link_newest(self, slot: int) -> None:
@@ -189,7 +197,52 @@ class {{ pascal }}:
             self._order_prev[after] = before
         self._order_prev[slot] = _NO_SLOT
         self._order_next[slot] = _NO_SLOT
+{% else %}
+
+    def _occupied_from(self, start: int) -> Optional[int]:
+        """The lowest occupied slot at or above ``start``, or ``None``."""
+        for slot in range(start, CAPACITY):
+            if self._occupied[slot]:
+                return slot
+        return None
 {% endif %}
+
+    def first_slot(self) -> Optional[int]:
+        """The slot of the first entry a walk of the table visits.
+
+        ``None`` when the table is empty; otherwise {% if ordering_is_insertion %}the slot of the
+        oldest entry{% else %}the lowest occupied slot{% endif %}.
+        """
+{% if ordering_is_insertion %}
+        return None if self._order_head == _NO_SLOT else self._order_head
+{% else %}
+        return self._occupied_from(0)
+{% endif %}
+
+    def next_slot(self, slot: int) -> Optional[int]:
+        """The slot a walk of the table visits after the occupied ``slot``.
+
+        ``None`` past the last; otherwise {% if ordering_is_insertion %}the slot of the entry
+        inserted just after its entry{% else %}the next occupied slot above it{% endif %}.
+        """
+        if slot < 0 or slot >= CAPACITY:
+            return None
+{% if ordering_is_insertion %}
+        after = self._order_next[slot]
+        return None if after == _NO_SLOT else after
+{% else %}
+        return self._occupied_from(slot + 1)
+{% endif %}
+
+    def walk(self) -> Iterator[int]:
+        """The occupied slots in the order the table is walked."""
+        slot = self.first_slot()
+        while slot is not None:
+            # The next slot is read before the slot is handed out, so a
+            # caller that reads the table at each step sees the walk whole.
+            after = self.next_slot(slot)
+            yield slot
+            slot = after
 
     @staticmethod
     def capacity() -> int:
@@ -275,7 +328,7 @@ class {{ pascal }}:
         guard is for the Handle-based :meth:`get`; slot-based access
         is for iteration paths where the caller walks slot indices
         directly). Backs the C7 ``<sce:foreach in="<bc-alias>">``
-        index-loop lowering across all 6 backends.
+        lowering, which visits the slots the table's walk names, across all 6 backends.
         Locked 2026-05-13.
         """
         if slot < 0 or slot >= CAPACITY:
@@ -302,15 +355,14 @@ class {{ pascal }}:
 {% endif %}
 
     def __iter__(self) -> Iterator[{{ element_pascal }}]:
-        """Iterate over occupied slots in ascending slot-index order (spec line 2633)."""
-        for slot in range(CAPACITY):
-            if self._occupied[slot]:
-                elem = self._slots[slot]
-                if elem is not None:
-                    yield elem
+        """Iterate over the entries in the order the table is walked (spec line 2633)."""
+        for slot in self.walk():
+            elem = self._slots[slot]
+            if elem is not None:
+                yield elem
 
     def for_each(self, fn: Callable[[{{ element_pascal }}], None]) -> None:
-        """Apply ``fn`` to every occupied slot in ascending slot-index order.
+        """Apply ``fn`` to every entry in the order the table is walked.
 
         Equivalent to ``for elem in self: fn(elem)`` — provided as a
         named entry point so cross-backend callers have a uniform

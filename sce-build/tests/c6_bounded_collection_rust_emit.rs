@@ -294,11 +294,54 @@ fn overflow_reject_emits_err_return() {
         code.contains("Err(LocalSubTableOverflowError)"),
         "reject policy must emit `Err(...OverflowError)`; got:\n{code}"
     );
-    // No insertion order and no eviction for reject policy.
+    // The default ordering is `insertion`, so the table keeps its insertion
+    // order and walks it (docs/adr/0154, item 7 of its amendment), but a
+    // reject table evicts nothing.
+    assert!(
+        code.contains("order: ::sce_forge_runtime::portable::InsertionOrder<CAPACITY>,"),
+        "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
+    );
+    assert!(
+        code.contains("        self.order.after(slot).map(|next| next as u32)\n"),
+        "an insertion-ordered table walks its insertion order; got:\n{code}"
+    );
+    assert!(
+        !code.contains("while let Some(oldest) = self.order.oldest()"),
+        "reject policy must NOT evict"
+    );
+}
+
+// ─── 4b. sorted_ordering_keeps_no_insertion_order ─────────────────────
+
+#[test]
+fn sorted_ordering_keeps_no_insertion_order() {
+    // Under any ordering but `insertion` the walk is the order of the
+    // slots, and the table keeps no list (docs/adr/0154, item 7 of its
+    // amendment).
+    let codec = codec_doc("subscription_entry");
+    let bc = bc_doc(
+        "local_sub_table",
+        "subscription_entry",
+        4,
+        "\n  <sce:index-by field=\"key_expr_id\"/>\n  <sce:ordering>sorted-by(index-by)</sce:ordering>",
+    );
+    let code = compile_pair(
+        &bc,
+        &codec,
+        "subscription_entry.scxml",
+        "local_sub_table.scxml",
+    );
+
+    assert_parses("sorted_ordering_keeps_no_insertion_order", &code);
     assert!(
         !code.contains("InsertionOrder"),
-        "reject policy must NOT keep an insertion order (oldest-wins only)"
+        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
     );
+    assert!(
+        code.contains("        self.occupied_from(slot + 1)\n"),
+        "a table not ordered by insertion walks its slots in order; got:\n{code}"
+    );
+    assert!(code.contains("pub fn walk(&self) -> impl Iterator<Item = u32> + '_"));
 }
 
 // ─── 5. overflow_oldest_wins_evicts ────────────────────────────────────
@@ -641,6 +684,38 @@ mod insertion_order {
 }
 "#;
 
+/// The order a table under `ordering="insertion"` is walked in (docs/adr/0154,
+/// item 7 of its amendment): the order its entries were inserted in, whatever
+/// the overflow policy, so an entry put in a slot a remove freed is walked
+/// last, though its slot is the lowest. A walk of the slots visits it first.
+const WALK_IN_INSERTION_ORDER: &str = r#"
+#[cfg(test)]
+mod walk {
+    use super::*;
+
+    fn insert(table: &mut LocalSubTable) -> LocalSubTableHandle {
+        table.insert(SubscriptionEntry::default()).expect("a free slot is left")
+    }
+
+    #[test]
+    fn an_entry_in_a_reused_slot_is_walked_where_it_was_inserted() {
+        let mut table = LocalSubTable::new();
+        let a = insert(&mut table);
+        let b = insert(&mut table);
+        let c = insert(&mut table);
+        assert!(table.remove(a));
+        let d = insert(&mut table);
+        assert_eq!(d.slot, a.slot, "d takes the slot a freed");
+        let mut walk = table.walk();
+        assert_eq!(walk.next(), Some(b.slot));
+        assert_eq!(walk.next(), Some(c.slot));
+        assert_eq!(walk.next(), Some(d.slot));
+        assert_eq!(walk.next(), None);
+        assert_eq!(table.iter().count(), 3);
+    }
+}
+"#;
+
 /// The same over three slots, with an entry removed between two others.
 const ORDER_OF_THREE: &str = r#"
 #[cfg(test)]
@@ -673,9 +748,10 @@ mod insertion_order {
 /// The retirement rule of SCE's one generational index (docs/adr/0154 as
 /// accepted) and the order `oldest-wins` evicts by, on the generated collection
 /// itself: tests appended to each table's module run under `cargo test`, for a
-/// remove under `reject`, for an eviction under `oldest-wins`, and for the
-/// entry an overflow evicts over two slots and over three. A text grep cannot see
-/// that a retired slot is skipped or which entry is the oldest; this build does.
+/// remove under `reject`, for an eviction under `oldest-wins`, for the
+/// entry an overflow evicts over two slots and over three, and for the order a
+/// table is walked in. A text grep cannot see that a retired slot is skipped,
+/// which entry is the oldest or where a walk goes; this build does.
 #[test]
 fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
     let dir = tempdir().expect("tempdir");
@@ -731,7 +807,7 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
     for (_doc, generated) in &outputs {
         for (filename, content) in &generated.files {
             let probes: &[&str] = match filename.as_str() {
-                "local_sub_table.rs" => &[RETIRE_ON_REMOVE],
+                "local_sub_table.rs" => &[RETIRE_ON_REMOVE, WALK_IN_INSERTION_ORDER],
                 "recent_sub_table.rs" => &[RETIRE_ON_EVICTION, ORDER_OF_TWO],
                 "window_sub_table.rs" => &[ORDER_OF_THREE],
                 _ => &[],
@@ -807,6 +883,7 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
         "four_inserts_into_two_slots_leave_the_last_two",
         "an_overflow_after_a_remove_evicts_the_oldest_entry_still_held",
         "a_remove_in_the_middle_leaves_the_others_in_their_order",
+        "an_entry_in_a_reused_slot_is_walked_where_it_was_inserted",
     ] {
         assert!(
             stdout.contains(&format!("{test} ... ok")),
