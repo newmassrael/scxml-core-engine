@@ -3264,7 +3264,8 @@ abstract class StateMachineEngine<S : State, E : Event>(
         // docs/adr/0115, D4: the entry into the initial configuration is the
         // run's first step.
         traceBegin(TraceStepKind.START, null)
-        Microstep.enterStates(run, listOf(EntryTransition(null, documentInitialTargets)))
+        // §scxml-D-interpret: nothing is active yet.
+        Microstep.enterStates(run, listOf(EntryTransition(null, documentInitialTargets)), emptyList())
         traceEnd()
     }
 

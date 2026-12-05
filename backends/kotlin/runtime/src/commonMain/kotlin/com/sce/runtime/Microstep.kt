@@ -519,9 +519,9 @@ object Microstep {
         // content, then every entry — for the whole set at once, which is what
         // lets the regions of a <parallel> each take their own transition in
         // one step.
-        exitStates(run, transitions)
+        val left = exitStates(run, transitions)
         executeTransitionContent(run, transitions)
-        return enterStates(run, transitions.map { it.entryTransition() })
+        return enterStates(run, transitions.map { it.entryTransition() }, left)
     }
 
     /**
@@ -536,16 +536,25 @@ object Microstep {
         for (transition in transitions) run.takeTransition(transition)
     }
 
-    /** Appendix D's exitStates. */
-    fun <S : Any, H : Any, E : Any> exitStates(run: Run<S, H, E>, transitions: List<EnabledTransition<S, H>>) {
+    /**
+     * Appendix D's exitStates.
+     *
+     * @return the configuration it leaves: the one before the first exit, the
+     *   exit set gone. Read off that snapshot rather than asked of the run
+     *   again, because a machine may derive its configuration from a current
+     *   state no exit moves.
+     */
+    fun <S : Any, H : Any, E : Any> exitStates(run: Run<S, H, E>, transitions: List<EnabledTransition<S, H>>): List<S> {
         // §scxml-D-exitStates: the union of the transitions' exit sets, exited
         // in exitOrder. Every history is recorded from the configuration as it
         // stood BEFORE the first exit, which is the snapshot each exit is
         // handed.
         val configuration = run.configuration()
-        for (state in computeStatesToExit(run, transitions, configuration)) {
+        val statesToExit = computeStatesToExit(run, transitions, configuration)
+        for (state in statesToExit) {
             run.exitState(state, configuration)
         }
+        return configuration.filter { it !in statesToExit }
     }
 
     /** Appendix D's executeTransitionContent. */
@@ -566,13 +575,16 @@ object Microstep {
      *
      * Also the whole of the appendix's entry into the initial configuration
      * (§scxml-D-interpret): hand it the document's initial transition, whose
-     * source is the `<scxml>` element (`source == null`).
+     * source is the `<scxml>` element (`source == null`), and no
+     * configuration. [configuration] is the one exitStates left
+     * (docs/adr/0191).
      */
     fun <S : Any, H : Any, E : Any> enterStates(
         run: Run<S, H, E>,
         transitions: List<EntryTransition<S, H>>,
+        configuration: Collection<S>,
     ): EntrySet<S, H> {
-        val entry = computeEntrySet(run, transitions)
+        val entry = computeEntrySet(run, transitions, configuration)
         for (state in entry.statesToEnter) {
             // §scxml-D-enterStates: onentry, then the initial transition's
             // content if and only if this state's initial state is being entered
@@ -588,30 +600,36 @@ object Microstep {
     // ════════════════════════════════════════════════════════════════════════
 
     /**
-     * Appendix D's computeEntrySet.
+     * Appendix D's computeEntrySet, as docs/adr/0191 amends it.
      *
      * [transitions] are the microstep's, in the order they were selected; a
-     * transition without targets enters nothing.
+     * transition without targets enters nothing. [configuration] is the one
+     * enterStates reads: the microstep's exit set gone, empty as the machine
+     * starts.
      *
      * @return the entry set, its states sorted into entry order
      */
     fun <S : Any, H : Any> computeEntrySet(
         doc: Document<S, H>,
         transitions: List<EntryTransition<S, H>>,
+        configuration: Collection<S>,
     ): EntrySet<S, H> {
         val entry = EntrySet<S, H>()
+        val active = configuration.toSet()
         for (transition in transitions) {
             // §scxml-D-computeEntrySet: first every target with its default
-            // descendants, then the ancestors that are entered inside the domain
-            // — ancestors outside it were never exited. The order matters for a
-            // target SET: the regions of a <parallel> that another target
-            // already descends into must be seen as taken before the ancestor
-            // walk fills the rest with defaults.
-            for (target in transition.targets) addDescendantStatesToEnter(doc, target, entry)
-            val effective = effectiveTargetStates(doc, transition.targets)
-            if (effective.isEmpty()) continue
-            val domain = transitionDomain(doc, transition, effective)
-            for (state in effective) addAncestorStatesToEnter(doc, StateTarget(state), domain, entry)
+            // descendants, then the ancestors that are not active. The order
+            // matters for a target SET: the regions of a <parallel> that
+            // another target already descends into must be seen as taken
+            // before the ancestor walk fills the rest with defaults.
+            for (target in transition.targets) addDescendantStatesToEnter(doc, target, active, entry)
+            // docs/adr/0191, D2: the ancestors not active, up to the <scxml>
+            // element, are those below the domain exitStates exited below; the
+            // domain computed again here would read a history exitStates has
+            // just recorded.
+            for (state in effectiveTargetStates(doc, transition.targets)) {
+                addAncestorStatesToEnter(doc, StateTarget(state), null, active, entry)
+            }
         }
 
         // §scxml-D-enterStates: states are entered in entryOrder — ancestors
@@ -626,11 +644,13 @@ object Microstep {
      *
      * Adds [target] and every descendant entering it enters: a history's
      * recorded or default configuration, a compound state's initial state(s),
-     * every region of a `<parallel>` not already on the set.
+     * every region of a `<parallel>` not already on the set. [active] is the
+     * configuration computeEntrySet reads.
      */
     fun <S : Any, H : Any> addDescendantStatesToEnter(
         doc: Document<S, H>,
         target: EntryTarget<S, H>,
+        active: Set<S>,
         entry: EntrySet<S, H>,
     ) {
         val history = target.history
@@ -645,8 +665,8 @@ object Microstep {
                 // recorded a configuration enters it, and the ancestors between
                 // it and the history's parent — a deep history records atomic
                 // states, which need not be children.
-                for (state in recorded) addDescendantStatesToEnter(doc, StateTarget(state), entry)
-                for (state in recorded) addAncestorStatesToEnter(doc, StateTarget(state), parent, entry)
+                for (state in recorded) addDescendantStatesToEnter(doc, StateTarget(state), active, entry)
+                for (state in recorded) addAncestorStatesToEnter(doc, StateTarget(state), parent, active, entry)
                 return
             }
             // §scxml-D-addDescendantStatesToEnter: nothing recorded yet, so the
@@ -655,8 +675,8 @@ object Microstep {
             // the same parent replacing it.
             entry.oweHistoryContent(parent, history)
             val defaults = doc.historyDefaultTargets(history)
-            for (default in defaults) addDescendantStatesToEnter(doc, default, entry)
-            for (default in defaults) addAncestorStatesToEnter(doc, default, parent, entry)
+            for (default in defaults) addDescendantStatesToEnter(doc, default, active, entry)
+            for (default in defaults) addAncestorStatesToEnter(doc, default, parent, active, entry)
             return
         }
 
@@ -670,33 +690,37 @@ object Microstep {
             // possibly deep (§scxml-3.6).
             entry.enterByDefault(state)
             val initial = doc.initialTargets(state)
-            for (child in initial) addDescendantStatesToEnter(doc, child, entry)
-            for (child in initial) addAncestorStatesToEnter(doc, child, state, entry)
+            for (child in initial) addDescendantStatesToEnter(doc, child, active, entry)
+            for (child in initial) addAncestorStatesToEnter(doc, child, state, active, entry)
         } else if (doc.isParallel(state)) {
-            addRegionDefaults(doc, state, entry)
+            addRegionDefaults(doc, state, active, entry)
         }
     }
 
     /**
-     * Appendix D's addAncestorStatesToEnter.
+     * Appendix D's addAncestorStatesToEnter, as docs/adr/0191 amends it.
      *
      * Adds the proper ancestors of [target] up to, not including, [ancestor]
-     * (`null`: up to the `<scxml>` element), filling in the regions of every
-     * `<parallel>` among them.
+     * (`null`: up to the `<scxml>` element) that are not in [active], filling
+     * in the regions of every `<parallel>` among them.
      */
     fun <S : Any, H : Any> addAncestorStatesToEnter(
         doc: Document<S, H>,
         target: EntryTarget<S, H>,
         ancestor: S?,
+        active: Set<S>,
         entry: EntrySet<S, H>,
     ) {
         for (anc in properAncestors(doc, target, ancestor)) {
+            // docs/adr/0191, D2: an active state is no state to enter, nor a
+            // <parallel> whose regions to fill again.
+            if (anc in active) continue
             // §scxml-D-addAncestorStatesToEnter: an ancestor is entered WITHOUT
             // its default initial state — the set already holds the descendant
             // it leads to. A <parallel> still gives its other regions their
             // defaults, because all of them are entered.
             entry.enter(anc)
-            if (doc.isParallel(anc)) addRegionDefaults(doc, anc, entry)
+            if (doc.isParallel(anc)) addRegionDefaults(doc, anc, active, entry)
         }
     }
 
@@ -725,12 +749,17 @@ object Microstep {
         error("properAncestors: cyclic parent relationship detected walking from $target")
     }
 
-    private fun <S : Any, H : Any> addRegionDefaults(doc: Document<S, H>, parallel: S, entry: EntrySet<S, H>) {
+    private fun <S : Any, H : Any> addRegionDefaults(
+        doc: Document<S, H>,
+        parallel: S,
+        active: Set<S>,
+        entry: EntrySet<S, H>,
+    ) {
         // §scxml-3.4: every child of an active <parallel> is active, so a region
         // nothing on the set descends into is entered by default.
         for (child in doc.childStates(parallel)) {
             val taken = entry.statesToEnter.any { isDescendant(doc, it, child) }
-            if (!taken) addDescendantStatesToEnter(doc, StateTarget(child), entry)
+            if (!taken) addDescendantStatesToEnter(doc, StateTarget(child), active, entry)
         }
     }
 
