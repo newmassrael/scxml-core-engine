@@ -140,7 +140,9 @@ step_runtime_swift() {
 # A declared tree (tools/codegen/trees/runtime-c.toml), the same as the four
 # above, written under the runtime's public include directory, which every
 # consumer of a generated machine names already (ADR 0097, amendment of
-# 2026-11-17, "The C11 engine's tree").
+# 2026-11-17, "The C11 engine's tree"), and the headers of the standard seams
+# the runtime's proved bodies implement, under backends/c/runtime/seams
+# (docs/adr/0170, the amendment of order step 4).
 step_runtime_c() {
     require_codegen
     stage "C11 runtime's standard engine tree"

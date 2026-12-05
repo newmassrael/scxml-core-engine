@@ -125,6 +125,43 @@
           "to": "        a as u16 + b as u16 + 1\n"
         }
       ]
+    },
+    {
+      "seam": "stdlib/clock/monotonic_clock.scxml",
+      "lane": "c11",
+      "prefix": "monotonic_clock",
+      "file": "backends/c/runtime/seams/monotonic_clock.c",
+      "interface": "backends/c/runtime/seams/generated/monotonic_clock.h",
+      "mutants": [
+        {
+          "breaks": "a reading answers a sample it did not take",
+          "from": "    monotonic_clock_world_sample(world);\n",
+          "to": ""
+        },
+        {
+          "breaks": "the milliseconds are counted from microseconds",
+          "from": "nanoseconds / 1000000u",
+          "to": "nanoseconds / 1000u"
+        }
+      ]
+    },
+    {
+      "seam": "stdlib/link/link_tx.scxml",
+      "lane": "c11",
+      "prefix": "link_tx",
+      "file": "backends/c/runtime/seams/link_tx_copying.c",
+      "interface": "backends/c/runtime/seams/generated/link_tx.h",
+      "include": [
+        "backends/c/forge-runtime/include",
+        "backends/c/runtime/include"
+      ],
+      "mutants": [
+        {
+          "breaks": "the world is handed the frame staged before, not this one",
+          "from": "    self->staged = *frame;\n    return link_tx_world_transmit(world, &self->staged);\n",
+          "to": "    TxResult_t answer = link_tx_world_transmit(world, &self->staged);\n    self->staged = *frame;\n    return answer;\n"
+        }
+      ]
     }
   ],
   "statecharts": [

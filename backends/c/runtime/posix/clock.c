@@ -17,6 +17,14 @@
 // fixture binary so safety-net timeouts (test403a/b/c, test404, test405,
 // test580) and success-path timeouts (test579) share one clock contract.
 //
+// The milliseconds are counted by the body of the seam
+// `sce:std/clock/monotonic_clock` (../seams/monotonic_clock.c), whose proof
+// holds that each reading takes one sample and answers it in milliseconds
+// (docs/adr/0170, the amendment of order step 4). This unit is the seam's
+// world on a POSIX host: the sample is `clock_gettime(CLOCK_MONOTONIC)`'s,
+// whose nanoseconds POSIX keeps below a second, and its seconds are held in 32
+// bits, which a monotonic clock counted from boot outgrows after 136 years.
+//
 // MCU profiles override by linking against a SysTick-backed translation
 // unit instead of this one — the contract is "monotonic milliseconds
 // from any epoch" and the cpp `std::chrono::steady_clock` shape it
@@ -27,8 +35,27 @@
 #include <stdint.h>
 #include <time.h>
 
+#include "monotonic_clock_body.h"
+
+// The world below the seam: the sample `clock_gettime` took last.
+struct monotonic_clock_world {
+    struct timespec sample;
+};
+
+void monotonic_clock_world_sample(monotonic_clock_world_t *world) {
+    clock_gettime(CLOCK_MONOTONIC, &world->sample);
+}
+
+uint32_t monotonic_clock_world_read_seconds(monotonic_clock_world_t *world) {
+    return (uint32_t)world->sample.tv_sec;
+}
+
+uint32_t monotonic_clock_world_read_nanoseconds(monotonic_clock_world_t *world) {
+    return (uint32_t)world->sample.tv_nsec;
+}
+
 uint64_t _sce_clock_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+    monotonic_clock_t body = {0};
+    monotonic_clock_world_t world = {{0, 0}};
+    return monotonic_clock_now_ms(&body, &world);
 }

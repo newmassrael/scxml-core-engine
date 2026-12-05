@@ -310,8 +310,16 @@ if(SCE_C_RUNTIME_POSIX)
         posix/http_client.c
         posix/log.c
         posix/ownership.c
+        seams/monotonic_clock.c
     )
     target_link_libraries(sce_c_runtime_posix PUBLIC sce_c_runtime)
+    # The clock counts its milliseconds through the proved body of the seam
+    # `sce:std/clock/monotonic_clock` (seams/monotonic_clock.c, docs/adr/0170,
+    # the amendment of order step 4), whose state and generated header are
+    # the runtime's own and no consumer's.
+    target_include_directories(sce_c_runtime_posix PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/seams
+    )
     set_target_properties(sce_c_runtime_posix PROPERTIES
         C_STANDARD 11
         C_STANDARD_REQUIRED ON
