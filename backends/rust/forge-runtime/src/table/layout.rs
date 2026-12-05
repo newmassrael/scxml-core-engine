@@ -470,6 +470,11 @@ impl<'a> FrameRun<'a> {
     /// The bytes of every slice together. A count past `usize::MAX`, which
     /// only slices of one memory named again and again can make, is
     /// `usize::MAX`.
+    ///
+    /// One body out of line, whatever reads it (docs/adr/0195, decision 8): a
+    /// loop over the slices, which held in place would be a copy at every
+    /// encode that bounds a run, on the send path alone.
+    #[inline(never)]
     pub fn len(&self) -> usize {
         self.pieces()
             .iter()

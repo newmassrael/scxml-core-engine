@@ -6,6 +6,8 @@
   is accepted with no further acceptance step; one that fails a criterion is withdrawn as section "What follows a
   failed criterion" says. Decisions 5 and 6 and the second half of decision 7 are conditional: each names what the
   consumer measures and what it decides, and is taken by an amendment of this record once that is measured.
+- Amended 2026-12-06 on the consumer's figures (section "Amendment 2026-12-06"): decision 2 holds on its first row,
+  decision 6 is not taken, and decision 8 is added, with criteria of its own fixed before its measurement.
 - Date: 2026-12-06
 - Amends: ADR 0173 decision 4, as amended 2026-11-30 and 2026-12-02 (a view's chain is scanned by one routine per entry
   walk and hook): what the scan hands each entry it counts to is a value the scan is handed, not a type it is
@@ -208,6 +210,57 @@ of ADR 0180 D2.
   consumer's readout reports bytes it cannot attribute so, the generator names each table in a `static` of its
   codec, which the associated constant refers to (a constant may name a static from Rust 1.83).
 
+### 8. A run's length is one body out of line
+
+`FrameRun::len`, the bytes of a lent run's slices together, is a loop over the slices, read wherever an encode bounds
+a run: each printed writer of a codec whose parts hold a run reads it through `Entries::entry_count` of its
+`Bounded<FrameRun>`. It is declared `#[inline(never)]`, so an image holds it once. ADR 0137 holds a body in place
+where one site reads it; this one is read from as many sites as there are writers of a run, and is neither small
+enough that the call costs more than the body nor read on a path where a call per run matters beside the slices it
+writes. The attribute is on the runtime's declaration, so no template and no consumer's code changes; a test reads
+the declaration, since Rust states no inlining a program can observe.
+
+## Amendment 2026-12-06: the consumer's figures
+
+The consumer measured (b) and (c) on its image at the merge base of this record's first landing (its stripped
+bare-metal API library, the codecs unchanged from its main), by its size gate's line-table readout, each byte given to
+the source line its inlined call is written at. Of the 2,913 B, 2,335 B are written in the generated codecs and 578 B in
+the consumer's own code.
+
+**Decision 2's row.** The image links three scan instances: `walk_chain_with` over the extension entry's walk with
+the admission's rule twice, once judging nothing (793 B) and once with `MsgPutView`'s noting judge (232 B), and
+`walk_chain` over the query's extensions (142 B). The first two are one walk with two judges, so the first row of
+the prediction holds for them: decision 2 makes them one instance, and the size falls by about the smaller one, less
+the test and the call it adds. The query's scan is a walk of its own and stays one instance.
+
+**Decision 6: not taken.** Of the 2,913 B the line table gives `table::layout`, `Maybe::from(Option)` with what it
+holds in place is 305 B in 17 copies (76 B of them in the consumer's code), under half; `Maybe::as_option` is 729 B
+in 26 copies, a read of a value at about 13 B a site, which neither decision 6 nor a body out of line would make
+smaller; `Clone` is 223 B and `FrameSlice::as_slice` 190 B. The lines are the price of ADR 0180
+D2, as decision 6 says where its condition fails.
+
+**Decision 8: added.** The largest function is `FrameRun::len`, 1,459 B in 6 copies, every one held in place in a
+generated printed writer through `entry_count` (the encoding, extension buffer, timestamp, buffer slice, error and
+put codecs, the query's among them), on the send path alone; the consumer's code reads it nowhere. Decision 8 makes
+them one body.
+
+### Decision 8's criteria (fixed before its measurement)
+
+Accepted at its landing when, measured as the criteria above measure it, against the merge base:
+
+1. **Size.** The bytes of every allocated section with contents in the stripped file are lower by at least 1 KB, and
+   `table::layout`'s lines in the line table are lower by at least 1 KB.
+2. **Send.** The callgrind of one sent message is not higher in any function but the writers that bound a run and
+   `FrameRun::len` itself, and in those by no more than 6 instructions for each run an encode bounds (the call, the
+   return, and the entry and exit of a function of one argument).
+3. **Receive.** The callgrind of one received message is not higher: no read bounds a run.
+4. **Stack.** The image's stack bound is not higher by more than one frame of `FrameRun::len`.
+
+A failure of criterion 1 or 2 withdraws decision 8, by the record that repairs it.
+
+Prediction: one body of about 80 B and six calls of about 8 B each in place of 1,459 B, so about -1.3 KB, all of it
+in the codec job.
+
 ## Acceptance
 
 ### Criteria (fixed before any measurement of this record)
@@ -276,3 +329,4 @@ something. Receive: unchanged for a message with no chain entry, and within crit
 3. Decision 1: the generator's predicate, the enrichment of each import, the view template.
 4. The goldens and the consumer's tree regenerated, and the consumer's measurement of criteria 1 to 4.
 5. Decisions 5 and 6 and decision 7's second half, each by an amendment of this record on the consumer's figures.
+6. Decision 8: the runtime's declaration and its test, then the consumer's measurement of its criteria.
