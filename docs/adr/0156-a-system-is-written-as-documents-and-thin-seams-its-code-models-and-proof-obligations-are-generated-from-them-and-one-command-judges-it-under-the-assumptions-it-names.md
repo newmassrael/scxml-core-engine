@@ -684,6 +684,16 @@ translation validation of each output, never a proof of the generator (D11).
   as the trace module's behaviours (`TraceInit`, `TraceNext`, `TraceUnfinished`) to its length and the environment's
   steps. The judge, not a manifest, decides the checker: a run that holds any integer outside TLC's range is read by
   Apalache.
+- **The environment a run was driven in is a fact of the run** (amended 2026-12-05). A run whose host gave each event
+  from outside to a settled machine, as each lane's driver of a scenario gives it (ADR 0115 D8), is declared so in
+  `docs/formal/traces.json` (`"arrival": "settled"`), and the judge gives the model `ArriveSettled` TRUE in the
+  configuration TLC reads the run under and in the one Apalache reads, as it gives `MaxOutside` the number of the
+  run's external steps. A run refused there is judged again with events arriving at any moment, and one that goes
+  further there broke the assumption at the step refused (ADR 0115 D15). The model's own configurations keep the
+  environment their search is bounded by, events at any moment up to `MaxOutside`: under the one that waits,
+  `static_overflow.scxml` counts its refusals without bound, and the counter of `static_wrapping_counter.scxml`
+  walks all its values, deeper than Apalache's bound reaches. Judged with events at any moment, a lane's run of four
+  events could put more on a queue than its two slots hold, which the judge answers with no verdict.
 - **The converse carries data too.** A scenario the model writes (ADR 0115 D8's converse, D16) states its inputs with
   their data (`run_trace::Input`); `behaviour.rs` reads TLC's records, code-point sequences, variants and pair
   sequences back into the saved form, and `replay::same_step` compares the data as it compares the control.

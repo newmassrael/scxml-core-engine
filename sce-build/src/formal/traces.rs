@@ -114,6 +114,7 @@ const TRACE_KEYS: &[&str] = &[
     "module",
     "config",
     "outside",
+    "arrival",
     "symbolic",
     "altered",
     "without",
@@ -131,6 +132,10 @@ const OBSERVED_KEYS: &[&str] = &[
     "refused_at",
 ];
 const ALTERED_OBSERVATION_KEYS: &[&str] = &["observation", "kind", "field", "value"];
+
+/// The one value a recorded run's `arrival` takes: its host gave each event
+/// from outside to a settled machine (docs/adr/0115, D8 and D15).
+pub const ARRIVED_SETTLED: &str = "settled";
 
 /// The invariant of a trace module that its run has not been consumed whole.
 pub const UNFINISHED: &str = "TraceUnfinished";
@@ -171,6 +176,13 @@ pub struct TraceDecl {
     /// configuration (`super::outside`).
     #[serde(default)]
     pub outside: Option<Vec<String>>,
+    /// How the run's host gave it each event from outside, a fact of the run
+    /// (docs/adr/0115, D8 and D15): [`ARRIVED_SETTLED`] where each was given
+    /// to a settled machine, as a lane's driver of a scenario gives it, and the
+    /// judge gives the model `ArriveSettled` TRUE in every configuration it
+    /// judges the run under; absent, as the configuration gives it.
+    #[serde(default)]
+    pub arrival: Option<String>,
     /// The module and the configuration Apalache reads the run over in place
     /// of `module` and `config`; Apalache reads those where none is named.
     #[serde(default)]
@@ -215,9 +227,16 @@ impl TraceDecl {
             outside: self.outside.as_deref(),
             symbolic: self.symbolic.as_ref(),
             max_outside: self.arrivals(trace),
+            settled: self.arrived_settled(),
             suffix: "Trace",
             written,
         }
+    }
+
+    /// Whether the run's host gave each event from outside to a settled
+    /// machine ([`TraceDecl::arrival`]).
+    fn arrived_settled(&self) -> bool {
+        self.arrival.as_deref() == Some(ARRIVED_SETTLED)
     }
 
     /// The most events that come from outside the run `trace`, which the
@@ -280,6 +299,7 @@ impl ObservedDecl {
             outside: self.outside.as_deref(),
             symbolic: self.symbolic.as_ref(),
             max_outside: Some(receives),
+            settled: false,
             suffix: "Observed",
             written,
         }
@@ -304,9 +324,10 @@ pub struct AlteredObservation {
 
 /// A run as the checkers are given it: the module and the configuration it is
 /// judged over, the events from outside, the module Apalache reads in their
-/// place, the number `MaxOutside` is given where the judge gives it one, and
-/// the trace module of the run, named by its suffix and written by `written`
-/// over the module it extends.
+/// place, the number `MaxOutside` is given where the judge gives it one,
+/// whether the run's host gave each event from outside to a settled machine,
+/// and the trace module of the run, named by its suffix and written by
+/// `written` over the module it extends.
 #[derive(Clone, Copy)]
 struct Judging<'a> {
     module: &'a str,
@@ -314,6 +335,7 @@ struct Judging<'a> {
     outside: Option<&'a [String]>,
     symbolic: Option<&'a SymbolicDecl>,
     max_outside: Option<usize>,
+    settled: bool,
     suffix: &'a str,
     written: &'a dyn Fn(&str) -> String,
 }
@@ -326,6 +348,12 @@ impl<'a> Judging<'a> {
             Some(symbolic) => (&symbolic.module, &symbolic.config),
             None => (self.module, self.config),
         }
+    }
+
+    /// The configuration whose text is `config_text` as the run is judged
+    /// under it: in the environment its host drove it in ([`with_arrival`]).
+    fn environment(&self, config_text: &str) -> String {
+        with_arrival(config_text, self.settled)
     }
 }
 
@@ -1056,6 +1084,33 @@ fn model_problems(
     problems
 }
 
+/// What is wrong with a recorded run's `arrival`, each as one line: a value
+/// other than [`ARRIVED_SETTLED`], or a configuration that gives no
+/// `ArriveSettled` for the judge to give TRUE.
+fn arrival_problems(dir: &Path, decl: &TraceDecl) -> Vec<String> {
+    let Some(arrival) = decl.arrival.as_deref() else {
+        return Vec::new();
+    };
+    if arrival != ARRIVED_SETTLED {
+        return vec![format!(
+            "arrival {arrival:?} is no environment a host drives a run in: \
+             {ARRIVED_SETTLED:?}, where it gave each event from outside to a settled machine, \
+             or none, where events arrive as {} gives them",
+            decl.config
+        )];
+    }
+    let config_text = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
+    if constants_of(&config_text).contains_key("ArriveSettled") {
+        Vec::new()
+    } else {
+        vec![format!(
+            "{} gives no ArriveSettled, which the judge gives TRUE for a run whose host gave \
+             each event from outside to a settled machine",
+            decl.config
+        )]
+    }
+}
+
 /// What is wrong with the declaration itself, each as one line.
 pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
     let mut problems = Vec::new();
@@ -1115,6 +1170,11 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             )
             .into_iter()
             .map(|problem| format!("{name}: {problem}")),
+        );
+        problems.extend(
+            arrival_problems(dir, decl)
+                .into_iter()
+                .map(|problem| format!("{name}: {problem}")),
         );
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
@@ -1254,6 +1314,12 @@ fn without_problems(
         problems.push(format!(
             "it is declared to be refused without {part} with other events from outside than \
              it holds with, so the refusal is not of {part} alone"
+        ));
+    }
+    if holding.arrival != decl.arrival {
+        problems.push(format!(
+            "it is declared to be refused without {part} in another environment than it holds \
+             in (its `arrival`), so the refusal is not of {part} alone"
         ));
     }
     let constants = |config: &str| {
@@ -1541,6 +1607,19 @@ fn trace_run(
     (carried, extra, config)
 }
 
+/// `config_text` with `ArriveSettled` TRUE where `settled`, the run's host
+/// having given each event from outside to a settled machine (docs/adr/0115,
+/// D8 and D15), and as it is otherwise. The run is judged under it, and, where
+/// it is refused there, again with events arriving at any moment
+/// (`judge_assumed`).
+pub fn with_arrival(config_text: &str, settled: bool) -> String {
+    if settled {
+        with_constant(config_text, "ArriveSettled", "TRUE")
+    } else {
+        config_text.to_string()
+    }
+}
+
 /// `config_text` with `MaxOutside` given `most`, every other line as it is.
 pub fn with_max_outside(config_text: &str, most: usize) -> String {
     with_constant(config_text, "MaxOutside", &most.to_string())
@@ -1659,7 +1738,8 @@ fn apalache_accepts(
         }
     };
     let (read, read_config) = judging.read_by_apalache();
-    let config_text = std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default();
+    let config_text =
+        judging.environment(&std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default());
     let (module, extra, constants, length) = symbolic_run(judging, &config_text, steps);
     let answer = apalache::run(&apalache::Run {
         tools: symbolic,
@@ -2005,7 +2085,8 @@ fn judge_recorded(
             length: alone_length(trace),
         };
         let (_, read_config) = judging.read_by_apalache();
-        let read_text = std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default();
+        let read_text = judging
+            .environment(&std::fs::read_to_string(beside(dir, read_config)).unwrap_or_default());
         let (verdict, output) =
             judge_assumed(&read_text, &mut |text| judge_alone(plan, text, hint))?;
         return Ok((verdict, output, RecordedJudge::Alone));
@@ -2036,7 +2117,10 @@ fn check_recorded(
         problems: vec![format!("{name}: {problem}")],
     };
     let trace_text = std::fs::read_to_string(beside(dir, name)).unwrap_or_default();
-    let config_text = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
+    let config_text = with_arrival(
+        &std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default(),
+        decl.arrived_settled(),
+    );
     let trace = RunTrace::from_json(&trace_text).map_err(|e| declaration(e.to_string()))?;
     let model = recorded_model(dir, &decl.module).map_err(declaration)?;
     let written = step_values(&model, &trace).map_err(declaration)?;
@@ -3203,6 +3287,86 @@ mod tests {
             schema["x-sce-schema-status"],
             Value::from(TRACES_SCHEMA_STATUS)
         );
+    }
+
+    /// docs/adr/0115, D8 and D15: a run whose host gave each event from
+    /// outside to a settled machine is judged under ArriveSettled TRUE, in
+    /// TLC's configuration and the one Apalache reads alike, and judged again
+    /// with arrivals at any moment where it is refused there, which names the
+    /// assumption broken; a run declared with no `arrival` is judged as its
+    /// configuration gives it. Turns red if the key is not read, the constant
+    /// is not given TRUE, a refusal under the waiting environment is not
+    /// judged again, another value or a configuration with no ArriveSettled
+    /// is declared, or a run and its refusal without a part are declared in
+    /// two environments.
+    #[test]
+    fn a_run_whose_host_waited_is_judged_in_the_environment_that_waits() {
+        let anytime = CONFIG.replace(
+            "    MaxOutside = 0\n",
+            "    MaxOutside = 0\n    ArriveSettled = FALSE\n",
+        );
+        let fixture = Fixture::new();
+        fixture.put("M.cfg", &anytime);
+        let mut manifest = fixture.manifest();
+        manifest["traces"][0]["arrival"] = json!(ARRIVED_SETTLED);
+        assert_eq!(fixture.declared(&manifest), Vec::<String>::new());
+
+        let trace = RunTrace::from_json(RUN).expect("a run");
+        let values = values_of(&trace);
+        let written = |module: &str| trace_module(module, &trace, &values);
+        let mut decl: TraceDecl =
+            serde_json::from_value(manifest["traces"][0].clone()).expect("a declaration");
+        let waiting = decl.judging(&trace, &written).environment(&anytime);
+        assert_eq!(
+            waiting,
+            anytime.replace("ArriveSettled = FALSE", "ArriveSettled = TRUE")
+        );
+        let mut given = Vec::new();
+        let (verdict, _) = judge_assumed(&waiting, &mut |text| {
+            given.push(arrives_settled(text));
+            let verdict = if arrives_settled(text) {
+                Judged::RefusedAt(1)
+            } else {
+                Judged::Accepted
+            };
+            Ok::<_, FormalError>((verdict, String::new()))
+        })
+        .expect("judged");
+        assert_eq!(verdict, Judged::ArrivalUnsettled(1));
+        assert_eq!(given, [true, false]);
+        decl.arrival = None;
+        assert_eq!(
+            decl.judging(&trace, &written).environment(&anytime),
+            anytime
+        );
+
+        let mut other = manifest.clone();
+        other["traces"][0]["arrival"] = json!("anytime");
+        one_problem(
+            &fixture.declared(&other),
+            "arrival \"anytime\" is no environment",
+        );
+        fixture.put("M.cfg", CONFIG);
+        one_problem(&fixture.declared(&manifest), "M.cfg gives no ArriveSettled");
+
+        let (fixture, mut manifest) = without_fixture();
+        for config in ["M.cfg", "M.wraps.cfg"] {
+            let text = std::fs::read_to_string(fixture.dir.path().join(config)).expect("read");
+            fixture.put(
+                config,
+                &text.replace(
+                    "    MaxOutside = 0\n",
+                    "    MaxOutside = 0\n    ArriveSettled = FALSE\n",
+                ),
+            );
+        }
+        manifest["traces"][0]["arrival"] = json!(ARRIVED_SETTLED);
+        one_problem(
+            &fixture.declared(&manifest),
+            "refused without AdditionChecked in another environment than it holds in",
+        );
+        manifest["traces"][1]["arrival"] = json!(ARRIVED_SETTLED);
+        assert_eq!(fixture.declared(&manifest), Vec::<String>::new());
     }
 
     /// docs/adr/0115, D15: a configuration of the environment that waits is

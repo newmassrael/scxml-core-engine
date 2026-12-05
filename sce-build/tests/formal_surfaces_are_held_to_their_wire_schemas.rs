@@ -356,6 +356,9 @@ fn the_traces_schema_rejects_what_the_judge_refuses() {
     refused("an alteration at no place", &|v| {
         v["traces"][0]["altered"][0]["step"] = serde_json::json!(-1)
     });
+    refused("an arrival no host drives a run in", &|v| {
+        v["traces"][0]["arrival"] = serde_json::json!("anytime")
+    });
 }
 
 /// A traces manifest that declares a recorded run refused without a part of its
