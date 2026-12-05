@@ -785,6 +785,10 @@ references against a real document and drift silently.
 | `algorithm/statement-after-else` | `validation` | no | SCE Forge §4.12 |
 | `algorithm/test-vector-unsupported-kind` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `algorithm/undeclared-integer-failure` | `validation` | no | SCE Forge §3.4.1 |
+| `bound-expr/constant` | `validation` | no | ADR 0192 D1 |
+| `bound-expr/no-parameter` | `validation` | no | ADR 0192 D1 |
+| `bound-expr/not-comparable` | `validation` | no | ADR 0192 D2 |
+| `bound-expr/value-out-of-range` | `validation` | no | ADR 0192 D4 |
 | `broadcast-log/deploy-limit-unresolved` | `validation` | `replace_one_of` |  |
 | `broadcast-log/element-size-unbounded` | `validation` | no |  |
 | `broadcast-log/element-type-not-a-kind` | `validation` | `replace_one_of` |  |

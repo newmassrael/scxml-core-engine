@@ -94,7 +94,7 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
 /// document's bound parameter, has no bound the model holds it within.
 fn held_text(max: Option<&Bound>) -> Result<Held, Unheld> {
     match max {
-        Some(bound) if bound.param.is_none() => Ok(Held::Text { bound: bound.max }),
+        Some(bound) if bound.expr.is_none() => Ok(Held::Text { bound: bound.max }),
         Some(_) => Err(Unheld::Kind(
             "a text of a bound parameter, which a generic document's instance fixes",
         )),

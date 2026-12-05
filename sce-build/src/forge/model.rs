@@ -5658,9 +5658,32 @@ pub struct AlgorithmParam {
     /// is placed.
     #[serde(skip)]
     pub inout_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
+    /// The bound the parameter states of the value it takes, its `type`'s
+    /// outermost (`<sce:param type="bytes[$N]">`, docs/adr/0192, D3): a call
+    /// passes only an argument that fits it, and the range analysis reads
+    /// `len` of the parameter as at most it. The parameter is still a view of
+    /// its argument, so [`Self::sce_type`] writes no outermost bound and is
+    /// passed as it always was; `None` for a parameter that states none,
+    /// which takes an argument of any bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound: Option<crate::forge::value_type::Bound>,
 }
 
 impl AlgorithmParam {
+    /// The parameter's type as its `type` attribute writes it: [`Self::sce_type`]
+    /// with the bound it states, where it states one, as its outermost bound
+    /// (docs/adr/0192, D3).
+    pub fn written_type(&self) -> AlgorithmValueType {
+        match &self.bound {
+            Some(bound) => self
+                .sce_type
+                .clone()
+                .with_outer_bound(bound.clone())
+                .expect("a stated bound is read off the outermost bound of this type"),
+            None => self.sce_type.clone(),
+        }
+    }
+
     /// Whether the parameter is a map or a set the algorithm writes in place
     /// ([`Self::inout`]).
     pub fn written_in_place(&self) -> bool {
