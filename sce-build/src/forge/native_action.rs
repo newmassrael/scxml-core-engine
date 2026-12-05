@@ -1998,11 +1998,10 @@ fn render_with_options(
                 has_duty,
                 &inputs,
             ),
-            Language::Rust
-            | Language::Cpp
-            | Language::Kotlin
-            | Language::Python
-            | Language::Swift => String::new(),
+            Language::Python => {
+                python_trace_calls(&interface_name, &sigs, &child_hosts, has_duty, &inputs)
+            }
+            Language::Rust | Language::Cpp | Language::Kotlin | Language::Swift => String::new(),
         }
     };
 
@@ -2258,6 +2257,127 @@ fn go_told_argument(id: &str, ty: &EntryType) -> String {
     match ty {
         EntryType::Scalar(scalar) => format!("{}({id})", writer(scalar)),
         EntryType::Optional { elem } => format!("optional.Wire({id}, {})", writer(elem)),
+    }
+}
+
+/// docs/adr/0156, D17: the host a Python machine whose trace port is on calls in
+/// place of its own ([`go_trace_calls`] is the Go twin): each act tells the open
+/// step the act by its name with the JSON object of its arguments in the saved
+/// form and hands the call on to the host; the realization, a child's host and
+/// an input are handed on untold. `_sce_tell_trace_calls`, which the policy's
+/// `tell_trace_calls` asks, answers the host the machine calls from then on.
+/// The module's saved writers are imported here under names of their own, so a
+/// machine of any data model has them. Empty for a machine that performs no act.
+fn python_trace_calls(
+    interface: &str,
+    sigs: &BTreeMap<String, Signature>,
+    children: &[ChildHost],
+    has_duty: bool,
+    inputs: &[HostInput],
+) -> String {
+    if sigs.is_empty() {
+        return String::new();
+    }
+    let lang = Language::Python;
+    let traced = format!("_Traced{interface}");
+    let mut methods = String::new();
+    if has_duty {
+        methods.push_str(
+            "\n    @property\n    def realization(self) -> \"ActionRealization\":\n        \
+             return self._sce_host.realization\n",
+        );
+    }
+    for (name, sig) in sigs {
+        let method = method_name(lang, name);
+        let params: Vec<String> = sig
+            .iter()
+            .flat_map(|(n, t)| params_for(lang, n, t))
+            .collect();
+        let sep = if params.is_empty() { "" } else { ", " };
+        let args: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        let told = if sig.is_empty() {
+            "None".to_string()
+        } else {
+            let members: Vec<String> = sig
+                .iter()
+                .map(|(n, t)| {
+                    format!(
+                        "                {}: {},\n",
+                        filters::py_string_literal(n.clone()),
+                        python_told_argument(&param_ident(lang, n), t)
+                    )
+                })
+                .collect();
+            format!(
+                "_sce_traced_json(\n            {{\n{}            }}\n        )",
+                members.concat()
+            )
+        };
+        methods.push_str(&format!(
+            "\n    def {method}(self{sep}{}) -> None:\n        \
+             self._sce_tell({}, {told})\n        \
+             self._sce_host.{method}({})\n",
+            params.join(", "),
+            filters::py_string_literal(name.clone()),
+            args.join(", ")
+        ));
+    }
+    for child in children {
+        let method = method_name(lang, &child.operation);
+        methods.push_str(&format!(
+            "\n    def {method}(self) -> \"{}\":\n        return self._sce_host.{method}()\n",
+            child.child_interface
+        ));
+    }
+    for input in inputs {
+        let HostInput { method, ty, .. } = input;
+        methods.push_str(&format!(
+            "\n    def {method}(self) -> {ty}:\n        return self._sce_host.{method}()\n"
+        ));
+    }
+    format!(
+        "import sce_runtime.saved_values as _sce_traced_saved\n\
+         from sce_runtime.saved_json import write_json as _sce_traced_json\n\n\n\
+         class {traced}:\n    \
+         \"\"\"The host a machine whose trace port is on calls in place of its own\n    \
+         (docs/adr/0156, D17): each act is told to the step that makes it, by its\n    \
+         name with its arguments in the saved form, and handed on to the host; a\n    \
+         child's host and an input, which are no acts, are handed on untold.\"\"\"\n\n    \
+         def __init__(self, host: {interface}, tell) -> None:\n        \
+         self._sce_host = host\n        self._sce_tell = tell\n\
+         {methods}\n\n\
+         def _sce_tell_trace_calls(actions, tell):\n    \
+         \"\"\"The host a machine calls from now on: one that tells `tell` each act and\n    \
+         hands it on to `actions`, or, for `tell` None, the host `actions` stands in\n    \
+         for (docs/adr/0156, D17).\"\"\"\n    \
+         if isinstance(actions, {traced}):\n        \
+         if tell is None:\n            return actions._sce_host\n        \
+         actions._sce_tell = tell\n        return actions\n    \
+         if tell is None:\n        return actions\n    \
+         return {traced}(actions, tell)\n"
+    )
+}
+
+/// The value of the argument `id` of the declared type `ty` in the saved form,
+/// as a Python machine writes it ([`python_trace_calls`]): the runtime's writer
+/// of the scalar, wrapped by the optional value's own where it may be absent.
+fn python_told_argument(id: &str, ty: &EntryType) -> String {
+    let writer = |scalar: &SceType| match scalar {
+        SceType::Enum(reference) => panic!(
+            "a host argument of the enum {} was told: `static_argument_type` refuses an \
+             enum where a host is called",
+            reference.alias
+        ),
+        other => format!("_sce_traced_saved.saved_write_{}", canonical_type(other)),
+    };
+    match ty {
+        EntryType::Scalar(scalar) => format!("{}({id})", writer(scalar)),
+        EntryType::Optional { elem } => {
+            format!(
+                "_sce_traced_saved.saved_write_optional({id}, {})",
+                writer(elem)
+            )
+        }
     }
 }
 
@@ -4988,6 +5108,91 @@ mod tests {
         );
         assert_eq!(
             go_trace_calls("M", "MActions", &BTreeMap::new(), &children, true, &inputs),
+            "",
+            "a machine of no act calls its host as it is"
+        );
+    }
+
+    /// The Python host a machine whose trace port is on calls tells each act, by
+    /// its name with its arguments in the saved form (an act of none with
+    /// `None`), and hands it on to the host, and hands the realization, a child's
+    /// host and an input on untold; `_sce_tell_trace_calls` wraps the host once,
+    /// gives a cleared port the host back, and re-tells a wrapped one.
+    #[test]
+    fn the_python_trace_port_tells_each_act_and_hands_it_on() {
+        let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
+        sigs.insert(
+            "append_fragment".to_string(),
+            vec![
+                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
+                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
+                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+            ],
+        );
+        sigs.insert("reset_slot".to_string(), Vec::new());
+        sigs.insert(
+            "show_due".to_string(),
+            vec![(
+                "day".to_string(),
+                EntryType::Optional {
+                    elem: SceType::Int32,
+                },
+            )],
+        );
+        let worker = child_interface_type(Language::Python, "worker", "");
+        let children = [ChildHost {
+            operation: "actions_for_worker".to_string(),
+            child_interface: worker.clone(),
+        }];
+        let inputs = [HostInput {
+            id: "level".to_string(),
+            method: "level".to_string(),
+            ty: "int".to_string(),
+            ty_def: None,
+        }];
+        let out = python_trace_calls("MActions", &sigs, &children, true, &inputs);
+        for needle in [
+            "import sce_runtime.saved_values as _sce_traced_saved\n",
+            "from sce_runtime.saved_json import write_json as _sce_traced_json\n",
+            "class _TracedMActions:\n",
+            "    def __init__(self, host: MActions, tell) -> None:\n        \
+             self._sce_host = host\n        self._sce_tell = tell\n",
+            "    @property\n    def realization(self) -> \"ActionRealization\":\n        \
+             return self._sce_host.realization\n",
+            "    def append_fragment(self, payload: ",
+            "        self._sce_tell(\"append_fragment\", _sce_traced_json(\n            {\n                \
+             \"payload\": _sce_traced_saved.saved_write_bytes(payload),\n                \
+             \"offset\": _sce_traced_saved.saved_write_uint32(offset),\n                \
+             \"total\": _sce_traced_saved.saved_write_int64(total),\n            \
+             }\n        ))\n        self._sce_host.append_fragment(payload, offset, total)\n",
+            "    def reset_slot(self) -> None:\n        self._sce_tell(\"reset_slot\", None)\n        \
+             self._sce_host.reset_slot()\n",
+            "\"day\": _sce_traced_saved.saved_write_optional(day, \
+             _sce_traced_saved.saved_write_int32),\n",
+            "    def level(self) -> int:\n        return self._sce_host.level()\n",
+            "def _sce_tell_trace_calls(actions, tell):\n",
+            "    if isinstance(actions, _TracedMActions):\n        \
+             if tell is None:\n            return actions._sce_host\n        \
+             actions._sce_tell = tell\n        return actions\n",
+            "    if tell is None:\n        return actions\n    \
+             return _TracedMActions(actions, tell)\n",
+        ] {
+            assert!(out.contains(needle), "`{needle}` in:\n{out}");
+        }
+        assert!(
+            out.contains(&format!(
+                "    def actions_for_worker(self) -> \"{worker}\":\n        \
+                 return self._sce_host.actions_for_worker()\n"
+            )),
+            "{out}"
+        );
+        assert!(
+            !out.contains("self._sce_tell(\"actions_for_worker")
+                && !out.contains("self._sce_tell(\"level"),
+            "a question that is no act is not told:\n{out}"
+        );
+        assert_eq!(
+            python_trace_calls("MActions", &BTreeMap::new(), &children, true, &inputs),
             "",
             "a machine of no act calls its host as it is"
         );

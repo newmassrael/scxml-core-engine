@@ -16,7 +16,7 @@ resolves a target, walks a hierarchy or decides what to enter.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Dict, Generic, Optional, Sequence, Tuple, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Dict, Generic, Optional, Sequence, Tuple, TypeVar
 
 from .microstep import EnabledTransition, EntryTarget
 
@@ -340,6 +340,33 @@ class StatePolicy(ABC, Generic[S, E]):
         `error.execution` that carries the sentence is taken in its place.
         Default `None` for a policy that reads no typed payload."""
         return None
+
+    # ── Trace port hooks (docs/adr/0156, D17) ─────────────────
+
+    def traces_event_data(self, event: E) -> bool:
+        """Whether a run trace says the data of `event`: an event whose data
+        the document's model gives a type (an event of a `sce-static`
+        document whose schema declares fields). The trace port says the data
+        its delivery carried of such an event, and `null` of every other.
+        Default `False`, a machine none of whose events the model gives
+        data."""
+        return False
+
+    def trace_datamodel(self) -> Optional[str]:
+        """The machine's variables as a run trace says them once a step is
+        over: the JSON object of each `<data>` by its id with its value in
+        the form a saved state writes it, for a machine whose state a saved
+        state holds. Asked of a machine whose trace port is set, once each step
+        is over. Default `None`, a machine that writes no saved form of its
+        variables."""
+        return None
+
+    def tell_trace_calls(self, tell: Optional[Callable[[str, Optional[str]], None]]) -> None:
+        """From now on, tell `tell` each act the machine hands its host, by
+        the act's name with the JSON object of its arguments in the saved form,
+        or `None` for an act of no argument; `None` tells none, and the host
+        is called as it was. Asked by `Engine.set_trace_port` and
+        `Engine.clear_trace_port`. Default no-op, a machine with no host."""
 
     # ── Invoke hooks (§scxml-6.4) ─────────────────────────────
 

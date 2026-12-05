@@ -116,7 +116,7 @@ from .saved_state import StateRefusal
 from .scheduler import ScheduledRoute, Scheduler
 from .script_session import ScriptSessionFailure, ScriptSessionUnavailable
 from .session_id import draw as _draw_session_id
-from .trace_port import Recorder, StepKind, TracePort
+from .trace_port import Recorder, StepKind, TracePort, said_data
 
 S = TypeVar("S")
 E = TypeVar("E")
@@ -3248,7 +3248,7 @@ class Engine(Generic[S, E]):
             # step, with the microstep it selects or none.
             trace = self._trace
             if trace is not None:
-                trace.begin(StepKind.INTERNAL, self._taken_name(taken[0]))
+                trace.begin(StepKind.INTERNAL, self._taken_name(taken[0]), self._taken_data(taken[0]))
             self._answer_internal(taken[0])
             if trace is not None:
                 self._trace_end(trace)
@@ -3383,7 +3383,7 @@ class Engine(Generic[S, E]):
         # own name.
         trace = self._trace
         if trace is not None:
-            trace.begin(StepKind.EXTERNAL, self._taken_name(evt))
+            trace.begin(StepKind.EXTERNAL, self._taken_name(evt), self._taken_data(evt))
         if in_place:
             self._answer_internal(evt)
         else:
@@ -3590,13 +3590,20 @@ class Engine(Generic[S, E]):
 
         Like the observer, a port reads and is never asked anything, so a run
         with one set is the run without, and it must not call back into the
-        engine. Setting a port replaces the one set before."""
+        engine. Setting a port replaces the one set before.
+
+        Each step also says the data the model holds (docs/adr/0156, D17): the
+        variables it left, the data of the event it took, and the calls of the
+        host it made, which the machine tells from now on as it hands each to
+        its host (`StatePolicy.tell_trace_calls`)."""
         self._trace = Recorder(port)
+        self._policy.tell_trace_calls(self._trace.called)
 
     def clear_trace_port(self) -> None:
         """Tell no trace port anything; the engine is then as it was before one
-        was set."""
+        was set, and the machine calls its host as it did."""
         self._trace = None
+        self._policy.tell_trace_calls(None)
 
     def set_inbox_port(self, port: InboxPort) -> None:
         """Tell `port` each event the owner puts on the external queue and the
@@ -3622,17 +3629,30 @@ class Engine(Generic[S, E]):
         back to it or delivered it as the wildcard member."""
         return evt.metadata.name or self._policy.get_event_name(evt.event)
 
+    def _taken_data(self, evt: EventWithMetadata[E]) -> Optional[str]:
+        """The data a run trace says `evt` carried (docs/adr/0156, D17): what
+        its delivery carried, of an event whose data the model gives a type,
+        and `None` of every other."""
+        if not self._policy.traces_event_data(evt.event):
+            return None
+        return said_data(evt.metadata.data)
+
     def _trace_end(self, trace: Recorder) -> None:
         """The step `trace` is telling is over: tell its port, with the
         configuration the step left in document order, or the top-level
-        `<final>` the run ended in (docs/adr/0115, D4)."""
+        `<final>` the run ended in (docs/adr/0115, D4), and the variables it
+        left, in the saved form (docs/adr/0156, D17)."""
         policy = self._policy
         configuration = [
             policy.get_state_name(state)
             for state in sorted(self._configuration, key=policy.get_document_order)
         ]
         ended = self._terminal_state
-        trace.end(configuration, None if ended is None else policy.get_state_name(ended))
+        trace.end(
+            configuration,
+            None if ended is None else policy.get_state_name(ended),
+            policy.trace_datamodel(),
+        )
 
     def _mark_root_final_if_top_level(self, final_state: S) -> None:
         """If a `<final>` at the top of the document is entered, the engine
