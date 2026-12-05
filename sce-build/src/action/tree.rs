@@ -400,8 +400,14 @@ impl Each {
 /// `root`) lists, with the flags that give it the fixture's arguments, in
 /// byte order, each once: as `list-fixtures --documents --with-arguments`
 /// names it, a file of the resources directory beside the catalog's
-/// directory, relative to the root, or a standard document by its library
-/// name. Two instances of one generic are two members (docs/adr/0166, D6).
+/// directory or one the catalog names from there, or a standard document by
+/// its library name. Two instances of one generic are two members
+/// (docs/adr/0166, D6). A file is named by its path relative to the root in
+/// plain components, its `..` read as written (docs/adr/0166, step 5, item
+/// 50 of "Decided while building"): a document the catalog names outside the
+/// resources (`../../../sce-build/...`) is the file of that one path, which
+/// is the key of what a generation reads, and one that climbs out of the root
+/// is refused.
 fn catalog_documents(root: &Path, catalog: &str) -> Result<Vec<Member>, String> {
     if catalog.starts_with('/') || catalog.contains("..") {
         return Err(format!("`{catalog}` is not a catalog under the root"));
@@ -415,11 +421,24 @@ fn catalog_documents(root: &Path, catalog: &str) -> Result<Vec<Member>, String> 
     let documents: std::collections::BTreeSet<Member> = manifest
         .fixtures
         .iter()
-        .map(|fixture| Member {
-            value: fixture.document_path(&resources).display().to_string(),
-            arguments: fixture.argument_flags(),
+        .map(|fixture| {
+            let document = crate::confine::lexical(&fixture.document_path(&resources));
+            if document
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+            {
+                return Err(format!(
+                    "fixture {}: its document {} is not a path under the root",
+                    fixture.name,
+                    document.display()
+                ));
+            }
+            Ok(Member {
+                value: document.display().to_string(),
+                arguments: fixture.argument_flags(),
+            })
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     Ok(documents.into_iter().collect())
 }
 
@@ -1172,7 +1191,9 @@ mod tests {
 
     /// A catalog names the document of each fixture it lists as
     /// `list-fixtures --documents` does: a file of the resources beside the
-    /// catalog's directory, or a standard document by its library name.
+    /// catalog's directory or one it names from there, by its path relative to
+    /// the root in plain components, or a standard document by its library
+    /// name.
     #[test]
     fn a_catalog_names_the_document_of_each_fixture() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1197,7 +1218,20 @@ mod tests {
         assert!(members.contains(&Member::named("sce:std/time/add_months.scxml".to_string())));
         assert!(
             members.iter().all(|m| m.value.starts_with("sce:std/")
-                || (m.value.starts_with("tests/forge/resources/") && m.value.ends_with(".scxml"))),
+                || (m.value.ends_with(".scxml") && root.join(&m.value).is_file())),
+            "{members:?}"
+        );
+        assert!(
+            members.iter().all(|m| m
+                .value
+                .split('/')
+                .all(|part| !part.is_empty() && part != "." && part != "..")),
+            "a member is named in plain components: {members:?}"
+        );
+        assert!(
+            members
+                .iter()
+                .any(|m| m.value.starts_with("tests/forge/resources/")),
             "{members:?}"
         );
         let mut sorted = members.clone();
@@ -1259,10 +1293,36 @@ mod tests {
         .is_err());
     }
 
+    /// A catalog's document is named by its path under the root, its `..`
+    /// read as written, and one whose path climbs out of the root is refused
+    /// by the fixture's name: no tree reads a file outside its root.
+    #[test]
+    fn a_catalog_document_is_named_by_its_path_under_the_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let catalog = "c/conformance/fixtures.json";
+        std::fs::create_dir_all(tmp.path().join("c/conformance")).unwrap();
+        let write = |document: &str| {
+            std::fs::write(
+                tmp.path().join(catalog),
+                format!(
+                    r#"{{"version": 1, "fixtures": [{{"name": "elsewhere", "kind": "codec",
+                        "ref_section": "codecs", "fields": [], "document": "{document}"}}]}}"#
+                ),
+            )
+            .unwrap();
+        };
+        write("../../d/elsewhere.scxml");
+        let members = catalog_documents(tmp.path(), catalog).expect("the catalog reads");
+        assert_eq!(members, [Member::named("d/elsewhere.scxml".to_string())]);
+        write("../../../elsewhere.scxml");
+        let refused = catalog_documents(tmp.path(), catalog).expect_err("outside the root");
+        assert!(refused.contains("fixture elsewhere"), "{refused}");
+    }
+
     /// The generic of the orset union instances the catalog lists, as a
-    /// catalog names it.
-    const ORSET_UNION_GENERIC: &str =
-        "tests/forge/resources/../../../sce-build/tests/fixtures/instance/orset_union.scxml";
+    /// catalog names it: the catalog's `../../../sce-build/...` read from the
+    /// resources, a path under the root in plain components.
+    const ORSET_UNION_GENERIC: &str = "sce-build/tests/fixtures/instance/orset_union.scxml";
 
     /// A catalog fixture that gives its document arguments is generated with
     /// the flags that give them after the rule's own arguments, so the tree
