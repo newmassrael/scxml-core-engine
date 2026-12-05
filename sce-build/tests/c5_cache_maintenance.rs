@@ -1,8 +1,7 @@
 //! C5 — Cache maintenance intrinsics wired into §synth-5-E codegen.
 //!
-//! Pins the spec-driven 6-code surface (RFC §synth-5-E)
-//! + the auto-inject + 2 author-visible cache call
-//! sites + sidecar pinning matrix. Per `feedback_silently_broken_hooks.md`
+//! Pins the spec-driven 6-code surface (RFC §synth-5-E), the auto-inject,
+//! the 2 author-visible cache call sites and the sidecar pinning matrix. Per `feedback_silently_broken_hooks.md`
 //! every conditional emission path needs an explicit fixture.
 
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
