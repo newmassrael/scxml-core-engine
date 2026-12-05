@@ -55,6 +55,10 @@
 extern crate alloc;
 
 pub mod compare;
+// The order in which a table's slots were filled, oldest first, as an intrusive
+// doubly linked list over the slot numbers: the order a bounded collection that
+// evicts its oldest entry evicts by (docs/adr/0154, item 7 of its amendment).
+pub mod insertion_order;
 pub mod map;
 // The one generational index of SCE: the name a slot of a map a host lends,
 // of a buffer pool, of a link table or of a door's table crosses an interface
@@ -72,6 +76,7 @@ pub mod raw;
 /// by this path.
 pub use sce_decimal as decimal;
 
+pub use insertion_order::InsertionOrder;
 /// A collection's storage on the heap ([`map::Heap`]), beside [`Inline`] in one
 /// build.
 #[cfg(feature = "alloc")]
