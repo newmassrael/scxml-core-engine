@@ -15,6 +15,9 @@
 //   on both sides, in the form of the authors' single-width-CAS reference implementation (lfring_cas1.h,
 //   dual 2-clause BSD / MIT). Swift's atomics have a fetch-or, which the reference's `fetch_or` is, so no
 //   compare-and-swap loop stands in for it.
+// - `SequentialRing` and `LockedRing` (Rings.swift) are the rows of a queue that drops, evicts or closes,
+//   or that one context owns (ADR 0157 D3): the table of ADR 0157 D1 in that one context with no lock, or
+//   under one `Mutex`. Their push hands back what the queue does not deliver.
 //
 // Siblings, rule for rule: `Spsc` (Kotlin, `backends/kotlin/forge-runtime/.../queue/Spsc.kt`) and the
 // Rust, C++ and Go runtimes. The atomics are `Synchronization`'s, with the orderings the algorithm needs
