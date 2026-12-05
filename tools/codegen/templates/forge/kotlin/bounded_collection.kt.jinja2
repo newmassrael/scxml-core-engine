@@ -9,7 +9,7 @@
 // Do not edit — regenerate from the source SCXML file.
 //
 // SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
-// container whose occupancy varies at runtime. Spec line 2595 emit
+// container whose occupancy varies at runtime. §synth-5-L emit
 // shape: `Array<T?>(N)` storage + `BooleanArray(N)` occupancy +
 // `LongArray(N)` generation counter + `var len: Int`. The Handle is
 // SCE's one generational index (docs/adr/0154 as accepted, item 3 of its
@@ -19,7 +19,7 @@
 // generation would reach `GENERATION_RETIRED` is retired: it is never
 // taken again and counts as taken toward CAPACITY.
 //
-// Operations contract (spec lines 2626-2636):
+// Operations contract (§synth-5-L):
 //   insert / remove / get / findByIndex (if index-by set) / iter
 //   (via `Iterable<T>` conformance) / len / capacity.
 //
@@ -64,7 +64,7 @@ import {{ element_snake | kotlin_forge_package }}.{{ element_pascal }}
 
 /// Slot capacity (`<sce:capacity>`). For `source="deploy"` the value
 /// is resolved from `machines.<m>.limits.<k>` at codegen time per
-/// RFC §synth-5-L lines 2600-2602; for `const="N"` the value comes from
+/// RFC §synth-5-L; for `const="N"` the value comes from
 /// the SCXML.
 const val CAPACITY: Int = {{ capacity }}
 
@@ -80,13 +80,13 @@ const val GENERATION_RETIRED: ULong = ULong.MAX_VALUE
 data class {{ pascal }}Handle(val slot: UInt, val generation: ULong)
 
 /// `{{ pascal }}` insert result, mirroring the Rust
-/// `Result<Handle, OverflowError>` spec line 2629 shape. Under
+/// `Result<Handle, OverflowError>` §synth-5-L shape. Under
 /// `<sce:on-overflow>oldest-wins</sce:on-overflow>` the variant is
 /// `Ok` unless every slot is retired (the table evicts the oldest entry
 /// to make room); under `reject` / `diagnostic-event` it surfaces `Err`
 /// when no slot is free. The diagnostic-event runtime firing into the
 /// SCXML engine event queue is a separate concern — γ3 emits `Err`
-/// uniformly for both policies per spec line 2629.
+/// uniformly for both policies per §synth-5-L.
 sealed class {{ pascal }}InsertResult {
     data class Ok(val handle: {{ pascal }}Handle) : {{ pascal }}InsertResult()
     object Err : {{ pascal }}InsertResult()
@@ -111,16 +111,16 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     /// The last linked slot, or `NO_SLOT` when none is linked.
     private var orderTail: Int = NO_SLOT
 
-    /// Occupied slot count (spec line 2634).
+    /// Occupied slot count (§synth-5-L).
     fun len(): Int = count
 
     /// `true` when no slot is occupied.
     fun isEmpty(): Boolean = count == 0
 
-    /// Compile-time capacity (spec line 2635).
+    /// Compile-time capacity (§synth-5-L).
     fun capacity(): Int = CAPACITY
 
-    /// Insert `elem` (spec line 2629). Returns `Ok` with a fresh
+    /// Insert `elem` (§synth-5-L). Returns `Ok` with a fresh
     /// handle when a slot is free and not retired; `Err` when none is
     /// under `reject` / `diagnostic-event`. Under `oldest-wins` the
     /// oldest entry, the one inserted longest ago and still held, is
@@ -155,7 +155,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         )
     }
 
-    /// Remove the entry referenced by `handle` (spec line 2630).
+    /// Remove the entry referenced by `handle` (§synth-5-L).
     /// Returns `false` when the slot is already free OR when the
     /// handle's generation does not match the slot's current
     /// generation (use-after-remove detection). The slot's generation
@@ -169,7 +169,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         return true
     }
 
-    /// Look up the entry referenced by `handle` (spec line 2631).
+    /// Look up the entry referenced by `handle` (§synth-5-L).
     /// Returns `null` when the slot is free OR when the handle's
     /// generation does not match (use-after-remove detection).
     fun get(handle: {{ pascal }}Handle): {{ element_pascal }}? {
@@ -196,7 +196,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     }
 {% if has_index_by %}
     /// Find the first occupied slot whose `<sce:index-by field="{{ index_by_field }}"/>`
-    /// equals `key` (spec line 2632). Linear scan bounded by
+    /// equals `key` (§synth-5-L). Linear scan bounded by
     /// `CAPACITY` (build-time constant) — satisfies §synth-5-A `max-iter`
     /// requirement when this method is called from algorithm
     /// bodies.

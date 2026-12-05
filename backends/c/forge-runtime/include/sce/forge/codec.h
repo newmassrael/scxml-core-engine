@@ -6,7 +6,7 @@
  *
  * Mirrors the Rust reference at `backends/rust/forge-runtime/src/codec.rs`
  * and the C++ header at `backends/cpp/forge-runtime/include/sce/forge/codec.h`.
- * RFC §synth-5-B L494-519 pins a per-language cursor + need-more-bytes
+ * RFC §synth-5-B pins a per-language cursor + need-more-bytes
  * contract on decode so a truncated input never aborts — the caller
  * resumes after additional bytes arrive (DMA boundary, fragmented
  * network read).

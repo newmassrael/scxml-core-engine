@@ -1,6 +1,6 @@
 //! Anti-flood + stateless_accept parse-time validators.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-K lines 2289-2366 + 2466-2490:
+//! Per SCE Protocol-Synthesis RFC §synth-5-K:
 //! `trust_class: session_arming` listener links require the
 //! anti-flood quota + per-source token-bucket rate-limit; links
 //! with `domain_attrs.untrusted_source: true` additionally require

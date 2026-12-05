@@ -4,8 +4,7 @@
 // SCE Protocol-Synthesis RFC §synth-5-O — sourcemap + symbol mangling +
 // addr2sce integration fixture.
 //
-// The contract (spec lines 3072-3074, 3236-3260, 3271-3296,
-// 3339-3342):
+// The contract (§synth-5-N and §synth-5-O):
 //
 //   D18(i)   Sourcemap JSON shape — version + source_hash + symbols
 //            map.
@@ -80,7 +79,7 @@ fn generate(lang: &str) -> (PathBuf, String) {
 }
 
 /// D18(i) — schema sanity. The emitted JSON carries the three top-
-/// level keys per spec lines 3236-3260; the `symbols` object has at
+/// level keys per §synth-5-O; the `symbols` object has at
 /// least the machine-level entry.
 #[test]
 fn sourcemap_shape_matches_spec() {

@@ -1,23 +1,23 @@
 //! Cross-doc validators for §synth-5-M reassembly + §synth-5-K burst
 //! invariants.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-M lines 2963-3012 + §synth-5-K lines 2506-2517:
+//! Per SCE Protocol-Synthesis RFC §synth-5-M + §synth-5-K:
 //! 8 new codes total, all consuming the same
 //! [`resolve_link_rx_pool_slot_count`] 3-way join (deploy.links → forge
 //! `<sce:link>` → forge `<sce:rx-pool ref>` → `BufferPoolModel`).
 //!
 //! Six reassembly-side codes
 //! ([`crate::ValidationError`]):
-//!   #1 `mem/reassembly-slot-size-below-declared-mtu` (line 2963)
-//!   #2 `reassembly/max-fragments-insufficient-for-mtu` (line 2964)
-//!   #3 `reassembly/expected-fragmentation-rate-high` (line 2967)
-//!   #4 `reassembly/untrusted-link-binding` (line 2981)
-//!   #5 `reassembly/trust-class-missing-on-fragmenting-link` (line 2987)
-//!   #6 `reassembly/stage-copy-wcet-exceeds-slot-budget` (line 3012)
+//!   #1 `mem/reassembly-slot-size-below-declared-mtu`
+//!   #2 `reassembly/max-fragments-insufficient-for-mtu`
+//!   #3 `reassembly/expected-fragmentation-rate-high`
+//!   #4 `reassembly/untrusted-link-binding`
+//!   #5 `reassembly/trust-class-missing-on-fragmenting-link`
+//!   #6 `reassembly/stage-copy-wcet-exceeds-slot-budget`
 //!
 //! Two burst-side codes ([`crate::DeployError`]):
-//!   #A `deploy/link-burst-absorption-insufficient` (line 2506)
-//!   #B `deploy/link-rx-dispatch-worker-tick-on-high-burst` (line 2513)
+//!   #A `deploy/link-burst-absorption-insufficient`
+//!   #B `deploy/link-rx-dispatch-worker-tick-on-high-burst`
 //!
 //! Each code has a happy + negative test; the resolver helper has its
 //! own silent-skip tests covering the three join-step absences.
@@ -609,8 +609,8 @@ fn expected_fragmentation_silent_skip_on_reassembly_variant() {
 #[test]
 fn untrusted_link_binding_fires_on_untrusted_trust_class() {
     // With listener-link pairing, the `reassembly/untrusted-link-
-    // binding` code narrows to `trust_class: untrusted` only (RFC §synth-5-M lines
-    // 2981-2986 + 2999-3011). The historic session_arming subcase
+    // binding` code narrows to `trust_class: untrusted` only (RFC §synth-5-M).
+    // The historic session_arming subcase
     // shifts to `reassembly/binding-on-unpaired-listener` —
     // exercised by [`binding_on_unpaired_listener_fires_without_listener`]
     // below.
@@ -713,7 +713,7 @@ fn binding_on_session_arming_listener_passes() {
     // Listener-pairing happy-path: `trust_class: session_arming` + listener
     // (link name in `listener_links`) auto-rebinds the binding to
     // the synthesized Sibling EstablishedSession instance per RFC
-    // §synth-5-C lines 821-825. The validator silent-passes the #4 check
+    // §synth-5-C. The validator silent-passes the #4 check
     // and continues with #3 / #6 against the same field set.
     let yaml = deploy_with_links(
         r#"          udp_listener:

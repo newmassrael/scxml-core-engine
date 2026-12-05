@@ -4619,7 +4619,7 @@ enum Commands {
     ///                     record per frame in the order given. Exits 1
     ///                     when any frame is unresolvable.
     ///
-    /// Spec lines 3271-3296 fix the tool's resolution contract:
+    /// §synth-5-O fixes the tool's resolution contract:
     /// PC → symbol → sourcemap → SCXML file:line + state_path. The
     /// per-symbol attribution data ships in the sourcemap, so the
     /// address→symbol hop reads the ELF symbol table rather than a
@@ -4794,8 +4794,8 @@ struct OrchestrateArgs {
     /// §synth-5-K + §synth-5-M cross-doc validators that otherwise
     /// silent-skip:
     ///   - `validate_links_cross_doc` (§synth-5-K)
-    ///   - `validate_links_burst_invariants` (§synth-5-K [lines 2506-2517])
-    ///   - `validate_reassembly_cross_doc` (§synth-5-M [lines 2963-3012])
+    ///   - `validate_links_burst_invariants` (§synth-5-K)
+    ///   - `validate_reassembly_cross_doc` (§synth-5-M)
     ///
     /// The set is generated for no one partition (`generate --partition`
     /// generates a partition's machine). Omit to compile the set
@@ -18445,7 +18445,7 @@ impl TestInfo {
 // symbol or PC address back to SCXML coordinates (file + state path +
 // line range).
 //
-// Three modes (spec lines 3271-3296):
+// Three modes (§synth-5-O):
 //   `--symbol <NAME>` — direct sourcemap key lookup.
 //   `--pc <ADDR>`     — resolve the address to the function symbol
 //                        containing it, then look that symbol up.

@@ -3,7 +3,7 @@
 
 // sce_forge_runtime — codec cursor + typed error contract (Kotlin).
 //
-// Mirrors `backends/rust/forge-runtime/src/codec.rs`. RFC §synth-5-B L494-519 pins
+// Mirrors `backends/rust/forge-runtime/src/codec.rs`. RFC §synth-5-B pins
 // the per-language cursor + typed-refusal contract on decode so a truncated
 // input never aborts: a decode answers a [Decoded], the value it read or the
 // [CodecError] that refused the frame (docs/adr/0099, amendment of

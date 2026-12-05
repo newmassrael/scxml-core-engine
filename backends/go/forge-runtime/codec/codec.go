@@ -3,7 +3,7 @@
 
 // Package codec ships the cursor + typed error contract for code
 // generated from sce:kind="codec" SCXML documents. Mirrors the Rust
-// reference at backends/rust/forge-runtime/src/codec.rs. RFC §synth-5-B L494-519
+// reference at backends/rust/forge-runtime/src/codec.rs. RFC §synth-5-B
 // pins a per-language cursor + need-more-bytes contract on decode so
 // a truncated input never aborts.
 //

@@ -1,6 +1,6 @@
 //! Scheduler-capacity axis integration tests (4 spec-named
-//! codes + 1 renamed wire, SCE Protocol-Synthesis RFC §synth-5-K lines 2440 / 2443 /
-//! 2445-6 / 2447-8 + RFC §synth-5-D line 912).
+//! codes + 1 renamed wire, SCE Protocol-Synthesis RFC §synth-5-K
+//! + RFC §synth-5-D).
 //!
 //! Each test exercises one spec-named code with its co-landed
 //! consumer. A worker entry carries nothing but its name: the inbox is a queue

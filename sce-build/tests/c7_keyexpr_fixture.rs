@@ -1,7 +1,7 @@
 //! C7 keyexpr-fixture — reference exemplar parity test across all 6
 //! backends.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-A line 311 + §synth-5-L lines 2659-2664.
+//! Per SCE Protocol-Synthesis RFC §synth-5-A + §synth-5-L.
 //! Ships two fixtures in `tests/forge/resources/`:
 //!
 //! - `algorithm_keyexpr_intersect_exact.scxml` — inner algorithm,

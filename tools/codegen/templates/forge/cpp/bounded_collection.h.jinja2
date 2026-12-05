@@ -14,7 +14,7 @@
 // `uint32_t count`. A forward-iterator class exposes only occupied slots,
 // in the order the table is walked.
 //
-// Operations contract (spec lines 2626-2636):
+// Operations contract (§synth-5-L):
 //   insert / remove / get / find_by_index (if index-by set) / iter
 //   (begin/end) / len / capacity.
 //
@@ -71,7 +71,7 @@ using {{ element_pascal }}Type = ::SCE::Generated::{{ element_pascal }}::{{ elem
 
 /// Slot capacity (`<sce:capacity>`). For `source="deploy"` the value
 /// is resolved from `machines.<m>.limits.<k>` at codegen time per
-/// RFC §synth-5-L lines 2600-2602; for `const="N"` the value comes from
+/// RFC §synth-5-L; for `const="N"` the value comes from
 /// the SCXML.
 inline constexpr std::size_t CAPACITY = {{ capacity }};
 
@@ -124,11 +124,11 @@ static_assert(offsetof({{ pascal }}Handle, reserved) == 4, "a slot index's reser
 static_assert(offsetof({{ pascal }}Handle, generation) == 8, "a slot index's generation is at offset 8");
 
 /// Overflow error returned by `insert()` when the table is full
-/// (spec line 2629). Fires under `<sce:on-overflow>reject</sce:on-overflow>`
+/// (§synth-5-L). Fires under `<sce:on-overflow>reject</sce:on-overflow>`
 /// AND `<sce:on-overflow>diagnostic-event</sce:on-overflow>` policies.
 /// The diagnostic-event runtime firing into the SCXML engine event
 /// queue is a separate concern — γ3 emits this for both policies
-/// per spec line 2629 ("Result<Handle, OverflowError>") uniform
+/// per §synth-5-L ("Result<Handle, OverflowError>") uniform
 /// shape.
 struct {{ pascal }}OverflowError {
     constexpr bool operator==(const {{ pascal }}OverflowError&) const noexcept { return true; }
@@ -136,7 +136,7 @@ struct {{ pascal }}OverflowError {
 
 /// Lightweight `std::optional`-like wrapper over `{Handle | OverflowError}`
 /// to give the `insert()` return type a Cpp17-compatible Result shape
-/// (spec line 2629 maps `Result<Handle, OverflowError>` to a sum
+/// (§synth-5-L maps `Result<Handle, OverflowError>` to a sum
 /// type; full `std::expected` is C++23 — `sce_core` is `cxx_std_17`).
 struct {{ pascal }}InsertResult {
     bool ok;
@@ -156,7 +156,7 @@ class {{ pascal }} {
 public:
     using value_type = {{ element_pascal }}Type;
 
-    /// Compile-time capacity (spec line 2635).
+    /// Compile-time capacity (§synth-5-L).
     static constexpr std::size_t capacity() noexcept { return CAPACITY; }
 
     {{ pascal }}() : count_(0) {
@@ -165,13 +165,13 @@ public:
         order_next_.fill(ORDER_NONE);
     }
 
-    /// Occupied slot count (spec line 2634).
+    /// Occupied slot count (§synth-5-L).
     std::size_t len() const noexcept { return count_; }
 
     /// `true` when no slot is occupied.
     bool empty() const noexcept { return count_ == 0; }
 
-    /// Insert `elem` (spec line 2629). Returns an `InsertResult`
+    /// Insert `elem` (§synth-5-L). Returns an `InsertResult`
     /// whose `is_ok()` indicates a fresh handle; `is_err()` carries
     /// the OverflowError under `reject` / `diagnostic-event` when no
     /// slot is free (each holds an entry or is retired). Under
@@ -213,7 +213,7 @@ public:
         };
     }
 
-    /// Remove the entry referenced by `handle` (spec line 2630).
+    /// Remove the entry referenced by `handle` (§synth-5-L).
     /// Returns `false` when the slot is already free OR when the
     /// handle's generation does not match the slot's current
     /// generation (use-after-remove detection). The slot's generation
@@ -227,7 +227,7 @@ public:
         return true;
     }
 
-    /// Look up the entry referenced by `handle` (spec line 2631).
+    /// Look up the entry referenced by `handle` (§synth-5-L).
     /// Returns `std::nullopt` when the slot is free OR when the
     /// handle's generation does not match (use-after-remove
     /// detection).
@@ -255,7 +255,7 @@ public:
     }
 {% if has_index_by %}
     /// Find the first occupied slot whose `<sce:index-by field="{{ index_by_field }}"/>`
-    /// equals `key` (spec line 2632). Linear scan bounded by
+    /// equals `key` (§synth-5-L). Linear scan bounded by
     /// `CAPACITY` (build-time constant) — satisfies §synth-5-A `max-iter`
     /// requirement when this method is called from algorithm
     /// bodies.
@@ -289,7 +289,7 @@ public:
     }
 
     /// Forward iterator over the entries in the order the table is
-    /// walked (spec line 2633, `first_slot` then `next_slot`).
+    /// walked (§synth-5-L, `first_slot` then `next_slot`).
     /// Conforms to LegacyForwardIterator so it works in range-based
     /// `for` loops.
     class const_iterator {

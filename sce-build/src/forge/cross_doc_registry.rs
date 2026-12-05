@@ -47,10 +47,10 @@ pub enum ScxmlDocKind {
     /// `<scxml>` — W3C SCXML statechart (no `sce:kind` attribute, or
     /// `sce:kind="statechart"` explicit). Outbox refs (`<sce:outbox
     /// ref="owner.inbox">`) may resolve to this kind per RFC §synth-5-D
-    /// line 895 example.
+    /// example.
     Statechart,
     /// `<scxml sce:kind="worker">` — C2 worker doc. Outbox refs may
-    /// resolve to this kind too per RFC §synth-5-D line 911 ("any non-inbox
+    /// resolve to this kind too per RFC §synth-5-D ("any non-inbox
     /// access" by negation admits inbox access regardless of owner
     /// kind).
     Worker,

@@ -9,7 +9,7 @@
 /*
  * SCE Protocol-Synthesis RFC §synth-5-E DMA-aligned slot table with the seven-state
  * lifecycle FSM and tag-checked `sce_slot_handle_t` author API per
- * spec lines 1116-1180 + 1232-1242. C lacks Rust's lifetimes and
+ * §synth-5-E. C lacks Rust's lifetimes and
  * Drop, so the per-slot state is enforced at runtime: every transition
  * inspects the handle's `state` tag and refuses operations that the
  * FSM does not allow (returns false / NULL and leaves the pool
@@ -18,11 +18,10 @@
  * `STATE_COUNT` / `TRANSITION_COUNT` macros.
  *
  * C5 cache-maintenance pinning (cache-policy: maintain): emits
- * `sce_dcache_clean_by_addr` before `link_arm_tx` (spec lines
- * 1186-1188) and `sce_dcache_invalidate_by_addr` on `link_arm_rx`
- * gated on `platform.has_speculative_prefetch` (spec lines
- * 1189-1198 + 1199-1212). Per spec lines 1222-1227, these calls
- * are FSM-driven; author authoring of the cache trio via
+ * `sce_dcache_clean_by_addr` before `link_arm_tx` (§synth-5-E)
+ * and `sce_dcache_invalidate_by_addr` on `link_arm_rx`
+ * gated on `platform.has_speculative_prefetch` (§synth-5-E). Per §synth-5-E,
+ * these calls are FSM-driven; author authoring of the cache trio via
  * `<sce:extern>` is rejected at parse time
  * (`pool/cache-maintenance-misplaced`). The 3 cache extern
  * declarations also auto-flow into the `<snake>_externs.h`
@@ -31,8 +30,7 @@
  *
  * A sidecar linker fragment (`{{ snake_name }}_pool.ld`) is emitted
  * alongside this header — it carries the SECTIONS{} entry with
- * explicit `ALIGN()` directives + inter-pool sentinel per §synth-5-E lines
- * 1031-1086.
+ * explicit `ALIGN()` directives + inter-pool sentinel per §synth-5-E.
  *
  * The lending form, `{{ snake_name }}_over_t` over storage the caller holds
  * (docs/adr/0111 D4), is the sibling header `{{ snake_name }}_over.h`, which
@@ -60,8 +58,7 @@
  * include silently removes the contract the analyzer and defensive
  * layers rest on from consumer builds; the
  * `pool/sample-typestate-attributes-disabled` codegen-invariant
- * diagnostic guards against template regression. RFC §synth-5-E lines
- * 1276-1346 + 1520-1525. */
+ * diagnostic guards against template regression. RFC §synth-5-E. */
 #include <sce/sample.h>
 
 /* `SCE_STATIC_ASSERT` for the drift guards below. This header opens
@@ -109,16 +106,16 @@ extern "C" {
 
 {%- if needs_clean_extern or needs_invalidate_extern %}
 
-/* C5 cache-maintenance externs (spec §synth-5-I lines 1753-1757). The
+/* C5 cache-maintenance externs (spec §synth-5-I). The
  * implementations live in `sce_intrinsics_runtime` (or a target
- * plugin's vendor crate per RFC §synth-5-I lines 1777-1804). Forward
+ * plugin's vendor crate per RFC §synth-5-I). Forward
  * declarations also appear in the sidecar `{{ snake_name }}_externs.h`
  * for deploy-review transparency; both forward declarations are
  * legal and unify at link time because the symbols are identical.
  *
  * Which of the two is declared follows from the resolved edge set
  * rather than from the policy flags directly: the `dma-busy-rx ->
- * cpu-ref` invalidate is ungated under `maintain` (spec line 1151),
+ * cpu-ref` invalidate is ungated under `maintain` (§synth-5-E),
  * so keying the declaration on `has_speculative_prefetch` would leave
  * the RX-completion edge calling a symbol it never declared. */
 {%- if needs_clean_extern %}
@@ -131,40 +128,39 @@ extern void sce_dcache_invalidate_by_addr(void *start, size_t len);
 
 /* Number of declared lifecycle states. Mirrors
  * `forge::buffer_pool_fsm::STATE_COUNT` — the seven states from
- * spec §synth-5-E lines 1129-1135. */
+ * spec §synth-5-E. */
 #define {{ upper_name }}_STATE_COUNT ((size_t)7)
 
 /* Number of declared lifecycle transitions. Mirrors
  * `forge::buffer_pool_fsm::TRANSITION_COUNT` — the eleven legal
- * edges from spec §synth-5-E lines 1141-1156. */
+ * edges from spec §synth-5-E. */
 #define {{ upper_name }}_TRANSITION_COUNT ((size_t)11)
 
 {%- if variant_reassembly %}
 
 /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- * Reassembly variant per-slot state (RFC §synth-5-M lines 2697-2715
+ * Reassembly variant per-slot state (RFC §synth-5-M
  * + 2881-2893). The reassembly variant of §synth-5-E extends the slot
  * table with three additional per-slot fields the author-level
- * Fragment FSM (RFC §synth-5-M lines 2881-2893, lives in downstream SCXML
+ * Fragment FSM (RFC §synth-5-M, lives in downstream SCXML
  * statechart) consumes:
  *   - `bitmap[FRAGMENT_BITMAP_WORDS]` — fragment-index bitmap marking
  *     each received fragment; bitmap width derived from
- *     `<sce:max-fragments-per-message>` (RFC §synth-5-M line 2705 +
- *     2711-2715).
+ *     `<sce:max-fragments-per-message>` (RFC §synth-5-M).
  *   - `deadline` — per-slot reassembly deadline in raw ms ticks;
- *     `<sce:reassembly-timeout-ms>` (RFC §synth-5-M line 2706) drives the
+ *     `<sce:reassembly-timeout-ms>` (RFC §synth-5-M) drives the
  *     timer the FSM's `Receiving → TimedOut` edge consumes
  *     (`docs/reassembly-fsm.md` §2.4.5).
- *   - `peer_id[16]` — handshake-derived ZID (RFC §synth-5-M lines
- *     2717-2755). Reassembly is forbidden on non-`established_session`
+ *   - `peer_id[16]` — handshake-derived ZID (RFC §synth-5-M).
+ *     Reassembly is forbidden on non-`established_session`
  *     links by the cross-doc validator
  *     `reassembly/untrusted-link-binding`, so the peer-id is always
  *     the 16-byte ZID — never the spoofable wire source address.
  *     The `reassembly/peer-id-not-zid-on-established-session`
  *     codegen self-check enforces this template invariant per RFC
- *     §synth-5-M lines 2993-2998.
+ *     §synth-5-M.
  *
- * Quota enforcement (RFC §synth-5-M lines 2865-2873) lives in the author
+ * Quota enforcement (RFC §synth-5-M) lives in the author
  * SCXML algorithm (`<scxml sce:kind="algorithm">`) that walks the
  * slot table at `Fragment.First` arrival — intentionally NOT emitted
  * from the pool template. Same for fragment-index marking and
@@ -178,22 +174,22 @@ extern void sce_dcache_invalidate_by_addr(void *start, size_t len);
 #define {{ upper_name }}_FRAGMENT_BITMAP_WORDS \
     ((size_t)(({{ max_fragments_per_message }} + 31) / 32))
 
-/* `<sce:max-fragments-per-message>` (RFC §synth-5-M line 2705) — the closed
+/* `<sce:max-fragments-per-message>` (RFC §synth-5-M) — the closed
  * cap a reassembled message's fragment count cannot exceed. */
 #define {{ upper_name }}_MAX_FRAGMENTS_PER_MESSAGE ((uint32_t){{ max_fragments_per_message }})
 
-/* `<sce:reassembly-timeout-ms>` (RFC §synth-5-M line 2706) — per-slot
+/* `<sce:reassembly-timeout-ms>` (RFC §synth-5-M) — per-slot
  * deadline value in milliseconds. */
 #define {{ upper_name }}_REASSEMBLY_TIMEOUT_MS ((uint32_t){{ reassembly_timeout_ms }})
 
-/* `<sce:per-peer-quota>` (RFC §synth-5-M lines 2707, 2858-2878) — caps
+/* `<sce:per-peer-quota>` (RFC §synth-5-M) — caps
  * the in-flight reassembly slots a single peer (keyed by ZID) may
  * hold. Consumed by the SCXML-side per-peer quota algorithm. */
 #define {{ upper_name }}_PER_PEER_QUOTA ((uint32_t){{ per_peer_quota }})
 
-/* Handshake-derived peer identifier — 16-byte Zenoh ZID (RFC §synth-5-M
- * lines 2725-2731). The `reassembly/peer-id-not-zid-on-established-
- * session` codegen self-check (RFC §synth-5-M lines 2993-2998) enforces
+/* Handshake-derived peer identifier — 16-byte Zenoh ZID (RFC §synth-5-M).
+ * The `reassembly/peer-id-not-zid-on-established-
+ * session` codegen self-check (RFC §synth-5-M) enforces
  * that this typedef emits the `uint8_t[16]` byte-array shape on
  * every reassembly-variant pool — wire-source typedefs would
  * silently inherit UDP source-IP spoofing exposure.
@@ -203,7 +199,7 @@ extern void sce_dcache_invalidate_by_addr(void *start, size_t len);
 /* SCE-EMIT: kind=reassembly.peer-id-zid */
 typedef uint8_t {{ snake_name }}_peer_id_t[16];
 
-/* Per-slot reassembly state — RFC §synth-5-M lines 2697-2715. Author SCXML
+/* Per-slot reassembly state — RFC §synth-5-M. Author SCXML
  * FSM bodies (`docs/reassembly-fsm.md`) reach into `bitmap` and
  * `deadline` directly; `peer_id` is matched on `Fragment.Continue`
  * / `Final` to bind continuation fragments to the originating ZID. */
@@ -218,16 +214,16 @@ typedef struct {
  * bitmap type does not silently re-define the per-slot wire layout
  * the author FSM and cross-language tracing observe. */
 SCE_STATIC_ASSERT(sizeof(uint32_t) == 4,
-                  "fragment-index bitmap word is fixed to uint32_t (4 bytes) per RFC §synth-5-M line 2713");
+                  "fragment-index bitmap word is fixed to uint32_t (4 bytes) per RFC §synth-5-M");
 SCE_STATIC_ASSERT(sizeof(uint64_t) == 8,
-                  "reassembly slot deadline is fixed to uint64_t (8 bytes) per RFC §synth-5-M line 2714");
+                  "reassembly slot deadline is fixed to uint64_t (8 bytes) per RFC §synth-5-M");
 SCE_STATIC_ASSERT(sizeof({{ snake_name }}_peer_id_t) == 16,
-                  "reassembly slot peer-id is fixed to 16-byte ZID per RFC §synth-5-M lines 2725-2731");
+                  "reassembly slot peer-id is fixed to 16-byte ZID per RFC §synth-5-M");
 {%- endif %}
 
 /* `sce_slot_state_t` (the seven-state FSM enum + `SCE_SLOT_INVALID`
- * sentinel, spec §synth-5-E lines 1129-1135) and `sce_slot_handle_t` (the
- * tag-checked handle, spec §synth-5-E lines 1239-1242) are provided by
+ * sentinel, spec §synth-5-E) and `sce_slot_handle_t` (the
+ * tag-checked handle, spec §synth-5-E) are provided by
  * `<sce/sample.h>` above. Anonymous-tag typedefs are not redeclarable
  * across translation units — declaring them per pool would shadow the
  * runtime header's symbols, so the per-pool emit reuses the runtime
@@ -243,7 +239,7 @@ SCE_STATIC_ASSERT(sizeof({{ snake_name }}_peer_id_t) == 16,
 /* Pool storage. Placed in the section declared by `<sce:section>` via
  * `__attribute__((section, aligned))`; the sidecar linker fragment
  * provides the matching SECTIONS{} entry. The §synth-5-E defense-in-depth
- * contract (lines 1066-1073): `aligned(N)` here + `ALIGN(N)` in the
+ * contract: `aligned(N)` here + `ALIGN(N)` in the
  * fragment + inter-pool ALIGN sentinel + future `SCE_STATIC_ASSERT` on
  * field layout enforce the same invariant at four layers, so a
  * single failure mode (toolchain bug, custom linker script override,
@@ -262,7 +258,7 @@ typedef struct {
  * peripheral, and the per-slot cache maintenance below, which operates
  * by cache line and so reaches into a neighbouring slot whenever a slot
  * does not start on one — the intra-pool form of the cross-contamination
- * the inter-pool ALIGN sentinel exists to prevent (spec lines 1066-1086).
+ * the inter-pool ALIGN sentinel exists to prevent (§synth-5-E).
  *
  * `SCE_ALIGNAS` rather than the `aligned()` attribute alone: the host
  * builds that verify this header compile it with `-D__attribute__(x)=`,
@@ -271,7 +267,7 @@ typedef struct {
  * of `alignment`, so the padding is always zero; the assertions say so
  * where the compiler can check it. */
 SCE_STATIC_ASSERT(SCE_ALIGNOF({{ snake_name }}_slot_t) == {{ upper_name }}_ALIGNMENT,
-                  "slot alignment must be the declared <sce:alignment> (RFC 5.E lines 1024-1073)");
+                  "slot alignment must be the declared <sce:alignment> (RFC §synth-5-E)");
 SCE_STATIC_ASSERT(sizeof({{ snake_name }}_slot_t) == {{ upper_name }}_SLOT_SIZE,
                   "slot stride must equal <sce:slot-size>; padding here would mean the pool "
                   "silently occupies more SRAM than the author budgeted");
@@ -307,23 +303,23 @@ static {{ snake_name }}_slot_t {{ snake_name }}_storage[{{ slot_count }}];
 static {{ snake_name }}_over_t {{ snake_name }}_self = {
     { {0u, 0u, 0u, 0u, 0u, 0u} }, 0u, 0u, 0u, (uint32_t){{ upper_name }}_SLOT_SIZE, {{ snake_name }}_storage[0].bytes};
 
-/* Lend a free slot whole for CPU-side encoding. Spec §synth-5-E line 1141. */
+/* Lend a free slot whole for CPU-side encoding. Spec §synth-5-E. */
 static inline sce_slot_handle_t {{ snake_name }}_pool_acquire_for_encode(void) {
     return {{ snake_name }}_over_pool_acquire_for_encode(&{{ snake_name }}_self, {{ upper_name }}_SLOT_SIZE, 0u);
 }
 
-/* Arm a free slot whole for peripheral RX. Spec §synth-5-E line 1146. */
+/* Arm a free slot whole for peripheral RX. Spec §synth-5-E. */
 static inline sce_slot_handle_t {{ snake_name }}_link_arm_rx(void) {
     return {{ snake_name }}_over_link_arm_rx(&{{ snake_name }}_self, {{ upper_name }}_SLOT_SIZE);
 }
 
-/* Hand the whole slot off to the link's TX path. Spec §synth-5-E line 1142. */
+/* Hand the whole slot off to the link's TX path. Spec §synth-5-E. */
 {{ analyzer["_link_arm_tx"] }}
 static inline bool {{ snake_name }}_link_arm_tx(sce_slot_handle_t *handle) {
     return {{ snake_name }}_over_link_arm_tx(&{{ snake_name }}_self, handle, {{ upper_name }}_SLOT_SIZE);
 }
 
-/* Return the slot to the freelist. Spec §synth-5-E lines 1152, 1155. */
+/* Return the slot to the freelist. Spec §synth-5-E. */
 {{ analyzer["_pool_return"] }}
 static inline bool {{ snake_name }}_pool_return(sce_slot_handle_t *handle) {
     return {{ snake_name }}_over_pool_return(&{{ snake_name }}_self, handle);
@@ -404,7 +400,7 @@ static {{ snake_name }}_slot_t {{ snake_name }}_storage[{{ slot_count }}];
  * with the full seven-state FSM tracking. */
 static sce_slot_state_t {{ snake_name }}_slot_states[{{ slot_count }}] = { SCE_SLOT_FREE };
 
-/* Acquire a free slot for CPU-side encoding. Spec §synth-5-E line 1141:
+/* Acquire a free slot for CPU-side encoding. Spec §synth-5-E:
  * `free → cpu-mut`. Returns `INVALID_HANDLE` when every slot is
  * in use. The returned handle's `state` is `SCE_SLOT_CPU_MUT`. */
 static inline sce_slot_handle_t {{ snake_name }}_pool_acquire_for_encode(void) {
@@ -420,20 +416,20 @@ static inline sce_slot_handle_t {{ snake_name }}_pool_acquire_for_encode(void) {
     return {{ upper_name }}_INVALID_HANDLE;
 }
 
-/* Arm a free slot for peripheral RX. Spec §synth-5-E line 1146:
+/* Arm a free slot for peripheral RX. Spec §synth-5-E:
  * `free → dma-armed-rx`. Returns `INVALID_HANDLE` when every slot
  * is in use. C5: pre-arm `sce_dcache_invalidate_by_addr` is emitted
  * here when `cache-policy: maintain && platform.has_speculative_prefetch`
- * per spec lines 1189-1198 — evicts any cache lines the CPU's
+ * per §synth-5-E — evicts any cache lines the CPU's
  * prefetcher / speculative load may have populated for this slot
  * region while it sat on the freelist. Without the pre-arm
  * invalidate, those stale lines would shadow DMA writes even after
- * the post-RX invalidate (RFC §synth-5-E lines 1199-1212). */
+ * the post-RX invalidate (RFC §synth-5-E). */
 static inline sce_slot_handle_t {{ snake_name }}_link_arm_rx(void) {
     for (size_t i = 0; i < {{ upper_name }}_SLOT_COUNT; ++i) {
         if ({{ snake_name }}_slot_states[i] == SCE_SLOT_FREE) {
 {% if edge_cache["link_arm_rx"].invalidate %}
-            /* C5 pre-arm cache-invalidate (spec lines 1189-1198). */
+            /* C5 pre-arm cache-invalidate (§synth-5-E). */
             sce_dcache_invalidate_by_addr({{ snake_name }}_storage[i].bytes,
                                           {{ upper_name }}_SLOT_SIZE);
 {% endif %}
@@ -447,16 +443,16 @@ static inline sce_slot_handle_t {{ snake_name }}_link_arm_rx(void) {
     return {{ upper_name }}_INVALID_HANDLE;
 }
 
-/* Hand the slot off to the link's TX path. Spec §synth-5-E line 1142:
+/* Hand the slot off to the link's TX path. Spec §synth-5-E:
  * `cpu-mut → dma-armed-tx`. Tag check: handle must be in
  * `SCE_SLOT_CPU_MUT`. On success the pool's internal state for the
  * slot transitions to `SCE_SLOT_DMA_ARMED_TX` and the handle is
  * marked `SCE_SLOT_INVALID` — re-use is rejected by subsequent
  * operations. Returns `false` on tag mismatch (no state change).
  * C5: when `cache-policy: maintain`, emits `sce_dcache_clean_by_addr`
- * before the state transition (spec lines 1186-1188) so the DMA
+ * before the state transition (§synth-5-E) so the DMA
  * controller reads the latest CPU writes from main memory.
- * Analyzer layer (spec lines 1349-1365): `inout(1)` — the tag is
+ * Analyzer layer (§synth-5-E): `inout(1)` — the tag is
  * read to decide the transition, then invalidated. Rendered from
  * `forge::ownership_contract`; `check_analyzer_annotations_emitted_c11`
  * fails the render if this lookup goes missing. */
@@ -476,7 +472,7 @@ static inline bool {{ snake_name }}_link_arm_tx(sce_slot_handle_t *handle) {
         return false;
     }
 {% if edge_cache["link_arm_tx"].clean %}
-    /* C5 cache-clean before TX descriptor publish (spec lines 1186-1188). */
+    /* C5 cache-clean before TX descriptor publish (§synth-5-E). */
     sce_dcache_clean_by_addr({{ snake_name }}_storage[handle->idx].bytes,
                              {{ upper_name }}_SLOT_SIZE);
 {% endif %}
@@ -490,14 +486,14 @@ static inline bool {{ snake_name }}_link_arm_tx(sce_slot_handle_t *handle) {
     return true;
 }
 
-/* Return the slot to the freelist. Spec §synth-5-E lines 1152, 1155:
+/* Return the slot to the freelist. Spec §synth-5-E:
  * `cpu-ref → free` ("handler complete; pool_return") and
  * `cpu-mut → free` ("abort encode (error path)"). Tag check: handle
  * must be in `SCE_SLOT_CPU_MUT` or `SCE_SLOT_CPU_REF`. On success
  * the pool's internal state transitions to `SCE_SLOT_FREE` and the
  * handle is marked `SCE_SLOT_INVALID`. Returns `false` on tag
  * mismatch (no state change).
- * Analyzer layer (spec lines 1349-1365): same read-then-
+ * Analyzer layer (§synth-5-E): same read-then-
  * invalidate shape as `link_arm_tx`. */
 {{ analyzer["_pool_return"] }}
 static inline bool {{ snake_name }}_pool_return(sce_slot_handle_t *handle) {
@@ -527,7 +523,7 @@ static inline bool {{ snake_name }}_pool_return(sce_slot_handle_t *handle) {
  * mismatch — DMA-armed and DMA-busy states must not expose their
  * contents to author code while the descriptor or peripheral owns
  * them.
- * Analyzer layer (spec lines 1349-1365): `r_null` — the NULL return is a
+ * Analyzer layer (§synth-5-E): `r_null` — the NULL return is a
  * documented failure signal, so a caller that dereferences without
  * checking is flagged. The typestate layer cannot state this: Clang's
  * family has no return-nullability attribute. */
@@ -548,14 +544,14 @@ static inline const uint8_t *{{ snake_name }}_slot_read(const sce_slot_handle_t 
 
 /* Mutable view of the slot's bytes. Tag check: handle must be in
  * `SCE_SLOT_CPU_MUT`. Returns NULL on tag mismatch — `cpu-ref` is a
- * shared-read state per spec line 1135 and must not be mutated.
- * Analyzer layer (spec lines 1349-1365): `r_null`, same rationale as
+ * shared-read state per §synth-5-E and must not be mutated.
+ * Analyzer layer (§synth-5-E): `r_null`, same rationale as
  * `slot_read`. The handle is read but not written, so no `inout`. */
 {{ analyzer["_slot_write"] }}
 static inline uint8_t *{{ snake_name }}_slot_write(sce_slot_handle_t *handle) {
     if (handle == NULL) return NULL;
     if (handle->state != SCE_SLOT_CPU_MUT) {
-        /* `cpu-ref` is shared-read per spec line 1135 and reaches here
+        /* `cpu-ref` is shared-read per §synth-5-E and reaches here
            too: mutating a slot another holder is reading is the same
            ownership violation as writing one the DMA owns. */
         SCE_OWNERSHIP_TAG_VIOLATION("{{ snake_name }}_slot_write: slot is not cpu-mut (write to a shared or DMA-owned slot?)");
@@ -570,10 +566,9 @@ static inline uint8_t *{{ snake_name }}_slot_write(sce_slot_handle_t *handle) {
 
 /* ── Runtime seam ─────────────────────────────────────────────────
  * The six FSM edges the DMA controller, the peripheral, and the
- * completion IRQs own (spec §synth-5-E lines 1144, 1145, 1149, 1150,
- * 1153, 1156).
+ * completion IRQs own (spec §synth-5-E).
  *
- * Not part of the author-visible API on spec lines 1232-1237, but
+ * Not part of the author-visible API in §synth-5-E, but
  * emitted, because omitting them does not make them unreachable — it
  * makes the pool a one-way sink. `pool_acquire_for_encode` and
  * `link_arm_rx` hand slots out; `dma-busy-tx -> free` and
@@ -708,7 +703,7 @@ static inline {% if t.to_holdable %}sce_slot_handle_t{% else %}bool{% endif %} {
  * the completion edge{% else %} must not be written through while the transfer
  * runs{% endif %}.
  *
- * Analyzer layer (spec lines 1349-1365): `r_null` + a borrowed handle,
+ * Analyzer layer (§synth-5-E): `r_null` + a borrowed handle,
  * the same shape as `slot_read` — the NULL return is a documented
  * failure signal, so a caller that dereferences without checking is
  * flagged. */

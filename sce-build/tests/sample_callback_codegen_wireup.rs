@@ -639,7 +639,7 @@ fn c_callback_output_compiles_and_pins_the_host_signature() {
     );
 }
 
-/// SCE Protocol-Synthesis RFC §synth-5-E lines 1367-1378 + 1462-1484:
+/// SCE Protocol-Synthesis RFC §synth-5-E:
 /// the runtime ownership boundary must enclose the host callback
 /// in the generated delivery function.
 ///

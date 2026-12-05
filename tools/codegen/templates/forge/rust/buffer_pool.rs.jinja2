@@ -9,17 +9,16 @@
 //
 // SCE Protocol-Synthesis RFC §synth-5-E DMA-aligned slot table with the seven-state
 // lifecycle FSM (free/cpu-mut/dma-armed-{tx,rx}/dma-busy-{tx,rx}/
-// cpu-ref) and phantom-typed `Slot<S>` author API per spec lines
-// 1116-1180 + 1232-1237. The eleven legal transitions are pinned in
+// cpu-ref) and phantom-typed `Slot<S>` author API per §synth-5-E.
+// The eleven legal transitions are pinned in
 // `sce-build/src/forge/buffer_pool_fsm.rs` and mirrored here as
 // `STATE_COUNT` / `TRANSITION_COUNT` constants.
 //
 // C5 cache-maintenance pinning (cache-policy: maintain): emits
-// `sce_dcache_clean_by_addr` before `link_arm_tx` (spec lines
-// 1186-1188) and `sce_dcache_invalidate_by_addr` on `link_arm_rx`
-// gated on `platform.has_speculative_prefetch` (spec lines
-// 1189-1198 + 1199-1212). Per spec lines 1222-1227, these calls
-// are FSM-driven; author authoring of the cache trio via
+// `sce_dcache_clean_by_addr` before `link_arm_tx` (§synth-5-E)
+// and `sce_dcache_invalidate_by_addr` on `link_arm_rx`
+// gated on `platform.has_speculative_prefetch` (§synth-5-E). Per §synth-5-E,
+// these calls are FSM-driven; author authoring of the cache trio via
 // `<sce:extern>` is rejected at parse time
 // (`pool/cache-maintenance-misplaced`). The 3 cache extern
 // declarations also auto-flow into the `<snake>_externs.rs`
@@ -113,16 +112,16 @@ pub const SHARING: &'static str = "{{ sharing }}";
 {%- if needs_clean_extern or needs_invalidate_extern %}
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// C5 cache-maintenance externs (spec §synth-5-I lines 1753-1757). The
+// C5 cache-maintenance externs (spec §synth-5-I). The
 // implementations live in `sce_intrinsics_runtime` (or a target
-// plugin's vendor crate per RFC §synth-5-I lines 1777-1804). Forward
+// plugin's vendor crate per RFC §synth-5-I). Forward
 // declarations also appear in the sidecar `{{ snake_name }}_externs.rs`
 // for deploy-review transparency; both forward declarations are
 // legal and unify at link time because the symbols are identical.
 //
 // Which of the two is declared follows from the resolved edge set,
 // not from the pool's policy flags directly: the `dma-busy-rx →
-// cpu-ref` invalidate is ungated under `maintain` (spec line 1151),
+// cpu-ref` invalidate is ungated under `maintain` (§synth-5-E),
 // so keying the declaration on `has_speculative_prefetch` would
 // leave the RX-completion edge calling a symbol it never declared.
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -139,39 +138,38 @@ unsafe extern "C" {
 
 /// Number of declared lifecycle states. Mirrors
 /// `forge::buffer_pool_fsm::STATE_COUNT` — the seven states from
-/// spec §synth-5-E lines 1129-1135.
+/// spec §synth-5-E.
 pub const STATE_COUNT: usize = 7;
 
 /// Number of declared lifecycle transitions. Mirrors
 /// `forge::buffer_pool_fsm::TRANSITION_COUNT` — the eleven legal
-/// edges from spec §synth-5-E lines 1141-1156.
+/// edges from spec §synth-5-E.
 pub const TRANSITION_COUNT: usize = 11;
 {%- if variant_reassembly %}
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Reassembly variant per-slot state (RFC §synth-5-M lines 2697-2715
+// Reassembly variant per-slot state (RFC §synth-5-M
 // + 2881-2893). The reassembly variant of §synth-5-E (`<sce:variant>reassembly`)
 // extends the slot table with three additional per-slot fields the
-// author-level Fragment FSM (RFC §synth-5-M lines 2881-2893, lives in
+// author-level Fragment FSM (RFC §synth-5-M, lives in
 // downstream SCXML statechart) consumes:
 //   - `bitmap: [u32; FRAGMENT_BITMAP_WORDS]` — fragment-index bitmap
 //     marking each received fragment; bitmap width derived from
-//     `<sce:max-fragments-per-message>` (RFC §synth-5-M line 2705 +
-//     2711-2715).
+//     `<sce:max-fragments-per-message>` (RFC §synth-5-M).
 //   - `deadline: u64` — per-slot reassembly deadline in raw ticks /
-//     ms; `<sce:reassembly-timeout-ms>` (RFC §synth-5-M line 2706) drives
+//     ms; `<sce:reassembly-timeout-ms>` (RFC §synth-5-M) drives
 //     the timer the FSM's `Receiving → TimedOut` edge consumes
 //     (`docs/reassembly-fsm.md` §2.4.5).
-//   - `peer_id: PeerId` — handshake-derived ZID (RFC §synth-5-M lines
-//     2717-2755). Reassembly is forbidden on non-`established_session`
+//   - `peer_id: PeerId` — handshake-derived ZID (RFC §synth-5-M).
+//     Reassembly is forbidden on non-`established_session`
 //     links by the cross-doc validator
 //     `reassembly/untrusted-link-binding`, so the peer-id is always
 //     the 16-byte ZID — never the spoofable wire source address.
 //     The `reassembly/peer-id-not-zid-on-established-session`
 //     codegen self-check enforces this template invariant per RFC
-//     §synth-5-M lines 2993-2998.
+//     §synth-5-M.
 //
-// Quota enforcement (RFC §synth-5-M lines 2865-2873) lives in the author
+// Quota enforcement (RFC §synth-5-M) lives in the author
 // SCXML algorithm (`<scxml sce:kind="algorithm">`) that walks the
 // slot table at `Fragment.First` arrival — it is intentionally NOT
 // emitted from the pool template (O(slot_count) bounded loop fits
@@ -190,26 +188,26 @@ pub const TRANSITION_COUNT: usize = 11;
 /// besides), and `usize::div_ceil` is a `const fn` since Rust 1.73.
 pub const FRAGMENT_BITMAP_WORDS: usize = usize::div_ceil({{ max_fragments_per_message }}, 32);
 
-/// `<sce:max-fragments-per-message>` (RFC §synth-5-M line 2705) — the
+/// `<sce:max-fragments-per-message>` (RFC §synth-5-M) — the
 /// closed cap a reassembled message's fragment count cannot exceed
 /// (worst-case message must complete within the bitmap width).
 pub const MAX_FRAGMENTS_PER_MESSAGE: u32 = {{ max_fragments_per_message }};
 
-/// `<sce:reassembly-timeout-ms>` (RFC §synth-5-M line 2706) — per-slot
+/// `<sce:reassembly-timeout-ms>` (RFC §synth-5-M) — per-slot
 /// deadline value in milliseconds, written into `ReassemblySlot.deadline`
 /// at `Fragment.First` arrival.
 pub const REASSEMBLY_TIMEOUT_MS: u32 = {{ reassembly_timeout_ms }};
 
-/// `<sce:per-peer-quota>` (RFC §synth-5-M lines 2707, 2858-2878) — caps
+/// `<sce:per-peer-quota>` (RFC §synth-5-M) — caps
 /// the in-flight reassembly slots a single peer (keyed by ZID) may
 /// hold. Consumed by the SCXML-side per-peer quota algorithm; this
 /// constant exposes the configured cap so the algorithm doesn't have
 /// to round-trip through the deploy.yaml.
 pub const PER_PEER_QUOTA: u32 = {{ per_peer_quota }};
 
-/// Handshake-derived peer identifier — 16-byte Zenoh ZID (RFC §synth-5-M
-/// lines 2725-2731). The `reassembly/peer-id-not-zid-on-established-
-/// session` codegen self-check (RFC §synth-5-M lines 2993-2998) enforces
+/// Handshake-derived peer identifier — 16-byte Zenoh ZID (RFC §synth-5-M).
+/// The `reassembly/peer-id-not-zid-on-established-
+/// session` codegen self-check (RFC §synth-5-M) enforces
 /// that this declaration emits the `[u8; 16]` byte-array shape on
 /// every reassembly-variant pool — wire-source typedefs would silently
 /// inherit UDP source-IP spoofing exposure. Reverse-linkage:
@@ -218,19 +216,18 @@ pub const PER_PEER_QUOTA: u32 = {{ per_peer_quota }};
 // SCE-EMIT: kind=reassembly.peer-id-zid
 pub type PeerId = [u8; 16];
 
-/// Per-slot reassembly state — RFC §synth-5-M lines 2697-2715. Author SCXML
+/// Per-slot reassembly state — RFC §synth-5-M. Author SCXML
 /// FSM bodies (`docs/reassembly-fsm.md`) reach into `bitmap` and
 /// `deadline` directly; `peer_id` is matched on `Fragment.Continue`
 /// / `Final` to bind continuation fragments to the originating ZID.
 #[repr(C)]
 pub struct ReassemblySlot {
     /// Fragment-index bitmap. Bit `i` (LSB-first across words) marks
-    /// fragment index `i` as received. RFC §synth-5-M line 2713.
+    /// fragment index `i` as received. RFC §synth-5-M.
     pub bitmap: [u32; FRAGMENT_BITMAP_WORDS],
-    /// Per-slot reassembly deadline (raw ms ticks). RFC §synth-5-M line
-    /// 2706 + 2714.
+    /// Per-slot reassembly deadline (raw ms ticks). RFC §synth-5-M.
     pub deadline: u64,
-    /// Originating peer ZID. RFC §synth-5-M lines 2714-2731.
+    /// Originating peer ZID. RFC §synth-5-M.
     pub peer_id: PeerId,
 }
 
@@ -240,15 +237,15 @@ pub struct ReassemblySlot {
 // author FSM and the cross-language tracing path observe.
 const _: () = assert!(
     core::mem::size_of::<u32>() == 4,
-    "fragment-index bitmap word is fixed to u32 (4 bytes) per RFC §synth-5-M line 2713",
+    "fragment-index bitmap word is fixed to u32 (4 bytes) per RFC §synth-5-M",
 );
 const _: () = assert!(
     core::mem::size_of::<u64>() == 8,
-    "reassembly slot deadline is fixed to u64 (8 bytes) per RFC §synth-5-M line 2714",
+    "reassembly slot deadline is fixed to u64 (8 bytes) per RFC §synth-5-M",
 );
 const _: () = assert!(
     core::mem::size_of::<PeerId>() == 16,
-    "reassembly slot peer-id is fixed to 16-byte ZID per RFC §synth-5-M lines 2725-2731",
+    "reassembly slot peer-id is fixed to 16-byte ZID per RFC §synth-5-M",
 );
 {%- endif %}
 
@@ -538,7 +535,7 @@ pub trait Held {
 /// Silently dropping a `Slot<CpuMut>` or `Slot<CpuRef>` leaks the
 /// underlying slot — the `#[must_use]` attribute makes rustc warn
 /// when this happens at the lexical level.
-#[must_use = "Slot must be returned via pool_return or handed off via link_arm_tx; dropping silently leaks the slot per §synth-5-E lines 1162-1164"]
+#[must_use = "Slot must be returned via pool_return or handed off via link_arm_tx; dropping silently leaks the slot per §synth-5-E"]
 pub struct Slot<S, G = {% if shared %}u64{% else %}(){% endif %}> {
     no: SlotNo,
     generation: G,
@@ -745,7 +742,7 @@ struct SlotBytes([u8; SLOT_SIZE]);
 
 const _: () = assert!(
     core::mem::align_of::<SlotBytes>() == ALIGNMENT as usize,
-    "slot alignment must be the declared <sce:alignment> (RFC §synth-5-E lines 1024-1073)",
+    "slot alignment must be the declared <sce:alignment> (RFC §synth-5-E)",
 );
 const _: () = assert!(
     core::mem::size_of::<SlotBytes>() == SLOT_SIZE,
@@ -897,7 +894,7 @@ impl Book {
 /// Generated buffer-pool. Each slot's lifecycle state is tracked in
 /// `book`; the phantom-typed `Slot<S>` API guarantees that at compile time,
 /// author code can only invoke the FSM transitions declared in spec
-/// §synth-5-E lines 1141-1156. Calling, e.g., `pool_return` on a
+/// §synth-5-E. Calling, e.g., `pool_return` on a
 /// `Slot<DmaArmedRx>` is a type error caught by rustc rather than a
 /// runtime check.
 ///
@@ -950,8 +947,8 @@ impl {{ pascal_name }}<Owned> {
         }
     }
 
-    /// Acquire a free slot for CPU-side encoding. Spec §synth-5-E line
-    /// 1141: `free → cpu-mut`. Returns `None` when every slot is in
+    /// Acquire a free slot for CPU-side encoding. Spec §synth-5-E:
+    /// `free → cpu-mut`. Returns `None` when every slot is in
     /// use, preserving the α-era full-pool semantics.
     pub fn pool_acquire_for_encode(&mut self) -> Option<Slot<CpuMut>> {
         for (idx, st) in SlotNo::ALL.iter().copied().zip(self.book.iter_mut()) {
@@ -963,21 +960,20 @@ impl {{ pascal_name }}<Owned> {
         None
     }
 
-    /// Arm a free slot for peripheral RX. Spec §synth-5-E line 1146:
+    /// Arm a free slot for peripheral RX. Spec §synth-5-E:
     /// `free → dma-armed-rx`. C5: pre-arm
     /// `sce_dcache_invalidate_by_addr` is emitted here when
     /// `cache-policy: maintain && platform.has_speculative_prefetch`
-    /// per spec lines 1189-1198 — evicts any cache lines the CPU's
+    /// per §synth-5-E — evicts any cache lines the CPU's
     /// prefetcher / speculative load may have populated for this
     /// slot region while it sat on the freelist. Without the
     /// pre-arm invalidate, those stale lines would shadow DMA
-    /// writes even after the post-RX invalidate (RFC §synth-5-E lines
-    /// 1199-1212).
+    /// writes even after the post-RX invalidate (RFC §synth-5-E).
     pub fn link_arm_rx(&mut self) -> Option<Slot<DmaArmedRx>> {
         for (idx, st) in SlotNo::ALL.iter().copied().zip(self.book.iter_mut()) {
             if *st == SlotState::Free {
                 {% if edge_cache["link_arm_rx"].invalidate %}
-                // C5 pre-arm cache-invalidate (spec lines 1189-1198).
+                // C5 pre-arm cache-invalidate (§synth-5-E).
                 unsafe {
                     sce_dcache_invalidate_by_addr(
                         idx.of_mut(&mut self.store.0).0.as_mut_ptr() as *mut core::ffi::c_void,
@@ -1079,17 +1075,17 @@ impl {{ pascal_name }}<Owned> {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 impl Slot<CpuMut, ()> {
-    /// Hand the slot off to the link's TX path. Spec §synth-5-E line 1142:
+    /// Hand the slot off to the link's TX path. Spec §synth-5-E:
     /// `cpu-mut → dma-armed-tx`. Consumes the handle — the slot
     /// progresses through `DmaArmedTx → DmaBusyTx → Free` via DMA
     /// controller and TX-complete IRQ; author code cannot observe
     /// these intermediate states. C5: when `cache-policy: maintain`,
     /// emits `sce_dcache_clean_by_addr` before the state transition
-    /// (spec lines 1186-1188) so the DMA controller reads the
+    /// (§synth-5-E) so the DMA controller reads the
     /// latest CPU writes from main memory.
     pub fn link_arm_tx(self, pool: &mut {{ pascal_name }}) {
         {% if edge_cache["link_arm_tx"].clean %}
-        // C5 cache-clean before TX descriptor publish (spec lines 1186-1188).
+        // C5 cache-clean before TX descriptor publish (§synth-5-E).
         unsafe {
             sce_dcache_clean_by_addr(
                 self.no.of(&pool.store.0).0.as_ptr() as *const core::ffi::c_void,
@@ -1100,10 +1096,10 @@ impl Slot<CpuMut, ()> {
         *self.no.of_mut(&mut pool.book) = SlotState::DmaArmedTx;
     }
 
-    /// Return the slot to the freelist. Spec §synth-5-E line 1155:
+    /// Return the slot to the freelist. Spec §synth-5-E:
     /// `cpu-mut → free` ("abort encode" error path) and the
-    /// `cpu-mut|cpu-ref → free` author-visible API on lines
-    /// 1232-1237. Consumes the handle.
+    /// `cpu-mut|cpu-ref → free` author-visible API in §synth-5-E.
+    /// Consumes the handle.
     pub fn pool_return(self, pool: &mut {{ pascal_name }}) {
         *self.no.of_mut(&mut pool.book) = SlotState::Free;
     }
@@ -1122,13 +1118,13 @@ impl Slot<CpuMut, ()> {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // Slot<CpuRef> — the FSM edge leaving cpu-ref that author code
 // directly invokes: `cpu-ref → free` (pool_return). The
-// `cpu-ref → cpu-mut` in-place mutate edge (spec line 1153) requires
-// cache-clean pinning on the next hand-off (line 1154) and is
+// `cpu-ref → cpu-mut` in-place mutate edge (§synth-5-E) requires
+// cache-clean pinning on the next hand-off (§synth-5-E) and is
 // intentionally not emitted until a consumer needs in-place mutation.
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 impl Slot<CpuRef, ()> {
-    /// Return the slot to the freelist. Spec §synth-5-E line 1152:
+    /// Return the slot to the freelist. Spec §synth-5-E:
     /// `cpu-ref → free` ("handler complete; pool_return(slot)").
     /// Consumes the handle.
     pub fn pool_return(self, pool: &mut {{ pascal_name }}) {
@@ -1136,7 +1132,7 @@ impl Slot<CpuRef, ()> {
     }
 
     /// Read-only borrow of the slot's bytes — `cpu-ref` is a shared
-    /// CPU-read state per spec line 1135.
+    /// CPU-read state per §synth-5-E.
     pub fn read<'a>(&'a self, pool: &'a {{ pascal_name }}) -> &'a [u8; SLOT_SIZE] {
         &self.no.of(&pool.store.0).0
     }
@@ -1156,7 +1152,7 @@ impl Slot<CpuRef, ()> {
 
 impl Slot<{{ a.state_pascal }}, ()> {
     /// Address of this slot, for the descriptor the bus master reads
-    /// it from. Spec §synth-5-E lines 1024-1073 (the slot table is
+    /// it from. Spec §synth-5-E (the slot table is
     /// DMA-aligned so that this address is one a peripheral accepts).
     ///
     /// Borrows rather than consumes: publishing the address is not a
@@ -1186,11 +1182,10 @@ impl Slot<{{ a.state_pascal }}, ()> {
 {% endif %}{% endfor %}
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // Runtime seam — the six FSM edges the DMA controller, the
-// peripheral, and the completion IRQs own (spec §synth-5-E lines
-// 1144, 1145, 1149, 1150, 1153, 1156).
+// peripheral, and the completion IRQs own (spec §synth-5-E).
 //
-// These are not part of the author-visible API on spec lines
-// 1232-1237, but they are emitted, because leaving them out does not
+// These are not part of the author-visible API in §synth-5-E,
+// but they are emitted, because leaving them out does not
 // make them unreachable — it makes the pool a one-way sink.
 // `pool_acquire_for_encode` and `link_arm_rx` hand slots out;
 // `dma-busy-tx → free` and `dma-busy-rx → cpu-ref` are the only
@@ -1504,7 +1499,7 @@ impl<St: SlotStore> {{ pascal_name }}<St> {
         )
     }
 
-    /// Lend a free slot for CPU-side encoding. Spec §synth-5-E line 1141:
+    /// Lend a free slot for CPU-side encoding. Spec §synth-5-E:
     /// `free → cpu-mut`. The slot is `len` bytes long, at most
     /// [`Self::slot_len`], and the first `headroom` of them are kept for the
     /// prefix a link writes when it takes the slot (docs/adr/0111 D4): what
@@ -1515,20 +1510,19 @@ impl<St: SlotStore> {{ pascal_name }}<St> {
         Ok(self.mint(no))
     }
 
-    /// Arm a free slot, `len` bytes long, for peripheral RX. Spec §synth-5-E
-    /// line 1146: `free → dma-armed-rx`. C5: pre-arm
+    /// Arm a free slot, `len` bytes long, for peripheral RX. Spec §synth-5-E:
+    /// `free → dma-armed-rx`. C5: pre-arm
     /// `sce_dcache_invalidate_by_addr` is emitted here when
     /// `cache-policy: maintain && platform.has_speculative_prefetch`
-    /// per spec lines 1189-1198 — evicts any cache lines the CPU's
+    /// per §synth-5-E — evicts any cache lines the CPU's
     /// prefetcher / speculative load may have populated for this
     /// slot region while it sat on the freelist. Without the
     /// pre-arm invalidate, those stale lines would shadow DMA
-    /// writes even after the post-RX invalidate (RFC §synth-5-E lines
-    /// 1199-1212).
+    /// writes even after the post-RX invalidate (RFC §synth-5-E).
     pub fn link_arm_rx(&self, len: usize) -> Result<Slot<DmaArmedRx, u64>, LendRefused> {
         let no = self.lend(SlotState::DmaArmedRx, len, 0)?;
 {% if edge_cache["link_arm_rx"].invalidate %}
-        // C5 pre-arm cache-invalidate (spec lines 1189-1198).
+        // C5 pre-arm cache-invalidate (§synth-5-E).
         unsafe {
             sce_dcache_invalidate_by_addr(
                 self.slot_ptr(no) as *mut core::ffi::c_void,
@@ -1683,7 +1677,7 @@ impl<St: SlotStore> {{ pascal_name }}<St> {
         }
 {% if edge_cache["link_arm_tx"].clean %}
         // C5: the prefix was written after `link_arm_tx` cleaned the slot, so
-        // it is cleaned before the bus master reads it (spec lines 1186-1188).
+        // it is cleaned before the bus master reads it (§synth-5-E).
         unsafe {
             sce_dcache_clean_by_addr(start as *const core::ffi::c_void, prefix.len());
         }
@@ -1779,7 +1773,7 @@ impl<St: SlotStore> {{ pascal_name }}<St> {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 impl Slot<CpuMut, u64> {
-    /// Hand the slot off to the link's TX path. Spec §synth-5-E line 1142:
+    /// Hand the slot off to the link's TX path. Spec §synth-5-E:
     /// `cpu-mut → dma-armed-tx`. `frame` is how many bytes of the frame's room
     /// ([`Slot::write`]) the holder wrote; a frame larger than the room is
     /// refused and the handle handed back. Consumes the handle and answers the
@@ -1787,8 +1781,8 @@ impl Slot<CpuMut, u64> {
     /// ([`{{ pascal_name }}::take_prefixed`]); the slot progresses through
     /// `DmaArmedTx → DmaBusyTx → Free` via the driver and the TX-complete
     /// IRQ. C5: when `cache-policy: maintain`, emits
-    /// `sce_dcache_clean_by_addr` before the state transition (spec lines
-    /// 1186-1188) so the DMA controller reads the latest CPU writes from main
+    /// `sce_dcache_clean_by_addr` before the state transition (§synth-5-E)
+    /// so the DMA controller reads the latest CPU writes from main
     /// memory.
     pub fn link_arm_tx(self, pool: &{{ pascal_name }}<impl SlotStore>, frame: usize) -> Result<SlotIndex, Self> {
         let entry = pool.entry(self.no);
@@ -1797,7 +1791,7 @@ impl Slot<CpuMut, u64> {
             return Err(self);
         }
 {% if edge_cache["link_arm_tx"].clean %}
-        // C5 cache-clean before TX descriptor publish (spec lines 1186-1188).
+        // C5 cache-clean before TX descriptor publish (§synth-5-E).
         unsafe {
             sce_dcache_clean_by_addr(
                 pool.slot_ptr(self.no) as *const core::ffi::c_void,
@@ -1810,10 +1804,10 @@ impl Slot<CpuMut, u64> {
         Ok(self.index())
     }
 
-    /// Return the slot to the freelist. Spec §synth-5-E line 1155:
+    /// Return the slot to the freelist. Spec §synth-5-E:
     /// `cpu-mut → free` ("abort encode" error path) and the
-    /// `cpu-mut|cpu-ref → free` author-visible API on lines
-    /// 1232-1237. Consumes the handle.
+    /// `cpu-mut|cpu-ref → free` author-visible API in §synth-5-E.
+    /// Consumes the handle.
     pub fn pool_return(self, pool: &{{ pascal_name }}<impl SlotStore>) {
         pool.free(self.no);
     }
@@ -1844,7 +1838,7 @@ impl Slot<CpuMut, u64> {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 impl Slot<CpuRef, u64> {
-    /// Return the slot to the freelist. Spec §synth-5-E line 1152:
+    /// Return the slot to the freelist. Spec §synth-5-E:
     /// `cpu-ref → free` ("handler complete; pool_return(slot)").
     /// Consumes the handle.
     pub fn pool_return(self, pool: &{{ pascal_name }}<impl SlotStore>) {
@@ -1852,7 +1846,7 @@ impl Slot<CpuRef, u64> {
     }
 
     /// Read-only borrow of the frame — `cpu-ref` is a shared CPU-read state
-    /// per spec line 1135.
+    /// per §synth-5-E.
     pub fn read<'a>(&'a self, pool: &'a {{ pascal_name }}<impl SlotStore>) -> &'a [u8] {
         let (ptr, len) = pool.frame_room(self.no);
         // SAFETY: the frame lies within the slot, which this handle holds in
@@ -1890,7 +1884,7 @@ impl Slot<CpuRef, u64> {
 
 impl Slot<{{ a.state_pascal }}, u64> {
     /// Address of this slot, for the descriptor the bus master reads
-    /// it from. Spec §synth-5-E lines 1024-1073 (the slot table is
+    /// it from. Spec §synth-5-E (the slot table is
     /// DMA-aligned so that this address is one a peripheral accepts).
     ///
     /// Borrows rather than consumes: publishing the address is not a
@@ -1916,11 +1910,10 @@ impl Slot<{{ a.state_pascal }}, u64> {
 {% endif %}{% endfor %}
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // Runtime seam — the six FSM edges the DMA controller, the
-// peripheral, and the completion IRQs own (spec §synth-5-E lines
-// 1144, 1145, 1149, 1150, 1153, 1156).
+// peripheral, and the completion IRQs own (spec §synth-5-E).
 //
-// These are not part of the author-visible API on spec lines
-// 1232-1237, but they are emitted, because leaving them out does not
+// These are not part of the author-visible API in §synth-5-E,
+// but they are emitted, because leaving them out does not
 // make them unreachable — it makes the pool a one-way sink.
 // `pool_acquire_for_encode` and `link_arm_rx` hand slots out;
 // `dma-busy-tx → free` and `dma-busy-rx → cpu-ref` are the only

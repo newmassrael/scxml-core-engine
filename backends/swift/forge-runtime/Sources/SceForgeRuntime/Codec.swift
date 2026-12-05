@@ -4,7 +4,7 @@
 // The cursor, the sink and the typed errors of code generated from `sce:kind="codec"` documents.
 // Siblings: `codec.SceCursor`, `codec.SceSink` (Go, `backends/go/forge-runtime/codec/codec.go`) and
 // `SceCursor`, `SceSink`, `CodecError` (Rust, `backends/rust/forge-runtime/src/codec.rs`). The
-// contract is RFC §synth-5-B L494-519: a decode of a truncated input never aborts, it answers
+// contract is RFC §synth-5-B: a decode of a truncated input never aborts, it answers
 // "need more bytes" and leaves the cursor where it was, and an encode into a bounded sink that is
 // too small answers "buffer overflow" and writes nothing.
 //

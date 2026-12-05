@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  SCE Protocol-Synthesis RFC §synth-5-A line 311 + §synth-5-L line 2659-2664 (C7 keyexpr-
+  SCE Protocol-Synthesis RFC §synth-5-A + §synth-5-L (C7 keyexpr-
   fixture sub-atomic 3 of 3, 2026-05-13): inner algorithm for the
   runtime KeyExpr matching reference exemplar. Locked decision —
   v1 matching semantics are exact uint32 ID equality. The BC's
   element-type carries `callback_id: uint32` registered at compile
-  time (RFC Appendix C lines 4567-4569 — KeyExpr set is compile-time fixed).
+  time (RFC §synth-C — KeyExpr set is compile-time fixed).
   The matching algorithm composes ID equality; wildcard / prefix
   semantics defer to consumer authoring in downstream-side
   fixtures (C8 multicast session, C12 liveliness token).

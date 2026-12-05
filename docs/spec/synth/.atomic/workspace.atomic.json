@@ -2273,6 +2273,16 @@
           "file": "sce-build/src/cli/mod.rs",
           "symbol": "Commands",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/forge/error.rs",
+          "symbol": "WorkerSharedStateReason",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/model.rs",
+          "symbol": "WorkerModel",
+          "kind": "references"
         }
       ]
     },
@@ -2683,6 +2693,79 @@
           "file": "sce-build/src/forge/model.rs",
           "symbol": "record_fields",
           "kind": "implements"
+        },
+        {
+          "file": "backends/c/runtime/include/sce/sample.h",
+          "symbol": "sce_ownership_callback_enter",
+          "kind": "references"
+        },
+        {
+          "file": "backends/c/runtime/include/sce/sample.h",
+          "symbol": "sce_ownership_callback_exit",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/generator.rs",
+          "symbol": "BufferPoolFsmContext",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/intrinsic_registry.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/lib.rs",
+          "symbol": "buffer_pool_c11_fixed_header_compiles_under_gcc_with_the_calls_before_the_book",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/lib.rs",
+          "symbol": "sce_c_runtime_sample_h_compiles_under_gcc_c11",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/c5_cache_maintenance.rs",
+          "symbol": "emitted_fn_body",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/c5_cache_maintenance.rs",
+          "symbol": "cache_maintain_without_speculative_prefetch_skips_the_pre_arm_invalidate_rust",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/c5_cache_maintenance.rs",
+          "symbol": "mem_cache_line_alignment_fires_when_alignment_smaller_than_dcache_line_size",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/c5_cache_maintenance.rs",
+          "symbol": "mem_cache_policy_unsupported_on_no_dcache_core_for_maintain",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/c5_cache_maintenance.rs",
+          "symbol": "mem_cache_policy_unsupported_on_no_dcache_core_for_non_cacheable",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/c5_cache_maintenance.rs",
+          "symbol": "pool_speculative_prefetch_flag_missing_when_maintain_and_has_dcache_true",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/c5_cache_maintenance.rs",
+          "symbol": "pool_cache_maintenance_misplaced_for_each_trio_symbol",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/c5_cache_maintenance.rs",
+          "symbol": "pool_cache_pre_arm_invalidate_missing_force_fixture",
+          "kind": "references"
+        },
+        {
+          "file": "tools/codegen/templates/forge/c/buffer_pool_over.h.jinja2",
+          "kind": "references"
         }
       ]
     },
@@ -3170,6 +3253,46 @@
         {
           "file": "backends/c/forge-runtime/include/sce/forge/queue_segmented.h",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/intrinsic_registry.rs",
+          "symbol": "Symbol",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/intrinsic_registry.rs",
+          "symbol": "cache",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/intrinsic_registry.rs",
+          "symbol": "ATOMIC_BASES",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/target_plugin.rs",
+          "symbol": "TargetPluginFile",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/target_plugin.rs",
+          "symbol": "parse_target_plugin_str",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/target_plugin.rs",
+          "symbol": "baseline_conflict_rejected_different_sig",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/lib.rs",
+          "symbol": "load_target_plugin_for_compile",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/c5_cache_maintenance.rs",
+          "symbol": "cache_maintain_auto_injects_three_externs_in_sidecar_rust",
+          "kind": "references"
         }
       ]
     },
@@ -3484,6 +3607,11 @@
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "EngineState",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/forge/error.rs",
+          "symbol": "ValidationError",
+          "kind": "references"
         }
       ]
     },
@@ -4019,6 +4147,46 @@
           "file": "sce-build/src/cli/mod.rs",
           "symbol": "cmd_check_document_set",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/mesh/deploy.rs",
+          "symbol": "StageCopyPolicy",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/mesh/deploy.rs",
+          "symbol": "ALL",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/mesh/deploy.rs",
+          "symbol": "PoolDefaults",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/mesh/deploy.rs",
+          "symbol": "HmacMode",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/mesh/deploy.rs",
+          "symbol": "LinkDomainAttrs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/mesh/deploy.rs",
+          "symbol": "resolved_rx_dispatch",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/mesh/deploy.rs",
+          "symbol": "validate_links",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/mesh/deploy.rs",
+          "symbol": "scheduler_cooperative_with_budget_parses",
+          "kind": "references"
         }
       ]
     },
@@ -4343,6 +4511,31 @@
           "file": "sce-build/src/forge/generator.rs",
           "symbol": "of",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/forge/model.rs",
+          "symbol": "OverflowPolicy",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/model.rs",
+          "symbol": "CollectionOrdering",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/model.rs",
+          "symbol": "ConcurrencyMode",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/model.rs",
+          "symbol": "BoundedCollectionModel",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/lib.rs",
+          "symbol": "BoundedCollectionResolution",
+          "kind": "references"
         }
       ]
     },
@@ -4568,6 +4761,11 @@
           "file": "sce-build/src/cli/mod.rs",
           "symbol": "cmd_check_document_set",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/mesh/deploy.rs",
+          "symbol": "validate_partitions_schema",
+          "kind": "references"
         }
       ]
     },
@@ -4676,6 +4874,14 @@
         },
         {
           "file": "backends/rust/deploy-conformance/tests/concurrency_artifacts.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/symbol_mangling.rs",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/sourcemap_addr2sce.rs",
           "kind": "references"
         }
       ]
@@ -5062,6 +5268,15 @@
           "file": "sce-build/src/cli/mod.rs",
           "symbol": "SymbolAccumulator",
           "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/forge/sourcemap.rs",
+          "symbol": "SourceSymbol",
+          "kind": "references"
+        },
+        {
+          "file": "sce-build/tests/sourcemap_symbol_markers.rs",
+          "kind": "references"
         }
       ]
     },
@@ -6351,6 +6566,12 @@
       "title": "Honest scope of the end-state",
       "parent_doc": "synth",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "tests/forge/resources/algorithm_keyexpr_intersect_exact.scxml",
+          "kind": "references"
+        }
+      ],
       "coverage_expectation": "informational"
     }
   },

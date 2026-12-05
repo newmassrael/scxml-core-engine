@@ -821,8 +821,8 @@ pub struct ImportContext {
     /// For bounded-collection imports: the imported BC's
     /// `<sce:element-type>` body text, captured at enrichment time
     /// from the parsed [`BoundedCollectionModel`]. Consumed by the
-    /// Item C7 lowering algorithm-over-BC iter emit (RFC §synth-5-A line 311 +
-    /// §synth-5-L line 2659-2664): the C11 backend writes a stack-copy of
+    /// Item C7 lowering algorithm-over-BC iter emit (RFC §synth-5-A +
+    /// §synth-5-L): the C11 backend writes a stack-copy of
     /// the element value via the codec's emitted typedef
     /// (`<element_snake>_t`), so the body's authored `entry.field`
     /// dot-access lowers cleanly without a per-statement
@@ -2801,7 +2801,7 @@ pub fn generate_cpp_with_imports_and_externs(
             unreachable!("ForgeDocument::Worker rejected by codegen_matrix::check on cpp")
         }
         // RFC §synth-5-L item C6: emits the slot-table + Handle + ops
-        // contract on the Cpp backend per spec line 2593-2594
+        // contract on the Cpp backend per §synth-5-L
         // (`std::array<T, N>` + `std::bitset<N>` + generation
         // counter + occupied-only iterator). Capacity and index-by
         // resolutions ride `options.bounded_collection_resolutions`.
@@ -32150,7 +32150,7 @@ pub fn generate_kotlin_with_imports(
             unreachable!("ForgeDocument::Worker rejected by codegen_matrix::check on kotlin")
         }
         // RFC §synth-5-L item C6: emits the slot-table + Handle + ops
-        // contract on the Kotlin backend per spec line 2595
+        // contract on the Kotlin backend per §synth-5-L
         // (`Array<T?>(N)` + `BooleanArray(N)` + generation +
         // Iterable<T>). Capacity and index-by resolutions ride
         // `options.bounded_collection_resolutions`.
@@ -32667,7 +32667,7 @@ fn render_link_rust(
 }
 
 /// Item C10 codegen self-check for the §synth-5-C listener-pair Sibling
-/// emission invariant on the Rust backend (RFC §synth-5-C lines 849-856).
+/// emission invariant on the Rust backend (RFC §synth-5-C).
 /// The Rust template emits `pub struct {pascal}EstablishedSession<T: LinkTx<W>, W: LinkTxWorld + Link>`
 /// inside the `{% if is_listener_with_sibling %}` block. If the
 /// rendered output is missing that exact suffix, fire
@@ -32698,7 +32698,7 @@ fn check_listener_sibling_emitted_rust(link_name: &str, rendered: &str) -> Resul
 }
 
 /// Item C10 per-machine LinkBus aggregator on the Rust (AP) backend
-/// (SCE Protocol-Synthesis RFC §synth-5-N lines 3058-3066). Emits the
+/// (SCE Protocol-Synthesis RFC §synth-5-N). Emits the
 /// `{Machine}LinkBus` struct + `LinkBusEvent` enum carrying one
 /// `tokio::sync::mpsc::Sender<Vec<u8>>` per link in
 /// `deploy.machines.<m>.links`. The orchestrator pipeline path
@@ -32742,7 +32742,7 @@ pub fn render_machine_link_bus_rust(
 }
 
 /// Item C10 per-machine cooperative scheduler on the Rust (MCU `no_std`)
-/// backend (SCE Protocol-Synthesis RFC §synth-5-N lines 3067-3072).
+/// backend (SCE Protocol-Synthesis RFC §synth-5-N).
 /// Emits the per-machine `tick()` function + round-robin
 /// `LINK_ORDER` constants. The orchestrator pipeline path pushes the
 /// rendered output as `{machine}_scheduler.rs`.
@@ -32972,10 +32972,10 @@ pub fn render_machine_scheduler_c(
 /// (SCE Protocol-Synthesis RFC §synth-5-E, items B7 + C5). Emits a struct owning a
 /// fixed-size `[[u8; SLOT_SIZE]; SLOT_COUNT]` slot table + per-slot
 /// state array. C5 wires §synth-5-I cache-maintenance intrinsics into the
-/// FSM lifecycle edges per spec lines 1182-1197: cache-clean before
+/// FSM lifecycle edges per §synth-5-E: cache-clean before
 /// TX hand-off (`link_arm_tx`) and pre-arm cache-invalidate on RX
 /// arming (`link_arm_rx`, gated on `platform.has_speculative_prefetch`
-/// per RFC §synth-5-E lines 1189-1198 + 1199-1212).
+/// per RFC §synth-5-E).
 /// Resolve one FSM edge's cache-maintenance calls against the pool's
 /// policy and the deploy-resolved platform.
 ///
@@ -32994,7 +32994,7 @@ fn resolve_edge_cache(
 ) -> (bool, bool) {
     use crate::forge::buffer_pool_fsm::CacheOp;
     match t.cache_op {
-        // `CleanOnNextHandOff` (spec line 1154) names an obligation
+        // `CleanOnNextHandOff` (§synth-5-E) names an obligation
         // discharged by the *next* edge — `link_arm_tx` already emits
         // that clean — not a call on this one.
         CacheOp::None | CacheOp::CleanOnNextHandOff => (false, false),
@@ -33032,7 +33032,7 @@ struct BufferPoolFsmContext {
     ///
     /// Derived rather than aliased to `has_speculative_prefetch`: the
     /// `dma-busy-rx → cpu-ref` invalidate is ungated under `maintain`
-    /// (spec line 1151), so gating the extern on the speculative flag
+    /// (§synth-5-E), so gating the extern on the speculative flag
     /// would leave the RX-completion edge calling a function it never
     /// declared.
     needs_invalidate_extern: bool,
@@ -33179,7 +33179,7 @@ fn render_buffer_pool_rust(
         .cache_platform
         .as_ref()
         .is_some_and(|p| p.has_speculative_prefetch);
-    // Reassembly variant context (RFC §synth-5-M lines 2697-2715, item C9).
+    // Reassembly variant context (RFC §synth-5-M, item C9).
     // `BufferPoolVariant::Default` collapses to the pre-C9 template
     // shape; the reassembly arm fans the three required reassembly
     // fields onto the template so the `{% if variant_reassembly %}`
@@ -33250,7 +33250,7 @@ fn render_buffer_pool_rust(
             "buffer_pool.rs.jinja2 (rust): {e}"
         )))
     })?;
-    // Item C9 codegen self-check (RFC §synth-5-M lines 2993-2998). When the
+    // Item C9 codegen self-check (RFC §synth-5-M). When the
     // resolved variant is Reassembly, the rendered output MUST carry
     // the 16-byte ZID peer-id typedef so the per-peer quota algorithm
     // keys on a non-spoofable handshake identifier. The cross-doc
@@ -33264,7 +33264,7 @@ fn render_buffer_pool_rust(
 }
 
 /// Item C9 codegen self-check for the §synth-5-M reassembly-variant peer-id
-/// invariant (RFC §synth-5-M lines 2993-2998). The Rust template emits
+/// invariant (RFC §synth-5-M). The Rust template emits
 /// `pub type PeerId = [u8; 16];` on every reassembly-variant pool —
 /// the closed candidate ZID typedef. If the rendered fragment is
 /// missing that exact byte-array shape, fire
@@ -35713,9 +35713,9 @@ fn render_broadcast_log_go(
 /// Render a `<sce:kind="bounded-collection">` document for the Rust
 /// backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits a slot table over
 /// `Vec<Option<T>>` (std) or `heapless::Vec<Option<T>, N>` (no_std)
-/// per spec line 2588-2589, with a parallel `[u64; N]` generation
+/// per §synth-5-L, with a parallel `[u64; N]` generation
 /// counter, `[u32; (N+31)/32]` occupancy bitmap, and the operations
-/// contract from spec lines 2626-2636. Handle is SCE's one generational
+/// contract from §synth-5-L. Handle is SCE's one generational
 /// index, `sce_forge_runtime::portable::SlotIndex` (docs/adr/0154 as
 /// accepted): a slot whose 64-bit generation would reach
 /// `SlotIndex::RETIRED` is retired and never taken again.
@@ -35777,7 +35777,7 @@ fn render_bounded_collection_rust(
 /// Render a `<sce:kind="bounded-collection">` document for the C++
 /// backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits `std::array<T, N>` +
 /// `std::bitset<N>` + `std::array<std::uint64_t, N>` generation
-/// counter per spec line 2593-2594. Handle is SCE's one generational
+/// counter per §synth-5-L. Handle is SCE's one generational
 /// index, a POD struct laid out as the C11 `sce_slot_index_t` and the
 /// Rust `SlotIndex` (docs/adr/0154 as accepted). The `iter()` axis is
 /// surfaced as `begin()` / `end()` over a forward-iterator that
@@ -35857,7 +35857,7 @@ fn kotlin_index_by_match(field: &str, ty: Option<&SceType>, printed: bool) -> St
 /// Render a `<sce:kind="bounded-collection">` document for the
 /// Kotlin backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits
 /// `Array<T?>(N)` + `BooleanArray(N)` occupancy + `LongArray(N)`
-/// generation per spec line 2595. Handle is SCE's one generational index,
+/// generation per §synth-5-L. Handle is SCE's one generational index,
 /// `data class <Pascal>Handle(val slot: UInt, val generation: ULong)`, the
 /// two values of the C11 `sce_slot_index_t` and the Rust `SlotIndex`
 /// (docs/adr/0154 as accepted). The `iter()` axis is surfaced as
@@ -36189,9 +36189,9 @@ fn render_queue_swift(
 /// Render a `<sce:kind="bounded-collection">` document for the C11
 /// backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits the
 /// `struct { T slots[N]; uint64_t generation[N]; uint32_t bitmap[(N+31)/32];
-/// uint32_t count; }` shape per spec lines 2590-2592, with the
-/// `<snake>_insert/_remove/_find_by_index` API per spec line 2592 and
-/// `_get/_foreach/_len/_capacity` per spec lines 2630-2635. Handle is
+/// uint32_t count; }` shape per §synth-5-L, with the
+/// `<snake>_insert/_remove/_find_by_index` API per §synth-5-L and
+/// `_get/_foreach/_len/_capacity` per §synth-5-L. Handle is
 /// SCE's one generational index, `typedef sce_slot_index_t
 /// <snake>_handle_t;` (`sce/slot_index.h`, docs/adr/0154 as accepted).
 /// Iteration via `<snake>_foreach(self, fn, user)` callback
@@ -36257,7 +36257,7 @@ fn render_bounded_collection_c(
 
 /// Render a `<sce:kind="bounded-collection">` document for the Go
 /// backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits `[N]T` + `[N]bool`
-/// occupancy + `[N]uint64` generation + `int count` per spec line 2596.
+/// occupancy + `[N]uint64` generation + `int count` per §synth-5-L.
 /// Handle is SCE's one generational index, a struct laid out as the C11
 /// `sce_slot_index_t` with the fields `Slot` and `Generation`
 /// (docs/adr/0154 as accepted).
@@ -36357,7 +36357,7 @@ fn render_bounded_collection_go(
 /// Render a `<sce:kind="bounded-collection">` document for the Python
 /// backend (SCE Protocol-Synthesis RFC §synth-5-L, item C6). Emits `list` of length N
 /// initialized to `None` + `bytearray(N)` occupancy + a `list[int]` of
-/// 64-bit generations + `int count` per spec lines 2597-2598.
+/// 64-bit generations + `int count` per §synth-5-L.
 ///
 /// Handle is SCE's one generational index,
 /// `@dataclasses.dataclass(frozen=True, slots=True)` over `slot: int` and
@@ -36519,7 +36519,7 @@ fn render_link_c(
 }
 
 /// Item C10 codegen self-check for the §synth-5-C listener-pair Sibling
-/// emission invariant on the C11 backend (RFC §synth-5-C lines 849-856).
+/// emission invariant on the C11 backend (RFC §synth-5-C).
 /// The C11 template emits `} {snake_name}_established_session_t;`
 /// inside the `{% if is_listener_with_sibling %}` block. If the
 /// rendered output is missing that exact typedef suffix, fire
@@ -36599,7 +36599,7 @@ type GeneratedFile = (String, String);
 /// header is rendered separately via [`render_buffer_pool_linker_fragment`]
 /// and pushed onto `GeneratedOutput.files` by the dispatcher.
 /// C5 wires §synth-5-I cache-maintenance intrinsic calls into the FSM
-/// edges per spec lines 1182-1197 with the same gating semantics as
+/// edges per §synth-5-E with the same gating semantics as
 /// the Rust template.
 ///
 /// Returns the pool's header and, beside it, the header of its lending form,
@@ -36630,8 +36630,7 @@ fn render_buffer_pool_c(
         .is_some_and(|p| p.has_speculative_prefetch);
     // Reassembly variant context — mirror of Rust render fn so
     // both backends emit the same per-slot bitmap + deadline + ZID
-    // shape from the same input model (RFC §synth-5-M lines 2697-2715 +
-    // 2993-2998).
+    // shape from the same input model (RFC §synth-5-M).
     let (variant_reassembly, max_fragments_per_message, reassembly_timeout_ms, per_peer_quota) =
         match &m.variant {
             crate::forge::model::BufferPoolVariant::Default => (false, 0u32, 0u32, 0u32),
@@ -36642,7 +36641,7 @@ fn render_buffer_pool_c(
                 cfg.per_peer_quota,
             ),
         };
-    // Analyzer-layer annotations (RFC §synth-5-E lines 1349-1365),
+    // Analyzer-layer annotations (RFC §synth-5-E),
     // rendered from the same `ownership_contract` table that pins
     // `<sce/sample.h>`. Keyed by contract suffix so the template names
     // the declaration it annotates rather than indexing positionally;
@@ -36754,7 +36753,7 @@ impl PoolHeaderC11 {
 }
 
 /// Codegen self-check for the analyzer-layer annotations
-/// (RFC §synth-5-E lines 1349-1365).
+/// (RFC §synth-5-E).
 ///
 /// The template reaches into the `analyzer` map by suffix. minijinja
 /// resolves an unknown key to undefined and renders it as the empty
@@ -36793,7 +36792,7 @@ fn check_analyzer_annotations_emitted_c11(
                      the analyzer-layer annotation for `{name}`:\n  {line}\n\
                      The template must emit `analyzer[\"{key}\"]` immediately above that \
                      declaration; without it, non-Clang toolchains lose the \
-                     ownership contract entirely (RFC §synth-5-E lines 1349-1365).",
+                     ownership contract entirely (RFC §synth-5-E).",
                     template = header.template(),
                 ))));
             }
@@ -36803,7 +36802,7 @@ fn check_analyzer_annotations_emitted_c11(
 }
 
 /// Item C9 codegen self-check for the §synth-5-M reassembly-variant peer-id
-/// invariant on the C11 backend (RFC §synth-5-M lines 2993-2998). The C11
+/// invariant on the C11 backend (RFC §synth-5-M). The C11
 /// template emits `typedef uint8_t <snake>_peer_id_t[16];` on every
 /// reassembly-variant pool. If the rendered header is missing that
 /// exact byte-array shape, fire
@@ -36827,13 +36826,13 @@ fn check_reassembly_peer_id_zid_invariant_c11(
 }
 
 /// Render the sidecar linker fragment that pairs with the buffer-pool
-/// .h emitted by [`render_buffer_pool_c`] (RFC §synth-5-E lines 1031-1086).
+/// .h emitted by [`render_buffer_pool_c`] (RFC §synth-5-E).
 /// Returns `(filename, content)` so the dispatcher can push the pair
 /// onto `GeneratedOutput.files`.
 ///
 /// Carries a codegen self-check that fires `mem/inter-pool-padding-not-emitted`
 /// when the rendered fragment is missing the inter-pool `. = ALIGN(..);`
-/// sentinel — the artifact §synth-5-E lines 1059-1064 mandates as the
+/// sentinel — the artifact §synth-5-E mandates as the
 /// audible diff trace for any PR that drops it.
 fn render_buffer_pool_linker_fragment(
     env: &minijinja::Environment<'_>,
@@ -36863,7 +36862,7 @@ fn render_buffer_pool_linker_fragment(
 }
 
 /// Codegen self-check for the §synth-5-E inter-pool padding invariant
-/// (lines 1059-1064). The buffer-pool linker fragment must carry an
+/// (§synth-5-E). The buffer-pool linker fragment must carry an
 /// explicit `. = ALIGN(<n>);` sentinel inside the output section body
 /// so the post-pool boundary stays alignment-pinned even if a downstream
 /// master script splices another section in via INCLUDE. If the
@@ -38913,7 +38912,7 @@ pub fn generate_c11_with_imports_and_externs(
         // Emits a `__attribute__((section, aligned))` storage
         // table + occupancy bitmap + acquire/release surface; the
         // sidecar linker fragment is appended to `files` after this
-        // match per §synth-5-E lines 1031-1086.
+        // match per §synth-5-E.
         ForgeDocument::BufferPool(m) => {
             let (header, over) = render_buffer_pool_c(&env, m, imports, options)?;
             lent_form = Some(over);
@@ -39021,7 +39020,7 @@ pub fn generate_c11_with_imports_and_externs(
             files.push(sidecar);
         }
     }
-    // RFC §synth-5-E lines 1031-1086 — buffer-pool ships a sidecar linker
+    // RFC §synth-5-E — buffer-pool ships a sidecar linker
     // fragment (`<snake_name>_pool.ld`) alongside the .h header. The
     // fragment carries the SECTIONS{} entry with explicit ALIGN()
     // and the inter-pool sentinel that `mem/inter-pool-padding-not-emitted`
@@ -43872,8 +43871,8 @@ fn render_timer(
     let mut ctx = l.base_context(&m.name);
     let (has_imports, all_imports, stateful_imports) = build_template_imports(imports);
 
-    // Single-timer-per-doc shape per SCE Protocol-Synthesis RFC §synth-5-D line
-    // 880-886. Body-text duration is normalized to microseconds in
+    // Single-timer-per-doc shape per SCE Protocol-Synthesis RFC §synth-5-D.
+    // Body-text duration is normalized to microseconds in
     // the IR; the codegen templates emit milliseconds (period_us /
     // 1000) for runtime APIs that take ms (Rust `tokio::time::interval`
     // takes `Duration::from_micros`; C/Cpp HAL accepts ms; Kotlin/Go/
@@ -44193,7 +44192,7 @@ fn algorithm_param_type(l: &LangCtx, ty: &SceType) -> String {
     }
 }
 
-/// RFC §synth-5-A line 311 (item C7 lowering, 2026-05-13): for a
+/// RFC §synth-5-A (item C7 lowering, 2026-05-13): for a
 /// `<sce:import kind="bounded-collection" as="<alias>">` declared on an
 /// algorithm document, emit the per-backend positional reference
 /// parameter that threads the BC instance into the free function. The
@@ -49906,7 +49905,7 @@ fn lower_algorithm_stmt(
             ..
         } => {
             let source_site = ExpressionSite::new(source, source_spelling.as_ref());
-            // RFC §synth-5-A line 311 + §synth-5-L line 2659-2664 (item C7 lowering
+            // RFC §synth-5-A + §synth-5-L (item C7 lowering
             // 2026-05-13): source dispatch decides bytes-iteration vs
             // BC-iteration. The author wrote `<sce:foreach in="X">`
             // where X is either (a) a `<sce:param type="bytes">` name
@@ -49918,7 +49917,7 @@ fn lower_algorithm_stmt(
             // that resolve to neither, so by the time codegen runs we
             // trust source matches one branch.
             if let Some(imp) = bounded_collection_import(imports, source) {
-                // RFC §synth-5-A v1 + §synth-5-L line 2659-2664 (item C7
+                // RFC §synth-5-A v1 + §synth-5-L (item C7
                 // lowering, 2026-05-13): the BC
                 // foreach body carries the element-type per item; a
                 // legacy bytes-iteration pattern would declare a
@@ -50629,7 +50628,7 @@ fn lower_algorithm_stmt(
             args,
             args_spelling,
         } => {
-            // RFC §synth-5-A line 311 + §synth-5-L line 2659-2664 (item C7 lowering): the
+            // RFC §synth-5-A + §synth-5-L (item C7 lowering): the
             // target is resolved before any argument is lowered — what it
             // names decides how many arguments there are and how the call is
             // spelled. A bare target is an imported algorithm's alias, as in
@@ -51948,7 +51947,7 @@ impl StatelessFunction {
             | ForgeDocument::BufferPool(_)
             | ForgeDocument::Worker(_)
             // RFC §synth-5-L: stateful — uses member access via insert/remove etc.
-            // (spec lines 2626-2636). No callsite-visible primary free function name.
+            // (§synth-5-L). No callsite-visible primary free function name.
             | ForgeDocument::BoundedCollection(_)
             // RFC §synth-5-P: stateful — reached through its handles.
             | ForgeDocument::Queue(_)
@@ -55082,7 +55081,7 @@ fn render_algorithm(
     ctx.insert("generics".into(), generics.into());
     ctx.insert("params_str".into(), params_str.into());
     ctx.insert("return_type".into(), return_type.into());
-    // RFC §synth-5-A line 311 (item C7 lowering, 2026-05-13):
+    // RFC §synth-5-A (item C7 lowering, 2026-05-13):
     // expose imports so the per-language template's top-of-file
     // include block emits the right include / use / import statement
     // per BC alias declared on the algorithm doc. Empty when no

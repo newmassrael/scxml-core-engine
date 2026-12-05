@@ -133,7 +133,7 @@
 // ── Bounded-collection type aliases (SCE Protocol-Synthesis RFC §synth-5-J-2) ──────
 //
 // Under `--no-default-features` the runtime crate is `#![no_std]` with **no
-// `alloc` dependency** per spec line 2006-2011 ("zero `alloc`
+// `alloc` dependency** per §synth-5-J-2 ("zero `alloc`
 // dependency"). String-typed event payload fields (`_event.data`,
 // `_event.sendid`, `_event.origin`, `_event.origintype`,
 // `_event.invokeid`) bound their capacity at `MAX_EVENT_STRING_LEN`

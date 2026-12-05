@@ -171,7 +171,7 @@ pub trait StatePolicy: Sized + 'static {
     /// `fn event_data<'a>(_held: &'a CurrentEventData<'_, Self>) -> Self::EventData<'a> {}`.
     fn event_data<'a>(held: &'a CurrentEventData<'_, Self>) -> Self::EventData<'a>;
 
-    /// HAL impl bound to this policy (SCE Protocol-Synthesis RFC §synth-5-J-2 line 2001).
+    /// HAL impl bound to this policy (SCE Protocol-Synthesis RFC §synth-5-J-2).
     ///
     /// Determines which [`Hal`] impl the [`Engine`](crate::Engine) dispatches `ticks` /
     /// `wake` / `irq-save` calls through. Generated code emits

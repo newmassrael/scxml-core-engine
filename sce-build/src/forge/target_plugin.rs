@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 //
 // `<sce:extern>` target-plugin loader — SCE Protocol-Synthesis RFC §synth-5-I.
-// Spec lines 1777-1804 verbatim: architectures may extend the §synth-5-I
+// §synth-5-I verbatim: architectures may extend the §synth-5-I
 // whitelist through a target plugin declared via deploy.yaml
 // (`extern_symbols.target_plugin: <path>`). The plugin file is a YAML
 // document listing additional symbols with signatures.
@@ -10,12 +10,12 @@
 // Path-pointed YAML file, single plugin per deploy.
 // Plugin entries are *additive*; redefining a §synth-5-I
 // baseline symbol surfaces as `extern/target-plugin-symbol-conflict`
-// (spec line 1869 verbatim — "target plugin redefines a core whitelist
+// (§synth-5-I verbatim — "target plugin redefines a core whitelist
 // symbol"). Repair shape: plugin author renames the
 // conflicting entry to a non-baseline name; SCE cannot synthesize a
 // candidate so the diagnostic carries no `Fix` payload.
 //
-// File format (spec lines 1789-1804):
+// File format (§synth-5-I):
 //
 //   symbols:
 //     - name: sce_hw_sem_take
@@ -81,9 +81,9 @@ struct TargetPluginFile {
     /// Forward-compat slot — captured but not consumed. None of
     /// these axes has a typed lift yet (not implemented until a
     /// consumer needs them):
-    /// - `linker_flavor` (spec lines 1837-1871)
+    /// - `linker_flavor` (§synth-5-I)
     /// - `linker_fragment_path`
-    /// - `fuzz_coverage_transport` (spec lines 1873-1881; the spec
+    /// - `fuzz_coverage_transport` (§synth-5-I; the spec
     ///   itself defers the F4 transport — no implementation exists)
     #[serde(flatten, default)]
     _extras: std::collections::BTreeMap<String, serde_yaml_ng::Value>,
@@ -107,7 +107,7 @@ struct PluginSymbolEntry {
 /// Plugin-loader failure modes. The variants partition into IO errors
 /// (read / parse) and semantic errors (unknown ABI / baseline conflict).
 /// The semantic [`TargetPluginLoadError::BaselineConflict`] arm carries
-/// the `extern/target-plugin-symbol-conflict` (spec line 1869 verbatim)
+/// the `extern/target-plugin-symbol-conflict` (§synth-5-I verbatim)
 /// diagnostic when surfaced by [`crate::compile_forge_with_deploy`].
 #[derive(Debug, thiserror::Error)]
 pub enum TargetPluginLoadError {
@@ -147,7 +147,7 @@ pub enum TargetPluginLoadError {
     },
     /// Plugin entry's `name` field already exists in the §synth-5-I baseline
     /// registry. Surfaced as `extern/target-plugin-symbol-conflict`
-    /// (spec line 1869 verbatim) — additive-composition
+    /// (§synth-5-I verbatim) — additive-composition
     /// lock: plugins extend, never override.
     #[error(
         "target plugin {path} symbol `{name}` redefines a baseline whitelist \
@@ -165,7 +165,7 @@ pub enum TargetPluginLoadError {
 ///    the closed set.
 /// 4. Check `name` is not in
 ///    [`crate::forge::intrinsic_registry::BASELINE_SYMBOLS`] →
-///    `BaselineConflict` if so (spec line 1869 trigger).
+///    `BaselineConflict` if so (§synth-5-I trigger).
 /// 5. Return `Vec<PluginSymbol>` in source order (plugin authors expect
 ///    deterministic ordering matching their YAML).
 ///
@@ -212,7 +212,7 @@ pub fn parse_target_plugin_str(
         // whose name appears in the baseline triggers
         // `extern/target-plugin-symbol-conflict` regardless of
         // whether the sig matches — same name = redefinition per
-        // spec line 1869.
+        // §synth-5-I.
         if lookup_symbol(&entry.name).is_some() {
             return Err(TargetPluginLoadError::BaselineConflict {
                 path: path_str.clone(),
@@ -299,8 +299,8 @@ symbols:
 
     #[test]
     fn baseline_conflict_rejected_different_sig() {
-        // Different sig but baseline name → still conflict (spec line
-        // 1869 trigger is "redefines", not "redefines incompatibly").
+        // Different sig but baseline name → still conflict (§synth-5-I
+        // trigger is "redefines", not "redefines incompatibly").
         let yaml = r#"
 symbols:
   - name: sce_atomic_load_acquire_u32

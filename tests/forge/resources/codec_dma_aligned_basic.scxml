@@ -15,7 +15,7 @@
        msg_id=0x01, reserved=0x00, aligned_payload="HELLO"
        → 0x01 0x00 [30 × 0x00] 0x48 0x45 0x4C 0x4C 0x4F  (37 bytes)
      The 30 padding bytes are deterministic zeros so peers stay
-     byte-compatible regardless of host allocator (RFC line 546-557
+     byte-compatible regardless of host allocator (§synth-5-B
      "wire layout, not host allocator"). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"

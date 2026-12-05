@@ -9,13 +9,12 @@
 /* Do not edit — regenerate from the source SCXML file. */
 /*
  * SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
- * container whose occupancy varies at runtime. Spec lines 2590-2592
+ * container whose occupancy varies at runtime. §synth-5-L
  * verbatim emit shape:
  *   struct { T slots[N]; uint64_t generation[N];
  *            uint32_t bitmap[(N+31)/32]; uint32_t count; }
  * with a generated `<snake>_insert/_remove/_find_by_index` API per
- * spec line 2592, plus `_get/_foreach/_len/_capacity` per spec lines
- * 2630-2635.
+ * §synth-5-L, plus `_get/_foreach/_len/_capacity` per §synth-5-L.
  *
  * Handle: SCE's one generational index, `sce_slot_index_t`
  * (`sce/slot_index.h`, docs/adr/0154 as accepted, item 3 of its
@@ -61,7 +60,7 @@
  * Iteration (locked 2026-05-13): exposed as
  * `<snake>_foreach(self, fn, user)` callback iteration. `fn` fires
  * exactly once per occupied slot, in the order the table is walked, per
- * spec line 2633 ("exposes only occupied slots"). MCU-idiomatic, zero
+ * §synth-5-L ("exposes only occupied slots"). MCU-idiomatic, zero
  * allocation, no goroutine/iterator-state baggage.
  *
  * Generated from document `{{ name }}` with capacity `{{ capacity }}`,
@@ -94,7 +93,7 @@
 extern "C" {
 #endif
 
-/* Slot capacity per `<sce:capacity>` (spec lines 2600-2602). For
+/* Slot capacity per `<sce:capacity>` (§synth-5-L). For
  * `source="deploy"` the value is resolved from
  * `machines.<m>.limits.<k>` at codegen time; for `const="N"` the
  * value comes from the SCXML. */
@@ -106,7 +105,7 @@ SCE_STATIC_ASSERT({{ capacity }}u < UINT32_MAX,
     "{{ pascal }}: a slot's number is a uint32_t below the number "
     "of sce_slot_index_none().");
 
-/* Bitmap word count per spec line 2591: ceil(N / 32) words. */
+/* Bitmap word count per §synth-5-L: ceil(N / 32) words. */
 #define {{ upper_name }}_BITMAP_WORDS \
     (({{ upper_name }}_CAPACITY + 31u) / 32u)
 
@@ -126,7 +125,7 @@ typedef struct {
     sce_slot_order_t order;
 } {{ snake }}_t;
 
-/* Insert result (spec line 2629 `Result<Handle, OverflowError>`
+/* Insert result (§synth-5-L `Result<Handle, OverflowError>`
  * C-idiomatic projection): POD sum type carrying success flag + the
  * resulting handle. When no slot is free under `reject` /
  * `diagnostic-event` the `ok` field is false and `handle` is
@@ -213,7 +212,7 @@ static inline void {{ snake }}_vacate_(
     sce_slot_order_unlink(&self->order, self->order_link, slot);
 }
 
-/* ── Public API (spec lines 2626-2635) ───────────────────────── */
+/* ── Public API (§synth-5-L) ───────────────────────── */
 
 /* Initialize an empty bounded-collection (clears bitmap + count;
  * leaves slot storage uninitialized — `get`/`foreach` skip
@@ -232,7 +231,7 @@ static inline void {{ snake }}_init({{ snake }}_t *self)
                         {{ upper_name }}_CAPACITY);
 }
 
-/* Insert (spec line 2629). Takes the lowest slot that is free and not
+/* Insert (§synth-5-L). Takes the lowest slot that is free and not
  * retired; the generation is not moved on by an insert, so the handle
  * carries the slot's current generation (moved on by the prior remove,
  * or 0 if never used). Returns ok=false under `reject` /
@@ -273,7 +272,7 @@ static inline {{ snake }}_insert_result_t {{ snake }}_insert(
     return r;
 }
 
-/* Remove (spec line 2630). Returns false when the slot is already
+/* Remove (§synth-5-L). Returns false when the slot is already
  * free OR when the handle's generation no longer matches (stale
  * handle / use-after-remove). On success, the slot's generation moves
  * on so any other Handle to the same slot becomes stale; a slot it
@@ -290,7 +289,7 @@ static inline bool {{ snake }}_remove(
     return true;
 }
 
-/* Get (spec line 2631). Returns NULL when the slot is free OR when
+/* Get (§synth-5-L). Returns NULL when the slot is free OR when
  * the handle's generation no longer matches. */
 static inline const {{ element_snake }}_t *{{ snake }}_get(
     const {{ snake }}_t *self,
@@ -320,7 +319,7 @@ static inline const {{ element_snake }}_t *{{ snake }}_get_by_slot(
 }
 
 {% if has_index_by %}
-/* Find-by-index (spec line 2632). Linear scan over occupied slots
+/* Find-by-index (§synth-5-L). Linear scan over occupied slots
  * (CAPACITY upper bound is build-time constant → satisfies §synth-5-A
  * `max-iter` requirement when called from algorithm bodies). On
  * miss, returns `{ok=false, handle=sce_slot_index_none()}`. */
@@ -363,7 +362,7 @@ static inline uint32_t {{ snake }}_next_slot(const {{ snake }}_t *self,
     return next == SCE_SLOT_ORDER_NONE ? {{ upper_name }}_CAPACITY : next;
 }
 
-/* Foreach (spec line 2633). Invokes `fn` once per entry in the order
+/* Foreach (§synth-5-L). Invokes `fn` once per entry in the order
  * the table is walked ({{ snake }}_first_slot, then
  * {{ snake }}_next_slot): {% if ordering_is_sorted %}the ascending order of `{{ index_by_field }}`{% else %}the order the entries were inserted in{% endif %}.
  * `user` is passed through opaquely so the callback can carry per-call
@@ -380,13 +379,13 @@ static inline void {{ snake }}_foreach(
     }
 }
 
-/* Len (spec line 2634). Number of occupied slots. */
+/* Len (§synth-5-L). Number of occupied slots. */
 static inline uint32_t {{ snake }}_len(const {{ snake }}_t *self)
 {
     return self->count;
 }
 
-/* Capacity (spec line 2635). Compile-time constant. */
+/* Capacity (§synth-5-L). Compile-time constant. */
 static inline uint32_t {{ snake }}_capacity(void)
 {
     return {{ upper_name }}_CAPACITY;

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 //
 // SCE Forge: analyzer-layer annotation contract (SCE Protocol-Synthesis
-// RFC §synth-5-E lines 1349-1365). Single source of truth for the
+// RFC §synth-5-E). Single source of truth for the
 // pointer-ownership facts that commercial static analyzers consume on
 // toolchains where the typestate layer is inert — which, on C, is all
 // of them.
@@ -11,8 +11,8 @@
 //
 // PC-lint Plus and Coverity express the *same* fact in two syntaxes
 // that disagree on argument numbering: PC-lint's `-sem` positions are
-// 1-based, Coverity's `arg-N` positions are 0-based. Spec lines
-// 1354-1357 show both forms side by side, and the spec's own example
+// 1-based, Coverity's `arg-N` positions are 0-based. §synth-5-E shows
+// both forms side by side, and the spec's own example
 // carried a defect that a hand-maintained pair cannot catch:
 //
 //     /*lint -function(sce_sample_take, sce_sample_payload) */
@@ -29,7 +29,7 @@
 //
 // ── Analyzer coverage, stated honestly ─────────────────────────────
 //
-// Spec line 1351 names "PC-Lint / Coverity / Polyspace". Only the
+// §synth-5-E names "PC-Lint / Coverity / Polyspace". Only the
 // first two consume in-source function models:
 //
 //   * PC-lint Plus — `-sem(f, sem...)` in a `/*lint ... */` comment.
@@ -59,7 +59,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerEffect {
     /// The callee takes custody: after the call the caller must not
-    /// use the pointee. Spec §synth-5-E lines 1360-1362 — "argument 1
+    /// use the pointee. Spec §synth-5-E — "argument 1
     /// becomes invalid after the call; subsequent
     /// `sce_sample_payload(sample)` in the same scope is flagged".
     Custodial,
@@ -136,7 +136,7 @@ impl OwnershipContract<'_> {
     /// Render the PC-lint Plus `-sem` annotation, or `None` when the
     /// contract carries no fact PC-lint can consume.
     ///
-    /// Spec §synth-5-E line 1354 fixes the shape
+    /// Spec §synth-5-E fixes the shape
     /// (`/*lint -sem(sce_sample_take, custodial(1)) */`). PC-lint
     /// argument positions are **1-based** while [`ParamContract`]
     /// stores 0-based positions, so `position + 1` here is the only
@@ -186,7 +186,7 @@ impl OwnershipContract<'_> {
     /// Render the Coverity function-model annotations, one per line,
     /// to be placed immediately before the declaration.
     ///
-    /// Spec §synth-5-E line 1356 fixes the shape
+    /// Spec §synth-5-E fixes the shape
     /// (`/* coverity[+free : arg-0] */`). Coverity argument positions
     /// are **0-based**, matching [`ParamContract`] storage, so no
     /// conversion happens here — the asymmetry against
@@ -217,7 +217,7 @@ impl OwnershipContract<'_> {
 }
 
 /// Analyzer-layer contracts for the three `<sce/sample.h>` runtime
-/// declarations (spec §synth-5-E lines 1318-1334).
+/// declarations (spec §synth-5-E).
 ///
 /// `sce_sub_callback_t` is a typedef rather than a declaration and
 /// therefore carries no annotation: PC-lint's `-sem` and Coverity's
@@ -290,7 +290,7 @@ pub struct PoolFnContract {
 }
 
 /// Analyzer-layer contracts for the tag-checked per-pool author API
-/// (spec §synth-5-E lines 1239-1242).
+/// (spec §synth-5-E).
 ///
 /// The transition functions declare `InOut`, not `Custodial`: they
 /// invalidate the *handle's tag* (`handle->state = SCE_SLOT_INVALID`)
@@ -347,7 +347,7 @@ pub struct PoolFnContract {
 /// index-keyed seam edges.
 pub const POOL_CONTRACTS: [PoolFnContract; 9] = [
     // `bool <pool>_link_arm_tx(sce_slot_handle_t *handle)` — spec §synth-5-E
-    // line 1142 (`cpu-mut → dma-armed-tx`). The lending pool's form takes the
+    // (`cpu-mut → dma-armed-tx`). The lending pool's form takes the
     // frame besides, the bytes the holder wrote (docs/adr/0111 D4):
     // `<pool>_over_link_arm_tx(<pool>_over_t *pool, sce_slot_handle_t *handle,
     // size_t frame)`, whose arity `rendered_lines_over` counts from this one.
@@ -365,7 +365,7 @@ pub const POOL_CONTRACTS: [PoolFnContract; 9] = [
         over_only: false,
     },
     // `bool <pool>_pool_return(sce_slot_handle_t *handle)` —
-    // spec §synth-5-E lines 1152, 1155.
+    // spec §synth-5-E.
     PoolFnContract {
         suffix: "_pool_return",
         arity: 1,
@@ -404,7 +404,7 @@ pub const POOL_CONTRACTS: [PoolFnContract; 9] = [
         over_only: false,
     },
     // `bool <pool>_dma_start_rx(sce_slot_handle_t *handle)` —
-    // spec §synth-5-E line 1149 (`dma-armed-rx -> dma-busy-rx`). Leaves a holdable
+    // spec §synth-5-E (`dma-armed-rx -> dma-busy-rx`). Leaves a holdable
     // state, so the caller's handle is read then retagged.
     PoolFnContract {
         suffix: "_dma_start_rx",
@@ -432,7 +432,7 @@ pub const POOL_CONTRACTS: [PoolFnContract; 9] = [
         over_only: false,
     },
     // `bool <pool>_mutate_in_place(sce_slot_handle_t *handle)` —
-    // spec §synth-5-E line 1153 (`cpu-ref -> cpu-mut`). Leaves a holdable
+    // spec §synth-5-E (`cpu-ref -> cpu-mut`). Leaves a holdable
     // state, so the caller's handle is read then retagged.
     PoolFnContract {
         suffix: "_mutate_in_place",

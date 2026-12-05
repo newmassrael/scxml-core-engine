@@ -5,7 +5,7 @@ import Testing
 
 @testable import SceForgeRuntime
 
-// The contract of the cursor and the sinks (RFC §synth-5-B L494-519), held against the cases of the
+// The contract of the cursor and the sinks (RFC §synth-5-B), held against the cases of the
 // Go runtime's own tests: a decode that runs out of bytes answers "need more bytes" and moves
 // nothing, an encode into a bounded sink that is too small answers "buffer overflow" and writes
 // nothing, and an integer is the same bytes in both directions in either byte order.

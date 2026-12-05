@@ -401,7 +401,7 @@ static inline {{ snake_name }}_slot_index_t {{ snake_name }}_no_index(void) {
     return sce_slot_index_none();
 }
 
-/* Lend a free slot for CPU-side encoding. Spec line 1141:
+/* Lend a free slot for CPU-side encoding. §synth-5-E:
  * `free → cpu-mut`. The slot is `len` bytes long, at most `slot_len()`, and
  * the first `headroom` of them are kept for the prefix a link writes when it
  * takes the slot (docs/adr/0111 D4): `slot_write` hands out what follows them.
@@ -417,21 +417,21 @@ static inline sce_slot_handle_t {{ snake_name }}_over_pool_acquire_for_encode({{
     return h;
 }
 
-/* Arm a free slot, `len` bytes long, for peripheral RX. Spec line 1146:
+/* Arm a free slot, `len` bytes long, for peripheral RX. §synth-5-E:
  * `free → dma-armed-rx`. Returns `INVALID_HANDLE` when the length
  * does not fit or every slot is out. C5: pre-arm
  * `sce_dcache_invalidate_by_addr` is emitted here when `cache-policy: maintain &&
- * platform.has_speculative_prefetch` per spec lines 1189-1198 — evicts
+ * platform.has_speculative_prefetch` per §synth-5-E — evicts
  * any cache lines the CPU's prefetcher / speculative load may have populated
  * for this slot region while it sat on the freelist. Without the pre-arm
  * invalidate, those stale lines would shadow DMA writes even after the
- * post-RX invalidate (spec lines 1199-1212). */
+ * post-RX invalidate (§synth-5-E). */
 static inline sce_slot_handle_t {{ snake_name }}_over_link_arm_rx({{ snake_name }}_over_t *pool, size_t len) {
     size_t idx = SIZE_MAX;
     sce_slot_handle_t h;
     if (!{{ snake_name }}_over_lend_slot(pool, SCE_SLOT_DMA_ARMED_RX, len, 0u, &idx)) return {{ upper_name }}_INVALID_HANDLE;
 {% if edge_cache["link_arm_rx"].invalidate %}
-    /* C5 pre-arm cache-invalidate (spec lines 1189-1198). */
+    /* C5 pre-arm cache-invalidate (§synth-5-E). */
     sce_dcache_invalidate_by_addr({{ snake_name }}_over_slot_ptr(pool, idx), {{ snake_name }}_over_slot_len(pool));
 {% endif %}
     h.state = SCE_SLOT_DMA_ARMED_RX;
@@ -439,7 +439,7 @@ static inline sce_slot_handle_t {{ snake_name }}_over_link_arm_rx({{ snake_name 
     return h;
 }
 
-/* Hand the slot off to the link's TX path. Spec line 1142:
+/* Hand the slot off to the link's TX path. §synth-5-E:
  * `cpu-mut → dma-armed-tx`. `frame` is how many bytes of the frame's room
  * (`slot_write`) the holder wrote. Tag check: handle must be in
  * `SCE_SLOT_CPU_MUT`, and the frame must fit its room. On success the pool's
@@ -448,9 +448,9 @@ static inline sce_slot_handle_t {{ snake_name }}_over_link_arm_rx({{ snake_name 
  * `take_prefixed`. Returns `false` on tag mismatch or a frame past its room
  * (no state change).
  * C5: when `cache-policy: maintain`, emits `sce_dcache_clean_by_addr`
- * before the state transition (spec lines 1186-1188) so the DMA
+ * before the state transition (§synth-5-E) so the DMA
  * controller reads the latest CPU writes from main memory.
- * Analyzer layer (spec lines 1349-1365): `inout(1)` — the tag is
+ * Analyzer layer (§synth-5-E): `inout(1)` — the tag is
  * read to decide the transition, then rewritten. Rendered from
  * `forge::ownership_contract`; `check_analyzer_annotations_emitted_c11`
  * fails the render if this lookup goes missing. */
@@ -469,7 +469,7 @@ static inline bool {{ snake_name }}_over_link_arm_tx({{ snake_name }}_over_t *po
         return false;
     }
 {% if edge_cache["link_arm_tx"].clean %}
-    /* C5 cache-clean before TX descriptor publish (spec lines 1186-1188). */
+    /* C5 cache-clean before TX descriptor publish (§synth-5-E). */
     sce_dcache_clean_by_addr({{ snake_name }}_over_slot_ptr(pool, idx), {{ snake_name }}_over_slot_len(pool));
 {% endif %}
     {{ snake_name }}_word_store(&entry->frame, (uint32_t)frame);
@@ -483,14 +483,14 @@ static inline bool {{ snake_name }}_over_link_arm_tx({{ snake_name }}_over_t *po
     return true;
 }
 
-/* Return the slot to the freelist. Spec lines 1152, 1155:
+/* Return the slot to the freelist. §synth-5-E:
  * `cpu-ref → free` ("handler complete; pool_return") and
  * `cpu-mut → free` ("abort encode (error path)"). Tag check: handle
  * must be in `SCE_SLOT_CPU_MUT` or `SCE_SLOT_CPU_REF`. On success
  * the slot returns to `free` with its next generation and the
  * handle is marked `SCE_SLOT_INVALID`. Returns `false` on tag
  * mismatch (no state change).
- * Analyzer layer (spec lines 1349-1365): same read-then-
+ * Analyzer layer (§synth-5-E): same read-then-
  * invalidate shape as `link_arm_tx`. */
 {{ analyzer["_over_pool_return"] }}
 static inline bool {{ snake_name }}_over_pool_return({{ snake_name }}_over_t *pool, sce_slot_handle_t *handle) {
@@ -527,7 +527,7 @@ static inline size_t {{ snake_name }}_over_room({{ snake_name }}_over_t *pool, s
  * mismatch — DMA-armed and DMA-busy states must not expose their
  * contents to author code while the descriptor or peripheral owns
  * them. `slot_capacity` says how many bytes it holds.
- * Analyzer layer (spec lines 1349-1365): `r_null` — the NULL return is a
+ * Analyzer layer (§synth-5-E): `r_null` — the NULL return is a
  * documented failure signal, so a caller that dereferences without
  * checking is flagged. The typestate layer cannot state this: Clang's
  * family has no return-nullability attribute. */
@@ -552,8 +552,8 @@ static inline const uint8_t *{{ snake_name }}_over_slot_read({{ snake_name }}_ov
 
 /* Mutable view of the frame's room. Tag check: handle must be in
  * `SCE_SLOT_CPU_MUT`. Returns NULL on tag mismatch — `cpu-ref` is a
- * shared-read state per spec line 1135 and must not be mutated.
- * Analyzer layer (spec lines 1349-1365): `r_null`, same rationale as
+ * shared-read state per §synth-5-E and must not be mutated.
+ * Analyzer layer (§synth-5-E): `r_null`, same rationale as
  * `slot_read`. The handle is read but not written, so no `inout`. */
 {{ analyzer["_over_slot_write"] }}
 static inline uint8_t *{{ snake_name }}_over_slot_write({{ snake_name }}_over_t *pool, sce_slot_handle_t *handle) {
@@ -562,7 +562,7 @@ static inline uint8_t *{{ snake_name }}_over_slot_write({{ snake_name }}_over_t 
     if (handle == NULL) return NULL;
     idx = {{ snake_name }}_over_held(pool, handle, SCE_SLOT_CPU_MUT);
     if (idx == SIZE_MAX) {
-        /* `cpu-ref` is shared-read per spec line 1135 and reaches here
+        /* `cpu-ref` is shared-read per §synth-5-E and reaches here
            too: mutating a slot another holder is reading is the same
            ownership violation as writing one the DMA owns. */
         SCE_OWNERSHIP_TAG_VIOLATION("{{ snake_name }}_over_slot_write: slot is not cpu-mut (write to a shared or DMA-owned slot?)");
@@ -604,7 +604,7 @@ static inline {{ snake_name }}_slot_index_t {{ snake_name }}_over_slot_index({{ 
  * handle must be in a state a handle holds (`cpu-mut`, `cpu-ref`,
  * `dma-armed-rx`) and the pool must agree; the handle is invalidated.
  * Returns `no_index()` on a mismatch.
- * Analyzer layer (spec lines 1349-1365): `inout(1)`, the shape of
+ * Analyzer layer (§synth-5-E): `inout(1)`, the shape of
  * `pool_return`. */
 {{ analyzer["_over_into_index"] }}
 static inline {{ snake_name }}_slot_index_t {{ snake_name }}_over_into_index({{ snake_name }}_over_t *pool, sce_slot_handle_t *handle) {
@@ -667,7 +667,7 @@ static inline sce_slot_handle_t {{ snake_name }}_over_reclaim({{ snake_name }}_o
  * returns it to the pool. Tag check: the handle must be `cpu-ref`, and
  * `holds` at least one; returns `no_index()`, the handle untouched,
  * otherwise.
- * Analyzer layer (spec lines 1349-1365): `inout(1)`, the shape of
+ * Analyzer layer (§synth-5-E): `inout(1)`, the shape of
  * `into_index`. */
 {{ analyzer["_over_lend"] }}
 static inline {{ snake_name }}_slot_index_t {{ snake_name }}_over_lend({{ snake_name }}_over_t *pool, sce_slot_handle_t *handle, uint32_t holds) {
@@ -805,7 +805,7 @@ static inline {{ snake_name }}_span_t {{ snake_name }}_over_take_prefixed({{ sna
     }
 {% if edge_cache["link_arm_tx"].clean %}
     /* C5: the prefix was written after `link_arm_tx` cleaned the slot, so it
-       is cleaned before the bus master reads it (spec lines 1186-1188). */
+       is cleaned before the bus master reads it (§synth-5-E). */
     sce_dcache_clean_by_addr(start, prefix_len);
 {% endif %}
     span.ptr = start;
@@ -815,10 +815,9 @@ static inline {{ snake_name }}_span_t {{ snake_name }}_over_take_prefixed({{ sna
 
 /* ── Runtime seam ─────────────────────────────────────────────────
  * The six FSM edges the DMA controller, the peripheral, and the
- * completion IRQs own (spec lines 1144, 1145, 1149, 1150,
- * 1153, 1156).
+ * completion IRQs own (§synth-5-E).
  *
- * Not part of the author-visible API on spec lines 1232-1237, but
+ * Not part of the author-visible API in §synth-5-E, but
  * emitted, because omitting them does not make them unreachable — it
  * makes the pool a one-way sink. `pool_acquire_for_encode` and
  * `link_arm_rx` hand slots out; `dma-busy-tx -> free` and
@@ -958,7 +957,7 @@ static inline {% if t.to_holdable %}sce_slot_handle_t{% else %}bool{% endif %} {
  * the completion edge{% else %} must not be written through while the transfer
  * runs{% endif %}.
  *
- * Analyzer layer (spec lines 1349-1365): `r_null` + a borrowed handle,
+ * Analyzer layer (§synth-5-E): `r_null` + a borrowed handle,
  * the same shape as `slot_read` — the NULL return is a documented
  * failure signal, so a caller that dereferences without checking is
  * flagged. */

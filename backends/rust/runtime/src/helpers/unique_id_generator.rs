@@ -9,7 +9,7 @@
 //! Uses `std::sync::atomic` for the global counter, matching the C++ approach
 //! of `std::atomic<uint64_t> globalCounter_`.
 //!
-//! SCE Protocol-Synthesis RFC §synth-5-J-2 (lines 2006-2011): under the no_std variant the
+//! SCE Protocol-Synthesis RFC §synth-5-J-2: under the no_std variant the
 //! Unix-epoch timestamp source (`SystemTime::now().duration_since(UNIX_EPOCH)`)
 //! is unavailable. Send/invoke/event IDs only need uniqueness within a single
 //! statechart instance (§scxml-5.10.1) — the `AtomicU64` counter alone

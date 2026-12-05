@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 //
-// `<sce:extern>` whitelisted intrinsic registry — SCE Protocol-Synthesis RFC §synth-5-I
-// (lines 1708-1941). Closed table that mirrors the spec's
-// concrete v1 whitelist (lines 1734-1767):
+// `<sce:extern>` whitelisted intrinsic registry — SCE Protocol-Synthesis RFC §synth-5-I.
+// Closed table that mirrors the spec's
+// concrete v1 whitelist (§synth-5-I):
 //
 //   - Atomics, per-width × per-ordering — 105 entries
 //   - Fences (acquire/release/acq_rel/seq_cst + compiler_barrier + dma_fence) — 6 entries
@@ -23,7 +23,7 @@
 
 /// Foreign function ABI a `<sce:extern>` declaration commits to.
 /// The registry admits only the two ABIs the spec example calls out
-/// (line 1720: `abi="c"`); future axes (e.g. `system`) ride a schema
+/// (§synth-5-I: `abi="c"`); future axes (e.g. `system`) ride a schema
 /// extension, not a shape change here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Abi {
@@ -82,8 +82,8 @@ impl MemoryOrdering {
     }
 }
 
-/// Integer-width tag attached to atomic-family symbols. Spec line
-/// 1734: "per-width: u8, u16, u32, u64, usize".
+/// Integer-width tag attached to atomic-family symbols. §synth-5-I:
+/// "per-width: u8, u16, u32, u64, usize".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Width {
     U8,
@@ -137,7 +137,7 @@ pub struct Symbol {
     /// Integer-width tag for atomic-family entries; `None` for
     /// non-atomic entries.
     pub width: Option<Width>,
-    /// Spec lines 1759-1761: cache-maintenance entries MUST round
+    /// §synth-5-I: cache-maintenance entries MUST round
     /// `start`/`len` arguments to `platform.dcache_line_size`. Out-of-
     /// line spans trigger `mem/cache-line-alignment`. Entry's value
     /// names the minimum alignment in bytes; `None` for non-cache
@@ -248,7 +248,7 @@ const fn cache(name: &'static str, sig: &'static str, purpose: &'static str) -> 
         purpose,
         memory_ordering: None,
         width: None,
-        // Spec lines 1759-1761 — minimum is the platform's
+        // §synth-5-I — minimum is the platform's
         // `dcache_line_size`; the registry stores the smallest
         // ARMv7-M cortex-M7 line size as the conservative floor.
         // `mem/cache-line-alignment` checks the actual alignment
@@ -270,19 +270,19 @@ const fn irq(name: &'static str, sig: &'static str, purpose: &'static str) -> Sy
     }
 }
 
-// ── Spec-verbatim baseline (§synth-5-I lines 1734-1767) ──────────────
+// ── Spec-verbatim baseline (§synth-5-I) ──────────────
 
 use MemoryOrdering::*;
 use Width::*;
 
 /// Baseline whitelist — 116 symbols. Source of truth: SCE Protocol-Synthesis
-/// RFC §synth-5-I lines 1734-1767. Per-width × per-ordering combinations
+/// RFC §synth-5-I. Per-width × per-ordering combinations
 /// expanded inline so each row matches its spec line one-to-one.
 ///
 /// Drift guards (test module below) verify entry count, name-suffix
 /// alignment with `memory_ordering` + `width`, and unique names.
 pub const BASELINE_SYMBOLS: &[Symbol] = &[
-    // ── Atomic load (spec line 1736): per-{acquire, relaxed} × 5 widths ──
+    // ── Atomic load (§synth-5-I): per-{acquire, relaxed} × 5 widths ──
     atomic_load(
         "sce_atomic_load_acquire_u8",
         "(*const u8) -> u8",
@@ -377,7 +377,7 @@ pub const BASELINE_SYMBOLS: &[Symbol] = &[
         SeqCst,
         USize,
     ),
-    // ── Atomic store (line 1737): per-{release, relaxed} × 5 widths ──
+    // ── Atomic store (§synth-5-I): per-{release, relaxed} × 5 widths ──
     atomic_store("sce_atomic_store_release_u8", "(*mut u8, u8)", Release, U8),
     atomic_store(
         "sce_atomic_store_release_u16",
@@ -453,7 +453,7 @@ pub const BASELINE_SYMBOLS: &[Symbol] = &[
         SeqCst,
         USize,
     ),
-    // ── CAS-weak (line 1738): per-{acq_rel, release, relaxed} × 5 widths ──
+    // ── CAS-weak (§synth-5-I): per-{acq_rel, release, relaxed} × 5 widths ──
     //    "returns old value" per spec comment.
     atomic_cas(
         "sce_atomic_cas_weak_acq_rel_u8",
@@ -560,7 +560,7 @@ pub const BASELINE_SYMBOLS: &[Symbol] = &[
         USize,
         "atomic-cas-weak",
     ),
-    // ── CAS-strong (line 1739): per-{acq_rel, release, relaxed} × 5 widths ──
+    // ── CAS-strong (§synth-5-I): per-{acq_rel, release, relaxed} × 5 widths ──
     atomic_cas(
         "sce_atomic_cas_strong_acq_rel_u8",
         "(*mut u8, u8, u8) -> u8",
@@ -666,7 +666,7 @@ pub const BASELINE_SYMBOLS: &[Symbol] = &[
         USize,
         "atomic-cas-strong",
     ),
-    // ── fetch_add (line 1740): per-{acq_rel, relaxed} × 5 widths ──
+    // ── fetch_add (§synth-5-I): per-{acq_rel, relaxed} × 5 widths ──
     atomic_fetch(
         "sce_atomic_fetch_add_acq_rel_u8",
         "(*mut u8, u8) -> u8",
@@ -737,7 +737,7 @@ pub const BASELINE_SYMBOLS: &[Symbol] = &[
         USize,
         "atomic-fetch-add",
     ),
-    // ── fetch_sub (line 1741): per-{acq_rel, relaxed} × 5 widths ──
+    // ── fetch_sub (§synth-5-I): per-{acq_rel, relaxed} × 5 widths ──
     atomic_fetch(
         "sce_atomic_fetch_sub_acq_rel_u8",
         "(*mut u8, u8) -> u8",
@@ -808,7 +808,7 @@ pub const BASELINE_SYMBOLS: &[Symbol] = &[
         USize,
         "atomic-fetch-sub",
     ),
-    // ── fetch_or (line 1742): per-{acq_rel, relaxed} × 5 widths ──
+    // ── fetch_or (§synth-5-I): per-{acq_rel, relaxed} × 5 widths ──
     atomic_fetch(
         "sce_atomic_fetch_or_acq_rel_u8",
         "(*mut u8, u8) -> u8",
@@ -879,7 +879,7 @@ pub const BASELINE_SYMBOLS: &[Symbol] = &[
         USize,
         "atomic-fetch-or",
     ),
-    // ── fetch_and (line 1743): per-{acq_rel, relaxed} × 5 widths ──
+    // ── fetch_and (§synth-5-I): per-{acq_rel, relaxed} × 5 widths ──
     atomic_fetch(
         "sce_atomic_fetch_and_acq_rel_u8",
         "(*mut u8, u8) -> u8",
@@ -989,7 +989,7 @@ pub const BASELINE_SYMBOLS: &[Symbol] = &[
         USize,
         "atomic-xchg",
     ),
-    // ── Fences (lines 1746-1750): 4 atomic-fence × ord + compiler_barrier + dma_fence ──
+    // ── Fences (§synth-5-I): 4 atomic-fence × ord + compiler_barrier + dma_fence ──
     fence(
         "sce_atomic_fence_acquire",
         "()",
@@ -1016,7 +1016,7 @@ pub const BASELINE_SYMBOLS: &[Symbol] = &[
     ),
     fence("sce_compiler_barrier", "()", None, "compiler-barrier"),
     fence("sce_dma_fence", "()", None, "dma-fence"),
-    // ── Cache maintenance (lines 1753-1757): 3 entries ──
+    // ── Cache maintenance (§synth-5-I): 3 entries ──
     cache(
         "sce_dcache_clean_by_addr",
         "(*const c_void, usize)",
@@ -1032,7 +1032,7 @@ pub const BASELINE_SYMBOLS: &[Symbol] = &[
         "(*mut c_void, usize)",
         "cache-clean-invalidate",
     ),
-    // ── Interrupt control (lines 1765-1766): 2 entries ──
+    // ── Interrupt control (§synth-5-I): 2 entries ──
     irq("sce_irq_save", "() -> irq_state_t", "irq-save"),
     irq("sce_irq_restore", "(irq_state_t)", "irq-restore"),
 ];
@@ -1045,9 +1045,9 @@ pub fn lookup_symbol(name: &str) -> Option<&'static Symbol> {
 }
 
 /// Names of the three FSM-driven cache-maintenance intrinsics per
-/// spec §synth-5-I lines 1753-1757. C5 uses this list to (a) reject
+/// spec §synth-5-I. C5 uses this list to (a) reject
 /// author authoring of the cache trio in `<sce:extern>` declarations
-/// per spec lines 1222-1227 author-must-not, and (b) auto-inject the
+/// per §synth-5-E author-must-not, and (b) auto-inject the
 /// 3 entries into `ParsedForge.externs` when a buffer-
 /// pool with `cache-policy: maintain` is parsed so the `<sce:extern>` sidecar
 /// emit picks them up automatically.
@@ -1059,7 +1059,7 @@ pub const CACHE_MAINTENANCE_TRIO: &[&str] = &[
 
 /// `true` when `name` is one of the §synth-5-I FSM-driven cache-maintenance
 /// trio. Drives the `pool/cache-maintenance-misplaced` parse-time
-/// rejection (spec line 1548).
+/// rejection (§synth-5-E).
 pub fn is_cache_maintenance_trio(name: &str) -> bool {
     CACHE_MAINTENANCE_TRIO.contains(&name)
 }
@@ -1076,7 +1076,7 @@ pub fn is_cache_maintenance_trio(name: &str) -> bool {
 /// the wider `extern/symbol-not-in-whitelist` code instead.
 pub fn ordering_suffix_completions(base_name: &str) -> Option<Vec<&'static str>> {
     // Atomic-family base prefixes — the only family where the spec
-    // calls out `extern/ordering-unspecified` (line 1867: "atomic
+    // calls out `extern/ordering-unspecified` (§synth-5-I: "atomic
     // intrinsic invoked without explicit ordering suffix").
     const ATOMIC_BASES: &[&str] = &[
         "sce_atomic_load",
@@ -1113,14 +1113,14 @@ mod tests {
 
     /// Spec-verbatim entry count. 105 atomic + 6 fence + 3 cache + 2
     /// IRQ = 116. Drift here = a future spec edit reshaped the
-    /// baseline; cross-check `BASELINE_SYMBOLS` against §synth-5-I lines
-    /// 1734-1767 before bumping the count.
+    /// baseline; cross-check `BASELINE_SYMBOLS` against §synth-5-I
+    /// before bumping the count.
     #[test]
     fn baseline_symbol_count_matches_spec() {
         assert_eq!(
             BASELINE_SYMBOLS.len(),
             116,
-            "BASELINE_SYMBOLS drifted from spec §5.I lines 1734-1767"
+            "BASELINE_SYMBOLS drifted from §synth-5-I"
         );
     }
 

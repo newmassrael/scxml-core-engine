@@ -158,8 +158,8 @@ impl std::fmt::Display for PartitionTransportBindingFailure {
 
 /// Why a cross-device `<invoke type="scxml" src="#<peer>">` deploy
 /// declaration was rejected by
-/// [`DeployError::ScxmlInvokeCrossDeviceTransport`] (SCE_MESH.md §mesh-9.6
-/// L1393). The shapes are structurally distinct so tests + IDE
+/// [`DeployError::ScxmlInvokeCrossDeviceTransport`] (SCE_MESH.md §mesh-9.6).
+/// The shapes are structurally distinct so tests + IDE
 /// diagnostics can match without prose-parsing:
 ///
 /// - `MissingBinding` — parent declares no `bindings["#<peer>"]` entry
@@ -2135,7 +2135,7 @@ pub enum DeployError {
 
     /// A `hosts_parallel_roots[*].machine:` entry names a machine that
     /// is not in the partition's `machines:` list (SCE_MESH.md §mesh-14 rule
-    /// 12, L2840 — rule 9 shape applied to root entries). One partition
+    /// 12 — rule 9 shape applied to root entries). One partition
     /// cannot claim root for a parallel in another partition's
     /// machine's document.
     #[error("partition '{partition}': `hosts_parallel_roots:` entry claims machine \
@@ -2175,7 +2175,7 @@ pub enum DeployError {
 
     /// A partition declared `barrier_timeout_ms:` but did not claim
     /// any `<parallel>` root via `hosts_parallel_roots:` (SCE_MESH.md
-    /// §mesh-14 rule 12, L2842). The timeout has no §mesh-16.5 tracker to gate
+    /// §mesh-14 rule 12). The timeout has no §mesh-16.5 tracker to gate
     /// — it would silently do nothing. Distinct from
     /// [`Self::PartitionBarrierTimeoutInvalid`] which is a value-range
     /// check; this diagnostic catches the orthogonal configuration
@@ -2283,15 +2283,15 @@ pub enum DeployError {
     },
 
     /// A machine declared `scheduler.kind: cooperative` without
-    /// `scheduler.worker_stack_budget` (SCE Protocol-Synthesis RFC §synth-5-K line
-    /// 2443 `deploy/worker-stack-budget-missing`). The cooperative
+    /// `scheduler.worker_stack_budget` (SCE Protocol-Synthesis RFC §synth-5-K
+    /// `deploy/worker-stack-budget-missing`). The cooperative
     /// worker drives `<send>` queue draining inside a fixed stack
     /// frame; without an authored bound, codegen has no static budget
     /// to gate TLV-decode recursion against. Rejected at parse time.
     #[error(
         "machine '{machine}': scheduler.kind 'cooperative' requires \
-             scheduler.worker_stack_budget (bytes). SCE Protocol-Synthesis RFC §5.K \
-             line 2443 (`deploy/worker-stack-budget-missing`) — cooperative \
+             scheduler.worker_stack_budget (bytes). SCE Protocol-Synthesis RFC §synth-5-K \
+             (`deploy/worker-stack-budget-missing`) — cooperative \
              drives the `<send>` queue inside a fixed stack frame; a missing \
              budget would let TLV-decode recursion silently overflow. \
              Repair: add `worker_stack_budget: <bytes>` under `scheduler:` (e.g. \
@@ -2301,8 +2301,8 @@ pub enum DeployError {
     SchedulerCooperativeMissingStackBudget { machine: String },
 
     /// A machine declared `scheduler.kind: cooperative` without
-    /// `scheduler.worker_slot_budget_us` (SCE Protocol-Synthesis RFC §synth-5-K line
-    /// 2445-2446 `deploy/worker-slot-budget-missing`). The cooperative
+    /// `scheduler.worker_slot_budget_us` (SCE Protocol-Synthesis RFC §synth-5-K
+    /// `deploy/worker-slot-budget-missing`). The cooperative
     /// scheduler hosts each worker for at most this many microseconds
     /// per tick slot; without an authored ceiling, the §synth-5-B aggregate
     /// WCET check has no budget to compare against and the slot-count
@@ -2311,7 +2311,7 @@ pub enum DeployError {
     #[error(
         "machine '{machine}': scheduler.kind 'cooperative' requires \
              scheduler.worker_slot_budget_us (microseconds). SCE Protocol-Synthesis \
-             RFC §5.K line 2445-2446 (`deploy/worker-slot-budget-missing`) — \
+             RFC §synth-5-K (`deploy/worker-slot-budget-missing`) — \
              per-slot WCET ceiling drives the §5.B aggregate WCET check and \
              the cooperative slot-count derivation. Repair: add \
              `worker_slot_budget_us: <us>` under `scheduler:` (e.g. 200), or \
@@ -2321,7 +2321,7 @@ pub enum DeployError {
 
     /// A machine declared `scheduler.kind: cooperative` without
     /// `scheduler.keepalive_jitter_budget_us` (SCE Protocol-Synthesis RFC §synth-5-K
-    /// line 2447-2448 `deploy/keepalive-jitter-budget-missing`). The
+    /// `deploy/keepalive-jitter-budget-missing`). The
     /// sum of worst-case slot budgets in one tick window MUST fit inside
     /// this bound, so the consumer check (§synth-5-B aggregate WCET) needs
     /// the ceiling to enforce keepalive emission jitter limits.
@@ -2329,7 +2329,7 @@ pub enum DeployError {
     #[error(
         "machine '{machine}': scheduler.kind 'cooperative' requires \
              scheduler.keepalive_jitter_budget_us (microseconds). SCE Protocol-Synthesis \
-             RFC §5.K line 2447-2448 (`deploy/keepalive-jitter-budget-missing`) \
+             RFC §synth-5-K (`deploy/keepalive-jitter-budget-missing`) \
              — sum of worst-case slot budgets in one tick window must fit \
              inside this bound. Repair: add `keepalive_jitter_budget_us: <us>` \
              under `scheduler:` (recommended default: 0.5 × min lease), or \
@@ -2481,19 +2481,19 @@ pub enum DeployError {
 
     /// A machine declared more workers (entries under `machines.<m>.workers`)
     /// than the cooperative scheduler can host in one tick window
-    /// (SCE Protocol-Synthesis RFC §synth-5-K line 2440
+    /// (SCE Protocol-Synthesis RFC §synth-5-K
     /// `deploy/scheduler-incompatible-with-worker-count`). The
     /// derived ceiling is `floor(tick_period_us / worker_slot_budget_us)`;
     /// `workers.len()` exceeds this. The forge-side anchor for the same
-    /// failure mode is `worker/scheduler-unsupported` (spec §synth-5-D line
-    /// 912), raised during [`crate::compile_forge_with_deploy`] for
+    /// failure mode is `worker/scheduler-unsupported` (spec §synth-5-D),
+    /// raised during [`crate::compile_forge_with_deploy`] for
     /// the specific Worker doc that overflowed the budget.
     #[error(
         "machine '{machine}': declared {worker_count} workers under \
              machines.{machine}.workers, but cooperative scheduler can host \
              only {slot_count} per tick window (derived from tick_period_us \
              {tick_period_us} / worker_slot_budget_us {worker_slot_budget_us}). \
-             SCE Protocol-Synthesis RFC §5.K line 2440 \
+             SCE Protocol-Synthesis RFC §synth-5-K \
              (`deploy/scheduler-incompatible-with-worker-count`). Repair: \
              raise `tick_period_us`, lower `worker_slot_budget_us`, remove \
              excess workers, or switch `scheduler.kind:` to a preemptive \
@@ -2509,14 +2509,14 @@ pub enum DeployError {
 
     /// A machine declared more Timer docs under `machines.<m>.timers`
     /// than `scheduler.timer_wheel_depth` can accommodate
-    /// (SCE Protocol-Synthesis RFC §synth-5-D line 910 `timer/slot-overflow`).
+    /// (SCE Protocol-Synthesis RFC §synth-5-D `timer/slot-overflow`).
     /// The MCU static timer wheel is sized at compile time; each
     /// timer slot is one wheel cell.
     #[error(
         "machine '{machine}': declared {timer_count} timers under \
              machines.{machine}.timers, but scheduler.timer_wheel_depth = \
              {wheel_depth} slots cannot accommodate them. SCE Protocol-Synthesis \
-             RFC §5.D line 910 (`timer/slot-overflow`) — the static \
+             RFC §synth-5-D (`timer/slot-overflow`) — the static \
              timer wheel is sized at compile time. Repair: raise \
              `scheduler.timer_wheel_depth`, remove excess timers, or \
              switch to `scheduler.kind: tokio` / `rt` to inherit \
@@ -2529,12 +2529,12 @@ pub enum DeployError {
     },
 
     // ── §synth-5-K `links:` block parse-time + cross-doc validators
-    //    (SCE Protocol-Synthesis RFC §synth-5-K lines 2249-2557). 9 codes total: 7
-    //    spec-named (lines 2438, 2457-2520) + 2 cross-doc. The
+    //    (SCE Protocol-Synthesis RFC §synth-5-K). 9 codes total: 7
+    //    spec-named + 2 cross-doc. The
     //    anti-flood family follows further below in this enum; the
     //    §synth-5-M reassembly cross-doc codes live on
     //    `crate::forge::error::ValidationError`. ──
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2438
+    /// SCE Protocol-Synthesis RFC §synth-5-K
     /// (`deploy/link-driver-unknown`). `machines.<n>.links.<name>.driver`
     /// names a driver that is not in the known-driver baseline
     /// (currently `{lwip_udp, lwip_tcp}`) AND not declared as a forge
@@ -2547,8 +2547,8 @@ pub enum DeployError {
     /// without freezing the Rust enum surface.
     #[error(
         "machine '{machine}': link '{link_name}' declares driver \
-             '{driver}' which is unknown. SCE Protocol-Synthesis RFC §5.K \
-             line 2438 (`deploy/link-driver-unknown`) — the build's \
+             '{driver}' which is unknown. SCE Protocol-Synthesis RFC §synth-5-K \
+             (`deploy/link-driver-unknown`) — the build's \
              closed-allowlist + forge `<sce:link>` cross-doc registry \
              union does not contain this driver. Repair: pick one of \
              [{}].",
@@ -2565,11 +2565,11 @@ pub enum DeployError {
         candidates: Vec<String>,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2457-2459
+    /// SCE Protocol-Synthesis RFC §synth-5-K
     /// (`deploy/link-mtu-missing-on-fragmenting-link`). A link with
     /// `domain_attrs.trust_class: established_session` (the only trust
-    /// class permitted to carry Fragment traffic per RFC §synth-5-M line
-    /// 2748) declares no `mtu_bytes`. The build cannot size reassembly
+    /// class permitted to carry Fragment traffic per RFC §synth-5-M)
+    /// declares no `mtu_bytes`. The build cannot size reassembly
     /// pool slots per the §synth-5-M `reassembly/max-fragments-insufficient-
     /// for-mtu` consumer.
     ///
@@ -2582,17 +2582,17 @@ pub enum DeployError {
     #[error(
         "machine '{machine}': link '{link_name}' declares \
              `domain_attrs.trust_class: established_session` but \
-             `mtu_bytes:` is absent. SCE Protocol-Synthesis RFC §5.K line \
-             2457-2459 (`deploy/link-mtu-missing-on-fragmenting-link`) \
+             `mtu_bytes:` is absent. SCE Protocol-Synthesis RFC §synth-5-K \
+             (`deploy/link-mtu-missing-on-fragmenting-link`) \
              — only `established_session` trust class carries Fragment \
-             traffic (RFC §5.M line 2748) and the build cannot size \
+             traffic (RFC §synth-5-M) and the build cannot size \
              reassembly pool slots without the link-layer MTU. Repair: \
              add `mtu_bytes: <bytes>` under this link entry (e.g. \
              1472 for UDP/IPv4 over Ethernet)."
     )]
     LinkMtuMissingOnFragmentingLink { machine: String, link_name: String },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2460-2462
+    /// SCE Protocol-Synthesis RFC §synth-5-K
     /// (`deploy/link-mtu-below-driver-floor`). `mtu_bytes` declared
     /// smaller than the driver's minimum payload; the driver default
     /// would override silently. Baseline driver floors:
@@ -2602,8 +2602,8 @@ pub enum DeployError {
     #[error(
         "machine '{machine}': link '{link_name}' declares `mtu_bytes: \
              {declared_mtu}` which is below driver '{driver}'s minimum \
-             payload floor ({driver_floor}). SCE Protocol-Synthesis RFC §5.K \
-             line 2460-2462 (`deploy/link-mtu-below-driver-floor`) — \
+             payload floor ({driver_floor}). SCE Protocol-Synthesis RFC §synth-5-K \
+             (`deploy/link-mtu-below-driver-floor`) — \
              the driver's default minimum would override the declared \
              value silently. Repair: raise `mtu_bytes` to >= \
              {driver_floor}, or change the driver to one with a smaller \
@@ -2617,7 +2617,7 @@ pub enum DeployError {
         driver_floor: u32,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-C lines 765-771 + §synth-8 Q8 line 4474 —
+    /// SCE Protocol-Synthesis RFC §synth-5-C + §synth-8 Q8 —
     /// the forge `<sce:link-class>` value declared on the link doc
     /// does not match the protocol class implied by the deploy.yaml
     /// `driver:` allowlist entry. Each core driver implements
@@ -2633,8 +2633,8 @@ pub enum DeployError {
         "machine '{}': link '{}' declares forge \
              `<sce:link-class>{}</sce:link-class>` but \
              deploy.yaml binds `driver: {}` which implements \
-             class '{}'. SCE Protocol-Synthesis RFC §5.C lines \
-             765-771 + §8 Q8 line 4474 \
+             class '{}'. SCE Protocol-Synthesis RFC §synth-5-C \
+             + §synth-8 Q8 \
              (`deploy/link-driver-class-mismatch`) — each core \
              driver implements exactly one protocol class. Repair: \
              change `driver:` to the entry matching the declared \
@@ -2644,7 +2644,7 @@ pub enum DeployError {
     )]
     LinkDriverClassMismatch(Box<LinkDriverClassMismatchPayload>),
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2463-2465
+    /// SCE Protocol-Synthesis RFC §synth-5-K
     /// (`deploy/link-expected-p99-exceeds-mtu`).
     /// `expected_p99_bytes > mtu_bytes`; the p99 message would always
     /// fragment. The structural warning fires at parse-time
@@ -2655,8 +2655,8 @@ pub enum DeployError {
     #[error(
         "machine '{machine}': link '{link_name}' declares \
              `expected_p99_bytes: {expected_p99_bytes}` which exceeds \
-             `mtu_bytes: {mtu_bytes}`. SCE Protocol-Synthesis RFC §5.K line \
-             2463-2465 (`deploy/link-expected-p99-exceeds-mtu`) — the \
+             `mtu_bytes: {mtu_bytes}`. SCE Protocol-Synthesis RFC §synth-5-K \
+             (`deploy/link-expected-p99-exceeds-mtu`) — the \
              p99 message would always fragment. Repair: lower \
              `expected_p99_bytes` to <= `mtu_bytes`, or raise \
              `mtu_bytes` (driver permitting), or bind a reassembly \
@@ -2669,15 +2669,15 @@ pub enum DeployError {
         mtu_bytes: u32,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2506-2512
+    /// SCE Protocol-Synthesis RFC §synth-5-K
     /// (`deploy/link-burst-absorption-insufficient`). `burst_pps × 1s`
     /// of worst-case inbound exceeds the RX pool's drain rate within
     /// one cooperative tick window. Cross-doc consumer of
     /// `resolve_link_rx_pool_slot_count` (joins `deploy.links.<X>` →
     /// forge `<sce:link>` → `<sce:rx-pool ref>` → ForgePoolRegistry's
     /// BufferPoolModel slot_count). Threshold: `slot_count × 1_000_000
-    /// / tick_period_us < burst_pps × 2` (safety factor 2.0 per spec
-    /// line 2509). Silent-skips on any join failure or missing
+    /// / tick_period_us < burst_pps × 2` (safety factor 2.0 per §synth-5-K).
+    /// Silent-skips on any join failure or missing
     /// `scheduler.tick_period_us` / `burst_pps`.
     #[error(
         "machine '{machine}': link '{link_name}' declares \
@@ -2686,7 +2686,7 @@ pub enum DeployError {
              and scheduler `tick_period_us: {tick_period_us}`. \
              Effective drain capacity is {drain_per_second} pps \
              (with the 2.0 safety factor required by SCE Protocol-Synthesis \
-             RFC §5.K line 2506-2512), insufficient for the declared \
+             RFC §synth-5-K), insufficient for the declared \
              burst. Repair: raise `<sce:slot-count>` on pool \
              '{pool_name}', lower `scheduler.tick_period_us`, or \
              switch `rx_dispatch: isr_to_pool` when currently \
@@ -2702,7 +2702,7 @@ pub enum DeployError {
         drain_per_second: u32,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2513-2517
+    /// SCE Protocol-Synthesis RFC §synth-5-K
     /// (`deploy/link-rx-dispatch-worker-tick-on-high-burst`).
     /// `rx_dispatch: worker_tick` declared but one tick window of
     /// arrivals overruns the RX pool: `burst_pps × tick_period_us /
@@ -2715,7 +2715,7 @@ pub enum DeployError {
              arrivals overruns RX pool '{pool_name}'. \
              `burst_pps × tick_period_us / 1_000_000 = {arrivals_per_tick}` \
              exceeds `<sce:slot-count>{slot_count}</sce:slot-count>`. \
-             SCE Protocol-Synthesis RFC §5.K line 2513-2517 \
+             SCE Protocol-Synthesis RFC §synth-5-K \
              (`deploy/link-rx-dispatch-worker-tick-on-high-burst`). \
              Repair: switch `rx_dispatch: isr_to_pool` (descriptor-ring \
              re-arm absorbs the burst), raise `<sce:slot-count>` on \
@@ -2733,7 +2733,7 @@ pub enum DeployError {
         arrivals_per_tick: u32,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2518-2520
+    /// SCE Protocol-Synthesis RFC §synth-5-K
     /// (`deploy/link-burst-pps-missing-on-isr-dispatch`). The resolved
     /// `rx_dispatch` is `IsrToPool` but `burst_pps` is not declared.
     /// ISR fast-path requires the rate to size descriptor ring +
@@ -2743,7 +2743,7 @@ pub enum DeployError {
     #[error(
         "machine '{machine}': link '{link_name}' resolves to \
              `rx_dispatch: isr_to_pool` but `burst_pps` is not declared. \
-             SCE Protocol-Synthesis RFC §5.K line 2518-2520 \
+             SCE Protocol-Synthesis RFC §synth-5-K \
              (`deploy/link-burst-pps-missing-on-isr-dispatch`) — ISR \
              fast-path requires `burst_pps` to size the descriptor \
              ring and validate the stack budget. Repair: declare \
@@ -2802,15 +2802,15 @@ pub enum DeployError {
         candidates: Vec<String>,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2534-2536 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K verbatim
     /// (`deploy/stage-copy-policy-unknown`).
     /// `pool_defaults.stage_copy_policy` declared with a value other
     /// than `warn` / `error` / `forbid`. Parse-time typo guard;
     /// FixCarriesCandidates over the closed set.
     #[error(
         "machine '{machine}': `pool_defaults.stage_copy_policy: \
-             {value}` is not a known policy. SCE Protocol-Synthesis RFC §5.K \
-             line 2534-2536 (`deploy/stage-copy-policy-unknown`) — \
+             {value}` is not a known policy. SCE Protocol-Synthesis RFC §synth-5-K \
+             (`deploy/stage-copy-policy-unknown`) — \
              closed-set typo guard. Repair: pick one of \
              [{}].",
         crate::forge::error::joined_or_none(.candidates)
@@ -2821,22 +2821,22 @@ pub enum DeployError {
         candidates: Vec<String>,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2466-2468 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K verbatim
     /// (`deploy/session-arming-quota-missing`). Link declares
     /// `trust_class: session_arming` but no `session_arming_quota`.
     /// Hard error.
     #[error(
         "machine '{machine}': link '{link_name}' declares \
              `trust_class: session_arming` but no \
-             `session_arming_quota`. SCE Protocol-Synthesis RFC §5.K line \
-             2466-2468 — without a cap an attacker can fill every \
+             `session_arming_quota`. SCE Protocol-Synthesis RFC §synth-5-K \
+             — without a cap an attacker can fill every \
              `Accepting.*` slot. Repair: declare \
              `session_arming_quota: <count>` (MCU recommended 8, AP \
-             recommended 32 per spec line 2299)."
+             recommended 32 per §synth-5-K)."
     )]
     SessionArmingQuotaMissing { machine: String, link_name: String },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2469-2470 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K verbatim
     /// (`deploy/accept-rate-config-missing`). `trust_class:
     /// session_arming` link missing `accept_rate_per_sec` or
     /// `accept_rate_burst`.
@@ -2844,10 +2844,10 @@ pub enum DeployError {
         "machine '{machine}': link '{link_name}' declares \
              `trust_class: session_arming` but missing \
              accept-rate config: {missing_fields}. SCE Protocol-Synthesis \
-             RFC §5.K line 2469-2470 — token-bucket rate-limit is \
+             RFC §synth-5-K — token-bucket rate-limit is \
              required to prevent half-open quota saturation. Repair: \
              declare both `accept_rate_per_sec` and \
-             `accept_rate_burst` (spec line 2307-2319 recommends \
+             `accept_rate_burst` (§synth-5-K recommends \
              defaults `accept_rate_per_sec: 4` MCU / `16` AP and \
              `accept_rate_burst: 2 × accept_rate_per_sec`)."
     )]
@@ -2857,7 +2857,7 @@ pub enum DeployError {
         missing_fields: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2471-2476 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K verbatim
     /// (`deploy/session-arming-fields-on-non-arming-link`). Anti-
     /// flood / stateless_accept fields declared on a `trust_class:
     /// untrusted` or `established_session` link where `Accepting.*`
@@ -2866,7 +2866,7 @@ pub enum DeployError {
         "machine '{machine}': link '{link_name}' declares \
              `trust_class: {trust_class}` but anti-flood / \
              stateless_accept fields are present ({offending_fields}). \
-             SCE Protocol-Synthesis RFC §5.K line 2471-2476 — `Accepting.*` is \
+             SCE Protocol-Synthesis RFC §synth-5-K — `Accepting.*` is \
              never instantiated on this trust class so the fields are \
              dead config (suggests author confusion about which link \
              is the listener). Repair: change `trust_class` to \
@@ -2880,33 +2880,33 @@ pub enum DeployError {
         offending_fields: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2480-2482 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K verbatim
     /// (`deploy/stateless-accept-required-on-untrusted-source`).
     /// Link with `domain_attrs.untrusted_source: true` but no
     /// `stateless_accept` block.
     #[error(
         "machine '{machine}': link '{link_name}' declares \
              `domain_attrs.untrusted_source: true` but no \
-             `stateless_accept` block. SCE Protocol-Synthesis RFC §5.K line \
-             2480-2482 — links exposed to networks the deployment \
+             `stateless_accept` block. SCE Protocol-Synthesis RFC §synth-5-K \
+             — links exposed to networks the deployment \
              does not control must use HMAC cookies to prevent \
              stateful spoofing. Repair: add a `stateless_accept:` \
              block with `mode`, `cookie_lifetime_ms`, \
-             `key_rotation_s`, `hmac_extern`, `rng_extern` per spec \
-             line 2337-2366, or set `untrusted_source: false` if the \
+             `key_rotation_s`, `hmac_extern`, `rng_extern` per §synth-5-K, \
+             or set `untrusted_source: false` if the \
              link is on a controlled network."
     )]
     StatelessAcceptRequiredOnUntrustedSource { machine: String, link_name: String },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2487-2490 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K verbatim
     /// (`deploy/stateless-accept-key-rotation-shorter-than-lifetime`).
     /// `key_rotation_s × 1000 ≤ 2 × cookie_lifetime_ms`.
     #[error(
         "machine '{machine}': link '{link_name}' \
              `stateless_accept.key_rotation_s: {key_rotation_s}` × 1000 \
              ≤ 2 × `cookie_lifetime_ms: {cookie_lifetime_ms}` \
-             ({rotation_ms} ≤ {lifetime_doubled}). SCE Protocol-Synthesis RFC §5.K \
-             line 2487-2490 — the previous-key honor window cannot \
+             ({rotation_ms} ≤ {lifetime_doubled}). SCE Protocol-Synthesis RFC §synth-5-K \
+             — the previous-key honor window cannot \
              bridge a rotation, so handshakes near rotation boundaries \
              get spurious cookie rejection. Repair: raise \
              `key_rotation_s` to > `2 × cookie_lifetime_ms / 1000`, or \
@@ -2921,7 +2921,7 @@ pub enum DeployError {
         lifetime_doubled: u64,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2477-2479 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K verbatim
     /// (`deploy/session-arming-quota-vs-peer-table-invariant-violated`).
     /// `session_arming_quota × max_handshake_time_s > peer_table.capacity`.
     /// A slow legitimate handshake can be evicted under attack.
@@ -2930,8 +2930,8 @@ pub enum DeployError {
              `session_arming_quota: {session_arming_quota}` × \
              `stateless_accept.max_handshake_time_s: {max_handshake_time_s}` \
              > `stateless_accept.peer_table.capacity: {peer_table_capacity}` \
-             ({product} > {peer_table_capacity}). SCE Protocol-Synthesis RFC §5.K \
-             line 2477-2479 — a slow legitimate handshake can be \
+             ({product} > {peer_table_capacity}). SCE Protocol-Synthesis RFC §synth-5-K \
+             — a slow legitimate handshake can be \
              evicted under attack when the attacker churns the quota \
              faster than the per-peer table can absorb. Repair: raise \
              `peer_table.capacity` to ≥ {product}, or lower \
@@ -2947,7 +2947,7 @@ pub enum DeployError {
         product: u64,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2483-2486 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K verbatim
     /// (`deploy/stateless-accept-extern-not-whitelisted`). `hmac_extern`
     /// or `rng_extern` symbol not present in `sce_intrinsics_runtime`
     /// core whitelist AND not declared in any loaded `target_plugin`.
@@ -2958,8 +2958,8 @@ pub enum DeployError {
         "machine '{machine}': link '{link_name}' \
              `stateless_accept.{role}_extern: {extern_name}` not present \
              in the §5.I baseline intrinsics whitelist AND not declared \
-             in any loaded `target_plugin`. SCE Protocol-Synthesis RFC §5.K \
-             line 2483-2486 — `hmac_extern` and `rng_extern` symbols \
+             in any loaded `target_plugin`. SCE Protocol-Synthesis RFC §synth-5-K \
+             — `hmac_extern` and `rng_extern` symbols \
              must come from the baseline registry or a target-plugin \
              entry. Repair: spell the symbol exactly as it appears in \
              the baseline registry or add the symbol to a loaded \
@@ -2973,7 +2973,7 @@ pub enum DeployError {
         candidates: Vec<String>,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-N line 3077 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-N verbatim
     /// (`link/concurrent-count-exceeds-scheduler-slots`). MCU-only:
     /// the cooperative scheduler's per-tick slot ceiling is
     /// `floor(tick_period_us / per_link_budget_us)` (mirroring
@@ -2983,7 +2983,7 @@ pub enum DeployError {
     #[error(
         "machine '{machine}' (MCU): {link_count} links declared but the cooperative scheduler accommodates only {slot_count} per-tick slots \
          (`floor(tick_period_us {tick_period_us} / per_link_budget_us {per_link_budget_us}) = {slot_count}`). \
-         SCE Protocol-Synthesis RFC §5.N line 3077 — more links than the cooperative scheduler can accommodate. \
+         SCE Protocol-Synthesis RFC §synth-5-N — more links than the cooperative scheduler can accommodate. \
          Repair: raise `per_link_budget_us`, lower `tick_period_us`, or remove a link declaration from `machines.<m>.links`."
     )]
     LinkConcurrentCountExceedsSchedulerSlots {
@@ -2994,7 +2994,7 @@ pub enum DeployError {
         per_link_budget_us: u32,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-N line 3078 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-N verbatim
     /// (`link/per-link-budget-exceeds-tick-period`). The per-link
     /// budget must fit inside one cooperative tick:
     /// `per_link_budget_us > tick_period_us` (single-
@@ -3002,7 +3002,7 @@ pub enum DeployError {
     /// budget or raise tick period).
     #[error(
         "machine '{machine}': `scheduler.per_link_budget_us: {per_link_budget_us}` exceeds `scheduler.tick_period_us: {tick_period_us}`. \
-         SCE Protocol-Synthesis RFC §5.N line 3078 — a single link's budget cannot exceed the entire cooperative tick. \
+         SCE Protocol-Synthesis RFC §synth-5-N — a single link's budget cannot exceed the entire cooperative tick. \
          Repair: lower `per_link_budget_us` to ≤ `tick_period_us`, or raise `tick_period_us`."
     )]
     LinkPerLinkBudgetExceedsTickPeriod {
@@ -5779,7 +5779,7 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
             ],
         },
 
-        // ── §synth-5-K `links:` block (RFC §synth-5-K lines 2249-2557) ──
+        // ── §synth-5-K `links:` block (RFC §synth-5-K) ──
         DeployError::LinkDriverUnknown {
             machine,
             link_name,

@@ -4410,7 +4410,7 @@ pub fn compile_forge_with_deploy(
     // deploy.yaml `extern_symbols.target_plugin: <path>` (a
     // path-pointed YAML). Plugin entries extend
     // the §synth-5-I baseline registry; baseline-shadowing surfaces as
-    // `extern/target-plugin-symbol-conflict` (spec line 1869 verbatim).
+    // `extern/target-plugin-symbol-conflict` (§synth-5-I verbatim).
     // Absent deploy or absent extern_symbols ⇒ baseline-only registry,
     // matching the plugin-free baseline semantics.
     let plugin_symbols = match deploy {
@@ -4419,7 +4419,7 @@ pub fn compile_forge_with_deploy(
     };
 
     // C13 deferred-2: stateless_accept extern allowlist (SCE Protocol-Synthesis
-    // RFC §synth-5-K line 2483-2486). Single-doc path runs the same
+    // RFC §synth-5-K). Single-doc path runs the same
     // allowlist check the orchestrator runs, against the same composed
     // (baseline ∪ plugin_symbols) registry. Failure short-circuits
     // before parse so callers that hit `compile_forge_with_deploy`
@@ -4570,7 +4570,7 @@ pub fn compile_forge_with_deploy(
                     }
                 }
 
-                // ── C5 cache-policy validators (RFC §synth-5-E lines 1543-1545 + 1553) ──
+                // ── C5 cache-policy validators (RFC §synth-5-E) ──
                 //
                 // Four deploy-aware diagnostics keyed off `platform.has_dcache`
                 // / `platform.dcache_line_size` / `platform.has_speculative_prefetch`
@@ -4590,7 +4590,7 @@ pub fn compile_forge_with_deploy(
                     };
 
                     // (1) cache-policy: maintain | non-cacheable on a core
-                    //     declared `has_dcache: false` (spec line 1543).
+                    //     declared `has_dcache: false` (§synth-5-E).
                     if matches!(platform.has_dcache, Some(false)) {
                         if let Some(label_str) = policy_label {
                             return Err(Located::new(
@@ -4609,8 +4609,8 @@ pub fn compile_forge_with_deploy(
 
                     if pool.cache_policy == forge::model::CachePolicy::Maintain {
                         // (2) `dcache_line_size` must be a power of two, and
-                        //     (3) the pool's alignment must cover it (spec
-                        //     line 1544). Both fire only when the deploy
+                        //     (3) the pool's alignment must cover it (§synth-5-E).
+                        //     Both fire only when the deploy
                         //     declares `dcache_line_size`; a missing field
                         //     skips silently (it's a §synth-5-K completeness
                         //     rule).
@@ -4654,7 +4654,7 @@ pub fn compile_forge_with_deploy(
                                     None,
                                 ));
                             }
-                            // Spec line 1545 asked for a third check here —
+                            // §synth-5-E asked for a third check here —
                             // `slot_size % dcache_line_size != 0`. It is now
                             // unreachable and is not emitted: `<sce:alignment>`
                             // is a power of two, `<sce:slot-size>` is a whole
@@ -4671,7 +4671,7 @@ pub fn compile_forge_with_deploy(
 
                         // (4) `has_speculative_prefetch` REQUIRED when
                         //     `cache-policy: maintain` reaches a machine
-                        //     with `has_dcache: true` (spec line 1553).
+                        //     with `has_dcache: true` (§synth-5-E).
                         //     The field's value materially changes
                         //     correctness on M7+ cores; silent default
                         //     in either direction would violate
@@ -4696,7 +4696,7 @@ pub fn compile_forge_with_deploy(
         }
     }
 
-    // Forge-side anchor for spec §synth-5-D line 912
+    // Forge-side anchor for spec §synth-5-D
     // (`worker/scheduler-unsupported`). When a Worker doc compiles
     // against a resolved target machine, the machine MUST list it in
     // `machines.<m>.workers` so the cooperative scheduler can budget
@@ -4727,7 +4727,7 @@ pub fn compile_forge_with_deploy(
         }
     }
 
-    // C1: forge-side anchor for spec §synth-5-D line 909
+    // C1: forge-side anchor for spec §synth-5-D
     // (`timer/period-below-tick-rate`). When a Timer doc compiles
     // against a resolved cooperative-scheduler machine, the timer's
     // `<sce:period>` MUST be >= `scheduler.tick_period_us` so the
@@ -4769,7 +4769,7 @@ pub fn compile_forge_with_deploy(
 
         // ── Bounded-collection deploy-time capacity resolution ──
         //
-        // RFC §synth-5-L lines 2600-2602: `<sce:capacity source="deploy"
+        // RFC §synth-5-L: `<sce:capacity source="deploy"
         // key="machines.<m>.limits.<k>"/>` resolves at codegen time to
         // a per-language compile-time constant from the named limit
         // under `machines.<m>.limits:` in deploy.yaml. Fires
@@ -5039,7 +5039,7 @@ pub fn compile_forge_with_deploy(
     .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
 
     // C5 codegen-invariant guard: `pool/cache-pre-arm-invalidate-missing-on-speculative-core`
-    // (spec line 1552). When the resolved platform has
+    // (§synth-5-E). When the resolved platform has
     // `has_speculative_prefetch: true` AND the pool declares
     // `cache-policy: maintain`, the rendered source MUST contain a
     // `sce_dcache_invalidate_by_addr` call. The post-render scan
@@ -5095,7 +5095,7 @@ pub fn compile_forge_with_deploy(
 /// Failure mapping (one spec-verbatim code):
 ///
 /// - `BaselineConflict` → [`forge::error::ValidationError::ExternTargetPluginSymbolConflict`]
-///   (spec line 1869 verbatim).
+///   (§synth-5-I verbatim).
 /// - `ReadFile` / `Yaml` / `UnknownAbi` → [`forge::error::ForgeError::Io`]
 ///   (existing `io/filesystem` code). The plugin file lives outside
 ///   the SCXML pipeline; treating its load failures as I/O on the
@@ -5495,7 +5495,7 @@ pub struct ForgeCompileOptions {
     /// [`compile_scxml_with_imports`] alone: a forge document is never written
     /// against a feature model.
     pub features: Option<Vec<String>>,
-    /// SCE Protocol-Synthesis RFC §synth-5-C lines 802-833 + §synth-5-M lines 2788-2845
+    /// SCE Protocol-Synthesis RFC §synth-5-C + §synth-5-M
     /// (item C10) — sorted set of `<sce:link>` doc names whose
     /// orchestrator-resolved (deploy `domain_attrs.trust_class:
     /// session_arming` × machine source SCXML `Accepting.*`
@@ -5576,11 +5576,11 @@ pub struct ForgeCompileOptions {
 pub struct CachePlatformInfo {
     /// `true` for cores with speculative load / hardware prefetcher
     /// (Cortex-M7+, Cortex-A series). Drives the `free → dma-armed-rx`
-    /// pre-arm cache-invalidate edge per spec §synth-5-E lines 1189-1198 +
-    /// 1199-1212. Validation in `compile_forge_with_deploy` enforces
+    /// pre-arm cache-invalidate edge per spec §synth-5-E.
+    /// Validation in `compile_forge_with_deploy` enforces
     /// the field is set when `has_dcache=true` AND at least one
     /// `cache-policy: maintain` pool exists; missing config raises
-    /// `pool/speculative-prefetch-flag-missing` (spec line 1553).
+    /// `pool/speculative-prefetch-flag-missing` (§synth-5-E).
     pub has_speculative_prefetch: bool,
 }
 
@@ -5589,13 +5589,13 @@ pub struct CachePlatformInfo {
 /// — the BC render layer simply reads what it needs and raises
 /// `InvalidConfig` when a declared schema feature has no resolution.
 ///
-/// `capacity` covers spec lines 2600-2602: `<sce:capacity
+/// `capacity` covers §synth-5-L: `<sce:capacity
 /// source="deploy" key=...>` resolves to a `u32` value from
 /// `machines.<m>.limits.<k>`. For `<sce:capacity const="N">` the
 /// upstream populator copies the literal so the render layer treats
 /// both sources uniformly.
 ///
-/// `index_by_field_sce_type` covers spec line 2632: when
+/// `index_by_field_sce_type` covers §synth-5-L: when
 /// `<sce:index-by field="...">` is declared, the orchestrator
 /// extracts the abstract [`forge::model::SceType`] of that field
 /// from the resolved element-type doc (codec field type / procedure
@@ -5607,7 +5607,7 @@ pub struct CachePlatformInfo {
 /// dropping the emit.
 #[derive(Clone, Debug)]
 pub struct BoundedCollectionResolution {
-    /// Resolved capacity (spec lines 2588 + 2600-2602). For deploy-key
+    /// Resolved capacity (§synth-5-L). For deploy-key
     /// BCs this is the lookup result; for compile-const BCs this is
     /// the literal `<sce:capacity const="N">` value copied through
     /// for uniform render handling.
@@ -7302,10 +7302,10 @@ fn compile_document_set(
     //   1. `validate_links_cross_doc` (§synth-5-K) — every forge
     //      `<sce:link name=X>` must have a `deploy.machines.<n>.links.X`
     //      counterpart, and vice versa.
-    //   2. `validate_links_burst_invariants` (§synth-5-K lines 2506-2517) —
+    //   2. `validate_links_burst_invariants` (§synth-5-K) —
     //      RX pool drain capacity vs declared `burst_pps` per the
     //      cooperative tick window.
-    //   3. `validate_reassembly_cross_doc` (§synth-5-M lines 2963-3012) —
+    //   3. `validate_reassembly_cross_doc` (§synth-5-M) —
     //      slot_size vs mtu, reassembly fragment count, trust class,
     //      stage-copy WCET.
     //
@@ -7411,7 +7411,7 @@ fn compile_document_set(
         .map_err(|e| Located::new(e.into(), deploy_label, None, None))?;
 
         // C13 deferred-2: stateless_accept hmac_extern / rng_extern
-        // allowlist (SCE Protocol-Synthesis RFC §synth-5-K line 2483-2486). The
+        // allowlist (SCE Protocol-Synthesis RFC §synth-5-K). The
         // sorted union of §synth-5-I baseline + target_plugin-loaded symbols
         // is the closed candidate set. The orchestrator path loads
         // plugin_symbols here (mirroring `compile_forge_with_deploy`'s
@@ -7442,7 +7442,7 @@ fn compile_document_set(
 
         // ── link/inbound-event-queue-unsized (§synth-5-N) ──
         //
-        // SCE Protocol-Synthesis RFC §synth-5-N line 3079 verbatim — for every link
+        // SCE Protocol-Synthesis RFC §synth-5-N verbatim — for every link
         // carrying `<sce:inbound>` events, the build must observe an
         // event-queue capacity binding from one of two sources:
         // SCXML per-instance `sce:capacity="N"` on the
@@ -7949,7 +7949,7 @@ fn compile_document_set(
 
     // ── Per-machine concurrency artifacts (§synth-5-N) ──
     //
-    // SCE Protocol-Synthesis RFC §synth-5-N lines 3058-3072. Iterate
+    // SCE Protocol-Synthesis RFC §synth-5-N. Iterate
     // `deploy.machines` and emit per-machine AP `LinkBus` + MCU
     // round-robin scheduler artifacts alongside the per-doc outputs
     // above. The emit fires only on Rust + C11 and
@@ -9481,7 +9481,7 @@ fn validate_and_enrich_imports(
             if let forge::model::ForgeDocument::Queue(qm) = &doc {
                 ctx.queue_consumers_many = qm.consumers == forge::model::QueueCardinality::Many;
             }
-            // RFC §synth-5-A line 311 + §synth-5-L line 2659-2664 (C7-lowering
+            // RFC §synth-5-A + §synth-5-L (C7-lowering
             // 2026-05-13): bounded-collection imports carry their
             // element-type snake form forward so the algorithm-over-BC
             // iter emit can name the codec's `<element_snake>_t`
@@ -10323,7 +10323,7 @@ fn validate_worker_outbox_references(
 
         // Decompose `<owner>.<suffix>` per the strict-suffix shape.
         // `split_once` on `.` yields the first dot's left/right pair,
-        // matching spec line 895's `session_fsm.inbox` form. A
+        // matching §synth-5-D's `session_fsm.inbox` form. A
         // missing dot routes to suffix-invalid with empty suffix —
         // the strict-suffix rule rejects bare `<owner>` ("bare owner"
         // was rejected as a deprecated-on-arrival form).
@@ -10404,8 +10404,8 @@ fn validate_worker_outbox_references(
 /// SCE Protocol-Synthesis RFC §synth-5-L — parse a
 /// `<sce:capacity source="deploy" key>` body into its
 /// `(machine_segment, limit_name)` components, matching the
-/// `machines.<machine>.limits.<limit>` shape from spec line 2587 +
-/// 2600-2602. Returns `None` when the key has fewer than four
+/// `machines.<machine>.limits.<limit>` shape from §synth-5-L.
+/// Returns `None` when the key has fewer than four
 /// dot-separated segments OR doesn't start with `machines.` / contain
 /// `.limits.`, signalling the validator to silent-skip
 /// (malformed keys are tolerated at this layer
@@ -10716,7 +10716,7 @@ fn broadcast_log_target_atomics(
 /// the abstract [`forge::model::SceType`] of that field. Each
 /// backend's render fn converts the abstract type to its language-
 /// specific string at codegen time via the existing `rust_type` /
-/// SCE Protocol-Synthesis RFC §synth-5-C line 806 — `Accepting.*` substate
+/// SCE Protocol-Synthesis RFC §synth-5-C — `Accepting.*` substate
 /// presence walk over an `SCXMLModel`. The session-FSM canonical state
 /// shape (`docs/session-fsm.md` §2.6, §2.7) names the accept-side
 /// states `Accepting`, `Accepting.AwaitingInitSyn`,
@@ -12117,7 +12117,7 @@ fn discover_stateful_member_methods(
         | ForgeDocument::BufferPool(_)
         | ForgeDocument::Worker(_)
         // RFC §synth-5-L BoundedCollection: methods insert/remove/get/
-        // find_by_index/iter/len/capacity per spec lines 2626-2636 are
+        // find_by_index/iter/len/capacity per §synth-5-L are
         // emitted by the bounded-collection codegen. Until the first
         // `<sce:call alias.insert(...)>` consumer surfaces, member
         // method discovery returns empty.
@@ -12509,7 +12509,7 @@ pub struct DeployMutationError {
 /// to influence codegen — its whole contract is to be visible.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeployFacts {
-    /// SCE Protocol-Synthesis RFC, synth-5-E lines 1409-1429 — the analyzer this
+    /// SCE Protocol-Synthesis RFC, synth-5-E — the analyzer this
     /// deployment declares it relies on. `None` when unstated, which is
     /// the common case and carries no meaning beyond "unstated".
     pub static_analyzer: Option<mesh::deploy::StaticAnalyzer>,
@@ -13461,7 +13461,7 @@ pub fn inject_server_model_mutations(
 /// to a model whose per-instance `<scxml sce:capacity="N">` is
 /// absent.
 ///
-/// Resolution rule (spec line 2010):
+/// Resolution rule (§synth-5-J-2):
 ///   - per-instance attribute wins (`model.event_queue_capacity`
 ///     already set by parser ⇒ this function is a no-op),
 ///   - fallback to deploy.yaml `default_event_queue_capacity` when
@@ -14342,7 +14342,7 @@ fn validate_no_std_compatibility_impl(
         .map(str::to_string)
         .unwrap_or_else(|| document.clone());
 
-    // SCE Protocol-Synthesis RFC §synth-5-J-2 lines 2006-2011: the
+    // SCE Protocol-Synthesis RFC §synth-5-J-2: the
     // no_std variant has zero alloc dependency. Filesystem-coupled
     // helpers in `backends/rust/runtime/src/helpers/datamodel_init.rs` are
     // gated to `!no_std`; reject `<data src="...">` up-front so the
@@ -15225,7 +15225,7 @@ mod tests {
     }
 
     /// SCE Protocol-Synthesis RFC §synth-5-C: `<sce:link-class>` body text
-    /// outside the closed enum (RFC §synth-5-C lines 765-771 — `udp` /
+    /// outside the closed enum (RFC §synth-5-C — `udp` /
     /// `tcp` / `serial` / `websocket` / `raw_eth`) is caught by the
     /// XSD `linkClassType` enumeration in the default pipeline,
     /// surfacing as `xml/schema-validation` to the author. The
@@ -15325,7 +15325,7 @@ mod tests {
 
     /// SCE Protocol-Synthesis RFC §synth-5-C: `<sce:link-class>` must be admitted by
     /// the deploy-resolved `platform.os`. The strict-literal matrix at
-    /// [`forge::model::LinkClass::admits_os`] mirrors RFC §synth-5-C lines 765-771
+    /// [`forge::model::LinkClass::admits_os`] mirrors RFC §synth-5-C
     /// — `serial` admits `bare_metal` only. Compiling an `udp_scout`-style
     /// link with `<sce:link-class>serial</sce:link-class>` against a
     /// `platform: { class: ap, os: linux }` machine raises
@@ -17608,8 +17608,8 @@ topology:
     /// green.
     ///
     /// Driven off `TRANSITIONS` rather than a list of names, so an
-    /// edge added under the §synth-5-E FSM extension policy (lines
-    /// 1166-1180) fails here until both templates render it.
+    /// edge added under the §synth-5-E FSM extension policy
+    /// fails here until both templates render it.
     #[test]
     fn every_declared_fsm_edge_reaches_both_backends() {
         use crate::forge::buffer_pool_fsm as fsm;
@@ -17709,7 +17709,7 @@ topology:
     ///
     /// Driven off `STATES` and `SlotState::publishes_bus_address`
     /// rather than a list of names, so a bus master added under the
-    /// §synth-5-E FSM extension policy (lines 1166-1180) fails here
+    /// §synth-5-E FSM extension policy fails here
     /// until both templates publish its address too. The constness is
     /// checked alongside the name because a TX accessor handing back a
     /// writable pointer is the same defect one layer down.
@@ -17829,7 +17829,7 @@ topology:
     /// A well-formed `<sce:kind="buffer-pool">` document → Rust
     /// generator emits a `<Pascal>` struct owning a `[[u8; SLOT_SIZE];
     /// SLOT_COUNT]` storage table + per-slot `slot_states` array +
-    /// phantom-typed `Slot<S>` API per spec §synth-5-E lines 1232-1237 +
+    /// phantom-typed `Slot<S>` API per spec §synth-5-E +
     /// SECTION / ALIGNMENT / CACHE_POLICY constants. Asserts the
     /// load-bearing tokens so codegen drift fails the build.
     #[test]
@@ -17879,8 +17879,8 @@ topology:
             "CACHE_POLICY constant must round-trip the policy enum; full source:\n{body}",
         );
         // γ: STATE_COUNT / TRANSITION_COUNT mirror
-        // forge::buffer_pool_fsm constants (7 + 11 per §synth-5-E lines
-        // 1129-1135 / 1141-1156). Drift between the IR table and
+        // forge::buffer_pool_fsm constants (7 + 11 per §synth-5-E).
+        // Drift between the IR table and
         // the emitted constants would mean the generator and
         // template disagree on the FSM contract.
         assert!(
@@ -17900,11 +17900,11 @@ topology:
         // surface it had before the book.
         assert!(
             body.contains("pub fn pool_acquire_for_encode(&mut self) -> Option<Slot<CpuMut>>"),
-            "must emit phantom-typed acquire surface (spec §5.E line 1233); full source:\n{body}",
+            "must emit phantom-typed acquire surface (§synth-5-E); full source:\n{body}",
         );
         assert!(
             body.contains("pub fn link_arm_rx(&mut self) -> Option<Slot<DmaArmedRx>>"),
-            "must emit phantom-typed RX-arm surface (spec §5.E line 1236); full source:\n{body}",
+            "must emit phantom-typed RX-arm surface (§synth-5-E); full source:\n{body}",
         );
         assert!(
             body.contains("impl Slot<CpuMut, ()>"),
@@ -17916,7 +17916,7 @@ topology:
         );
         assert!(
             body.contains("pub fn pool_return(self, pool: &mut RxPoolSram1)"),
-            "must emit consuming pool_return on Slot<CpuMut> (spec §5.E line 1234); full source:\n{body}",
+            "must emit consuming pool_return on Slot<CpuMut> (§synth-5-E); full source:\n{body}",
         );
         assert!(
             body.contains("impl Slot<CpuRef, ()>"),
@@ -18640,8 +18640,7 @@ topology:
             "storage shape must be SLOT_COUNT alignment-carrying slots; full header:\n{header}",
         );
         // γ: STATE_COUNT / TRANSITION_COUNT macros mirror the
-        // forge::buffer_pool_fsm IR module (7 + 11 per §synth-5-E lines
-        // 1129-1135 / 1141-1156).
+        // forge::buffer_pool_fsm IR module (7 + 11 per §synth-5-E).
         assert!(
             header.contains("#define RX_POOL_SRAM1_STATE_COUNT ((size_t)7)"),
             "STATE_COUNT macro must mirror forge::buffer_pool_fsm::STATE_COUNT; full header:\n{header}",
@@ -18651,7 +18650,7 @@ topology:
             "TRANSITION_COUNT macro must mirror forge::buffer_pool_fsm::TRANSITION_COUNT; full header:\n{header}",
         );
         // ε: the seven-state FSM enum + tag-checked handle struct
-        // (spec §synth-5-E lines 1129-1135 / 1239-1242) now live in
+        // (spec §synth-5-E) now live in
         // `<sce/sample.h>` (sce-c-runtime Tier 1 INTERFACE). The
         // per-pool emit pulls them in transitively so downstream code
         // compiling against just `<pool>.h` still sees the canonical
@@ -18674,20 +18673,20 @@ topology:
             ),
             "the pool over its own storage keeps one state per slot; full header:\n{header}",
         );
-        // γ: tag-checked author API per spec §synth-5-E lines 1232-1242.
+        // γ: tag-checked author API per spec §synth-5-E.
         assert!(
             header.contains("static inline sce_slot_handle_t rx_pool_sram1_pool_acquire_for_encode(void)"),
-            "must emit pool_acquire_for_encode tag-checked surface (spec §5.E line 1233); full header:\n{header}",
+            "must emit pool_acquire_for_encode tag-checked surface (§synth-5-E); full header:\n{header}",
         );
         assert!(
             header.contains("static inline sce_slot_handle_t rx_pool_sram1_link_arm_rx(void)"),
-            "must emit link_arm_rx tag-checked surface (spec §5.E line 1236); full header:\n{header}",
+            "must emit link_arm_rx tag-checked surface (§synth-5-E); full header:\n{header}",
         );
         assert!(
             header.contains(
                 "static inline bool rx_pool_sram1_link_arm_tx(sce_slot_handle_t *handle)"
             ),
-            "must emit tag-checked link_arm_tx (spec §5.E line 1235); full header:\n{header}",
+            "must emit tag-checked link_arm_tx (§synth-5-E); full header:\n{header}",
         );
         // The pool over its own storage has no book, no run-time count and no
         // index: no static of the lending type, and no function of it but the
@@ -18734,13 +18733,13 @@ topology:
             header.contains(
                 "static inline bool rx_pool_sram1_pool_return(sce_slot_handle_t *handle)"
             ),
-            "must emit tag-checked pool_return (spec §5.E line 1234); full header:\n{header}",
+            "must emit tag-checked pool_return (§synth-5-E); full header:\n{header}",
         );
 
-        // Linker fragment — RFC §synth-5-E lines 1031-1086 contract.
+        // Linker fragment — RFC §synth-5-E contract.
         assert!(
             ld.contains(".sram1_rx_pool_sram1 (NOLOAD) : ALIGN(32)"),
-            "SECTIONS entry must carry explicit ALIGN(N) per §5.E lines 1031-1086; full ld:\n{ld}",
+            "SECTIONS entry must carry explicit ALIGN(N) per §synth-5-E; full ld:\n{ld}",
         );
         assert!(
             ld.contains("KEEP(*(.sram1_rx_pool_sram1*))"),
@@ -18751,7 +18750,7 @@ topology:
             "MEMORY region directive must uppercase the section name; full ld:\n{ld}",
         );
         // The sentinel has to sit *inside* the output section body
-        // (§synth-5-E lines 1059-1064). Written after the closing brace it
+        // (§synth-5-E). Written after the closing brace it
         // advances only the location counter, which a `> SRAM1`
         // successor ignores in favour of the region cursor — it would
         // link clean and constrain nothing.
@@ -18784,7 +18783,7 @@ topology:
         assert!(
             sentinel < body_close,
             "inter-pool sentinel must sit inside the output section body, \
-             before `}} > SRAM1`, per §5.E lines 1059-1064; full ld:\n{ld}",
+             before `}} > SRAM1`, per §synth-5-E; full ld:\n{ld}",
         );
     }
 
@@ -18857,7 +18856,7 @@ topology:
 /* C5: cache-policy: maintain emits sce_dcache_*_by_addr calls in
  * link_arm_tx + link_arm_rx. Provide host-side no-op stubs so the
  * gcc link finds the symbols. On bare-metal targets these come from
- * sce_intrinsics_runtime per spec §synth-5-I lines 1724-1728. */
+ * sce_intrinsics_runtime per spec §synth-5-I. */
 void sce_dcache_clean_by_addr(const void *start, size_t len) {
     (void)start; (void)len;
 }
@@ -18894,7 +18893,7 @@ int main(void) {
 
     /* Runtime seam: the slot armed above is still out of the pool.
        Drive it home through the peripheral-start and RX-completion
-       edges the driver owns (spec lines 1149-1150). Before the seam
+       edges the driver owns (§synth-5-E). Before the seam
        was emitted this was impossible and the loop below would spin
        the pool down to zero and stay there. */
     if (!rx_pool_sram1_over_dma_start_rx(&pool, &r)) return 9;
@@ -19063,7 +19062,7 @@ int main(void) {
             // same suppression neutralises the `SCE_CONSUMABLE`
             // whole-struct attribute on `sce_sample_t` from
             // `<sce/sample.h>` — the typestate family is silently-
-            // inert on host gcc per §synth-5-E lines 1444-1453.
+            // inert on host gcc per §synth-5-E.
             .arg("-D__attribute__(x)=")
             .arg("-I")
             .arg(&tmp)
@@ -19248,7 +19247,7 @@ int main(void) {
 
     /* Runtime seam: the slot armed above is still out of the pool.
        Drive it home through the peripheral-start and RX-completion
-       edges the driver owns (spec lines 1149-1150). Before the seam
+       edges the driver owns (§synth-5-E). Before the seam
        was emitted this was impossible and the loop below would spin
        the pool down to zero and stay there. */
     if (!rx_pool_sram1_dma_start_rx(&r)) return 9;
@@ -19917,7 +19916,7 @@ topology:
         );
     }
 
-    /// SCE Protocol-Synthesis RFC §synth-5-E lines 1059-1064: the inter-pool
+    /// SCE Protocol-Synthesis RFC §synth-5-E: the inter-pool
     /// sentinel is *linked*, not grepped.
     ///
     /// The spec's claim is a placement claim — the sentinel constrains
@@ -19949,7 +19948,7 @@ topology:
         let Some(cc) = crate::toolchain::require_or_skip(
             "gcc",
             "compile the buffer-pool storage table so the linker has a \
-             `.section` input to place (spec §synth-5-E lines 1059-1064)",
+             `.section` input to place (spec §synth-5-E)",
         ) else {
             return;
         };
@@ -20150,7 +20149,7 @@ SECTIONS {{
     /// padding sentinel).
     /// The `mem/inter-pool-padding-not-emitted` self-check inspects
     /// the rendered linker fragment for the `. = ALIGN(N);` sentinel
-    /// (§synth-5-E lines 1059-1064). In normal use the template always
+    /// (§synth-5-E). In normal use the template always
     /// emits the sentinel — the diagnostic exists to catch a future
     /// template edit that drops it. This force-fixture drives the
     /// invariant check directly with a synthesized broken fragment
@@ -20193,7 +20192,7 @@ SECTIONS {{
             d.message,
         );
         assert!(
-            d.message.contains("§5.E lines 1059-1064"),
+            d.message.contains("§synth-5-E"),
             "message must cite the spec anchor; got {}",
             d.message,
         );
@@ -20247,7 +20246,7 @@ SECTIONS {{
             d.message,
         );
         assert!(
-            d.message.contains("§5.E lines 1276-1346"),
+            d.message.contains("§synth-5-E"),
             "message must cite the spec anchor; got {}",
             d.message,
         );
@@ -20266,15 +20265,15 @@ SECTIONS {{
     /// reported "no Clang" and skipped the whole typestate axis.
     ///
     /// A miss still skips rather than fails — the gcc compile-check
-    /// above already covers the silently-inert path mandated by spec
-    /// lines 1444-1453 — unless `SCE_REQUIRE_TOOLS` is set, which a CI
+    /// above already covers the silently-inert path mandated by §synth-5-E
+    /// — unless `SCE_REQUIRE_TOOLS` is set, which a CI
     /// lane uses to assert this axis actually ran.
     #[cfg(test)]
     fn locate_clang_binary() -> Option<std::path::PathBuf> {
         crate::toolchain::require_or_skip(
             "clang",
             "check that the typestate attribute family stays inert in C \
-             (spec lines 1444-1453)",
+             (§synth-5-E)",
         )
     }
 
@@ -20460,7 +20459,7 @@ int main(void) {
 
     /// SCE Protocol-Synthesis RFC §synth-5-E: the silently-inert axis.
     /// On non-Clang toolchains the typestate attribute family (per
-    /// `<sce/sample.h>`) expands to empty per spec lines 1444-1453;
+    /// `<sce/sample.h>`) expands to empty per §synth-5-E;
     /// the emitted pool header + transitively pulled-in sample.h must
     /// still compile under host gcc with strict flags including
     /// `-Werror` so a hypothetical extension that emits a stray
@@ -20577,7 +20576,7 @@ int main(void) { (void)0; return 0; }
              builds inherit the typestate attribute family + \
              sce_sample_t; missing this is the codegen-invariant violation \
              pool/sample-typestate-attributes-disabled guards against \
-             (RFC §5.E lines 1276-1346)",
+             (RFC §synth-5-E)",
         );
     }
 
@@ -21057,7 +21056,7 @@ int main(void) {
             // header's `#warning` (Clang-detected + attributes
             // unavailable) only fires under Clang, so gcc compiles
             // cleanly. The empty-macro path is the silently-inert
-            // typestate surface the spec calls out at lines 1444-1453.
+            // typestate surface the spec calls out in §synth-5-E.
             .arg("-I")
             .arg(&include_dir)
             .arg(&driver_path)
@@ -21079,7 +21078,7 @@ int main(void) {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    /// SCE Protocol-Synthesis RFC §synth-5-E lines 1367-1378 + 1462-1484:
+    /// SCE Protocol-Synthesis RFC §synth-5-E:
     /// the runtime ownership boundary is compiled AND RUN under
     /// gcc, so the assertions are about behaviour rather than about
     /// text appearing in a header.
@@ -21144,7 +21143,7 @@ static inline sce_sample_t borrow_over(uint8_t *buf, size_t len, sce_slot_state_
     /* Pin the spec's value, not the macro's own definition. Comparing
        the buffer against SCE_OWNERSHIP_POISON_BYTE alone would let a
        changed macro rewrite both sides of the check and stay green. */
-    _Static_assert(SCE_OWNERSHIP_POISON_BYTE == 0xDE, "spec line 1371 fixes the poison byte at 0xDE");
+    _Static_assert(SCE_OWNERSHIP_POISON_BYTE == 0xDE, "§synth-5-E fixes the poison byte at 0xDE");
     uint8_t buf[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
     sce_sample_t s = borrow_over(buf, sizeof buf, SCE_SLOT_CPU_REF);
     sce_ownership_scope_t sc = sce_ownership_callback_enter(&s);
@@ -21273,7 +21272,7 @@ static inline sce_sample_t borrow_over(uint8_t *buf, size_t len, sce_slot_state_
         }
     }
 
-    /// SCE Protocol-Synthesis RFC §synth-5-E lines 1462-1484, with
+    /// SCE Protocol-Synthesis RFC §synth-5-E, with
     /// docs/adr/0110 D2: the host's definition of the ownership seam
     /// (`backends/c/runtime/posix/ownership.c`) writes the violation to
     /// `stderr` and aborts, in a release build as in a debug one, so the
@@ -21442,7 +21441,7 @@ static inline sce_sample_t borrow_over(uint8_t *buf, size_t len, sce_slot_state_
         }
     }
 
-    /// SCE Protocol-Synthesis RFC §synth-5-E lines 1462-1484, with
+    /// SCE Protocol-Synthesis RFC §synth-5-E, with
     /// docs/adr/0110 D1 and D2: on a freestanding target the ownership
     /// boundary references the seam and nothing of a hosted library, so a
     /// deployment that defines the seam links with no C library at all,
@@ -21565,7 +21564,7 @@ void _start(void) {
         }
     }
 
-    /// SCE Protocol-Synthesis RFC §synth-5-E lines 1349-1365: the
+    /// SCE Protocol-Synthesis RFC §synth-5-E: the
     /// analyzer annotations carried by
     /// `backends/c/runtime/include/sce/sample.h` must be exactly what
     /// `forge::ownership_contract` renders — checked in both

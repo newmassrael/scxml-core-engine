@@ -6,7 +6,7 @@ import Testing
 @testable import StaticDatamodelMachines
 
 // A Swift algorithm that imports a bounded collection takes it as a parameter and walks its occupied slots in the
-// order the collection is walked (RFC section synth-5-A line 311, item C7), run here over the committed unit
+// order the collection is walked (RFC section synth-5-A, item C7), run here over the committed unit
 // `AlgorithmBcIterMinimal.swift`, generated from `tests/forge/resources/algorithm_bc_iter_minimal.scxml` beside the
 // collection `LocalSubTable` and the codec it holds. The algorithm answers `0` when an element's `callback_id` is the
 // target and `0xFFFF` when none is, which the document's two `<sce:return>`s say.
