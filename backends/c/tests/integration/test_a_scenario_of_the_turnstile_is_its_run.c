@@ -4,8 +4,9 @@
 // Each scenario of the properties judge's turnstile, replayed by the C11 lane
 // (docs/adr/0115, D15 and the converse of D8). A scenario is the run TLC gave
 // of a violation or a witness, with the events its environment put on the
-// external queue; this program gives the machine those events, on a manual
-// clock, with its trace port on, and holds the run the port is told to the
+// external queue and the data each carries; this program gives the machine
+// those events, on a manual clock, with its trace port on, and holds the run
+// the port is told to the
 // recorded run `<name>.c11.json` beside the scenario, in the scenario's own
 // directory, byte for byte (run_trace_recording.h). `sce_build::formal::replay` judges each recorded
 // run to be the scenario's, step for step, as it judges the Rust lane's.
@@ -129,14 +130,6 @@ static int replay(const char *path) {
             bad = 1;
             break;
         }
-        if (input->has_data) {
-            // The turnstile's events carry no data (docs/adr/0156, D17), and
-            // this harness gives its machine none to replay one that does.
-            (void)fprintf(stderr, "scenario: FAIL - %s: `%s` carries data, which the turnstile takes none of\n", name,
-                          input->event);
-            bad = 1;
-            break;
-        }
         if (input->kind == SCENARIO_ARRIVE) {
             turnstile_event_t event;
             if (!turnstile_resolve_event_by_name(input->event, &event)) {
@@ -147,6 +140,9 @@ static int replay(const char *path) {
             turnstile_event_with_meta_t meta;
             memset(&meta, 0, sizeof(meta));
             meta.event = event;
+            // docs/adr/0156, D17: the event carries the data the scenario gives
+            // it, the JSON its delivery reads; one that carries none is given none.
+            meta.data = input->has_data ? input->data : NULL;
             turnstile_raise_external(&sm, &meta);
             turnstile_step(&sm);
         } else {

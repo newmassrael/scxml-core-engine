@@ -12,8 +12,8 @@
 // member a harness needs, `inputs`, and steps over every other member whole,
 // whatever its order. It refuses, rather than replay in part, an input with a
 // member the form does not have or without one it has, and more inputs than it
-// holds. An input's `data` (docs/adr/0156, D17) it reads as whether there is
-// any: a harness that gives its machine none refuses an input that carries some.
+// holds. An input's `data` (docs/adr/0156, D17) it keeps as the JSON text it is,
+// the data its event's delivery carries, and none where it is null.
 
 #ifndef SCE_C_TESTS_SCENARIO_INPUTS_H
 #define SCE_C_TESTS_SCENARIO_INPUTS_H
@@ -25,6 +25,8 @@
 
 #define SCENARIO_INPUTS_MAX 64u
 #define SCENARIO_EVENT_CAP 128u
+// Room for the data of one event, as the scenario writes it.
+#define SCENARIO_DATA_CAP 1024u
 // Room for a whole scenario: the turnstile's are under 8 KiB.
 #define SCENARIO_TEXT_CAP 262144u
 // How deep the members a reader steps over may nest: a run trace is four deep.
@@ -42,6 +44,8 @@ typedef struct {
     char event[SCENARIO_EVENT_CAP];
     // Whether its event carries data: its `data` is a value and not null.
     bool has_data;
+    // That value, the JSON text the scenario writes it as, when it has one.
+    char data[SCENARIO_DATA_CAP];
 } scenario_input_t;
 
 typedef struct {
@@ -169,6 +173,7 @@ static bool scenario_input(scenario_cursor_t *c, scenario_input_t *input) {
     bool event = false;
     bool data = false;
     input->has_data = false;
+    input->data[0] = '\0';
     if (scenario_take(c, '}')) {
         return false;
     }
@@ -206,7 +211,15 @@ static bool scenario_input(scenario_cursor_t *c, scenario_input_t *input) {
             if (!scenario_skip(c, 1)) {
                 return false;
             }
-            input->has_data = !((size_t)(c->at - from) == 4u && memcmp(from, "null", 4u) == 0);
+            const size_t len = (size_t)(c->at - from);
+            input->has_data = !(len == 4u && memcmp(from, "null", 4u) == 0);
+            if (input->has_data) {
+                if (len >= sizeof(input->data)) {
+                    return false;
+                }
+                memcpy(input->data, from, len);
+                input->data[len] = '\0';
+            }
             data = true;
         } else {
             return false;
