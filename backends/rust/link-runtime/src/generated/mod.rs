@@ -7,6 +7,10 @@
 //! Each module is one document; they name one another as siblings
 //! (`super::tx_result`), which is why they share this parent.
 
+pub mod close_cause;
+pub mod close_reason;
+pub mod closed;
 pub mod init_outcome;
 pub mod link_tx;
+pub mod tx_outcome;
 pub mod tx_result;
