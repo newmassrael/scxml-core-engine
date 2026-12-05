@@ -89,6 +89,8 @@ Promise == INSTANCE AppendixD WITH
     DoneParallel <- TRUE,
     RunToCompletion <- TRUE,
     ExitOneByOne <- TRUE,
+    EntryUpToActive <- TRUE,
+    HistoryEntryInactive <- TRUE,
     BoundInBytes <- TRUE,
     AdditionChecked <- TRUE,
     TruncatedQuotient <- TRUE,
