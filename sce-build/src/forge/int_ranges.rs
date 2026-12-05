@@ -2607,8 +2607,8 @@ mod tests {
     /// An index one below a length, read where a guard holds the length above
     /// 0, reads inside its collection: the index is judged by what a store of
     /// it would record, and its range says it is at least 0. The length itself
-    /// is not below the length, and a guard that leaves the length possibly 0
-    /// leaves the index possibly below 0.
+    /// is not below the length, and where a guard leaves the length possibly 0,
+    /// `n - 1` can leave its type before it is read as an index.
     #[test]
     fn an_index_one_below_a_length_a_guard_holds_above_zero_is_proven() {
         let run = |guard: &str, read: &str| {
@@ -2632,12 +2632,9 @@ mod tests {
             "the length itself is not below the length"
         );
         assert_eq!(
-            run("s < 1", "a[n - 1]")
-                .into_iter()
-                .filter(|(_, kind)| *kind == HazardKind::IndexOutOfRange)
-                .collect::<Vec<_>>(),
-            vec![("a[n - 1]".to_string(), HazardKind::IndexOutOfRange)],
-            "a guard that leaves the length possibly 0 proves nothing"
+            run("s < 1", "a[n - 1]"),
+            vec![("a[n - 1]".to_string(), HazardKind::Overflow)],
+            "where the length can be 0, `n - 1` can leave its type"
         );
     }
 
