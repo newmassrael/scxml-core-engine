@@ -6,7 +6,8 @@
 //! generates algorithms (SCE_FORGE.md section 4.12, "Records").
 //!
 //! The field is lent as the body reads it in a comparison: `t.label.as_str()` in
-//! Rust, the buffer's `data` in C, the language's own string elsewhere. The
+//! Rust (sliced whole in the expression form, as every text handed to a
+//! `string` parameter is), the buffer's `data` in C, the language's own string elsewhere. The
 //! parameter states no bound, so the bound is the callee's to hold, as it is for
 //! any text it is lent. A record's text read as any other value (a local, a
 //! concatenation handed to the parameter) stays refused.
@@ -106,11 +107,15 @@ fn every_backend_lends_a_records_text_to_a_string_parameter() {
         match generated(&path, language) {
             Ok(output) if language == Language::Rust => {
                 let text: String = output.files.into_iter().map(|(_, text)| text).collect();
-                let lent = text.matches("(t.label.as_str())").count();
-                assert!(
-                    lent >= 2,
-                    "the Rust lends the text in both forms, {lent} found:\n{text}"
-                );
+                // The expression form lends the `&str` as every text handed to a
+                // `string` parameter is lent, sliced whole; the statement form
+                // hands the rename as the body reads it.
+                for lent in ["(&t.label.as_str()[..])", "(t.label.as_str())"] {
+                    assert!(
+                        text.contains(lent),
+                        "the Rust does not lend the text as `{lent}`:\n{text}"
+                    );
+                }
             }
             Ok(_) => {}
             Err(refusal) => refused.push(format!("{language:?}: {}", refusal.error)),

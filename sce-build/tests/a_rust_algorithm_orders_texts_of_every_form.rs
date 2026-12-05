@@ -35,6 +35,11 @@
 //!   bounded text a machine writes, lowered, spliced, compiled and run.
 //!   Before, `flag ? word : above` was `if flag { word } else { above }`, a
 //!   `&str` arm beside a `String` one (E0308).
+//! * A text of any form handed to a `string` parameter, a `&str`, is lent
+//!   whole, in an expression and with `<sce:call>`. Before, a `String` local
+//!   or a concatenation was handed as the `String` it is (E0308). Each pair of
+//!   the four forms is handed to `probe_same` both ways, and each pair of the
+//!   five to the spliced program's `same`, compiled and run.
 
 mod common;
 
@@ -45,7 +50,7 @@ use std::process::Command;
 use sce_build::forge::expr::{
     transpile_into, transpile_into_copied, transpile_into_owned, ExprTarget,
 };
-use sce_build::forge::types::{InferredType, TypeCtx};
+use sce_build::forge::types::{FuncSig, InferredType, TypeCtx};
 use sce_build::generator::{GeneratedOutput, Language};
 use sce_build::ForgeCompileOptions;
 
@@ -229,11 +234,24 @@ const SAME: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// The condition that holds when `left` and `right`, handed as they are to the
+/// two `string` parameters of `same` (`probe_same` or the spliced program's
+/// own), are judged otherwise than [`holds`] judges their `===`.
+fn lent_to_same(left: &Form, right: &Form, same: &str) -> String {
+    let call = format!("{same}({}, {})", left.written, right.written);
+    if holds("===", left.value, right.value) {
+        format!("!{call}")
+    } else {
+        call
+    }
+}
+
 /// Each pair of [`algorithm_pairs`] chosen in every place an algorithm's body
 /// reads a value but the return: the number of the first that answers
 /// otherwise than the text chosen, or 0. Each pair is read by
 /// [`choice_conditions`], assigned to the local `held`, and handed to
-/// `probe_same` as an argument.
+/// `probe_same` as an argument; and each form of the pair is handed as it is
+/// to `probe_same`, in an expression and with `<sce:call>`.
 fn picking() -> String {
     let mut body = String::from("    <sce:var name=\"held\" type=\"string[16]\" init=\"''\"/>\n");
     let mut number = 0;
@@ -255,6 +273,12 @@ fn picking() -> String {
         ));
         wrong_where(&mut body, &format!("held !== {want}"));
         wrong_where(&mut body, &format!("!Same({choice}, {want})"));
+        wrong_where(&mut body, &lent_to_same(left, right, "Same"));
+        body.push_str(&format!(
+            "    <sce:call target=\"Same\" args=\"{}, {}\"/>\n",
+            attribute(left.written),
+            attribute(right.written)
+        ));
     }
     body.push_str("    <sce:return expr=\"0\"/>\n");
     algorithm(
@@ -442,6 +466,33 @@ fn every_conditional_of_two_texts_is_one_type_where_it_is_read() {
     );
 }
 
+/// A text handed to a `string` parameter is lent whole, whatever form it takes,
+/// in an expression and with `<sce:call>`: a `String` local or a concatenation
+/// was handed as the `String` it is (E0308). Turns red where
+/// `emit_rust_argument` or the `string` arm of `transpile_argument`
+/// (`sce-build/src/forge/expr.rs`) hands the text as it is.
+#[test]
+fn every_text_is_lent_to_a_string_parameter() {
+    let dir = fixture(&documents());
+    let (_, text) = unit(&dir.path().join("probe_pick.scxml"));
+    let code = compact(&text);
+    for held in [
+        // A local and a concatenation, in an expression and with `<sce:call>`.
+        "(&above[..],&format!(\"{}{}\",word,\"~\")[..])",
+        // A parameter and a literal.
+        "(&word[..],\"rc.1\")",
+    ] {
+        assert!(
+            code.matches(held).count() >= 2,
+            "`{held}` is not lent in both forms of the call:\n{text}"
+        );
+    }
+    assert!(
+        !code.contains("(above,"),
+        "a `String` local is handed to a `&str` parameter as it is:\n{text}"
+    );
+}
+
 /// What the program of the generated crate prints: the answer of each call
 /// [`generated_program`] makes, separated by spaces.
 fn expected_run() -> String {
@@ -605,13 +656,21 @@ fn the_generated_rust_is_clean_under_the_panic_free_lints() {
 // Every form, a machine's bounded text among them, as lowered expressions.
 
 /// The names of [`FORMS`] and [`FIELD`] typed as the expression layer reads
-/// them: each a text, and `flag` a `bool`.
+/// them: each a text, `flag` a `bool`, and `same` the function of two
+/// `string` parameters the spliced program declares.
 fn texts_ctx() -> TypeCtx<'static> {
     let mut ctx = TypeCtx::new();
     for name in ["word", "above", "field"] {
         ctx.insert_var(name, InferredType::Str);
     }
     ctx.insert_var("flag", InferredType::Bool);
+    ctx.insert_func(
+        "same",
+        FuncSig::new(
+            vec![InferredType::Str, InferredType::Str],
+            InferredType::Bool,
+        ),
+    );
     ctx
 }
 
@@ -682,7 +741,8 @@ fn copied(written: &str) -> String {
 }
 
 /// Every case of the spliced program: each ordering of two of the five forms,
-/// and each pair of them chosen by `flag` and read by [`choice_conditions`],
+/// each pair of them handed as they are to `same`, and each pair of them
+/// chosen by `flag` and read by [`choice_conditions`],
 /// assigned to the `String` `held`, written into the machine's bounded text
 /// `copy` as a machine writes one, handed to `same` as an argument, and
 /// written into the destination `out` as a returned text is.
@@ -693,6 +753,10 @@ fn spliced_cases() -> Cases {
         cases.push("", &lowered(&cond, InferredType::Bool));
     }
     for (left, right) in pairs(&forms) {
+        cases.push(
+            "",
+            &lowered(&lent_to_same(left, right, "same"), InferredType::Bool),
+        );
         let choice = chosen(left, right);
         for cond in choice_conditions(left, right) {
             cases.push("", &lowered(&cond, InferredType::Bool));

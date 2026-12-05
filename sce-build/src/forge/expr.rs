@@ -2488,7 +2488,9 @@ fn record_text_place(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<String> {
 /// parameter `param` says the type of, lowered as an argument of the expression
 /// form is: a record's text field handed to a `string` parameter is lent as the
 /// body reads it, by its rename ([`reject_record_text_misuse`] admits it there
-/// alone), and every other argument lands in its parameter
+/// alone); any other text handed to a `string` parameter is lent as a copied
+/// text is ([`Position::Copied`], the Rust rule [`emit_rust_argument`] writes
+/// for the expression form); and every other argument lands in its parameter
 /// ([`transpile_expecting`]).
 pub(crate) fn transpile_argument(
     written: &str,
@@ -2504,6 +2506,10 @@ pub(crate) fn transpile_argument(
                 |spelled| (*spelled).to_string(),
             ));
         }
+    }
+    if param.ty() == InferredType::Str {
+        return lower_at(written, target, ctx, renames, param, Position::Copied)
+            .map(|lowered| lowered.text);
     }
     transpile_expecting(written, target, ctx, renames, param)
 }
@@ -13237,6 +13243,21 @@ fn rust_text_stands_in_place(expr: &TypedExpr) -> bool {
     }
 }
 
+/// The Rust argument `arg` is where a parameter of type `param` takes it. A
+/// `string` parameter is a `&str` ([`crate::forge::generator`]'s
+/// `rust_param_type`), a reader that keeps none of the text, so a text is
+/// handed to it as a copied text is ([`emit_rust_copied`]): a literal as the
+/// `&str` it is, and a parameter, a `String` local or concatenation and a
+/// `SceString` field sliced whole, each the one type the parameter takes. Any
+/// other value lands as its parameter's type says. The statement form of a
+/// call lends its arguments by the same rule ([`transpile_argument`]).
+fn emit_rust_argument(arg: &TypedExpr, param: InferredType) -> Result<RustExpr, Refusal> {
+    if param == InferredType::Str {
+        return emit_rust_copied(arg, InferredType::Str);
+    }
+    emit_rust(arg, param)
+}
+
 /// An optional value made owned for a place that holds an `Option<T>`
 /// ([`Position::Owned`]), as [`emit_rust_owned_str`] does a present text: an
 /// expression reads an optional text or byte string borrowed
@@ -13547,7 +13568,7 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             }
             let mut emitted_args = Vec::with_capacity(args.len());
             for (i, a) in args.iter().enumerate() {
-                emitted_args.push(emit_rust(a, argument_type(params, i))?);
+                emitted_args.push(emit_rust_argument(a, argument_type(params, i))?);
             }
             let callee = emit_rust(callee, InferredType::Unknown)?;
             // A generated algorithm writes the list it returns into a destination
@@ -19791,6 +19812,52 @@ mod tests {
             made.text,
             "&(if flag { \"rc\".to_string() } else { format!(\"{}{}\", word, \"~\").to_string() })[..]"
         );
+    }
+
+    /// A text handed to a `string` parameter, a `&str` in Rust, is lent as a
+    /// copied text is, whatever form it takes, in an expression and with
+    /// `<sce:call>`: a literal as the `&str` it is, every other text sliced
+    /// whole. Every other target hands the argument as it did. Turns red where
+    /// `emit_rust_argument` or the `string` arm of `transpile_argument` hands
+    /// the text as it is.
+    #[test]
+    fn rust_lends_a_text_to_a_string_parameter() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("word", InferredType::Str);
+        ctx.insert_var("above", InferredType::Str);
+        ctx.insert_func(
+            "Same",
+            FuncSig::new(
+                vec![InferredType::Str, InferredType::Str],
+                InferredType::Bool,
+            ),
+        );
+        let renames: HashMap<&str, &str> = [("Same", "probe_same")].into_iter().collect();
+        let call = |expr: &str, target: ExprTarget| {
+            transpile_into(expr, target, &ctx, &renames, InferredType::Bool)
+                .expect("the call lowers")
+        };
+        assert_eq!(
+            call("Same(above, word + '~')", ExprTarget::Rust),
+            "probe_same(&above[..], &format!(\"{}{}\", word, \"~\")[..])"
+        );
+        assert_eq!(
+            call("Same('rc', word)", ExprTarget::Rust),
+            "probe_same(\"rc\", &word[..])"
+        );
+        let argument = |written: &str, target: ExprTarget| {
+            transpile_argument(
+                written,
+                target,
+                &ctx,
+                &renames,
+                Expected::Slot(InferredType::Str),
+            )
+            .expect("the argument lowers")
+        };
+        assert_eq!(argument("above", ExprTarget::Rust), "&above[..]");
+        assert_eq!(argument("'rc'", ExprTarget::Rust), "\"rc\"");
+        assert_eq!(argument("above", ExprTarget::Kotlin), "above");
     }
 
     #[test]
