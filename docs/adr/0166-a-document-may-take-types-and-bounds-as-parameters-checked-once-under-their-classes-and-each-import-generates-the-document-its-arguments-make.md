@@ -1243,9 +1243,17 @@ writes each expression as its value (D4). Each fork was decided by the textbook 
    check of an import's arguments takes each parameter's declared `min`. A bound argument is held to its parameter's
    `min` by its least value; one that names a parameter the importer does not declare is the importer's own refusal.
    The rule that the buffer a body builds is of the bound it returns compares two forms by equality, and refuses two
-   it cannot decide as `bound-expr/not-comparable` at the buffer's bound; elsewhere a value held to a place whose
-   forms decide nothing says so in the refusal of the rule that holds it. A generic's body is judged in each of its
-   instances (D5), whose bounds are numbers, so a call's argument is never compared by forms.
+   it cannot decide as `bound-expr/not-comparable` at the attribute that states the buffer's bound (its `capacity`,
+   or the `type` whose bracket states it), whose text the record reports; elsewhere a value held to a place whose
+   forms decide nothing says so in the refusal of the rule that holds it (`MisfitReason::NotComparable`). A generic's
+   body is judged in each of its instances (D5), whose bounds are numbers, so a call's argument is never compared by
+   forms.
+   This narrows what D2 of this record said of a number and a parameter. A number held to a place of a parameter fits
+   where it is at most the place's least value (`[1]` into `[$N]`), and every other pair that names a parameter is
+   not comparable, `[8]` into `[$N]`, `[$N]` into `[4096]` and `[$N]` into `[$M]` among them, since each fits at
+   some arguments and not at others: those misfits were reported as a bound exceeded (`MisfitReason::Bound`) and are
+   now reported as undecided. A bound exceeded is kept for a pair past at every argument: two numbers, the value's the
+   greater, or a value whose least is past a number (`[2 * $N + 9]` into `[10]`).
 5. **An algorithm argument at the arguments.** The declared signature of an algorithm parameter is compared at the
    import's bound arguments as well as its type arguments (`check_once::signature_at`). A bound whose value there is
    no bound is held at the nearest one, 1 or 2^32 - 1: the instance it stands in is refused as a number where it is
