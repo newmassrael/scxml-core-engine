@@ -489,6 +489,17 @@ target_compile_options(queue_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werr
 target_link_libraries(queue_runtime_test PRIVATE Threads::Threads)
 add_test(NAME queue_runtime COMMAND queue_runtime_test)
 
+# The rings of ADR 0157 D3 on their own (sce/forge/queue_rings.h): every row of
+# the table of D1 on the sequential and the locked ring, what an eviction hands
+# back and what a queue destroys, a ring in static storage, and the locked ring
+# on real threads. C++20 for `constinit`, as `queue_runtime_test` is.
+add_executable(queue_ring_runtime_test "${CMAKE_CURRENT_SOURCE_DIR}/queue_ring_runtime_test.cpp")
+target_compile_features(queue_ring_runtime_test PRIVATE cxx_std_20)
+target_include_directories(queue_ring_runtime_test PRIVATE "${RUNTIME_INCLUDE_DIR}")
+target_compile_options(queue_ring_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(queue_ring_runtime_test PRIVATE Threads::Threads)
+add_test(NAME queue_ring_runtime COMMAND queue_ring_runtime_test)
+
 # What the generator writes for a queue, compiled against that runtime. The
 # element codec and one queue per bounded algorithm row come from fixtures the
 # numerical catalog does not list (they assert no numerical oracle value), and
@@ -504,6 +515,8 @@ set(QUEUE_GENERATED_FIXTURES
     queue_conformance_intrusive_many
     queue_conformance_segmented
     queue_conformance_segmented_many
+    queue_conformance_locked
+    queue_conformance_sequential
 )
 set(QUEUE_GENERATED_HEADERS "")
 foreach(_queue_fixture IN LISTS QUEUE_GENERATED_FIXTURES)
