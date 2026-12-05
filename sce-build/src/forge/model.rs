@@ -7562,6 +7562,15 @@ impl QueueOnFull {
             Self::EvictOldest => "evict-oldest",
         }
     }
+
+    /// The policy a document's word spells, a queue's `<sce:on-full>` or a
+    /// statechart's `<sce:append on-full>` (docs/adr/0157, D4), which are the
+    /// three words of one table; `None` for any other word.
+    pub fn from_word(word: &str) -> Option<Self> {
+        [Self::Refuse, Self::DropNewest, Self::EvictOldest]
+            .into_iter()
+            .find(|policy| policy.word() == word)
+    }
 }
 
 /// When a [`QueueModel`] is full for a push that is refused or dropped — the
