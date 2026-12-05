@@ -422,6 +422,7 @@
         "collection/overflow-policy-oldest-wins-requires-ordering-insertion",
         "collection/element-type-not-a-kind",
         "collection/index-by-field-missing",
+        "collection/ordering-sorted-index-not-orderable",
         "collection/multi-writer-without-atomics",
         "collection/capacity-unresolved",
         "timer/period-below-tick-rate",

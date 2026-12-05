@@ -845,6 +845,7 @@ references against a real document and drift silently.
 | `collection/element-type-not-a-kind` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.L |
 | `collection/index-by-field-missing` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.L |
 | `collection/multi-writer-without-atomics` | `validation` | no | SCE Protocol-Synthesis RFC §5.L |
+| `collection/ordering-sorted-index-not-orderable` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.L |
 | `collection/ordering-sorted-requires-index-by` | `validation` | no | SCE Protocol-Synthesis RFC §5.L |
 | `collection/overflow-policy-oldest-wins-requires-ordering-insertion` | `validation` | no | SCE Protocol-Synthesis RFC §5.L |
 | `expression/argument-count-mismatch` | `expression` | no | SCE Forge §3.4 |

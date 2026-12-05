@@ -11078,8 +11078,8 @@ fn extract_bounded_collection_index_field_sce_type(
 /// SCE Protocol-Synthesis RFC §synth-5-L C6 Atomic β (Q1 user direction
 /// 2026-05-13: separate forge-doc map for codec/procedure
 /// element-type candidates; Q2 user direction: build-wide cross-doc
-/// scan for atomic intrinsic imports). Three failure axes per spec
-/// lines 2583-2584 + 2632 + 2577-2579:
+/// scan for atomic intrinsic imports). Four failure axes of the bounded
+/// collection's contract in §synth-5-L:
 ///
 /// * `collection/element-type-not-a-kind` — body text of
 ///   `<sce:element-type>NAME` does not resolve in `element_type_candidates`
@@ -11090,6 +11090,12 @@ fn extract_bounded_collection_index_field_sce_type(
 ///   names a field absent from the resolved element-type's struct.
 ///   The fields are the element document's
 ///   [`forge::model::ForgeDocument::record_fields`].
+/// * `collection/ordering-sorted-index-not-orderable` — the collection is
+///   under `<sce:ordering>sorted-by(index-by)</sce:ordering>` and its index
+///   field is of a type the backends do not order alike
+///   ([`forge::model::SceType::is_ordered_alike_on_every_backend`]). Runs
+///   after the index-by field resolves; the closed candidate list of the
+///   element's integer and enumeration fields rides `Fix::ReplaceOneOf`.
 /// * `collection/multi-writer-without-atomics` — `<sce:concurrency>`
 ///   declared as `multi-writer` while the build's aggregated
 ///   `externs` slice contains no entry whose registry-
@@ -11125,7 +11131,7 @@ fn validate_bounded_collection_cross_refs(
     externs: &[forge::model::ExternDeclaration],
 ) -> Result<(), forge::error::Located<forge::error::ForgeError>> {
     use forge::error::{Located, ValidationError};
-    use forge::model::ConcurrencyMode;
+    use forge::model::{CollectionOrdering, ConcurrencyMode};
 
     // Pre-compute the sorted closed candidate set once (used by both
     // element-type-not-a-kind and the index-by validator that depends
@@ -11166,9 +11172,13 @@ fn validate_bounded_collection_cross_refs(
                         continue;
                     };
                     let element_kind = doc.kind().to_string();
-                    let mut field_candidates: Vec<String> =
-                        fields.into_iter().map(|(name, _)| name).collect();
-                    if !field_candidates.iter().any(|f| f == field) {
+                    let Some(field_type) = fields
+                        .iter()
+                        .find(|(name, _)| name == field)
+                        .map(|(_, ty)| ty.clone())
+                    else {
+                        let mut field_candidates: Vec<String> =
+                            fields.into_iter().map(|(name, _)| name).collect();
                         field_candidates.sort();
                         return Err(Located::new(
                             ValidationError::CollectionIndexByFieldMissing {
@@ -11177,6 +11187,33 @@ fn validate_bounded_collection_cross_refs(
                                 element_type: bc.element_type.clone(),
                                 element_kind,
                                 candidates: field_candidates,
+                            }
+                            .into(),
+                            diag_label.clone(),
+                            None,
+                            None,
+                        ));
+                    };
+                    // ── Sorted-key axis: a sorted collection is walked in
+                    //    ascending order of its index field, which only an
+                    //    integer and an enumeration's value are ordered
+                    //    alike on every backend. ──
+                    if matches!(bc.ordering, CollectionOrdering::SortedByIndex)
+                        && !field_type.is_ordered_alike_on_every_backend()
+                    {
+                        let mut orderable: Vec<String> = fields
+                            .into_iter()
+                            .filter(|(_, ty)| ty.is_ordered_alike_on_every_backend())
+                            .map(|(name, _)| name)
+                            .collect();
+                        orderable.sort();
+                        return Err(Located::new(
+                            ValidationError::CollectionOrderingSortedIndexNotOrderable {
+                                collection_name: bc.name.clone(),
+                                field: field.clone(),
+                                field_type: field_type.as_attr(),
+                                element_type: bc.element_type.clone(),
+                                candidates: orderable,
                             }
                             .into(),
                             diag_label.clone(),

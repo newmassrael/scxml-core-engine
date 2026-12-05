@@ -3152,6 +3152,16 @@ pub enum DiagnosticCode {
     #[serde(rename = "collection/index-by-field-missing")]
     CollectionIndexByFieldMissing,
 
+    /// `<sce:ordering>sorted-by(index-by)</sce:ordering>` over an index
+    /// field whose type the backends do not order alike (a float, a
+    /// boolean, a text or a byte string): a sorted collection is walked in
+    /// ascending order of its index field, so the field is an integer or an
+    /// enumeration. Closed candidate set (the element's integer and
+    /// enumeration fields, sorted) rides `Fix::ReplaceOneOf` ⇒
+    /// FixCarriesCandidates non_overlap_class.
+    #[serde(rename = "collection/ordering-sorted-index-not-orderable")]
+    CollectionOrderingSortedIndexNotOrderable,
+
     /// `<sce:concurrency>multi-writer</sce:concurrency>` declared
     /// without any §synth-5-I atomic intrinsic having been imported via
     /// `<sce:extern>` anywhere in the build. Spec lines 2577-2579 fix
@@ -5035,6 +5045,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // Bounded-collection kind cross-doc resolution (SCE Protocol-Synthesis RFC §synth-5-L, item C6)
         CollectionElementTypeNotAKind,
         CollectionIndexByFieldMissing,
+        CollectionOrderingSortedIndexNotOrderable,
         CollectionMultiWriterWithoutAtomics,
         // Bounded-collection kind deploy-time capacity resolution (SCE Protocol-Synthesis RFC §synth-5-L, item C6)
         CollectionCapacityUnresolved,
@@ -6000,6 +6011,7 @@ impl DiagnosticCode {
             | CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion
             | CollectionElementTypeNotAKind
             | CollectionIndexByFieldMissing
+            | CollectionOrderingSortedIndexNotOrderable
             | CollectionMultiWriterWithoutAtomics
             | CollectionCapacityUnresolved => {
                 Some("SCE Protocol-Synthesis RFC §5.L")
@@ -6975,6 +6987,7 @@ impl DiagnosticCode {
             | CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion
             | CollectionElementTypeNotAKind
             | CollectionIndexByFieldMissing
+            | CollectionOrderingSortedIndexNotOrderable
             | CollectionMultiWriterWithoutAtomics
             | CollectionCapacityUnresolved
             | TimerPeriodBelowTickRate
@@ -7650,6 +7663,9 @@ impl DiagnosticCode {
             }
             CollectionElementTypeNotAKind => "collection/element-type-not-a-kind",
             CollectionIndexByFieldMissing => "collection/index-by-field-missing",
+            CollectionOrderingSortedIndexNotOrderable => {
+                "collection/ordering-sorted-index-not-orderable"
+            }
             CollectionMultiWriterWithoutAtomics => "collection/multi-writer-without-atomics",
             CollectionCapacityUnresolved => "collection/capacity-unresolved",
             QueueStorageNotExactlyOne => "queue/storage-not-exactly-one",
@@ -12666,6 +12682,30 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 element_type.clone(),
                 element_kind.clone(),
                 field.clone(),
+            ],
+        },
+        ValidationError::CollectionOrderingSortedIndexNotOrderable {
+            collection_name,
+            field,
+            field_type,
+            element_type,
+            candidates,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CollectionOrderingSortedIndexNotOrderable,
+            stage: Stage::Validation,
+            // `actual` carries the authored field name; its type rides the
+            // message. FixCarriesCandidates over the sorted names of the
+            // element's integer and enumeration fields.
+            expected: None,
+            actual: Some(field.clone()),
+            fix: Some(Fix::ReplaceOneOf {
+                candidates: candidates.clone(),
+            }),
+            key_fragments: vec![
+                collection_name.clone(),
+                element_type.clone(),
+                field.clone(),
+                field_type.clone(),
             ],
         },
         ValidationError::CollectionMultiWriterWithoutAtomics { collection_name } => {
@@ -18747,6 +18787,22 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:4a9fd47c8aae2381","code":"collection/index-by-field-missing","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:index-by field=\"key_id\"/> names a field that does not exist on element-type 'subscription_entry' (codec kind). SCE Protocol-Synthesis RFC §5.L line 2632 — the `index-by` field enables `find_by_index(IndexKey)` and must name an actual struct field of the element type. Replace `field=\"key_id\"` with one of the subscription_entry's declared fields: callback_id, key_expr_id.","actual":"key_id","fix":{"kind":"replace_one_of","candidates":["callback_id","key_expr_id"]}}"#,
             ),
             (
+                // RFC §synth-5-L: a sorted collection's index field is a
+                // float, which the backends do not order alike.
+                // FixCarriesCandidates over the sorted names of the
+                // element's integer and enumeration fields.
+                "forge/collection-ordering-sorted-index-not-orderable",
+                ValidationError::CollectionOrderingSortedIndexNotOrderable {
+                    collection_name: "local_sub_table".into(),
+                    field: "reading".into(),
+                    field_type: "float32".into(),
+                    element_type: "sensor_entry".into(),
+                    candidates: vec!["key_expr_id".into(), "sequence".into()],
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:14dcfa5353fe31a6","code":"collection/ordering-sorted-index-not-orderable","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:ordering>sorted-by(index-by)</sce:ordering> sorts by <sce:index-by field=\"reading\"/>, a field of type `float32` on element-type 'sensor_entry', which the backends do not order alike. SCE Protocol-Synthesis RFC §synth-5-L — a sorted collection is walked in ascending order of its index field, so the field is an integer or an enumeration. Replace `field=\"reading\"` with one of the sensor_entry's integer or enumeration fields: key_expr_id, sequence, or declare <sce:ordering>insertion</sce:ordering>.","actual":"reading","fix":{"kind":"replace_one_of","candidates":["key_expr_id","sequence"]}}"#,
+            ),
+            (
                 // RFC §synth-5-L lines 2577-2579: multi-writer concurrency
                 // declared without any §synth-5-I atomic intrinsic imported
                 // via `<sce:extern>` anywhere in the build. No closed
@@ -24114,14 +24170,17 @@ mod tests {
             | WorkerOutboxRefUnknown
             | WorkerOutboxTargetWrongKind
             // ── Bounded-collection cross-doc resolution ──
-            //   Two of the three cross-doc codes carry a closed candidate
+            //   Three of the four cross-doc codes carry a closed candidate
             //   list (sorted codec + procedure name union for element-
             //   type-not-a-kind; sorted field-name list for index-by-
-            //   field-missing). The third (multi-writer-without-atomics)
-            //   has no useful closed set across the C4 baseline's
-            //   atomic family and rides `NeutralOrDeterministic` below.
+            //   field-missing; sorted integer and enumeration field names
+            //   for ordering-sorted-index-not-orderable). The fourth
+            //   (multi-writer-without-atomics) has no useful closed set
+            //   across the C4 baseline's atomic family and rides
+            //   `NeutralOrDeterministic` below.
             | CollectionElementTypeNotAKind
             | CollectionIndexByFieldMissing
+            | CollectionOrderingSortedIndexNotOrderable
             // Bounded-collection deploy-time capacity resolution: sorted set of
             // declared limit names under `machines.<machine>.limits:`
             // rides `Fix::ReplaceOneOf`. Mirrors the
@@ -25889,6 +25948,7 @@ mod tests {
                 | CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion
                 | CollectionElementTypeNotAKind
                 | CollectionIndexByFieldMissing
+                | CollectionOrderingSortedIndexNotOrderable
                 | CollectionMultiWriterWithoutAtomics
                 | CollectionCapacityUnresolved
                 | QueueStorageNotExactlyOne
@@ -27110,6 +27170,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion
             | CollectionElementTypeNotAKind
             | CollectionIndexByFieldMissing
+            | CollectionOrderingSortedIndexNotOrderable
             | CollectionMultiWriterWithoutAtomics
             | CollectionCapacityUnresolved
             | QueueStorageNotExactlyOne
