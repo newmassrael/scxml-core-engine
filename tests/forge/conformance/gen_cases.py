@@ -194,10 +194,22 @@ with a 32-byte HMAC-SHA-256 tag (RFC 4231 test case 2). The draws reach each len
 at which the last group changes and the bytes whose six-bit groups reach the ends
 of each run of the alphabet. A byte string past the bound is not drawn: it fails
 the return's capacity, which the harness of an algorithm that declares no failure
-does not state. Only the backends that build a text in a buffer
-(`codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS`) run these cases; every other
-backend leaves them out of its harness by that list, and the Interpreter refuses
-them by name.
+does not state. Every backend builds a text in a buffer
+(`codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS` lists them all) and so does the
+Interpreter, so every lane runs these cases.
+
+`algorithm_text_buffer` (tests/forge/resources, docs/adr/0184, D3), a text built
+forward in a text buffer: `K-`, the character a code point names, and a mark while
+the text is shorter than five UTF-8 bytes, so `len` is held to count bytes and not
+characters. The hand cases are the first and last code point of each UTF-8 length
+and each edge of the surrogates and of U+10FFFF, the last two failing
+out-of-range; the draws reach every length and every kind of code point that is no
+scalar value. The text never passes its bound of eight bytes, since a backend whose
+buffer grows past its bound answers a longer one where a bounded one fails.
+Code point 0 is not drawn, as a C11 text is also read as a C string, which ends
+there; U+007F to U+009F are not drawn either, since a generated case writes its
+text unescaped and those are control characters, which the hand cases write as
+escapes.
 """
 
 from __future__ import annotations
@@ -1646,6 +1658,45 @@ def hex_32(data: list):
     assert len(data) <= TEXT_ENCODING_BOUND
     digits = "0123456789abcdef"
     return ("ok", "".join(digits[byte >> 4] + digits[byte & 15] for byte in data))
+
+
+def algorithm_text_buffer(cp: int):
+    """tests/forge/resources/algorithm_text_buffer.scxml — `K-`, then the character
+    `cp` names, then `.` while the text is shorter than five UTF-8 bytes; a code
+    point that is no Unicode scalar value, a surrogate or one past U+10FFFF, fails
+    out-of-range."""
+    if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+        return ("fails", "out-of-range")
+    text = "K-" + chr(cp)
+    if len(text.encode("utf-8")) < 5:
+        text += "."
+    return ("ok", text)
+
+
+#: The code points `algorithm_text_buffer` draws, by kind: those of one, two,
+#: three and four UTF-8 bytes, and the two kinds that are no scalar value. Code
+#: point 0 and the control characters U+007F to U+009F are left out (see the
+#: module's page).
+TEXT_BUFFER_CODE_POINTS = [
+    (0x01, 0x7E),
+    (0xA0, 0x7FF),
+    (0x800, 0xD7FF),
+    (0xE000, 0xFFFF),
+    (0x10000, 0x10FFFF),
+    (0xD800, 0xDFFF),
+    (0x110000, U32_MAX),
+]
+
+
+def text_buffer_args(rng: SplitMix64) -> list:
+    """A code point of one kind, at either end of its range or anywhere in it."""
+    low, high = rng.pick(TEXT_BUFFER_CODE_POINTS)
+    style = rng.below(4)
+    if style == 0:
+        return [low]
+    if style == 1:
+        return [high]
+    return [rng.between(low, high)]
 
 
 #: The lengths at which a base64url text changes shape (a last group of none,
@@ -5176,6 +5227,12 @@ FIXTURES = {
     "any_above": (lambda args: any_above(*args), any_above_args, 200, 0xE110_0075),
     "base64url_32": (lambda args: base64url_32(*args), text_encoding_args, 300, 0xE110_0081),
     "hex_32": (lambda args: hex_32(*args), text_encoding_args, 300, 0xE110_0082),
+    "algorithm_text_buffer": (
+        lambda args: algorithm_text_buffer(*args),
+        text_buffer_args,
+        200,
+        0xE110_0084,
+    ),
 }
 
 #: Inputs a fixture is held to whole, written before its drawn cases, in the

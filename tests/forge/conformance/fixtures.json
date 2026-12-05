@@ -2831,6 +2831,19 @@
       }
     },
     {
+      "name": "algorithm_text_buffer",
+      "kind": "algorithm",
+      "ref_section": "pure_functions",
+      "function": "algorithm_text_buffer",
+      "args": [
+        "u32"
+      ],
+      "output": {
+        "type": "string",
+        "compare": "equality"
+      }
+    },
+    {
       "name": "text_slot",
       "document": "sce:std/text/text_slot.scxml",
       "kind": "event-schema",

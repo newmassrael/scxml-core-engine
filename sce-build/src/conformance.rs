@@ -8149,9 +8149,10 @@ mod tests {
         }
     }
 
-    /// The standard byte-to-text encodings (docs/adr/0186), which build the text
-    /// they return in a text buffer (docs/adr/0184, D3).
-    const TEXT_ENCODING_FIXTURES: [&str; 2] = ["base64url_32", "hex_32"];
+    /// The fixtures that build the text they return in a text buffer
+    /// (docs/adr/0184, D3): the standard byte-to-text encodings (docs/adr/0186)
+    /// and the resource that appends a code point of each UTF-8 length.
+    const TEXT_BUFFER_FIXTURES: [&str; 3] = ["base64url_32", "hex_32", "algorithm_text_buffer"];
 
     /// An algorithm that builds its text in a text buffer is scheduled on each
     /// backend that builds one and on no other, by the gate the generator's own
@@ -8160,7 +8161,7 @@ mod tests {
     /// here, and not dropped by a refusal met while rendering.
     #[test]
     fn an_algorithm_that_builds_a_text_reaches_only_the_harnesses_that_build_one() {
-        let manifest = catalog_of(&TEXT_ENCODING_FIXTURES);
+        let manifest = catalog_of(&TEXT_BUFFER_FIXTURES);
         let template_base =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/codegen/templates");
         let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");

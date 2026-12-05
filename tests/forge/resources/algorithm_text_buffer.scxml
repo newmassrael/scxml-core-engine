@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  docs/adr/0184, D3 — a text built forward in a text buffer: a text appended
+  whole, the code point `cp` appended as its UTF-8 bytes, and a mark appended
+  while the text is shorter than five bytes, which `len` counts in UTF-8 bytes
+  and not in characters:
+
+    cp 65       "K-A."   three bytes before the mark
+    cp 233      "K-é."   four bytes, two of them the one character
+    cp 8364     "K-€"    five bytes, so no mark, though three characters
+    cp 1114111  the four bytes of U+10FFFF and no mark
+
+  The body declares may-fail, so the code point is checked: one that is no
+  Unicode scalar value, a surrogate or one past U+10FFFF, fails out-of-range
+  and nothing is returned. The text never passes its bound of eight bytes, so
+  every backend answers alike, those whose buffer grows past its bound among
+  them.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="cp" type="uint32"/>
+    <sce:return type="string[8]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="string[8]"/>
+    <sce:append target="out" expr="'K-'"/>
+    <sce:append target="out" expr="cp"/>
+    <sce:if cond="len(out) &lt; 5">
+      <sce:append target="out" expr="'.'"/>
+    </sce:if>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
