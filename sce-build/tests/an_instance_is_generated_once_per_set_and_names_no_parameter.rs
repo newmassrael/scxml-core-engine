@@ -333,7 +333,9 @@ fn two_instances_one_set_names_alike_are_refused() {
     <sce:return type="list&lt;record:Tag&gt;[1024]" may-fail="true"/>
   </sce:signature>
   <sce:body>
-    <sce:return expr="first(a, b)"/>
+    <sce:var name="out" type="list&lt;record:Tag&gt;[1024]"/>
+    <sce:assign target="out" expr="first(a, b)"/>
+    <sce:return expr="out"/>
   </sce:body>
 </scxml>
 "#,
