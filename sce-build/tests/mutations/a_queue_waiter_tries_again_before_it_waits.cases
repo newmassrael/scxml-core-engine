@@ -1,0 +1,46 @@
+# Mutation cases for docs/adr/0157, D3 "Waiting": a party that waits for a
+# queue registers, tries the queue again and only then waits, and the side
+# that notifies changes the count under the wait's lock, so that no wake-up is
+# lost.
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_queue_waiter_tries_again_before_it_waits.cases`.
+#
+# The oracle is the loom models of `backends/rust/forge-runtime/tests/loom_queue_wait.rs`,
+# which run a waiter and a notifier over the locked ring under every
+# interleaving. A lost wake-up is a waiter that never returns: every thread is
+# then parked, and loom fails the model with its deadlock report. Each case
+# takes one half of the order away (D5 item 5, "removing step 2"):
+#
+#   the second try after the registration, without which a push between the
+#   first try and the registration finds nobody to notify and is never seen;
+#   the lock around the notifier's change of the count, without which a
+#   notification between the waiter's check of the count and its wait is
+#   missed.
+#
+# The models build only under `--cfg loom`. The selector passes it as a cargo
+# `--config`, as the forge queues' other casefiles do, with a target directory
+# of its own so that the cfg does not invalidate the ordinary build's.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-forge-runtime --release --target-dir target/loom --config 'build.rustflags=["--cfg","loom"]' --test loom_queue_wait
+mutation_targets backends/rust/forge-runtime/src/queue/wait.rs
+mutation_oracles backends/rust/forge-runtime/tests/loom_queue_wait.rs
+
+mutation_case "a waiter waits without trying the queue again" <<'PY'
+edit("backends/rust/forge-runtime/src/queue/wait.rs",
+     r'''        let key = self.prepare();
+        match attempt() {''',
+     r'''        let key = self.prepare();
+        match None::<R> {''')
+PY
+
+mutation_case "a notifier changes the count outside the wait's lock" <<'PY'
+edit("backends/rust/forge-runtime/src/queue/wait.rs",
+     r'''        let held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        self.count.fetch_add(1, Ordering::Release);
+        drop(held);''',
+     r'''        self.count.fetch_add(1, Ordering::Release);''')
+PY
