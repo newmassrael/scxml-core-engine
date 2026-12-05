@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "capacity": 1,
+  "refusal": "at-capacity",
+  "participants": [
+    [
+      { "call": "push", "value": 1, "outcome": "pushed", "invoked": 1, "returned": 2 },
+      { "call": "push", "value": 2, "outcome": "evicted", "evicted": 1, "invoked": 3, "returned": 4 }
+    ]
+  ]
+}
