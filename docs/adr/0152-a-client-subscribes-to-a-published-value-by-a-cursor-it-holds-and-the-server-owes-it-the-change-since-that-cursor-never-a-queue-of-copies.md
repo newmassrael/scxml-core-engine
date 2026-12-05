@@ -8,6 +8,10 @@
   to the model) ("Amended on acceptance", 14 to 16).
 - Built: its model (D10, `docs/formal/Subscriptions.tla`, step 2) and the store (step 3; "Decided while building").
 - Date: 2026-11-27
+- Amended by: ADR 0194 (2026-12-05, accepted, not yet built): D1, a view with parameters is not `subscribable:`
+  (`view/parameterized-view-subscribed`), and a machine entry may list a view with a page `readable:`, with an audience
+  as here, whose requests the host answers with a page; D8, `max_viewers` counts the viewers a read holds, each for
+  `read_hold_ms` after its last read.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract
   is general; what is special to one application stays in the application.

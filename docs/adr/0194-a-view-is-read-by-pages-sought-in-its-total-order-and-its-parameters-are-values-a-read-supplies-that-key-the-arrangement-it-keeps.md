@@ -1,0 +1,445 @@
+# ADR 0194 — A view is read by pages sought in its total order, and its parameters are values a read supplies that key the arrangement it keeps
+
+- Status: Accepted (2026-12-05), under the owner's standing order to decide: the most long-term correct, textbook
+  structure, cost ignored, decided rather than asked. Not yet built.
+- Date: 2026-12-05
+- Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust; the contract is
+  general; what is special to one application stays in the application. The request came from a downstream consumer
+  whose lists are asked with values and read in pages; this record decides the general facility and names nothing of
+  that consumer's documents.
+- Amends (ADR 0151, ADR 0152 and ADR 0166 gain an "Amended by" line with this record; every other amended document
+  gains one in the landing that moves it):
+  - ADR 0151 D1 (a view declares parameters and a page, D1 and D4 here), D2 (a view's value is its first page, D4),
+    D3 (a view does not read a view with parameters, D10), D4 (the integrated state of a view with a page is an
+    arrangement, and a read has a cost of its own, D5), D7 (two theorems join T1 and T2, D9), D8 (the terms of an
+    arrangement, D5), D9 (a page is read by an expression or by the host, and a request is answered with one, D6 and
+    D7), D11 (the reference evaluator answers a page, D9) and D12 (the codes of D11 here);
+  - ADR 0151, "Not in scope": a query a client writes at run time stays out; a value a client supplies to a plan the
+    build made is not one (D3);
+  - ADR 0152 D1 (a view with parameters is not `subscribable:`, D10; a deployment may list a view `readable:`, D7)
+    and D8 (`max_viewers` counts the viewers a read holds, D7);
+  - ADR 0166, open question 9 and "Not in scope": a view's parameters are this record's, values a read supplies and
+    not types or bounds, and a view stays outside D1's four parametric kinds (D1 here);
+  - `SCE_FORGE.md` §4.13 (the parameters, the page and the read), `docs/SCE_ACCEPTED_SUBSET.md` §2.15 and the
+    appendix (D11's codes), `SCE_ERROR_CONTRACT.md` (the same codes), `docs/SCE_SERVER_DEPLOY.md` (`readable:` and
+    `read_hold_ms`, D7).
+- Scope: `sce-build` (the reader, the plan's rule for a parameter, the checks of the page and of `readable:`), the
+  reference evaluator `sce-view-reference` and its specification in `backends/rust/formal-spec/view.rs`, the model of
+  a view (ADR 0151 step 4), and the Rust lane: the operators of ADR 0151 step 5 and the machine of its step 6. Every
+  other backend and the Interpreter refuse a view by name already (`view/backend-unsupported`), and that is unchanged.
+- Related: ADR 0050 and ADR 0086 (a bound by name), ADR 0055 (optional values), ADR 0101 (one deterministic CBOR form
+  per type), ADR 0113 (an instance), ADR 0114 (a follower's position, `position_from`), ADR 0116 (who a request is made
+  for), ADR 0118 (cost from the plan; Proposed), ADR 0133 (totality where the build proves it), ADR 0151 (the view), ADR
+  0152 (a subscription and its pages by key), ADR 0166 (a document's type and bound parameters).
+
+## Context
+
+Read from the tree on 2026-12-05:
+
+- **A view is read into one plan, and refused on Rust by name.** ADR 0151 has landed steps 1 and 2, and step 3 in
+  part: `sce-build/src/forge/view/plan.rs` reads a view into a `ViewPlan` of the operators `Scan`, `Filter`,
+  `Join`, `Where`, `Group`, `Select`, `Order` and `Cut`, and `sce-view-reference`
+  (`backends/rust/view-reference`) evaluates one. No lane maintains one yet, and no machine holds one: a valid view is
+  refused as `view/backend-unsupported`.
+- **A view's value is one cut.** ADR 0151 D2 makes the value the first rows in the result's total order, at most the
+  result's bound, and `total`, the count of all of them. The order is total because the build appends the result's key
+  (`PlanOrderKey::from_key`). A reader is given that first cut and nothing after it, and the same cut for every
+  reader of one viewer.
+- **A view takes no value from its reader.** The plan is a function of the tables and, lifted, of the viewer. A list
+  asked with a value (the licenses of one policy, the events of one resource) can only be a view per value, which no
+  build can write, or a view of every row and a filter in the reader, which reads every row to answer a few.
+- **ADR 0166 leaves a view's parameters to this record.** Its D1 admits four kinds to type and bound parameters, those
+  that keep no state between two calls, and a view holds its operators' integrated state (ADR 0151 D4); its open
+  question 9 says a view's parameters are that kind's own record's.
+- **ADR 0152 pages a value by its key.** A reset of a subscription is read in pages, each after the last key of the one
+  before (its D3 and D4). That is a page of a whole value a client holds, in key order, not a page of a question in the
+  view's own order.
+
+## The textbook structure
+
+- **A parameterized query is a plan with a hole for a value.** A prepared statement's dynamic parameter (`?`, ISO/IEC
+  9075-2:2016, "dynamic parameter specification"; `$1` in PostgreSQL) is bound at execution and never changes the
+  plan; a value supplied is not a query written. The meaning of the statement at values is the statement with the
+  values in place of its parameters.
+- **A maintained view is read by a lookup in the index it keeps.** Differential dataflow keeps each collection an
+  operator reads as an *arrangement*, an index of its rows by the key that operator looks up, maintained by each change
+  and shared by every reader of that key; a read of a maintained view is a lookup in its arrangement, not a computation
+  (McSherry, Lattuada, Schwarzkopf and Roscoe, "Shared Arrangements: practical inter-query sharing for streaming
+  dataflows", VLDB 2020). Noria serves a parameterized view (`WHERE story = ?`) from state keyed by the parameter's
+  column, so a read is a lookup of the value (Gjengset et al., "Noria: dynamic, partially-stateful data-flow for
+  high-performance web applications", OSDI 2018).
+- **A selection on a column moves above the operators that carry the column.** `select[c = v]` commutes with a join
+  that carries `c`, with another selection, and with a grouping whose key holds `c`:
+  `group[G](select[c = v](R))` is the grouping by `G` and `c`, at `c = v` (predicate move-around: Levy, Mumick and
+  Sagiv, "Query optimization by predicate move-around", VLDB 1994). Pulled to the top, it is the choice of one part of
+  a relation keyed by `c` first.
+- **An index answers equalities on its leading columns and one range on the next.** A B-tree of the key `(a, b, c)`
+  answers `a = ? and b between ? and ?` by one descent and one scan of what it returns; a range on `c` without `b`
+  is not one contiguous part of it (the matching index columns of System R's access path selection: Selinger et al.,
+  "Access path selection in a relational database management system", SIGMOD 1979; Winand, *SQL Performance
+  Explained* and "Use The Index, Luke", chapter 2).
+- **A page is a seek, not an offset** (Winand, "Use The Index, Luke", "Paging Through Results": the seek method,
+  keyset pagination). The next page is the rows after the last one shown, by a total order: its cost is that of one
+  descent and of the rows it returns, and a row inserted or removed before the position moves no other row into or out
+  of the next page. An offset costs the rows it skips and shows a row twice, or never, when a row before it comes or
+  goes. The seek is determined only where the order is total: two rows that tie may be split across two pages, one
+  shown twice and the other never.
+- **A count of a range is a rank in an augmented tree.** A search tree whose nodes keep the size of their subtree
+  answers the rank of a key, and so the count of a range, in time logarithmic in its size (an order-statistic tree:
+  Cormen, Leiserson, Rivest and Stein, *Introduction to Algorithms*, chapter 14, "Augmenting data structures").
+
+## Decision
+
+### D1. A view declares the values a read supplies, as parameters
+
+A view may declare, after its imports and its viewer and before its tables, any number of value parameters:
+
+```xml
+<sce:param name="resource" type="string[36]"/>
+<sce:param name="until" type="uint64"/>
+```
+
+- **The element is an algorithm's.** `<sce:param name type>` is the element that declares a value an algorithm's
+  call supplies (`SCE_FORGE.md` §4.12), of the one type grammar (ADR 0086 §1); here it declares a value a read
+  supplies. Each name is unique among the view's parameters.
+- **A use is `$name`**, in an expression of a `<sce:where>` (D2). It is ADR 0166's sigil for a document's parameter
+  (its D1), and a document's parameters are one namespace: the declaration says what the parameter is and when it is
+  bound, and `$` keeps it apart from a row's alias, a key, a column and a limit at every use.
+- **A view takes no type or bound parameters** (ADR 0166's sense), and `type-param/kind-not-parametric` still refuses
+  them. Its bounds are moved by name already (ADR 0151 D8, ADR 0050), so a bound parameter would add nothing a
+  deployment cannot do; and records are nominal with no bounds on their fields (ADR 0166, "Not in scope"), so a plan
+  over a row of a type parameter could read no column of it but its key. This answers ADR 0166's open question 9.
+- **A parameter is used.** A parameter no expression names is refused (`view/parameter-unused`), as ADR 0166 refuses
+  a type parameter no slot names: two reads that differ in it would be two reads of one value.
+- **A document of relations (ADR 0151 D5) declares none.** Its one input is the table of tuples and its value the
+  derived relations, which a viewer's filter reads whole (`view/parameter-not-keyed`).
+
+### D2. A parameter stands only where the arrangement can answer it
+
+A parameter stands in a top-level conjunct of a `<sce:where>`, in one of two forms, and nowhere else:
+
+- **A lookup:** `col === $p` or `$p === col`, where `col` is a column of a relation in scope: a key, a row's field
+  at any depth of records, or a field of the right side of a `left` join, which is of an optional type.
+- **A seek bound:** `col OP $p` or `$p OP col`, `OP` one of `<`, `<=`, `>` and `>=`, where `col` is carried
+  unchanged into the result's column that the result's order names first: a `<sce:field>` of a `<sce:select>`
+  whose expression is `col`, or of a `<sce:group>` whose `by` holds `col`.
+
+Each parameter stands in exactly one conjunct, and its type is its column's (`view/parameter-type-mismatch`
+otherwise): equality and order are those of ADR 0151 D2, of one type. A parameter anywhere else (under `||` or `!`, in
+an `on`, a field, an aggregate, an order, a nest, a `<sce:visible>`), in a second conjunct, compared to a column the
+result does not order by first, or in a conjunct of neither form, is refused (`view/parameter-not-keyed`), with the
+conjunct and the reason. The reason for the rule: under it, the rows a read of any values can return are a contiguous
+part of one index the plan keeps (D5), so every read is a lookup and a seek and nothing is computed per read. A
+parameter in any other place makes the answer a computation over the tables for each value read, the ad hoc query
+ADR 0151's "Not in scope" and `SCE_FORGE.md` §10's second axis refuse.
+
+### D3. The meaning is the query with the values in place; the plan is lifted over the parameters
+
+- **The meaning.** At values `a` of its parameters, a view's result is the result of its query with each `$p` read as
+  its value, a plan of ADR 0151 with no parameter: `Q[a]`. Every statement of ADR 0151 about a view's value (D2's
+  order and `total`, D7's noninterference) is a statement about `Q[a]` for every `a`.
+- **The plan the build makes.** Each lookup conjunct is taken out of its `Where`, and its column becomes a *parameter
+  column* that every operator after it carries, as a lifted plan carries the viewer (ADR 0151 D6): a join keeps it, a
+  `Group`'s `by` gains it after the viewer and before the columns written, and the `Order` and the result key begin
+  with the viewer, then the parameter columns, then what the document writes. Each seek conjunct is taken out as well,
+  and is answered by the read (D4). The result's declared key, with the viewer and the parameter columns before it,
+  must be a key the build infers (`view/result-key-not-unique`), so it is unique within each binding of the
+  parameters. `ViewPlan::verify` holds the rule of D2: no expression of the plan the build made names a parameter.
+- **Why it is the meaning.** A selection on a column commutes with a join and a selection that carry it, and with a
+  grouping whose key holds it (Levy, Mumick and Sagiv 1994); pulled to the top, the selection of one value of the
+  column is the part of the lifted relation keyed by that value. A seek conjunct is on the result's first order
+  column, so the rows it keeps are one range of the order. D9's T3 proves it of every plan the build makes.
+- **No value is a plan.** A read supplies values and never an operator, an expression or a column: every plan is still
+  the build's (ADR 0151, "Not in scope").
+
+### D4. A page is a seek in the result's total, stable order
+
+A view may declare that it is read by pages, after its result. The events of one resource up to a time, newest first:
+
+```xml
+<scxml sce:kind="view" name="resource_events">
+  <sce:import kind="event-schema" src="event.scxml" as="Event"/>
+  <sce:import kind="event-schema" src="event_line.scxml" as="EventLine"/>
+  <sce:import kind="event-schema" src="event_after.scxml" as="EventAfter"/>
+  <sce:import kind="event-schema" src="event_page.scxml" as="EventPage"/>
+  <sce:param name="resource" type="string[36]"/>
+  <sce:param name="until" type="uint64"/>
+  <sce:table name="events" type="map&lt;string[36], record:Event&gt;[events_max=100000]" public="true"/>
+  <sce:query>
+    <sce:from table="events" as="e"/>
+    <sce:where cond="e.row.resource === $resource &amp;&amp; e.row.at &lt;= $until"/>
+    <sce:select>
+      <sce:field name="id" expr="e.key"/>
+      <sce:field name="at" expr="e.row.at"/>
+      <sce:field name="name" expr="e.row.name"/>
+    </sce:select>
+    <sce:order by="at desc"/>
+  </sce:query>
+  <sce:result type="record:EventLine" key="id" bound="event_page=100"/>
+  <sce:page type="record:EventPage" after="record:EventAfter"/>
+</scxml>
+```
+
+The first conjunct is a lookup and the second a seek bound on `at`, the column the order names first. `EventAfter`
+declares `at` and `id`; `EventPage` declares `rows`, `total` and `next`.
+
+- **The order is total, and how.** The result's order is the order the document writes, completed by the build with
+  the result's key as its last column, ascending (ADR 0151 D2). Within one binding of the viewer and the parameters
+  the key is unique (D3), so no two rows of a binding are tied and each row has one position. A view with a page and
+  no `<sce:order>` is refused (`view/bound-without-order`, ADR 0151 D2): its order would be its key's alone, which the
+  document then writes, `<sce:order by="id"/>`.
+- **The seek key.** The position of a row is its *seek key*: the values of the columns the order names, in the order's
+  order, then those of the result key's columns the order does not name. Each order term of a view with a page names
+  a column of the result (`view/page-mismatch` otherwise), so the seek key is read from the row itself. The record
+  `after` names declares exactly those columns, by name, of their types; the record `type` names declares exactly
+  `rows`, a list of the result's record at the result's bound, `total`, an unsigned integer of the width the plan
+  states (ADR 0151 D2), and `next`, an optional value of the `after` record (`view/page-mismatch` otherwise). The
+  author declares both, as the record of a nest is declared and checked (ADR 0151 D2), so they are records of the
+  language and cross a wire in a reply's schema as any record does.
+- **A page.** A read names the values of the parameters, `after`, an optional seek key, and `limit`, an unsigned
+  integer. Its `rows` are the rows of `Q[a]` whose seek key is after `after` in the order (every row when `after` is
+  absent), the first of them, at most `min(limit, bound)`; its `total` is the count of all the rows of `Q[a]`, its
+  seek bounds applied, and not of those after `after`; and `next` is the seek key of its last row when a row of
+  `Q[a]` follows it, and absent when none does. A `limit` above the bound reads the bound: a page shorter than asked is
+  a legal answer of keyset pagination, and `next` says whether it is the last. A `limit` of 0 reads no rows and
+  answers `total` alone, with `next` absent: it is a count, not a step of a walk. A seek key is compared with `after`
+  by ADR 0151 D2's comparison, each column in its direction and with its absent terms.
+- **No offset.** A read names no count of rows to skip. A page is found by a descent in the order (D5).
+- **A view's value is its first page.** With `after` absent and `limit` its bound, a page's `rows` and `total` are
+  ADR 0151 D2's value, so D2's cut is the read of the first page, and a view without parameters and with a page keeps
+  that value wherever ADR 0151 reads one (a snapshot, a subscription).
+- **Stable.** A row's seek key is a function of its own result row and of nothing else: not of its rank, of the rows
+  around it, or of when it was put. So a *walk*, reads each of whose `after` is the `next` of the read before, is held
+  to the rule of the seek method: across a walk the rows read are strictly ascending in the order, and every row that
+  is in `Q[a]` with the same values at every read of a walk that ends with `next` absent is read exactly once. A row
+  that comes, goes or changes its seek key during the walk is read once or never, by where it stands when the page
+  that covers its position is read; a row of a group is its group's, so an order by an aggregate moves a row when its
+  group changes. D9's T4 proves it.
+
+### D5. The state is an arrangement, and a read is a lookup and a seek
+
+- **What is kept.** A view with a page keeps its result as an *arrangement*: its rows of every binding, uncut, in one
+  ordered index whose key is the viewer, the parameter columns and the seek key, each node of which keeps the count of
+  its subtree (an order-statistic tree). ADR 0151 D4 already keeps the ordered result whole, to find the row that
+  crosses the cut; a view with a page keeps that index in place of the cut, and its plan ends at `Order`, with no
+  `Cut`.
+- **What a change costs.** ADR 0151 D4 is unchanged: a changed row costs the rows it reaches, and in the arrangement
+  the place a row leaves and the place it takes, each found by one descent.
+- **What a read costs.** One descent to the first row of the binding after `after` within the seek bounds, the rows it
+  returns, and two ranks for `total`: logarithmic in the arrangement's rows, and linear in the page. A binding with no
+  rows answers an empty page with `total` 0, at the cost of one descent, as a viewer with no relations is answered
+  (ADR 0151, open question 4). The runtime counts the work of a read in `ViewWork` as it counts a change's.
+- **Its bounds.** The arrangement holds at most the term of the relation before the cut (ADR 0151 D8), and the
+  parameters do not change it: the rows of every binding together are the rows of the plan without its lookup and
+  seek conjuncts, a term of the tables' bounds; lifted over the viewers, at most `max_viewers` times that. A binding
+  is never a bound of its own: the bindings with rows are at most the rows, and every other binding holds nothing.
+- **It is derived and not saved** (ADR 0151 D4): a restore builds the arrangement again by one evaluation.
+
+### D6. A machine reads a page by an expression or through its host
+
+- **By an expression of the document**, for a view without a viewer. A variable that holds a view with a page
+  (`<data id="events" sce:view="ResourceEvents">`, ADR 0151 D9) is read as `events.page(a1, ..., an, after, limit)`:
+  the parameters' values in the order the view declares them, then `after` and `limit`, each held to its type
+  (`expression/argument-count-mismatch` and the typing convention of `SCE_FORGE.md` §3.4). Its value is a value of the
+  page record, read from the tables as they are where it is read, after deferred maintenance (ADR 0151 D4). A bare
+  read of a view with parameters, which names no binding, `.page` on a view that declares no page, and any read of a
+  view with a viewer in an expression (ADR 0151 D9) are refused (`view/read-mismatch`). The read is total: every value
+  of its arguments has a page (D4), so it raises nothing.
+- **Through the host**, for any view with a page. On Rust, `<Machine>Observe::view_<name>` takes the page's arguments:
+  `view_<name>(&params, after, limit)` for a view without a viewer, and `view_<name>(&hold, &params, after, limit)` for
+  one with a viewer, the hold of ADR 0151 D9. `params` is a struct of the view's parameters in their declared order,
+  which the build generates beside the machine, and is left out where the view declares none; `after` is an `Option`
+  of a reference to the `after` record; the value is the page record. It reads between two macrosteps, where the views
+  are maintained.
+
+### D7. A request is answered with the page and the key the next page starts after
+
+- **By the document**, for a view without a viewer: a transition on the request event reads
+  `events.page(_event.data.resource, _event.data.until, _event.data.after, _event.data.limit)` and sends it in its
+  reply, as any value is sent. The page carries `next`, which the client sends back as `after` for the next page.
+- **By the host, where the deployment declares it**, for any view with a page, and the only way for one with a viewer,
+  which no expression reads (ADR 0151 D9). A machine entry may carry `readable:`, a list of entries each naming the
+  view's variable, the request event the host answers, and an audience, as `subscribable:` names one (ADR 0152 D1):
+  `viewer` for a view with a viewer, the open machines listed otherwise. The request's schema declares exactly the
+  view's parameters, by name and type, `after`, an optional value of the `after` record, and `limit`, an unsigned
+  integer; its reply's schema is the page record. The host answers the request from the arrangement and the document
+  takes no transition on it: a document that also names the event, a schema that does not fit, a view with no page and
+  an audience that does not fit the view are refused where the deployment is read (`view/readable-mismatch`).
+- **In the session's order.** The request is an input of the session like any other: it is taken from the inbox in
+  order and answered between two macrosteps, so its answer reflects every input before it; under `position_from:` it
+  waits until the session has followed that far (ADR 0114 D4, ADR 0116 D5), so a client reads what it wrote.
+- **For whom.** The viewer is the one the request is made for: the person of the delegation its incarnation acts
+  under, for a view of `person`, and the instance, for a view of `instance` (ADR 0116 D1, ADR 0113 D1). The host holds
+  the viewer for the read (ADR 0151 D9) and keeps the hold for `read_hold_ms` after its last read, a bound by name
+  with no default that the deployment writes where it lists a view of viewers `readable:` (`view/readable-mismatch`
+  without it); a held viewer counts once in `max_viewers` (ADR 0152 D8). A request for a view of `person` from an
+  incarnation that acts for no person, and a request for a viewer not held while `max_viewers` are kept, are answered
+  by the binding's error reply (`rpc_status` not `Ok`, `SCE_MESH.md` §9.5), its reason `no-viewer` or
+  `viewers-full`, never by a page; and no kept viewer is evicted to make room (ADR 0151 D8). A hold that lapses is not
+  an eviction: it was kept for a time the deployment named, and that time ran out.
+
+### D8. What a page shows, and what it may depend on
+
+- **A page shows only what its viewer may read** (ADR 0151 D7). The lifted plan with its parameter columns is a plan of
+  the shapes T1 is proved of: each parameter column is a column of one viewer's partition, and every operator that
+  gains it maps one viewer's partition, so T1 holds of it unchanged. A page is a function of one viewer's partition of
+  the arrangement and of the read's own arguments. Its seek key is read from rows the viewer was shown, so `next` tells
+  the viewer nothing it was not shown.
+- **A page read by an expression is certified as any value** (ADR 0151 D10): a view without a viewer reads only public
+  tables, so its page is labelled with the join of its arguments' labels.
+
+### D9. The reference, the theorems and the model
+
+- **The reference evaluator answers a page by its meaning.** `sce-view-reference` evaluates `Q[a]` naively, the values
+  in place (D3), sorts it, and cuts it after `after` (D4): it never builds the lifted plan. `sce-codegen view eval`
+  takes the values of the parameters, `after` and `limit`, and prints the page and its deterministic CBOR bytes.
+- **T3, the lifted plan answers as the plan with the values in place**: for every plan with parameters the build can
+  make, every viewer and every value `a`, the part of the lifted plan's result keyed by `a`, within the seek bounds at
+  `a`, is `Q[a]`'s result. Proved in Verus over the specification functions of `backends/rust/formal-spec/view.rs`, by
+  induction on the plan, as T1 is: each operator the rule lets a parameter column pass commutes with the selection of
+  one value of it (Levy, Mumick and Sagiv 1994).
+- **T4, a walk reads each unmoved row once**: for every sequence of contents and every walk of reads of `limit` at
+  least 1 over them that ends with `next` absent, the rows read are strictly ascending in the order, and every row that
+  is in `Q[a]` with the same values in every content of the walk is read exactly once. Proved in Verus over the
+  specification's page function. It rests on the order being total: a plan whose order is not completed by its key
+  fails it.
+- **T2 for the arrangement**: the runtime's ordered, counted index carries contracts that its seek, its rank and its
+  maintenance compute the specification's, each proved as ADR 0151 D7's T2 proves an operator (ADR 0115 D13).
+- **The model** (ADR 0151 step 4): `sce-codegen model` translates a view with parameters as a TLA+ operator of their
+  values, `Q[a]`, and its page as `Page(a, after, limit)`: the rows of `Q[a]` as a sequence sorted by ADR 0151 D2's
+  comparison, those after `after`, cut. A machine that reads pages therefore has a model, and ADR 0115 D8's replay
+  holds every page a lane answers to it. `docs/formal/README.md` names T3 and T4 and what each takes as given.
+- **The kit's cases** (ADR 0151 D11) gain reads: `tests/forge/conformance/gen_cases.py` writes random values, seek
+  keys and limits beside its changes, and the independent model `view_model.py` gives the expected pages, walks across
+  changes included.
+
+### D10. A view with parameters is not a table of another view, nor subscribed
+
+- **Not read by a view** (`view/parameterized-view-read`). A view that reads one would pass it values from its own
+  rows, a correlated (lateral) read whose plan is instantiated per outer row, or would read every binding, of which a
+  seek bound has no finite set. Either is a decision of its own; a view that needs the rows writes its query over the
+  tables.
+- **Not `subscribable:`** (`view/parameterized-view-subscribed`). A subscription names a value and keeps its changelog
+  (ADR 0152 D2); a value per binding would key changelogs by values a client chooses, a decision about ADR 0152's
+  bounds and not about pages. A view with a page and without parameters is subscribed as today: its value is its first
+  page (D4).
+
+### D11. Refusals
+
+Each is a `DiagnosticCode`, added in the step that makes it, with its row in the appendix of
+`docs/SCE_ACCEPTED_SUBSET.md` and the appendix heading's count, its value in `schemas/sce-diagnostic.v1.schema.json`,
+its entry in `ALL_DIAGNOSTIC_CODES` and that list's count test, and its line in `SCE_ERROR_CONTRACT.md`'s catalog:
+`view/parameter-unused`, `view/parameter-not-keyed`, `view/parameter-type-mismatch`, `view/page-mismatch`,
+`view/read-mismatch`, `view/readable-mismatch`, `view/parameterized-view-read` and
+`view/parameterized-view-subscribed`. A view with parameters and no page is refused by `view/page-mismatch`: every
+read of a binding is a page. The run-time answers `no-viewer` and `viewers-full` (D7) are reasons of an error reply,
+not diagnostics.
+
+## Not in scope
+
+A parameter in any place but D2's; a predicate, an operator or an order a client writes; a value of a parameter that
+is a set of values (`in`) or a pattern of a text; a range on a column the result does not order by first; an offset;
+type or bound parameters of a view (ADR 0166); a view that reads a view with parameters, and a subscription to one
+binding (D10); state kept for the bindings read alone, evicted and filled again on a miss (Noria's upqueries); one
+arrangement shared by two views that key the same rows alike; a page on a lane without an allocator, and every lane
+but Rust.
+
+## Consequences
+
+- A list asked with values is a view with parameters, and a read of it costs a descent and its rows, not the tables.
+- Every view with a page has a total order by construction, and a client walks it by the key it was last given, with
+  no row that stayed unmoved read twice or missed.
+- A view's value is its first page, so ADR 0151's value, snapshot and subscription are unchanged.
+- The build is still the author of every plan; a request supplies values.
+- A view with a page keeps its result whole, not cut: its state is the term of the relation before the cut, as ADR 0151
+  D8 already bounds the ordered result.
+- A view of viewers is read through the host, by `readable:`, and its reads hold viewers for `read_hold_ms` under
+  `max_viewers`.
+
+## Alternatives rejected
+
+- **An offset with the limit.** It costs the rows it skips, and a row that comes or goes before it moves another into
+  or out of the next page (Winand).
+- **A parameter in any expression, the view evaluated again for each read.** Its cost is the tables', and it is the
+  interpreter of a query that ADR 0151 refuses; it gives a consumer of lists nothing a lookup and a seek do not.
+- **One view per value, generated.** The values are the client's and unbounded; a build cannot write them.
+- **State kept for the bindings read alone** (Noria), a miss computed from the tables. A miss costs the tables, an
+  eviction is a policy ADR 0151 D8 refuses for what it keeps, and what is kept becomes a choice of a cache and not a
+  term of the plan.
+- **A prefix of the seek key as `after`**, to start a range without a seek bound. It needs a record whose trailing
+  fields may be absent beside columns of an optional type, whose absence would then mean two things; a seek bound is a
+  typed parameter of the column it bounds.
+- **An opaque or signed cursor** (`next` as bytes the server makes). The seek key is read from rows the reader was
+  shown and names nothing else, so there is nothing to hide; and a cursor the server signs ties a page to a moment,
+  which the seek method does not need.
+- **Pages by ADR 0152's reset.** It pages a whole value in key order for a client that holds it, and its cursor names a
+  generation of a changelog; a page of a question is in the view's order, is held by no one, and needs neither.
+- **ADR 0166's type parameters for a view.** No consumer needs one, and a plan over a nominal row of a parameter's type
+  reads nothing of it but its key (D1).
+
+## Order of work
+
+Each step lands with a test that fails without it.
+
+1. This record, and the "Amended by" lines of ADR 0151, ADR 0152 and ADR 0166.
+2. The reader and the plan: `<sce:param>`, `$name`, `<sce:page>`, D2's rule and D3's lifting in
+   `sce-build/src/forge/view`, `ViewPlan::verify` refusing a plan that names a parameter, and the codes of D11 the
+   document alone decides: `sce-build/tests/a_view_parameter_keys_the_arrangement_it_keeps.rs`. Red without it:
+   `<sce:param>` in a view is an element the reader refuses. Each refusal has a case refused by its code; the view of
+   D4, and a group whose lookup column is not in its `by`, are read into plans whose `Group` and `Order` begin with the
+   parameter column.
+3. The reference evaluator's page (D9), T3 and T4 in Verus, the command's arguments and the generated cases:
+   `sce-build/tests/a_page_is_a_seek_in_the_total_order.rs` (a page is the rows after `after`, `next` the last row's
+   seek key, a walk over random changes reads each unmoved row once, a limit past the bound reads the bound, a limit of
+   0 counts). A mutation casefile, `sce-build/tests/mutations/a_page_is_a_seek_in_the_total_order.cases`, has three
+   cases, each of which must turn that test red and make a proof fail: the seek key without the appended key (two tied
+   rows split across two pages), a page found by its rank (an offset), and a lookup column not added to a group's
+   `by`.
+4. The model's page (D9), with ADR 0151 step 4.
+5. On Rust, after ADR 0151 step 5: the arrangement as an ordered, counted index with its T2 contracts, and the read:
+   `backends/rust/forge-conformance/tests/forge_view.rs`, `a_page_read_costs_its_rows_not_the_tables` (the
+   `ViewWork` of one read equal with 10 000 and with 20 000 rows of other bindings) and
+   `a_maintained_page_equals_its_reference_after_every_change`.
+6. The machine, after ADR 0151 step 6: `.page`, `view_<name>` with its arguments, `readable:`, `read_hold_ms`, and
+   the reads in the session's order: `backends/rust/scenarios/tests/view.rs`
+   (`a_request_is_answered_with_a_page_and_the_key_the_next_starts_after`,
+   `a_read_under_position_from_waits_until_the_session_has_followed_that_far`,
+   `a_read_for_a_viewer_past_max_viewers_is_refused_and_no_kept_viewer_is_evicted`), native and on
+   `wasm32-unknown-unknown`.
+7. The documents named in "Amends".
+
+## Open questions
+
+Each was decided on acceptance, with its reason.
+
+1. **Values, not types.** A view's parameters are values a read supplies (D1); ADR 0166's type and bound parameters
+   are not admitted, for the reason D1 gives, and `type-param/kind-not-parametric` stands.
+2. **Where a parameter may stand** is where an index answers it: equalities on the leading columns and one range on
+   the next (Selinger et al. 1979; Winand), so a lookup on any column and a seek bound on the first order column (D2).
+   The request named the lookup alone; a range of the first order column is what a list of a time range, newest first,
+   asks, and the same descent answers it.
+3. **The open side of a range** is a view without that conjunct, or the greatest or least value of the column's type
+   where it has one. An absent value of a seek parameter does not mean "no bound": ADR 0151 D2 orders an absent value,
+   and a comparison with it has that meaning already.
+4. **A limit past the bound reads the bound, and a limit of 0 counts** (D4): a page shorter than asked is legal, and
+   `next` says whether more follow; refusing a run-time value would make a read that raises, which a view's read must
+   not be.
+5. **`total` is of the binding within its seek bounds**, not of what follows `after`: it is ADR 0151 D2's `total` of
+   `Q[a]`, the same at every page of a walk over unchanged tables, and found by two ranks (D5).
+6. **The page's records are the author's**, checked by shape, as a nest's record is (ADR 0151 D2), so the schemas of
+   the requests and replies that carry them name them.
+7. **The number.** ADR 0192 is landed and ADR 0193 is taken by another record on a branch of its own; this record is
+   0194.
+
+## Sources
+
+ISO/IEC 9075-2:2016 (SQL Part 2: Foundation; dynamic parameters); McSherry, Lattuada, Schwarzkopf and Roscoe 2020
+("Shared Arrangements: practical inter-query sharing for streaming dataflows", VLDB); Gjengset, Schwarzkopf, Behrens,
+Araujo, Ek, Kohler, Kaashoek and Morris 2018 ("Noria: dynamic, partially-stateful data-flow for high-performance web
+applications", OSDI); Levy, Mumick and Sagiv 1994 ("Query optimization by predicate move-around", VLDB); Selinger,
+Astrahan, Chamberlin, Lorie and Price 1979 ("Access path selection in a relational database management system",
+SIGMOD); Winand 2012 (*SQL Performance Explained*, and its web edition "Use The Index, Luke", chapters 2 and 7, "Paging
+Through Results"); Cormen, Leiserson, Rivest and Stein 2009 (*Introduction to Algorithms*, third edition, chapter 14).
+They are cited from the texts as known and were not read again for this record; the passages D3, D4 and D5 rest on
+(the commutation of a selection with a join and a grouping, the seek method's statement of stability, the rank in an
+augmented tree) are to be checked against the texts in the step that builds each.

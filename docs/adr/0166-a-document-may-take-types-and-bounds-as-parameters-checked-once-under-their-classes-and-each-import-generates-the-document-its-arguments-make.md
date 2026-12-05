@@ -13,6 +13,9 @@
 - Amended by: ADR 0192 (2026-12-05, accepted, not yet built): D2's bound parameter may be written in an expression of
   bound parameters, compared by the check once (D4) by its normal form and evaluated by the elaboration (D5); an
   algorithm's parameter may state the bound of the value it takes.
+- Amended by: ADR 0194 (2026-12-05, accepted, not yet built): open question 9 and "Not in scope" are answered: a view's
+  parameters are values a read supplies (`<sce:param>`, used as `$name`), not types or bounds, so a view stays
+  outside D1's four parametric kinds and `type-param/kind-not-parametric` still refuses it.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer needs, Rust by
   default; its contract is general; what is special to one application stays in the application. The request came from
