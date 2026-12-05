@@ -1144,7 +1144,7 @@ test of C1, C4 and C5 (D9, items 18 to 27). Each fork was decided by the textboo
     well (SCE_FORGE.md section 4.12). It is written as a view wherever the generic's type writes no outermost bound
     of its own, `$T` and `optional<$T>` alike, as the reader reads a parameter. Found by C1's first full run.
 
-Step 5, generation, on the Rust lane (D6, items 28 to 39). Each fork was decided by the textbook structure above and is
+Step 5, generation, on the Rust lane (D6, items 28 to 41). Each fork was decided by the textbook structure above and is
 recorded here.
 
 28. **An instance is the document of its unit.** Its text names its root the unit (D6): the root's `name` is written as
@@ -1207,6 +1207,13 @@ recorded here.
     take that source; a union document read as itself (`payload-schema`) keeps its file's identity. C4 at generation
     is held by a test of a set: one instance under two aliases generates, and the entry at another argument is
     refused as another document.
+40. **A view returned through a conditional.** The check once held a parameter of `$T`, a view, returned by name to
+    `fixed` (D3), and not one returned as a branch of `?:` or an operand of `??`, which hand the view to the return
+    as well. Before item 38 the instance at a list was accepted and the generator refused it; with item 38 C1 found
+    it as an instance of an accepted generic refused. The walk now goes into both.
+41. **C5's oracle is named for its unit.** Item 28 names an instance's root by its unit and reads it under that
+    identifier, so C5's oracle (item 24) writes the root's `name` as the unit and is read under it, the unit taken
+    from the identity of the instance (`instance::identify`), as C4 reads it.
 
 ## Sources
 
