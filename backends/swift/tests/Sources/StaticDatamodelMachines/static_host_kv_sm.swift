@@ -756,6 +756,17 @@ public final class StaticHostKvPolicy: InvocablePolicy {
         .null
     }
 
+    /// docs/adr/0156, D17: the events whose data the document's model gives a type, whose
+    /// delivery's data a run trace says.
+    public func tracesEventData(_ event: StaticHostKvEvent) -> Bool {
+        switch event {
+        case .doneInvokeDel, .doneInvokeGet, .doneInvokePut, .doneInvokePutif, .doneInvokeWalk, .hostKvDeleteRequest, .hostKvGetRequest, .hostKvNextKeyRequest, .hostKvPutRequest, .hostKvPutIfRequest:
+            return true
+        default:
+            return false
+        }
+    }
+
     public var hasActiveStates: Bool { false }
 
     public var hasParallelStates: Bool { false }
@@ -2372,6 +2383,12 @@ extension StaticHostKvPolicy: SavedPolicy {
             SavedEntry("next_found", SavedValues.of(vNextFound)),
             SavedEntry("next", SavedValues.of(vNext)),
         ]
+    }
+
+    /// docs/adr/0156, D17: the variables a run trace says once a step is over, written as a saved
+    /// state writes them.
+    public func traceDatamodel() -> String? {
+        writeJSON(.object(savedVariables().map { (key: $0.key, value: $0.value) }))
     }
 
     /// Reads and judges every variable `saved` holds, the type each is held to and the bound of a

@@ -231,6 +231,17 @@ func StaticSendIdlocationSaveAt(engine *sce.Engine[StaticSendIdlocationState, St
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticSendIdlocation")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticSendIdlocationSavedShape, variables,
+		sce.SaveHistory[StaticSendIdlocationState, StaticSendIdlocationEvent](p, StaticSendIdlocationHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticSendIdlocationPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("first", sce.SavedWriteString(p.vFirst))
 	variables.Set("second", sce.SavedWriteString(p.vSecond))
@@ -238,10 +249,15 @@ func StaticSendIdlocationSaveAt(engine *sce.Engine[StaticSendIdlocationState, St
 	variables.Set("first_fired", sce.SavedWriteUint32(p.vFirstFired))
 	variables.Set("second_fired", sce.SavedWriteUint32(p.vSecondFired))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticSendIdlocationSavedShape, variables,
-		sce.SaveHistory[StaticSendIdlocationState, StaticSendIdlocationEvent](p, StaticSendIdlocationHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticSendIdlocationPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticSendIdlocationSave is StaticSendIdlocationSaveAt at the host's wall clock now.

@@ -220,11 +220,27 @@ func StaticHostDutyChildSceSynthInvokeWorkerSaveAt(engine *sce.Engine[StaticHost
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticHostDutyChildSceSynthInvokeWorker")
 	}
-	variables := sce.NewJSONObject()
+	variables := p.savedVariables()
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &StaticHostDutyChildSceSynthInvokeWorkerSavedShape, variables,
 		sce.SaveHistory[StaticHostDutyChildSceSynthInvokeWorkerState, StaticHostDutyChildSceSynthInvokeWorkerEvent](p, StaticHostDutyChildSceSynthInvokeWorkerHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticHostDutyChildSceSynthInvokeWorkerPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticHostDutyChildSceSynthInvokeWorkerPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticHostDutyChildSceSynthInvokeWorkerSave is StaticHostDutyChildSceSynthInvokeWorkerSaveAt at the host's wall clock now.
@@ -348,6 +364,46 @@ type StaticHostDutyChildSceSynthInvokeWorkerActions interface {
 	Realization() sce.ActionRealization
 	BeginWork()
 	EndWork()
+}
+
+// tracedStaticHostDutyChildSceSynthInvokeWorkerActions is the host a machine whose trace port is on calls in place of its
+// own (docs/adr/0156, D17): each act is told to the step that makes it, by its
+// name with its arguments in the saved form, and handed on to the host; a
+// child's host and an input, which are no acts, are handed on untold.
+type tracedStaticHostDutyChildSceSynthInvokeWorkerActions struct {
+	host StaticHostDutyChildSceSynthInvokeWorkerActions
+	tell func(name, arguments string)
+}
+
+func (a *tracedStaticHostDutyChildSceSynthInvokeWorkerActions) Realization() sce.ActionRealization {
+	return a.host.Realization()
+}
+
+func (a *tracedStaticHostDutyChildSceSynthInvokeWorkerActions) BeginWork() {
+	a.tell("begin_work", "")
+	a.host.BeginWork()
+}
+
+func (a *tracedStaticHostDutyChildSceSynthInvokeWorkerActions) EndWork() {
+	a.tell("end_work", "")
+	a.host.EndWork()
+}
+
+// TellTraceCalls has the machine tell tell each act it hands its host from now
+// on, by the act's name with the JSON object of its arguments in the saved
+// form, empty for an act of none; nil tells none, and the host is called as
+// it was (docs/adr/0156, D17). The engine's SetTracePort asks it.
+func (p *StaticHostDutyChildSceSynthInvokeWorkerPolicy) TellTraceCalls(tell func(name, arguments string)) {
+	traced, wrapped := p.actions.(*tracedStaticHostDutyChildSceSynthInvokeWorkerActions)
+	switch {
+	case tell == nil && wrapped:
+		p.actions = traced.host
+	case tell == nil:
+	case wrapped:
+		traced.tell = tell
+	default:
+		p.actions = &tracedStaticHostDutyChildSceSynthInvokeWorkerActions{host: p.actions, tell: tell}
+	}
 }
 
 // ======================================================================

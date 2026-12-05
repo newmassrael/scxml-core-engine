@@ -219,13 +219,29 @@ func StaticHybridFirstSaveAt(engine *sce.Engine[StaticHybridFirstState, StaticHy
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticHybridFirst")
 	}
-	variables := sce.NewJSONObject()
-	variables.Set("start", sce.SavedWriteUint32(p.vStart))
-	variables.Set("enabled", sce.SavedWriteBool(p.vEnabled))
+	variables := p.savedVariables()
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &StaticHybridFirstSavedShape, variables,
 		sce.SaveHistory[StaticHybridFirstState, StaticHybridFirstEvent](p, StaticHybridFirstHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticHybridFirstPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	variables.Set("start", sce.SavedWriteUint32(p.vStart))
+	variables.Set("enabled", sce.SavedWriteBool(p.vEnabled))
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticHybridFirstPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticHybridFirstSave is StaticHybridFirstSaveAt at the host's wall clock now.

@@ -342,13 +342,29 @@ func StaticRecordFieldsSaveAt(engine *sce.Engine[StaticRecordFieldsState, Static
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticRecordFields")
 	}
-	variables := sce.NewJSONObject()
-	variables.Set("shown", p.vShown.ToSaved())
-	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
+	variables := p.savedVariables()
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &StaticRecordFieldsSavedShape, variables,
 		sce.SaveHistory[StaticRecordFieldsState, StaticRecordFieldsEvent](p, StaticRecordFieldsHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticRecordFieldsPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	variables.Set("shown", p.vShown.ToSaved())
+	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticRecordFieldsPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticRecordFieldsSave is StaticRecordFieldsSaveAt at the host's wall clock now.
@@ -728,6 +744,17 @@ func (p *StaticRecordFieldsPolicy) GetEventFromName(name string) (StaticRecordFi
 		return StaticRecordFieldsEventRewind, true
 	}
 	return StaticRecordFieldsEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticRecordFieldsPolicy) TracesEventData(event StaticRecordFieldsEvent) bool {
+	switch event {
+	case StaticRecordFieldsEventDayPicked:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

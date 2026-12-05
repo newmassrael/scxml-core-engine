@@ -373,6 +373,17 @@ func SyncClientSaveAt(engine *sce.Engine[SyncClientState, SyncClientEvent], wall
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of SyncClient")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &SyncClientSavedShape, variables,
+		sce.SaveHistory[SyncClientState, SyncClientEvent](p, SyncClientHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *SyncClientPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("byToken", sce.SavedWriteBool(p.vByToken))
 	variables.Set("fullListing", sce.SavedWriteBool(p.vFullListing))
@@ -383,10 +394,15 @@ func SyncClientSaveAt(engine *sce.Engine[SyncClientState, SyncClientEvent], wall
 	variables.Set("discarded", sce.SavedWriteUint32(p.vDiscarded))
 	variables.Set("pages", sce.SavedWriteUint32(p.vPages))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &SyncClientSavedShape, variables,
-		sce.SaveHistory[SyncClientState, SyncClientEvent](p, SyncClientHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *SyncClientPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // SyncClientSave is SyncClientSaveAt at the host's wall clock now.
@@ -1016,6 +1032,21 @@ func (p *SyncClientPolicy) GetEventFromName(name string) (SyncClientEvent, bool)
 		return SyncClientEventSyncStart, true
 	}
 	return SyncClientEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *SyncClientPolicy) TracesEventData(event SyncClientEvent) bool {
+	switch event {
+	case SyncClientEventSyncPage:
+		return true
+	case SyncClientEventSyncResponse:
+		return true
+	case SyncClientEventSyncStart:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

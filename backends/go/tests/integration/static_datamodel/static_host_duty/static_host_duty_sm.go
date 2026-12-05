@@ -226,11 +226,27 @@ func StaticHostDutySaveAt(engine *sce.Engine[StaticHostDutyState, StaticHostDuty
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticHostDuty")
 	}
-	variables := sce.NewJSONObject()
+	variables := p.savedVariables()
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &StaticHostDutySavedShape, variables,
 		sce.SaveHistory[StaticHostDutyState, StaticHostDutyEvent](p, StaticHostDutyHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticHostDutyPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticHostDutyPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticHostDutySave is StaticHostDutySaveAt at the host's wall clock now.
@@ -355,6 +371,51 @@ type StaticHostDutyActions interface {
 	NoteEngaged()
 	StartKeepalive()
 	StopKeepalive()
+}
+
+// tracedStaticHostDutyActions is the host a machine whose trace port is on calls in place of its
+// own (docs/adr/0156, D17): each act is told to the step that makes it, by its
+// name with its arguments in the saved form, and handed on to the host; a
+// child's host and an input, which are no acts, are handed on untold.
+type tracedStaticHostDutyActions struct {
+	host StaticHostDutyActions
+	tell func(name, arguments string)
+}
+
+func (a *tracedStaticHostDutyActions) Realization() sce.ActionRealization {
+	return a.host.Realization()
+}
+
+func (a *tracedStaticHostDutyActions) NoteEngaged() {
+	a.tell("note_engaged", "")
+	a.host.NoteEngaged()
+}
+
+func (a *tracedStaticHostDutyActions) StartKeepalive() {
+	a.tell("start_keepalive", "")
+	a.host.StartKeepalive()
+}
+
+func (a *tracedStaticHostDutyActions) StopKeepalive() {
+	a.tell("stop_keepalive", "")
+	a.host.StopKeepalive()
+}
+
+// TellTraceCalls has the machine tell tell each act it hands its host from now
+// on, by the act's name with the JSON object of its arguments in the saved
+// form, empty for an act of none; nil tells none, and the host is called as
+// it was (docs/adr/0156, D17). The engine's SetTracePort asks it.
+func (p *StaticHostDutyPolicy) TellTraceCalls(tell func(name, arguments string)) {
+	traced, wrapped := p.actions.(*tracedStaticHostDutyActions)
+	switch {
+	case tell == nil && wrapped:
+		p.actions = traced.host
+	case tell == nil:
+	case wrapped:
+		traced.tell = tell
+	default:
+		p.actions = &tracedStaticHostDutyActions{host: p.actions, tell: tell}
+	}
 }
 
 // ======================================================================

@@ -229,11 +229,27 @@ func StaticInvokeEndingOrderSceSynthInvokeWorkerSaveAt(engine *sce.Engine[Static
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticInvokeEndingOrderSceSynthInvokeWorker")
 	}
-	variables := sce.NewJSONObject()
+	variables := p.savedVariables()
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &StaticInvokeEndingOrderSceSynthInvokeWorkerSavedShape, variables,
 		sce.SaveHistory[StaticInvokeEndingOrderSceSynthInvokeWorkerState, StaticInvokeEndingOrderSceSynthInvokeWorkerEvent](p, StaticInvokeEndingOrderSceSynthInvokeWorkerHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticInvokeEndingOrderSceSynthInvokeWorkerPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticInvokeEndingOrderSceSynthInvokeWorkerPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticInvokeEndingOrderSceSynthInvokeWorkerSave is StaticInvokeEndingOrderSceSynthInvokeWorkerSaveAt at the host's wall clock now.
@@ -718,6 +734,17 @@ func (p *StaticInvokeEndingOrderSceSynthInvokeWorkerPolicy) GetEventFromName(nam
 		return StaticInvokeEndingOrderSceSynthInvokeWorkerEventStamped, true
 	}
 	return StaticInvokeEndingOrderSceSynthInvokeWorkerEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticInvokeEndingOrderSceSynthInvokeWorkerPolicy) TracesEventData(event StaticInvokeEndingOrderSceSynthInvokeWorkerEvent) bool {
+	switch event {
+	case StaticInvokeEndingOrderSceSynthInvokeWorkerEventDoneInvokeClock:
+		return true
+	}
+	return false
 }
 
 // HostInvokeIDs lists the invokes the host runs (sce.HostInvokePolicy). W3C

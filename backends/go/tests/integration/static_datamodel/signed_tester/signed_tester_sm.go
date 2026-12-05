@@ -236,11 +236,27 @@ func SignedTesterSaveAt(engine *sce.Engine[SignedTesterState, SignedTesterEvent]
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of SignedTester")
 	}
-	variables := sce.NewJSONObject()
+	variables := p.savedVariables()
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &SignedTesterSavedShape, variables,
 		sce.SaveHistory[SignedTesterState, SignedTesterEvent](p, SignedTesterHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *SignedTesterPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *SignedTesterPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // SignedTesterSave is SignedTesterSaveAt at the host's wall clock now.

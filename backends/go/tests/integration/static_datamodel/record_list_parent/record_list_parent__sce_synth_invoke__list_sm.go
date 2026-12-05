@@ -2003,6 +2003,17 @@ func RecordListParentSceSynthInvokeListSaveAt(engine *sce.Engine[RecordListParen
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of RecordListParentSceSynthInvokeList")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &RecordListParentSceSynthInvokeListSavedShape, variables,
+		sce.SaveHistory[RecordListParentSceSynthInvokeListState, RecordListParentSceSynthInvokeListEvent](p, RecordListParentSceSynthInvokeListHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *RecordListParentSceSynthInvokeListPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("node", sce.SavedWriteUint64(p.vNode))
 	variables.Set("journal", sce.SavedWriteBool(p.vJournal))
@@ -2066,10 +2077,15 @@ func RecordListParentSceSynthInvokeListSaveAt(engine *sce.Engine[RecordListParen
 	variables.Set("undo", sce.SavedWriteList(p.vUndo, func(r RecordListParentSceSynthInvokeListUndoRecord) any { return r.ToSaved() }))
 	variables.Set("undoKept", sce.SavedWriteList(p.vUndoKept, func(r RecordListParentSceSynthInvokeListUndoRecord) any { return r.ToSaved() }))
 	variables.Set("undoing", p.vUndoing.ToSaved())
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &RecordListParentSceSynthInvokeListSavedShape, variables,
-		sce.SaveHistory[RecordListParentSceSynthInvokeListState, RecordListParentSceSynthInvokeListEvent](p, RecordListParentSceSynthInvokeListHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *RecordListParentSceSynthInvokeListPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // RecordListParentSceSynthInvokeListSave is RecordListParentSceSynthInvokeListSaveAt at the host's wall clock now.
@@ -4070,6 +4086,45 @@ func (p *RecordListParentSceSynthInvokeListPolicy) GetEventFromName(name string)
 		return RecordListParentSceSynthInvokeListEventRecordListWithdraw, true
 	}
 	return RecordListParentSceSynthInvokeListEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *RecordListParentSceSynthInvokeListPolicy) TracesEventData(event RecordListParentSceSynthInvokeListEvent) bool {
+	switch event {
+	case RecordListParentSceSynthInvokeListEventRecordListAnnounce:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListClear:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListClosed:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListConfirm:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListConfirmed:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListEdit:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListJoin:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListPending:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListRaise:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListRefused:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListRetire:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListRole:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListRoom:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListVerdict:
+		return true
+	case RecordListParentSceSynthInvokeListEventRecordListWithdraw:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).

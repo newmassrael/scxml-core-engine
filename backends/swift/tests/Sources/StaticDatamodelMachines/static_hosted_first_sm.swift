@@ -121,6 +121,40 @@ public final class RecordingStaticHostedFirstActions: StaticHostedFirstActions {
     }
 }
 
+
+/// The host a machine whose trace port is on calls in place of its own
+/// (docs/adr/0156, D17): each act is told to the step that makes it, by its name
+/// with its arguments in the saved form, and handed on to the host; a child's
+/// host and an input, which are no acts, are handed on untold.
+private final class TracedStaticHostedFirstActions: StaticHostedFirstActions {
+    let sceHost: any StaticHostedFirstActions
+    private let sceTell: (String, String?) -> Void
+
+    init(_ host: any StaticHostedFirstActions, _ tell: @escaping (String, String?) -> Void) {
+        sceHost = host
+        sceTell = tell
+    }
+
+    func firstRan() {
+        sceTell("first_ran", nil)
+        sceHost.firstRan()
+    }
+
+    /// The host a machine calls from now on: one that tells `tell` each act and
+    /// hands it on to `actions`, or, for `tell` nil, the host `actions` stands in
+    /// for (docs/adr/0156, D17).
+    static func told(
+        _ actions: any StaticHostedFirstActions,
+        _ tell: ((String, String?) -> Void)?
+    ) -> any StaticHostedFirstActions {
+        let host = (actions as? TracedStaticHostedFirstActions)?.sceHost ?? actions
+        guard let tell else {
+            return host
+        }
+        return TracedStaticHostedFirstActions(host, tell)
+    }
+}
+
 // ======================================================================
 // Policy
 // ======================================================================
@@ -142,8 +176,10 @@ public final class StaticHostedFirstPolicy: InvocablePolicy {
     /// W3C SCXML G.7: the host every `<sce:action>` of this document calls directly
     /// (`actions.<op>(...)`) in place of a script engine. Given at construction, since
     /// the initial state's `<onentry>` can already perform an act: a host installed
-    /// afterwards would arrive one act too late.
-    private let actions: any StaticHostedFirstActions
+    /// afterwards would arrive one act too late. While a trace port is set, the host the machine
+    /// calls in its place tells each act to the step that makes it and hands it on
+    /// (docs/adr/0156, D17).
+    private var actions: any StaticHostedFirstActions
 
     public init(actions: any StaticHostedFirstActions) {
 
@@ -321,6 +357,12 @@ public final class StaticHostedFirstPolicy: InvocablePolicy {
         .null
     }
 
+    /// docs/adr/0156, D17: with the trace port set, the machine calls a host that tells `tell`
+    /// each act and hands it on, in place of its own.
+    public func tellTraceCalls(_ tell: ((String, String?) -> Void)?) {
+        actions = TracedStaticHostedFirstActions.told(actions, tell)
+    }
+
     public var hasActiveStates: Bool { false }
 
     public var hasParallelStates: Bool { false }
@@ -441,6 +483,12 @@ extension StaticHostedFirstPolicy: SavedPolicy {
     public func savedVariables() -> [SavedEntry<JSONValue>] {
         [
         ]
+    }
+
+    /// docs/adr/0156, D17: the variables a run trace says once a step is over, written as a saved
+    /// state writes them.
+    public func traceDatamodel() -> String? {
+        writeJSON(.object(savedVariables().map { (key: $0.key, value: $0.value) }))
     }
 
     /// Reads and judges every variable `saved` holds, the type each is held to and the bound of a

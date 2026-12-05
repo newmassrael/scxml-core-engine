@@ -310,6 +310,17 @@ func StaticRenderSaveAt(engine *sce.Engine[StaticRenderState, StaticRenderEvent]
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticRender")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticRenderSavedShape, variables,
+		sce.SaveHistory[StaticRenderState, StaticRenderEvent](p, StaticRenderHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticRenderPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("note", sce.SavedWriteString(p.vNote))
 	variables.Set("who", sce.SavedWriteString(p.vWho))
@@ -317,10 +328,15 @@ func StaticRenderSaveAt(engine *sce.Engine[StaticRenderState, StaticRenderEvent]
 	variables.Set("view", p.vView.ToSaved())
 	variables.Set("said", sce.SavedWriteString(p.vSaid))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticRenderSavedShape, variables,
-		sce.SaveHistory[StaticRenderState, StaticRenderEvent](p, StaticRenderHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticRenderPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticRenderSave is StaticRenderSaveAt at the host's wall clock now.

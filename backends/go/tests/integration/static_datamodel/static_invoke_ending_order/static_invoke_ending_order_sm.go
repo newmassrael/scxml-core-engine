@@ -231,10 +231,7 @@ func StaticInvokeEndingOrderSaveAt(engine *sce.Engine[StaticInvokeEndingOrderSta
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticInvokeEndingOrder")
 	}
-	variables := sce.NewJSONObject()
-	variables.Set("heard", sce.SavedWriteUint32(p.vHeard))
-	variables.Set("stamped_at", sce.SavedWriteUint32(p.vStampedAt))
-	variables.Set("answer_at", sce.SavedWriteUint32(p.vAnswerAt))
+	variables := p.savedVariables()
 	// docs/adr/0045: each running child, with its whole state.
 	children, err := p.savedChildren(wallNowMs)
 	if err != nil {
@@ -243,6 +240,25 @@ func StaticInvokeEndingOrderSaveAt(engine *sce.Engine[StaticInvokeEndingOrderSta
 	return sce.SaveSession(engine, &StaticInvokeEndingOrderSavedShape, variables,
 		sce.SaveHistory[StaticInvokeEndingOrderState, StaticInvokeEndingOrderEvent](p, StaticInvokeEndingOrderHistories),
 		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticInvokeEndingOrderPolicy) savedVariables() *sce.JSONObject {
+	variables := sce.NewJSONObject()
+	variables.Set("heard", sce.SavedWriteUint32(p.vHeard))
+	variables.Set("stamped_at", sce.SavedWriteUint32(p.vStampedAt))
+	variables.Set("answer_at", sce.SavedWriteUint32(p.vAnswerAt))
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticInvokeEndingOrderPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticInvokeEndingOrderSave is StaticInvokeEndingOrderSaveAt at the host's wall clock now.
@@ -503,6 +519,37 @@ func (p *StaticInvokeEndingOrderPolicy) SetHistoryValue(history sce.HistoryID, s
 // operation symbolic. No runtime script engine is involved.
 type StaticInvokeEndingOrderActions interface {
 	BeforeQuestion()
+}
+
+// tracedStaticInvokeEndingOrderActions is the host a machine whose trace port is on calls in place of its
+// own (docs/adr/0156, D17): each act is told to the step that makes it, by its
+// name with its arguments in the saved form, and handed on to the host; a
+// child's host and an input, which are no acts, are handed on untold.
+type tracedStaticInvokeEndingOrderActions struct {
+	host StaticInvokeEndingOrderActions
+	tell func(name, arguments string)
+}
+
+func (a *tracedStaticInvokeEndingOrderActions) BeforeQuestion() {
+	a.tell("beforeQuestion", "")
+	a.host.BeforeQuestion()
+}
+
+// TellTraceCalls has the machine tell tell each act it hands its host from now
+// on, by the act's name with the JSON object of its arguments in the saved
+// form, empty for an act of none; nil tells none, and the host is called as
+// it was (docs/adr/0156, D17). The engine's SetTracePort asks it.
+func (p *StaticInvokeEndingOrderPolicy) TellTraceCalls(tell func(name, arguments string)) {
+	traced, wrapped := p.actions.(*tracedStaticInvokeEndingOrderActions)
+	switch {
+	case tell == nil && wrapped:
+		p.actions = traced.host
+	case tell == nil:
+	case wrapped:
+		traced.tell = tell
+	default:
+		p.actions = &tracedStaticInvokeEndingOrderActions{host: p.actions, tell: tell}
+	}
 }
 
 // ======================================================================

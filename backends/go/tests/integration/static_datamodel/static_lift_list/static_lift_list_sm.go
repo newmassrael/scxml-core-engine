@@ -616,6 +616,17 @@ func StaticLiftListSaveAt(engine *sce.Engine[StaticLiftListState, StaticLiftList
 	if !ok {
 		return nil, sce.Refuse("the engine is not one of StaticLiftList")
 	}
+	variables := p.savedVariables()
+	var children []sce.SavedChild
+	return sce.SaveSession(engine, &StaticLiftListSavedShape, variables,
+		sce.SaveHistory[StaticLiftListState, StaticLiftListEvent](p, StaticLiftListHistories),
+		children, wallNowMs)
+}
+
+// savedVariables is each `<data>` by its id with its value in the saved form,
+// in document order: what a saved state holds of the variables, and what a run
+// trace says of them once a step is over (docs/adr/0156, D17).
+func (p *StaticLiftListPolicy) savedVariables() *sce.JSONObject {
 	variables := sce.NewJSONObject()
 	variables.Set("answer", optional.Wire(p.vAnswer, func(v StaticLiftListPlanRecord) any { return v.ToSaved() }))
 	variables.Set("why", optional.Wire(p.vWhy, func(v StaticLiftListLiftRefusalRecord) any { return v.ToSaved() }))
@@ -625,10 +636,15 @@ func StaticLiftListSaveAt(engine *sce.Engine[StaticLiftListState, StaticLiftList
 	variables.Set("held_items", sce.SavedWriteUint32(p.vHeldItems))
 	variables.Set("weeks", sce.SavedWriteUint32(p.vWeeks))
 	variables.Set("other_reads", sce.SavedWriteUint32(p.vOtherReads))
-	var children []sce.SavedChild
-	return sce.SaveSession(engine, &StaticLiftListSavedShape, variables,
-		sce.SaveHistory[StaticLiftListState, StaticLiftListEvent](p, StaticLiftListHistories),
-		children, wallNowMs)
+	return variables
+}
+
+// TraceDatamodel is the machine's variables as a run trace says them once a
+// step is over (docs/adr/0156, D17): the JSON object of each `<data>` by its id
+// with its value in the form a saved state writes it. The engine asks it of a
+// machine whose trace port is set (a build with the tag sce_trace_port).
+func (p *StaticLiftListPolicy) TraceDatamodel() string {
+	return sce.WriteJSON(p.savedVariables())
 }
 
 // StaticLiftListSave is StaticLiftListSaveAt at the host's wall clock now.
@@ -1191,6 +1207,17 @@ func (p *StaticLiftListPolicy) GetEventFromName(name string) (StaticLiftListEven
 		return StaticLiftListEventTextGiven, true
 	}
 	return StaticLiftListEventNull, false
+}
+
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticLiftListPolicy) TracesEventData(event StaticLiftListEvent) bool {
+	switch event {
+	case StaticLiftListEventTextGiven:
+		return true
+	}
+	return false
 }
 
 // GetStateName returns the string name of a state (W3C SCXML 3.3).
