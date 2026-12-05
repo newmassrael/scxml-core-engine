@@ -3015,16 +3015,14 @@ pub fn lower_algorithm_document(
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     // docs/adr/0166, D6: the root document held to the arguments the command
-    // line gives it. A generic with a parameter given none generates nothing,
-    // and the Interpreter, which generates no instance's unit, refuses one
-    // given every argument by name; a written document passes as it is.
-    crate::forge::type_param::hold_root(
-        &parsed,
-        &content,
-        document,
-        &dir,
-        crate::forge::standard_host::HostLane::Interpreter,
-    )?;
+    // line gives it. A generic with a parameter given none lowers nothing; a
+    // generic given every argument is lowered as the instance they make, read
+    // from the generic's directory, as each lane generates it; a written
+    // document is lowered as it is.
+    let parsed = match crate::forge::type_param::hold_root(&parsed, &content, document, &dir)? {
+        Some(instance) => instance.parsed,
+        None => parsed,
+    };
     let what =
         |reason: &str| GenerateError::unsupported(format!("`{document}`: the document {reason}"));
     let read = ReadAlgorithm {

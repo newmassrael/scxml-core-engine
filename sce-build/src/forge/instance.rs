@@ -54,13 +54,11 @@ use crate::forge::error::{
 use crate::forge::expr::{parse_to_ast, ExprKind, TypedExpr};
 use crate::forge::import_source::{imported_src, label_of};
 use crate::forge::model::{EnumRef, ForgeDocument, ForgeKind, ParsedForge, SceType, SCE_NAMESPACE};
-use crate::forge::standard_host::HostLane;
 use crate::forge::symbol_mangling::{
     encode_arguments, instance_unit_name, strict_identifiers, unit_name_within_limit,
 };
 use crate::forge::type_param::{is_declaration, type_aliases, ArgumentDocument, Arguments, Sort};
 use crate::forge::value_type::{Bound, TypeOf, WrittenType};
-use crate::generator::Language;
 use crate::parser::escape_xml_attribute;
 use crate::DocumentLabel;
 
@@ -329,27 +327,6 @@ pub fn read(
             added,
         })
     })
-}
-
-/// Whether `lane` generates the unit of an instance (D6): Rust, through the
-/// templates of the instance's kind, since the instance is a written
-/// document. Every other lane refuses the unit by name
-/// ([`unit_not_generated`]) until step 5 of docs/adr/0166 is built on it.
-pub fn generates_instances(lane: HostLane) -> bool {
-    lane == HostLane::Generated(Language::Rust)
-}
-
-/// The refusal of the unit of an instance of `document` on `lane`, which
-/// does not generate one ([`generates_instances`]): the instance is read
-/// and judged where it is named (D5), and the lane is refused where its unit
-/// would be generated, naming the lane.
-pub fn unit_not_generated(document: &str, lane: HostLane) -> GenerateError {
-    GenerateError::unsupported(format!(
-        "`{document}` is generic (docs/adr/0166, D1), and the unit of its instance is \
-         generated on the lane `{}` by step 5 of docs/adr/0166, which this build holds on the \
-         lane `rust` alone",
-        lane.wire_name()
-    ))
 }
 
 /// What [`substituted`] writes in place of each part of a type it rewrites.
