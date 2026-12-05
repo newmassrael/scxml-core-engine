@@ -1,7 +1,7 @@
 {
-  "version": 1,
+  "version": 2,
   "lane": "kotlin",
   "steps": [
-    {"kind": "start", "entered": ["locked"], "configuration": ["locked"]}
+    {"kind": "start", "entered": ["locked"], "configuration": ["locked"], "datamodel": null, "called": []}
   ]
 }
