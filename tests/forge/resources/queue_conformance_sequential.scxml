@@ -3,8 +3,8 @@
   ADR 0157 D2 and D3: a queue whose producer and consumer are one context
   (owner sharing), which drops the newest element when it is full. That is the
   sequential ring: no lock and no atomic access, wait-free on both sides. The
-  Rust conformance crate compiles what the generator emits for it and runs the
-  queue.
+  Rust conformance crate and the C11 conformance suite compile what the
+  generator emits for it and run the queue.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"

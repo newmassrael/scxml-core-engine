@@ -2333,6 +2333,157 @@ fn masking_interrupts_excludes_nothing_on_another_core() {
     }
 }
 
+/// ADR 0157 D3: a C11 queue that evicts and closes is the locked ring, whose lock
+/// is the deployment's critical section where the target is not known to lack a
+/// read-modify-write atomic; its push names the evicted element's place, and its
+/// push and pop answer the arms its policy and close can produce, on its own slots
+/// and on lent ones.
+#[test]
+fn a_c11_queue_that_evicts_and_closes_runs_its_table_inside_the_deployments_section() {
+    let xml = queue_doc(
+        "frame_queue",
+        "many",
+        "one",
+        "blocking",
+        r#"<sce:bounded capacity="4"/><sce:on-full>evict-oldest</sce:on-full><sce:closable/>"#,
+    );
+    let code = c_compile(&ForgeCompileOptions::default(), &xml, "frame_queue.scxml")
+        .expect("a locked ring emits on C11");
+    let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
+    for line in [
+        "#include <sce/forge/queue_locked.h>",
+        "#define FRAME_QUEUE_CAPACITY ((uint32_t)4)",
+        "#define FRAME_QUEUE_ON_FULL SCE_QUEUE_ON_FULL_EVICT_OLDEST",
+        "#define FRAME_QUEUE_ON_FULL_WORD \"evict-oldest\"",
+        "#define FRAME_QUEUE_CLOSABLE 1",
+        "#define FRAME_QUEUE_PUSH_PROGRESS \"blocking\"",
+        "#define FRAME_QUEUE_ALGORITHM \"locked ring\"",
+        "FRAME_QUEUE_PUSH_EVICTED = SCE_QUEUE_RING_PUSH_EVICTED,",
+        "FRAME_QUEUE_PUSH_CLOSED = SCE_QUEUE_RING_PUSH_CLOSED,",
+        "FRAME_QUEUE_POP_CLOSED = SCE_QUEUE_RING_POP_CLOSED,",
+        "sce_queue_ring_t ring;",
+        "rx_event_t slots[FRAME_QUEUE_CAPACITY];",
+        "static inline frame_queue_push_t frame_queue_try_push(frame_queue_t *q, const rx_event_t *element, rx_event_t *evicted)",
+        "static inline frame_queue_push_t frame_queue_over_try_push(frame_queue_over_t *q, const rx_event_t *element, rx_event_t *evicted)",
+        "return (frame_queue_push_t)sce_queue_locked_push(&q->ring, (unsigned char *)q->slots, FRAME_QUEUE_CAPACITY,",
+        "return (frame_queue_push_t)sce_queue_locked_push(&q->ring, (unsigned char *)q->slots, q->slot_count,",
+        "FRAME_QUEUE_ON_FULL, element, evicted);",
+        "static inline frame_queue_pop_t frame_queue_try_pop(frame_queue_t *q, rx_event_t *out)",
+        "sce_queue_locked_close(&q->ring);",
+        "return sce_queue_locked_lost(&q->ring);",
+        "return sce_queue_ring_drain(&q->ring,",
+        "static inline int frame_queue_init_over(frame_queue_over_t *q, rx_event_t *slots, uint32_t slot_count, uint32_t capacity)",
+        "capacity > FRAME_QUEUE_CAPACITY || slot_count < frame_queue_slots_for(capacity)",
+    ] {
+        assert!(flat.contains(line), "{line}\n{code}");
+    }
+    for absent in [
+        "sce_irq_save",
+        "queue_irq.h",
+        "FRAME_QUEUE_PUSH_FULL",
+        "FRAME_QUEUE_PUSH_DROPPED",
+        "_producer_acquire",
+    ] {
+        assert!(!code.contains(absent), "{absent}\n{code}");
+    }
+}
+
+/// ADR 0157 D3: an `owner` queue is the sequential ring on C11 too, with no lock
+/// and no atomic access, so it stays `wait-free` on a target with no
+/// read-modify-write atomic, where every shared row is `blocking`.
+#[test]
+fn a_c11_owner_queue_drops_in_one_context_even_on_a_core_without_atomics() {
+    let xml = queue_doc(
+        "frame_queue",
+        "one",
+        "one",
+        "wait-free",
+        r#"<sce:bounded capacity="8"/><sce:on-full>drop-newest</sce:on-full><sce:sharing>owner</sce:sharing>"#,
+    );
+    for width in [Some(0), Some(64), None] {
+        let code = c_compile(
+            &c_options("frame_queue", width, Some(1), None),
+            &xml,
+            "frame_queue.scxml",
+        )
+        .unwrap_or_else(|e| panic!("{width:?}: a sequential ring emits: {e:?}"));
+        let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        for line in [
+            "#include <sce/forge/queue_ring.h>",
+            "#define FRAME_QUEUE_PUSH_PROGRESS \"wait-free\"",
+            "#define FRAME_QUEUE_POP_PROGRESS \"wait-free\"",
+            "#define FRAME_QUEUE_ALGORITHM \"sequential ring\"",
+            "#define FRAME_QUEUE_CLOSABLE 0",
+            "FRAME_QUEUE_PUSH_DROPPED = SCE_QUEUE_RING_PUSH_DROPPED,",
+            "static inline frame_queue_push_t frame_queue_try_push(frame_queue_t *q, const rx_event_t *element)",
+            "return (frame_queue_push_t)sce_queue_ring_push(",
+            "FRAME_QUEUE_ON_FULL, element, NULL);",
+            "static inline int frame_queue_try_pop(frame_queue_t *q, rx_event_t *out)",
+            "return sce_queue_ring_lost(&q->ring);",
+        ] {
+            assert!(flat.contains(line), "{width:?}: {line}\n{code}");
+        }
+        for absent in [
+            "sce_irq_save",
+            "queue_irq.h",
+            "_sce_critical_enter",
+            "queue_locked.h",
+            "frame_queue_close(",
+            "FRAME_QUEUE_PUSH_CLOSED",
+            "FRAME_QUEUE_PUSH_EVICTED",
+        ] {
+            assert!(!code.contains(absent), "{width:?}: {absent}\n{code}");
+        }
+    }
+}
+
+/// ADR 0157 D1: a ring that refuses and does not close answers the bounded
+/// queue's own push status and pop, as every other bounded queue does; a close
+/// gives it a push and a pop of its own, with the refusal kept.
+#[test]
+fn a_c11_ring_that_refuses_answers_the_bounded_queues_push_until_it_closes() {
+    let owner = r#"<sce:bounded capacity="8"/><sce:sharing>owner</sce:sharing>"#;
+    let open = queue_doc("frame_queue", "one", "one", "wait-free", owner);
+    let code = c_compile(&ForgeCompileOptions::default(), &open, "frame_queue.scxml")
+        .expect("a sequential ring that refuses emits");
+    assert!(
+        code.contains(
+            "static inline sce_queue_push_status_t frame_queue_try_push(frame_queue_t *q, const rx_event_t *element)"
+        ),
+        "{code}"
+    );
+    for absent in [
+        "frame_queue_push_t",
+        "frame_queue_pop_t",
+        "frame_queue_lost(",
+        "frame_queue_close(",
+    ] {
+        assert!(!code.contains(absent), "{absent}\n{code}");
+    }
+    let closable = queue_doc(
+        "frame_queue",
+        "one",
+        "one",
+        "wait-free",
+        &format!("{owner}<sce:closable/>"),
+    );
+    let code = c_compile(
+        &ForgeCompileOptions::default(),
+        &closable,
+        "frame_queue.scxml",
+    )
+    .expect("a closable sequential ring emits");
+    for line in [
+        "FRAME_QUEUE_PUSH_FULL = SCE_QUEUE_RING_PUSH_FULL,",
+        "FRAME_QUEUE_PUSH_CLOSED = SCE_QUEUE_RING_PUSH_CLOSED,",
+        "static inline frame_queue_pop_t frame_queue_try_pop(frame_queue_t *q, rx_event_t *out)",
+        "sce_queue_ring_close(&q->ring);",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    assert!(!code.contains("frame_queue_lost("), "{code}");
+}
+
 #[test]
 fn a_segmented_queue_on_c11_needs_the_target_to_state_its_atomic_width() {
     let located = c_compile(
