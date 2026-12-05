@@ -100,6 +100,9 @@ pub enum Read {
     /// The arguments the command line gives the root document
     /// (`crate::forge::type_param::root_arguments`), written out field by field.
     RootArguments { arguments: String },
+    /// Whether the run holds the names of instances' units to C11's limit
+    /// (`crate::forge::symbol_mangling::strict_identifiers`).
+    StrictIdentifiers { strict: bool },
 }
 
 impl Read {
@@ -120,6 +123,9 @@ impl Read {
             Read::RootArguments { arguments } => {
                 crate::forge::type_param::root_arguments_text() == *arguments
             }
+            Read::StrictIdentifiers { strict } => {
+                crate::forge::symbol_mangling::strict_identifiers_now() == *strict
+            }
         }
     }
 
@@ -134,7 +140,8 @@ impl Read {
             Read::File { .. }
             | Read::Exists { .. }
             | Read::Canonical { .. }
-            | Read::RootArguments { .. } => {
+            | Read::RootArguments { .. }
+            | Read::StrictIdentifiers { .. } => {
                 record(self.clone());
             }
         }

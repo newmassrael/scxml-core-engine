@@ -75,6 +75,56 @@
         "requires": {
           "description": "The condition the symbol's element carries itself, its `sce:requires`, in canonical form. Absent on an element that writes none; an action in a gated `<onentry>` or `<onexit>` has the block's in `presence` and none here.",
           "$ref": "#/definitions/condition"
+        },
+        "instance": {
+          "description": "The instance whose unit the symbol belongs to: scxml_file and line_range then name the rows of its generic, where the body was written, and this names the arguments that made the unit. Absent on every symbol of a document that is no instance.",
+          "$ref": "#/definitions/instance"
+        }
+      }
+    },
+    "instance": {
+      "description": "An instance of a generic document (docs/adr/0166, D6): the generic's identity, its canonical arguments in the identity's order (types, then bounds, then algorithms, each sort by its parameters' names), and the unit it was generated as.",
+      "type": "object",
+      "required": ["generic", "arguments", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "generic": {
+          "description": "The generic document's identity: its path as the run read it, or its sce:std/... name.",
+          "type": "string",
+          "minLength": 1
+        },
+        "arguments": {
+          "description": "The canonical arguments that make the instance, one per parameter the generic declares.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/instanceArgument" }
+        },
+        "unit": {
+          "description": "The name of the unit the instance was generated as: the generic's name and the encoding of its arguments, ended by a digest of the whole where the run holds its identifiers to C11's 63 significant characters (platform.strict_c99_identifiers).",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "instanceArgument": {
+      "type": "object",
+      "required": ["name", "sort", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The parameter the argument is given to.",
+          "type": "string",
+          "minLength": 1
+        },
+        "sort": {
+          "description": "The parameter's sort: a type, a bound, or an algorithm.",
+          "type": "string",
+          "enum": ["type", "bound", "algorithm"]
+        },
+        "value": {
+          "description": "The argument as the instance's identity holds it: a type written with each document it names by that document's identity, a bound by its number, an algorithm by its document's identity.",
+          "type": "string",
+          "minLength": 1
         }
       }
     },

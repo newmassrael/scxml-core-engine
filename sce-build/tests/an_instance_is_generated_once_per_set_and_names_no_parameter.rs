@@ -1,0 +1,490 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! An instance is generated once per set and names no parameter
+//! (docs/adr/0166, D6, step 5 of its order of work): a set generates one unit
+//! per distinct instance however many of its documents import it, named for
+//! its generic and its arguments; the Rust of an instance is the document its
+//! arguments make, with no parameter left in it and nothing standing in for
+//! one; a generic given no argument for a parameter generates nothing of its
+//! own; two instances one set would name alike are refused; and the manifest
+//! and the sourcemap name each instance's generic and arguments.
+//!
+//! Judged through `sce-codegen` on copies of the documents of
+//! `sce-build/tests/fixtures/instance/`: the generic union and the generic
+//! entry, and `tag_union.scxml`, which imports the union at `uint64` and
+//! 1024 and the entry at `uint64`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tempfile::tempdir;
+
+/// The unit of the generic union at `uint64` and 1024 (D6), as the step 4
+/// test of the identity pins it.
+const UNION_UNIT: &str = "orset_union_T1_En6_uint64B13_merge_entries1024_";
+
+/// The name the Rust lane writes the union's unit under: its file and its
+/// function, the unit's name in snake case, as the generator spells every
+/// forge document's.
+fn union_rust_name() -> String {
+    sce_build::filters::to_snake_case(UNION_UNIT.to_string())
+}
+
+fn sce_codegen_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// The fixtures the documents of this test are copied from.
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/instance")
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The generics of the fixtures, written into `dir`.
+fn write_generics(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("create the directory");
+    for name in ["orset_entry.scxml", "orset_union.scxml"] {
+        std::fs::write(dir.join(name), read(&fixtures().join(name))).expect("write a generic");
+    }
+}
+
+/// What one run of `sce-codegen --error-format=json <args…>` in `dir`
+/// said: whether it exited 0, its stdout and its stderr.
+struct Run {
+    ok: bool,
+    stdout: String,
+    stderr: String,
+}
+
+fn codegen(dir: &Path, args: &[&str]) -> Run {
+    let out = Command::new(sce_codegen_bin())
+        .current_dir(dir)
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .arg("--error-format=json")
+        .args(args)
+        .output()
+        .expect("invoke sce-codegen");
+    Run {
+        ok: out.status.success(),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// The manifest a run printed: the one line of its stdout that is a JSON
+/// object with a `kind`.
+fn manifest(run: &Run) -> serde_json::Value {
+    run.stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
+        .find(|value| value.get("kind").is_some())
+        .unwrap_or_else(|| panic!("a manifest on stdout: {}\n{}", run.stdout, run.stderr))
+}
+
+/// The diagnostic records a run wrote, one JSON object per line of stderr.
+fn records(run: &Run) -> Vec<serde_json::Value> {
+    run.stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
+        .filter(|value| value.get("code").is_some())
+        .collect()
+}
+
+/// The instances a manifest names (`instances`), none when it names none.
+fn instances(manifest: &serde_json::Value) -> Vec<serde_json::Value> {
+    manifest["instances"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The paths a manifest lists as written.
+fn artifacts(manifest: &serde_json::Value) -> Vec<String> {
+    manifest["artifacts"]
+        .as_array()
+        .expect("artifacts is a list")
+        .iter()
+        .map(|artifact| {
+            artifact["path"]
+                .as_str()
+                .expect("an artifact names its path")
+                .to_string()
+        })
+        .collect()
+}
+
+/// The union generated alone, as the instance the command line's arguments
+/// make: the run, and the directory it wrote into.
+fn generate_union_instance(dir: &Path) -> (Run, PathBuf) {
+    write_generics(dir);
+    let out = dir.join("out");
+    let run = codegen(
+        dir,
+        &[
+            "generate",
+            "-l",
+            "rust",
+            "--type-arg",
+            "E=uint64",
+            "--bound-arg",
+            "merge_entries=1024",
+            "orset_union.scxml",
+            "-o",
+            out.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    assert!(
+        run.ok,
+        "the instance is generated: {}\n{}",
+        run.stdout, run.stderr
+    );
+    (run, out)
+}
+
+/// D6: two documents of one set that import one instance of the union, and
+/// one of the entry, are generated with one unit of each, named for its
+/// generic and its arguments, which the set's manifest names once.
+#[test]
+fn one_unit_is_generated_for_an_instance_two_documents_import() {
+    let dir = tempdir().expect("tempdir");
+    write_generics(dir.path());
+    let importer = read(&fixtures().join("tag_union.scxml"));
+    std::fs::write(dir.path().join("tag_union.scxml"), &importer).expect("write an importer");
+    std::fs::write(
+        dir.path().join("tag_union_again.scxml"),
+        importer.replace(r#"name="tag_union""#, r#"name="tag_union_again""#),
+    )
+    .expect("write the second importer");
+    let out = dir.path().join("out");
+    let run = codegen(
+        dir.path(),
+        &[
+            "generate",
+            "--with-imports",
+            "-l",
+            "rust",
+            "tag_union.scxml",
+            "tag_union_again.scxml",
+            "-o",
+            out.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    assert!(
+        run.ok,
+        "the set is generated: {}\n{}",
+        run.stdout, run.stderr
+    );
+    let manifest = manifest(&run);
+    let units: Vec<String> = instances(&manifest)
+        .iter()
+        .map(|instance| instance["unit"].as_str().expect("a unit").to_string())
+        .collect();
+    let unions: Vec<&String> = units
+        .iter()
+        .filter(|unit| unit.starts_with("orset_union_"))
+        .collect();
+    assert_eq!(unions, [UNION_UNIT], "one unit of the union: {units:?}");
+    let entries = units
+        .iter()
+        .filter(|unit| unit.starts_with("orset_entry_"))
+        .count();
+    assert_eq!(entries, 1, "one unit of the entry: {units:?}");
+    let written = artifacts(&manifest);
+    let mut once = written.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(
+        once.len(),
+        written.len(),
+        "no file is written twice: {written:?}"
+    );
+    let rust_name = union_rust_name();
+    assert!(
+        written.iter().any(|path| path.contains(&rust_name)),
+        "the union's unit is written under its name: {written:?}"
+    );
+    assert!(
+        !written.iter().any(
+            |path| Path::new(path).file_stem().and_then(|stem| stem.to_str())
+                == Some("orset_union")
+        ),
+        "the generic generates nothing of its own: {written:?}"
+    );
+}
+
+/// D6: the Rust of an instance is the document its arguments make. No
+/// parameter of its generic is left in it, as a parameter or as a type, and
+/// nothing stands in for one at run time: no trait object, no `Any`.
+#[test]
+fn the_rust_of_an_instance_names_no_parameter_and_no_dynamic_type() {
+    let dir = tempdir().expect("tempdir");
+    let (run, _) = generate_union_instance(dir.path());
+    let manifest = manifest(&run);
+    let rust_name = union_rust_name();
+    let rust: Vec<String> = artifacts(&manifest)
+        .into_iter()
+        .filter(|path| path.ends_with(".rs") && path.contains(&rust_name))
+        .collect();
+    assert!(
+        !rust.is_empty(),
+        "the instance's Rust is written: {manifest}"
+    );
+    for path in rust {
+        let text = read(Path::new(&path));
+        assert!(text.contains(&rust_name), "{path} names the unit");
+        for forbidden in [
+            "$E",
+            "$merge_entries",
+            "<E>",
+            "<E:",
+            "<E,",
+            ", E>",
+            "dyn ",
+            "std::any",
+            "Any>",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{path} writes `{forbidden}`:\n{text}"
+            );
+        }
+    }
+}
+
+/// D6: a generic given no argument for its parameters generates nothing of
+/// its own, refused by the command line's stage on the declaration of the
+/// parameter it names.
+#[test]
+fn a_generic_generated_without_its_arguments_is_refused_as_uninstantiated() {
+    let dir = tempdir().expect("tempdir");
+    write_generics(dir.path());
+    let out = dir.path().join("out");
+    let run = codegen(
+        dir.path(),
+        &[
+            "generate",
+            "-l",
+            "rust",
+            "orset_union.scxml",
+            "-o",
+            out.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    assert!(!run.ok, "{}\n{}", run.stdout, run.stderr);
+    let refused: Vec<serde_json::Value> = records(&run)
+        .into_iter()
+        .filter(|record| record["code"] == "type-param/uninstantiated")
+        .collect();
+    assert_eq!(refused.len(), 1, "{}", run.stderr);
+    let record = &refused[0];
+    assert_eq!(record["stage"], "cli", "{record}");
+    let parameter = record["actual"].as_str().expect("the parameter is named");
+    let generic = read(&dir.path().join("orset_union.scxml"));
+    let declared = generic
+        .lines()
+        .position(|line| {
+            line.contains(&format!(r#"name="{parameter}""#)) && line.contains("-param")
+        })
+        .map(|at| at as u64 + 1);
+    assert_eq!(record["location"]["line"].as_u64(), declared, "{record}");
+}
+
+/// D6: two generics of one name, in two directories, given one set of
+/// arguments make two instances one set would generate under one unit's name,
+/// so one unit would stand for two documents: the set is refused where the
+/// second is imported, naming both.
+#[test]
+fn two_instances_one_set_names_alike_are_refused() {
+    let dir = tempdir().expect("tempdir");
+    write_generics(&dir.path().join("a"));
+    write_generics(&dir.path().join("b"));
+    std::fs::write(
+        dir.path().join("pick_union.scxml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="pick_union">
+  <sce:import kind="event-schema" src="a/orset_entry.scxml" as="Tag">
+    <sce:type-arg name="E" type="uint64"/>
+  </sce:import>
+  <sce:import kind="algorithm" src="a/orset_union.scxml" as="first">
+    <sce:type-arg name="E" type="uint64"/>
+    <sce:bound-arg name="merge_entries" bound="1024"/>
+  </sce:import>
+  <sce:import kind="algorithm" src="b/orset_union.scxml" as="second">
+    <sce:type-arg name="E" type="uint64"/>
+    <sce:bound-arg name="merge_entries" bound="1024"/>
+  </sce:import>
+  <sce:signature>
+    <sce:param name="a" type="list&lt;record:Tag&gt;"/>
+    <sce:param name="b" type="list&lt;record:Tag&gt;"/>
+    <sce:return type="list&lt;record:Tag&gt;[1024]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="first(a, b)"/>
+  </sce:body>
+</scxml>
+"#,
+    )
+    .expect("write the importer");
+    let out = dir.path().join("out");
+    let run = codegen(
+        dir.path(),
+        &[
+            "generate",
+            "--with-imports",
+            "-l",
+            "rust",
+            "pick_union.scxml",
+            "-o",
+            out.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    assert!(!run.ok, "{}\n{}", run.stdout, run.stderr);
+    let refused: Vec<serde_json::Value> = records(&run)
+        .into_iter()
+        .filter(|record| record["code"] == "type-param/instance-name-collision")
+        .collect();
+    assert_eq!(refused.len(), 1, "{}", run.stderr);
+    let message = refused[0]["message"].as_str().expect("a message");
+    assert!(message.contains(UNION_UNIT), "{message}");
+    assert!(message.contains("/a/orset_union.scxml#"), "{message}");
+    assert!(message.contains("/b/orset_union.scxml#"), "{message}");
+    let importer = read(&dir.path().join("pick_union.scxml"));
+    let second = importer
+        .lines()
+        .position(|line| line.contains(r#"src="b/orset_union.scxml""#))
+        .map(|at| at as u64 + 1);
+    assert_eq!(
+        refused[0]["location"]["line"].as_u64(),
+        second,
+        "{}",
+        refused[0]
+    );
+    assert!(
+        !out.join(format!("{}.rs", union_rust_name())).exists(),
+        "nothing is generated"
+    );
+}
+
+/// D6: the manifest names the instance a run generated by its generic, its
+/// canonical arguments and its unit, and the sourcemap maps the instance's
+/// body to the row of its generic it was written on, naming the instance.
+#[test]
+fn the_manifest_and_the_sourcemap_name_the_generic_and_the_arguments() {
+    let dir = tempdir().expect("tempdir");
+    let (run, out) = generate_union_instance(dir.path());
+    let manifest = manifest(&run);
+    let listed = instances(&manifest);
+    assert_eq!(listed.len(), 1, "{manifest}");
+    let instance = &listed[0];
+    assert_eq!(instance["unit"], UNION_UNIT, "{instance}");
+    assert!(
+        instance["generic"]
+            .as_str()
+            .is_some_and(|generic| generic.ends_with("orset_union.scxml")),
+        "{instance}"
+    );
+    assert_eq!(
+        instance["arguments"],
+        serde_json::json!([
+            {"name": "E", "sort": "type", "value": "uint64"},
+            {"name": "merge_entries", "sort": "bound", "value": "1024"},
+        ]),
+        "{instance}"
+    );
+
+    let sidecar: serde_json::Value =
+        serde_json::from_str(&read(&out.join("sce_sourcemap.json"))).expect("the sidecar is JSON");
+    let symbols = sidecar["symbols"].as_object().expect("symbols");
+    let bodies: Vec<&serde_json::Value> = symbols
+        .values()
+        .filter(|symbol| symbol["instance"]["unit"] == UNION_UNIT)
+        .collect();
+    assert_eq!(bodies.len(), 1, "{sidecar}");
+    let body = bodies[0];
+    assert_eq!(body["kind"], "forge_body", "{body}");
+    assert_eq!(
+        body["instance"], *instance,
+        "the sidecar names the instance the manifest does"
+    );
+    assert!(
+        body["scxml_file"]
+            .as_str()
+            .is_some_and(|file| file.ends_with("orset_union.scxml")),
+        "{body}"
+    );
+    let generic = read(&dir.path().join("orset_union.scxml"));
+    let root = generic
+        .lines()
+        .position(|line| line.starts_with("<scxml"))
+        .map(|at| at as u64 + 1)
+        .expect("the generic's root");
+    assert_eq!(body["line_range"][0].as_u64(), Some(root), "{body}");
+}
+
+/// D6: `orchestrate --with-imports` generates the instances a set imports as
+/// `generate --with-imports` does: one unit of the union however many of its
+/// documents import it, named in its manifest once.
+#[test]
+fn orchestrate_generates_one_unit_for_an_instance_its_set_imports() {
+    let dir = tempdir().expect("tempdir");
+    write_generics(dir.path());
+    let importer = read(&fixtures().join("tag_union.scxml"));
+    std::fs::write(dir.path().join("tag_union.scxml"), &importer).expect("write an importer");
+    std::fs::write(
+        dir.path().join("tag_union_again.scxml"),
+        importer.replace(r#"name="tag_union""#, r#"name="tag_union_again""#),
+    )
+    .expect("write the second importer");
+    let out = dir.path().join("out");
+    let run = codegen(
+        dir.path(),
+        &[
+            "orchestrate",
+            "--with-imports",
+            "-l",
+            "rust",
+            "--forge",
+            "tag_union.scxml",
+            "--forge",
+            "tag_union_again.scxml",
+            "-o",
+            out.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    assert!(
+        run.ok,
+        "the set is generated: {}\n{}",
+        run.stdout, run.stderr
+    );
+    let manifest = manifest(&run);
+    let unions: Vec<String> = instances(&manifest)
+        .iter()
+        .filter_map(|instance| instance["unit"].as_str())
+        .filter(|unit| unit.starts_with("orset_union_"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(unions, [UNION_UNIT], "{manifest}");
+    let rust_name = union_rust_name();
+    let written: Vec<String> = artifacts(&manifest)
+        .into_iter()
+        .filter(|path| path.contains(&rust_name))
+        .collect();
+    assert!(
+        !written.is_empty(),
+        "the union's unit is written: {manifest}"
+    );
+}

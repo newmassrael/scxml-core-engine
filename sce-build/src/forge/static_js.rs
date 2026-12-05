@@ -2946,14 +2946,22 @@ pub fn lower_algorithm_document(
             "`{document}` is a statechart, not an algorithm"
         )))
     })?;
-    // docs/adr/0166, D6: the root document held to the arguments the command
-    // line gives it; a generic generates nothing of its own.
-    crate::forge::type_param::hold_root(&parsed, document)?;
-    let what =
-        |reason: &str| GenerateError::unsupported(format!("`{document}`: the document {reason}"));
     let dir = path
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    // docs/adr/0166, D6: the root document held to the arguments the command
+    // line gives it. A generic with a parameter given none generates nothing,
+    // and the Interpreter, which generates no instance's unit, refuses one
+    // given every argument by name; a written document passes as it is.
+    crate::forge::type_param::hold_root(
+        &parsed,
+        &content,
+        document,
+        &dir,
+        crate::forge::standard_host::HostLane::Interpreter,
+    )?;
+    let what =
+        |reason: &str| GenerateError::unsupported(format!("`{document}`: the document {reason}"));
     let read = ReadAlgorithm {
         parsed,
         dir,

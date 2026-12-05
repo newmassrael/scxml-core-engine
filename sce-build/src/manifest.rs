@@ -678,6 +678,12 @@ pub struct Manifest<'a> {
     /// every run of one document, which says it in [`Self::rejected`].
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub rejected_documents: &'a [RejectedMember],
+    /// Each instance of a generic document the run generated (docs/adr/0166,
+    /// D6): its generic, its canonical arguments and the unit it was
+    /// generated as, once however many documents of the run import it, in
+    /// the order of the units' names. Omitted when the run generated none.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub instances: &'a [crate::forge::instance::InstanceRecord],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deploy: Option<DeployInfo>,
     /// The formatter that shaped the emitted artefacts, when one did.
@@ -1007,6 +1013,7 @@ mod tests {
                 holder: None,
                 rejected: None,
                 rejected_documents: &[],
+                instances: &[],
                 deploy: None,
                 formatter: None,
                 languages: None,
@@ -1068,11 +1075,78 @@ mod tests {
             holder: None,
             rejected: None,
             rejected_documents: &[],
+            instances: &[],
             deploy: None,
             formatter: None,
             languages: None,
         };
         assert_valid(&m.to_line());
+    }
+
+    /// A run that generated an instance names it, its generic and its
+    /// arguments (docs/adr/0166, D6), in the shape the schema declares.
+    #[test]
+    fn generate_manifest_listing_an_instance_validates_against_schema() {
+        use crate::forge::instance::{ArgumentRecord, InstanceRecord};
+        use crate::forge::type_param::Sort;
+        let instances = [InstanceRecord {
+            generic: "lib/orset_union.scxml".to_string(),
+            arguments: vec![
+                ArgumentRecord {
+                    name: "E".to_string(),
+                    sort: Sort::Type,
+                    value: "uint64".to_string(),
+                },
+                ArgumentRecord {
+                    name: "N".to_string(),
+                    sort: Sort::Bound,
+                    value: "8".to_string(),
+                },
+            ],
+            unit: "orset_union_T1_En6_uint64B1_N1_8_".to_string(),
+        }];
+        let m = Manifest {
+            v: MANIFEST_SCHEMA_VERSION,
+            kind: ManifestKind::Generate.as_str(),
+            generator: A_GENERATOR,
+            document_kind: None,
+            artifacts: vec![ArtifactEntry {
+                path: "out/orset_union_T1_En6_uint64B1_N1_8_.rs".to_string(),
+            }],
+            needs_script_engine: false,
+            script_engine_causes: &[],
+            script_engine_language: None,
+            needs_event_scheduler: false,
+            runtime_requires: None,
+            needs_host_processor: false,
+            needs_mesh_router: None,
+            child_mesh_routers: &[],
+            needs_parent: None,
+            parent_sends: &[],
+            computed_routes: &[],
+            surface: None,
+            unresolved: &[],
+            open: Vec::new(),
+            profile: None,
+            host_processor_causes: &[],
+            host_duties: &[],
+            host_processor_types: &[],
+            host_invoker_types: &[],
+            unreadable_variables: &[],
+            holder: None,
+            rejected: None,
+            rejected_documents: &[],
+            instances: &instances,
+            deploy: None,
+            formatter: None,
+            languages: None,
+        };
+        let line = m.to_line();
+        assert!(
+            line.contains(r#""instances":[{"generic":"lib/orset_union.scxml","arguments":[{"name":"E","sort":"type","value":"uint64"}"#),
+            "{line}"
+        );
+        assert_valid(&line);
     }
 
     #[test]
@@ -1111,6 +1185,7 @@ mod tests {
                 name: "untestable_doc".to_string(),
             }),
             rejected_documents: &[],
+            instances: &[],
             deploy: Some(DeployInfo {
                 static_analyzer: Some(StaticAnalyzer::Coverity.as_str()),
             }),
@@ -1154,6 +1229,7 @@ mod tests {
             holder: None,
             rejected: None,
             rejected_documents: &[],
+            instances: &[],
             deploy: None,
             formatter: None,
             languages: Some(vec![
@@ -1221,6 +1297,7 @@ mod tests {
             holder: None,
             rejected: None,
             rejected_documents: &[],
+            instances: &[],
             deploy: None,
             formatter: None,
             languages: None,
@@ -1273,6 +1350,7 @@ mod tests {
             holder: None,
             rejected: None,
             rejected_documents: &[],
+            instances: &[],
             deploy: None,
             formatter: None,
             languages: None,
@@ -1333,6 +1411,7 @@ mod tests {
             holder: None,
             rejected: None,
             rejected_documents: &[],
+            instances: &[],
             deploy: None,
             formatter: None,
             languages: None,
@@ -1377,6 +1456,7 @@ mod tests {
             holder: None,
             rejected: None,
             rejected_documents: &[],
+            instances: &[],
             deploy: None,
             formatter: None,
             languages: None,
@@ -1431,6 +1511,7 @@ mod tests {
             holder: None,
             rejected: None,
             rejected_documents: &[],
+            instances: &[],
             deploy: None,
             formatter: None,
             languages: None,
@@ -1488,6 +1569,7 @@ mod tests {
             }),
             rejected: None,
             rejected_documents: &[],
+            instances: &[],
             deploy: None,
             formatter: None,
             languages: None,
@@ -1565,6 +1647,7 @@ mod tests {
             holder: None,
             rejected: None,
             rejected_documents: &[],
+            instances: &[],
             deploy: None,
             formatter: None,
             languages: None,

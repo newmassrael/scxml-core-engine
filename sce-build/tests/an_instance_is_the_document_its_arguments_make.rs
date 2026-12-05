@@ -74,9 +74,10 @@ fn read_import(dir: &Path, import: &ForgeImport) -> Result<Imported, Located<For
 /// docs/adr/0166, C5: the generic union of the fixtures at `uint64` and
 /// 1024 is, node for node, `sce:std/merge/orset_union.scxml`, and the generic
 /// entry at `uint64` is `sce:std/merge/orset_entry.scxml`. Each instance
-/// parses under its generic's label, so the standard document is parsed under
-/// the same one: the trees, the imports' lines and the parameters (none) are
-/// the standard documents'. The one thing an instance writes otherwise is
+/// parses under its generic's file and is named for its unit (D6), so the
+/// standard document is parsed under the same file and the same name: the
+/// trees, the imports' lines and the parameters (none) are the standard
+/// documents'. The one thing an instance writes otherwise is
 /// what D5 makes of an import at the generic's own parameter: the union's
 /// import of the entry passes it `uint64`, where the standard union imports
 /// the standard entry, which is that instance.
@@ -105,7 +106,22 @@ fn an_instance_of_the_generic_union_is_the_standard_union_node_for_node() {
         );
         let written = std::fs::read_to_string(standard.join(document))
             .unwrap_or_else(|e| panic!("read the standard {document}: {e}"));
-        let written = parse_forge_with_imports(&written, label_of(&got.source.path))
+        let unit = instance.document.name().to_string();
+        let standard_name = document.trim_end_matches(".scxml");
+        assert!(
+            unit.starts_with(&format!("{standard_name}_")),
+            "{alias}: the instance is named for its generic and its arguments, got {unit}"
+        );
+        let written = written.replacen(
+            &format!(" name=\"{standard_name}\""),
+            &format!(" name=\"{unit}\""),
+            1,
+        );
+        let label = DocumentLabel {
+            identifier: &unit,
+            diagnostic_label: label_of(&got.source.path).diagnostic_label,
+        };
+        let written = parse_forge_with_imports(&written, label)
             .unwrap_or_else(|e| panic!("the standard {document} parses: {e:?}"))
             .expect("a forge document");
         assert_eq!(
