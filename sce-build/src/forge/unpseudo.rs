@@ -53,10 +53,10 @@ use crate::forge::model::{
     CapacitySource, CollectionOrdering, ConcurrencyMode, ConditionModel, Direction, EntryType,
     EnumModel, EnumVariant, EventSchemaModel, FilterModel, FilterType, ForgeDocument, ForgeField,
     InboxConfig, InterpolationAxis, InterpolationMethod, InterpolationModel, LinkClass,
-    LinkInboundEvent, LinkModel, LinkOutboundEvent, LookupEntry, LookupModel, MissPolicy,
-    ObserverModel, OutOfBounds, OverflowPolicy, RangeRule, RateOfChangeRule, ReassemblyConfig,
-    SceType, SchemaField, ThresholdMonitor, TimerModel, TransformModel, ValidatorModel,
-    ValidatorRules, WorkerModel,
+    LinkInboundEvent, LinkModel, LinkOutboundEvent, LinkTransmit, LookupEntry, LookupModel,
+    MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, RangeRule, RateOfChangeRule,
+    ReassemblyConfig, SceType, SchemaField, ThresholdMonitor, TimerModel, TransformModel,
+    ValidatorModel, ValidatorRules, WorkerModel,
 };
 use crate::forge::value_type::ValueType;
 use crate::provenance::RequirementId;
@@ -1367,7 +1367,9 @@ fn parse_buffer_pool(head: &Line<'_>, body: &[&Line<'_>]) -> Result<BufferPoolMo
 }
 
 /// `link <name> class <c> framer <f> backpressure <p>
-/// [accept-stage-copy-rate]` with pool and event lines under it.
+/// [accept-stage-copy-rate]` with pool and event lines under it, and the
+/// lines of a batching transmit side: `headroom <h>` (of the transmit
+/// pool), `stages <n>`, `tx-room <e>`, `tx-idle <e>` and `closed <e>`.
 fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseError> {
     let w: Vec<&str> = head.text.split_whitespace().collect();
     let mut m = LinkModel {
@@ -1381,6 +1383,7 @@ fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseErr
         tx_pool: None,
         stage_pool: None,
         accept_stage_copy_rate: false,
+        tx: LinkTransmit::default(),
         source_location: None,
     };
     let mut i = 2;
@@ -1435,6 +1438,19 @@ fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseErr
         match lw.first().copied() {
             Some("rx-pool") => m.rx_pool = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?),
             Some("tx-pool") => m.tx_pool = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?),
+            Some("headroom") => {
+                m.tx.headroom = link_count(lw.get(1).copied().unwrap_or(""), l.number)?
+            }
+            Some("stages") => {
+                m.tx.stages = Some(link_count(lw.get(1).copied().unwrap_or(""), l.number)?)
+            }
+            Some("tx-room") => {
+                m.tx.tx_room = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?)
+            }
+            Some("tx-idle") => {
+                m.tx.tx_idle = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?)
+            }
+            Some("closed") => m.tx.closed = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?),
             Some("stage-pool") => {
                 m.stage_pool = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?)
             }
@@ -1470,6 +1486,15 @@ fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseErr
         }
     }
     Ok(m)
+}
+
+/// A count a link line writes (a headroom, a number of stages), refused
+/// when it is not one the renderer could have written.
+fn link_count<T: std::str::FromStr>(s: &str, line: usize) -> Result<T, ParseError> {
+    s.parse().map_err(|_| ParseError {
+        line,
+        why: format!("`{s}` is not a count of a link"),
+    })
 }
 
 /// `observer <name> [domain <d>]` with fields and monitor blocks.

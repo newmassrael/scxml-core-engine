@@ -342,6 +342,7 @@ fn validate_reassembly_with_empty_listener_links_still_rejects_untrusted() {
         tx_pool: None,
         stage_pool: None,
         accept_stage_copy_rate: false,
+        tx: Default::default(),
         source_location: None,
     };
     let pool = BufferPoolModel {

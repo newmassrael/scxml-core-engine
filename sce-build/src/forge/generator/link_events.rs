@@ -146,6 +146,7 @@ pub(super) fn resolve(
     lang: Language,
     options: &crate::ForgeCompileOptions,
 ) -> Result<Option<LinkEvents>, ForgeError> {
+    transmit_side_is_whole(m)?;
     if m.inbound.is_empty() && m.outbound.is_empty() {
         return Ok(None);
     }
@@ -290,6 +291,51 @@ pub(super) fn resolve(
         tx_bytes,
         tx_pool,
     }))
+}
+
+/// What a link declares of its batching transmit side (docs/adr/0111, D3 and
+/// D4) has what it needs of the rest of the document: a batch is built in a
+/// lent slot of the transmit pool, holds the messages the outbound rows
+/// encode, and the headroom and the events an instance is posted are those of
+/// a batching instance, so a link that declares no stages declares none of
+/// them.
+fn transmit_side_is_whole(m: &LinkModel) -> Result<(), ForgeError> {
+    if m.tx.stages.is_some() {
+        if m.tx_pool.is_none() {
+            return Err(refused(
+                m,
+                "it declares <sce:stages> and no <sce:tx-pool>: an instance builds each \
+                 batch in a slot the link's transmit pool lends"
+                    .to_string(),
+            ));
+        }
+        if m.outbound.is_empty() {
+            return Err(refused(
+                m,
+                "it declares <sce:stages> and no <sce:outbound> row: a batch holds the \
+                 messages the link's outbound rows encode"
+                    .to_string(),
+            ));
+        }
+        return Ok(());
+    }
+    let unbatched = [
+        ("<sce:tx-pool headroom>", m.tx.headroom != 0),
+        ("<sce:tx-room>", m.tx.tx_room.is_some()),
+        ("<sce:tx-idle>", m.tx.tx_idle.is_some()),
+        ("<sce:closed>", m.tx.closed.is_some()),
+    ];
+    match unbatched.iter().find(|(_, declared)| *declared) {
+        Some((element, _)) => Err(refused(
+            m,
+            format!(
+                "it declares {element} and no <sce:stages>: it is a part of the transmit \
+                 side of a link that builds batches, which <sce:stages count=\"N\"/> \
+                 declares"
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The codec import `alias` names, enriched from its document, or the refusal

@@ -351,3 +351,42 @@ fn c11_transmit_path_encodes_into_a_slot_of_the_transmit_pool() {
     );
     assert_has(over, "(void)scout_tx_pool_over_pool_return(pool, &slot);");
 }
+
+/// docs/adr/0111, D3 and D4: a link's batching transmit side is refused,
+/// on both backends, without what it needs of the rest of the document: a
+/// transmit pool and an outbound row for its stages, and stages for its
+/// headroom and the events an instance is posted.
+#[test]
+fn a_transmit_side_without_what_it_needs_is_refused() {
+    let pool =
+        r##"  <sce:import as="scout_tx_pool" src="scout_tx_pool.scxml" kind="buffer-pool"/>"##;
+    let cases = [
+        (
+            format!("  <sce:stages count=\"2\"/>\n{OUTBOUND}"),
+            "it declares <sce:stages> and no <sce:tx-pool>",
+        ),
+        (
+            format!("{pool}\n  <sce:tx-pool ref=\"scout_tx_pool\"/>\n  <sce:stages count=\"2\"/>"),
+            "it declares <sce:stages> and no <sce:outbound> row",
+        ),
+        (
+            format!("{OUTBOUND_THROUGH_POOL}\n  <sce:tx-room event=\"scout.room\"/>"),
+            "it declares <sce:tx-room> and no <sce:stages>",
+        ),
+        (
+            format!("{pool}\n  <sce:tx-pool ref=\"scout_tx_pool\" headroom=\"4\"/>\n{OUTBOUND}"),
+            "it declares <sce:tx-pool headroom> and no <sce:stages>",
+        ),
+    ];
+    for (body, why) in &cases {
+        for lang in [Language::Rust, Language::C11] {
+            let err = generate_files(body, lang)
+                .expect_err("a transmit side without what it needs is refused");
+            let text = err.to_string();
+            assert!(
+                text.contains(why),
+                "{lang:?}: expected `{why}` in the refusal, got: {text}"
+            );
+        }
+    }
+}

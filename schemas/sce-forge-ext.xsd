@@ -3298,9 +3298,55 @@
     </xs:complexType>
   </xs:element>
 
+  <!--
+    `headroom` (docs/adr/0111, D4): the bytes a slot lent for a batch keeps
+    in front of its frame, into which the driver writes the link's prefix
+    when it takes the slot. Absent is 0, a datagram link's.
+  -->
   <xs:element name="tx-pool">
     <xs:complexType>
       <xs:attribute name="ref" type="xs:NCName" use="required"/>
+      <xs:attribute name="headroom" type="xs:unsignedInt"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
+    A link's batching transmit side (docs/adr/0111, D3). `<sce:stages
+    count="N"/>`: an instance holds one open batch on each of N stages, a
+    stage being a uint8 below N, and the driver takes what an instance armed
+    in strict priority of the stage. `<sce:tx-room>`, `<sce:tx-idle>` and
+    `<sce:closed>` name the events an instance is posted: room in the pool
+    after an operation answered poolExhausted, every armed slot taken while
+    a batch is open, and the instance closed by either side, carrying
+    sce:std/link/closed.scxml as its last event.
+  -->
+  <xs:element name="stages">
+    <xs:complexType>
+      <xs:attribute name="count" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:unsignedByte">
+            <xs:minInclusive value="1"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="tx-room">
+    <xs:complexType>
+      <xs:attribute name="event" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="tx-idle">
+    <xs:complexType>
+      <xs:attribute name="event" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="closed">
+    <xs:complexType>
+      <xs:attribute name="event" type="xs:string" use="required"/>
     </xs:complexType>
   </xs:element>
 

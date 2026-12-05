@@ -269,7 +269,8 @@
 //!
 //!   link <name> class <c> framer <f> backpressure <p>
 //!       [accept-stage-copy-rate]
-//!     rx-pool <p> / tx-pool <p> / stage-pool <p>
+//!     rx-pool <p> / tx-pool <p> / headroom <h> / stage-pool <p>
+//!     stages <n> / tx-room <e> / tx-idle <e> / closed <e>
 //!     inbound <event> [when <expr>]
 //!     outbound <event> encode <e>
 //!
@@ -5190,13 +5191,28 @@ fn render_link(m: &LinkModel) -> Vec<Node> {
     }
     out.line_of(head);
     out.nested(|out| {
-        for p in [
-            ("rx-pool", &m.rx_pool),
-            ("tx-pool", &m.tx_pool),
-            ("stage-pool", &m.stage_pool),
+        if let Some(v) = &m.rx_pool {
+            out.line(&format!("rx-pool {}", text(v)));
+        }
+        if let Some(v) = &m.tx_pool {
+            out.line(&format!("tx-pool {}", text(v)));
+        }
+        if m.tx.headroom != 0 {
+            out.line(&format!("headroom {}", m.tx.headroom));
+        }
+        if let Some(v) = &m.stage_pool {
+            out.line(&format!("stage-pool {}", text(v)));
+        }
+        if let Some(n) = m.tx.stages {
+            out.line(&format!("stages {n}"));
+        }
+        for (word, event) in [
+            ("tx-room", &m.tx.tx_room),
+            ("tx-idle", &m.tx.tx_idle),
+            ("closed", &m.tx.closed),
         ] {
-            if let Some(v) = p.1 {
-                out.line(&format!("{} {}", p.0, text(v)));
+            if let Some(e) = event {
+                out.line(&format!("{word} {}", text(e)));
             }
         }
         for e in &m.inbound {
