@@ -6,3 +6,9 @@ commit = "a807d1f3d61c1482c2b21136890d7241a02aa294"
 base = "7bdb51e83ffc92fee5cb1101f1c67d38c9e4095c"
 machine = "mf977c53d872e"
 at = 1796449595
+
+[return]
+reason = "conflict"
+detail = "sce-build/src/forge/generator/seam_harness.rs"
+report = "mb2af4e1c456c:0000000714-5518baa79a29/attempt-9.log"
+at = 1796478606
