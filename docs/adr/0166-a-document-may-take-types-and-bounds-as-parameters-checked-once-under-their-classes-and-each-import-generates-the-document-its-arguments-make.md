@@ -11,7 +11,8 @@
   collision, the manifest and the sourcemap), the Interpreter's lowering of an instance, and the conformance harness's
   instance fixtures, as "Decided while building" says. ADR 0192, which lets a bound be an expression of bound
   parameters and an algorithm's parameter state the bound of what it takes, is built on step 4 (D1 to D4 of that
-  record), as "Decided while building" says.
+  record), and its D5, the generic standard algorithms of a byte string's text and
+  the reverse, on Rust, the one lane that builds a text in a buffer (ADR 0184, D3), as "Decided while building" says.
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted)
 - Amended by: ADR 0192 (2026-12-05, accepted, not yet built): D2's bound parameter may be written in an expression of
   bound parameters, compared by the check once (D4) by its normal form and evaluated by the elaboration (D5); an
@@ -1354,6 +1355,50 @@ Each fork was decided by the textbook structure above and is recorded here, numb
     expression is lowered (`codegen_matrix::ALGORITHM_TEXT_BYTE_READ_BACKENDS`, `expression/unsupported-construct`),
     as they refuse a normal form of a text, since a text there is no array of its UTF-8 bytes;
     `sce-build/tests/an_algorithm_reads_a_text_byte_by_byte.rs`.
+
+12. **The least bound each takes.** An encoder declares `<sce:bound-param name="N"/>`, whose least value is 1: the
+    text of the empty byte string is the empty text at every N, so no instance at 0 is asked for, and a return of
+    `string[(4 * 0 + 2) / 3]` would be a bound of 0, which states nothing (`bound-expr/value-out-of-range`). The
+    decoder declares `min="2"`: at M = 1 its return `bytes[(3 * 1) / 4]` is a bound of 0, and a text of one
+    character is no base64url text, so the instance is refused at the import, a bound below the parameter's `min`,
+    rather than at its return's evaluation with a code that names an expression the importer did not write.
+
+13. **What the decoder refuses.** RFC 4648 section 3.5 lets a decoder take a last character whose bits past the last
+    byte are not zero; this one refuses it, so each byte string has one text and two texts never read as the same
+    bytes (a tag compared as text is then compared as bytes). It refuses `=` as any byte outside the alphabet: the
+    encoders write no padding, and a padded text is the standard alphabet's spelling, not this one's. Every refusal
+    is `precondition`, by `<sce:require>`, since each is an input outside the algorithm's domain; the decoder
+    declares `may-fail` for them, so each of its operations is checked where it runs, not proved. A text past M is
+    no argument of the instance (ADR 0192 D3).
+
+14. **base32 holds a group of five bytes in 64 bits.** Five bytes are 40 bits, so the group is a `uint64` and each
+    byte is widened into one before it is shifted, as `sce:std/hash/murmur3_32` widens its bytes; the body is
+    otherwise base64url's, a group cut into characters most significant first, with eight characters to a group
+    and two, four, five or seven for a last group of one to four bytes.
+
+15. **A standard generic is walked as its least instance.** A generic generates nothing written alone (D6), and the
+    tests that generate every standard document wrote each as it is. `every_standard_algorithm_generates_on_every_algorithm_backend.rs`
+    now checks and generates each standard generic alone, as the instance at the least value of each bound
+    parameter it declares, where an error in a bound's expression shows first: held as a written document on the
+    lane that generates instances, and refused as generic by name on every other. A generic that declares a type or
+    an algorithm parameter fails the walk until it names an argument for it, so none is passed over unread.
+    `a_standard_document_is_imported_by_name.rs`, which generates the library as one written set, leaves the
+    generics out by their declarations.
+
+16. **A tree leaves a generic out by its text.** The Swift static datamodel tree generates every standard document
+    under `stdlib`, and a generic written alone is `type-param/uninstantiated`, which is no unsupported feature
+    and is not skipped. The tree's rule names texts none of its members holds (`excluding`, beside
+    `containing`), and leaves out a document that declares a parameter. Skipping the refusal instead would pass over
+    a generic a tree names by mistake, with no argument, as silently as one it means to leave out.
+
+17. **The texts are held to a model on Rust.** The numerical conformance harness generates a written document on
+    each backend, and an instance's unit is generated on Rust alone (step 5), so the cases of these generics are
+    `sce-build/tests/a_byte_string_is_written_as_text_by_a_generic_over_its_bound.rs`: the instances at the least
+    bound, one in between and the bound of a 32-byte tag (N = 1, 5 and 32; M = 2, 8 and 43) are compiled and run
+    on RFC 4648 section 10's vectors, on a seeded pseudo-random byte string of every length up to the bound and on
+    the texts the decoder refuses, and what they print is held to a model the test writes apart from the
+    documents: bits shifted through an accumulator where the documents cut groups, and a character found by a
+    search of its alphabet where the decoder computes its value.
 
 ## Sources
 

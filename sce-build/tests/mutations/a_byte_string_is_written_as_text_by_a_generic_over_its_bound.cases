@@ -1,0 +1,58 @@
+# Mutation cases for "a byte string is written as text by a generic over its
+# bound" (docs/adr/0192, D5; docs/adr/0166, "Decided while building").
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_byte_string_is_written_as_text_by_a_generic_over_its_bound.cases`.
+#
+# The standard generics sce:std/text/base64url, hex and base32 write a byte
+# string as text at the bound their return states of N, and
+# sce:std/text/base64url_bytes reads a base64url text back, refusing a text that
+# is no such text. The judge is
+# `a_byte_string_is_written_as_text_by_a_generic_over_its_bound`, which runs
+# their Rust instances against RFC 4648 section 10 and a model of its own. The
+# mutants take one decision away each:
+#
+#   the decoder takes a last character whose spare bits are not zero;
+#   the decoder takes a text of 1 modulo 4 characters;
+#   base32 writes a last group of four bytes as eight characters;
+#   the text of N bytes is given a bound one character short.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_byte_string_is_written_as_text_by_a_generic_over_its_bound
+mutation_targets stdlib/text/base64url_bytes.scxml stdlib/text/base32.scxml stdlib/text/base64url.scxml
+mutation_oracles sce-build/tests/a_byte_string_is_written_as_text_by_a_generic_over_its_bound.rs
+
+# "Zh" and "Zm9" read as "f" and "fo", two texts of each byte string.
+mutation_case "the decoder takes a last character whose spare bits are not zero" <<'PY'
+edit("stdlib/text/base64url_bytes.scxml",
+     '      <sce:require cond="(group &amp; (chars === 4 ? 0 : (chars === 3 ? 255 : 65535))) === 0"/>\n',
+     '')
+PY
+
+# "Z" reads as no byte and "Zm9vY" as "foo", six bits dropped.
+mutation_case "the decoder takes a text of 1 modulo 4 characters" <<'PY'
+edit("stdlib/text/base64url_bytes.scxml",
+     '    <sce:require cond="n % 4 !== 1"/>\n',
+     '')
+PY
+
+# "foob" is written "MZXW6YQA", one character past RFC 4648's.
+mutation_case "base32 writes a last group of four bytes as eight characters" <<'PY'
+edit("stdlib/text/base32.scxml",
+     '            <sce:assign target="chars" expr="7"/>\n',
+     '            <sce:assign target="chars" expr="8"/>\n')
+PY
+
+# The buffer and the return agree, so the document is read; the text of one
+# byte, two characters, no longer fits the instance at N = 1, whose bound is
+# then 1 (the two bounds differ where N is 1 modulo 3).
+mutation_case "the text of N bytes is given a bound one character short" <<'PY'
+edit("stdlib/text/base64url.scxml",
+     '    <sce:return type="string[(4 * $N + 2) / 3]"/>\n',
+     '    <sce:return type="string[(4 * $N + 1) / 3]"/>\n')
+edit("stdlib/text/base64url.scxml",
+     '    <sce:var name="out" type="string[(4 * $N + 2) / 3]"/>\n',
+     '    <sce:var name="out" type="string[(4 * $N + 1) / 3]"/>\n')
+PY
