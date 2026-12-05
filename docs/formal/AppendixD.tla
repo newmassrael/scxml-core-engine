@@ -63,9 +63,9 @@
 (* handed the configuration at the moment they run, as In() reads it       *)
 (* there, and the event being processed, as _event reads it.               *)
 (*                                                                         *)
-(* The parts, each a constant that is TRUE in the recommendation, and each *)
-(* taken out by a run of a document's module that must find what it        *)
-(* breaks:                                                                 *)
+(* The parts, each a constant that is TRUE in the recommendation as        *)
+(* docs/adr/0191 amends it, and each taken out by a run of a document's    *)
+(* module that must find what it breaks:                                   *)
 (*   ExitOrder        states are exited in exitOrder, else document order  *)
 (*   EntryOrder       states are entered in entryOrder, else reversed      *)
 (*   RemoveConflicts  removeConflictingTransitions filters the selection   *)
@@ -83,6 +83,14 @@
 (*   ExitOneByOne     exitStates and exitInterpreter remove each state     *)
 (*                    from the configuration right after its own <onexit>, *)
 (*                    else the exit set after every <onexit> has run       *)
+(*   EntryUpToActive  computeEntrySet enters the ancestors of the targets  *)
+(*                    that are not active, up to the scxml element: up to  *)
+(*                    the domain exitStates exited below, else up to the   *)
+(*                    domain computed again from the histories exitStates  *)
+(*                    has just recorded (docs/adr/0191)                    *)
+(*   HistoryEntryInactive  what a history stands for is entered with its   *)
+(*                    ancestors below its parent that are not active, else *)
+(*                    with every one of them (docs/adr/0191)               *)
 (* and the parts of the value modules, which a document's model takes out  *)
 (* as these are (Values.tla, Checked.tla, Map.tla, Effects.tla).           *)
 (*                                                                         *)
@@ -257,7 +265,11 @@ CONSTANTS
     \* @type: Bool;
     RunToCompletion,
     \* @type: Bool;
-    ExitOneByOne
+    ExitOneByOne,
+    \* @type: Bool;
+    EntryUpToActive,
+    \* @type: Bool;
+    HistoryEntryInactive
 
 LOCAL INSTANCE DocumentTables
 LOCAL INSTANCE Effects
@@ -662,7 +674,15 @@ Overlay(old, new) == [s \in DOMAIN old |-> IF new[s] # NoContent THEN new[s] ELS
 \* §scxml-D-computeEntrySet, with §scxml-D-addDescendantStatesToEnter and
 \* §scxml-D-addAncestorStatesToEnter, in closed form. Each transition gives
 \* the states its targets stand for (roots), and the states between them and
-\* its domain where EnterAncestors (path); then one fold over the document
+\* its domain where EnterAncestors (path): as docs/adr/0191 amends the
+\* recommendation, an active state is no state to enter, so where
+\* EntryUpToActive holds the ancestors of the roots that are not active, up
+\* to the scxml element, which is up to the domain exitStates exited below,
+\* and where HistoryEntryInactive holds the states between what a history
+\* stands for and its parent that are not active; m is the machine with the
+\* exit set gone, as enterStates reads it. The walk from a compound state's
+\* initial targets meets only states below one being entered, none active,
+\* so the guard is left out of it. Then one fold over the document
 \* order decides each state, its parent decided before it. A state is
 \* entered where it is a root or on a path; or where it is a child of an
 \* entered parallel state and no root and no state on a path is it or below
@@ -674,11 +694,15 @@ ComputeEntrySet(ts, m) ==
     LET \* @type: ($entry, Int) => $entry;
         FromTransition(acc, t) ==
             LET targetsResolved == Resolve(Transitions[t].target, m)
-                up == IF EnterAncestors
-                      THEN UNION {Range(ProperAncestors(s, TransitionDomain(t, m))) : s \in targetsResolved.states}
-                      ELSE {}
+                up == IF ~EnterAncestors THEN {}
+                      ELSE IF EntryUpToActive
+                      THEN UNION {{a \in Range(ProperAncestors(s, Root)) : a \notin m.conf} :
+                                  s \in targetsResolved.states}
+                      ELSE UNION {Range(ProperAncestors(s, TransitionDomain(t, m))) : s \in targetsResolved.states}
+                historyPath == IF HistoryEntryInactive THEN targetsResolved.path \ m.conf
+                               ELSE targetsResolved.path
             IN [acc EXCEPT !.roots = @ \cup targetsResolved.states,
-                           !.path = (@ \cup targetsResolved.path) \cup up,
+                           !.path = (@ \cup historyPath) \cup up,
                            !.historyContent = Overlay(@, targetsResolved.content)]
         \* @type: ($entry, Str) => $entry;
         Visit(acc, x) ==
@@ -1095,4 +1119,14 @@ ChildrenExitFirst ==
 \* @type: Bool;
 ParentsEnterFirst ==
     \A i, j \in DOMAIN told.entered : i < j => ~IsDescendant(told.entered[i], told.entered[j])
+
+\* A state a step enters was not active before the step, or the step exited
+\* it first (docs/adr/0191): no state is entered again while it stays
+\* active, its <onentry> run twice. A property of the steps, which
+\* LegalConfiguration, of a configuration as a set, does not see.
+\* @type: Bool;
+EnterOnlyInactive ==
+    [][\A i \in DOMAIN told'.entered :
+           told'.entered[i] \in configuration =>
+               \E j \in DOMAIN told'.exited : told'.exited[j] = told'.entered[i]]_vars
 ====
