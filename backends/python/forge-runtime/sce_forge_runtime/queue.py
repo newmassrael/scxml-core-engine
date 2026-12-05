@@ -15,7 +15,13 @@ gives is ``blocking`` for every storage mode and cardinality (RFC §synth-5-P,
 Backends): a participant that is stopped holding the lock stops the others. The
 generator refuses a document that declares ``wait-free`` or ``lock-free`` for
 this backend (``queue/progress-unreachable-on-backend``) rather than lowering it
-to a queue that gives less.
+to a queue that gives less. The one exception is the sequential ring of a queue
+one thread owns (ADR 0157 D3, :class:`SequentialRing`): it takes no lock, so it
+is ``wait-free`` here too.
+
+A queue that drops, evicts or closes runs the table of ADR 0157 D1 in
+:class:`SequentialRing` or :class:`LockedRing`, whose push hands back what the
+queue does not deliver.
 
 The contract every backend's queue keeps is kept here: a linearizable FIFO in
 which the push of an element happens-before the pop that returns it, never
@@ -457,3 +463,201 @@ class SegmentedConsumer(Generic[T]):
 
     def __exit__(self, *_exc: object) -> None:
         self.release()
+
+
+# ADR 0157 D3: the rings of a queue that drops, evicts or closes, or that one
+# thread owns. Both run the table of ADR 0157 D1 written once in _RingTable:
+# SequentialRing in the one thread that owns it, with no lock, and LockedRing
+# under one lock, for any number of threads.
+
+
+class OnFull(enum.Enum):
+    """What a push into a full queue does (``<sce:on-full>``)."""
+
+    REFUSE = "refuse"
+    """The push is refused and hands its element back."""
+    DROP_NEWEST = "drop-newest"
+    """The push's element is dropped, handed back and counted lost."""
+    EVICT_OLDEST = "evict-oldest"
+    """The push's element is taken; the oldest is evicted, handed back and counted lost."""
+
+
+class RingPush(enum.Enum):
+    """What a push into a ring answers. A queue answers only the members its
+    policy and close produce."""
+
+    PUSHED = "pushed"
+    """The queue took the element."""
+    FULL = "full"
+    """The queue was full and refused the push; the element handed back is the push's own."""
+    DROPPED = "dropped"
+    """The queue was full and dropped the push's element, handed back and counted lost."""
+    EVICTED = "evicted"
+    """The queue was full, took the push's element and evicted the oldest, handed back and counted lost."""
+    CLOSED = "closed"
+    """The queue was closed; the element handed back is the push's own."""
+
+
+class RingPop(enum.Enum):
+    """What a pop of a ring answers."""
+
+    POPPED = "popped"
+    """The oldest element left the queue."""
+    EMPTY = "empty"
+    """The queue held nothing and was not closed."""
+    CLOSED = "closed"
+    """The queue held nothing and was closed: every later pop answers the same."""
+
+
+_LOST_SATURATES_AT = (1 << 64) - 1
+
+
+class _RingTable(Generic[T]):
+    """D1's state over a list of slots: the elements are the ``length`` slots
+    from ``start``, wrapping at the end of the list."""
+
+    def __init__(self, slots: list[Optional[T]], capacity: int, on_full: OnFull) -> None:
+        if capacity < 1 or capacity > len(slots):
+            raise ValueError("a queue's capacity must be from one element to the slots it is given")
+        for i in range(len(slots)):
+            slots[i] = None
+        self.slots = slots
+        self.capacity = capacity
+        self.on_full = on_full
+        self.start = 0
+        self.length = 0
+        self.lost = 0
+        self.closed = False
+
+    def _at(self, offset: int) -> int:
+        return (self.start + offset) % len(self.slots)
+
+    def _count_loss(self) -> None:
+        if self.lost != _LOST_SATURATES_AT:
+            self.lost += 1
+
+    def push(self, value: T) -> tuple[RingPush, Optional[T]]:
+        """D1's push(v): the answer, and the element handed back (the push's own,
+        or the oldest on an eviction; ``None`` when the queue took it)."""
+        if self.closed:
+            return RingPush.CLOSED, value
+        if self.length < self.capacity:
+            self.slots[self._at(self.length)] = value
+            self.length += 1
+            return RingPush.PUSHED, None
+        if self.on_full is OnFull.DROP_NEWEST:
+            self._count_loss()
+            return RingPush.DROPPED, value
+        if self.on_full is OnFull.EVICT_OLDEST:
+            # The oldest leaves, the new element takes the slot after the newest
+            # and the start moves on by one, so no other element is moved. At a
+            # capacity of every slot that slot is the oldest one's own, read first.
+            oldest = self.slots[self.start]
+            self.slots[self._at(self.length)] = value
+            self.start = self._at(1)
+            self._count_loss()
+            return RingPush.EVICTED, oldest
+        return RingPush.FULL, value
+
+    def pop(self) -> tuple[RingPop, Optional[T]]:
+        """D1's pop(): the oldest element, or what the close says of an empty
+        queue. The slot is cleared, so the queue keeps no reference to it."""
+        if self.length == 0:
+            return (RingPop.CLOSED if self.closed else RingPop.EMPTY), None
+        value = self.slots[self.start]
+        self.slots[self.start] = None
+        self.start = self._at(1)
+        self.length -= 1
+        return RingPop.POPPED, value
+
+    def drain(self) -> list[T]:
+        """D1's drain(): every element still held, oldest first; the queue is empty after it."""
+        held: list[T] = []
+        while self.length > 0:
+            _, value = self.pop()
+            held.append(value)  # type: ignore[arg-type]
+        return held
+
+
+class SequentialRing(Generic[T]):
+    """The ``bounded`` row of an ``owner`` queue (ADR 0157 D3): the table run in
+    the one thread that owns the queue, with no lock, wait-free on both sides.
+    Keeping it in that thread is the owner's.
+
+    Built over ``capacity`` slots of its own, or over ``slots`` the caller lends
+    (from one to ``len(slots)`` elements); raises :class:`ValueError` for a
+    capacity outside that."""
+
+    def __init__(self, capacity: int, on_full: OnFull, slots: Optional[list[Optional[T]]] = None) -> None:
+        self._table: _RingTable[T] = _RingTable([None] * capacity if slots is None else slots, capacity, on_full)
+
+    @property
+    def capacity(self) -> int:
+        """The most elements the queue holds."""
+        return self._table.capacity
+
+    def try_push(self, value: T) -> tuple[RingPush, Optional[T]]:
+        """D1's push(v): the answer and the element handed back."""
+        return self._table.push(value)
+
+    def try_pop(self) -> tuple[RingPop, Optional[T]]:
+        """D1's pop(): the answer and the element popped."""
+        return self._table.pop()
+
+    def close(self) -> None:
+        """D1's close(): every later push answers CLOSED. A second close changes nothing."""
+        self._table.closed = True
+
+    def lost(self) -> int:
+        """How many elements the queue dropped or evicted, saturating at 2^64 - 1."""
+        return self._table.lost
+
+    def drain(self) -> list[T]:
+        """D1's drain(): every element still held, oldest first."""
+        return self._table.drain()
+
+
+class LockedRing(Generic[T]):
+    """The ``bounded`` row of a ``shared`` queue that drops, evicts or closes
+    (ADR 0157 D3): the table under one lock, for any number of threads. Every
+    operation is one step of the table inside one critical section, a read of
+    :meth:`lost` included. Progress is ``blocking`` on both sides.
+
+    Built over ``capacity`` slots of its own, or over ``slots`` the caller lends
+    (from one to ``len(slots)`` elements); raises :class:`ValueError` for a
+    capacity outside that."""
+
+    def __init__(self, capacity: int, on_full: OnFull, slots: Optional[list[Optional[T]]] = None) -> None:
+        self._table: _RingTable[T] = _RingTable([None] * capacity if slots is None else slots, capacity, on_full)
+        self._lock = threading.Lock()
+
+    @property
+    def capacity(self) -> int:
+        """The most elements the queue holds."""
+        return self._table.capacity
+
+    def try_push(self, value: T) -> tuple[RingPush, Optional[T]]:
+        """D1's push(v): the answer and the element handed back. Blocking."""
+        with self._lock:
+            return self._table.push(value)
+
+    def try_pop(self) -> tuple[RingPop, Optional[T]]:
+        """D1's pop(): the answer and the element popped. Blocking."""
+        with self._lock:
+            return self._table.pop()
+
+    def close(self) -> None:
+        """D1's close(): every later push answers CLOSED. A second close changes nothing."""
+        with self._lock:
+            self._table.closed = True
+
+    def lost(self) -> int:
+        """How many elements the queue dropped or evicted, saturating at 2^64 - 1,
+        read under the lock."""
+        with self._lock:
+            return self._table.lost
+
+    def drain(self) -> list[T]:
+        """D1's drain(): every element still held, oldest first."""
+        with self._lock:
+            return self._table.drain()
