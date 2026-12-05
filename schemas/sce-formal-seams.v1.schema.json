@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-seams.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal seams manifest (wire schema v1)",
-  "description": "What a repository declares of the implementations of its seams (docs/adr/0170, D6, and the amendment of order step 3, item 2): for each, the seam document, the lane, the crate, the implementing type, the file of its body, the module the seam's Rust unit is, the limits its deployment builds it with, and the changes of the body the judge must refuse; and the statecharts the repository runs, whose premises no seam covers the judge lists (the amendment of order step 6, item 10). Read by `sce-codegen formal seams` (sce-build/src/formal/seams.rs) from the root of the Git work tree that holds it, which refuses a key it does not know, a manifest of another `v`, the lane `c11` until order step 4 of docs/adr/0170, a mutant whose text is not in the body once, and an interface that is not the seam generated at the implementation's limits, every problem at once, as `formal/declaration`. Written by the repository, this one included (docs/formal/seams.json), and never by SCE; the tools the judge runs are pinned by the judge (docs/adr/0146, D3), never here. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a repository declares of the implementations of its seams (docs/adr/0170, D6, and the amendment of order step 3, item 2): for each, the seam document, the lane and what it names of the body there (of a Rust body, its crate, its implementing type and the module the seam's Rust unit is; of a C11 body, the prefix of the seam's header, the header, the other C files it is compiled with and the directories its headers are searched in; docs/adr/0170, the amendment of order step 4), the file of its body, the limits its deployment builds it with, and the changes of the body the judge must refuse; and the statecharts the repository runs, whose premises no seam covers the judge lists (the amendment of order step 6, item 10). Read by `sce-codegen formal seams` (sce-build/src/formal/seams.rs) from the root of the Git work tree that holds it, which refuses a key it does not know, a manifest of another `v`, a lane it does not judge, a mutant whose text is not in the body once, and an interface (a Rust unit or a C11 header) that is not the seam generated at the implementation's limits, every problem at once, as `formal/declaration`. Written by the repository, this one included (docs/formal/seams.json), and never by SCE; the tools the judge runs are pinned by the judge (docs/adr/0146, D3), never here. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v",
@@ -32,6 +32,17 @@
   },
   "definitions": {
     "implementation": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/rust_implementation"
+        },
+        {
+          "$ref": "#/definitions/c11_implementation"
+        }
+      ],
+      "description": "One implementation of a seam, of one lane: a Rust body or a C11 body."
+    },
+    "rust_implementation": {
       "type": "object",
       "required": [
         "seam",
@@ -45,15 +56,13 @@
       "additionalProperties": false,
       "properties": {
         "seam": {
-          "type": "string",
-          "pattern": "^\\S+$",
-          "description": "The seam document (sce:kind=\"seam\"), from the work tree's root."
+          "$ref": "#/definitions/seam"
         },
         "lane": {
           "enum": [
             "rust"
           ],
-          "description": "The lane of the body. The lane c11 is order step 4's, and until then a declaration of it is refused."
+          "description": "A Rust body, proved by Kani."
         },
         "crate": {
           "type": "string",
@@ -76,26 +85,99 @@
           "description": "The path of the module the seam's Rust unit is, from the root of the body's crate (crate::generated::link_tx); its siblings are the units of the seam's enumerations. The judge reads it as the file of that module, <crate>/src/generated/link_tx.rs or <crate>/src/generated/link_tx/mod.rs, whose SCE-GENERATED header must state the source-hash generate heads the seam's unit with at the implementation's limits: another is the manifest not as the tree."
         },
         "limits": {
-          "type": "object",
-          "propertyNames": {
-            "pattern": "^[a-z][a-z0-9_]*$"
-          },
-          "additionalProperties": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 4294967295
-          },
-          "description": "The numbers the deployment builds the seam's units with, by the name of each bound they move, as sce-codegen --limit name=N gives them (docs/adr/0170, the amendment for the first seam written above another, item 4). The judge reads the seam under them, keeps a verdict under them, so a verdict reached at one number is never read for another, and holds the interface to the seam generated under them. Absent, the seam is read as written."
+          "$ref": "#/definitions/limits"
         },
         "mutants": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "$ref": "#/definitions/mutant"
-          },
-          "description": "The changes of the body the judge must refuse, by the rule of docs/adr/0170 D5, by a harness that fails or by a cover not satisfied. At least one, since a proof no change can fail shows nothing."
+          "$ref": "#/definitions/mutants"
         }
       }
+    },
+    "c11_implementation": {
+      "type": "object",
+      "required": [
+        "seam",
+        "lane",
+        "prefix",
+        "file",
+        "interface",
+        "mutants"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "seam": {
+          "$ref": "#/definitions/seam"
+        },
+        "lane": {
+          "enum": [
+            "c11"
+          ],
+          "description": "A C11 body, proved by CBMC (docs/adr/0170, the amendment of order step 4)."
+        },
+        "prefix": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "The prefix every name of the seam's header begins with, as the C11 generator spells the seam's name; the judge refuses one that is not the header's."
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^\\S+\\.c$",
+          "description": "The C file of the body, from the work tree's root. The judge compiles a copy of it in the harness's translation unit, and finds the headers beside it in the tree."
+        },
+        "interface": {
+          "type": "string",
+          "pattern": "^\\S+\\.h$",
+          "description": "The seam's header the body compiles against, from the work tree's root, whose SCE-GENERATED header must state the source-hash generate heads the seam's units with at the implementation's limits: another is the manifest not as the tree."
+        },
+        "sources": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^\\S+\\.c$"
+          },
+          "description": "The other C files the body is compiled with, each from the work tree's root; the rule of D5 reads their functions as the body's. Absent, none."
+        },
+        "include": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^\\S+$"
+          },
+          "description": "The directories the body's headers are searched in beside its own, each from the work tree's root. Every file under them and under the body's own directory is an input a verdict is kept under. Absent, none."
+        },
+        "limits": {
+          "$ref": "#/definitions/limits"
+        },
+        "mutants": {
+          "$ref": "#/definitions/mutants"
+        }
+      }
+    },
+    "seam": {
+      "type": "string",
+      "pattern": "^\\S+$",
+      "description": "The seam document (sce:kind=\"seam\"), from the work tree's root."
+    },
+    "limits": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4294967295
+      },
+      "description": "The numbers the deployment builds the seam's units with, by the name of each bound they move, as sce-codegen --limit name=N gives them (docs/adr/0170, the amendment for the first seam written above another, item 4). The judge reads the seam under them, keeps a verdict under them, so a verdict reached at one number is never read for another, and holds the interface to the seam generated under them. Absent, the seam is read as written."
+    },
+    "mutants": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/mutant"
+      },
+      "description": "The changes of the body the judge must refuse, by the rule of docs/adr/0170 D5, by a harness that fails or by a cover not satisfied. At least one, since a proof no change can fail shows nothing."
     },
     "mutant": {
       "type": "object",

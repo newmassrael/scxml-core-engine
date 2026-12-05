@@ -25,6 +25,9 @@
 //! - [`proofs`]: the judge of a proofs manifest, by Verus (ADR 0115, D10 and D13).
 //! - [`kani`]: the one runner of Kani, and the reading of what it prints
 //!   (docs/adr/0170, D4 and D6).
+//! - [`cbmc`]: the one runner of CBMC on a C11 body and its harness, and the
+//!   reading of what it prints into Kani's reading of a harness
+//!   (docs/adr/0170, the amendment of order step 4).
 //! - [`seams`]: the judge of a seams manifest, every implementation of a seam
 //!   read against the completeness condition and proved by its generated
 //!   harness: `sce-codegen formal seams` (docs/adr/0170, D5 and D6).
@@ -40,6 +43,9 @@
 //! - [`seam_verus`]: the Verus half of that judge, the body of a pure seam
 //!   verified against the specification written of its contracts
 //!   (docs/adr/0170, D4, and the amendment in order step 7).
+//! - [`seam_rule_c11`]: the completeness condition of a seam's C11 body, read
+//!   of the goto program CBMC checks (docs/adr/0170, D5, and the amendment of
+//!   order step 4).
 //! - [`document_jani`]: the same document's second encoding, a JANI model
 //!   Storm reads, written from the same tables (ADR 0119, D2).
 //! - [`tla_value`]: the values of TLA+ as TLC prints them, read into one
@@ -83,6 +89,7 @@
 
 pub mod apalache;
 pub mod behaviour;
+pub mod cbmc;
 pub mod coverage;
 pub mod discharge;
 mod document_flat;
@@ -104,6 +111,7 @@ pub mod replay;
 pub mod schedules;
 pub mod seam_model;
 pub mod seam_rule;
+pub mod seam_rule_c11;
 pub mod seam_verus;
 pub mod seams;
 mod static_terms;
