@@ -659,7 +659,10 @@ fn a_repeated_import_answers_one_id() {
         MacAlgorithm::HmacSha1,
         "and keeps what it kept"
     );
-    assert_eq!(keys.store().ids().expect("the ids"), [first.clone()]);
+    assert_eq!(
+        keys.store().ids().expect("the ids"),
+        std::slice::from_ref(&first)
+    );
 
     let second = keys
         .import(
