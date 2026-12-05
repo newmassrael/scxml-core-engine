@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "3c6d5d1",
+  "embed_version": "eeeb8b4",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 831,
+  "symbol_count": 834,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -4161,6 +4161,12 @@
     {
       "header": "sce/forge/algorithm.h",
       "kind": "function",
+      "name": "SCE::Forge::Checked::appendCodePoint",
+      "signature": "void SCE::Forge::Checked::appendCodePoint(AlgorithmFailure &, std::string &, std::uint32_t)"
+    },
+    {
+      "header": "sce/forge/algorithm.h",
+      "kind": "function",
       "name": "SCE::Forge::Checked::at<T>",
       "signature": "auto SCE::Forge::Checked::at<T>(AlgorithmFailure &, const C &, I) noexcept -> std::remove_cv_t<std::remove_reference_t<decltype(c[0])>>"
     },
@@ -4301,6 +4307,18 @@
       "kind": "function",
       "name": "SCE::Forge::Saturating::sub<T>",
       "signature": "T SCE::Forge::Saturating::sub<T>(T, T) noexcept"
+    },
+    {
+      "header": "sce/forge/algorithm.h",
+      "kind": "function",
+      "name": "SCE::Forge::TextBuffer::appendCodePoint",
+      "signature": "void SCE::Forge::TextBuffer::appendCodePoint(std::string &, std::uint32_t)"
+    },
+    {
+      "header": "sce/forge/algorithm.h",
+      "kind": "function",
+      "name": "SCE::Forge::TextBuffer::isScalar",
+      "signature": "bool SCE::Forge::TextBuffer::isScalar(std::uint32_t) noexcept"
     },
     {
       "header": "sce/forge/algorithm.h",

@@ -171,6 +171,16 @@
                   static_cast<unsigned>(actual[k]),
                   static_cast<unsigned>(expected[k]));
         }
+{% elif f.output.type == "string" %}
+{# A text is a `std::string`, compared by its bytes, which is what every
+   backend means by two texts being equal. #}
+        const auto expected = c["expected"].get<std::string>();
+        const std::string actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %};
+        CHECK(actual == expected,
+              "{{ f.name }} case %d: actual='%s' expected='%s'",
+              i,
+              actual.c_str(),
+              expected.c_str());
 {% elif f.output.optional is defined %}
         const auto expected = {{ optional_value("c[\"expected\"]", f.output.optional) }};
         const auto actual = {% if f.may_fail %}returned{% else %}{{ call }}{% endif %};

@@ -29,6 +29,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -52,7 +53,8 @@ enum class AlgorithmError : std::uint8_t {
     /// A `<sce:require>` precondition that does not hold: an input outside
     /// the algorithm's domain.
     Precondition,
-    /// An index below 0 or not below its collection's length.
+    /// An index below 0 or not below its collection's length, or a code point
+    /// appended to a text that is no Unicode scalar value (docs/adr/0184, D3).
     OutOfRange,
 };
 
@@ -699,6 +701,60 @@ template <typename T, typename C> constexpr T shr(AlgorithmFailure &f, T a, C n)
 
 template <typename T, typename C> constexpr T ushr(AlgorithmFailure &f, T a, C n) noexcept {
     return Detail::belowZero(f, n) ? T{} : Wrapping::ushr<T>(a, n);
+}
+
+}  // namespace Checked
+
+// Text-buffer-build (docs/adr/0184, D3): an algorithm builds the text it
+// returns forward in a `std::string`, each append a whole text or one encoded
+// Unicode scalar value, so the bytes it holds are UTF-8 and its `size()` is what
+// `len(out)` reads. The string grows past the bound the buffer declares, as every
+// buffer of this backend does (SCE_FORGE.md §4.12); the bound is held where the
+// text is taken.
+namespace TextBuffer {
+
+/// Whether `codePoint` is a Unicode scalar value: no surrogate (U+D800..U+DFFF)
+/// and not past U+10FFFF (The Unicode Standard, chapter 3, D76).
+constexpr bool isScalar(std::uint32_t codePoint) noexcept {
+    return codePoint < 0xD800U || (codePoint > 0xDFFFU && codePoint <= 0x10FFFFU);
+}
+
+/// `codePoint` appended to `text` as its UTF-8 bytes, one to four. A code point
+/// that is no scalar value is appended as U+FFFD, the replacement character: a
+/// body that does not declare `may-fail` appends only a code point the build
+/// proved a scalar value, so the fallback is never reached, as on every backend.
+inline void appendCodePoint(std::string &text, std::uint32_t codePoint) {
+    const std::uint32_t c = isScalar(codePoint) ? codePoint : 0xFFFDU;
+    if (c < 0x80U) {
+        text.push_back(static_cast<char>(c));
+    } else if (c < 0x800U) {
+        text.push_back(static_cast<char>(0xC0U | (c >> 6)));
+        text.push_back(static_cast<char>(0x80U | (c & 0x3FU)));
+    } else if (c < 0x10000U) {
+        text.push_back(static_cast<char>(0xE0U | (c >> 12)));
+        text.push_back(static_cast<char>(0x80U | ((c >> 6) & 0x3FU)));
+        text.push_back(static_cast<char>(0x80U | (c & 0x3FU)));
+    } else {
+        text.push_back(static_cast<char>(0xF0U | (c >> 18)));
+        text.push_back(static_cast<char>(0x80U | ((c >> 12) & 0x3FU)));
+        text.push_back(static_cast<char>(0x80U | ((c >> 6) & 0x3FU)));
+        text.push_back(static_cast<char>(0x80U | (c & 0x3FU)));
+    }
+}
+
+}  // namespace TextBuffer
+
+namespace Checked {
+
+/// The append of a `may-fail` body, which checks the code point: one that is no
+/// scalar value records an out-of-range failure in `f` and appends nothing, and
+/// the statement after it returns the failure.
+inline void appendCodePoint(AlgorithmFailure &f, std::string &text, std::uint32_t codePoint) {
+    if (!TextBuffer::isScalar(codePoint)) {
+        f.fail(AlgorithmError::OutOfRange);
+        return;
+    }
+    TextBuffer::appendCodePoint(text, codePoint);
 }
 
 }  // namespace Checked

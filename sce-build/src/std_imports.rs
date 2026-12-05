@@ -239,6 +239,7 @@ pub(crate) const FORGE_ALGORITHM_HEADER: &str = "sce/forge/algorithm.h";
 /// which a C++ text names it.
 const CPP_FORGE_ALGORITHM_NAMES: &[&str] = &[
     "Checked",
+    "TextBuffer",
     "Wrapping",
     "Saturating",
     "Lattice",

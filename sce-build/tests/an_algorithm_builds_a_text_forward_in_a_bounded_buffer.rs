@@ -410,6 +410,41 @@ fn the_text_c11_builds_in_the_destination_is_the_one_returned() {
     assert_eq!(printed, EXPECTED_RUN, "the text built is the one returned");
 }
 
+/// C++ builds the text in a `std::string` of the body's own, its bound reserved,
+/// a text appended whole and a code point encoded by the runtime, which the
+/// header includes for that name alone, and returns the string.
+#[test]
+fn cpp_builds_the_text_in_a_string_of_its_own() {
+    let code = compact(&unit("key_of", &key_of(), Language::Cpp, ".h"));
+    for held in [
+        "#include<sce/forge/algorithm.h>",
+        "std::stringout;out.reserve(8);",
+        "out.append(",
+        "SCE::Forge::TextBuffer::appendCodePoint(out,",
+        "returnout;",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the header:\n{code}");
+    }
+    assert!(
+        !code.contains("SCE::Forge::Checked::appendCodePoint"),
+        "a body that is not may-fail checks no code point:\n{code}"
+    );
+}
+
+/// A `may-fail` C++ body checks the code point it appends through the runtime,
+/// which records one that is no scalar value, and the statement after it
+/// returns the failure.
+#[test]
+fn a_may_fail_cpp_body_records_a_code_point_that_is_no_scalar_value() {
+    let code = compact(&unit("point_of", &point_of(), Language::Cpp, ".h"));
+    for held in [
+        "SCE::Forge::Checked::appendCodePoint(sce_failure_,out,",
+        "if(sce_failure_.failed())return",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the header:\n{code}");
+    }
+}
+
 /// A body that does not declare `may-fail` appends only a code point the range
 /// analysis proves a scalar value: a `uint32` it does not bound is refused as
 /// an undeclared failure, as an index it does not prove in bounds is.

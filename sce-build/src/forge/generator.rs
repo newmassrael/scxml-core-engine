@@ -48539,16 +48539,31 @@ fn lower_algorithm_stmt(
                         ));
                         Ok(())
                     }
-                    Language::Cpp
-                    | Language::Kotlin
-                    | Language::Go
-                    | Language::Python
-                    | Language::Swift => Err(GenerateError::InvalidConfig(format!(
+                    // A `std::string` of the body's own, its bound reserved, as
+                    // a byte buffer's `std::vector` is.
+                    Language::Cpp => {
+                        let cap = sce_type
+                            .stated_outer_bound()
+                            .map(|bound| bound.max)
+                            .ok_or_else(|| {
+                                GenerateError::InvalidConfig(format!(
+                                    "algorithm text buffer '{name}' has no bound — the parser \
+                                     refuses a text buffer that states none before codegen"
+                                ))
+                            })?;
+                        out.push_str(&format!(
+                            "{pad}std::string {local};\n{pad}{local}.reserve({cap});\n"
+                        ));
+                        Ok(())
+                    }
+                    Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
+                        Err(GenerateError::InvalidConfig(format!(
                         "algorithm text buffer '{name}' reached the {} lowering, which refuses \
                          an algorithm that builds a text in a buffer before its body is lowered",
                         lang.canonical_name()
                     ))
-                    .into()),
+                        .into())
+                    }
                 };
             }
             if sce_type.is_append_buffer() {
@@ -49523,11 +49538,17 @@ fn lower_algorithm_stmt(
                             channel.c11_capacity_exceeded()
                         )
                     }
-                    Language::Cpp
-                    | Language::Kotlin
-                    | Language::Go
-                    | Language::Python
-                    | Language::Swift => {
+                    // The runtime encodes a code point, and a `may-fail` body's
+                    // checked append records one that is no scalar value for the
+                    // statement's check after it; a text is appended whole.
+                    Language::Cpp if code_point && channel.may_fail => format!(
+                        "{pad}SCE::Forge::Checked::appendCodePoint(sce_failure_, {local}, {e});\n"
+                    ),
+                    Language::Cpp if code_point => {
+                        format!("{pad}SCE::Forge::TextBuffer::appendCodePoint({local}, {e});\n")
+                    }
+                    Language::Cpp => format!("{pad}{local}.append({e});\n"),
+                    Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
                         return Err(GenerateError::InvalidConfig(format!(
                             "an append to the text buffer '{target_key}' reached the {} \
                              lowering, which refuses an algorithm that builds a text in a \
@@ -50475,7 +50496,10 @@ fn lower_algorithm_stmt(
                             .into();
                         return Err(at.place(refusal));
                     }
-                    channel.value(pad, "", true)
+                    match text_buffer_returned(lang, &l.local_id(name)) {
+                        Some(text) => channel.value(pad, &text, false),
+                        None => channel.value(pad, "", true),
+                    }
                 }
                 // A `bytes` return (byte-buffer-build, §4.12): the returned
                 // value is the bytes buffer local, by name — the buffer is the
@@ -52148,6 +52172,22 @@ struct ReturnChannel<'a> {
 /// generator's own prefix, which no name an author writes is spelled with
 /// ([`rust_local_spelling`]).
 const RUST_TEXT_DESTINATION: &str = "sce_text_out";
+
+/// The text a body returns that it built in the text buffer `local`
+/// (docs/adr/0184, D3), on a backend that builds it in a local of the body:
+/// the buffer itself where it is the backend's text, and its UTF-8 bytes read
+/// as a text where it is a byte container. Each append is a whole text or one
+/// encoded scalar value, so the bytes are well-formed UTF-8 and the reading
+/// loses nothing. `None` on Rust and C11, which build it in the caller's
+/// destination, where the return writes nothing more.
+fn text_buffer_returned(lang: crate::generator::Language, local: &str) -> Option<String> {
+    use crate::generator::Language;
+    match lang {
+        Language::Rust | Language::C11 => None,
+        Language::Cpp => Some(local.to_string()),
+        Language::Kotlin | Language::Go | Language::Python | Language::Swift => None,
+    }
+}
 
 /// The types an append to a text buffer takes (docs/adr/0184, D3), as
 /// `algorithm/append-type-mismatch` reports them: a text, and an unsigned

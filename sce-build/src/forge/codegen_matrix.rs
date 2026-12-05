@@ -642,8 +642,13 @@ pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Languag
 /// size_t len; }`, behind a pointer of the buffer's name, terminated after
 /// every append, and answers `bool` as a byte string's destination does; the
 /// runtime's `sce_forge_algorithm_text_append` family appends a text or a code
-/// point whole or not at all.
-pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
+/// point whole or not at all. C++ builds it in a `std::string` of the body's
+/// own, its bound reserved, which grows past it as every buffer of the backend
+/// does, the bound held where the text is taken; the runtime's
+/// `SCE::Forge::TextBuffer::appendCodePoint` encodes a code point and
+/// `SCE::Forge::Checked::appendCodePoint` checks it in a `may-fail` body.
+pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] =
+    &[Language::Rust, Language::C11, Language::Cpp];
 
 /// The backends that lower an algorithm over a list of the values of an enum,
 /// `list<enum:E>` (SCE_FORGE.md §4.12): a read-only parameter, a buffer local
