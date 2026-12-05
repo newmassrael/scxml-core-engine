@@ -538,9 +538,9 @@ needed_by = ["formal-seams"]
 # owner on 2026-11-28), pinned apart from the CBMC Kani's bundle carries. The installer admits the
 # release's Ubuntu 24.04 package and unpacks it, never installing it. `bin/cbmc` under the entry runs
 # the package's program with the package's other programs first on the search path, and answers
-# `--version` by itself. It preprocesses C with gcc, which its package depends on. No gate runs it
-# yet: `needed_by` names the C11 half of the judge of seams, order step 4 of docs/adr/0170, which no
-# run's command line holds, so no run asks a machine for it, `formal-seams` among them.
+# `--version` by itself. It preprocesses C with gcc, which its package depends on. The gate
+# `formal-seams` runs it: its judge proves by it the C11 bodies docs/formal/seams.json declares
+# (docs/adr/0170, the amendment of order step 4).
 [platform.linux.tools.cbmc]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "cbmc": \{"version": "([0-9.]+)"'
@@ -550,7 +550,7 @@ prefix_link = "~/.local/cbmc/{version}"
 install = "bash sce-build/src/formal/install_tool.sh cbmc {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
 packages = ["gcc"]
-needed_by = ["formal-seams-c11"]
+needed_by = ["formal-seams"]
 
 # THE RUST RELEASE VERUS RUNS ON, the one it was built with: no package's and not this tree's, read
 # from the same pins, so a move of Verus moves it with it. Verus reads its compiler libraries and

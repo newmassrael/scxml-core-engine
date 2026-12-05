@@ -4201,13 +4201,22 @@ def self_test(repo_root: Path) -> int:
     for path in seam_documents:
         check(f"formal-isolation-sees-{path}", [path], want_has=["formal-isolation"])
     # formal-seams-sees-every-implementation. What a body's verdict reads, its
-    # seam, its file and its crate's manifest, selects the judge of seams, read
-    # from the manifest so a body declared tomorrow outside the gate's globs
-    # turns this red rather than leaving its proof unrun.
+    # seam and its file, and of a Rust body its crate's manifest, of a C11 body
+    # its header, the other files it is compiled with and a header of each
+    # directory it names, selects the judge of seams, read from the manifest so a
+    # body declared tomorrow outside the gate's globs turns this red rather than
+    # leaving its proof unrun.
+    def read_by(implementation):
+        paths = [implementation.get("seam"), implementation.get("file")]
+        if implementation.get("lane") == "c11":
+            paths.append(implementation.get("interface"))
+            paths.extend(implementation.get("sources", []))
+            paths.extend(f"{directory}/any.h" for directory in implementation.get("include", []))
+        else:
+            paths.append(f"{implementation.get('crate')}/Cargo.toml")
+        return paths
     implementation_paths = sorted({path for implementation in declared_seams
-                                   for path in (implementation.get("seam"),
-                                                implementation.get("file"),
-                                                f"{implementation.get('crate')}/Cargo.toml")})
+                                   for path in read_by(implementation)})
     # The gate is `ci_only`, so no push selects it: the case asks that an
     # update to main names it as hosted CI's to audit after landing.
     for path in implementation_paths:

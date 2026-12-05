@@ -218,6 +218,9 @@ on:
       # The host's ownership seam, which a suite links the ownership boundary
       # with and reads the line and the abort of.
       - 'backends/c/runtime/posix/ownership.c'
+      # The C11 bodies of the seams and the headers they compile against, which
+      # the declaration of docs/formal/seams.json reads.
+      - 'backends/c/runtime/seams/**'
       # The runtime's text unit, the real seams a suite links a machine with.
       - 'backends/c/runtime/text/real_text.c'
       # The C11 runtime's headers, whose includes a suite walks from every
@@ -452,6 +455,9 @@ on:
       # The host's ownership seam, which a suite links the ownership boundary
       # with and reads the line and the abort of.
       - 'backends/c/runtime/posix/ownership.c'
+      # The C11 bodies of the seams and the headers they compile against, which
+      # the declaration of docs/formal/seams.json reads.
+      - 'backends/c/runtime/seams/**'
       # The runtime's text unit, the real seams a suite links a machine with.
       - 'backends/c/runtime/text/real_text.c'
       # The C11 runtime's headers, whose includes a suite walks from every
