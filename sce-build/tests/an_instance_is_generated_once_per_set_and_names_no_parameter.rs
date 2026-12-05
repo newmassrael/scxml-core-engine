@@ -4,11 +4,12 @@
 //! An instance is generated once per set and names no parameter
 //! (docs/adr/0166, D6, step 5 of its order of work): a set generates one unit
 //! per distinct instance however many of its documents import it, named for
-//! its generic and its arguments; the Rust of an instance is the document its
-//! arguments make, with no parameter left in it and nothing standing in for
-//! one; a generic given no argument for a parameter generates nothing of its
-//! own; two instances one set would name alike are refused; and the manifest
-//! and the sourcemap name each instance's generic and arguments.
+//! its generic and its arguments, on every lane; the code of an instance is
+//! the document its arguments make, with no parameter left in it and nothing
+//! standing in for one; a generic given no argument for a parameter generates
+//! nothing of its own; two instances one set would name alike are refused;
+//! and the manifest and the sourcemap name each instance's generic and
+//! arguments.
 //!
 //! Judged through `sce-codegen` on copies of the documents of
 //! `sce-build/tests/fixtures/instance/`: the generic union and the generic
@@ -22,13 +23,96 @@ use tempfile::tempdir;
 
 /// The unit of the generic union at `uint64` and 1024 (D6), as the step 4
 /// test of the identity pins it.
-const UNION_UNIT: &str = "orset_union_T1_En6_uint64B13_merge_entries1024_";
+const UNION_UNIT: &str = "orset_union_T1_En6_uint64B13_merge_entries1024";
 
 /// The name the Rust lane writes the union's unit under: its file and its
 /// function, the unit's name in snake case, as the generator spells every
 /// forge document's.
 fn union_rust_name() -> String {
     sce_build::filters::to_snake_case(UNION_UNIT.to_string())
+}
+
+/// Every lane a document is generated on, by the name `-l` takes.
+const LANES: [&str; 7] = ["rust", "cpp", "c11", "go", "kotlin", "python", "swift"];
+
+/// The module prefix the Go lane writes its imports under; the other lanes
+/// read no such flag.
+const GO_MODULE_PREFIX: &str = "example.com/generated";
+
+/// The names a lane may write the unit `unit` under: the unit's name in
+/// snake case (a file, a module, a package, a directory) and in Pascal case
+/// (a Swift file, a type). Every lane spells a unit's file or directory by
+/// one of the two.
+fn lane_spellings(unit: &str) -> [String; 2] {
+    [
+        sce_build::filters::to_snake_case(unit.to_string()),
+        sce_build::filters::to_pascal_case(unit.to_string()),
+    ]
+}
+
+/// Whether `path` holds a directory or a file the generic `generic` would be
+/// written under as a written document of its own name, in any lane's
+/// spelling of it.
+fn written_as_generic(path: &str, generic: &str) -> bool {
+    let flat = |name: &str| name.replace('_', "").to_ascii_lowercase();
+    Path::new(path).components().any(|component| {
+        Path::new(component.as_os_str())
+            .file_stem()
+            .is_some_and(|stem| flat(&stem.to_string_lossy()) == flat(generic))
+    })
+}
+
+/// The arguments of one `generate` on `lane` into `out`: `head`, then the
+/// lane, the output directory and the Go module prefix.
+fn lane_generate<'a>(head: &[&'a str], lane: &'a str, out: &'a str) -> Vec<&'a str> {
+    let mut args = head.to_vec();
+    args.extend([
+        "-l",
+        lane,
+        "-o",
+        out,
+        "--go-module-prefix",
+        GO_MODULE_PREFIX,
+    ]);
+    args
+}
+
+/// What a lane's run wrote for the unit `unit` and its generic `generic`:
+/// some path is spelled by the unit, none by the generic, none twice, and no
+/// file of the unit names a parameter of the generic.
+fn assert_unit_written(lane: &str, manifest: &serde_json::Value, unit: &str, generic: &str) {
+    let written = artifacts(manifest);
+    let mut once = written.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(
+        once.len(),
+        written.len(),
+        "{lane}: no file is written twice: {written:?}"
+    );
+    let spellings = lane_spellings(unit);
+    let of_unit: Vec<&String> = written
+        .iter()
+        .filter(|path| spellings.iter().any(|spelling| path.contains(spelling)))
+        .collect();
+    assert!(
+        !of_unit.is_empty(),
+        "{lane}: the unit {unit} is written under its name: {written:?}"
+    );
+    assert!(
+        !written.iter().any(|path| written_as_generic(path, generic)),
+        "{lane}: the generic {generic} generates nothing of its own: {written:?}"
+    );
+    for path in of_unit {
+        let text = std::fs::read(path).unwrap_or_default();
+        let text = String::from_utf8_lossy(&text);
+        for parameter in ["$E", "$merge_entries"] {
+            assert!(
+                !text.contains(parameter),
+                "{lane}: {path} writes the parameter `{parameter}`"
+            );
+        }
+    }
 }
 
 fn sce_codegen_bin() -> PathBuf {
@@ -549,5 +633,153 @@ fn orchestrate_generates_one_unit_for_an_instance_its_set_imports() {
     assert!(
         !written.is_empty(),
         "the union's unit is written: {manifest}"
+    );
+}
+
+/// D6 on every lane: two documents of one set that import one instance of the
+/// union, and one of the entry, are generated on each lane with one unit of
+/// each, written under the lane's spelling of the unit's name and under no
+/// spelling of the generic's, which the set's manifest names once.
+#[test]
+fn every_lane_generates_one_unit_for_an_instance_two_documents_import() {
+    for lane in LANES {
+        let dir = tempdir().expect("tempdir");
+        write_generics(dir.path());
+        let importer = read(&fixtures().join("tag_union.scxml"));
+        std::fs::write(dir.path().join("tag_union.scxml"), &importer).expect("write an importer");
+        std::fs::write(
+            dir.path().join("tag_union_again.scxml"),
+            importer.replace(r#"name="tag_union""#, r#"name="tag_union_again""#),
+        )
+        .expect("write the second importer");
+        let out = dir.path().join("out");
+        let out = out.to_str().expect("a UTF-8 path");
+        let run = codegen(
+            dir.path(),
+            &lane_generate(
+                &[
+                    "generate",
+                    "--with-imports",
+                    "tag_union.scxml",
+                    "tag_union_again.scxml",
+                ],
+                lane,
+                out,
+            ),
+        );
+        assert!(
+            run.ok,
+            "{lane}: the set is generated: {}\n{}",
+            run.stdout, run.stderr
+        );
+        let manifest = manifest(&run);
+        let units: Vec<String> = instances(&manifest)
+            .iter()
+            .map(|instance| instance["unit"].as_str().expect("a unit").to_string())
+            .collect();
+        let unions: Vec<&String> = units
+            .iter()
+            .filter(|unit| unit.starts_with("orset_union_"))
+            .collect();
+        assert_eq!(unions, [UNION_UNIT], "{lane}: one unit of the union");
+        let entries: Vec<&String> = units
+            .iter()
+            .filter(|unit| unit.starts_with("orset_entry_"))
+            .collect();
+        assert_eq!(entries.len(), 1, "{lane}: one unit of the entry: {units:?}");
+        assert_unit_written(lane, &manifest, UNION_UNIT, "orset_union");
+        assert_unit_written(lane, &manifest, entries[0], "orset_entry");
+    }
+}
+
+/// D6 on every lane: the command line's arguments make the union's instance,
+/// which each lane generates as the unit they name, as a set would, and the
+/// manifest names once.
+#[test]
+fn every_lane_generates_the_instance_its_command_line_names() {
+    for lane in LANES {
+        let dir = tempdir().expect("tempdir");
+        write_generics(dir.path());
+        let out = dir.path().join("out");
+        let out = out.to_str().expect("a UTF-8 path");
+        let run = codegen(
+            dir.path(),
+            &lane_generate(
+                &[
+                    "generate",
+                    "--type-arg",
+                    "E=uint64",
+                    "--bound-arg",
+                    "merge_entries=1024",
+                    "orset_union.scxml",
+                ],
+                lane,
+                out,
+            ),
+        );
+        assert!(
+            run.ok,
+            "{lane}: the instance is generated: {}\n{}",
+            run.stdout, run.stderr
+        );
+        let manifest = manifest(&run);
+        let units: Vec<String> = instances(&manifest)
+            .iter()
+            .filter_map(|instance| instance["unit"].as_str())
+            .map(str::to_string)
+            .collect();
+        assert_eq!(units, [UNION_UNIT], "{lane}: {manifest}");
+        assert_unit_written(lane, &manifest, UNION_UNIT, "orset_union");
+    }
+}
+
+/// D6 under the Interpreter: `lower-algorithm` lowers the instance the
+/// command line's arguments make, under the symbol of its unit, as each lane
+/// generates it; given none it lowers nothing, refused as uninstantiated.
+#[test]
+fn the_interpreter_lowers_the_instance_its_command_line_names() {
+    let dir = tempdir().expect("tempdir");
+    write_generics(dir.path());
+    let run = codegen(
+        dir.path(),
+        &[
+            "--type-arg",
+            "E=uint64",
+            "--bound-arg",
+            "merge_entries=1024",
+            "lower-algorithm",
+            "orset_union.scxml",
+        ],
+    );
+    assert!(
+        run.ok,
+        "the instance is lowered: {}\n{}",
+        run.stdout, run.stderr
+    );
+    let lowered = run
+        .stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
+        .find(|value| value["kind"] == "lower-algorithm")
+        .unwrap_or_else(|| panic!("a lowering on stdout: {}\n{}", run.stdout, run.stderr));
+    assert_eq!(
+        lowered["symbol"], UNION_UNIT,
+        "the lowered algorithm is named for its unit: {lowered}"
+    );
+    for parameter in ["$E", "$merge_entries"] {
+        assert!(
+            !run.stdout.contains(parameter),
+            "the lowering writes the parameter `{parameter}`: {}",
+            run.stdout
+        );
+    }
+    let bare = codegen(dir.path(), &["lower-algorithm", "orset_union.scxml"]);
+    assert!(!bare.ok, "{}\n{}", bare.stdout, bare.stderr);
+    assert!(
+        records(&bare)
+            .iter()
+            .any(|record| record["code"] == "type-param/uninstantiated"),
+        "{}",
+        bare.stderr
     );
 }
