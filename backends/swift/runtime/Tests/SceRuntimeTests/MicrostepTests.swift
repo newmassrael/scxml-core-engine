@@ -272,7 +272,7 @@ private func sortedStates(_ states: [St]) -> [St] {
 // MARK: - computeEntrySet
 
 @Test func theInitialConfigurationEntersEveryRegionByDefault() {
-    let entry = computeEntrySet(Chart(), transitions: [fromDocument(to(.s))])
+    let entry = computeEntrySet(Chart(), transitions: [fromDocument(to(.s))], configuration: [])
     #expect(entry.statesToEnter == initialConfiguration)
     // A <parallel> is not compound, so it has no initial transition to run.
     #expect(sortedStates(entry.statesForDefaultEntry) == [.s, .r1, .r2, .r3])
@@ -280,7 +280,7 @@ private func sortedStates(_ states: [St]) -> [St] {
 }
 
 @Test func aTargetSetEntersEveryTargetAndDefaultsTheRegionNoTargetReaches() {
-    let entry = computeEntrySet(Chart(), transitions: [entering(.t, to(.a2), to(.b2))])
+    let entry = computeEntrySet(Chart(), transitions: [entering(.t, to(.a2), to(.b2))], configuration: [])
     #expect(entry.statesToEnter == [.s, .p, .r1, .a2, .r2, .b2, .r3, .c1])
     // s, r1 and r2 are entered as ANCESTORS of a named target, so their initial
     // transitions do not run; only r3, reached by nobody, defaults.
@@ -289,7 +289,7 @@ private func sortedStates(_ states: [St]) -> [St] {
 }
 
 @Test func anUnrecordedShallowHistoryTakesItsDefaultAndOwesItsContentToItsParent() {
-    let entry = computeEntrySet(Chart(), transitions: [entering(.a1, toHistory(hb))])
+    let entry = computeEntrySet(Chart(), transitions: [entering(.a1, toHistory(hb))], configuration: [.s])
     // The domain is s: the history stands for b2, and the least compound ancestor
     // of a1 and b2 walks past the <parallel>.
     #expect(entry.statesToEnter == [.p, .r1, .a1, .r2, .b2, .r3, .c1])
@@ -301,7 +301,7 @@ private func sortedStates(_ states: [St]) -> [St] {
 @Test func aRecordedShallowHistoryRestoresWhatItRecordedAndOwesNoContent() {
     let chart = Chart()
     chart.recorded[hb] = [.b1]
-    let entry = computeEntrySet(chart, transitions: [entering(.a1, toHistory(hb))])
+    let entry = computeEntrySet(chart, transitions: [entering(.a1, toHistory(hb))], configuration: [.s])
     #expect(entry.statesToEnter == [.p, .r1, .a1, .r2, .b1, .r3, .c1])
     #expect(entry.defaultHistoryContent.isEmpty, "a recorded history owes no default content")
 }
@@ -309,7 +309,7 @@ private func sortedStates(_ states: [St]) -> [St] {
 @Test func aDeepHistoryThatRecordedEveryRegionRestoresAllOfThem() {
     let chart = Chart()
     chart.recorded[hs] = [.a2, .b1, .c2]
-    let entry = computeEntrySet(chart, transitions: [entering(.t, toHistory(hs))])
+    let entry = computeEntrySet(chart, transitions: [entering(.t, toHistory(hs))], configuration: [])
     #expect(entry.statesToEnter == [.s, .p, .r1, .a2, .r2, .b1, .r3, .c2])
     // Nothing is entered by default: every compound state on the way is an
     // ancestor of a recorded state.
@@ -318,26 +318,26 @@ private func sortedStates(_ states: [St]) -> [St] {
 }
 
 @Test func anUnrecordedDeepHistoryWithAMultiStateDefaultEntersTheWholeSet() {
-    let entry = computeEntrySet(Chart(), transitions: [entering(.t, toHistory(hs))])
+    let entry = computeEntrySet(Chart(), transitions: [entering(.t, toHistory(hs))], configuration: [])
     #expect(entry.statesToEnter == [.s, .p, .r1, .a2, .r2, .b2, .r3, .c1])
     #expect(entry.statesForDefaultEntry == [.r3])
     #expect(entry.defaultHistoryContentOf(.s) == hs, "s must owe hs's default content")
 }
 
 @Test func anInternalTransitionToADescendantLeavesItsSourceOutOfTheSet() {
-    let entry = computeEntrySet(Chart(), transitions: [enteringInternal(.s, to(.q1))])
+    let entry = computeEntrySet(Chart(), transitions: [enteringInternal(.s, to(.q1))], configuration: [.s])
     #expect(entry.statesToEnter == [.q, .q1])
     #expect(entry.statesForDefaultEntry.isEmpty)
 }
 
 @Test func anExternalTransitionToADescendantReentersItsSource() {
-    let entry = computeEntrySet(Chart(), transitions: [entering(.s, to(.q1))])
+    let entry = computeEntrySet(Chart(), transitions: [entering(.s, to(.q1))], configuration: [])
     #expect(entry.statesToEnter == [.s, .q, .q1])
     #expect(entry.statesForDefaultEntry.isEmpty)
 }
 
 @Test func anExternalTransitionOnARegionRootReentersEverySiblingRegion() {
-    let entry = computeEntrySet(Chart(), transitions: [entering(.r1, to(.a2))])
+    let entry = computeEntrySet(Chart(), transitions: [entering(.r1, to(.a2))], configuration: [.s])
     // A <parallel> is never a domain, so the domain is s, and the sibling regions
     // are exited and entered again at their defaults.
     #expect(entry.statesToEnter == [.p, .r1, .a2, .r2, .b1, .r3, .c1])
@@ -345,7 +345,12 @@ private func sortedStates(_ states: [St]) -> [St] {
 }
 
 @Test func anInternalTransitionOnARegionRootStaysInsideItsRegion() {
-    let entry = computeEntrySet(Chart(), transitions: [enteringInternal(.r1, to(.a2))])
+    // Only a1 is exited; p stays active, so its regions are not filled again.
+    let entry = computeEntrySet(
+        Chart(),
+        transitions: [enteringInternal(.r1, to(.a2))],
+        configuration: [.s, .p, .r1, .r2, .b1, .r3, .c1]
+    )
     #expect(entry.statesToEnter == [.a2])
 }
 
@@ -354,13 +359,14 @@ private func sortedStates(_ states: [St]) -> [St] {
     // document order all the same.
     let entry = computeEntrySet(
         Chart(),
-        transitions: [entering(.b1, to(.b2)), entering(.a1, to(.a2))]
+        transitions: [entering(.b1, to(.b2)), entering(.a1, to(.a2))],
+        configuration: [.s, .p, .r1, .r2, .r3, .c1]
     )
     #expect(entry.statesToEnter == [.a2, .b2])
 }
 
 @Test func aDeepMultiTargetInitialDefaultsOnlyTheStateThatNamesIt() {
-    let entry = computeEntrySet(Chart(), transitions: [entering(.t, to(.m))])
+    let entry = computeEntrySet(Chart(), transitions: [entering(.t, to(.m))], configuration: [])
     #expect(entry.statesToEnter == [.s, .m, .mp, .m1, .m1a, .m2, .m2b])
     // m is the target and defaults; m1 and m2 are ancestors of its initial
     // targets, and s an ancestor of the target itself.
@@ -368,9 +374,38 @@ private func sortedStates(_ states: [St]) -> [St] {
 }
 
 @Test func aTargetlessTransitionEntersNothing() {
-    let entry = computeEntrySet(Chart(), transitions: [entering(.a1)])
+    let entry = computeEntrySet(Chart(), transitions: [entering(.a1)], configuration: initialConfiguration)
     #expect(entry.statesToEnter.isEmpty)
     #expect(entry.statesForDefaultEntry.isEmpty)
+}
+
+@Test func aHistoryTakenBelowItsParentEntersNoneOfItsActiveAncestors() {
+    // docs/adr/0191: a1 -> hs, hs having recorded a2, has the domain r1, so only
+    // a1 is exited. As the recommendation writes it, a2 is entered with its
+    // ancestors up to hs's parent s, r1 and p, which are active, and p's other
+    // regions are filled again: r2 at its default b1, beside the b2 it holds.
+    // Amended, an active state is no state to enter.
+    let chart = Chart()
+    chart.recorded[hs] = [.a2]
+    let entry = computeEntrySet(
+        chart,
+        transitions: [entering(.a1, toHistory(hs))],
+        configuration: [.s, .p, .r1, .r2, .b2, .r3, .c1]
+    )
+    #expect(entry.statesToEnter == [.a2])
+    #expect(entry.statesForDefaultEntry.isEmpty)
+    #expect(entry.defaultHistoryContent.isEmpty, "a recorded history owes no default content")
+}
+
+@Test func theAncestorsEnteredEndWhereTheConfigurationBegins() {
+    // docs/adr/0191: the ancestors of a target that are not active, up to the
+    // <scxml> element. With s left active by the step, a2 is entered with p and
+    // r1 and p's regions; with nothing active, with s too.
+    let transition = [entering(.a1, to(.a2))]
+    let leftInS = computeEntrySet(Chart(), transitions: transition, configuration: [.s])
+    #expect(leftInS.statesToEnter == [.p, .r1, .a2, .r2, .b1, .r3, .c1])
+    let fromNothing = computeEntrySet(Chart(), transitions: transition, configuration: [])
+    #expect(fromNothing.statesToEnter == [.s, .p, .r1, .a2, .r2, .b1, .r3, .c1])
 }
 
 @Test func theDomainIsAskedOfTheStatesAHistoryStandsFor() {

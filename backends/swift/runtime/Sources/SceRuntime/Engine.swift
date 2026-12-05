@@ -2471,7 +2471,8 @@ public final class Engine<Policy: StatePolicy> {
     /// Appendix D's `enterStates`: for the document's initial transition, the whole of
     /// §scxml-D-interpret's entry into the initial configuration.
     private func enterStates(_ transitions: [EntryTransition<State>]) {
-        let entry = SceRuntime.enterStates(EngineHost(engine: self), transitions: transitions)
+        // §scxml-D-interpret: nothing is active yet.
+        let entry = SceRuntime.enterStates(EngineHost(engine: self), transitions: transitions, configuration: [])
         settleCurrentState(targets: transitions.map(\.targets), entered: entry.statesToEnter)
     }
 
