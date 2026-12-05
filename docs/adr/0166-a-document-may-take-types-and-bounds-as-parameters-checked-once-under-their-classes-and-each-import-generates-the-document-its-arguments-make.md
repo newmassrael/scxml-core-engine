@@ -9,7 +9,8 @@
   "Decided while building" says. Each import of a generic is read as its instance.
   Of step 5, the generation on Rust (one unit per instance in a set, the root's flags, the name's limit and its
   collision, the manifest and the sourcemap), as "Decided while building" says; every other lane and the Interpreter
-  refuse an instance's unit by name (`generate/unsupported-feature`), and the conformance harness is not built.
+  refuse an instance's unit by name (`generate/unsupported-feature`), and the conformance harness is not built. ADR 0192, which lets a bound be an expression of bound parameters and an algorithm's parameter state the
+  bound of what it takes, is built on step 4 (D1 to D4 of that record), as "Decided while building" says.
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted)
 - Amended by: ADR 0192 (2026-12-05, accepted, not yet built): D2's bound parameter may be written in an expression of
   bound parameters, compared by the check once (D4) by its normal form and evaluated by the elaboration (D5); an
@@ -1214,6 +1215,68 @@ recorded here.
 41. **C5's oracle is named for its unit.** Item 28 names an instance's root by its unit and reads it under that
     identifier, so C5's oracle (item 24) writes the root's `name` as the unit and is read under it, the unit taken
     from the identity of the instance (`instance::identify`), as C4 reads it.
+
+ADR 0192, built on step 4: a bound may be an expression of the bound parameters (its D1), the check once compares
+two by their normal forms (D2), an algorithm's parameter may state the bound of what it takes (D3), and an instance
+writes each expression as its value (D4). Each fork was decided by the textbook structure above and is recorded here.
+
+1. **The normal form is the bound.** `sce-build/src/forge/bound_expr.rs` reads an expression into a sum of products,
+   each a coefficient and its atoms sorted, an atom a parameter or a division of a normal form by a natural of at
+   least 2, and a natural added to them. Only constants fold: a product or a sum of numbers is its number, a division
+   of a number is its quotient, and `/ 1` is no division. The form is what a bound of a generic is compared by,
+   printed by (its `Display`, which reads back as the same form), carried by in the forge-AST (a string holding a
+   `$`) and named by in an instance's identity (the mangled tag `X`). It is incomplete, `(2 * $N) / 2` and `$N`
+   being one function of two forms, and D2 refuses what it leaves undecided rather than decide it by another means.
+2. **Where an expression is read.** A bound is an expression where the text inside its brackets holds `$`, `+`,
+   `*`, `/` or a parenthesis. A lower count stands only beside a number, a limit or one parameter alone; one beside
+   an expression, and a divisor that is no positive natural written in digits, are refused at the type
+   (`validation/attribute-rule-violated`). An expression names no limit: a limit is one number per build and is
+   passed to a bound parameter where a generic needs it.
+3. **Its refusals are the reader's.** Every type attribute and every `<sce:bound-arg bound>` is held where the
+   reader holds a parameter's use (`type_param::hold_uses`): an expression in a document that declares no bound
+   parameter, a statechart's among them, is `bound-expr/no-parameter`; one that names no parameter is
+   `bound-expr/constant`, since it is a number and is written as one; one that names a parameter the document does
+   not declare is `type-param/unknown-parameter`. The command line declares no parameter, so `--bound-arg` takes a
+   number or `name=N`.
+4. **What D2 decides.** `value_type::bound_order` answers fits, past or not comparable, each parameter at the least a
+   function gives it: the type check's comparison of two types takes 1, the least of every bound parameter, and the
+   check of an import's arguments takes each parameter's declared `min`. A bound argument is held to its parameter's
+   `min` by its least value; one that names a parameter the importer does not declare is the importer's own refusal.
+   The rule that the buffer a body builds is of the bound it returns compares two forms by equality, and refuses two
+   it cannot decide as `bound-expr/not-comparable` at the buffer's bound; elsewhere a value held to a place whose
+   forms decide nothing says so in the refusal of the rule that holds it. A generic's body is judged in each of its
+   instances (D5), whose bounds are numbers, so a call's argument is never compared by forms.
+5. **An algorithm argument at the arguments.** The declared signature of an algorithm parameter is compared at the
+   import's bound arguments as well as its type arguments (`check_once::signature_at`). A bound whose value there is
+   no bound is held at the nearest one, 1 or 2^32 - 1: the instance it stands in is refused as a number where it is
+   made (item 6), so the comparison reads no further into it.
+6. **The value of an expression (D4).** `Bound::at` substitutes each argument into the normal form and computes it
+   in 64-bit unsigned arithmetic, the lower count kept. A value of 0 or past 2^32 - 1 is no bound, and the instance is
+   refused as `bound-expr/value-out-of-range`, a code of `instance::NUMBER_CODES` (a number, as a written document of
+   that number would be), on the generic's line, reached from the import and each argument it passes; a value past
+   2^64 - 1 is named so. An expression a generic hands its own import is written there as its number.
+7. **Which parameter states a bound (D3).** A parameter of `string` or `bytes` may write the most its argument
+   holds at its outermost type. A list, a map, a set or an optional parameter is handed by the place that holds it,
+   whose bound no call reads, so a bound written there is refused (`validation/attribute-rule-violated`). The type the
+   parameter is passed as states no bound, so it stays a view and every backend's signature is the one it was; the
+   bound is the parameter's own (`AlgorithmParam::bound`), and `AlgorithmParam::written_type` writes it back where
+   the document is rendered.
+8. **Where a call is held to it.** Each argument of a call of a parameter that states a bound is held to it as a
+   value to a place, so the refusal is `expression/type-mismatch` and no code is added: a text or a byte string fits
+   where its own bound, `text_bound`'s, is at most the parameter's, and is refused where it may be longer or where
+   nothing states its bound. The expression form is judged where every call's arguments are
+   (`expr::resolve_names`); a `<sce:call>` statement in the walk of the body every backend asks before rendering
+   (`narrowing::check_algorithm`, which now walks every body that calls such a parameter); a statechart's call
+   where its expressions are judged, the callee's bounds read from the instance it imports. A parameter's stated
+   bound is the bound of a value read from it (`TypeCtx::stated_lengths`), so a bounded parameter handed on is held
+   by its bound.
+9. **The range analysis reads it.** `len` of a parameter that states a number is at most that number
+   (`int_ranges`), so `len(data)` of a `bytes[255]` fits a `uint8` with no `may-fail`. A bound of bound parameters
+   has no number before its instance, whose body is the one judged.
+10. **An algorithm argument and a stated bound.** An algorithm handed to a generic whose parameter states a bound
+    takes only an argument that fits it, so the parameter of the declared signature states a bound that fits it in
+    turn: every argument a call of the declared signature passes is then one the algorithm takes. One that states
+    none, or a larger one, is `type-param/argument-outside-class`.
 
 ## Sources
 
