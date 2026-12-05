@@ -12,10 +12,15 @@
 {#- How the profile `profile` holds the list `tag` as a codec's table states
     it (docs/adr/0180, D2): the held form of the container its `HoldsList`
     names, which is one type constructor over the entries, so the form of
-    `List<()>` is the form of every list of the field. #}
-{%- macro states_list(runtime, profile, tag) %}
+    `List<()>` is the form of every list of the field. `cfg`, where the codec of
+    the tag is compiled under one, is the attribute the impl is held under, as
+    the `HoldsList` it reads is. #}
+{%- macro states_list(runtime, profile, tag, cfg) %}
 // SAFETY: every list of the field is the container `HoldsList` names above, one
 // type constructor over its entries, held as the list of `()` is.
+{% if cfg %}
+{{ cfg }}
+{% endif %}
 unsafe impl ::sce_forge_runtime::table::StatesList<{{ tag }}> for {{ profile }} {
     const LIST: ::sce_forge_runtime::table::Held = <<{{ profile }} as {{ runtime }}::HoldsList<{{ tag }}>>::List<()> as ::sce_forge_runtime::table::StatedContainer>::HELD;
 }
@@ -25,8 +30,13 @@ unsafe impl ::sce_forge_runtime::table::StatesList<{{ tag }}> for {{ profile }} 
     states, so a codec's table can address it (docs/adr/0180, D2). `Inline` in
     the tree and a deployment in its own file both answer through this one form,
     and where the build makes tables (`layouts`), state a list's container to
-    a table beside it (`states_list`). #}
-{%- macro holds(runtime, profile, tag, field, layouts) %}
+    a table beside it (`states_list`). `cfg`, where the codec of the tag is
+    compiled under one (docs/adr/0077 §7), is put before each impl the macro
+    writes, since an attribute holds the one item after it. #}
+{%- macro holds(runtime, profile, tag, field, layouts, cfg) %}
+{% if cfg %}
+{{ cfg }}
+{% endif %}
 impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {% if field.kind == "List" %}
     type List<T> = {{ runtime }}::BoundedList<T, {{ field.capacity }}, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
@@ -37,15 +47,19 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {% endif %}
 }
 {% if layouts and field.kind == "List" %}
-{{ states_list(runtime, profile, tag) }}
+{{ states_list(runtime, profile, tag, cfg) }}
 {% endif %}
 {%- endmacro %}
 {#- How the heap node `profile` holds the field `field` (docs/adr/0077 §7): on
     the heap, to `field.capacity`, what the field holds (the deployment's policy
     limit, or the field's bound where it gives none), and refused past it as an
     inline node refuses past its array; growing where the protocol states no
-    bound and the deployment no limit. #}
-{%- macro holds_on_heap(runtime, profile, tag, field, layouts) %}
+    bound and the deployment no limit. `cfg` is put before each impl, as
+    `holds` puts it. #}
+{%- macro holds_on_heap(runtime, profile, tag, field, layouts, cfg) %}
+{% if cfg %}
+{{ cfg }}
+{% endif %}
 impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {% if field.kind == "List" %}
 {% if field.capacity is not none %}
@@ -60,7 +74,7 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {% endif %}
 }
 {% if layouts and field.kind == "List" %}
-{{ states_list(runtime, profile, tag) }}
+{{ states_list(runtime, profile, tag, cfg) }}
 {% endif %}
 {%- endmacro %}
 {#- `read_form`, where the value is read by a codec's own entry points

@@ -165,3 +165,61 @@ fn a_deployment_given_its_trees_build_lists_states_itself_to_its_tables() {
     assert!(!refused.join("narrow.rs").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A codec the build compiles under a `cfg` of its own is answered for under it
+/// by every impl that names one of its tags, the one that states a list to the
+/// tree's tables among them (docs/adr/0077 §7, docs/adr/0180 D2): an attribute
+/// holds the one item after it, so a build without the codec compiles none.
+#[test]
+fn every_impl_for_a_gated_codec_is_held_under_its_gate() {
+    let dir = scratch("deployment-gated-tables");
+    let deploy = deploy_input(&dir, 2);
+    let gate = "#[cfg(feature = \"repeat\")]";
+    for (label, lists) in [
+        ("printed", &[][..]),
+        ("tables", &["--inline-decode-for="][..]),
+    ] {
+        let out = dir.join(label);
+        let run = deployment(
+            &deploy,
+            &out,
+            &[],
+            lists,
+            &["codec_repeat_basic=feature = \"repeat\""],
+        );
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let text = std::fs::read_to_string(out.join("narrow.rs")).expect("the deployment's file");
+        let lines: Vec<&str> = text.lines().collect();
+        let impls: Vec<usize> = (0..lines.len())
+            .filter(|&at| {
+                (lines[at].starts_with("impl") || lines[at].starts_with("unsafe impl"))
+                    && lines[at].contains("codec_repeat_basic::")
+            })
+            .collect();
+        assert!(
+            !impls.is_empty(),
+            "{label}: no impl names the codec in {text}"
+        );
+        if label == "tables" {
+            assert!(
+                impls
+                    .iter()
+                    .any(|&at| lines[at].contains("table::StatesList<")),
+                "{label}: the list is not stated to the tables in {text}"
+            );
+        }
+        for at in impls {
+            assert_eq!(
+                lines[at - 1],
+                gate,
+                "{label}: {} is not held under the codec's gate in {text}",
+                lines[at]
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

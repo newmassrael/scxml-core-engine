@@ -45,13 +45,10 @@ unsafe impl<'f> ::sce_forge_runtime::table::LendsFor<'f> for {{ deployment }} {}
 
 // `{{ codec.name }}`
 {% for field in codec.fields %}
-{% if codec.cfg %}
-{{ codec.cfg }}
-{% endif %}
 {% if heap %}
-{{ storage.holds_on_heap("::sce_forge_runtime::codec", deployment, codec.module ~ "::" ~ field.tag, field, layouts) }}
+{{ storage.holds_on_heap("::sce_forge_runtime::codec", deployment, codec.module ~ "::" ~ field.tag, field, layouts, codec.cfg) }}
 {% else %}
-{{ storage.holds("::sce_forge_runtime::codec", deployment, codec.module ~ "::" ~ field.tag, field, layouts) }}
+{{ storage.holds("::sce_forge_runtime::codec", deployment, codec.module ~ "::" ~ field.tag, field, layouts, codec.cfg) }}
 {% endif %}
 {% endfor %}
 {% endfor %}
