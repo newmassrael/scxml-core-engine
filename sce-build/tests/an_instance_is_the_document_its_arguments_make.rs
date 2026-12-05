@@ -207,11 +207,11 @@ fn an_instance_is_its_generic_and_its_canonical_arguments() {
     assert_ne!(by_number.text(), other.text());
     assert_eq!(
         by_number.unit_name("orset_union"),
-        "orset_union_T1_En6_uint64B13_merge_entries1024_"
+        "orset_union_T1_En6_uint64B13_merge_entries1024"
     );
     assert_eq!(
         other.unit_name("orset_union"),
-        "orset_union_T1_En6_uint64B13_merge_entries512_"
+        "orset_union_T1_En6_uint64B13_merge_entries512"
     );
 }
 
