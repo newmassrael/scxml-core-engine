@@ -2123,6 +2123,7 @@ mod tests {
                 world_calls: Vec::new(),
                 handles: Vec::new(),
                 byte_strings: Vec::new(),
+                texts: Vec::new(),
                 enumerations: Vec::new(),
                 below: Vec::new(),
             },

@@ -329,6 +329,53 @@ fn a_seam_of_no_state_keeps_its_invariant_alone() {
     assert!(!header.contains("probe_init("), "{header}");
 }
 
+/// A text is held in place as a byte string is (the amendment of docs/adr/0170
+/// for a call that carries a byte string and a text): Rust names it
+/// `<Seam>Text<N>`, the portable bounded text, takes it by reference and
+/// starts a field of it empty, and its caller measures it by its UTF-8 bytes;
+/// C11 holds it in the buffer of its bound a `sce-static` machine holds one
+/// in, taken by a pointer to the caller's. Red if a text is refused as a type
+/// a seam does not take (`forge::seam::admits`), if Rust passes it by value
+/// (`RustNames::param`), or if C11 writes no buffer of its bound.
+#[test]
+fn a_text_is_held_in_place_and_passed_by_reference_in_both_languages() {
+    let operation = r#"  <sce:state>
+    <sce:field name="note" type="string[8]" initial=""/>
+  </sce:state>
+  <sce:operation name="tag" result="string[16]">
+    <sce:param name="name" type="string[8]"/>
+    <sce:param name="frame" type="bytes[4]"/>
+    <sce:require cond="len(name) &gt; 0"/>
+  </sce:operation>"#;
+    let unit = probe(operation, Language::Rust).unwrap_or_else(|why| panic!("{why}"));
+    for expected in [
+        "pub type ProbeText8 = ::sce_portable_bytes::SceString<8, ::sce_portable_bytes::Inline>;",
+        "pub type ProbeText16 = ::sce_portable_bytes::SceString<16, ::sce_portable_bytes::Inline>;",
+        "pub type ProbeBytes4 = ::sce_portable_bytes::SceBytes<4, ::sce_portable_bytes::Inline>;",
+        "fn tag(&mut self, world: &mut W, name: &ProbeText8, frame: &ProbeBytes4) -> ProbeText16;",
+        "fn tag(&mut self, name: &ProbeText8, frame: &ProbeBytes4) -> Result<ProbeText16, ProbeFault>;",
+        "pub note: ProbeText8,",
+        "note: ProbeText8::new(),",
+        "if !((name.as_bytes().len() as i128) > 0i128) {",
+    ] {
+        assert!(unit.contains(expected), "the unit lacks `{expected}`:\n{unit}");
+    }
+    let header = probe(operation, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    for expected in [
+        "} sce_static_string_8_t;",
+        "} sce_static_string_16_t;",
+        "sce_static_string_16_t probe_tag(probe_t *self, probe_world_t *world, \
+         const sce_static_string_8_t *name, const sce_static_bytes_4_t *frame);",
+        "sce_static_string_8_t note;",
+        ".note = { { 0 } }",
+    ] {
+        assert!(
+            header.contains(expected),
+            "the header lacks `{expected}`:\n{header}"
+        );
+    }
+}
+
 /// A caller checks each clause that reads only the operation's parameters and
 /// its result, before the body runs for a precondition and after for a
 /// postcondition, and the time the call took; a clause over the abstract state

@@ -75,6 +75,24 @@ impl<const N: usize> Any for ::sce_portable_bytes::SceBytes<N, ::sce_portable_by
         Self::from_slice(&bytes[..len]).expect("at most N bytes")
     }
 }
+
+/// A text of any length up to its bound and any UTF-8 bytes: a byte string as
+/// above, kept where its bytes are UTF-8 (the amendment for a call that carries
+/// a byte string and a text).
+impl<const N: usize> Any for ::sce_portable_bytes::SceString<N, ::sce_portable_bytes::Inline> {
+    fn any() -> Self {
+        let bytes: [u8; N] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= N);
+        match core::str::from_utf8(&bytes[..len]) {
+            Ok(text) => Self::from_text(text).expect("at most N bytes"),
+            Err(_) => {
+                kani::assume(false);
+                Self::new()
+            }
+        }
+    }
+}
 {% for e in enum_any %}
 
 impl Any for {{ e.ty }} {

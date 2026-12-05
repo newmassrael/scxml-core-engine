@@ -2815,13 +2815,13 @@ fn seam_field_line(field: &SeamField) -> String {
 }
 
 /// A literal of a seam's field as its `initial` writes it, the empty byte
-/// string as `""`.
+/// string and the empty text as `""`.
 fn seam_literal(literal: &SeamLiteral) -> String {
     match literal {
         SeamLiteral::Bool(value) => value.to_string(),
         SeamLiteral::Int(value) => value.to_string(),
         SeamLiteral::Variant(name) => text(name).into_owned(),
-        SeamLiteral::EmptyBytes => "\"\"".to_string(),
+        SeamLiteral::EmptyBytes | SeamLiteral::EmptyText => "\"\"".to_string(),
         SeamLiteral::Array(items) => items.iter().map(seam_literal).collect::<Vec<_>>().join(","),
     }
 }

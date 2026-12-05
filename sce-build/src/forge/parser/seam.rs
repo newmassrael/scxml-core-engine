@@ -430,6 +430,20 @@ fn literal(text: &str, ty: &ValueType) -> Result<SeamLiteral, String> {
                 )
             }
         }
+        // A text is explored as the byte string of its UTF-8 bytes, and starts
+        // empty for the same reason.
+        TypeOf::Text { .. } => {
+            if text.is_empty() {
+                Ok(SeamLiteral::EmptyText)
+            } else {
+                Err(
+                    "the empty text alone: a contract names no text, so the values it \
+                     explores a text over may be few (docs/adr/0170, the amendment of order \
+                     step 2, item 3)"
+                        .into(),
+                )
+            }
+        }
         TypeOf::List { elem, max } => {
             let parts: Vec<&str> = trimmed.split(',').collect();
             if parts.len() != max.max as usize {

@@ -16915,7 +16915,7 @@ mod tests {
                         .collect(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:d41472e8a4d7dd44","code":"validation/seam-type-unbounded","stage":"validation","spec":"ADR 0170 D1","message":"<sce:field name=\"sent\">: `bytes` is no type a seam takes here: every value a seam holds or passes is of a bounded type, so its contract module is finite (docs/adr/0170, D1); the types admitted here are bool, uint8, uint16, uint32, uint64, int8, int16, int32, int64, enum:<alias>, bytes[N], list<T>[N..N] of one of those but bytes[N]","expected":["bool","uint8","uint16","uint32","uint64","int8","int16","int32","int64","enum:<alias>","bytes[N]","list<T>[N..N] of one of those but bytes[N]"],"actual":"bytes"}"#,
+                r#"{"v":1,"id":"fnv1a:d41472e8a4d7dd44","code":"validation/seam-type-unbounded","stage":"validation","spec":"ADR 0170 D1","message":"<sce:field name=\"sent\">: `bytes` is no type a seam takes here: every value a seam holds or passes is of a bounded type, so its contract module is finite (docs/adr/0170, D1); the types admitted here are bool, uint8, uint16, uint32, uint64, int8, int16, int32, int64, enum:<alias>, bytes[N], string[N], list<T>[N..N] of one of those but bytes[N] and string[N]","expected":["bool","uint8","uint16","uint32","uint64","int8","int16","int32","int64","enum:<alias>","bytes[N]","string[N]","list<T>[N..N] of one of those but bytes[N] and string[N]"],"actual":"bytes"}"#,
             ),
             (
                 // A parameter named as the contract's `result` (docs/adr/0170,
