@@ -746,6 +746,13 @@
         "ref_section"
       ],
       "properties": {
+        "arguments": {
+          "description": "The arguments the fixture gives its document, a generic one (docs/adr/0166, D6), which the fixture runs as the instance they make: every reader of the document reads that instance ([`Fixture::document`]), every lane generates its unit as `generate` given the same arguments does (`list-fixtures --documents --with-arguments`), and the fixture is named for the unit, as every lane spells it ([`check_instance_fixture_name`]). None for a written document.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FixtureArgument"
+          }
+        },
         "document": {
           "description": "The document this fixture exercises, when it is not `<name>.scxml` in the resources directory — `sce:std/...` names a document of SCE's standard library, which a consumer imports by that name and the harness generates by it too, so the library is held to the same oracle as every fixture.",
           "type": [
@@ -765,6 +772,36 @@
           "type": "string"
         }
       }
+    },
+    "FixtureArgument": {
+      "description": "One argument a fixture gives the generic document it names (docs/adr/0166, D6): the parameter's name, its sort, and its value as the flag of its sort writes it (`uint64`, `1024`, `tags_max=256`, an algorithm's document).",
+      "type": "object",
+      "required": [
+        "name",
+        "sort",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sort": {
+          "$ref": "#/definitions/FixtureArgumentSort"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FixtureArgumentSort": {
+      "description": "The sort of an argument a fixture gives its document (docs/adr/0166, D6): the sort of the parameter it is given to, as the manifest of a run names it (`instances[].arguments[].sort`).",
+      "type": "string",
+      "enum": [
+        "type",
+        "bound",
+        "algorithm"
+      ]
     },
     "HelperStub": {
       "description": "Derived helper stub descriptor used inside the clone-and-mutate harness- render path. Carries the helper name (sourced from the SCXML) and its stub implementation (sourced from the fixtures.json dict); templates iterate this vector in SCXML declaration order so positional `execute()` args line up with the generated wrapper's parameter list.\n\nDerives `Deserialize` so the containing `FixtureSpec::Procedure` struct parses cleanly, but [`Manifest::validate`] rejects any user-supplied `helpers_ordered` value — the SCXML is the single source of truth for helper names and order; fixtures.json only supplies the stub dict keyed by name.",

@@ -74,13 +74,17 @@ mapfile -t FIXTURES < <("$SCE_CODEGEN" list-fixtures \
 # Each fixture's document, in the same order: a path under RESOURCE_DIR, or
 # the `sce:std/...` name of a standard document, which `generate` reads from
 # the library it embeds. Asked rather than spelled here, so this script does
-# not know where a fixture's document lives.
+# not know where a fixture's document lives. A fixture that gives a generic
+# arguments runs the instance they make (docs/adr/0166, D6), and its line is
+# the document followed by the flags that give them, tab-separated
+# (`--with-arguments`), which `generate` is run with.
 mapfile -t DOCUMENTS < <("$SCE_CODEGEN" list-fixtures \
     --manifest "$MANIFEST" \
     --language go \
     --resource-dir "$RESOURCE_DIR" \
     --format plain \
-    --documents)
+    --documents \
+    --with-arguments)
 if [[ ${#FIXTURES[@]} -ne ${#DOCUMENTS[@]} ]]; then
     echo "list-fixtures named ${#FIXTURES[@]} fixtures and ${#DOCUMENTS[@]} documents" >&2
     exit 1
@@ -93,8 +97,9 @@ for i in "${!FIXTURES[@]}"; do
     fixture="${FIXTURES[$i]}"
     pkg_dir="$OUT_DIR/$fixture"
     mkdir -p "$pkg_dir"
+    IFS=$'\t' read -r -a document_and_arguments <<< "${DOCUMENTS[$i]}"
     "$SCE_CODEGEN" generate \
-        "${DOCUMENTS[$i]}" \
+        "${document_and_arguments[@]}" \
         --language go \
         --output-dir "$pkg_dir/" \
         --go-module-prefix "$GO_MODULE_PREFIX" >/dev/null
