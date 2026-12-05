@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  measure.scxml - a pure seam: no abstract state and no world, so each
+  operation is a function of its arguments (docs/adr/0170, D4 and the
+  amendment in order step 7; docs/adr/0156, D7).
+
+  span answers the distance from low up to high, which it may assume is no
+  less than low; total answers the sum of two bytes, which no byte-sized
+  result could hold. A body of it is proved twice from the same contracts: by
+  the Kani harness, and by Verus against the specification the generator
+  writes of it. A body that subtracts the wrong way round, adds in a byte or
+  answers one more than the sum breaks a postcondition or overflows, and both
+  refuse it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="measure">
+  <sce:operation name="span" result="uint16">
+    <sce:param name="low" type="uint16"/>
+    <sce:param name="high" type="uint16"/>
+    <sce:require cond="low &lt;= high"/>
+    <sce:ensure cond="result === high - low"/>
+  </sce:operation>
+  <sce:operation name="total" result="uint16">
+    <sce:param name="a" type="uint8"/>
+    <sce:param name="b" type="uint8"/>
+    <sce:ensure cond="result === a + b"/>
+  </sce:operation>
+</scxml>
