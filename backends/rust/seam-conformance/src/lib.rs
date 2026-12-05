@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! A seam a statechart calls, and a body of it that is proved (docs/adr/0170,
-//! the amendment of order step 6).
+//! the amendment of order step 6); and a pure seam, and a body of it that is
+//! proved and specified (the amendment in order step 7).
 //!
 //! The seam is `documents/stock.scxml`: a shelf below it, an operation that
 //! reserves what is wanted of the shelf and answers what it gave, and one that
@@ -12,6 +13,13 @@
 //! is [`stock_bodies::ShelfStock`], declared in docs/formal/seams.json and
 //! proved against the seam's contracts by its Kani harness
 //! (`sce-codegen formal seams`).
+//!
+//! The pure seam is `documents/measure.scxml`: no abstract state and no
+//! world, an operation that answers the distance between two marks and one
+//! that adds two bytes. Its unit is generated beside the first. Its body,
+//! [`measure_bodies::Ruler`], is declared in docs/formal/seams.json too, and
+//! is judged by its Kani harness and by Verus against the specification the
+//! generator writes from the same contracts.
 //!
 //! The statechart `documents/shop.scxml` calls both operations. sce-rust-tests
 //! generates its machine beside this crate's unit of the seam
@@ -40,5 +48,6 @@
 pub mod generated;
 
 pub mod label_bodies;
+pub mod measure_bodies;
 pub mod sender_bodies;
 pub mod stock_bodies;

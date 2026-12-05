@@ -238,9 +238,11 @@ scan_exclusions = [
     # The seam a statechart calls and its proved body (`sce-seam-conformance`, ADR 0170
     # order step 6): the seam `documents/stock.scxml` generated into `src/generated`, the
     # stock body Kani proves against its contracts, and the statechart that calls it, which
-    # sce-rust-tests runs. It implements no clause of the Recommendation. Measured
-    # 2026-12-04 over its 4 Rust sources: not one carries a `§` citation, so excluding
-    # them swallows no section from this gate.
+    # sce-rust-tests runs; and the pure seam `documents/measure.scxml` and its body, which
+    # Verus also verifies (order step 7). It implements no clause of the Recommendation.
+    # Measured 2026-12-04 over its 4 Rust sources: not one carries a `§` citation, so
+    # excluding them swallows no section from this gate. The pure seam's body, added
+    # 2026-12-05, carries none, nor does the template its generated unit is written from.
     "backends/rust/seam-conformance/",
     "backends/rust/lua/",
     "backends/rust/portable-bytes/",

@@ -169,7 +169,8 @@ step_link_runtime() {
 # backends/rust/seam-conformance/src/generated, the interface the crate's body
 # implements, `formal seams` proves it against, and the machine of the
 # statechart that calls it names as its sibling (docs/adr/0170, the amendment
-# of order step 6).
+# of order step 6); and beside it the pure seam documents/measure.scxml, whose
+# body `formal seams` proves and specifies (the amendment in order step 7).
 step_seam_conformance() {
     require_codegen
     stage "Seam conformance tree"
