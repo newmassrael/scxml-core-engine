@@ -1338,6 +1338,23 @@ writes each expression as its value (D4). Each fork was decided by the textbook 
     turn: every argument a call of the declared signature passes is then one the algorithm takes. One that states
     none, or a larger one, is `type-param/argument-outside-class`.
 
+ADR 0192 D5, built on step 5 of this record on Rust: the generic standard algorithms of a byte string's text,
+`sce:std/text/base64url`, `sce:std/text/hex` and `sce:std/text/base32`, and the reverse, `sce:std/text/base64url_bytes`.
+Each fork was decided by the textbook structure above and is recorded here, numbered on from the items of ADR 0192.
+
+11. **A text is read byte by byte.** The reverse reads the characters of its text, and an algorithm read a text by
+    `len` and by nothing else: an index of a `string` was refused as an index of a value that holds nothing. A text
+    an algorithm reads at an index is now the `uint8` at that index of its UTF-8, the bytes `len` of the text counts
+    (ADR 0187 D1), as Go's `s[i]` is a byte and Rust's `s.as_bytes()[i]`: `infer_types` reads it through the byte
+    view a text handed to a `bytes` parameter is read through (`ExprKind::BytesView`), so the index is checked or
+    proved as any index of a byte string is, and the interval analysis relates it to the length of the text the view
+    is of (`int_ranges::collection_name_of`). A byte and not a character: a decoder reads bytes, and a lane's
+    character is a code unit on one lane and a code point on another. A statechart's text is still indexed nowhere.
+    Rust reads it from `str::as_bytes`; every other lane and the Interpreter refuse the read by name where its
+    expression is lowered (`codegen_matrix::ALGORITHM_TEXT_BYTE_READ_BACKENDS`, `expression/unsupported-construct`),
+    as they refuse a normal form of a text, since a text there is no array of its UTF-8 bytes;
+    `sce-build/tests/an_algorithm_reads_a_text_byte_by_byte.rs`.
+
 ## Sources
 
 Read for this record, in this repository: ADR 0151 and ADR 0152 whole, as the house style; `SCE_FORGE.md` §3.2, §3.3,
