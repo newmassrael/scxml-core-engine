@@ -36325,6 +36325,17 @@ fn render_queue_kotlin(
             _ => "WaitFree",
         }),
         scq_architectures => QUEUE_SCQ_JVM_ARCHITECTURES,
+        // A ring of ADR 0157 D3 is the runtime's `SequentialRing` or `LockedRing`
+        // over the element, built with the document's full policy; its push and
+        // pop answer the runtime's `RingPush` and `RingPop` (ADR 0157 D1).
+        ring_row => matches!(inputs.runtime_type, "SequentialRing" | "LockedRing"),
+        on_full => m.on_full.word(),
+        on_full_enumerator => match m.on_full {
+            crate::forge::model::QueueOnFull::Refuse => "Refuse",
+            crate::forge::model::QueueOnFull::DropNewest => "DropNewest",
+            crate::forge::model::QueueOnFull::EvictOldest => "EvictOldest",
+        },
+        closable => m.closable,
         algorithm => inputs.algorithm,
         producers => inputs.producers,
         consumers => inputs.consumers,

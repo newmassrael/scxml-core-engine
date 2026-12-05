@@ -34,6 +34,45 @@
 //                            stays with the caller
 //   tryPop(): T?             null when the queue is empty
 //   segment
+{% elif ring_row %}
+{% if runtime_type == "LockedRing" %}
+// The queue runs the table of ADR 0157 D1 as written under its monitor, so any
+// number of threads may push and pop.
+{% else %}
+// The queue runs the table of ADR 0157 D1 as written in the one thread that
+// owns it (`<sce:sharing>owner</sce:sharing>`), with no lock and no atomic
+// access; keeping it there is the owner's.
+{% endif %}
+{% if on_full == "refuse" %}
+// A push into the full queue answers RingPush.Full and the caller keeps its element.
+{% elif on_full == "drop-newest" %}
+// A push into the full queue answers RingPush.Dropped, counts the element lost,
+// and the caller keeps it.
+{% else %}
+// A push into the full queue evicts the oldest element, hands it back in
+// RingPush.Evicted and counts it lost.
+{% endif %}
+{% if closable %}
+// A closed queue answers every push RingPush.Closed, and delivers what it held
+// before a pop answers RingPop.Closed.
+{% else %}
+// The queue has no close: no push answers RingPush.Closed and no pop RingPop.Closed.
+{% endif %}
+// Nothing the queue does not deliver is dropped by it: it goes back to the push.
+//
+// Operations (from `{{ runtime_type }}`):
+//   new{{ pascal }}() / new{{ pascal }}Over(slots, c)  the queue, over its own
+//                            CAPACITY slots or over slots the caller lends
+//   tryPush(v): RingPush<T>
+//   tryPop(): RingPop<T>
+{% if closable %}
+//   close()
+{% endif %}
+{% if on_full != "refuse" %}
+//   lost(): ULong            how many elements the queue has lost
+{% endif %}
+//   drain(into)              every element still held, oldest first
+//   capacity
 {% else %}
 // Operations (from `{{ runtime_type }}`):
 //   producer() / consumer()  a handle, or null when every place of that side
@@ -65,6 +104,9 @@ package {{ snake | kotlin_forge_package }}
 
 import com.sce.forge.runtime.queue.{{ runtime_type }}
 import {{ element_snake | kotlin_forge_package }}.{{ element_pascal }}
+{% if ring_row %}
+import com.sce.forge.runtime.queue.OnFull
+{% endif %}
 {% if segmented %}
 import com.sce.forge.runtime.queue.Progress
 import com.sce.forge.runtime.queue.SegmentAllocator
@@ -158,7 +200,33 @@ const val POP_PROGRESS: String = "{{ pop_progress }}"
 /** The algorithm the selection table gave this contract. */
 const val ALGORITHM: String = "{{ algorithm }}"
 
-{% if segmented %}
+{% if ring_row %}
+/** What a push into the full queue does (`<sce:on-full>`). */
+val ON_FULL: OnFull = OnFull.{{ on_full_enumerator }}
+
+/** [ON_FULL] as the document spells it. */
+const val ON_FULL_WORD: String = "{{ on_full }}"
+
+/** Whether the queue has a close (`<sce:closable/>`). */
+const val CLOSABLE: Boolean = {{ "true" if closable else "false" }}
+
+/**
+ * The queue. Its storage is one array, allocated when the queue is built or lent
+ * by its caller, and never again; an element that has left it is not referenced
+ * by it.
+ */
+typealias {{ pascal }} = {{ runtime_type }}<{{ element_pascal }}>
+
+/** An empty queue of [CAPACITY] elements. */
+fun new{{ pascal }}(): {{ pascal }} = {{ runtime_type }}(CAPACITY, ON_FULL)
+
+/**
+ * An empty queue over the slots its caller lends, holding up to [capacity]
+ * elements, or `null` when [capacity] is not from one to the slots lent.
+ */
+fun new{{ pascal }}Over(slots: Array<Any?>, capacity: Int): {{ pascal }}? =
+    {{ runtime_type }}.over(slots, capacity, ON_FULL)
+{% elif segmented %}
 /**
  * The queue. It grows by segments the allocator gives; an element that has left
  * it is not referenced by it, and a segment it has left is the collector's.
