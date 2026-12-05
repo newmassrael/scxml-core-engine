@@ -1220,7 +1220,7 @@ recorded here.
     identifier, so C5's oracle (item 24) writes the root's `name` as the unit and is read under it, the unit taken
     from the identity of the instance (`instance::identify`), as C4 reads it.
 
-Step 5 on every other lane, the Interpreter and the conformance harness (D6, items 42 to 49), decided as items 28 to 41 were.
+Step 5 on every other lane, the Interpreter and the conformance harness (D6, items 42 to 52), decided as items 28 to 41 were.
 
 42. **Every lane generates the unit.** `instance::generates_instances` and the refusal of item 30 are gone. Every lane
     generates an instance's unit as Rust does, at the import that names it and at a root given arguments, and
@@ -1264,6 +1264,31 @@ Step 5 on every other lane, the Interpreter and the conformance harness (D6, ite
     resources reads a generic. The union at 4 answers `capacity-exceeded` where the union holds more than four
     entries, so a bound argument that did not reach a lane's unit fails there; `gen_cases.py` models both unions
     (`orset_union_within`) and draws the `uint32` one's elements within `uint32`.
+50. **A catalog's document is named by its path under the root.** A fixture's `document` is read from the
+    resources, so one the catalog names outside them is spelled `tests/forge/resources/../../../sce-build/...`, and a
+    tree's generation is keyed by the files it reads, each a path under the root in plain components; a path with
+    `..` names no single place there, and `materialize` refused the Swift tree. The generics stay where item 49 put
+    them, beside the tests that read them, and the resources stay the directory of written documents that every rule
+    over it may generate as they are: moving the generics there would ask each such rule, on every lane and in every
+    test that lists the directory, to leave them out by a filter. `action::tree::catalog_documents` names each member
+    by its path under the root with its `..` read as written (`confine::lexical`, the one reading of `..` the
+    readers of held documents use), so the members of every document outside the resources, the static datamodel
+    fixtures' too, are `sce-build/tests/...`, and a document whose path climbs out of the root is refused by its
+    fixture's name.
+51. **One label names what a compile of a fixture writes.** The Rust harness's build and the compile gate labelled
+    every document by the fixture's name. An event schema takes its name from its label, so the entry's instance was
+    named for the fixture and written as `orset_entry_t1_en6_uint64_t1_en6_uint64.rs`, which no include of the
+    harness names. `FixtureDocument::label` is the label of every compile of a fixture's document: a written one is
+    labelled by the fixture's name, as before, and a generic given arguments by its path, as `generate` labels the
+    file a lane hands it, which is the label `FixtureDocument::instance` reads it under, so the unit a compile writes
+    is the unit item 46 holds the fixture's name to. `conformance::rust_unit_file` is the one name of the file the
+    harness includes a unit from (its template's `rust_unit_file` filter) and the file the build holds its compile
+    to write.
+52. **Every lane's importers take records.** A list crosses the call of one algorithm by another on Rust alone
+    (item 38), so the test that every lane generates one unit of an instance two documents import holds
+    `entry_equal.scxml`, a generic algorithm over two entries, imported at `uint64` beside the entry by
+    `tag_equal.scxml` and a copy of it; a record crosses that call on every lane. `tag_union.scxml` stays the
+    importer of the union on Rust.
 
 ADR 0192, built on step 4: a bound may be an expression of the bound parameters (its D1), the check once compares
 two by their normal forms (D2), an algorithm's parameter may state the bound of what it takes (D3), and an instance
