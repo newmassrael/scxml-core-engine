@@ -21,7 +21,11 @@
 //! independence), and an integer over `IntValues` within its type's range,
 //! constants of the configuration the run is given (Wolper, POPL 1986; Jackson,
 //! "Software Abstractions", 2006, the small scope hypothesis). A run holds
-//! within those bounds, and the bounds are the run's to raise.
+//! within those bounds, and the bounds are the run's to raise. The module
+//! defines the bounds it is explored at, `ExploredByteValues`,
+//! `ExploredMaxBytesLength` and `ExploredIntValues`, and the configuration
+//! binds each constant to its definition by name: a configuration of TLC names
+//! constants and values of its own grammar, which holds no negative integer.
 //!
 //! Each construct of a contract is translated by one rule of [`Writer::term`];
 //! one that has none (a bitwise operator, `??`) refuses the module by name,
@@ -51,15 +55,25 @@ pub const MAX_BYTES_LENGTH: &str = "MaxBytesLength";
 /// The constant of the integers explored.
 pub const INT_VALUES: &str = "IntValues";
 
-/// The configuration's value of [`BYTE_VALUES`]: two values of a byte, the
+/// The definition of the module the configuration binds [`BYTE_VALUES`] to.
+const EXPLORED_BYTE_VALUES: &str = "ExploredByteValues";
+
+/// The definition of the module the configuration binds
+/// [`MAX_BYTES_LENGTH`] to.
+const EXPLORED_MAX_BYTES_LENGTH: &str = "ExploredMaxBytesLength";
+
+/// The definition of the module the configuration binds [`INT_VALUES`] to.
+const EXPLORED_INT_VALUES: &str = "ExploredIntValues";
+
+/// The value of [`EXPLORED_BYTE_VALUES`]: two values of a byte, the
 /// domain D4 explores a byte string over, since a contract only copies, slices
 /// and compares one.
 pub const DEFAULT_BYTE_VALUES: [u8; 2] = [0, 1];
 
-/// The configuration's value of [`MAX_BYTES_LENGTH`].
+/// The value of [`EXPLORED_MAX_BYTES_LENGTH`].
 pub const DEFAULT_MAX_BYTES_LENGTH: u32 = 2;
 
-/// The integers around zero the configuration's [`INT_VALUES`] holds, beside
+/// The integers around zero [`EXPLORED_INT_VALUES`] holds, beside
 /// every integer an initial value writes.
 pub const DEFAULT_INT_VALUES: [i128; 3] = [-1, 0, 1];
 
@@ -1199,7 +1213,17 @@ impl<'m> Writer<'m> {
         let mut defined: BTreeSet<String> = MODULE_NAMES
             .iter()
             .chain(STANDARD_NAMES.iter())
-            .chain([BYTE_VALUES, MAX_BYTES_LENGTH, INT_VALUES].iter())
+            .chain(
+                [
+                    BYTE_VALUES,
+                    MAX_BYTES_LENGTH,
+                    INT_VALUES,
+                    EXPLORED_BYTE_VALUES,
+                    EXPLORED_MAX_BYTES_LENGTH,
+                    EXPLORED_INT_VALUES,
+                ]
+                .iter(),
+            )
             .map(|name| name.to_string())
             .collect();
         defined.extend(self.scalars.keys().cloned());
@@ -1294,14 +1318,36 @@ impl<'m> Writer<'m> {
         }
         self.hold_names(&module, &actions)?;
 
-        let mut constants = Vec::new();
+        // Each bound the run explores at: its constant, the definition of the
+        // module the configuration binds it to, and the definition's value.
+        let mut bounds: Vec<(&str, &str, String)> = Vec::new();
         if !self.byte_strings.is_empty() {
-            constants.push(BYTE_VALUES);
-            constants.push(MAX_BYTES_LENGTH);
+            let bytes: Vec<String> = DEFAULT_BYTE_VALUES.iter().map(u8::to_string).collect();
+            bounds.push((
+                BYTE_VALUES,
+                EXPLORED_BYTE_VALUES,
+                format!("{{{}}}", bytes.join(", ")),
+            ));
+            bounds.push((
+                MAX_BYTES_LENGTH,
+                EXPLORED_MAX_BYTES_LENGTH,
+                DEFAULT_MAX_BYTES_LENGTH.to_string(),
+            ));
         }
         if self.ints {
-            constants.push(INT_VALUES);
+            let ints: BTreeSet<i128> = DEFAULT_INT_VALUES
+                .iter()
+                .copied()
+                .chain(self.initial_ints.iter().copied())
+                .collect();
+            let ints: Vec<String> = ints.iter().map(i128::to_string).collect();
+            bounds.push((
+                INT_VALUES,
+                EXPLORED_INT_VALUES,
+                format!("{{{}}}", ints.join(", ")),
+            ));
         }
+        let constants: Vec<&str> = bounds.iter().map(|(constant, _, _)| *constant).collect();
         let variables: Vec<&str> = [(has_state, "state"), (has_world, "world")]
             .into_iter()
             .filter_map(|(held, name)| held.then_some(name))
@@ -1324,6 +1370,16 @@ impl<'m> Writer<'m> {
         let mut paragraphs = vec![head.join("\n")];
         if !constants.is_empty() {
             paragraphs.push(format!("CONSTANTS {}", constants.join(", ")));
+            let mut explored = vec![
+                "\\* The bounds the configuration binds the constants to, by name: a".to_string(),
+                "\\* configuration of TLC holds no negative integer.".to_string(),
+            ];
+            explored.extend(
+                bounds
+                    .iter()
+                    .map(|(_, name, value)| format!("{name} == {value}")),
+            );
+            paragraphs.push(explored.join("\n"));
         }
         paragraphs.push(format!("VARIABLES {}", variables.join(", ")));
         paragraphs.push(format!("vars == <<{}>>", variables.join(", ")));
@@ -1412,24 +1468,13 @@ impl<'m> Writer<'m> {
             "SPECIFICATION Spec".to_string(),
             "CHECK_DEADLOCK FALSE".to_string(),
         ];
-        if !constants.is_empty() {
+        if !bounds.is_empty() {
             config.push("CONSTANTS".to_string());
-        }
-        if !self.byte_strings.is_empty() {
-            let bytes: Vec<String> = DEFAULT_BYTE_VALUES.iter().map(u8::to_string).collect();
-            config.push(format!("    {BYTE_VALUES} = {{{}}}", bytes.join(", ")));
-            config.push(format!(
-                "    {MAX_BYTES_LENGTH} = {DEFAULT_MAX_BYTES_LENGTH}"
-            ));
-        }
-        if self.ints {
-            let ints: BTreeSet<i128> = DEFAULT_INT_VALUES
-                .iter()
-                .copied()
-                .chain(self.initial_ints.iter().copied())
-                .collect();
-            let ints: Vec<String> = ints.iter().map(i128::to_string).collect();
-            config.push(format!("    {INT_VALUES} = {{{}}}", ints.join(", ")));
+            config.extend(
+                bounds
+                    .iter()
+                    .map(|(constant, name, _)| format!("    {constant} <- {name}")),
+            );
         }
         Ok(ContractModule {
             module,
