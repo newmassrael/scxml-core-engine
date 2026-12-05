@@ -2390,7 +2390,7 @@ mod tests {
 
     /// A code point chosen by nested conditionals whose innermost one picks
     /// between two untyped literals is the join of what each test lets
-    /// through: the base64url alphabet of sce:std/text/base64url_32.scxml
+    /// through: the base64url alphabet of sce:std/text/base64url.scxml
     /// (RFC 4648 section 5) is proven a scalar value, and a literal past one is
     /// still found.
     #[test]
