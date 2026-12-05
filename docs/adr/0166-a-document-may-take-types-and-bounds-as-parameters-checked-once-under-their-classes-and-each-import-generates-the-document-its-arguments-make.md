@@ -1225,7 +1225,9 @@ writes each expression as its value (D4). Each fork was decided by the textbook 
    least 2, and a natural added to them. Only constants fold: a product or a sum of numbers is its number, a division
    of a number is its quotient, and `/ 1` is no division. The form is what a bound of a generic is compared by,
    printed by (its `Display`, which reads back as the same form), carried by in the forge-AST (a string holding a
-   `$`) and named by in an instance's identity (the mangled tag `X`). It is incomplete, `(2 * $N) / 2` and `$N`
+   `$`) and named by in an instance's identity (the mangled tag `X`). The page of a document (`forge::pseudo`)
+   writes it in its type's bracket, where a local's or a return's number is a `cap` or `returns-max` clause, since
+   it has no number before its instance, and the page's reader reads it back there. It is incomplete, `(2 * $N) / 2` and `$N`
    being one function of two forms, and D2 refuses what it leaves undecided rather than decide it by another means.
 2. **Where an expression is read.** A bound is an expression where the text inside its brackets holds `$`, `+`,
    `*`, `/` or a parenthesis. A lower count stands only beside a number, a limit or one parameter alone; one beside

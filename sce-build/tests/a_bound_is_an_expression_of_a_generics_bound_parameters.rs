@@ -24,6 +24,8 @@ use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::import_source::{imported, label_of, ImportFailure};
 use sce_build::forge::model::{ForgeDocument, ForgeImport, ParsedForge};
 use sce_build::forge::parser::parse_forge_with_imports;
+use sce_build::forge::pseudo::render;
+use sce_build::forge::unpseudo;
 use sce_build::forge::value_type::{bound_order, Bound, BoundOrder, TypeRefusal, WrittenType};
 use sce_build::DocumentLabel;
 use tempfile::tempdir;
@@ -334,6 +336,33 @@ fn a_buffer_bound_in_its_type_is_refused_at_its_bracket() {
         col_of(&text, r#"<sce:var name="out""#, "8]")
     );
     assert_eq!(err.to_diagnostics()[0].actual.as_deref(), Some("8"));
+}
+
+/// D1 on the page: a bound of bound parameters has no number before its
+/// instance, so the rendering writes it in its type's bracket, a local's and
+/// a return's alike, and the reader reads it back into the same bound.
+#[test]
+fn a_rendering_writes_an_expression_in_its_bracket_and_reads_it_back() {
+    let document = parse(&byte_builder(
+        r#"  <sce:bound-param name="N"/>"#,
+        "(4 * $N + 2) / 3",
+        "(2 + $N * 4) / 3",
+    ))
+    .document;
+    let rendered = render(&document).expect("the algorithm renders");
+    assert!(
+        rendered.contains("out: bytes[(4 * $N + 2) / 3]"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("-> bytes[(4 * $N + 2) / 3]"),
+        "{rendered}"
+    );
+    let read_back = unpseudo::parse(&rendered).expect("the rendering reads back");
+    assert_eq!(
+        unpseudo::ir_for_comparison(&read_back).expect("a model serialises"),
+        unpseudo::ir_for_comparison(&document).expect("a model serialises")
+    );
 }
 
 /// The fixtures of `sce-build/tests/fixtures/instance/`.
