@@ -6,3 +6,9 @@ commit = "f2aea9046ebe7761d3c27e996e42bdbfea87aad6"
 base = "9bfff1383b05059c0a0274660eafeec82c3e4767"
 machine = "mf977c53d872e"
 at = 1796479547
+
+[return]
+reason = "conflict"
+detail = "tools/git-hooks/gates/formal-seams.py"
+report = "mb2af4e1c456c:0000000724-4eb88e99afe5/attempt-4.log"
+at = 1796484896
