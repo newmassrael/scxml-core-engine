@@ -30,7 +30,7 @@
 
 use core::cell::RefCell;
 
-use crate::contract::{ContractObserver, Unobserved, Violation};
+use crate::contract::{ContractObserver, Report, Unobserved};
 use crate::generated::close_cause::CloseCause;
 use crate::generated::close_reason::CloseReason;
 use crate::generated::closed::ClosedPayload;
@@ -371,7 +371,7 @@ impl<P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObser
 {
     /// A channel of no instance over `pool`, each slot lent with `headroom`
     /// in front of its frame, posting the events `posts` names and reporting
-    /// a host's violations to `observer`.
+    /// what a host does against its contract to `observer`.
     pub fn new(pool: P, headroom: usize, posts: Posts, observer: O) -> Self {
         Self {
             pool,
@@ -910,7 +910,7 @@ impl<P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObser
             self.channel.end(self.key, End::Dropped);
             self.channel
                 .observer
-                .violation(Violation::LinkDropped, self.key.at);
+                .report(Report::LinkDropped, self.key.at);
         }
     }
 }
@@ -1174,7 +1174,7 @@ mod tests {
         );
         assert_eq!(channel.next_event(), None);
         assert_eq!(channel.arm(key, stage(0)), TxOutcome::StaleLink);
-        assert_eq!(counting.count(Violation::LinkDropped), 0);
+        assert_eq!(counting.count(Report::LinkDropped), 0);
     }
 
     /// The fixture that drops: the host's value goes without its close; the
@@ -1208,7 +1208,7 @@ mod tests {
             ))
         );
         assert_eq!(channel.pool().free(), 4);
-        assert_eq!(counting.count(Violation::LinkDropped), 1);
+        assert_eq!(counting.count(Report::LinkDropped), 1);
     }
 
     #[test]

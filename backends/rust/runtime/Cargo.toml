@@ -244,6 +244,10 @@ heapless = { workspace = true }
 # `--no-default-features` MCU build leaves it off, which leaves the
 # heap-free `heapless::Vec<u8, N>` form.
 sce-portable-bytes = { path = "../portable-bytes", default-features = false }
+# The observer of a host's contract (docs/adr/0111, D3): the door's host handles
+# report a drop without its release to it, as the link runtime's instances do,
+# so a deployment gives one observer for both. no_std, with no dependency.
+sce-contract-observer = { path = "../contract-observer" }
 # Portable 64-bit atomics for MCU targets without native u64 atomic
 # instructions (Cortex-M4 `thumbv7em-none-eabihf`). On host targets this
 # crate re-exports the native `core::sync::atomic` types (zero overhead);

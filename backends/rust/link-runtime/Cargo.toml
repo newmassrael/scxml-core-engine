@@ -28,6 +28,9 @@ std = []
 # which its generated interface names by this crate's own name. No allocator:
 # an Inline collection holds its bound in the value.
 sce-portable-bytes = { path = "../portable-bytes", default-features = false }
+# The observer of a host's contract (docs/adr/0111, D3), shared with the door's
+# host handles in sce-rust-runtime; re-exported as `contract`.
+sce-contract-observer = { path = "../contract-observer" }
 
 [lints]
 workspace = true

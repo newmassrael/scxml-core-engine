@@ -32,6 +32,9 @@ members = [
     "backends/rust/deploy-conformance",
     "backends/rust/feature-conformance",
     "backends/rust/link-runtime",
+    # The observer of a host's contract (docs/adr/0111, D3), which the link runtime and the
+    # runtime's door both report to.
+    "backends/rust/contract-observer",
     # A seam a statechart calls and its proved body (docs/adr/0170, the amendment of order step 6).
     "backends/rust/seam-conformance",
     "backends/rust/mesh",

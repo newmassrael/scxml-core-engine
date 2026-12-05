@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+[package]
+name = "sce-contract-observer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The observer of a host's contract (docs/adr/0111, D3): what the host did with a value SCE's runtimes handed it, a link instance or a host handle, reported to the one observer a deployment gives. no_std, with no dependency, so the link runtime and the Rust runtime's door both take it without taking each other."
+
+[lib]
+name = "sce_contract_observer"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
