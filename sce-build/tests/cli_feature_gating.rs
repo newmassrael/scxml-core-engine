@@ -264,20 +264,35 @@ const TARGET_SUBCOMMANDS: &[&str] = &["cargo test", "cargo clippy", "cargo check
 ///
 /// Continuation backslashes join lines, so a command split for width is
 /// one string here.
+///
+/// A variable the file assigns on a line of its own (`features=cli,...`) is
+/// read with its value in every command after it, as the shell runs them:
+/// `scripts/gates/clippy.sh` names its features once and passes
+/// `--features "$features"` to the command and its failure label, and a
+/// reader that took `$features` for a feature list saw neither enable `cli`.
 fn cargo_test_commands(text: &str) -> Vec<String> {
     let mut joined: Vec<String> = Vec::new();
     let mut pending = String::new();
+    let mut assigned: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('#') {
             continue;
         }
-        if let Some(head) = trimmed.strip_suffix('\\') {
+        if pending.is_empty() {
+            if let Some((name, value)) = assignment(trimmed) {
+                assigned.insert(name, value);
+                continue;
+            }
+        }
+        let expanded = expand(trimmed, &assigned);
+        if let Some(head) = expanded.strip_suffix('\\') {
             pending.push_str(head);
             pending.push(' ');
             continue;
         }
-        pending.push_str(trimmed);
+        pending.push_str(&expanded);
         joined.push(std::mem::take(&mut pending));
     }
     if !pending.is_empty() {
@@ -288,6 +303,66 @@ fn cargo_test_commands(text: &str) -> Vec<String> {
         .flat_map(|cmd| shell_segments(&cmd))
         .filter(|cmd| TARGET_SUBCOMMANDS.iter().any(|sub| cmd.contains(sub)))
         .collect()
+}
+
+/// The variable a line assigns and its value, when the line is one plain
+/// assignment: `name=value`, the value one word or one quoted string with
+/// nothing the shell would expand or substitute in it.
+fn assignment(line: &str) -> Option<(String, String)> {
+    let (name, value) = line.split_once('=')?;
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    if !(first.is_ascii_alphabetic() || first == '_')
+        || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return None;
+    }
+    let value = match value.as_bytes().first() {
+        Some(b'"') | Some(b'\'') => {
+            let quote = &value[..1];
+            value.strip_prefix(quote)?.strip_suffix(quote)?
+        }
+        _ => value,
+    };
+    if value.contains(|c: char| c.is_whitespace() || matches!(c, '$' | '`' | '"' | '\'')) {
+        return None;
+    }
+    Some((name.to_string(), value.to_string()))
+}
+
+/// `line` with each `$name` and `${name}` of a variable in `assigned`
+/// replaced by its value; any other `$` is left as it is.
+fn expand(line: &str, assigned: &std::collections::BTreeMap<String, String>) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (name, used) = match after.strip_prefix('{') {
+            Some(braced) => match braced.find('}') {
+                Some(end) => (&braced[..end], end + 2),
+                None => ("", 0),
+            },
+            None => {
+                let end = after
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(after.len());
+                (&after[..end], end)
+            }
+        };
+        match assigned.get(name) {
+            Some(value) if used > 0 => {
+                out.push_str(value);
+                rest = &after[used..];
+            }
+            _ => {
+                out.push('$');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// One joined line split at the shell operators that end a command.
