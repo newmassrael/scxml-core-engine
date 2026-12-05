@@ -5,12 +5,16 @@
 // (docs/SCE_HOST_FEATURES.md, sections 11 to 13; docs/adr/0109, D5 to D7): each
 // operation's answers, failures and refusals, a key's one use, a generation
 // answered once under its identity, and a retired key that makes nothing new.
+// An imported MAC key (docs/adr/0193) tags under the algorithm it names, and
+// its material is recorded as `sce-secret`.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
+use sce_rust_host_features::password::{Cost, PasswordPolicy};
 use sce_rust_host_features::{
     CoseKeys, HttpRequest, HttpResponse, Invocation, Outcome, Params, RandomSource, ReferenceHost,
-    ScriptedClock, ScriptedRandom, Transport, TransportFailure,
+    ScriptedClock, ScriptedRandom, Transport, TransportFailure, TYPES,
 };
 
 struct Unreachable;
@@ -566,6 +570,17 @@ fn an_injected_failure_answers_each_record_at_its_zero() {
                 vec![("key_id", "11")],
             ),
         ),
+        (
+            "sce-host-key-import",
+            (
+                serde_json::json!({ "key_id": "" }),
+                vec![
+                    ("algorithm", "hmac_sha1"),
+                    ("material", "12345678901234567890"),
+                    ("label", ""),
+                ],
+            ),
+        ),
     ]);
     for (operation, (mut fields, request)) in zero {
         host.set_faults(BTreeMap::from([(
@@ -579,4 +594,304 @@ fn an_injected_failure_answers_each_record_at_its_zero() {
             "{operation}"
         );
     }
+}
+
+// ── Imported keys ──────────────────────────────────────────────────────
+
+/// RFC 4226 Appendix D's shared secret, as the text it travels as.
+const RFC_4226_SECRET: &str = "12345678901234567890";
+/// The HMAC-SHA-1 of the count 0, eight big-endian bytes, under it.
+const RFC_4226_COUNT_0: &str = "cc93cf18508d94934c64b65d8ba7667fb7cde4b0";
+/// RFC 4231 test case 1: the HMAC-SHA-256 of `Hi There` under twenty bytes
+/// 0x0b.
+const RFC_4231_CASE_1: &str = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7";
+
+fn import(
+    host: &mut ReferenceHost<Unreachable>,
+    start_number: u64,
+    algorithm: &str,
+    material: &str,
+) -> serde_json::Value {
+    done(start(
+        host,
+        "sce-host-key-import",
+        start_number,
+        &[
+            ("algorithm", algorithm),
+            ("material", material),
+            ("label", "an authenticator"),
+        ],
+    ))
+}
+
+fn tag(host: &mut ReferenceHost<Unreachable>, key_id: &str, message: &str) -> serde_json::Value {
+    done(start(
+        host,
+        "sce-host-mac",
+        9,
+        &[("key_id", key_id), ("message", message)],
+    ))
+}
+
+fn verify(
+    host: &mut ReferenceHost<Unreachable>,
+    key_id: &str,
+    message: &str,
+    tag: &str,
+) -> serde_json::Value {
+    done(start(
+        host,
+        "sce-host-mac-verify",
+        9,
+        &[("key_id", key_id), ("message", message), ("tag", tag)],
+    ))
+}
+
+/// docs/adr/0193, D1, D3 and D5: an import answers `imported:` and the 16
+/// bytes drawn, once for its identity; the key tags whole under the algorithm
+/// the import named and verifies under it alone; it retires as any key of the
+/// ring does, and serves no other use.
+#[test]
+fn an_imported_key_tags_under_the_algorithm_it_names() {
+    let mut host = host(&[0xA5; 16]);
+    let key_id = format!("imported:{}", "a5".repeat(16));
+    assert_eq!(
+        import(&mut host, 1, "hmac_sha1", RFC_4226_SECRET),
+        serde_json::json!({ "error": "", "key_id": key_id })
+    );
+    let counter = text(&0u64.to_be_bytes());
+    let sha1 = text(&hex(RFC_4226_COUNT_0));
+    assert_eq!(
+        tag(&mut host, &key_id, &counter),
+        serde_json::json!({ "error": "", "tag": sha1 }),
+        "the HMAC-SHA-1 of RFC 4226 Appendix D, whole"
+    );
+    assert_eq!(
+        verify(&mut host, &key_id, &counter, &sha1),
+        serde_json::json!({ "error": "", "valid": true })
+    );
+    let mut flipped = hex(RFC_4226_COUNT_0);
+    flipped[19] ^= 0x01;
+    for (why, wrong) in [
+        ("a changed tag", text(&flipped)),
+        ("a tag of 32 bytes", text(&[0x5A; 32])),
+        ("a truncated tag", text(&hex(RFC_4226_COUNT_0)[..16])),
+    ] {
+        assert_eq!(
+            verify(&mut host, &key_id, &counter, &wrong),
+            serde_json::json!({ "error": "", "valid": false }),
+            "{why}"
+        );
+    }
+    assert_eq!(
+        import(&mut host, 1, "hmac_sha256", &"k".repeat(32)),
+        serde_json::json!({ "error": "", "key_id": key_id }),
+        "the same start, repeated by a restore, answers its first key"
+    );
+    assert_eq!(
+        tag(&mut host, &key_id, &counter)["tag"],
+        sha1.as_str(),
+        "and keeps the algorithm it was imported for"
+    );
+
+    let sha256 = import(&mut host, 2, "hmac_sha256", &text(&[0x0b; 20]))["key_id"]
+        .as_str()
+        .expect("an id")
+        .to_string();
+    assert!(sha256.starts_with("imported:") && sha256 != key_id);
+    assert_eq!(
+        tag(&mut host, &sha256, "Hi There"),
+        serde_json::json!({ "error": "", "tag": text(&hex(RFC_4231_CASE_1)) }),
+        "RFC 4231 test case 1"
+    );
+
+    for (operation, pairs) in [
+        ("sce-host-key-public", vec![("key_id", key_id.as_str())]),
+        (
+            "sce-host-cose-sign1",
+            vec![
+                ("key_id", key_id.as_str()),
+                ("payload", "p"),
+                ("external_aad", ""),
+            ],
+        ),
+        (
+            "sce-host-cose-encrypt0",
+            vec![
+                ("key_id", key_id.as_str()),
+                ("plaintext", "p"),
+                ("external_aad", ""),
+            ],
+        ),
+    ] {
+        assert_eq!(
+            done(start(&mut host, operation, 3, &pairs))["error"],
+            "unknown_key",
+            "an imported key is no key of {operation}"
+        );
+    }
+
+    assert_eq!(
+        done(start(
+            &mut host,
+            "sce-host-key-retire",
+            4,
+            &[("key_id", &key_id)]
+        )),
+        serde_json::json!({ "error": "", "retired": true })
+    );
+    assert_eq!(
+        tag(&mut host, &key_id, &counter),
+        serde_json::json!({ "error": "key_retired", "tag": "" })
+    );
+    assert_eq!(
+        verify(&mut host, &key_id, &counter, &sha1),
+        serde_json::json!({ "error": "", "valid": true }),
+        "a retired key still verifies"
+    );
+}
+
+/// docs/adr/0193, D1 and D2: an import names one of the two algorithms by its
+/// variant's name and gives 16 to 64 bytes and a label of at most 64; anything
+/// else is refused, and a random source that gives no id fails it.
+#[test]
+fn an_import_of_no_algorithm_or_past_its_bounds_is_refused() {
+    let mut host = host(&[]);
+    for (why, algorithm, material, label) in [
+        ("a use, not an algorithm", "mac", RFC_4226_SECRET, ""),
+        ("no algorithm", "", RFC_4226_SECRET, ""),
+        (
+            "an algorithm of no variant",
+            "hmac_sha512",
+            RFC_4226_SECRET,
+            "",
+        ),
+        ("a key store's name", "HMAC-SHA-1", RFC_4226_SECRET, ""),
+        ("15 bytes", "hmac_sha1", &"k".repeat(15)[..], ""),
+        ("no material", "hmac_sha256", "", ""),
+        ("65 bytes", "hmac_sha256", &"k".repeat(65)[..], ""),
+        (
+            "a label of 65 bytes",
+            "hmac_sha1",
+            RFC_4226_SECRET,
+            &"l".repeat(65)[..],
+        ),
+    ] {
+        assert!(
+            refused(start(
+                &mut host,
+                "sce-host-key-import",
+                1,
+                &[
+                    ("algorithm", algorithm),
+                    ("material", material),
+                    ("label", label)
+                ]
+            )),
+            "{why}"
+        );
+    }
+    for (n, (material, label)) in [
+        ("k".repeat(16), String::new()),
+        ("k".repeat(64), "l".repeat(64)),
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(
+            done(start(
+                &mut host,
+                "sce-host-key-import",
+                2 + n as u64,
+                &[
+                    ("algorithm", "hmac_sha1"),
+                    ("material", material),
+                    ("label", label)
+                ]
+            ))["error"],
+            "",
+            "{} bytes and a label of {}",
+            material.len(),
+            label.len()
+        );
+    }
+    host.set_random_source(Box::new(Exhausted));
+    assert_eq!(
+        import(&mut host, 9, "hmac_sha1", RFC_4226_SECRET),
+        serde_json::json!({ "error": "unavailable", "key_id": "" })
+    );
+}
+
+/// docs/adr/0193, D6, and docs/adr/0183, D8: the host records each field the
+/// library marks `sce:sensitivity="secret"` in a request
+/// (`stdlib/host/*_request.scxml`) as `sce-secret`, and every other field as
+/// given. Red if a request marks a field the host still records, or the host
+/// records a field no request marks as a secret.
+#[test]
+fn each_field_a_request_marks_secret_is_recorded_as_sce_secret() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../stdlib/host");
+    let mut checked = Vec::new();
+    for entry in std::fs::read_dir(&library).expect("the library's host records") {
+        let path = entry.expect("an entry").path();
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("a file name")
+            .to_string();
+        let Some(of) = name.strip_suffix("_request") else {
+            continue;
+        };
+        let text = std::fs::read_to_string(&path).expect("a request record");
+        let fields: Vec<(String, bool)> = text
+            .lines()
+            .filter_map(|line| {
+                let (_, rest) = line.split_once("<data id=\"")?;
+                let (field, _) = rest.split_once('"')?;
+                Some((
+                    field.to_string(),
+                    line.contains("sce:sensitivity=\"secret\""),
+                ))
+            })
+            .collect();
+        if !fields.iter().any(|(_, secret)| *secret) {
+            continue;
+        }
+        let operation = format!("sce-host-{}", of.replace('_', "-"));
+        assert!(
+            TYPES.contains(&operation.as_str()),
+            "{name} is the request of {operation}, a type the host serves"
+        );
+        let mut host = host(&[]);
+        // No password is hashed: a start past a bound of none in flight is
+        // answered `busy`, and recorded all the same.
+        host.set_password_policy(
+            PasswordPolicy::new(Cost::STANDARD, Cost::CEILING, 0).expect("a policy"),
+        );
+        let pairs: Vec<(&str, &str)> = fields
+            .iter()
+            .map(|(field, _)| (field.as_str(), "given"))
+            .collect();
+        let _ = start(&mut host, &operation, 1, &pairs);
+        let starts = host.take_starts();
+        assert_eq!(starts.len(), 1, "{operation}");
+        for (field, secret) in &fields {
+            assert_eq!(
+                starts[0].params[field.as_str()],
+                if *secret { "sce-secret" } else { "given" },
+                "{operation}'s {field}"
+            );
+        }
+        checked.push(operation);
+    }
+    checked.sort();
+    assert_eq!(
+        checked,
+        [
+            "sce-host-key-derive",
+            "sce-host-key-import",
+            "sce-host-password-hash",
+            "sce-host-password-verify",
+        ],
+        "the requests that mark a secret"
+    );
 }

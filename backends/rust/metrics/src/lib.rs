@@ -565,6 +565,7 @@ label_set! {
         JournalRead => "sce-host-journal-read",
         PasswordHash => "sce-host-password-hash",
         PasswordVerify => "sce-host-password-verify",
+        KeyImport => "sce-host-key-import",
     }
 }
 
