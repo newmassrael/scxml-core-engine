@@ -2678,6 +2678,130 @@
       ]
     },
     {
+      "module": "LinkChannel",
+      "decision": "docs/adr/0111",
+      "parts": {
+        "StrictTake": "TRUE",
+        "OnlyLower": "TRUE",
+        "ReturnOnClose": "TRUE",
+        "QuietAfterEnd": "TRUE"
+      },
+      "runs": [
+        {
+          "config": "LinkChannel.cfg",
+          "expect": "holds",
+          "states": 2804
+        },
+        {
+          "config": "LinkChannel_two.cfg",
+          "expect": "holds",
+          "states": 11236
+        },
+        {
+          "config": "LinkChannel_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "ArmedLeaves",
+          "against": "the fairness of LiveSpec"
+        },
+        {
+          "config": "LinkChannel_asked_without_fairness.cfg",
+          "expect": "violates",
+          "property": "AskedEnds",
+          "against": "the fairness of LiveSpec"
+        },
+        {
+          "config": "LinkChannel_without_strict_take.cfg",
+          "expect": "violates",
+          "invariant": "TakeOrder",
+          "without": "StrictTake"
+        },
+        {
+          "config": "LinkChannel_without_only_lower.cfg",
+          "expect": "violates",
+          "invariant": "LimitNeverRises",
+          "without": "OnlyLower"
+        },
+        {
+          "config": "LinkChannel_without_return_on_close.cfg",
+          "expect": "violates",
+          "invariant": "PoolKept",
+          "without": "ReturnOnClose"
+        },
+        {
+          "config": "LinkChannel_without_quiet_after_end.cfg",
+          "expect": "violates",
+          "invariant": "EndIsLast",
+          "without": "QuietAfterEnd"
+        },
+        {
+          "config": "LinkChannel_with_drops.cfg",
+          "expect": "violates",
+          "invariant": "NoDroppedEnd",
+          "against": "the assumption HostEndsExplicitly"
+        }
+      ],
+      "progress": [
+        "ArmedLeaves",
+        "AskedEnds"
+      ]
+    },
+    {
+      "module": "HostHandle",
+      "decision": "docs/adr/0111",
+      "parts": {
+        "OneWord": "TRUE",
+        "HoldWhenFull": "TRUE",
+        "AnswerEnded": "TRUE",
+        "ScopeEnds": "TRUE"
+      },
+      "runs": [
+        {
+          "config": "HostHandle.cfg",
+          "expect": "holds",
+          "states": 30515
+        },
+        {
+          "config": "HostHandle_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "HeldPosted",
+          "against": "the fairness of LiveSpec"
+        },
+        {
+          "config": "HostHandle_without_one_word.cfg",
+          "expect": "violates",
+          "invariant": "NoRunAfterDeliveryEnded",
+          "without": "OneWord"
+        },
+        {
+          "config": "HostHandle_without_hold_when_full.cfg",
+          "expect": "violates",
+          "invariant": "NoLostEnd",
+          "without": "HoldWhenFull"
+        },
+        {
+          "config": "HostHandle_without_answer_ended.cfg",
+          "expect": "violates",
+          "invariant": "EndsOnce",
+          "without": "AnswerEnded"
+        },
+        {
+          "config": "HostHandle_without_scope_ends.cfg",
+          "expect": "violates",
+          "invariant": "ScopedEndWithScope",
+          "without": "ScopeEnds"
+        },
+        {
+          "config": "HostHandle_with_drops.cfg",
+          "expect": "violates",
+          "invariant": "NoDroppedEnd",
+          "against": "the assumption HostEndsExplicitly"
+        }
+      ],
+      "progress": [
+        "HeldPosted"
+      ]
+    },
+    {
       "module": "StoreQueueService",
       "decision": "docs/adr/0182",
       "abstract": true,

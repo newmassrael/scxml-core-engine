@@ -1,0 +1,268 @@
+---------------------------- MODULE LinkChannel ----------------------------
+(***************************************************************************)
+(* The promise of a link's transmit side (docs/adr/0111, D3 and D4; the    *)
+(* connector of docs/adr/0115, D7): what a machine that sends through link *)
+(* instances may rely on, never how the link is built.                     *)
+(*                                                                         *)
+(* An instance holds at most one open batch per stage, in a slot it lends  *)
+(* from a transmit pool the instances share. The machine opens a batch     *)
+(* (its envelope is one unit), appends messages of one unit while the      *)
+(* batch stays within the instance's frame limit, and arms it; the driver  *)
+(* takes armed batches in strict priority of their stage, the lower stage  *)
+(* first, and in arming order within a stage, and gives each slot back     *)
+(* when the medium is done with it. An operation that answers anything but *)
+(* ok changes nothing, so it is no step here, save pool-exhausted, which   *)
+(* asks for the instance's tx-room once a slot returns. The machine lowers *)
+(* the frame limit and never raises it. It asks a close, after what it     *)
+(* armed has been taken or at once with what it armed discarded; the host  *)
+(* ends an instance by saying so (HostClose), its peer's loss or its own   *)
+(* decision, and completes the machine's ask. Either end posts the         *)
+(* instance's closed record, its reason and how many armed slots it        *)
+(* returned unsent, as the instance's last event. A host value dropped     *)
+(* without its end ends the instance too, marked dropped (HostDrop).       *)
+(*                                                                         *)
+(* Taken as given:                                                         *)
+(*   HostEndsExplicitly: the host ends every instance by an explicit       *)
+(*     close; a value of SCE's dropped without one is the host's           *)
+(*     violation of its contract (docs/adr/0115, D6), and a run whose      *)
+(*     trace reports one is refused, since no behaviour here has it.       *)
+(*   LiveSpec: the driver takes what is armed, the medium completes what   *)
+(*     the driver took, and the host completes a close the machine asked.  *)
+(***************************************************************************)
+EXTENDS Naturals, Sequences, FiniteSets
+
+CONSTANTS N,                  \* the instances, 1..N
+          S,                  \* the stages each declares, 0..S-1
+          C,                  \* the slots of the transmit pool they share
+          L,                  \* the frame limit an instance opens with
+          B,                  \* the batches an instance opens in a behaviour
+          StrictTake,         \* the driver takes the lowest stage first
+          OnlyLower,          \* <sce:link-limit> only lowers
+          ReturnOnClose,      \* an end gives back every slot the instance lent
+          QuietAfterEnd,      \* nothing of an instance follows its closed
+          HostEndsExplicitly  \* the host's assumption, above
+
+Instances == 1..N
+Stages == 0..(S - 1)
+Causes == {"peer", "host"}
+Asks == {"asked", "discarded"}
+
+Closed(r, u) == [kind |-> "closed", reason |-> r, unsent |-> u]
+Room == [kind |-> "tx-room", reason |-> "none", unsent |-> 0]
+
+VARIABLES inst,    \* each instance open or closed
+          asked,   \* the close the machine asked of it: none, asked, discarded
+          lim,     \* its frame limit
+          bid,     \* the batch open on each stage, 0 for none
+          blen,    \* the units the open batch holds, its envelope among them
+          armed,   \* the batches armed on each stage, in arming order
+          made,    \* the batches it opened
+          busy,    \* the slots the driver took of it and the medium holds
+          free,    \* the free slots of the pool
+          unsent,  \* the armed slots a discarding close returned
+          last,    \* the batch the driver took last from each stage
+          room,    \* an operation answered pool-exhausted since a slot returned
+          posted,  \* the events posted for it, in order
+          rose,    \* a frame limit rose
+          broken   \* a take broke the order of stages or of arming
+
+vars == <<inst, asked, lim, bid, blen, armed, made, busy, free, unsent, last, room,
+          posted, rose, broken>>
+
+RECURSIVE SumOver(_, _)
+SumOver(f, D) == IF D = {} THEN 0
+                 ELSE LET x == CHOOSE x \in D : TRUE IN f[x] + SumOver(f, D \ {x})
+
+Lent(i) == Cardinality({s \in Stages : bid[i][s] # 0})
+Armed(i) == SumOver([s \in Stages |-> Len(armed[i][s])], Stages)
+Held(i) == Lent(i) + Armed(i) + busy[i]
+
+NoBatch == [s \in Stages |-> 0]
+NoneArmed == [s \in Stages |-> <<>>]
+
+Init == /\ inst = [i \in Instances |-> "open"]
+        /\ asked = [i \in Instances |-> "none"]
+        /\ lim = [i \in Instances |-> L]
+        /\ bid = [i \in Instances |-> NoBatch]
+        /\ blen = [i \in Instances |-> NoBatch]
+        /\ armed = [i \in Instances |-> NoneArmed]
+        /\ made = [i \in Instances |-> 0]
+        /\ busy = [i \in Instances |-> 0]
+        /\ free = C
+        /\ unsent = [i \in Instances |-> 0]
+        /\ last = [i \in Instances |-> NoBatch]
+        /\ room = [i \in Instances |-> FALSE]
+        /\ posted = [i \in Instances |-> <<>>]
+        /\ rose = FALSE
+        /\ broken = FALSE
+
+\* The instances told of a slot's return: each that asked for room, and, while
+\* nothing follows an end, is open, but the one that returns it by its end.
+Told(but) == {j \in Instances : room[j] /\ j # but /\ (QuietAfterEnd => inst[j] = "open")}
+
+\* A slot returned: tx-room is posted for each instance told.
+TellRoom(but) == /\ posted' = [j \in Instances |->
+                                 IF j \in Told(but) THEN Append(posted[j], Room) ELSE posted[j]]
+                 /\ room' = [j \in Instances |-> IF j \in Told(but) THEN FALSE ELSE room[j]]
+
+\* The machine may use an instance that is open and that it has not asked to close.
+Usable(i) == inst[i] = "open" /\ asked[i] = "none"
+
+\* <sce:link-open>: a free slot lent to stage s, its envelope encoded; with no
+\* free slot, pool-exhausted, which asks for tx-room.
+Open(i, s) ==
+    /\ Usable(i) /\ bid[i][s] = 0 /\ made[i] < B
+    /\ IF free > 0
+       THEN /\ free' = free - 1
+            /\ made' = [made EXCEPT ![i] = @ + 1]
+            /\ bid' = [bid EXCEPT ![i][s] = made[i] + 1]
+            /\ blen' = [blen EXCEPT ![i][s] = 1]
+            /\ UNCHANGED room
+       ELSE /\ room' = [room EXCEPT ![i] = TRUE]
+            /\ UNCHANGED <<free, made, bid, blen>>
+    /\ UNCHANGED <<inst, asked, lim, armed, busy, unsent, last, posted, rose, broken>>
+
+\* <sce:link-append>: one message more, within the frame limit; slot-full and
+\* past-limit change nothing.
+AppendMessage(i, s) ==
+    /\ Usable(i) /\ bid[i][s] # 0 /\ blen[i][s] < lim[i]
+    /\ blen' = [blen EXCEPT ![i][s] = @ + 1]
+    /\ UNCHANGED <<inst, asked, lim, bid, armed, made, busy, free, unsent, last, room,
+                   posted, rose, broken>>
+
+\* <sce:link-arm>: the open batch queued for the driver behind what its stage armed.
+Arm(i, s) ==
+    /\ Usable(i) /\ bid[i][s] # 0
+    /\ armed' = [armed EXCEPT ![i][s] = Append(@, bid[i][s])]
+    /\ bid' = [bid EXCEPT ![i][s] = 0]
+    /\ blen' = [blen EXCEPT ![i][s] = 0]
+    /\ UNCHANGED <<inst, asked, lim, made, busy, free, unsent, last, room, posted, rose, broken>>
+
+\* <sce:link-limit>: the frame limit lowered to n, no open batch longer than n.
+LowerLimit(i, n) ==
+    /\ Usable(i) /\ n \in 1..L
+    /\ OnlyLower => n <= lim[i]
+    /\ \A s \in Stages : blen[i][s] <= n
+    /\ lim' = [lim EXCEPT ![i] = n]
+    /\ rose' = (rose \/ n > lim[i])
+    /\ UNCHANGED <<inst, asked, bid, blen, armed, made, busy, free, unsent, last, room,
+                   posted, broken>>
+
+\* <sce:link-close>: the open batches are returned; discarded, what is armed too,
+\* counted unsent, and no take follows.
+MachineClose(i, how) ==
+    /\ Usable(i) /\ how \in Asks
+    /\ asked' = [asked EXCEPT ![i] = how]
+    /\ bid' = [bid EXCEPT ![i] = NoBatch]
+    /\ blen' = [blen EXCEPT ![i] = NoBatch]
+    /\ IF how = "discarded"
+       THEN /\ armed' = [armed EXCEPT ![i] = NoneArmed]
+            /\ unsent' = [unsent EXCEPT ![i] = Armed(i)]
+            /\ free' = free + (IF ReturnOnClose THEN Lent(i) + Armed(i) ELSE 0)
+       ELSE /\ free' = free + (IF ReturnOnClose THEN Lent(i) ELSE 0)
+            /\ UNCHANGED <<armed, unsent>>
+    /\ IF Lent(i) + (IF how = "discarded" THEN Armed(i) ELSE 0) > 0
+       THEN TellRoom(i)
+       ELSE UNCHANGED <<posted, room>>
+    /\ UNCHANGED <<inst, lim, made, busy, last, rose, broken>>
+
+\* The driver takes the head of a stage's armed batches: with StrictTake, of the
+\* lowest stage that has one.
+Take(i) ==
+    /\ inst[i] = "open"
+    /\ \E s \in Stages :
+          /\ armed[i][s] # <<>>
+          /\ StrictTake => \A t \in Stages : t < s => armed[i][t] = <<>>
+          /\ armed' = [armed EXCEPT ![i][s] = Tail(@)]
+          /\ busy' = [busy EXCEPT ![i] = @ + 1]
+          /\ last' = [last EXCEPT ![i][s] = Head(armed[i][s])]
+          /\ broken' = (broken \/ Head(armed[i][s]) <= last[i][s]
+                               \/ \E t \in Stages : t < s /\ armed[i][t] # <<>>)
+    /\ UNCHANGED <<inst, asked, lim, bid, blen, made, free, unsent, room, posted, rose>>
+
+\* The medium is done with a slot the driver took: it returns to the pool.
+Complete(i) ==
+    /\ busy[i] > 0
+    /\ busy' = [busy EXCEPT ![i] = @ - 1]
+    /\ free' = free + 1
+    /\ TellRoom(0)
+    /\ UNCHANGED <<inst, asked, lim, bid, blen, armed, made, unsent, last, rose, broken>>
+
+\* An end of instance i with reason r: what it lent is returned, what it armed
+\* counted unsent, and its closed record posted.
+EndWith(i, r) ==
+    /\ inst' = [inst EXCEPT ![i] = "closed"]
+    /\ armed' = [armed EXCEPT ![i] = NoneArmed]
+    /\ bid' = [bid EXCEPT ![i] = NoBatch]
+    /\ blen' = [blen EXCEPT ![i] = NoBatch]
+    /\ free' = free + (IF ReturnOnClose THEN Lent(i) + Armed(i) ELSE 0)
+    /\ unsent' = [unsent EXCEPT ![i] = 0]
+    /\ posted' = [j \in Instances |->
+                    IF j = i THEN Append(posted[i], Closed(r, unsent[i] + Armed(i)))
+                    ELSE IF j \in Told(i) /\ Lent(i) + Armed(i) > 0
+                         THEN Append(posted[j], Room) ELSE posted[j]]
+    /\ room' = [j \in Instances |->
+                  IF j = i THEN (IF QuietAfterEnd THEN FALSE ELSE room[i])
+                  ELSE IF j \in Told(i) /\ Lent(i) + Armed(i) > 0 THEN FALSE ELSE room[j]]
+    /\ UNCHANGED <<asked, lim, made, busy, last, rose, broken>>
+
+\* The host ends instance i (docs/adr/0111, D3): its peer's loss or its own
+\* decision, or the completion of the close the machine asked, whose reason it is.
+HostClose(i, c) ==
+    /\ inst[i] = "open" /\ c \in Causes
+    /\ EndWith(i, IF asked[i] # "none" THEN asked[i] ELSE c)
+
+\* The host value dropped without its end: the end is made and marked dropped.
+HostDrop(i) ==
+    /\ ~HostEndsExplicitly /\ inst[i] = "open"
+    /\ EndWith(i, "dropped")
+
+\* What the host owes a close the machine asked: once what it armed is taken,
+\* or at once when it was discarded.
+CompleteAsk(i) ==
+    /\ asked[i] # "none"
+    /\ asked[i] = "discarded" \/ Armed(i) = 0
+    /\ \E c \in Causes : HostClose(i, c)
+
+Next == \E i \in Instances :
+          \/ \E s \in Stages : Open(i, s) \/ AppendMessage(i, s) \/ Arm(i, s)
+          \/ \E n \in 1..L : LowerLimit(i, n)
+          \/ \E how \in Asks : MachineClose(i, how)
+          \/ Take(i)
+          \/ Complete(i)
+          \/ \E c \in Causes : HostClose(i, c)
+          \/ HostDrop(i)
+
+Spec == Init /\ [][Next]_vars
+
+LiveSpec == Spec /\ \A i \in Instances : /\ WF_vars(Take(i))
+                                         /\ WF_vars(Complete(i))
+                                         /\ WF_vars(CompleteAsk(i))
+
+\* No slot is lost or held twice: every slot is free, lent to an open batch,
+\* armed, or held by the medium.
+PoolKept == free + SumOver([i \in Instances |-> Held(i)], Instances) = C
+
+\* The driver takes the lowest stage first, and each stage in arming order.
+TakeOrder == ~broken
+
+\* A frame limit only falls.
+LimitNeverRises == ~rose
+
+\* An instance's closed record is its last event, and an instance is closed
+\* exactly when its record was posted.
+EndIsLast == \A i \in Instances :
+               /\ \A k \in 1..Len(posted[i]) :
+                    posted[i][k].kind = "closed" => k = Len(posted[i])
+               /\ (inst[i] = "closed") = (\E k \in 1..Len(posted[i]) : posted[i][k].kind = "closed")
+
+\* Under HostEndsExplicitly no instance ends dropped.
+NoDroppedEnd == \A i \in Instances : \A k \in 1..Len(posted[i]) : posted[i][k].reason # "dropped"
+
+\* What an instance armed leaves it: the driver takes it, or its end returns it.
+ArmedLeaves == \A i \in Instances : Armed(i) > 0 ~> Armed(i) = 0
+
+\* A close the machine asked ends the instance.
+AskedEnds == \A i \in Instances : asked[i] # "none" ~> inst[i] = "closed"
+
+=============================================================================
