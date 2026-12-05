@@ -940,6 +940,28 @@ impl SceType {
         matches!(self, Self::Float32 | Self::Float64)
     }
 
+    /// Whether every backend orders two values of this type alike, by their
+    /// value: an integer, and an enumeration by its underlying value. A float
+    /// is not (a NaN is ordered by none), nor a boolean, a text or a byte
+    /// string, which the backends order differently or not at all (a text by
+    /// its UTF-8 bytes in one and by its UTF-16 units in another). A
+    /// collection under `sorted-by(index-by)` is sorted by such a key
+    /// (docs/adr/0154, item 7 of its amendment).
+    pub fn is_ordered_alike_on_every_backend(&self) -> bool {
+        match self {
+            Self::Uint8
+            | Self::Uint16
+            | Self::Uint32
+            | Self::Uint64
+            | Self::Int8
+            | Self::Int16
+            | Self::Int32
+            | Self::Int64
+            | Self::Enum(_) => true,
+            Self::Float32 | Self::Float64 | Self::Bool | Self::String | Self::Bytes => false,
+        }
+    }
+
     /// Bit width for fixed-width integer types — used by the RFC §synth-5-B
     /// flags primitive to bound `<sce:flag bit="N"/>` against the carrier
     /// type's domain. Returns `None` for non-integer types (float / bool /

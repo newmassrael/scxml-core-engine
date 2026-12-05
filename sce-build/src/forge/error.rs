@@ -5235,6 +5235,38 @@ pub enum ValidationError {
         candidates: Vec<String>,
     },
 
+    /// SCE Protocol-Synthesis RFC §synth-5-L
+    /// (`collection/ordering-sorted-index-not-orderable`) — a collection under
+    /// `<sce:ordering>sorted-by(index-by)</sce:ordering>` is indexed by a
+    /// field whose type the backends do not order alike: a float (whose NaN
+    /// is ordered by none), a boolean, a text or a byte string. A sorted
+    /// collection is walked in ascending order of its index field
+    /// (docs/adr/0154, item 7 of its amendment), and only an integer and an
+    /// enumeration's value are ordered the same way on every backend. Fires
+    /// only when [`Self::CollectionIndexByFieldMissing`] does not.
+    ///
+    /// Closed candidate list rides `Fix::ReplaceOneOf` with the sorted
+    /// names of the element's integer and enumeration fields.
+    #[error(
+        "bounded-collection '{collection_name}': <sce:ordering>sorted-by(index-by)</sce:ordering> sorts by <sce:index-by field=\"{field}\"/>, a field of type `{field_type}` on element-type '{element_type}', which the backends do not order alike. \
+         SCE Protocol-Synthesis RFC §synth-5-L — a sorted collection is walked in ascending order of its index field, so the field is an integer or an enumeration. \
+         Replace `field=\"{field}\"` with one of the {element_type}'s integer or enumeration fields: {}, or declare <sce:ordering>insertion</sce:ordering>.",
+        crate::forge::error::joined_or_none(.candidates)
+    )]
+    CollectionOrderingSortedIndexNotOrderable {
+        /// Bounded-collection name from `<scxml sce:kind="bounded-collection" name="...">`.
+        collection_name: String,
+        /// `<sce:index-by field>` value as authored.
+        field: String,
+        /// The field's type as an `sce:type` attribute spells it.
+        field_type: String,
+        /// Element-type name, already resolved to a codec or procedure.
+        element_type: String,
+        /// Sorted closed candidate set — every integer or enumeration
+        /// field of the resolved element-type kind.
+        candidates: Vec<String>,
+    },
+
     /// SCE Protocol-Synthesis RFC §synth-5-L lines 2577-2579 + 2669
     /// (`collection/multi-writer-without-atomics`) —
     /// `<sce:concurrency>multi-writer</sce:concurrency>` declared on a

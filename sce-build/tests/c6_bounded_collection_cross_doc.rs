@@ -8,7 +8,7 @@
 //! not assemble the element-type candidate map or aggregate the
 //! build's `<sce:extern>` declarations).
 //!
-//! Test matrix (8 scenarios):
+//! Test matrix (10 scenarios):
 //!  1. happy_codec_element_type_no_index_by
 //!  2. happy_codec_element_type_with_valid_index_by
 //!  3. happy_procedure_element_type
@@ -17,6 +17,8 @@
 //!  6. element_type_not_a_kind_resolves_to_link_fires
 //!  7. index_by_field_missing_fires
 //!  8. multi_writer_without_atomic_extern_fires
+//!  9. sorted_ordering_over_an_unorderable_field_fires
+//! 10. sorted_ordering_over_an_integer_field_passes
 //!
 //! Existing `c6_bounded_collection.rs` (parse-time scope) is left untouched.
 
@@ -514,4 +516,106 @@ fn multi_writer_without_atomic_extern_fires() {
         },
         other => panic!("expected CollectionMultiWriterWithoutAtomics, got {other:?}"),
     }
+}
+
+// ─── 9. sorted_ordering_over_an_unorderable_field_fires ─────────────
+
+/// Codec doc with a float field beside two integer fields, so a sorted
+/// table indexed by the float has integer fields to be indexed by instead.
+fn sensor_codec_doc(name: &str) -> String {
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}" version="1.0">
+  <datamodel>
+    <sce:field id="sequence" sce:type="uint16" sce:byte="0" sce:bit-size="16"/>
+    <sce:field id="reading" sce:type="float32" sce:byte="2" sce:bit-size="32"/>
+    <sce:field id="key_expr_id" sce:type="uint32" sce:byte="6" sce:bit-size="32"/>
+  </datamodel>
+</scxml>"##
+    )
+}
+
+/// A table of eight slots over `element_type`, sorted by `index_by_field`.
+fn sorted_bc_doc(name: &str, element_type: &str, index_by_field: &str) -> String {
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="bounded-collection" name="{name}" version="1.0">
+  <sce:element-type>{element_type}</sce:element-type>
+  <sce:capacity const="8"/>
+  <sce:index-by field="{index_by_field}"/>
+  <sce:ordering>sorted-by(index-by)</sce:ordering>
+</scxml>"##
+    )
+}
+
+#[test]
+fn sorted_ordering_over_an_unorderable_field_fires() {
+    // A sorted table is walked in ascending order of its index field, and
+    // a float is ordered alike by no two backends (docs/adr/0154, item 7
+    // of its amendment). The candidates are the element's integer fields,
+    // sorted.
+    let dir = tempdir().expect("tempdir");
+    let codec = write_doc(
+        dir.path(),
+        "sensor_entry.scxml",
+        &sensor_codec_doc("sensor_entry"),
+    );
+    let bc = write_doc(
+        dir.path(),
+        "sensor_table.scxml",
+        &sorted_bc_doc("sensor_table", "sensor_entry", "reading"),
+    );
+
+    let err = match run_orchestrator(&[], &[codec.as_path(), bc.as_path()]) {
+        Ok(_) => panic!("a table sorted by a float must fire"),
+        Err(e) => e,
+    };
+
+    match &err.error {
+        ForgeError::Validation(boxed) => match boxed.as_ref() {
+            ValidationError::CollectionOrderingSortedIndexNotOrderable {
+                collection_name,
+                field,
+                field_type,
+                element_type,
+                candidates,
+            } => {
+                assert_eq!(collection_name, "sensor_table");
+                assert_eq!(field, "reading");
+                assert_eq!(field_type, "float32");
+                assert_eq!(element_type, "sensor_entry");
+                assert_eq!(
+                    candidates,
+                    &vec!["key_expr_id".to_string(), "sequence".to_string()],
+                    "the element's integer fields, sorted"
+                );
+            }
+            other => panic!("expected CollectionOrderingSortedIndexNotOrderable, got {other:?}"),
+        },
+        other => panic!("expected CollectionOrderingSortedIndexNotOrderable, got {other:?}"),
+    }
+}
+
+// ─── 10. sorted_ordering_over_an_integer_field_passes ─────────────────
+
+#[test]
+fn sorted_ordering_over_an_integer_field_passes() {
+    // The same element, sorted by an integer field: the sorted-key axis
+    // silent-passes.
+    let dir = tempdir().expect("tempdir");
+    let codec = write_doc(
+        dir.path(),
+        "sensor_entry.scxml",
+        &sensor_codec_doc("sensor_entry"),
+    );
+    let bc = write_doc(
+        dir.path(),
+        "sensor_table.scxml",
+        &sorted_bc_doc("sensor_table", "sensor_entry", "sequence"),
+    );
+    assert_validator_silent_passed(run_orchestrator(&[], &[codec.as_path(), bc.as_path()]));
 }
