@@ -15,10 +15,12 @@
 //!
 //! A generic standard algorithm (docs/adr/0166) generates nothing written
 //! alone: it is checked and generated as its instance at the least value of
-//! each bound parameter it declares, the instance whose bounds are tightest. A
-//! lane that generates instances ([`instance::generates_instances`]) is held
-//! to it as to a written document; every other lane refuses it by name, as
-//! generic.
+//! each bound parameter it declares, the instance whose bounds are tightest,
+//! and every lane generates an instance (step 5), so each lane is held to it as
+//! to a written document. A lane that does not read a byte of a text at an
+//! index ([`ALGORITHM_TEXT_BYTE_READ_BACKENDS`]) refuses a document that reads
+//! one by name, as a lane that builds no text in a buffer refuses one that
+//! builds one.
 //!
 //! # What was wrong
 //!
@@ -33,10 +35,10 @@
 
 use std::path::{Path, PathBuf};
 
-use sce_build::forge::codegen_matrix::{emitting_in_part, ALGORITHM_TEXT_BUFFER_BACKENDS};
-use sce_build::forge::instance;
+use sce_build::forge::codegen_matrix::{
+    emitting_in_part, ALGORITHM_TEXT_BUFFER_BACKENDS, ALGORITHM_TEXT_BYTE_READ_BACKENDS,
+};
 use sce_build::forge::model::{ForgeDocument, ForgeKind};
-use sce_build::forge::standard_host::HostLane;
 use sce_build::forge::static_js::lower_algorithm_document;
 use sce_build::forge::type_param::{self, Arguments};
 use sce_build::generator::Language;
@@ -141,11 +143,25 @@ fn text_buffer_refusal(document: &Path, language: Language) -> Option<String> {
     ))
 }
 
-/// A standard generic: its file, the name its root states, and the arguments
-/// it is checked and generated under.
+/// What a lane that reads no byte of a text at an index refuses a standard
+/// algorithm that reads one with (SCE_FORGE.md §4.12): the words of the
+/// generator's own refusal, asked of the list that says which lanes read one,
+/// or `None` on a lane that reads one. No exception is written for such a
+/// document, so a lane that joins the list is held to it the day it joins.
+fn text_byte_read_refusal(language: Language) -> Option<String> {
+    if ALGORITHM_TEXT_BYTE_READ_BACKENDS.contains(&language) {
+        return None;
+    }
+    Some(format!(
+        "a byte of a text read at an index, on the {} lane",
+        language.canonical_name()
+    ))
+}
+
+/// A standard generic: its file and the arguments it is checked and generated
+/// under.
 struct Generic {
     document: PathBuf,
-    name: String,
     arguments: Arguments,
 }
 
@@ -185,17 +201,9 @@ fn as_generic(document: &Path) -> Option<Result<Generic, String>> {
     Some(
         type_param::arguments_from_flags(&[], &bounds, &[]).map(|arguments| Generic {
             document: document.to_path_buf(),
-            name: parsed.document.name().to_string(),
             arguments,
         }),
     )
-}
-
-/// What a lane that generates no instance refuses a generic named `name`
-/// with (docs/adr/0166, D1 and step 5): the words of
-/// [`instance::unit_not_generated`], which names the generic before the lane.
-fn generic_refusal(name: &str) -> String {
-    format!("`{name}` is generic (docs/adr/0166, D1)")
 }
 
 /// The check's verdict on `document` for `language`, pushed onto `failures`
@@ -222,6 +230,11 @@ fn judge_check(
             ));
         }
         return;
+    }
+    if let Some(words) = text_byte_read_refusal(language) {
+        if !check.passed() && said.iter().all(|message| message.contains(&words)) {
+            return;
+        }
     }
     match (check.passed(), exception_for(&rel, language)) {
         (true, None) | (false, Some(_)) => {}
@@ -253,6 +266,9 @@ fn judge_generation(
     match compile_forge_file(document, language, &[], options) {
         Ok(output) if output.files.iter().any(|(_, text)| !text.trim().is_empty()) => {}
         Ok(_) => failures.push(format!("{name}: {rel} generated no code")),
+        Err(refused)
+            if text_byte_read_refusal(language)
+                .is_some_and(|words| refused.to_string().contains(&words)) => {}
         Err(refused) => failures.push(format!("{name}: {rel} is refused by generate: {refused}")),
     }
 }
@@ -293,7 +309,6 @@ fn every_standard_algorithm_checks_and_generates_on_every_algorithm_backend() {
         }
     }
     for &language in &languages {
-        let name = language.canonical_name();
         let options = options_for(language);
         // The check, as a consumer that regenerates the library asks it: one
         // verdict per document, in the order given.
@@ -305,9 +320,8 @@ fn every_standard_algorithm_checks_and_generates_on_every_algorithm_backend() {
         for document in &written {
             judge_generation(document, language, &options, &mut failures);
         }
-        // Each generic as the instance its arguments make, on a lane that
-        // generates one, and refused as generic on every other.
-        let generated = instance::generates_instances(HostLane::Generated(language));
+        // Each generic as the instance its arguments make, which every lane
+        // generates (docs/adr/0166, step 5).
         for generic in &generics {
             let _arguments = type_param::scope(&generic.arguments);
             let document = generic.document.as_path();
@@ -318,35 +332,8 @@ fn every_standard_algorithm_checks_and_generates_on_every_algorithm_backend() {
                 &options,
             )
             .remove(0);
-            if generated {
-                judge_check(document, language, &check, &mut failures);
-                judge_generation(document, language, &options, &mut failures);
-                continue;
-            }
-            let rel = under_stdlib(document);
-            let words = generic_refusal(&generic.name);
-            let said: Vec<&str> = check
-                .diagnostics
-                .iter()
-                .map(|d| d.message.as_str())
-                .collect();
-            if check.passed() || !said.iter().any(|message| message.contains(&words)) {
-                failures.push(format!(
-                    "{name}: {rel} is generic, and {name} generates no instance, and the check \
-                     does not refuse it as generic: {}",
-                    said.join("; ")
-                ));
-            }
-            match compile_forge_file(document, language, &[], &options) {
-                Err(refused) if refused.to_string().contains(&words) => {}
-                Err(refused) => failures.push(format!(
-                    "{name}: {rel} is generic, and generate refuses it for another reason: \
-                     {refused}"
-                )),
-                Ok(_) => failures.push(format!(
-                    "{name}: {rel} is generic, and {name} generated its instance"
-                )),
-            }
+            judge_check(document, language, &check, &mut failures);
+            judge_generation(document, language, &options, &mut failures);
         }
     }
     assert!(
