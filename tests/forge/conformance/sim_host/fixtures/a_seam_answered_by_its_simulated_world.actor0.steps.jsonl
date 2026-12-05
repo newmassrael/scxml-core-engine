@@ -1,0 +1,5 @@
+{"kind": "start", "entered": ["idle"], "configuration": ["idle"]}
+{"kind": "external", "event": "go", "fired": [{"source": "idle", "index": 0}], "exited": ["idle"], "entered": ["first"], "configuration": ["first"]}
+{"kind": "external", "event": "done.invoke.one", "fired": [{"source": "first", "index": 1}], "exited": ["first"], "entered": ["second"], "configuration": ["second"]}
+{"kind": "external", "event": "done.invoke.two", "fired": [{"source": "second", "index": 0}], "exited": ["second"], "entered": ["set"], "configuration": ["set"]}
+{"kind": "stop", "exited": ["set"], "outcome": "set"}

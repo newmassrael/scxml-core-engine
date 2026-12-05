@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  What the seam latch.scxml beside it answers of an attempt to set its latch
+  (the simulation hosts' conformance kit, kit.json beside this file;
+  docs/adr/0178, D6): the latch was set, or it was held already.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum"
+       name="latch_outcome"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="set" value="0"/>
+      <sce:variant name="busy" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

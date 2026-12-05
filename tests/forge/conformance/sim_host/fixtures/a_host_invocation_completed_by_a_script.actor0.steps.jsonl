@@ -1,0 +1,4 @@
+{"kind": "start", "entered": ["idle"], "configuration": ["idle"]}
+{"kind": "external", "event": "go", "fired": [{"source": "idle", "index": 0}], "exited": ["idle"], "entered": ["working"], "configuration": ["working"]}
+{"kind": "external", "event": "done.invoke.job", "fired": [{"source": "working", "index": 0}], "exited": ["working"], "entered": ["completed"], "configuration": ["completed"]}
+{"kind": "stop", "exited": ["completed"], "outcome": "completed"}

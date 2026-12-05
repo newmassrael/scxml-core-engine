@@ -1,0 +1,2 @@
+{"kind": "start", "entered": ["idle"], "configuration": ["idle"]}
+{"kind": "external", "event": "go", "fired": [{"source": "idle", "index": 0}], "exited": ["idle"], "entered": ["first"], "configuration": ["first"]}

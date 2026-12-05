@@ -1,5 +1,5 @@
 {
-  "about": "The conformance kit of the simulation hosts (docs/adr/0178, D8): every lane's host runs each deployment here under each run's seed or script and must write the run's schedule byte for byte (`schedule`, sce-sim-schedule.v1, laid out as docs/SCE_SIM_HOST.md section 7 fixes) and each machine's steps (`traces`: a JSON Lines file of the steps the machine's trace port was told, each on a line of its own as the run trace format of docs/adr/0115 D8 lays a step out). `generator` holds the vectors of SplitMix64, of a number below n and of pct's priorities and change points (docs/SCE_SIM_HOST.md sections 1 and 4); a 64-bit value is sixteen lowercase hexadecimal digits. A deployment lists its actors in the order the host numbers them, machines first, so a machine's actor number is the session a poster's input names; `capacity` is each machine's inbox, `start_ms` the instant the host's clock starts at, and each machine is the document beside this file it names, generated with the sce-static data model. A poster's inputs are events by name with no data, posted through the session's handle in the order listed. A run's `bounds` are those docs/SCE_SIM_HOST.md section 5 names (`steps`, `entries`, `time_ms`, `machine_steps`); one left out is none, and `machine_steps` is then 10000. A run gives a `strategy` or a `script`, a schedule whose entries the host replays. The schedule of a run under a strategy, replayed as a script under the run's bounds, must be written again with the strategy `{\"kind\": \"script\"}`, and with its end where that end is `quiescent`, `loop` or a bound of `steps` or `entries`, any other end being `script_end` (docs/SCE_SIM_HOST.md section 6), and each machine's trace the same. Every file a run names is under `fixtures/`, relative to this file.",
+  "about": "The conformance kit of the simulation hosts (docs/adr/0178, D8): every lane's host runs each deployment here under each run's seed or script and must write the run's schedule byte for byte (`schedule`, sce-sim-schedule.v1, laid out as docs/SCE_SIM_HOST.md section 7 fixes) and each machine's steps (`traces`: a JSON Lines file of the steps the machine's trace port was told, each on a line of its own as the run trace format of docs/adr/0115 D8 lays a step out). `generator` holds the vectors of SplitMix64, of a number below n and of pct's priorities and change points (docs/SCE_SIM_HOST.md sections 1 and 4); a 64-bit value is sixteen lowercase hexadecimal digits. A deployment lists its actors in the order the host numbers them, machines first, then posters, then invocation actors, so a machine's actor number is the session a poster's input and an invocation actor name; `lanes`, where a deployment gives it, names the lanes whose hosts run it, and every lane's does where it gives none; `capacity` is each machine's inbox, `start_ms` the instant the host's clock starts at, and each machine is the document beside this file it names, generated with the sce-static data model. A poster's inputs are events by name with no data, posted through the session's handle in the order listed. A machine that calls a seam is run over the seam's simulated world (docs/adr/0178, D6; docs/SCE_SIM_HOST.md section 2.4), its body answering each operation with what the world answers its one call, and a machine's `serves` names the invocation types its host serves it; an invocation actor ends the invocations of its `type` its `session` runs, each with one of its `completions`, an `outcome` of `done` or `failed` and the `data` the ending carries (section 2.5). A run's `bounds` are those docs/SCE_SIM_HOST.md section 5 names (`steps`, `entries`, `time_ms`, `machine_steps`); one left out is none, and `machine_steps` is then 10000. A run gives a `strategy` or a `script`, a schedule whose entries the host replays. The schedule of a run under a strategy, replayed as a script under the run's bounds, must be written again with the strategy `{\"kind\": \"script\"}`, and with its end where that end is `quiescent`, `loop` or a bound of `steps` or `entries`, any other end being `script_end` (docs/SCE_SIM_HOST.md section 6), and each machine's trace the same. Every file a run names is under `fixtures/`, relative to this file.",
   "version": 1,
   "generator": {
     "draws": [
@@ -229,6 +229,72 @@
               "input": 0,
               "session": 0,
               "event": "spin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a_seam_with_a_simulated_world",
+      "lanes": [
+        "rust"
+      ],
+      "capacity": 2,
+      "start_ms": 0,
+      "actors": [
+        {
+          "kind": "machine",
+          "document": "sim_latch.scxml"
+        },
+        {
+          "kind": "poster",
+          "inputs": [
+            {
+              "input": 0,
+              "session": 0,
+              "event": "go"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a_host_invocation_ended_by_the_host",
+      "lanes": [
+        "rust"
+      ],
+      "capacity": 2,
+      "start_ms": 0,
+      "actors": [
+        {
+          "kind": "machine",
+          "document": "sim_job.scxml",
+          "serves": [
+            "x-sim-job"
+          ]
+        },
+        {
+          "kind": "poster",
+          "inputs": [
+            {
+              "input": 0,
+              "session": 0,
+              "event": "go"
+            }
+          ]
+        },
+        {
+          "kind": "invocation",
+          "session": 0,
+          "type": "x-sim-job",
+          "completions": [
+            {
+              "outcome": "done",
+              "data": "{}"
+            },
+            {
+              "outcome": "failed",
+              "data": "\"refused\""
             }
           ]
         }
@@ -476,6 +542,68 @@
         {
           "actor": 1,
           "steps": "fixtures/time_before_anything_is_due.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "a_seam_answered_by_its_simulated_world",
+      "about": "The machine calls its seam twice, and the seam's simulated world answers each call with one of the two answers its postcondition admits, drawn from the seed within the machine's step and written after it: busy first, then set.",
+      "deployment": "a_seam_with_a_simulated_world",
+      "strategy": {
+        "kind": "uniform",
+        "seed": "0000000000000000"
+      },
+      "bounds": {},
+      "schedule": "fixtures/a_seam_answered_by_its_simulated_world.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/a_seam_answered_by_its_simulated_world.actor0.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "a_world_answer_its_contract_does_not_admit",
+      "about": "A script that answers the machine's world call with an answer the call's postcondition does not admit, the latch left free where the world answers set, is refused at that entry, by name: the machine's step is taken and counted, and neither it nor its call is written.",
+      "deployment": "a_seam_with_a_simulated_world",
+      "script": "fixtures/a_world_answer_its_contract_does_not_admit.script.json",
+      "bounds": {},
+      "schedule": "fixtures/a_world_answer_its_contract_does_not_admit.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/a_world_answer_its_contract_does_not_admit.actor0.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "a_host_invocation_ended_by_the_host",
+      "about": "The machine's invocation runs until the invocation actor ends it, with one of its two completions drawn from the seed: it fails, and the machine ends in failed.",
+      "deployment": "a_host_invocation_ended_by_the_host",
+      "strategy": {
+        "kind": "uniform",
+        "seed": "0000000000000000"
+      },
+      "bounds": {},
+      "schedule": "fixtures/a_host_invocation_ended_by_the_host.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/a_host_invocation_ended_by_the_host.actor0.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "a_host_invocation_completed_by_a_script",
+      "about": "A script ends the machine's invocation with the completion the seed did not draw: it completes, and the machine ends in completed.",
+      "deployment": "a_host_invocation_ended_by_the_host",
+      "script": "fixtures/a_host_invocation_completed_by_a_script.script.json",
+      "bounds": {},
+      "schedule": "fixtures/a_host_invocation_completed_by_a_script.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/a_host_invocation_completed_by_a_script.actor0.steps.jsonl"
         }
       ]
     }

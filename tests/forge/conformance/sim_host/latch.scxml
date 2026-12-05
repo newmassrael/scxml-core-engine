@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A seam of the simulation hosts' conformance kit (kit.json beside this file;
+  docs/adr/0178, D6): a latch the world below it holds. Its world call attempt
+  sets the latch, and answers set, or leaves it as it was, and answers busy;
+  which one is the world's choice, and a run of the kit answers it from the
+  seam's simulated world, which the host chooses for. Its operation try_set
+  attempts once and answers what the world answered.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="latch">
+  <sce:import kind="enum" src="latch_outcome.scxml" as="latch_outcome"/>
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="held" type="bool" initial="false"/>
+    </sce:world-state>
+    <sce:call name="attempt" result="enum:latch_outcome">
+      <sce:ensure cond="result === latch_outcome.set ? held : held === old(held)"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="try_set" result="enum:latch_outcome"/>
+</scxml>

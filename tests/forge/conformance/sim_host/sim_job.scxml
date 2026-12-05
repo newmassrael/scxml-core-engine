@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine of the simulation hosts' conformance kit (kit.json beside this
+  file; docs/adr/0178) that waits on a host invocation. `go` takes it to
+  `working`, which invokes a job of the type x-sim-job, a type the host
+  serves it; the invocation runs until the host ends it, and the machine ends
+  in `completed` when it completed and in `failed` when it failed. Which
+  of the two is the host's choice, made by an invocation actor of the
+  deployment and written in its schedule (docs/SCE_SIM_HOST.md section 2.5).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0"
+       name="sim_job"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="working"/>
+  </state>
+  <state id="working">
+    <invoke type="x-sim-job" id="job"/>
+    <transition event="done.invoke.job" target="completed"/>
+    <transition event="error.invoke.job" target="failed"/>
+  </state>
+  <final id="completed"/>
+  <final id="failed"/>
+</scxml>

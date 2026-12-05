@@ -21,6 +21,12 @@
 // opens with inner attributes and doc comments, which `include!` cannot take, so each
 // is declared as a module by `#[path]`.
 //
+// The machines of the simulation hosts' conformance kit are read from the kit, as
+// the shared documents are from their directory: a machine that calls a seam is
+// generated with the seam's unit and the seam's simulated world beside it
+// (docs/adr/0178, D6), and a machine whose host serves it an invocation type with
+// that type declared (docs/SCE_SIM_HOST.md section 2.5).
+//
 // The world runs on an application processor, as a server and the devices of
 // people do, so every machine is built for the class `ap` (docs/adr/0086,
 // section 16.3): each text, byte string, list and map it holds grows on the heap
@@ -69,7 +75,31 @@ const STATECHARTS: &[&str] = &[
     // were written of.
     "../../../tests/forge/conformance/sim_host/sim_door.scxml",
     "../../../tests/forge/conformance/sim_host/sim_spin.scxml",
+    "../../../tests/forge/conformance/sim_host/sim_latch.scxml",
+    "../../../tests/forge/conformance/sim_host/sim_latch_at_start.scxml",
 ];
+
+/// The seam the kit's machines call and the enumeration it answers with,
+/// generated beside them as the documents of [`FORGE`] are. Kept apart from
+/// [`FORGE`], whose documents the builds of the to-do list with other bounds
+/// are made of, and which the kit is no part of.
+const KIT_FORGE: &[&str] = &[
+    "../../../tests/forge/conformance/sim_host/latch_outcome.scxml",
+    "../../../tests/forge/conformance/sim_host/latch.scxml",
+];
+
+/// The seams of [`KIT_FORGE`] whose simulated world (docs/adr/0178, D6) the
+/// kit's machines that call them are run over, each written beside the seam's
+/// own unit.
+const KIT_SIMULATED: &[&str] = &["../../../tests/forge/conformance/sim_host/latch.scxml"];
+
+/// The machine of the kit whose host serves it an invocation type, which a
+/// machine's build declares (`compile_scxml_with_host_processors`), with the
+/// types it is served.
+const KIT_SERVED: &[(&str, &[&str])] = &[(
+    "../../../tests/forge/conformance/sim_host/sim_job.scxml",
+    &["x-sim-job"],
+)];
 
 /// The algorithms and record schemas the statecharts import, the standard ones from
 /// the library of this repository and the others from `machines/`. A statechart is
@@ -146,13 +176,26 @@ const FORGE: &[&str] = &[
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    for document in STATECHARTS.iter().chain(FORGE) {
+    for document in STATECHARTS
+        .iter()
+        .chain(FORGE)
+        .chain(KIT_FORGE)
+        .chain(KIT_SERVED.iter().map(|(document, _)| document))
+    {
         println!("cargo:rerun-if-changed={document}");
     }
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR");
 
     generate_forge(FORGE, Path::new(&out_dir));
+    generate_forge(KIT_FORGE, Path::new(&out_dir));
+    for seam in KIT_SIMULATED {
+        generate_simulated_world(seam, Path::new(&out_dir));
+    }
     sce_build::compile_scxml_for_class(STATECHARTS, PlatformClass::Ap);
+    for (document, types) in KIT_SERVED {
+        let types: Vec<String> = types.iter().map(|served| served.to_string()).collect();
+        sce_build::compile_scxml_with_host_processors(&[*document], &[], &types);
+    }
 
     // The to-do list again, built with its bounds moved (`sce:limit`), each build in a
     // directory of its own and mounted as a module of its own: a machine and the
@@ -212,6 +255,21 @@ fn generate_forge(documents: &[&str], out_dir: &Path) {
                 .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
         }
     }
+}
+
+/// The simulated world of the seam `document` (docs/adr/0178, D6), written into
+/// `out_dir` beside the seam's own unit, which [`generate_forge`] writes.
+fn generate_simulated_world(document: &str, out_dir: &Path) {
+    let path = Path::new(document);
+    let name = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .expect("a document has a name");
+    let code = sce_build::seam_sim_world_file(path, &[], &ForgeCompileOptions::default())
+        .unwrap_or_else(|e| panic!("the simulated world of {document}: {e}"))
+        .unwrap_or_else(|| panic!("{document} is no seam"));
+    let target = out_dir.join(sce_build::seam_sim_world_name(name));
+    std::fs::write(&target, code).unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
 }
 
 /// Whether the to-do list's build needs `document`: the sheet, the registers of a

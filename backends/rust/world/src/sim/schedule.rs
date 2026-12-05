@@ -16,9 +16,10 @@ pub const FORMAT: &str = "sce-sim-schedule";
 /// The version of the schedule this host writes and reads.
 pub const SCHEDULE_VERSION: u64 = 1;
 
-/// The kinds of a step: the rows of docs/adr/0178, D2. This host takes the
-/// first three; the others are the rows whose hosts come in that record's later
-/// order steps, which a script may name and is refused for.
+/// The kinds of a step: the rows of docs/adr/0178, D2. This host takes a
+/// machine's step, a door's, the clock's, a world call's answer and a host
+/// invocation's ending; the others are the rows whose hosts come in that
+/// record's later order steps, which a script may name and is refused for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     /// A machine's macrostep.
@@ -119,7 +120,7 @@ pub enum DoorAction {
 
 /// One entry of a script, as a host replays it: what a schedule's entry names
 /// of its step, without what the host wrote beside it (`offered`, `told`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Entry {
     /// A step of the machine `actor`.
     Machine {
@@ -144,9 +145,28 @@ pub enum Entry {
         /// The instant it moved to.
         to_ms: u64,
     },
+    /// The answer of a world call a simulated world made within the step of
+    /// the machine `actor` (section 2.4).
+    WorldCall {
+        /// The machine, by its actor number.
+        actor: usize,
+        /// The seam's contract module.
+        module: String,
+        /// The call, by the name its document gives it.
+        action: String,
+        /// The answer: the JSON text of the entry's `args`.
+        answer: String,
+    },
+    /// The ending of a host invocation, a step of the invocation actor
+    /// `actor` (section 2.5).
+    HostInvocation {
+        /// The invocation actor, by its actor number.
+        actor: usize,
+        /// The invocation, and how it ended.
+        ending: InvocationEnding,
+    },
     /// A step of a kind whose host comes in a later order step of
-    /// docs/adr/0178 (a link, a Mesh binding, a world call, an upcall, a host
-    /// invocation).
+    /// docs/adr/0178 (a link, a Mesh binding, an upcall).
     Other {
         /// Its kind.
         kind: Kind,
@@ -215,12 +235,8 @@ fn push_offered(out: &mut String, actors: u64, alternatives: u64) {
     out.push('}');
 }
 
-/// The entry of a machine's step, chosen among `actors` runnable actors.
-pub(crate) fn machine_entry(actor: usize, actors: u64, told: &[Told]) -> String {
-    let mut out = String::from("{\"kind\": \"machine\", \"actor\": ");
-    out.push_str(&actor.to_string());
-    out.push_str(", \"module\": \"AppendixD\", \"action\": \"Macrostep\", \"args\": {}");
-    push_offered(&mut out, actors, 1);
+/// What a step told, as the member `told` of its entry.
+fn push_told(out: &mut String, told: &[Told]) {
     out.push_str(", \"told\": [");
     for (at, item) in told.iter().enumerate() {
         if at > 0 {
@@ -236,8 +252,103 @@ pub(crate) fn machine_entry(actor: usize, actors: u64, told: &[Told]) -> String 
             Told::End => out.push_str("{\"action\": \"End\"}"),
         }
     }
-    out.push_str("]}");
+    out.push(']');
+}
+
+/// The entry of a machine's step, chosen among `actors` runnable actors.
+pub(crate) fn machine_entry(actor: usize, actors: u64, told: &[Told]) -> String {
+    let mut out = String::from("{\"kind\": \"machine\", \"actor\": ");
+    out.push_str(&actor.to_string());
+    out.push_str(", \"module\": \"AppendixD\", \"action\": \"Macrostep\", \"args\": {}");
+    push_offered(&mut out, actors, 1);
+    push_told(&mut out, told);
+    out.push('}');
     out
+}
+
+/// The entry of the answer `answer`, the text a simulated world wrote of it,
+/// to the world call `action` of the contract module `module`, made within
+/// the step of the machine `actor` and chosen among `alternatives` answers
+/// the call's postcondition admits (section 2.4).
+pub(crate) fn world_call_entry(
+    actor: usize,
+    module: &str,
+    action: &str,
+    answer: &str,
+    alternatives: u64,
+) -> String {
+    let mut out = String::from("{\"kind\": \"world_call\", \"actor\": ");
+    out.push_str(&actor.to_string());
+    out.push_str(", \"module\": ");
+    push_text(&mut out, module);
+    out.push_str(", \"action\": ");
+    push_text(&mut out, action);
+    out.push_str(", \"args\": ");
+    out.push_str(answer);
+    push_offered(&mut out, 1, alternatives);
+    out.push('}');
+    out
+}
+
+/// A host invocation's ending, as its entry names it (section 2.5).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InvocationEnding {
+    /// The machine that runs the invocation, by its actor number.
+    pub session: usize,
+    /// The type its `<invoke>` names.
+    pub processor_type: String,
+    /// The invocation's id.
+    pub invoke: String,
+    /// Whether it completed (`Complete`) or failed (`Fail`).
+    pub done: bool,
+    /// The `_event.data` of the event it ends with.
+    pub data: String,
+}
+
+/// The entry of the invocation actor `actor`'s step, which ended an
+/// invocation as `ending` says, chosen among `actors` runnable actors and
+/// `alternatives` alternatives of the step, and what the machine's door told
+/// during it.
+pub(crate) fn host_invocation_entry(
+    actor: usize,
+    ending: &InvocationEnding,
+    actors: u64,
+    alternatives: u64,
+    told: &[Told],
+) -> String {
+    let mut out = String::from("{\"kind\": \"host_invocation\", \"actor\": ");
+    out.push_str(&actor.to_string());
+    out.push_str(", \"module\": \"HostInvocation\", \"action\": ");
+    out.push_str(if ending.done {
+        "\"Complete\""
+    } else {
+        "\"Fail\""
+    });
+    out.push_str(", \"args\": {\"session\": ");
+    out.push_str(&ending.session.to_string());
+    out.push_str(", \"type\": ");
+    push_text(&mut out, &ending.processor_type);
+    out.push_str(", \"invoke\": ");
+    push_text(&mut out, &ending.invoke);
+    out.push_str(", \"data\": ");
+    push_text(&mut out, &ending.data);
+    out.push('}');
+    push_offered(&mut out, actors, alternatives);
+    push_told(&mut out, told);
+    out.push('}');
+    out
+}
+
+/// Whether the answer a script names, `scripted`, is the answer `offered`:
+/// the same JSON value, whatever the order of its members.
+pub(crate) fn same_answer(offered: &str, scripted: &str) -> bool {
+    match (
+        serde_json::from_str::<Value>(offered),
+        serde_json::from_str::<Value>(scripted),
+    ) {
+        (Ok(offered), Ok(scripted)) => offered == scripted,
+        _ => false,
+    }
 }
 
 /// The entry of a poster's door step, of the input `input` to the machine
@@ -381,8 +492,36 @@ fn read_entry(entry: &Value) -> Option<Entry> {
     match kind {
         Kind::Machine => Some(Entry::Machine { actor }),
         Kind::Door => read_door(actor, action?, args),
+        Kind::WorldCall => Some(Entry::WorldCall {
+            actor,
+            module: entry.get("module")?.as_str()?.to_string(),
+            action: action?.to_string(),
+            answer: Value::Object(args.clone()).to_string(),
+        }),
+        Kind::HostInvocation => read_host_invocation(actor, action?, args),
         _ => Some(Entry::Other { kind, actor }),
     }
+}
+
+/// A host invocation's entry of the invocation actor `actor`, whose action
+/// is `action`.
+fn read_host_invocation(actor: usize, action: &str, args: &Map<String, Value>) -> Option<Entry> {
+    let done = match action {
+        "Complete" => true,
+        "Fail" => false,
+        _ => return None,
+    };
+    let text = |name: &str| args.get(name).and_then(Value::as_str).map(str::to_string);
+    Some(Entry::HostInvocation {
+        actor,
+        ending: InvocationEnding {
+            session: read_index(args.get("session"))?,
+            processor_type: text("type")?,
+            invoke: text("invoke")?,
+            done,
+            data: text("data")?,
+        },
+    })
 }
 
 /// A door entry of the poster `actor`, whose action is `action`.

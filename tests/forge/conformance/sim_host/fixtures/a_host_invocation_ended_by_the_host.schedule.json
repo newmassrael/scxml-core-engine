@@ -1,0 +1,14 @@
+{
+  "format": "sce-sim-schedule",
+  "version": 1,
+  "deployment": "a_host_invocation_ended_by_the_host",
+  "strategy": {"kind": "uniform", "seed": "0000000000000000"},
+  "entries": [
+    {"kind": "door", "actor": 1, "module": "InboxService", "action": "Begin", "args": {"session": 0, "input": 0, "door": "handle"}, "offered": {"actors": 1, "alternatives": 1}},
+    {"kind": "door", "actor": 1, "module": "InboxService", "action": "Post", "args": {"session": 0, "input": 0, "door": "handle", "outcome": "taken"}, "offered": {"actors": 1, "alternatives": 1}},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "Enter", "input": 0}]},
+    {"kind": "host_invocation", "actor": 2, "module": "HostInvocation", "action": "Fail", "args": {"session": 0, "type": "x-sim-job", "invoke": "job", "data": "\"refused\""}, "offered": {"actors": 1, "alternatives": 2}, "told": [{"action": "Own"}]},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "End"}]}
+  ],
+  "end": {"reason": "quiescent"}
+}

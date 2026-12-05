@@ -1042,9 +1042,9 @@ fn every_schedule_the_sim_host_kit_holds_is_a_behaviour_of_its_promise() {
         .into_iter()
         .filter(|path| !path.ends_with(NOT_A_BEHAVIOUR))
         .collect();
-    // Twelve runs, five of them from a script, less the one refused below.
+    // Sixteen runs, seven of them from a script, less the one refused below.
     assert!(
-        schedules.len() >= 16,
+        schedules.len() >= 22,
         "the kit named only {} schedules",
         schedules.len()
     );

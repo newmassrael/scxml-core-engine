@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine of the simulation hosts' conformance kit (kit.json beside this
+  file; docs/adr/0178, D6) that calls the seam latch.scxml beside it as it
+  starts. A start is no step of a run and no entry is written of it, so a
+  world call made in it has no entry a script could name, and a host takes no
+  machine whose start calls a simulated world (docs/SCE_SIM_HOST.md section
+  2.4). No deployment of the kit runs it: each lane's host test adds it and is
+  refused.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="sim_latch_at_start"
+       initial="asking"
+       datamodel="sce-static">
+  <sce:import kind="seam" src="latch.scxml" as="latch"/>
+  <sce:import kind="enum" src="latch_outcome.scxml" as="latch_outcome"/>
+  <state id="asking">
+    <invoke type="sce:seam" id="one" sce:operation="latch.try_set"/>
+    <transition event="done.invoke.one" cond="_event.data.result === latch_outcome.set" target="set"/>
+    <transition event="done.invoke.one" target="busy"/>
+  </state>
+  <final id="set"/>
+  <final id="busy"/>
+</scxml>

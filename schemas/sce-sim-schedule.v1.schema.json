@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-sim-schedule.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE simulation schedule (wire schema v1)",
-  "description": "The schedule a lane's simulation host writes of every run it makes (docs/adr/0178, D3): the deployment it ran, where its choices came from (a seed under a strategy, or a script), one entry per step it took, each naming its kind, its actor, the promise or contract module whose action it is, the action and its arguments (D2), and how the run ended (D4). A schedule is also a script: a host replays its entries. Its text is laid out as docs/SCE_SIM_HOST.md section 7 fixes, so two lanes' schedules of one run are the same bytes, and the generator, the strategies and the order of draws are that document's. Its producers are backends/c/sim/src/sim.c, the C11 host, and backends/rust/world/src/sim.rs, the Rust host, each held to the hosts' conformance kit (tests/forge/conformance/sim_host/kit.json). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy.",
+  "description": "The schedule a lane's simulation host writes of every run it makes (docs/adr/0178, D3): the deployment it ran, where its choices came from (a seed under a strategy, or a script), one entry per step it took and per world call a machine's step made, each naming its kind, its actor, the promise or contract module whose action it is, the action and its arguments (D2), and how the run ended (D4). A schedule is also a script: a host replays its entries. Its text is laid out as docs/SCE_SIM_HOST.md section 7 fixes, so two lanes' schedules of one run are the same bytes, and the generator, the strategies and the order of draws are that document's. Its producers are backends/c/sim/src/sim.c, the C11 host, and backends/rust/world/src/sim.rs, the Rust host, each held to the hosts' conformance kit (tests/forge/conformance/sim_host/kit.json). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -128,7 +128,7 @@
       }
     },
     "Told": {
-      "description": "What the door told the host during a machine's step, in order: an input the inbox held entered the external queue (`Enter`), an event of the machine's own entered it (`Own`), the machine's run ended (`End`). The actions of docs/formal/InboxService.tla of the same names; `Enter` there may take several at once.",
+      "description": "What the door told the host during a machine's step, or during an invocation actor's step that ended an invocation of the machine, in order: an input the inbox held entered the external queue (`Enter`), an event of the machine's own entered it (`Own`), the machine's run ended (`End`). The actions of docs/formal/InboxService.tla of the same names; `Enter` there may take several at once.",
       "oneOf": [
         {
           "type": "object",
@@ -383,7 +383,123 @@
           }
         },
         {
-          "description": "The rows of docs/adr/0178 D2 whose hosts come in its later order steps: a link's delivery, loss, duplicate or reordering (LinkChannel.tla), a Mesh binding's network event, a world call's answer, a world's upcall and a host invocation's completion. Their modules, actions and arguments are fixed when each lands; no host writes them yet.",
+          "description": "A world call's answer (docs/SCE_SIM_HOST.md section 2.4): a call the machine `actor`'s step made of a seam's simulated world, written after the machine's entry, in the order the calls were made, and the answer the world gave among those the call's postcondition admits. The module is the seam's contract module, the action the call's name in its document, and the arguments the answer: `result` when the call has one, then each field of the world state the call chose, by the names the document gives them. The call is no choice of actor, so it is chosen among one.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "actor",
+            "module",
+            "action",
+            "args",
+            "offered"
+          ],
+          "properties": {
+            "kind": {
+              "const": "world_call"
+            },
+            "actor": {
+              "$ref": "#/definitions/Count"
+            },
+            "module": {
+              "type": "string",
+              "minLength": 1
+            },
+            "action": {
+              "type": "string",
+              "minLength": 1
+            },
+            "args": {
+              "type": "object"
+            },
+            "offered": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Offered"
+                },
+                {
+                  "properties": {
+                    "actors": {
+                      "const": 1
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "description": "A host invocation's ending (docs/SCE_SIM_HOST.md section 2.5): the invocation actor `actor` ended the invocation `invoke` of the type `type` the machine `session` runs, with its completion (`Complete`, `done.invoke.<id>`) or its failure (`Fail`, `error.invoke.<id>`) carrying `data` as `_event.data`, and what the machine's door told meanwhile.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "actor",
+            "module",
+            "action",
+            "args",
+            "offered",
+            "told"
+          ],
+          "properties": {
+            "kind": {
+              "const": "host_invocation"
+            },
+            "actor": {
+              "$ref": "#/definitions/Count"
+            },
+            "module": {
+              "const": "HostInvocation"
+            },
+            "action": {
+              "enum": [
+                "Complete",
+                "Fail"
+              ]
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "session",
+                "type",
+                "invoke",
+                "data"
+              ],
+              "properties": {
+                "session": {
+                  "description": "The actor number of the machine that runs the invocation.",
+                  "$ref": "#/definitions/Count"
+                },
+                "type": {
+                  "description": "The type its `<invoke>` names.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "invoke": {
+                  "description": "The invocation's id.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "data": {
+                  "description": "The `_event.data` of the event it ends with, as its text.",
+                  "type": "string"
+                }
+              }
+            },
+            "offered": {
+              "$ref": "#/definitions/Offered"
+            },
+            "told": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Told"
+              }
+            }
+          }
+        },
+        {
+          "description": "The rows of docs/adr/0178 D2 whose hosts come in its later order steps: a link's delivery, loss, duplicate or reordering (LinkChannel.tla), a Mesh binding's network event and a world's upcall. Their modules, actions and arguments are fixed when each lands; no host writes them yet.",
           "type": "object",
           "additionalProperties": false,
           "required": [
@@ -399,9 +515,7 @@
               "enum": [
                 "link",
                 "mesh",
-                "world_call",
-                "upcall",
-                "host_invocation"
+                "upcall"
               ]
             },
             "actor": {

@@ -10,7 +10,10 @@
 //! one member of a schedule the kit holds at a time, and the schema refuses each.
 //!
 //! Whether a host writes those schedules is the host's own test's to say (the
-//! C11 host's: `c11_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script`).
+//! C11 host's: `c11_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script`;
+//! the Rust host's, which alone runs the kit's world calls and host
+//! invocations: `a_simulation_host_runs_a_deployment_from_a_seed_or_a_script` of
+//! `sce-rust-world`).
 
 use std::path::{Path, PathBuf};
 
@@ -124,10 +127,10 @@ fn every_schedule_the_kit_holds_validates_against_the_wire_schema() {
             problems.join("\n  "),
         );
     }
-    // Twelve runs at the kit's first entries, five of them from a script: a
+    // Sixteen runs at the kit's first entries, seven of them from a script: a
     // walk that found fewer stopped reading the kit.
     assert!(
-        named.len() >= 17,
+        named.len() >= 23,
         "the kit named only {} schedule file(s)",
         named.len()
     );
@@ -182,10 +185,10 @@ fn every_machine_step_the_kit_holds_is_a_step_of_the_run_trace_format() {
             "{KIT_DIR}/{file}: a machine's steps begin where it starts",
         );
     }
-    // A trace of each machine of each run: twenty-three at the kit's first
+    // A trace of each machine of each run: twenty-seven at the kit's first
     // entries.
     assert!(
-        named.len() >= 23,
+        named.len() >= 27,
         "the kit named only {} steps file(s)",
         named.len()
     );
@@ -316,6 +319,115 @@ fn the_schedule_schema_rejects_what_no_host_writes() {
     ];
     for (what, change) in cases {
         let broken = changed(&valid, change);
+        assert!(
+            !violations(&schema, &broken).is_empty(),
+            "the schedule schema admits {what}, which no host writes",
+        );
+    }
+}
+
+/// The entry of `kind` the schedule `schedule` holds first.
+fn first_entry_of(schedule: &Value, kind: &str) -> usize {
+    schedule["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .position(|e| e["kind"] == kind)
+        .unwrap_or_else(|| panic!("an entry of the kind {kind}"))
+}
+
+#[test]
+fn the_schedule_schema_rejects_a_world_call_or_an_ending_no_host_writes() {
+    let schema = schema();
+    let dir = repo_root().join(KIT_DIR);
+    // A run whose machine's steps call a seam's simulated world, and a run
+    // whose invocation actor ends the invocation its machine runs.
+    let seam =
+        read_json(&dir.join("fixtures/a_seam_answered_by_its_simulated_world.schedule.json"));
+    let ended = read_json(&dir.join("fixtures/a_host_invocation_ended_by_the_host.schedule.json"));
+    for control in [&seam, &ended] {
+        assert!(
+            violations(&schema, control).is_empty(),
+            "the control is not admitted, so no refusal below says anything about the change it makes",
+        );
+    }
+    let call = first_entry_of(&seam, "world_call");
+    let ending = first_entry_of(&ended, "host_invocation");
+
+    type Change = Box<dyn FnOnce(&mut Value)>;
+    let cases: Vec<(&str, &Value, Change)> = vec![
+        (
+            "a world call chosen among two actors",
+            &seam,
+            Box::new(move |s: &mut Value| {
+                s["entries"][call]["offered"]["actors"] = json!(2);
+            }),
+        ),
+        (
+            "a world call that tells what the door told",
+            &seam,
+            Box::new(move |s: &mut Value| {
+                s["entries"][call]["told"] = json!([{"action": "Own"}]);
+            }),
+        ),
+        (
+            "a world call of no module",
+            &seam,
+            Box::new(move |s: &mut Value| {
+                s["entries"][call]["module"] = json!("");
+            }),
+        ),
+        (
+            "an ending of no session",
+            &ended,
+            Box::new(move |s: &mut Value| {
+                s["entries"][ending]["args"]
+                    .as_object_mut()
+                    .expect("args")
+                    .remove("session");
+            }),
+        ),
+        (
+            "an ending that cancels",
+            &ended,
+            Box::new(move |s: &mut Value| {
+                s["entries"][ending]["action"] = json!("Cancel");
+            }),
+        ),
+        (
+            "an ending of the door's module",
+            &ended,
+            Box::new(move |s: &mut Value| {
+                s["entries"][ending]["module"] = json!("InboxService");
+            }),
+        ),
+        (
+            "an ending with an argument no host writes",
+            &ended,
+            Box::new(move |s: &mut Value| {
+                s["entries"][ending]["args"]["token"] = json!(1);
+            }),
+        ),
+        (
+            "an ending whose data is no text",
+            &ended,
+            Box::new(move |s: &mut Value| {
+                s["entries"][ending]["args"]["data"] = json!({});
+            }),
+        ),
+        (
+            "an ending that does not say what the door told",
+            &ended,
+            Box::new(move |s: &mut Value| {
+                s["entries"][ending]
+                    .as_object_mut()
+                    .expect("an entry")
+                    .remove("told");
+            }),
+        ),
+    ];
+    for (what, control, change) in cases {
+        let broken = changed(control, change);
         assert!(
             !violations(&schema, &broken).is_empty(),
             "the schedule schema admits {what}, which no host writes",

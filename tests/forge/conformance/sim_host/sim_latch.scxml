@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine of the simulation hosts' conformance kit (kit.json beside this
+  file; docs/adr/0178, D6) that calls the seam latch.scxml beside it. `go`
+  takes it to `first`, which tries to set the latch; where the world answers
+  busy it tries once more in `second`. It ends in `set` when an attempt set
+  the latch, and in `busy` when neither did. A run of the kit answers each
+  attempt from the seam's simulated world, so which final state it ends in is
+  the host's choice, written in its schedule.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="sim_latch"
+       initial="idle"
+       datamodel="sce-static">
+  <sce:import kind="seam" src="latch.scxml" as="latch"/>
+  <sce:import kind="enum" src="latch_outcome.scxml" as="latch_outcome"/>
+  <state id="idle">
+    <transition event="go" target="first"/>
+  </state>
+  <state id="first">
+    <invoke type="sce:seam" id="one" sce:operation="latch.try_set"/>
+    <transition event="done.invoke.one" cond="_event.data.result === latch_outcome.set" target="set"/>
+    <transition event="done.invoke.one" target="second"/>
+  </state>
+  <state id="second">
+    <invoke type="sce:seam" id="two" sce:operation="latch.try_set"/>
+    <transition event="done.invoke.two" cond="_event.data.result === latch_outcome.set" target="set"/>
+    <transition event="done.invoke.two" target="busy"/>
+  </state>
+  <final id="set"/>
+  <final id="busy"/>
+</scxml>

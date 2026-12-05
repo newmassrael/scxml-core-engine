@@ -63,8 +63,8 @@ of all draws are below it.
 ## 2. Actors and their steps
 
 A deployment orders its actors, and the host numbers them in that order from 0: the kit's deployments
-list their machines first and their posters after, so a machine's actor number is also the number a
-poster's input names it by (its *session*). An actor is **runnable** when it has a step to take at the
+list their machines first, their posters after them and their invocation actors last, so a machine's
+actor number is also the number a poster's input and an invocation actor name it by (its *session*). An actor is **runnable** when it has a step to take at the
 present instant.
 
 ### 2.1 A machine
@@ -115,6 +115,53 @@ earliest due instant (next-event time advance, Law and Kelton). That is no choic
 alternative, written as a `time` entry. A script may move the clock to any instant after the present one
 and no later than the earliest due instant.
 
+### 2.4 A world call
+
+A machine may call a seam (`<invoke type="sce:seam">`, `<sce:action>`) whose body runs over the seam's
+**simulated world** (ADR 0178 D6): the world the seam's contracts describe, generated from the seam's
+document beside its unit (`sce_build::seam_sim_world_file` writes `<seam>_sim_world.rs`). Each call the
+body makes of that world during the machine's step is a choice within the step, of one of the answers the
+call's postcondition admits:
+
+- **The answers.** The world tries the call's result, if it has one, and then each field of the world
+  state its postcondition names outside `old(...)`, in the order the document declares them. Each takes
+  the values of its type the contract module tries (ADR 0170 D4): `false` then `true`; the integers of
+  `IntValues` (`-1`, `0`, `1` and those the seam's initial values write, ascending) that the type
+  holds; the byte strings over the bytes `0` and `1` no longer than 2 and the type's bound, shortest
+  first and each length in the order of its bytes; for a fixed array, one such value in every element;
+  every variant of an enumeration, in the order its document declares them. After those come the call's
+  parameters of the same type and then the field's value before the call, each not among them yet. A
+  result that is a handle is a new one, numbered from 0 by the calls that gave one before it; an optional
+  handle is none, then a new one. The combinations are tried in that order, the result outermost, and the
+  answers are those for which the postcondition holds, in the order tried.
+- **The choice.** Under a seed, `below(number of answers)`, after the draws that chose the step (section
+  3) and in the order the calls are made. Under a script, the answer the script names (section 6).
+- **The entry.** Each call is written as a `world_call` entry after the machine's own entry, in the order
+  the calls were made (section 7). Its `args` is the answer: `result` first when the call has one, then
+  the fields in the order above, each with its value after the call; a boolean and an integer as JSON
+  writes them, a byte string as its bytes in lowercase hexadecimal, two digits each, a variant by the name
+  its document gives it, a handle as its number and a none as `null`.
+
+A call whose requirement does not hold, or whose postcondition no combination satisfies, stops the world:
+it is a fault of the body or of the contract, not a choice. A machine's start is no step and no entry is
+written of it, so a host refuses a machine whose start calls a simulated world.
+
+### 2.5 A host invocation
+
+A machine's `<invoke>` of a type the host serves it runs until an **invocation actor** ends it. The
+actor ends the invocations of one type of one machine (its session), each with one of the completions it
+holds: `done` or `failed`, with the `_event.data` the ending carries. It is runnable while its machine's
+run has not ended and the machine runs an invocation of its type: one the host's invoker was told the
+start of and not the cancel.
+
+Its step has an alternative for each invocation it may end with each of its completions: of `C`
+completions, in the order the deployment lists them, alternative `a` ends the invocation `a / C`, in the
+order they started, with the completion `a mod C`. The host ends it on the machine (`done.invoke.<id>` or
+`error.invoke.<id>` on its external queue), and what the machine's door tells meanwhile is written with
+the step, as section 2.1 says of a machine's: an input the inbox held that entered before the ending, as
+`Enter`, and the ending, as `Own`. The machine takes the event in a step of its own; the invocation
+actor's step is none of the machine's steps in a row (section 5).
+
 ## 3. A step: which actor, then which alternative
 
 Each step is chosen in two parts, and the draws are taken in this order:
@@ -126,8 +173,10 @@ Each step is chosen in two parts, and the draws are taken in this order:
    draw when it has one).
 
 The first part is the scheduling choice (ADR 0178 D2's first two rows); the second is the choice of what
-the step does where its promise leaves one (D2's later rows; here the door's `full`). PCT is defined
-over the first (Burckhardt et al. 2010 prioritize threads); the second is drawn uniformly under both.
+the step does where its promise leaves one (D2's later rows; here the door's `full` and the ending of
+an invocation). PCT is defined over the first (Burckhardt et al. 2010 prioritize threads); the second is
+drawn uniformly under both. The answers of a machine step's world calls are drawn after both, within the
+step (section 2.4).
 
 A `time` step draws nothing.
 
@@ -175,14 +224,16 @@ Before each step the host, in this order:
 2. **Quiescence.** No actor runnable, no entry due, and (for a script) no entry of the script left: the
    run ends `quiescent`.
 3. **A named bound.** The count of actor steps has reached `steps`, or the count of entries `entries`:
-   the run ends at that `bound`, which a verdict names and is neither a pass nor a failure.
+   the run ends at that `bound`, which a verdict names and is neither a pass nor a failure. A machine
+   step that made world calls writes an entry of each after its own (section 2.4), so a run may end with
+   more entries than `entries`: the bound is read before a step.
 4. **A script.** No entry of the script left: the run ends at `script_end`. Otherwise the entry is checked
    against what is offered (section 6) and taken, or the run ends `refused`; a `time` entry past
    `time_ms` ends the run at that bound.
 5. **A seed.** No actor runnable: the clock moves to the earliest due instant, unless it is past
    `time_ms`, where the run ends at that bound. Otherwise section 3 chooses the step.
 
-A bound of 0 is no bound. A machine step that tells the host more than the host has room to hold
+A bound of 0 is no bound. A machine step, or an invocation actor's, that tells the host more than the host has room to hold
 (`SCE_SIM_MAX_TOLD` in the C11 host, `TOLD_ROOM` or the room `Host::with_told_room` names in the Rust host;
 a lane names its own) ends the run at the bound `told`, with that limit; the step is counted and not written,
 since its entry would be incomplete. A machine that reads the wall clock ends the run as `wall_clock`: the
@@ -200,11 +251,15 @@ offered where it stands, or the run ends `refused`, naming the entry by its inde
 |---|---|
 | `no_such_actor` | names an actor the deployment does not have, or one of another kind than its own (a machine step of a poster) |
 | `actor_not_runnable` | names an actor that has no step to take |
-| `action_not_offered` | names an action, a session, an input or a door the actor's next step is not, or a kind of choice the deployment offers none of (a link where it has no link) |
-| `outcome_not_offered` | decides a post with an outcome no alternative gives there: `taken` where the inbox holds its capacity, `full` where the promise does not allow it, or a reason the door never gives |
+| `action_not_offered` | names an action, a session, an input or a door the actor's next step is not, or a kind of choice the deployment offers none of (a link where it has no link); a world call where no machine step made one, or of another machine, module or call than the one the step made, or another entry where the step made a call; the ending of an invocation the machine does not run, or of another session or type than the actor's |
+| `outcome_not_offered` | decides a post with an outcome no alternative gives there: `taken` where the inbox holds its capacity, `full` where the promise does not allow it, or a reason the door never gives; answers a world call with an answer its postcondition does not admit; ends an invocation with a completion the actor does not hold |
 | `time_not_offered` | moves the clock while an actor is runnable, or to an instant not after the present one or past the earliest due one, or where nothing is due |
 
-A replay draws nothing.
+A replay draws nothing. The world calls a machine's step makes are answered by the `world_call` entries
+that follow the machine's entry, one for each call in the order the calls are made, and the answer is the
+one whose `args` is the entry's as a JSON value (the order of its members aside). A refusal there, or the
+end of the script before a call is answered, ends the run `refused` naming the entry where the answer was
+looked for, or at `script_end`: the step is taken and counted, and neither it nor its calls are written.
 
 The schedule of a run under a seed, replayed under the run's bounds, is written again entry for entry,
 and each machine takes the same steps. Only two things differ. The strategy is `script`. And the end is
@@ -251,16 +306,20 @@ order written here.
 `{"kind": "uniform", "seed": "<16 hex>"}`, `{"kind": "pct", "seed": "<16 hex>", "depth": d, "steps": k}`,
 or `{"kind": "script"}`.
 
-**Entries**, one per step, each naming its kind, its actor, the promise or contract module whose action
-it is, the action and its arguments (ADR 0178 D2), and how many it was chosen among: `offered.actors`,
-the runnable actors (0 for time), and `offered.alternatives`, the chosen actor's alternatives.
+**Entries**, one per step and one per world call a machine's step made, each naming its kind, its actor,
+the promise or contract module whose action it is, the action and its arguments (ADR 0178 D2), and how
+many it was chosen among: `offered.actors`, the runnable actors (0 for time, 1 for a world call, which is
+no choice of actor), and `offered.alternatives`, the chosen actor's alternatives (for a world call, its
+answers).
 
 | Kind | Members |
 |---|---|
 | `machine` | `{"kind": "machine", "actor": a, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {...}, "told": [...]}`, each told `{"action": "Enter", "input": i}`, `{"action": "Own"}` or `{"action": "End"}` |
 | `door` | `{"kind": "door", "actor": a, "module": "InboxService", "action": "Begin", "args": {"session": s, "input": i, "door": "handle"}, "offered": {...}}`; a `Post` adds `"outcome": "taken"`, or `"outcome": "refused", "reason": "full"` (`ended` and `unknown` are the promise's other reasons, which a post through a handle to a runtime that never closes does not give) |
 | `time` | `{"kind": "time", "action": "Advance", "args": {"to_ms": t}, "offered": {"actors": 0, "alternatives": 1}}`: the clock is the host's own, no actor's and no module's |
-| `link`, `mesh`, `world_call`, `upcall`, `host_invocation` | `{"kind": ..., "actor": a, "module": "<module>", "action": "<action>", "args": {...}, "offered": {...}}`: the rows of ADR 0178 D2 whose hosts come in its later order steps; their modules, actions and arguments are fixed when each lands, and no host writes them yet |
+| `world_call` | `{"kind": "world_call", "actor": a, "module": "<contract module>", "action": "<call>", "args": {<answer>}, "offered": {"actors": 1, "alternatives": n}}`, after the entry of the machine `a`'s step that made the call (section 2.4): the module is the seam's contract module (`Latch` of the seam `latch`), the action the call's name in its document |
+| `host_invocation` | `{"kind": "host_invocation", "actor": a, "module": "HostInvocation", "action": "Complete", "args": {"session": s, "type": "<type>", "invoke": "<id>", "data": "<_event.data>"}, "offered": {...}, "told": [...]}`, or `"Fail"` for a failure (section 2.5); told as a machine step's |
+| `link`, `mesh`, `upcall` | `{"kind": ..., "actor": a, "module": "<module>", "action": "<action>", "args": {...}, "offered": {...}}`: the rows of ADR 0178 D2 whose hosts come in its later order steps; their modules, actions and arguments are fixed when each lands, and no host writes them yet |
 
 **End.** `{"reason": "quiescent"}`, `{"reason": "bound", "bound": "steps" | "entries" | "time_ms", "limit": n}`,
 `{"reason": "loop", "actor": a, "steps": n}`, `{"reason": "refused", "entry": e, "why": "<why>"}`,
@@ -268,7 +327,7 @@ the runnable actors (0 for time), and `offered.alternatives`, the chosen actor's
 
 ## 8. The door read against its promise
 
-A schedule's `door` entries and the `told` of its `machine` entries are, in order, a behaviour of
+A schedule's `door` entries and the `told` of its `machine` and `host_invocation` entries are, in order, a behaviour of
 `docs/formal/InboxService.tla` (ADR 0178 D7): `docs/formal/sim_schedule_inbox_service.json` maps each to
 the promise's action (`Begin`, `Post`, `Enter`, `Own`, `End`) and to the operation of an inbox history
 (`tests/forge/conformance/inbox_history.schema.json`) that `sce-codegen check-inbox-history` judges. The
@@ -277,6 +336,8 @@ mapping is the data the judge reads a schedule through: `sce-codegen formal sche
 it, and refuses one whose door is not a behaviour of the promise as `formal/schedule-not-a-behaviour` (ADR 0178,
 amendments A12 and A22). A run that ends `quiescent` is read as a whole run, every input a post took entered; a
 run that ends otherwise was cut short, and is read as the start of a run, which may end holding inputs it took.
+
+A `world_call` entry is no action of the promise, and the mapping passes over it.
 
 The told `Enter` of the promise may take several inputs at once, and a machine's step tells each input it took as
 an `Enter` of its own, in the order they entered: a run of them is one `Enter` of the promise.

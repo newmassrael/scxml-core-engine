@@ -8,7 +8,10 @@
 // The program reads the kit and builds each run's deployment from the kit's own
 // description: each machine the document it names (sim_door or sim_spin, beside
 // the kit, generated with the sce-static data model and built with its inbox and
-// trace ports on), each poster the inputs it lists. Then it holds:
+// trace ports on), each poster the inputs it lists. A deployment that names the
+// lanes whose hosts run it and not this one (a seam answered by its simulated
+// world, a host invocation, which this host does not have yet) is passed over
+// with its runs. Then it holds:
 //
 //   * the generator: every vector of SplitMix64, of a number below n and of
 //     pct's priorities and change points the kit holds, with the draws each
@@ -93,6 +96,9 @@ SCE_SIM_MACHINE_UNTIMED(sim_spin)
    seed: a walk that found fewer stopped reading the kit. */
 #define KIT_RUNS 12u
 #define KIT_SEEDED_RUNS 7u
+/* The lane this host is, as a deployment of the kit names the lanes whose hosts
+   run it. */
+#define LANE "c11"
 
 static int g_failures;
 
@@ -713,6 +719,26 @@ static bool find_deployment(sce_jv_t kit, const char *id, sce_jv_t *out) {
     return false;
 }
 
+/* Whether this host runs `deployment`: one that names its lanes names this
+   one. */
+static bool runs_here(sce_jv_t deployment) {
+    sce_jv_t lanes;
+    sce_jiter_t it;
+    sce_jv_t lane;
+    if (!member(deployment, "lanes", SCE_JSON_ARRAY, &lanes)) {
+        return true;
+    }
+    if (!sce_jv_iter(lanes, &it)) {
+        return false;
+    }
+    while (sce_jiter_element(&it, &lane)) {
+        if (sce_jv_kind(lane) == SCE_JSON_STRING && sce_jv_string_is(lane, LANE)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* What a run of the kit says: its deployment, its strategy or script, its
    bounds. `deployment_id` holds the id the run's schedule names. */
 static bool read_run(sce_jv_t kit, sce_jv_t run, const char *name, char *deployment_id, sce_jv_t *deployment,
@@ -899,6 +925,13 @@ static void each_run_of_the_kit(sce_jv_t kit) {
         bool seeded = false;
         if (!member_word(run, "name", name, sizeof(name))) {
             fail("a run of the kit has no name");
+            continue;
+        }
+        /* A run of a deployment this host does not run is passed over before
+           its script is read, which may name entries of a kind it has no host
+           of. */
+        if (member_word(run, "deployment", deployment_id, sizeof(deployment_id)) &&
+            find_deployment(kit, deployment_id, &deployment) && !runs_here(deployment)) {
             continue;
         }
         if (!read_run(kit, run, name, deployment_id, &deployment, &spec, &seeded) ||
