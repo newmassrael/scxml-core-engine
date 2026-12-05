@@ -89,15 +89,20 @@ final class BoundedCollectionUnitTests: XCTestCase {
         XCTAssertNotEqual(table.findByIndex(8), wanted, "the next slot that holds the key is found")
     }
 
-    func testIterationWalksTheOccupiedSlotsInSlotOrder() throws {
+    // Under `ordering="insertion"`, the default, the collection is walked in the order its entries were
+    // inserted in, whatever its overflow policy (docs/adr/0154, item 7 of its amendment): an entry put in
+    // a slot a remove freed is walked where it was inserted, not where its slot is.
+    func testIterationWalksTheEntriesInTheOrderTheyWereInserted() throws {
         var table = BcIndexedTable()
         let a = try handle(table.insert(entry(1)))
-        _ = try handle(table.insert(entry(2)))
-        _ = try handle(table.insert(entry(3)))
+        let b = try handle(table.insert(entry(2)))
+        let c = try handle(table.insert(entry(3)))
         table.remove(a)
         XCTAssertEqual(table.map(\.callback_id), [2, 3])
-        _ = try handle(table.insert(entry(4)))
-        XCTAssertEqual(table.map(\.callback_id), [4, 2, 3], "the freed slot is the first taken")
+        let d = try handle(table.insert(entry(4)))
+        XCTAssertEqual(d.slot, a.slot, "the freed slot is the first taken")
+        XCTAssertEqual(Array(table.walk()), [b.slot, c.slot, d.slot])
+        XCTAssertEqual(table.map(\.callback_id), [2, 3, 4], "d is walked last, though its slot is the lowest")
     }
 
     func testACollectionIsAValue() throws {

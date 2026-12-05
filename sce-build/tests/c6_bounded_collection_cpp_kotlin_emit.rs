@@ -219,10 +219,49 @@ fn cpp_overflow_reject_emits_err_return() {
         code.contains("LocalSubTableInsertResult{") && code.contains("false,"),
         "reject policy must emit InsertResult{{ false, ..., OverflowError{{}} }}; got:\n{code}"
     );
-    // No insertion order and no eviction for reject.
+    // The default ordering is `insertion`, so the table keeps its insertion
+    // order and walks it (docs/adr/0154, item 7 of its amendment), but a
+    // reject table evicts nothing.
+    assert!(
+        code.contains("        link_newest(slot);\n") && code.contains("        unlink(slot);\n"),
+        "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
+    );
+    assert!(
+        code.contains("        const std::uint32_t next = order_next_[slot];\n"),
+        "an insertion-ordered table walks its insertion order; got:\n{code}"
+    );
+    assert!(
+        !code.contains("vacate(order_head_);"),
+        "reject policy must NOT evict"
+    );
+}
+
+#[test]
+fn cpp_sorted_ordering_keeps_no_insertion_order() {
+    // Under any ordering but `insertion` the walk is the order of the slots,
+    // and the table keeps no list (docs/adr/0154, item 7 of its amendment).
+    let codec = codec_doc("subscription_entry");
+    let bc = bc_doc(
+        "local_sub_table",
+        "subscription_entry",
+        4,
+        "\n  <sce:index-by field=\"key_expr_id\"/>\n  <sce:ordering>sorted-by(index-by)</sce:ordering>",
+    );
+    let code = compile_pair_for(
+        Language::Cpp,
+        &bc,
+        &codec,
+        "subscription_entry.scxml",
+        "local_sub_table.scxml",
+    );
+
     assert!(
         !code.contains("order_head_") && !code.contains("link_newest"),
-        "reject policy must NOT keep an insertion order (oldest-wins only)"
+        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+    );
+    assert!(
+        code.contains("        return occupied_from(static_cast<std::size_t>(slot) + 1);\n"),
+        "a table not ordered by insertion walks its slots in order; got:\n{code}"
     );
 }
 
@@ -462,9 +501,50 @@ fn kotlin_overflow_reject_emits_err_return() {
         code.contains("return LocalSubTableInsertResult.Err"),
         "reject policy must return InsertResult.Err; got:\n{code}"
     );
+    // The default ordering is `insertion`, so the table keeps its insertion
+    // order and walks it (docs/adr/0154, item 7 of its amendment), but a
+    // reject table evicts nothing.
+    assert!(
+        code.contains("        linkNewest(freeSlot)\n")
+            && code.contains("        unlink(slotIdx)\n"),
+        "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
+    );
+    assert!(
+        code.contains("        val next = orderNext[slot.toInt()]\n"),
+        "an insertion-ordered table walks its insertion order; got:\n{code}"
+    );
+    assert!(
+        !code.contains("vacate(orderHead)"),
+        "reject policy must NOT evict"
+    );
+}
+
+#[test]
+fn kotlin_sorted_ordering_keeps_no_insertion_order() {
+    // Under any ordering but `insertion` the walk is the order of the slots,
+    // and the table keeps no list (docs/adr/0154, item 7 of its amendment).
+    let codec = codec_doc("subscription_entry");
+    let bc = bc_doc(
+        "local_sub_table",
+        "subscription_entry",
+        4,
+        "\n  <sce:index-by field=\"key_expr_id\"/>\n  <sce:ordering>sorted-by(index-by)</sce:ordering>",
+    );
+    let code = compile_pair_for(
+        Language::Kotlin,
+        &bc,
+        &codec,
+        "subscription_entry.scxml",
+        "local_sub_table.scxml",
+    );
+
     assert!(
         !code.contains("orderHead") && !code.contains("linkNewest"),
-        "reject policy must NOT keep an insertion order (oldest-wins only)"
+        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+    );
+    assert!(
+        code.contains("        return occupiedFrom(slot.toInt() + 1)\n"),
+        "a table not ordered by insertion walks its slots in order; got:\n{code}"
     );
 }
 

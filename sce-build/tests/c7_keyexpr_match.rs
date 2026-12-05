@@ -128,12 +128,12 @@ fn compile_inline(
 // ═══════════════════════════════════════════════════════════════
 
 #[test]
-fn rust_foreach_bc_emits_index_loop_with_get_by_slot() {
+fn rust_foreach_bc_emits_walk_loop_with_get_by_slot() {
     let code = compile_algo_for(Language::Rust);
-    // Uniform index-loop on every backend — `0..(LocalSubTable::capacity() as u32)`.
+    // Every backend walks the table by its one walk rule: `subs.walk()` here.
     assert!(
-        code.contains("for sce_slot_idx in 0..(LocalSubTable::capacity() as u32) {"),
-        "Rust foreach-BC missing index loop; got:\n{code}"
+        code.contains("for sce_slot_idx in subs.walk() {"),
+        "Rust foreach-BC missing walk loop; got:\n{code}"
     );
     // `if let Some(entry) = subs.get_by_slot(sce_slot_idx)` shape.
     assert!(
@@ -153,11 +153,11 @@ fn rust_foreach_bc_emits_index_loop_with_get_by_slot() {
 }
 
 #[test]
-fn cpp_foreach_bc_emits_index_loop_with_get_by_slot() {
+fn cpp_foreach_bc_emits_walk_loop_with_get_by_slot() {
     let code = compile_algo_for(Language::Cpp);
     assert!(
-        code.contains("for (std::uint32_t sce_slot_idx = 0; sce_slot_idx < static_cast<std::uint32_t>(::SCE::Generated::LocalSubTable::LocalSubTable::capacity()); ++sce_slot_idx) {"),
-        "Cpp foreach-BC missing index loop; got:\n{code}"
+        code.contains("for (auto sce_entry_walk = subs.first_slot(); sce_entry_walk.has_value(); sce_entry_walk = subs.next_slot(*sce_entry_walk)) {"),
+        "Cpp foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains("auto sce_entry_opt = subs.get_by_slot(sce_slot_idx);"),
@@ -178,11 +178,11 @@ fn cpp_foreach_bc_emits_index_loop_with_get_by_slot() {
 }
 
 #[test]
-fn kotlin_foreach_bc_emits_index_loop_with_get_by_slot() {
+fn kotlin_foreach_bc_emits_walk_loop_with_get_by_slot() {
     let code = compile_algo_for(Language::Kotlin);
     assert!(
-        code.contains("for (sceSlotIdx in 0u until subs.capacity().toUInt()) {"),
-        "Kotlin foreach-BC missing index loop; got:\n{code}"
+        code.contains("for (sceSlotIdx in subs.walk()) {"),
+        "Kotlin foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains("val entry = subs.getBySlot(sceSlotIdx) ?: continue"),
@@ -195,21 +195,21 @@ fn kotlin_foreach_bc_emits_index_loop_with_get_by_slot() {
 }
 
 #[test]
-fn swift_foreach_bc_emits_index_loop_with_get_by_slot() {
+fn swift_foreach_bc_emits_walk_loop_with_get_by_slot() {
     let code = compile_algo_for(Language::Swift);
     // The collection is a parameter of the unit's one function, a `Sequence` of its
-    // occupied elements read by slot, so the loop is the index loop the other
-    // backends write, the element bound at loop scope.
+    // occupied elements read by slot, so the loop walks the slots the table's walk
+    // names, as the other backends do, the element bound at loop scope.
     assert!(
         code.contains("_ subs: LocalSubTable"),
         "Swift foreach-BC missing the collection parameter; got:\n{code}"
     );
     assert!(
-        code.contains("for sceSlotIdx in 0..<LocalSubTable.capacity {"),
-        "Swift foreach-BC missing index loop; got:\n{code}"
+        code.contains("for sceSlotIdx in subs.walk() {"),
+        "Swift foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
-        code.contains("guard let entry = subs.getBySlot(UInt32(sceSlotIdx)) else { continue }"),
+        code.contains("guard let entry = subs.getBySlot(sceSlotIdx) else { continue }"),
         "Swift foreach-BC missing getBySlot dispatch; got:\n{code}"
     );
     // A field of the item is read as the codec's struct names it.
@@ -220,13 +220,13 @@ fn swift_foreach_bc_emits_index_loop_with_get_by_slot() {
 }
 
 #[test]
-fn go_foreach_bc_emits_index_loop_with_get_by_slot() {
+fn go_foreach_bc_emits_walk_loop_with_get_by_slot() {
     let code = compile_algo_for(Language::Go);
     assert!(
         code.contains(
-            "for sceSlotIdx := uint32(0); sceSlotIdx < uint32(subs.Capacity()); sceSlotIdx++ {"
+            "for sceSlotIdx, sceMore := subs.FirstSlot(); sceMore; sceSlotIdx, sceMore = subs.NextSlot(sceSlotIdx) {"
         ),
-        "Go foreach-BC missing index loop; got:\n{code}"
+        "Go foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains("entry, sceOk := subs.GetBySlot(sceSlotIdx)"),
@@ -239,11 +239,11 @@ fn go_foreach_bc_emits_index_loop_with_get_by_slot() {
 }
 
 #[test]
-fn python_foreach_bc_emits_index_loop_with_get_by_slot() {
+fn python_foreach_bc_emits_walk_loop_with_get_by_slot() {
     let code = compile_algo_for(Language::Python);
     assert!(
-        code.contains("for sce_slot_idx in range(LocalSubTable.capacity()):"),
-        "Python foreach-BC missing index loop; got:\n{code}"
+        code.contains("for sce_slot_idx in subs.walk():"),
+        "Python foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains("entry = subs.get_by_slot(sce_slot_idx)"),
@@ -260,13 +260,13 @@ fn python_foreach_bc_emits_index_loop_with_get_by_slot() {
 }
 
 #[test]
-fn c11_foreach_bc_emits_index_loop_with_get_by_slot() {
+fn c11_foreach_bc_emits_walk_loop_with_get_by_slot() {
     let code = compile_algo_for(Language::C11);
     assert!(
         code.contains(
-            "for (uint32_t sce_slot_idx = 0u; sce_slot_idx < LOCAL_SUB_TABLE_CAPACITY; ++sce_slot_idx) {"
+            "for (uint32_t sce_slot_idx = local_sub_table_first_slot(subs); sce_slot_idx != LOCAL_SUB_TABLE_CAPACITY; sce_slot_idx = local_sub_table_next_slot(subs, sce_slot_idx)) {"
         ),
-        "C11 foreach-BC missing index loop; got:\n{code}"
+        "C11 foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains(

@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-//! A bounded collection under `oldest-wins` evicts the entry inserted longest
-//! ago and still held, whatever slot it sits in (RFC section synth-5-L, and
-//! docs/adr/0154, item 7 of its amendment on acceptance).
+//! A bounded collection keeps the order its entries were inserted in (RFC
+//! section synth-5-L, and docs/adr/0154, item 7 of its amendment on acceptance):
+//! under `ordering="insertion"` it is walked in that order, whatever its overflow
+//! policy, and under `oldest-wins` an overflow evicts the entry inserted longest
+//! ago and still held, whatever slot it sits in.
 //!
-//! Each backend once evicted the lowest occupied slot and called it the oldest.
-//! That holds only until the first eviction or the first remove: into two slots,
-//! the third insert evicts the first and takes slot 0, and the fourth then
-//! evicted slot 0 again, the third, keeping the second; an entry put in a slot a
-//! remove freed was evicted before the older entry beside it. The tables now
-//! keep their entries' insertion order as an intrusive doubly linked list over
-//! the slots and evict its head.
+//! Each backend once took the order of the slots for both. Into two slots, the
+//! third insert evicted the first and took slot 0, and the fourth then evicted
+//! slot 0 again, the third, keeping the second; an entry put in a slot a remove
+//! freed was evicted before the older entry beside it, and walked before the
+//! entries inserted ahead of it. The tables now keep their entries' insertion
+//! order as an intrusive doubly linked list over the slots, walk it head to tail
+//! and evict its head.
 //!
-//! The same three documents are generated for C11, C++, Go, Kotlin and Python
-//! and RUN where the toolchain is present, each driver holding the table to:
+//! The same four documents are generated for C11, C++, Go, Kotlin and Python
+//! and RUN where the toolchain is present. The eviction drivers hold the
+//! `oldest-wins` tables to:
 //!
 //! * four inserts into two slots leave the third and the fourth;
 //! * after a remove and an insert into the freed slot, an overflow evicts the
@@ -22,6 +25,10 @@
 //! * over three slots, with the middle entry removed and its slot taken again,
 //!   the overflows evict the first and then the third, not the newer entry in
 //!   the lower slot.
+//!
+//! The walk drivers hold a `reject` table to: after inserts a, b and c, a
+//! remove of a and an insert of d into a's slot, the walk is b, c, d, and so is
+//! the backend's own iteration.
 //!
 //! Rust runs the same scenarios in `c6_bounded_collection_rust_emit` (its probe crate)
 //! and Swift in its `BoundedCollectionUnitTests`. An entry is told apart by its
@@ -52,8 +59,9 @@ const ENTRY: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
   </datamodel>
 </scxml>"##;
 
-/// A table of `capacity` slots over `aged_entry` that evicts its oldest entry.
-fn table_doc(name: &str, capacity: u32) -> String {
+/// A table of `capacity` slots over `aged_entry`, ordered by insertion, that
+/// answers an insert into a full table by `on_overflow`.
+fn table_doc(name: &str, capacity: u32, on_overflow: &str) -> String {
     format!(
         r##"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -62,7 +70,7 @@ fn table_doc(name: &str, capacity: u32) -> String {
   <sce:element-type>aged_entry</sce:element-type>
   <sce:capacity const="{capacity}"/>
   <sce:ordering>insertion</sce:ordering>
-  <sce:on-overflow>oldest-wins</sce:on-overflow>
+  <sce:on-overflow>{on_overflow}</sce:on-overflow>
 </scxml>"##
     )
 }
@@ -74,8 +82,8 @@ fn repo_root() -> PathBuf {
         .expect("canonicalize repo root")
 }
 
-/// The entry codec, the table of two slots and the table of three, generated
-/// together for `lang`.
+/// The entry codec, the `oldest-wins` tables of two slots and of three and the
+/// `reject` table of three, generated together for `lang`.
 fn generate(lang: Language) -> (TempDir, Vec<(String, GeneratedOutput)>) {
     let dir = tempdir().expect("tempdir");
     let write = |name: &str, content: &str| -> PathBuf {
@@ -84,15 +92,27 @@ fn generate(lang: Language) -> (TempDir, Vec<(String, GeneratedOutput)>) {
         path
     };
     let entry = write("aged_entry.scxml", ENTRY);
-    let pair = write("pair_table.scxml", &table_doc("pair_table", 2));
-    let trio = write("trio_table.scxml", &table_doc("trio_table", 3));
+    let pair = write(
+        "pair_table.scxml",
+        &table_doc("pair_table", 2, "oldest-wins"),
+    );
+    let trio = write(
+        "trio_table.scxml",
+        &table_doc("trio_table", 3, "oldest-wins"),
+    );
+    let walk = write("walk_table.scxml", &table_doc("walk_table", 3, "reject"));
     let mut options = ForgeCompileOptions::default();
     if matches!(lang, Language::Go) {
         options.go_module_prefix = Some(GO_PREFIX.to_string());
     }
     let outputs = compile_scxml_with_imports(
         &[],
-        &[entry.as_path(), pair.as_path(), trio.as_path()],
+        &[
+            entry.as_path(),
+            pair.as_path(),
+            trio.as_path(),
+            walk.as_path(),
+        ],
         &sce_build::find_template_dir_for(lang),
         lang,
         &options,
@@ -241,18 +261,17 @@ int main(void) {
 }
 "#;
 
-#[test]
-fn the_c11_collection_evicts_the_entry_inserted_longest_ago() {
+/// What `driver` prints, built against the generated C11 headers and run, or `None`
+/// when no C compiler is on PATH and `test` is skipped.
+fn c11_prints(driver: &str, test: &str) -> Option<String> {
     let (dir, outputs) = generate(Language::C11);
     let Some(cc) = toolchain::locate_any(&["gcc", "cc"]) else {
-        toolchain::skipped(
-            "the_c11_collection_evicts_the_entry_inserted_longest_ago: gcc/cc not on PATH",
-        );
-        return;
+        toolchain::skipped(&format!("{test}: gcc/cc not on PATH"));
+        return None;
     };
     let out = dir.path().join("c_out");
     lay_out(&outputs, &out, |name| !name.ends_with(".h"));
-    fs::write(out.join("main.c"), C_DRIVER).expect("write the driver");
+    fs::write(out.join("main.c"), driver).expect("write the driver");
     let root = repo_root();
     run(
         Command::new(&cc)
@@ -269,8 +288,90 @@ fn the_c11_collection_evicts_the_entry_inserted_longest_ago() {
             .arg(out.join("probe")),
         "the C11 compile",
     );
-    let printed = run(&mut Command::new(out.join("probe")), "the C11 probe");
-    assert_eq!(printed, "ok");
+    Some(run(&mut Command::new(out.join("probe")), "the C11 probe"))
+}
+
+#[test]
+fn the_c11_collection_evicts_the_entry_inserted_longest_ago() {
+    if let Some(printed) = c11_prints(
+        C_DRIVER,
+        "the_c11_collection_evicts_the_entry_inserted_longest_ago",
+    ) {
+        assert_eq!(printed, "ok");
+    }
+}
+
+const C_WALK_DRIVER: &str = r#"#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "walk_table.h"
+
+static void expect_that(bool ok, const char *what) {
+    if (!ok) {
+        fprintf(stderr, "FAIL: %s\n", what);
+        exit(1);
+    }
+}
+
+static walk_table_handle_t put(walk_table_t *table, uint32_t id) {
+    aged_entry_t entry;
+    memset(&entry, 0, sizeof entry);
+    entry.callback_id = id;
+    const walk_table_insert_result_t result = walk_table_insert(table, &entry);
+    expect_that(result.ok, "a free slot is left");
+    return result.handle;
+}
+
+typedef struct {
+    uint32_t ids[WALK_TABLE_CAPACITY];
+    uint32_t count;
+} seen_t;
+
+static void note(const aged_entry_t *entry, void *user) {
+    seen_t *seen = (seen_t *)user;
+    if (seen->count < WALK_TABLE_CAPACITY) {
+        seen->ids[seen->count] = entry->callback_id;
+    }
+    ++seen->count;
+}
+
+int main(void) {
+    walk_table_t table;
+    walk_table_init(&table);
+    const walk_table_handle_t a = put(&table, 1u);
+    const walk_table_handle_t b = put(&table, 2u);
+    const walk_table_handle_t c = put(&table, 3u);
+    expect_that(walk_table_remove(&table, a), "a is removed");
+    const walk_table_handle_t d = put(&table, 4u);
+    expect_that(d.slot == a.slot, "d takes the slot a freed");
+    uint32_t slot = walk_table_first_slot(&table);
+    expect_that(slot == b.slot, "the walk starts at b");
+    slot = walk_table_next_slot(&table, slot);
+    expect_that(slot == c.slot, "c follows b");
+    slot = walk_table_next_slot(&table, slot);
+    expect_that(slot == d.slot, "d follows c, though its slot is the lowest");
+    expect_that(walk_table_next_slot(&table, slot) == WALK_TABLE_CAPACITY, "the walk ends at d");
+    seen_t seen;
+    memset(&seen, 0, sizeof seen);
+    walk_table_foreach(&table, note, &seen);
+    expect_that(seen.count == 3u && seen.ids[0] == 2u && seen.ids[1] == 3u && seen.ids[2] == 4u,
+                "foreach visits b, c and d in that order");
+    puts("ok");
+    return 0;
+}
+"#;
+
+#[test]
+fn the_c11_collection_walks_its_entries_in_insertion_order() {
+    if let Some(printed) = c11_prints(
+        C_WALK_DRIVER,
+        "the_c11_collection_walks_its_entries_in_insertion_order",
+    ) {
+        assert_eq!(printed, "ok");
+    }
 }
 
 const CPP_DRIVER: &str = r#"#include <cstdio>
@@ -344,23 +445,23 @@ int main() {
 }
 "#;
 
-#[test]
-fn the_cpp_collection_evicts_the_entry_inserted_longest_ago() {
+/// What `driver` prints, built against the generated C++ headers and run, or `None`
+/// when no C++ compiler is on PATH and `test` is skipped.
+fn cpp_prints(driver: &str, test: &str) -> Option<String> {
     let (dir, outputs) = generate(Language::Cpp);
     let Some(cxx) = toolchain::locate_any(&["g++", "clang++"]) else {
-        toolchain::skipped(
-            "the_cpp_collection_evicts_the_entry_inserted_longest_ago: g++/clang++ not on PATH",
-        );
-        return;
+        toolchain::skipped(&format!("{test}: g++/clang++ not on PATH"));
+        return None;
     };
     // The class each table header declares, in the namespace it opens.
     let class_in = |class: &str| {
         let (_, source) = file_holding(&outputs, &format!("class {class} {{"));
         format!("{}::{class}", declared(source, "namespace "))
     };
-    let driver = CPP_DRIVER
+    let driver = driver
         .replace("@PAIR@", &class_in("PairTable"))
-        .replace("@TRIO@", &class_in("TrioTable"));
+        .replace("@TRIO@", &class_in("TrioTable"))
+        .replace("@WALK@", &class_in("WalkTable"));
     let out = dir.path().join("cpp_out");
     lay_out(&outputs, &out, |name| !name.ends_with(".h"));
     fs::write(out.join("main.cpp"), driver).expect("write the driver");
@@ -376,8 +477,77 @@ fn the_cpp_collection_evicts_the_entry_inserted_longest_ago() {
             .arg(out.join("probe")),
         "the C++ compile",
     );
-    let printed = run(&mut Command::new(out.join("probe")), "the C++ probe");
-    assert_eq!(printed, "ok");
+    Some(run(&mut Command::new(out.join("probe")), "the C++ probe"))
+}
+
+#[test]
+fn the_cpp_collection_evicts_the_entry_inserted_longest_ago() {
+    if let Some(printed) = cpp_prints(
+        CPP_DRIVER,
+        "the_cpp_collection_evicts_the_entry_inserted_longest_ago",
+    ) {
+        assert_eq!(printed, "ok");
+    }
+}
+
+const CPP_WALK_DRIVER: &str = r#"#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+#include "walk_table.h"
+
+namespace {
+
+void expect_that(bool ok, const char* what) {
+    if (!ok) {
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        std::exit(1);
+    }
+}
+
+template <typename Table>
+auto put(Table& table) {
+    const auto result = table.insert(typename Table::value_type{});
+    expect_that(result.is_ok(), "a free slot is left");
+    return result.handle;
+}
+
+}  // namespace
+
+int main() {
+    using Walk = @WALK@;
+    Walk table;
+    const auto a = put(table);
+    const auto b = put(table);
+    const auto c = put(table);
+    expect_that(table.remove(a), "a is removed");
+    const auto d = put(table);
+    expect_that(d.slot == a.slot, "d takes the slot a freed");
+    std::vector<std::uint32_t> walked;
+    for (auto slot = table.first_slot(); slot.has_value(); slot = table.next_slot(*slot)) {
+        walked.push_back(*slot);
+    }
+    expect_that(walked == std::vector<std::uint32_t>{b.slot, c.slot, d.slot}, "the walk is b, c, d");
+    std::size_t visited = 0;
+    for (const auto& entry : table) {
+        static_cast<void>(entry);
+        ++visited;
+    }
+    expect_that(visited == 3, "iteration visits the three entries");
+    std::puts("ok");
+    return 0;
+}
+"#;
+
+#[test]
+fn the_cpp_collection_walks_its_entries_in_insertion_order() {
+    if let Some(printed) = cpp_prints(
+        CPP_WALK_DRIVER,
+        "the_cpp_collection_walks_its_entries_in_insertion_order",
+    ) {
+        assert_eq!(printed, "ok");
+    }
 }
 
 const GO_DRIVER: &str = r#"package main
@@ -454,14 +624,13 @@ func main() {
 }
 "#;
 
-#[test]
-fn the_go_collection_evicts_the_entry_inserted_longest_ago() {
+/// What `driver` prints, run as the main package of a module over the generated packages, or `None`
+/// when go is not on PATH and `test` is skipped.
+fn go_prints(driver: &str, test: &str) -> Option<String> {
     let (dir, outputs) = generate(Language::Go);
     let Some(go) = toolchain::locate("go") else {
-        toolchain::skipped(
-            "the_go_collection_evicts_the_entry_inserted_longest_ago: go not on PATH",
-        );
-        return;
+        toolchain::skipped(&format!("{test}: go not on PATH"));
+        return None;
     };
     // One package per folder, named by its file, under the module's prefix; the
     // element codec imports the Go runtime, which the module replaces with the
@@ -492,19 +661,89 @@ fn the_go_collection_evicts_the_entry_inserted_longest_ago() {
         let (name, _) = file_holding(&outputs, type_decl);
         name.strip_suffix(".go").expect("a Go file").to_string()
     };
-    let driver = GO_DRIVER
+    let driver = driver
         .replace("@PREFIX@", GO_PREFIX)
         .replace("@PAIR@", &package_of("type PairTable struct"))
-        .replace("@TRIO@", &package_of("type TrioTable struct"));
+        .replace("@TRIO@", &package_of("type TrioTable struct"))
+        .replace("@WALK@", &package_of("type WalkTable struct"));
     fs::write(out.join("main.go"), driver).expect("write the driver");
-    let printed = run(
+    Some(run(
         Command::new(&go)
             .args(["run", "."])
             .current_dir(&out)
             .env("GOFLAGS", "-mod=mod"),
         "go run",
-    );
-    assert_eq!(printed, "ok");
+    ))
+}
+
+#[test]
+fn the_go_collection_evicts_the_entry_inserted_longest_ago() {
+    if let Some(printed) = go_prints(
+        GO_DRIVER,
+        "the_go_collection_evicts_the_entry_inserted_longest_ago",
+    ) {
+        assert_eq!(printed, "ok");
+    }
+}
+
+const GO_WALK_DRIVER: &str = r#"package main
+
+import (
+	"fmt"
+	"os"
+
+	walk "@PREFIX@/@WALK@"
+)
+
+func expectThat(ok bool, what string) {
+	if !ok {
+		fmt.Fprintln(os.Stderr, "FAIL:", what)
+		os.Exit(1)
+	}
+}
+
+// put inserts the element's zero value through insert and returns its handle.
+func put[E any, H any](insert func(E) (H, error)) H {
+	var blank E
+	handle, err := insert(blank)
+	expectThat(err == nil, "a free slot is left")
+	return handle
+}
+
+// visits counts the entries forEach hands out.
+func visits[E any](forEach func(func(E))) int {
+	count := 0
+	forEach(func(E) { count++ })
+	return count
+}
+
+func main() {
+	table := walk.NewWalkTable()
+	a := put(table.Insert)
+	b := put(table.Insert)
+	c := put(table.Insert)
+	expectThat(table.Remove(a), "a is removed")
+	d := put(table.Insert)
+	expectThat(d.Slot == a.Slot, "d takes the slot a freed")
+	var walked []uint32
+	for slot, ok := table.FirstSlot(); ok; slot, ok = table.NextSlot(slot) {
+		walked = append(walked, slot)
+	}
+	expectThat(len(walked) == 3 && walked[0] == b.Slot && walked[1] == c.Slot && walked[2] == d.Slot,
+		"the walk is b, c, d")
+	expectThat(visits(table.ForEach) == 3, "ForEach visits the three entries")
+	fmt.Println("ok")
+}
+"#;
+
+#[test]
+fn the_go_collection_walks_its_entries_in_insertion_order() {
+    if let Some(printed) = go_prints(
+        GO_WALK_DRIVER,
+        "the_go_collection_walks_its_entries_in_insertion_order",
+    ) {
+        assert_eq!(printed, "ok");
+    }
 }
 
 const KOTLIN_DRIVER: &str = r#"import @PAIR@.PairTable
@@ -575,28 +814,26 @@ fun main() {
 }
 "#;
 
-#[test]
-fn the_kotlin_collection_evicts_the_entry_inserted_longest_ago() {
+/// What `driver` prints, compiled with the generated sources and run, or `None`
+/// when kotlinc or java is not on PATH and `test` is skipped.
+fn kotlin_prints(driver: &str, test: &str) -> Option<String> {
     let (dir, outputs) = generate(Language::Kotlin);
     let Some(kotlinc) = toolchain::locate("kotlinc") else {
-        toolchain::skipped(
-            "the_kotlin_collection_evicts_the_entry_inserted_longest_ago: kotlinc not on PATH",
-        );
-        return;
+        toolchain::skipped(&format!("{test}: kotlinc not on PATH"));
+        return None;
     };
     let Some(java) = toolchain::locate("java") else {
-        toolchain::skipped(
-            "the_kotlin_collection_evicts_the_entry_inserted_longest_ago: java not on PATH",
-        );
-        return;
+        toolchain::skipped(&format!("{test}: java not on PATH"));
+        return None;
     };
     let package_of = |declaration: &str| {
         let (_, source) = file_holding(&outputs, declaration);
         declared(source, "package ")
     };
-    let driver = KOTLIN_DRIVER
+    let driver = driver
         .replace("@PAIR@", &package_of("class PairTable :"))
         .replace("@TRIO@", &package_of("class TrioTable :"))
+        .replace("@WALK@", &package_of("class WalkTable :"))
         .replace("@ENTRY@", &package_of("class AgedEntry("));
     // A `*TestVectors.kt` sidecar needs the kotlin-test dependency, which no
     // driver here asks for.
@@ -617,14 +854,66 @@ fn the_kotlin_collection_evicts_the_entry_inserted_longest_ago() {
             .arg(out.join("probe.jar")),
         "kotlinc",
     );
-    let printed = run(
+    Some(run(
         Command::new(&java)
             .arg("-cp")
             .arg(out.join("probe.jar"))
             .arg("MainKt"),
         "the Kotlin probe",
-    );
-    assert_eq!(printed, "ok");
+    ))
+}
+
+#[test]
+fn the_kotlin_collection_evicts_the_entry_inserted_longest_ago() {
+    if let Some(printed) = kotlin_prints(
+        KOTLIN_DRIVER,
+        "the_kotlin_collection_evicts_the_entry_inserted_longest_ago",
+    ) {
+        assert_eq!(printed, "ok");
+    }
+}
+
+const KOTLIN_WALK_DRIVER: &str = r#"import @WALK@.WalkTable
+import @WALK@.WalkTableHandle
+import @WALK@.WalkTableInsertResult
+import @ENTRY@.AgedEntry
+import kotlin.system.exitProcess
+
+fun expectThat(ok: Boolean, what: String) {
+    if (!ok) {
+        System.err.println("FAIL: $what")
+        exitProcess(1)
+    }
+}
+
+fun put(table: WalkTable): WalkTableHandle {
+    val result = table.insert(AgedEntry())
+    expectThat(result is WalkTableInsertResult.Ok, "a free slot is left")
+    return (result as WalkTableInsertResult.Ok).handle
+}
+
+fun main() {
+    val table = WalkTable()
+    val a = put(table)
+    val b = put(table)
+    val c = put(table)
+    expectThat(table.remove(a), "a is removed")
+    val d = put(table)
+    expectThat(d.slot == a.slot, "d takes the slot a freed")
+    expectThat(table.walk().toList() == listOf(b.slot, c.slot, d.slot), "the walk is b, c, d")
+    expectThat(table.count() == 3, "iteration visits the three entries")
+    println("ok")
+}
+"#;
+
+#[test]
+fn the_kotlin_collection_walks_its_entries_in_insertion_order() {
+    if let Some(printed) = kotlin_prints(
+        KOTLIN_WALK_DRIVER,
+        "the_kotlin_collection_walks_its_entries_in_insertion_order",
+    ) {
+        assert_eq!(printed, "ok");
+    }
 }
 
 const PYTHON_DRIVER: &str = r#"from probepkg.@PAIR@ import PairTable
@@ -677,14 +966,13 @@ expect_that(len(table) == 3, "three entries are held")
 print("ok")
 "#;
 
-#[test]
-fn the_python_collection_evicts_the_entry_inserted_longest_ago() {
+/// What `driver` prints, run over the generated package, or `None`
+/// when no Python is on PATH and `test` is skipped.
+fn python_prints(driver: &str, test: &str) -> Option<String> {
     let (dir, outputs) = generate(Language::Python);
     let Some(python) = toolchain::locate_any(&["python3", "python"]) else {
-        toolchain::skipped(
-            "the_python_collection_evicts_the_entry_inserted_longest_ago: python3 not on PATH",
-        );
-        return;
+        toolchain::skipped(&format!("{test}: python3 not on PATH"));
+        return None;
     };
     let module_of = |declaration: &str| {
         let (name, _) = file_holding(&outputs, declaration);
@@ -692,9 +980,10 @@ fn the_python_collection_evicts_the_entry_inserted_longest_ago() {
             .expect("a Python module")
             .to_string()
     };
-    let driver = PYTHON_DRIVER
+    let driver = driver
         .replace("@PAIR@", &module_of("class PairTable:"))
         .replace("@TRIO@", &module_of("class TrioTable:"))
+        .replace("@WALK@", &module_of("class WalkTable:"))
         .replace("@ENTRY@", &module_of("class AgedEntry"));
     // One package holds every module; the codec imports the runtime package,
     // which PYTHONPATH supplies.
@@ -702,7 +991,7 @@ fn the_python_collection_evicts_the_entry_inserted_longest_ago() {
     let package = out.join("probepkg");
     lay_out(&outputs, &package, |name| name.ends_with("_test.py"));
     fs::write(package.join("__init__.py"), "").expect("write __init__.py");
-    let printed = run(
+    Some(run(
         Command::new(&python)
             .arg("-c")
             .arg(driver)
@@ -712,6 +1001,52 @@ fn the_python_collection_evicts_the_entry_inserted_longest_ago() {
                 repo_root().join("backends/python/forge-runtime"),
             ),
         "the Python probe",
-    );
-    assert_eq!(printed, "ok");
+    ))
+}
+
+#[test]
+fn the_python_collection_evicts_the_entry_inserted_longest_ago() {
+    if let Some(printed) = python_prints(
+        PYTHON_DRIVER,
+        "the_python_collection_evicts_the_entry_inserted_longest_ago",
+    ) {
+        assert_eq!(printed, "ok");
+    }
+}
+
+const PYTHON_WALK_DRIVER: &str = r#"from probepkg.@WALK@ import WalkTable
+from probepkg.@ENTRY@ import AgedEntry
+
+
+def expect_that(ok, what):
+    if not ok:
+        raise SystemExit("FAIL: " + what)
+
+
+def put(table, callback_id):
+    handle = table.insert(AgedEntry(callback_id=callback_id))
+    expect_that(handle is not None, "a free slot is left")
+    return handle
+
+
+table = WalkTable()
+a = put(table, 1)
+b = put(table, 2)
+c = put(table, 3)
+expect_that(table.remove(a), "a is removed")
+d = put(table, 4)
+expect_that(d.slot == a.slot, "d takes the slot a freed")
+expect_that(list(table.walk()) == [b.slot, c.slot, d.slot], "the walk is b, c, d")
+expect_that([entry.callback_id for entry in table] == [2, 3, 4], "iteration visits b, c and d in that order")
+print("ok")
+"#;
+
+#[test]
+fn the_python_collection_walks_its_entries_in_insertion_order() {
+    if let Some(printed) = python_prints(
+        PYTHON_WALK_DRIVER,
+        "the_python_collection_walks_its_entries_in_insertion_order",
+    ) {
+        assert_eq!(printed, "ok");
+    }
 }

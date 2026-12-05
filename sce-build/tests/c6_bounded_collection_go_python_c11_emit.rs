@@ -170,7 +170,11 @@ fn c11_happy_compile_const_no_index_by() {
         .contains("typedef struct {\n    subscription_entry_t slots[LOCAL_SUB_TABLE_CAPACITY];"));
     assert!(code.contains("uint64_t generation[LOCAL_SUB_TABLE_CAPACITY];"));
     assert!(code.contains("uint32_t bitmap[LOCAL_SUB_TABLE_BITMAP_WORDS];"));
-    assert!(code.contains("uint32_t count;\n} local_sub_table_t;"));
+    // The default ordering is `insertion`, so the table holds its insertion
+    // order after its count (docs/adr/0154, item 7 of its amendment).
+    assert!(code.contains(
+        "uint32_t count;\n    sce_insertion_link_t order_link[LOCAL_SUB_TABLE_CAPACITY];\n    sce_insertion_order_t order;\n} local_sub_table_t;"
+    ));
 
     // Operations contract (spec line 2592 snake_case API).
     assert!(code.contains("static inline local_sub_table_insert_result_t local_sub_table_insert("));
@@ -241,14 +245,58 @@ fn c11_overflow_reject_emits_err_return() {
         code.contains("r.ok = false;\n        r.handle = sce_slot_index_none();"),
         "reject policy must name no slot and set ok=false; got:\n{code}"
     );
+    // The default ordering is `insertion`, so the table keeps its insertion
+    // order and walks it (docs/adr/0154, item 7 of its amendment), but a
+    // reject table evicts nothing.
     assert!(
-        !code.contains("sce_insertion_order"),
-        "reject policy must NOT keep an insertion order (oldest-wins only)"
+        code.contains("sce_insertion_order_push_newest(&self->order, self->order_link, slot);")
+            && code.contains("sce_insertion_order_unlink(&self->order, self->order_link, slot);"),
+        "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
+    );
+    assert!(
+        code.contains(
+            "    const uint32_t next = sce_insertion_order_after(self->order_link, slot);\n"
+        ),
+        "an insertion-ordered table walks its insertion order; got:\n{code}"
+    );
+    assert!(
+        !code.contains("local_sub_table_vacate_(self, oldest);"),
+        "reject policy must NOT evict"
     );
     // No eviction code path.
     assert!(
         !code.contains("self->generation[0] = (self->generation[0] + 1u)"),
         "reject policy must NOT emit slot-0 generation bump (oldest-wins only)"
+    );
+}
+
+#[test]
+fn c11_sorted_ordering_keeps_no_insertion_order() {
+    // Under any ordering but `insertion` the walk is the order of the slots,
+    // and the table keeps no list (docs/adr/0154, item 7 of its amendment).
+    let codec = codec_doc("subscription_entry");
+    let bc = bc_doc(
+        "local_sub_table",
+        "subscription_entry",
+        4,
+        "\n  <sce:index-by field=\"key_expr_id\"/>\n  <sce:ordering>sorted-by(index-by)</sce:ordering>",
+    );
+    let code = compile_pair_for(
+        Language::C11,
+        &bc,
+        &codec,
+        "subscription_entry.scxml",
+        "local_sub_table.scxml",
+    );
+
+    assert!(
+        !code.contains("sce_insertion_order")
+            && code.contains("uint32_t count;\n} local_sub_table_t;"),
+        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+    );
+    assert!(
+        code.contains("    return local_sub_table_occupied_from_(self, slot + 1u);\n"),
+        "a table not ordered by insertion walks its slots in order; got:\n{code}"
     );
 }
 
@@ -441,6 +489,50 @@ fn go_overflow_reject_emits_err_return() {
         code.contains("return LocalSubTableHandleNone, ErrLocalSubTableOverflow"),
         "reject policy must return (HandleNone, Err...Overflow); got:\n{code}"
     );
+    // The default ordering is `insertion`, so the table keeps its insertion
+    // order and walks it (docs/adr/0154, item 7 of its amendment), but a
+    // reject table evicts nothing.
+    assert!(
+        code.contains("\tt.linkNewest(slot)\n") && code.contains("\tt.unlink(slot)\n"),
+        "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
+    );
+    assert!(
+        code.contains("\tnext := t.orderNext[slot]\n"),
+        "an insertion-ordered table walks its insertion order; got:\n{code}"
+    );
+    assert!(
+        !code.contains("t.vacate(oldest)"),
+        "reject policy must NOT evict"
+    );
+}
+
+#[test]
+fn go_sorted_ordering_keeps_no_insertion_order() {
+    // Under any ordering but `insertion` the walk is the order of the slots,
+    // and the table keeps no list (docs/adr/0154, item 7 of its amendment).
+    let codec = codec_doc("subscription_entry");
+    let bc = bc_doc(
+        "local_sub_table",
+        "subscription_entry",
+        4,
+        "\n  <sce:index-by field=\"key_expr_id\"/>\n  <sce:ordering>sorted-by(index-by)</sce:ordering>",
+    );
+    let code = compile_pair_for(
+        Language::Go,
+        &bc,
+        &codec,
+        "subscription_entry.scxml",
+        "local_sub_table.scxml",
+    );
+
+    assert!(
+        !code.contains("orderNext") && !code.contains("linkNewest"),
+        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+    );
+    assert!(
+        code.contains("\treturn t.occupiedFrom(slot + 1)\n"),
+        "a table not ordered by insertion walks its slots in order; got:\n{code}"
+    );
 }
 
 #[test]
@@ -574,7 +666,11 @@ fn python_happy_compile_const_no_index_by() {
 
     // Class scaffolding.
     assert!(code.contains("class LocalSubTable:"));
-    assert!(code.contains("__slots__ = (\"_slots\", \"_generation\", \"_occupied\", \"_count\")"));
+    // The default ordering is `insertion`, so the table holds its insertion
+    // order too (docs/adr/0154, item 7 of its amendment).
+    assert!(code.contains(
+        "    __slots__ = (\n        \"_slots\",\n        \"_generation\",\n        \"_occupied\",\n        \"_count\",\n        \"_order_prev\",\n        \"_order_next\",\n        \"_order_head\",\n        \"_order_tail\",\n    )"
+    ));
 
     // Python overflow emit: Optional[Handle] (None on reject).
     assert!(code
@@ -644,10 +740,51 @@ fn python_overflow_reject_returns_none() {
         code.contains("return None"),
         "reject policy must `return None`; got:\n{code}"
     );
-    // No eviction under reject.
+    // The default ordering is `insertion`, so the table keeps its insertion
+    // order and walks it (docs/adr/0154, item 7 of its amendment), but a
+    // reject table evicts nothing.
+    assert!(
+        code.contains("        self._link_newest(slot)\n")
+            && code.contains("        self._unlink(slot)\n"),
+        "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
+    );
+    assert!(
+        code.contains("        after = self._order_next[slot]\n"),
+        "an insertion-ordered table walks its insertion order; got:\n{code}"
+    );
+    assert!(
+        !code.contains("self._vacate(self._order_head)"),
+        "reject policy must NOT evict"
+    );
+}
+
+#[test]
+fn python_sorted_ordering_keeps_no_insertion_order() {
+    // Under any ordering but `insertion` the walk is the order of the slots,
+    // and the table keeps no list (docs/adr/0154, item 7 of its amendment).
+    let codec = codec_doc("subscription_entry");
+    let bc = bc_doc(
+        "local_sub_table",
+        "subscription_entry",
+        4,
+        "\n  <sce:index-by field=\"key_expr_id\"/>\n  <sce:ordering>sorted-by(index-by)</sce:ordering>",
+    );
+    let code = compile_pair_for(
+        Language::Python,
+        &bc,
+        &codec,
+        "subscription_entry.scxml",
+        "local_sub_table.scxml",
+    );
+
     assert!(
         !code.contains("_order_head") && !code.contains("_link_newest"),
-        "reject policy must NOT keep an insertion order (oldest-wins only)"
+        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+    );
+    assert!(code.contains("__slots__ = (\"_slots\", \"_generation\", \"_occupied\", \"_count\")"));
+    assert!(
+        code.contains("        return self._occupied_from(slot + 1)\n"),
+        "a table not ordered by insertion walks its slots in order; got:\n{code}"
     );
 }
 

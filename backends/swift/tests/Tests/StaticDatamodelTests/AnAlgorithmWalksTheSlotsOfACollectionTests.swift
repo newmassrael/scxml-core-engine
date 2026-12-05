@@ -5,8 +5,8 @@ import Testing
 
 @testable import StaticDatamodelMachines
 
-// A Swift algorithm that imports a bounded collection takes it as a parameter and walks its occupied slots (RFC
-// section synth-5-A line 311, item C7), run here over the committed unit
+// A Swift algorithm that imports a bounded collection takes it as a parameter and walks its occupied slots in the
+// order the collection is walked (RFC section synth-5-A line 311, item C7), run here over the committed unit
 // `AlgorithmBcIterMinimal.swift`, generated from `tests/forge/resources/algorithm_bc_iter_minimal.scxml` beside the
 // collection `LocalSubTable` and the codec it holds. The algorithm answers `0` when an element's `callback_id` is the
 // target and `0xFFFF` when none is, which the document's two `<sce:return>`s say.
@@ -62,7 +62,7 @@ private func answer(_ target: UInt32, _ table: LocalSubTable) -> UInt16 {
     #expect(answer(5, table) == absent)
 }
 
-// The walk reaches the last slot of a full collection, which the bound of the loop is the capacity of.
+// The walk reaches the newest entry of a full collection, the last its insertion order holds.
 @Test func theLastSlotOfAFullCollectionIsWalked() {
     let capacity = LocalSubTable.capacity
     let ids = (0..<capacity).map { UInt32(100 + $0) }

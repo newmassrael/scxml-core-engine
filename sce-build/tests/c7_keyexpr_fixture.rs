@@ -13,7 +13,7 @@
 //!
 //! Drives §synth-6.2.6 cross-language byte-equivalence parity test
 //! extension — every backend's emit must surface both the foreach-BC
-//! index-loop (already validated in `c7_keyexpr_match.rs` against
+//! walk loop (already validated in `c7_keyexpr_match.rs` against
 //! the minimal exemplar) AND the cross-algorithm dispatch substituted
 //! by `validate_and_enrich_imports::build_qualified_call`. Runtime
 //! parity (compile + run + diff outputs) is not exercised here —
@@ -108,12 +108,12 @@ fn extract_match_first(outputs: &[(String, GeneratedOutput)]) -> String {
 #[test]
 fn rust_keyexpr_match_first_emits_foreach_bc_and_cross_algo_dispatch() {
     let code = compile_match_first_for(Language::Rust);
-    // foreach-BC index-loop (validated in c7_keyexpr_match.rs against
+    // foreach-BC walk loop (validated in c7_keyexpr_match.rs against
     // the minimal exemplar — this fixture exercises the same surface
     // under cross-algo dispatch).
     assert!(
-        code.contains("for sce_slot_idx in 0..(LocalSubTable::capacity() as u32) {"),
-        "Rust foreach-BC missing index loop; got:\n{code}"
+        code.contains("for sce_slot_idx in subs.walk() {"),
+        "Rust foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains("if let Some(entry) = subs.get_by_slot(sce_slot_idx) {"),
@@ -143,8 +143,8 @@ fn rust_keyexpr_match_first_emits_foreach_bc_and_cross_algo_dispatch() {
 fn cpp_keyexpr_match_first_emits_foreach_bc_and_cross_algo_dispatch() {
     let code = compile_match_first_for(Language::Cpp);
     assert!(
-        code.contains("for (std::uint32_t sce_slot_idx = 0; sce_slot_idx < static_cast<std::uint32_t>(::SCE::Generated::LocalSubTable::LocalSubTable::capacity()); ++sce_slot_idx) {"),
-        "Cpp foreach-BC missing index loop; got:\n{code}"
+        code.contains("for (auto sce_entry_walk = subs.first_slot(); sce_entry_walk.has_value(); sce_entry_walk = subs.next_slot(*sce_entry_walk)) {"),
+        "Cpp foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains("auto sce_entry_opt = subs.get_by_slot(sce_slot_idx);"),
@@ -175,8 +175,8 @@ fn cpp_keyexpr_match_first_emits_foreach_bc_and_cross_algo_dispatch() {
 fn kotlin_keyexpr_match_first_emits_foreach_bc_and_cross_algo_dispatch() {
     let code = compile_match_first_for(Language::Kotlin);
     assert!(
-        code.contains("for (sceSlotIdx in 0u until subs.capacity().toUInt()) {"),
-        "Kotlin foreach-BC missing index loop; got:\n{code}"
+        code.contains("for (sceSlotIdx in subs.walk()) {"),
+        "Kotlin foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains("val entry = subs.getBySlot(sceSlotIdx) ?: continue"),
@@ -206,9 +206,9 @@ fn go_keyexpr_match_first_emits_foreach_bc_and_cross_algo_dispatch() {
     let code = compile_match_first_for(Language::Go);
     assert!(
         code.contains(
-            "for sceSlotIdx := uint32(0); sceSlotIdx < uint32(subs.Capacity()); sceSlotIdx++ {"
+            "for sceSlotIdx, sceMore := subs.FirstSlot(); sceMore; sceSlotIdx, sceMore = subs.NextSlot(sceSlotIdx) {"
         ),
-        "Go foreach-BC missing index loop; got:\n{code}"
+        "Go foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains("entry, sceOk := subs.GetBySlot(sceSlotIdx)"),
@@ -229,8 +229,8 @@ fn go_keyexpr_match_first_emits_foreach_bc_and_cross_algo_dispatch() {
 fn python_keyexpr_match_first_emits_foreach_bc_and_cross_algo_dispatch() {
     let code = compile_match_first_for(Language::Python);
     assert!(
-        code.contains("for sce_slot_idx in range(LocalSubTable.capacity()):"),
-        "Python foreach-BC missing index loop; got:\n{code}"
+        code.contains("for sce_slot_idx in subs.walk():"),
+        "Python foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains("entry = subs.get_by_slot(sce_slot_idx)"),
@@ -259,9 +259,9 @@ fn c11_keyexpr_match_first_emits_foreach_bc_and_cross_algo_dispatch() {
     let code = compile_match_first_for(Language::C11);
     assert!(
         code.contains(
-            "for (uint32_t sce_slot_idx = 0u; sce_slot_idx < LOCAL_SUB_TABLE_CAPACITY; ++sce_slot_idx) {"
+            "for (uint32_t sce_slot_idx = local_sub_table_first_slot(subs); sce_slot_idx != LOCAL_SUB_TABLE_CAPACITY; sce_slot_idx = local_sub_table_next_slot(subs, sce_slot_idx)) {"
         ),
-        "C11 foreach-BC missing index loop; got:\n{code}"
+        "C11 foreach-BC missing walk loop; got:\n{code}"
     );
     assert!(
         code.contains(

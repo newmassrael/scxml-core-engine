@@ -33328,6 +33328,11 @@ struct BoundedCollectionRenderInputs {
     index_imports: Vec<String>,
     on_overflow_str: &'static str,
     overflow_is_oldest_wins: bool,
+    /// `<sce:ordering>insertion</sce:ordering>`: the table keeps its entries'
+    /// insertion order as a list over its slots and walks it, oldest first
+    /// (docs/adr/0154, item 7 of its amendment); any other ordering walks the
+    /// slots in their order and keeps no list.
+    ordering_is_insertion: bool,
     ordering_str: &'static str,
     concurrency_str: &'static str,
 }
@@ -33434,6 +33439,10 @@ fn resolve_bounded_collection_inputs(
         m.on_overflow,
         crate::forge::model::OverflowPolicy::OldestWins
     );
+    let ordering_is_insertion = matches!(
+        m.ordering,
+        crate::forge::model::CollectionOrdering::Insertion
+    );
 
     Ok(BoundedCollectionRenderInputs {
         capacity,
@@ -33441,6 +33450,7 @@ fn resolve_bounded_collection_inputs(
         index_imports,
         on_overflow_str,
         overflow_is_oldest_wins,
+        ordering_is_insertion,
         ordering_str,
         concurrency_str,
     })
@@ -35683,6 +35693,7 @@ fn render_bounded_collection_rust(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
+        ordering_is_insertion => inputs.ordering_is_insertion,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -35740,6 +35751,7 @@ fn render_bounded_collection_cpp(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
+        ordering_is_insertion => inputs.ordering_is_insertion,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -35824,6 +35836,7 @@ fn render_bounded_collection_kotlin(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
+        ordering_is_insertion => inputs.ordering_is_insertion,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -35865,6 +35878,7 @@ fn render_bounded_collection_swift(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
+        ordering_is_insertion => inputs.ordering_is_insertion,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -36157,6 +36171,7 @@ fn render_bounded_collection_c(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
+        ordering_is_insertion => inputs.ordering_is_insertion,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -36247,6 +36262,7 @@ fn render_bounded_collection_go(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
+        ordering_is_insertion => inputs.ordering_is_insertion,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -36331,6 +36347,7 @@ fn render_bounded_collection_python(
         capacity => inputs.capacity,
         on_overflow => inputs.on_overflow_str,
         overflow_is_oldest_wins => inputs.overflow_is_oldest_wins,
+        ordering_is_insertion => inputs.ordering_is_insertion,
         ordering => inputs.ordering_str,
         concurrency => inputs.concurrency_str,
         has_index_by => m.index_by.is_some(),
@@ -49863,16 +49880,22 @@ fn lower_algorithm_stmt(
                         }
                     }
                 }
-                // BC iteration — uniform index-loop across all 6
-                // backends. Each backend emits:
-                //   for slot_idx in 0..CAPACITY {
+                // BC iteration — every backend walks the slots the
+                // collection's own walk names (its `first_slot` /
+                // `next_slot`, or `walk()` where the language has an
+                // iterator), so a foreach visits the entries in the order
+                // the collection declares: under `ordering="insertion"`
+                // the order they were inserted in (docs/adr/0154, item 7
+                // of its amendment), the slot order otherwise. Each emits:
+                //   for slot_idx in bc.walk() {
                 //       if let Some(item) = bc.get_by_slot(slot_idx) {
                 //           <body>
                 //       }
                 //   }
-                // Body lowering reuses the existing for-loop machinery
-                // (no closure-state-share complications, native
-                // break/return work everywhere).
+                // A walk visits each occupied slot once, so the loop is
+                // bounded by the capacity. Body lowering reuses the
+                // existing for-loop machinery (no closure-state-share
+                // complications, native break/return work everywhere).
                 let it = l.local_id(item);
                 // An element nothing reads is not bound: the loop asks only whether
                 // the slot holds one.
@@ -49896,13 +49919,10 @@ fn lower_algorithm_stmt(
                 let inner_pad = "    ".repeat(body_inner_indent);
                 match lang {
                     Language::Rust => {
-                        let type_name = &imp.type_name;
                         // The slot index and, below, every local this loop adds are
                         // under the generator's own prefix: an author's parameter
                         // or variable of the same name is otherwise hidden by it.
-                        out.push_str(&format!(
-                            "{pad}for sce_slot_idx in 0..({type_name}::capacity() as u32) {{\n"
-                        ));
+                        out.push_str(&format!("{pad}for sce_slot_idx in {alias}.walk() {{\n"));
                         out.push_str(&if unread {
                             format!("{pad}    if {alias}.get_by_slot(sce_slot_idx).is_some() {{\n")
                         } else {
@@ -49920,9 +49940,11 @@ fn lower_algorithm_stmt(
                         // fully-qualified struct spelling `member_type`
                         // (`::SCE::Generated::<Pascal>::<Pascal>`) the param
                         // signature already carries.
-                        let type_name = &imp.member_type;
                         out.push_str(&format!(
-                            "{pad}for (std::uint32_t sce_slot_idx = 0; sce_slot_idx < static_cast<std::uint32_t>({type_name}::capacity()); ++sce_slot_idx) {{\n"
+                            "{pad}for (auto sce_{it}_walk = {alias}.first_slot(); sce_{it}_walk.has_value(); sce_{it}_walk = {alias}.next_slot(*sce_{it}_walk)) {{\n"
+                        ));
+                        out.push_str(&format!(
+                            "{pad}    const std::uint32_t sce_slot_idx = *sce_{it}_walk;\n"
                         ));
                         out.push_str(&format!(
                             "{pad}    auto sce_{it}_opt = {alias}.get_by_slot(sce_slot_idx);\n"
@@ -49961,7 +49983,7 @@ fn lower_algorithm_stmt(
                             ))
                         })?;
                         out.push_str(&format!(
-                            "{pad}for (uint32_t sce_slot_idx = 0u; sce_slot_idx < {upper}_CAPACITY; ++sce_slot_idx) {{\n"
+                            "{pad}for (uint32_t sce_slot_idx = {snake}_first_slot({alias}); sce_slot_idx != {upper}_CAPACITY; sce_slot_idx = {snake}_next_slot({alias}, sce_slot_idx)) {{\n"
                         ));
                         out.push_str(&format!(
                             "{pad}    const {element_snake}_t *sce_{it}_ptr = {snake}_get_by_slot({alias}, sce_slot_idx);\n"
@@ -49975,15 +49997,12 @@ fn lower_algorithm_stmt(
                         out.push_str(&format!("{pad}    {{\n"));
                     }
                     Language::Kotlin => {
-                        // Kotlin BC instance method `capacity()` returns
-                        // Int — convert to UInt for the unsigned `until`
-                        // range that matches `getBySlot(slot: UInt)`.
+                        // The collection's `walk()` is a `Sequence<UInt>`,
+                        // the slot type `getBySlot(slot: UInt)` takes.
                         // `?: continue` is an expression: body follows
                         // at for-loop scope (`body_inner_indent =
                         // indent + 1`); no extra `run {}` wrapper.
-                        out.push_str(&format!(
-                            "{pad}for (sceSlotIdx in 0u until {alias}.capacity().toUInt()) {{\n"
-                        ));
+                        out.push_str(&format!("{pad}for (sceSlotIdx in {alias}.walk()) {{\n"));
                         out.push_str(&if unread {
                             format!(
                                 "{pad}    if ({alias}.getBySlot(sceSlotIdx) == null) continue\n"
@@ -49995,13 +50014,12 @@ fn lower_algorithm_stmt(
                         });
                     }
                     Language::Go => {
-                        // The bound is the collection's own `Capacity()` method,
-                        // not the package-level constant `<Pascal>Capacity`: that
-                        // is written through the BC's package name
-                        // (`local_sub_table.LocalSubTableCapacity`), which a
+                        // The walk is the collection's own `FirstSlot` and
+                        // `NextSlot` methods, never a name written through the
+                        // BC's package name (`local_sub_table.…`), which a
                         // parameter of the same name, read in this body, hides.
                         out.push_str(&format!(
-                            "{pad}for sceSlotIdx := uint32(0); sceSlotIdx < uint32({alias}.Capacity()); sceSlotIdx++ {{\n"
+                            "{pad}for sceSlotIdx, sceMore := {alias}.FirstSlot(); sceMore; sceSlotIdx, sceMore = {alias}.NextSlot(sceSlotIdx) {{\n"
                         ));
                         let bound = if unread { "_" } else { it.as_str() };
                         out.push_str(&format!(
@@ -50010,15 +50028,10 @@ fn lower_algorithm_stmt(
                         out.push_str(&format!("{pad}    if !sceOk {{ continue }}\n"));
                     }
                     Language::Python => {
-                        // Python BC static method `capacity()` returns
-                        // int; the comprehension form is the most
-                        // idiomatic but a plain for-range over the
-                        // capacity keeps the body shape uniform with
-                        // the other backends.
-                        let type_name = &imp.type_name;
-                        out.push_str(&format!(
-                            "{pad}for sce_slot_idx in range({type_name}.capacity()):\n"
-                        ));
+                        // The collection's `walk()` yields the slots in its
+                        // order; a plain for over it keeps the body shape
+                        // uniform with the other backends.
+                        out.push_str(&format!("{pad}for sce_slot_idx in {alias}.walk():\n"));
                         out.push_str(&format!(
                             "{pad}    {it} = {alias}.get_by_slot(sce_slot_idx)\n"
                         ));
@@ -50026,25 +50039,21 @@ fn lower_algorithm_stmt(
                         out.push_str(&format!("{pad}        continue\n"));
                     }
                     Language::Swift => {
-                        // The unit's `capacity` is a static member (an `Int`), and
-                        // `getBySlot` takes the slot as a `UInt32`. A slot that holds
-                        // nothing is passed over by `guard … else { continue }`, which
-                        // binds the element for the body at loop scope, so the body
-                        // sits one level in as it does for Kotlin, Go and Python. The
-                        // slot index is under the generator's own prefix, as the
-                        // other backends' is.
-                        let type_name = &imp.type_name;
+                        // The unit's `walk()` yields the slots as `UInt32`, the type
+                        // `getBySlot` takes. A slot that holds nothing is passed over
+                        // by `guard … else { continue }`, which binds the element for
+                        // the body at loop scope, so the body sits one level in as it
+                        // does for Kotlin, Go and Python. The slot index is under the
+                        // generator's own prefix, as the other backends' is.
                         let held = swift_local_spelling(alias);
-                        out.push_str(&format!(
-                            "{pad}for sceSlotIdx in 0..<{type_name}.capacity {{\n"
-                        ));
+                        out.push_str(&format!("{pad}for sceSlotIdx in {held}.walk() {{\n"));
                         out.push_str(&if unread {
                             format!(
-                                "{pad}    guard {held}.getBySlot(UInt32(sceSlotIdx)) != nil else {{ continue }}\n"
+                                "{pad}    guard {held}.getBySlot(sceSlotIdx) != nil else {{ continue }}\n"
                             )
                         } else {
                             format!(
-                                "{pad}    guard let {it} = {held}.getBySlot(UInt32(sceSlotIdx)) else {{ continue }}\n"
+                                "{pad}    guard let {it} = {held}.getBySlot(sceSlotIdx) else {{ continue }}\n"
                             )
                         });
                     }
