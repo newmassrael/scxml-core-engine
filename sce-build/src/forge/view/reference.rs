@@ -25,8 +25,8 @@ use sce_view_reference::types::{Records, Type};
 use sce_view_reference::Value;
 
 use super::plan::{
-    Accumulator, Operator, PlanAggregate, PlanBody, PlanExpr, PlanOrderKey, PlanVisibility,
-    QueryPlan, RelationsPlan, TableSource, ViewPlan,
+    Accumulator, Operator, ParameterRole, PlanAggregate, PlanBody, PlanExpr, PlanOrderKey,
+    PlanVisibility, QueryPlan, RelationsPlan, SeekOp, TableSource, ViewPlan,
 };
 use crate::forge::expr::{self, BinOp, CheckedOp, ExprKind, TypedExpr};
 use crate::forge::model::{
@@ -432,12 +432,47 @@ fn query(query: &QueryPlan, records: &Records) -> Result<reference::Query, Strin
         .iter()
         .map(|(name, _)| name.clone())
         .collect();
+    let parameters = query
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let (op, carried) = match &parameter.role {
+                ParameterRole::Lookup { carried } => (BinaryOp::Eq, carried.clone()),
+                ParameterRole::Seek { op, seek } => (
+                    match op {
+                        SeekOp::Lt => BinaryOp::Lt,
+                        SeekOp::Le => BinaryOp::Le,
+                        SeekOp::Gt => BinaryOp::Gt,
+                        SeekOp::Ge => BinaryOp::Ge,
+                    },
+                    seek.clone(),
+                ),
+            };
+            Ok(reference::Parameter {
+                name: parameter.name.clone(),
+                ty: Type::parse(&parameter.ty)?,
+                at: parameter.at,
+                column: tree(&parameter.column),
+                op,
+                carried,
+            })
+        })
+        .collect::<Result<Vec<reference::Parameter>, String>>()?;
+    let page = query.page.as_ref().map(|page| reference::Page {
+        record: page.record.clone(),
+        after: page.after.clone(),
+        fixed: page.fixed,
+        written: page.written,
+        bound: query.result.bound.max,
+    });
     Ok(reference::Query {
         lifted: query.lifted,
         tables,
         operators,
         output: query.output,
         result_fields,
+        parameters,
+        page,
     })
 }
 

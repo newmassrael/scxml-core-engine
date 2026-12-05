@@ -35,7 +35,9 @@ pub mod value;
 
 use serde_json::{json, Value as Json};
 
-pub use eval::{admits, evaluate, readable, EvalError, Readable, VIEWER};
+pub use eval::{
+    admits, arranged_page, evaluate, evaluate_page, readable, EvalError, PageRead, Readable, VIEWER,
+};
 pub use expr::Expr;
 pub use plan::{Input, Plan};
 pub use value::Value;
@@ -73,6 +75,57 @@ pub fn input_from_json(plan: &Plan, json: &Json) -> Result<Input, EvalError> {
         }
     }
     Ok(input)
+}
+
+/// A read of a page of `plan` (docs/adr/0194, D4), from its JSON form:
+/// `params`, the value of each of the view's parameters by its name, in the
+/// value form of its type; `after`, a record of the view's `after` record, or
+/// `null` or left out for the first page; and `limit`, the most rows asked for.
+pub fn page_read_from_json(plan: &Plan, json: &Json) -> Result<PageRead, EvalError> {
+    let Body::Query(query) = &plan.body else {
+        return Err(EvalError(format!(
+            "{} is a document of relations, read by no page",
+            plan.view
+        )));
+    };
+    let page = query
+        .page
+        .as_ref()
+        .ok_or_else(|| EvalError(format!("{} declares no page", plan.view)))?;
+    let mut read = PageRead::default();
+    for parameter in &query.parameters {
+        let given = json["params"].get(&parameter.name).ok_or_else(|| {
+            EvalError(format!(
+                "no value of the parameter {} is given",
+                parameter.name
+            ))
+        })?;
+        read.values.insert(
+            parameter.name.clone(),
+            decode(given, &parameter.ty, &plan.records).map_err(EvalError)?,
+        );
+    }
+    let stray = json["params"].as_object().and_then(|names| {
+        names
+            .keys()
+            .find(|name| !query.parameters.iter().any(|p| p.name == **name))
+    });
+    if let Some(stray) = stray {
+        return Err(EvalError(format!(
+            "{} declares no parameter {stray}",
+            plan.view
+        )));
+    }
+    read.after = match &json["after"] {
+        Json::Null => None,
+        after => Some(
+            decode(after, &Type::Record(page.after.clone()), &plan.records).map_err(EvalError)?,
+        ),
+    };
+    read.limit = json["limit"]
+        .as_u64()
+        .ok_or_else(|| EvalError("the limit of a page is no unsigned integer".into()))?;
+    Ok(read)
 }
 
 /// Read the rows of every table of `plan` and of the views it reads that

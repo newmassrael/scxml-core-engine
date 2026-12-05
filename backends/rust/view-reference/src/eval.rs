@@ -22,7 +22,10 @@ use std::collections::BTreeMap;
 use crate::expr::{truth, Env, Expr, ExprError};
 use crate::float::ExactSum;
 use crate::lifted;
-use crate::plan::{Aggregate, Body, Input, Operator, OrderKey, Plan, Query, Source, Visibility};
+use crate::page::{first_after, seek_terms};
+use crate::plan::{
+    Aggregate, Body, Input, Operator, OrderKey, Page, Plan, Query, Source, Visibility,
+};
 use crate::relations::{self, Derived};
 use crate::value::{compare, Value};
 
@@ -73,6 +76,37 @@ pub fn admits(steps: &[lifted::Step], lifted: bool) -> Result<(), lifted::Refusa
 /// in its order, the viewer's value; one value where the view has no viewer.
 pub fn evaluate(plan: &Plan, input: &Input) -> Result<Vec<Value>, EvalError> {
     Evaluator::new(plan, input, String::new())?.values()
+}
+
+/// A read of a page of a view (docs/adr/0194, D4): the value of each of the
+/// view's parameters, by its name; the seek key the page is read after, a
+/// record of the view's `after` record, where one is; and the most rows it
+/// asks for.
+#[derive(Debug, Clone, Default)]
+pub struct PageRead {
+    pub values: BTreeMap<String, Value>,
+    pub after: Option<Value>,
+    pub limit: u64,
+}
+
+/// The page `read` of the view `plan` over `input`, by its meaning
+/// (docs/adr/0194, D3, D4 and D9): the query with the values in place, each
+/// parameter's selection made where its conjunct stands, evaluated naively;
+/// its rows in the order, those whose seek key is after `after`, the first
+/// `min(limit, bound)` of them; the count of all its rows; and the seek key of
+/// the last row read where a row follows it. One page per viewer `input` keeps,
+/// in its order; one where the view has no viewer.
+pub fn evaluate_page(plan: &Plan, input: &Input, read: &PageRead) -> Result<Vec<Value>, EvalError> {
+    Evaluator::new(plan, input, String::new())?.page(read, false)
+}
+
+/// The page `read` of the view `plan` over `input` as the arrangement the build
+/// keeps answers it (docs/adr/0194, D3 and D5): the plan with no selection, every
+/// binding's rows at once, of which the rows whose carried columns hold the
+/// values read are taken, then sought as [`evaluate_page`] seeks. T3 says the two
+/// are one page.
+pub fn arranged_page(plan: &Plan, input: &Input, read: &PageRead) -> Result<Vec<Value>, EvalError> {
+    Evaluator::new(plan, input, String::new())?.page(read, true)
 }
 
 /// What one viewer may read of the tables of a view: each table's rows the
@@ -168,7 +202,15 @@ impl<'a> Evaluator<'a> {
         }
     }
 
-    fn query(&self, query: &Query) -> Result<Vec<Value>, EvalError> {
+    /// Every operator of `query`, evaluated in order. Where `values` are given,
+    /// the rows of the operator each parameter's conjunct was read over are
+    /// those its selection keeps: the query with the values in place
+    /// (docs/adr/0194, D3).
+    fn operators(
+        &self,
+        query: &Query,
+        values: Option<&BTreeMap<String, Value>>,
+    ) -> Result<Vec<Partitions>, EvalError> {
         let steps: Vec<lifted::Step> = query.operators.iter().map(Operator::step).collect();
         admits(&steps, query.lifted).map_err(|refusal| {
             EvalError(format!(
@@ -177,22 +219,63 @@ impl<'a> Evaluator<'a> {
             ))
         })?;
         let mut done: Vec<Partitions> = Vec::with_capacity(query.operators.len());
-        for operator in &query.operators {
-            let relation = self.operator(query, operator, &done)?;
+        for (at, operator) in query.operators.iter().enumerate() {
+            let mut relation = self.operator(query, operator, &done)?;
+            if let Some(values) = values {
+                for parameter in query.parameters.iter().filter(|p| p.at == at) {
+                    let value = values.get(&parameter.name).ok_or_else(|| {
+                        EvalError(format!(
+                            "no value of the parameter {} is read",
+                            parameter.name
+                        ))
+                    })?;
+                    let cond = Expr::Binary {
+                        op: parameter.op,
+                        left: Box::new(parameter.column.clone()),
+                        right: Box::new(Expr::Literal {
+                            value: value.clone(),
+                        }),
+                    };
+                    relation = relation
+                        .iter()
+                        .map(|rows| kept(rows, &cond))
+                        .collect::<Result<Partitions, EvalError>>()?;
+                }
+            }
             done.push(relation);
         }
-        let Some(Operator::Cut { input, bound }) = query.operators.get(query.output) else {
-            return Err(EvalError(format!(
-                "the output of {} is no cut of an order",
-                self.plan.view
-            )));
+        Ok(done)
+    }
+
+    fn query(&self, query: &Query) -> Result<Vec<Value>, EvalError> {
+        let done = self.operators(query, None)?;
+        // A view read by pages without parameters has its first page as its
+        // value (docs/adr/0194, D4); one with parameters has a page per binding.
+        let (rows_at, bound) = match (query.operators.get(query.output), &query.page) {
+            (Some(Operator::Cut { input, bound }), None) => (*input, *bound),
+            (Some(Operator::Order { .. }), Some(page)) if query.parameters.is_empty() => {
+                (query.output, page.bound)
+            }
+            (Some(Operator::Order { .. }), Some(_)) => {
+                return Err(EvalError(format!(
+                    "{} declares parameters, so its value is a page of a binding of them, which \
+                     a read of a page names (docs/adr/0194, D4)",
+                    self.plan.view
+                )))
+            }
+            _ => {
+                return Err(EvalError(format!(
+                    "the output of {} is no cut of an order",
+                    self.plan.view
+                )))
+            }
         };
-        Ok(done[*input]
+        Ok(done[rows_at]
             .iter()
             .map(|rows| {
                 let kept = rows
                     .iter()
-                    .take(*bound as usize)
+                    .take(bound as usize)
                     .map(|row| record(&query.result_fields, row))
                     .collect();
                 Value::Record(vec![
@@ -201,6 +284,152 @@ impl<'a> Evaluator<'a> {
                 ])
             })
             .collect())
+    }
+
+    /// The page `read` of each partition of the view, its query's rows those of the
+    /// query with the values in place, or, where `arranged` says so, those of the
+    /// plan with no selection whose carried columns hold the values.
+    fn page(&self, read: &PageRead, arranged: bool) -> Result<Vec<Value>, EvalError> {
+        let view = &self.plan.view;
+        let Body::Query(query) = &self.plan.body else {
+            return Err(EvalError(format!(
+                "{view} is a document of relations, read by no page"
+            )));
+        };
+        let Some(page) = &query.page else {
+            return Err(EvalError(format!("{view} declares no page")));
+        };
+        let Some(Operator::Order { by, .. }) = query.operators.get(query.output) else {
+            return Err(EvalError(format!("the output of {view} is no order")));
+        };
+        let done = self.operators(query, (!arranged).then_some(&read.values))?;
+        done[query.output]
+            .iter()
+            .map(|rows| -> Result<Value, EvalError> {
+                let rows = if arranged {
+                    let mut rows = rows.clone();
+                    for parameter in &query.parameters {
+                        let value = read.values.get(&parameter.name).ok_or_else(|| {
+                            EvalError(format!(
+                                "no value of the parameter {} is read",
+                                parameter.name
+                            ))
+                        })?;
+                        let cond = Expr::Binary {
+                            op: parameter.op,
+                            left: Box::new(Expr::name(&parameter.carried)),
+                            right: Box::new(Expr::Literal {
+                                value: value.clone(),
+                            }),
+                        };
+                        rows = kept(&rows, &cond)?;
+                    }
+                    rows
+                } else {
+                    rows.clone()
+                };
+                self.paged(query, page, by, &rows, read)
+            })
+            .collect()
+    }
+
+    /// The page `read` of `rows`, a binding's rows in the order `by`: those
+    /// whose seek key is after the key read, the first `min(limit, bound)` of
+    /// them, the count of them all, and the seek key of the last row read where
+    /// a row follows it (docs/adr/0194, D4).
+    fn paged(
+        &self,
+        query: &Query,
+        page: &Page,
+        by: &[OrderKey],
+        rows: &[Env],
+        read: &PageRead,
+    ) -> Result<Value, EvalError> {
+        let record_of = |alias: &str| {
+            self.plan
+                .records
+                .get(alias)
+                .ok_or_else(|| EvalError(format!("the plan names no record {alias}")))
+        };
+        let after_fields = record_of(&page.after)?;
+        let appended = by
+            .len()
+            .checked_sub(page.fixed + page.written)
+            .ok_or_else(|| EvalError("the order is shorter than its seek key".into()))?;
+        let (first, end) = seek_terms(page.fixed, page.written, appended);
+        let terms = &by[first..end];
+        let names = terms
+            .iter()
+            .map(|term| match &term.expr {
+                Expr::Name { path } if path.len() == 1 => Ok(path[0].clone()),
+                _ => Err(EvalError(
+                    "a key of a seek key names no column of the result".into(),
+                )),
+            })
+            .collect::<Result<Vec<String>, EvalError>>()?;
+        let start = match &read.after {
+            None => 0,
+            Some(after) => {
+                let after_cmp = rows
+                    .iter()
+                    .map(|row| -> Result<i8, EvalError> {
+                        let mut order = Ordering::Equal;
+                        for (term, name) in terms.iter().zip(&names) {
+                            order = by_key(term, &term.expr.eval(row)?, &after.field(name));
+                            if order != Ordering::Equal {
+                                break;
+                            }
+                        }
+                        Ok(match order {
+                            Ordering::Less => -1,
+                            Ordering::Equal => 0,
+                            Ordering::Greater => 1,
+                        })
+                    })
+                    .collect::<Result<Vec<i8>, EvalError>>()?;
+                first_after(&after_cmp, 0, after_cmp.len())
+            }
+        };
+        let asked = usize::try_from(read.limit.min(u64::from(page.bound))).unwrap_or(usize::MAX);
+        let taken = rows.len().saturating_sub(start).min(asked);
+        let shown = &rows[start..start + taken];
+        let next = match shown.last() {
+            Some(last) if start + taken < rows.len() => Value::Record(
+                after_fields
+                    .iter()
+                    .map(|(name, _)| {
+                        (
+                            name.clone(),
+                            last.get(name).cloned().unwrap_or(Value::Absent),
+                        )
+                    })
+                    .collect(),
+            ),
+            _ => Value::Absent,
+        };
+        let mut parts = vec![
+            (
+                "rows".to_string(),
+                Value::List(
+                    shown
+                        .iter()
+                        .map(|row| record(&query.result_fields, row))
+                        .collect(),
+                ),
+            ),
+            ("total".to_string(), Value::Int(rows.len() as i128)),
+            ("next".to_string(), next),
+        ];
+        let fields = record_of(&page.record)?;
+        Ok(Value::Record(
+            fields
+                .iter()
+                .filter_map(|(name, _)| {
+                    let at = parts.iter().position(|(part, _)| part == name)?;
+                    Some(parts.swap_remove(at))
+                })
+                .collect(),
+        ))
     }
 
     fn operator(
@@ -265,18 +494,9 @@ impl<'a> Evaluator<'a> {
                 }
                 Ok(parts)
             }
-            Operator::Where { input, cond } => done[*input]
-                .iter()
-                .map(|rows| -> Result<Vec<Env>, EvalError> {
-                    let mut kept = Vec::new();
-                    for row in rows {
-                        if truth(&cond.eval(row)?)? {
-                            kept.push(row.clone());
-                        }
-                    }
-                    Ok(kept)
-                })
-                .collect(),
+            Operator::Where { input, cond } => {
+                done[*input].iter().map(|rows| kept(rows, cond)).collect()
+            }
             Operator::Select { input, fields } => done[*input]
                 .iter()
                 .map(|rows| -> Result<Vec<Env>, EvalError> {
@@ -416,6 +636,17 @@ impl<'a> Evaluator<'a> {
             other => Err(EvalError(format!("the position {other:?} is no integer"))),
         }
     }
+}
+
+/// The rows of `rows` `cond` holds of, in their order.
+fn kept(rows: &[Env], cond: &Expr) -> Result<Vec<Env>, EvalError> {
+    let mut kept = Vec::new();
+    for row in rows {
+        if truth(&cond.eval(row)?)? {
+            kept.push(row.clone());
+        }
+    }
+    Ok(kept)
 }
 
 /// The alias the scan of the table at `table` names its rows by.

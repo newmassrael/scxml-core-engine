@@ -6605,17 +6605,28 @@ def main(argv) -> int:
     view_original = (
         view_model.CASES.read_text(encoding="utf-8") if view_model.CASES.exists() else ""
     )
+    # The pages of the views read by pages (docs/adr/0194, D4) are a file of
+    # their own too, so a lane that replays view_cases.json reads what it did.
+    page_text, page_report = view_model.regenerate_pages(SplitMix64)
+    print(page_report)
+    page_original = (
+        view_model.PAGE_CASES.read_text(encoding="utf-8")
+        if view_model.PAGE_CASES.exists()
+        else ""
+    )
     stale = [
         (path, new)
         for path, new, old in (
             (REFERENCE, text, original),
             (view_model.CASES, view_text, view_original),
+            (view_model.PAGE_CASES, page_text, page_original),
         )
         if new != old
     ]
     if not stale:
         print("numerical_reference.json: unchanged")
         print("view_cases.json: unchanged")
+        print("view_page_cases.json: unchanged")
         return 0
     if check:
         for path, _ in stale:

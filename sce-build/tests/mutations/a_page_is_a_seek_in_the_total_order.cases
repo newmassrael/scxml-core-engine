@@ -1,0 +1,67 @@
+# Mutation cases for "a page is a seek in the total order" (docs/adr/0194, D3,
+# D4 and D9, step 3 of its order of work).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_page_is_a_seek_in_the_total_order.cases`.
+#
+# A page is the rows of a binding whose seek key is after the key read, found by a
+# descent in the order (D4), and the arrangement a page is sought in keeps every
+# binding's rows at once, keyed by the columns its lookups take (D3). The reference
+# evaluator keeps both by the functions of
+# `backends/rust/view-reference/src/page.rs`: `seek_terms`, the keys of the order
+# a page is sought by, and `first_after`, where a page begins; and the build keeps
+# the lookup's column in a group's `by`. Each case below takes one of them away,
+# and must do two things:
+#
+# - turn `sce-build/tests/a_page_is_a_seek_in_the_total_order.rs` or
+#   `sce-build/tests/a_view_parameter_keys_the_arrangement_it_keeps.rs` red;
+# - make a proof fail: the edits of `page.rs` are mutants of its entry in
+#   `docs/formal/proofs.json`, which `sce-codegen formal proofs` runs, and Verus
+#   refuses each, since the function no longer computes the specification of
+#   `backends/rust/formal-spec/view.rs` that T4 is proved over. The third case
+#   edits the build, whose check of a plan (`ViewPlan::verify`) holds a group to
+#   `passes` of `page.rs`; that rule's own mutant in the manifest, a group that
+#   gives the column without holding it, is the proof's side of it.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_page_is_a_seek_in_the_total_order --test a_view_parameter_keys_the_arrangement_it_keeps
+mutation_targets backends/rust/view-reference/src/page.rs sce-build/src/forge/view/build.rs
+
+# The seek key is the keys the document writes, without the result key's columns
+# the build appends: two rows that tie on when they happened are one seek key, and
+# a page read after the first of them begins after both, so the second is never
+# read. Killed by `a_page_is_the_rows_after_the_key_read` (the three events at 5
+# are split across two pages) and by
+# `a_walk_over_changes_reads_each_row_no_change_moves_once`.
+mutation_case "the seek key without the appended key" <<'PY'
+edit("backends/rust/view-reference/src/page.rs",
+     r'''    (fixed, fixed + written + appended)
+''',
+     r'''    (fixed, fixed + written)
+''')
+PY
+
+# A page begins at the rank of the key read, the count of rows before it, as an
+# offset counts rows, rather than at the first row after it: the row the last
+# page ended with is read again as the first of the next. Killed by
+# `a_page_is_the_rows_after_the_key_read` (the second page begins with e02) and
+# by the walk, whose seek keys are no longer strictly ascending.
+mutation_case "a page found by its rank" <<'PY'
+edit("backends/rust/view-reference/src/page.rs",
+     r'''    if after_cmp[mid] > 0 {''',
+     r'''    if after_cmp[mid] >= 0 {''')
+PY
+
+# A group whose lookup column is not added to its by: one group meets the rows of
+# every resource. The build's check of its own plan refuses it, and the planning
+# of `resource_names.scxml` stops. Killed by
+# `a_group_whose_lookup_column_is_not_in_its_by_gains_it_first` and
+# `a_page_of_a_group_is_sought_in_its_counts`.
+mutation_case "a lookup column not added to a group's by" <<'PY'
+edit("sce-build/src/forge/view/build.rs",
+     r'''            by_exprs.push(lookup.column.clone());
+''',
+     r'''''')
+PY

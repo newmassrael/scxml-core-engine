@@ -1,0 +1,86 @@
+{
+ "tables": {
+  "events": [
+   {
+    "key": "e01",
+    "row": {
+     "resource": "r1",
+     "at": 5,
+     "name": "open"
+    }
+   },
+   {
+    "key": "e02",
+    "row": {
+     "resource": "r1",
+     "at": 5,
+     "name": "read"
+    }
+   },
+   {
+    "key": "e03",
+    "row": {
+     "resource": "r1",
+     "at": 5,
+     "name": "read"
+    }
+   },
+   {
+    "key": "e04",
+    "row": {
+     "resource": "r1",
+     "at": 3,
+     "name": "write"
+    }
+   },
+   {
+    "key": "e05",
+    "row": {
+     "resource": "r1",
+     "at": 3,
+     "name": "read"
+    }
+   },
+   {
+    "key": "e06",
+    "row": {
+     "resource": "r1",
+     "at": 1,
+     "name": "open"
+    }
+   },
+   {
+    "key": "e07",
+    "row": {
+     "resource": "r1",
+     "at": 9,
+     "name": "close"
+    }
+   },
+   {
+    "key": "e08",
+    "row": {
+     "resource": "r1",
+     "at": 2,
+     "name": "close"
+    }
+   },
+   {
+    "key": "e09",
+    "row": {
+     "resource": "r2",
+     "at": 5,
+     "name": "open"
+    }
+   },
+   {
+    "key": "e10",
+    "row": {
+     "resource": "r2",
+     "at": 4,
+     "name": "read"
+    }
+   }
+  ]
+ }
+}

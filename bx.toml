@@ -2762,7 +2762,7 @@ outputs = ["tests/forge/cbor_pin/captured.json"]
 
 # The forge conformance cases the Python models write (tests/forge/conformance/gen_cases.py),
 # which the forge-python gate holds the committed files to with `--check`. A whole run takes
-# longer than an hour on a workstation, so it runs on a build machine and only the two files it
+# longer than an hour on a workstation, so it runs on a build machine and only the three files it
 # writes come back. It reads its own modules, the fixture list beside them and the codec
 # documents of tests/forge/resources, and nothing the generator builds.
 [actions.conformance-cases]
@@ -2772,11 +2772,13 @@ inputs = [
     "tests/forge/conformance/fixtures.json",
     "tests/forge/conformance/numerical_reference.json",
     "tests/forge/conformance/view_cases.json",
+    "tests/forge/conformance/view_page_cases.json",
     "tests/forge/resources/**",
 ]
 outputs = [
     "tests/forge/conformance/numerical_reference.json",
     "tests/forge/conformance/view_cases.json",
+    "tests/forge/conformance/view_page_cases.json",
 ]
 
 # THE PUSH'S GATES, AS A SET OF CHECKS bx SPREADS OVER THE BUILD MACHINES (bx

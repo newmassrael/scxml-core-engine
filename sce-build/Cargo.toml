@@ -1165,6 +1165,14 @@ name = "a_view_is_answered_by_its_plan"
 path = "tests/a_view_is_answered_by_its_plan.rs"
 required-features = ["cli"]
 
+# A page is a seek in the total order (docs/adr/0194, step 3): the laws of a
+# page of the reference evaluator, the generated cases, and `sce-codegen view
+# eval` reading a page, which it runs, so it carries the `cli` gate.
+[[test]]
+name = "a_page_is_a_seek_in_the_total_order"
+path = "tests/a_page_is_a_seek_in_the_total_order.rs"
+required-features = ["cli"]
+
 # A value is proven present only where a test proves it (docs/adr/0055, step 3):
 # each narrowing construct and each statement that ends a fact. It runs
 # `sce-codegen check` and `generate`, so it carries the `cli` gate.

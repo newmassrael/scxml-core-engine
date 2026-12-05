@@ -17593,11 +17593,29 @@ enum ViewCommand {
     /// stdout, is for each viewer its identity, its value (`rows` and `total`)
     /// and the value's deterministic CBOR bytes in hexadecimal; for a view with
     /// no viewer, the one value and its bytes.
+    ///
+    /// With `--page-limit`, a page of a view read by pages is printed in place
+    /// of its value (docs/adr/0194, D4 and D9): the query with the values
+    /// `--param` names in place, its rows after the seek key `--after` names,
+    /// at most `--page-limit` of them and the result's bound, with `total` and
+    /// `next`.
     Eval {
         /// The view document.
         document: String,
         /// The tables, as JSON.
         tables: String,
+        /// The value of a parameter of the view, in the value form of its type:
+        /// one for each parameter the view declares.
+        #[arg(long = "param", value_name = "NAME=JSON")]
+        param: Vec<String>,
+        /// The seek key the page is read after, a record of the view's `after`
+        /// record as JSON; the first page where it is left out.
+        #[arg(long = "after", value_name = "JSON", requires = "page_limit")]
+        after: Option<String>,
+        /// The most rows the page asks for; a page is read where it is given.
+        /// Named apart from `--limit`, which moves a bound by name.
+        #[arg(long = "page-limit", value_name = "N")]
+        page_limit: Option<u64>,
     },
 }
 
@@ -17609,11 +17627,74 @@ enum ViewCommand {
 
 fn cmd_view(command: ViewCommand, error_format: ErrorFormat) {
     match command {
-        ViewCommand::Eval { document, tables } => cmd_view_eval(&document, &tables, error_format),
+        ViewCommand::Eval {
+            document,
+            tables,
+            param,
+            after,
+            page_limit,
+        } => {
+            if page_limit.is_none() && !param.is_empty() {
+                cli_exit(CliError::Usage {
+                    detail: "--param names a value of a page's read, and a page is read where \
+                             --page-limit is given"
+                        .into(),
+                });
+            }
+            let page = page_limit.map(|limit| PageArguments {
+                params: param,
+                after,
+                limit,
+            });
+            cmd_view_eval(&document, &tables, page.as_ref(), error_format)
+        }
     }
 }
 
-fn cmd_view_eval(document: &str, tables: &str, error_format: ErrorFormat) {
+/// What `sce-codegen view eval` reads a page by (docs/adr/0194, D9): each
+/// `--param NAME=JSON`, the `--after` seek key, and the `--page-limit`.
+struct PageArguments {
+    params: Vec<String>,
+    after: Option<String>,
+    limit: u64,
+}
+
+impl PageArguments {
+    /// The read as the reference evaluator takes it in JSON: `params`, each
+    /// value by its name, `after` and `limit`.
+    fn to_json(&self) -> Result<serde_json::Value, String> {
+        let read = |what: &str, text: &str| {
+            serde_json::from_str::<serde_json::Value>(text)
+                .map_err(|e| format!("{what} is no JSON value: {e}"))
+        };
+        let mut params = serde_json::Map::new();
+        for param in &self.params {
+            let (name, value) = param
+                .split_once('=')
+                .ok_or_else(|| format!("--param {param} is not NAME=JSON"))?;
+            let value = read(&format!("the value of --param {name}"), value)?;
+            if params.insert(name.to_string(), value).is_some() {
+                return Err(format!("--param {name} is given twice"));
+            }
+        }
+        let after = match &self.after {
+            Some(after) => read("--after", after)?,
+            None => serde_json::Value::Null,
+        };
+        Ok(serde_json::json!({
+            "params": params,
+            "after": after,
+            "limit": self.limit,
+        }))
+    }
+}
+
+fn cmd_view_eval(
+    document: &str,
+    tables: &str,
+    page: Option<&PageArguments>,
+    error_format: ErrorFormat,
+) {
     let parsed = parse_forge_review_input(document, error_format);
     let dir = std::path::Path::new(document)
         .parent()
@@ -17642,8 +17723,17 @@ fn cmd_view_eval(document: &str, tables: &str, error_format: ErrorFormat) {
     });
     let input = sce_view_reference::input_from_json(&lowered, &json)
         .unwrap_or_else(|e| cli_exit(CliError::Usage { detail: e.0 }));
-    let values = sce_view_reference::evaluate(&lowered, &input)
-        .unwrap_or_else(|e| cli_exit(CliError::Usage { detail: e.0 }));
+    let values = match page {
+        None => sce_view_reference::evaluate(&lowered, &input),
+        Some(page) => {
+            let json = page
+                .to_json()
+                .unwrap_or_else(|detail| cli_exit(CliError::Usage { detail }));
+            sce_view_reference::page_read_from_json(&lowered, &json)
+                .and_then(|read| sce_view_reference::evaluate_page(&lowered, &input, &read))
+        }
+    }
+    .unwrap_or_else(|e| cli_exit(CliError::Usage { detail: e.0 }));
     let answer = sce_view_reference::answer_json(&lowered, &input, &values);
     out_line(&serde_json::to_string_pretty(&answer).unwrap_or_default());
 }

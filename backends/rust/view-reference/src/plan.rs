@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::expr::Expr;
+use crate::expr::{BinaryOp, Expr};
 use crate::float::Format;
 use crate::lifted::Step;
 use crate::types::{Records, Type};
@@ -43,10 +43,49 @@ pub struct Query {
     pub lifted: bool,
     pub tables: Vec<Table>,
     pub operators: Vec<Operator>,
-    /// The operator whose rows are the value: the cut of the total order.
+    /// The operator whose rows are the value: the cut of the total order, or the
+    /// order uncut where the view is read by pages (docs/adr/0194, D5).
     pub output: usize,
     /// The fields of the result's record, in the order it declares them.
     pub result_fields: Vec<String>,
+    /// The view's parameters, in the order it declares them (docs/adr/0194, D2
+    /// and D3); none where it declares none.
+    pub parameters: Vec<Parameter>,
+    /// How the view is read by pages, where it is (docs/adr/0194, D4).
+    pub page: Option<Page>,
+}
+
+/// A parameter of a view (docs/adr/0194, D2 and D3): the query with its value in
+/// place selects, after the operator `at`, the rows whose `column` stands in
+/// `op` to the value, the column on the left; the plan the build makes keeps
+/// every value at once, the column carried into the result as `carried`.
+#[derive(Debug, Clone)]
+pub struct Parameter {
+    pub name: String,
+    /// The type of its value, its column's.
+    pub ty: Type,
+    pub at: usize,
+    pub column: Expr,
+    /// `Eq` for a lookup, and `Lt`, `Le`, `Gt` or `Ge` for a seek bound.
+    pub op: BinaryOp,
+    /// The column of the result that holds `column`: a lookup's carried column,
+    /// and the seek column a seek bound bounds.
+    pub carried: String,
+}
+
+/// How a view is read by pages (docs/adr/0194, D4): the record a page is and the
+/// record of the seek key it is read after, by their aliases; the order's
+/// first `fixed` keys, the viewer and the lookups' columns, which a binding
+/// fixes, then the `written` keys the document writes and the result key's
+/// columns the order does not name, which together are the seek key; and the
+/// most rows a page holds, the result's bound.
+#[derive(Debug, Clone)]
+pub struct Page {
+    pub record: String,
+    pub after: String,
+    pub fixed: usize,
+    pub written: usize,
+    pub bound: u32,
 }
 
 /// An input table of a query.
