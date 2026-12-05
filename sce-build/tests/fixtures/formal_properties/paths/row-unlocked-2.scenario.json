@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "lane": "model",
   "steps": [
     {
@@ -9,11 +9,14 @@
       ],
       "configuration": [
         "locked"
-      ]
+      ],
+      "datamodel": null,
+      "called": []
     },
     {
       "kind": "external",
       "event": "coin",
+      "data": null,
       "fired": [
         {
           "source": "locked",
@@ -28,11 +31,14 @@
       ],
       "configuration": [
         "unlocked"
-      ]
+      ],
+      "datamodel": null,
+      "called": []
     },
     {
       "kind": "external",
       "event": "relock",
+      "data": null,
       "fired": [
         {
           "source": "unlocked",
@@ -47,19 +53,23 @@
       ],
       "configuration": [
         "locked"
-      ]
+      ],
+      "datamodel": null,
+      "called": []
     }
   ],
   "inputs": [
     {
       "kind": "arrive",
       "after": 1,
-      "event": "coin"
+      "event": "coin",
+      "data": null
     },
     {
       "kind": "due",
       "after": 2,
-      "event": "relock"
+      "event": "relock",
+      "data": null
     }
   ]
 }
