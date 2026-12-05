@@ -10595,19 +10595,25 @@ mod tests {
             fits(&value("string[$N]"), &value("string[$N]"), &Documents),
             Ok(())
         );
-        // The worst a bound parameter's instances hold: a number fits no
-        // place of it, and it fits no place of a number.
+        // A bound parameter is at least 1 in every instance: a number fits a
+        // place of it only where it is at most 1, and every other pair that
+        // names a parameter fits at some arguments and not at others, which
+        // the forms leave undecided (docs/adr/0192, D2).
+        assert_eq!(
+            fits(&value("string[1]"), &value("string[$N]"), &Documents),
+            Ok(())
+        );
         assert_eq!(
             fits(&value("string[8]"), &value("string[$N]"), &Documents).map_err(|at| at.why),
-            Err(MisfitReason::Bound)
+            Err(MisfitReason::NotComparable)
         );
         assert_eq!(
             fits(&value("string[$N]"), &value("string[4096]"), &Documents).map_err(|at| at.why),
-            Err(MisfitReason::Bound)
+            Err(MisfitReason::NotComparable)
         );
         assert_eq!(
             fits(&value("string[$N]"), &value("string[$M]"), &Documents).map_err(|at| at.why),
-            Err(MisfitReason::Bound)
+            Err(MisfitReason::NotComparable)
         );
         // Its size and its grammar are its instance's.
         assert_eq!(
