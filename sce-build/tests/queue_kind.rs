@@ -693,7 +693,8 @@ fn what_no_row_serves_is_refused_by_name_on_the_element_that_asks_for_it() {
         .expect_err(body);
         assert_eq!(located.location.line, Some(9), "{body}");
         let (error, codes) = validation(located);
-        assert_eq!(codes.as_slice(), [code], "{body}: {error:?}");
+        let written: Vec<&str> = codes.iter().map(|c| c.as_str()).collect();
+        assert_eq!(written, [code.as_str()], "{body}: {error:?}");
         let named = match error {
             ValidationError::QueueFullPolicyNotForStorage { written, .. } => written,
             ValidationError::QueueCloseNotForStorage { storage, .. } => storage,
