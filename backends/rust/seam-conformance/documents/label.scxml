@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  label.scxml - a seam whose operations take and answer a text and a byte
+  string, which a statechart calls (docs/adr/0170, the amendment for a call
+  that carries a byte string and a text) and a body of it is proved against.
+
+  Below the seam is the world: a printer, which prints a title of a name and
+  the code beside it, at least as long as the name; a reader, which answers
+  the code it reads for a name; and a cabinet, which files a title with a
+  code. The operation title asks the printer for the title of a name that is
+  not empty and answers one at least as long as the name; scan answers the
+  code the reader read; file files a title with its code and returns within
+  500 microseconds. A body that answers an empty title breaks the
+  postcondition: its proof refuses it, and the checked caller a machine calls
+  it through raises error.seam.contract where it runs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="label">
+  <sce:world>
+    <sce:call name="print" result="string[16]">
+      <sce:param name="name" type="string[8]"/>
+      <sce:param name="code" type="bytes[4]"/>
+      <sce:ensure cond="len(result) &gt;= len(name)"/>
+    </sce:call>
+    <sce:call name="read" result="bytes[4]">
+      <sce:param name="name" type="string[8]"/>
+    </sce:call>
+    <sce:call name="put">
+      <sce:param name="title" type="string[16]"/>
+      <sce:param name="code" type="bytes[4]"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="title" result="string[16]">
+    <sce:param name="name" type="string[8]"/>
+    <sce:param name="code" type="bytes[4]"/>
+    <sce:require cond="len(name) &gt; 0"/>
+    <sce:ensure cond="len(result) &gt;= len(name)"/>
+  </sce:operation>
+  <sce:operation name="scan" result="bytes[4]">
+    <sce:param name="name" type="string[8]"/>
+  </sce:operation>
+  <sce:operation name="file">
+    <sce:param name="title" type="string[16]"/>
+    <sce:param name="code" type="bytes[4]"/>
+    <sce:returns within="500us"/>
+  </sce:operation>
+</scxml>

@@ -26,10 +26,19 @@
 //! the enumerations both import, and the body this crate gives,
 //! [`sender_bodies::RelaySender`], is declared and proved as `ShelfStock` is,
 //! over a stub of the seam below that answers within its contract.
+//!
+//! The seam `documents/label.scxml` takes and answers a text and a byte string
+//! (docs/adr/0170, the amendment for a call that carries a byte string and a
+//! text): a statechart passes each to it and takes each back. The body this
+//! crate gives, [`label_bodies::PrintedLabel`], is declared and proved as
+//! `ShelfStock` is, and the statechart `documents/desk.scxml` calls each of
+//! its operations, which sce-rust-tests runs over it as it runs
+//! `documents/shop.scxml`.
 
 #![no_std]
 
 pub mod generated;
 
+pub mod label_bodies;
 pub mod sender_bodies;
 pub mod stock_bodies;
