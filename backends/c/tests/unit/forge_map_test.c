@@ -10,7 +10,10 @@
 // order, a map keeps the order its keys were first put and answers `full` unchanged, a
 // remove moves no entry, the order survives a long sequence of puts, removes and clears
 // against a list of the entries in order, keys chosen to collide under one seed spread
-// under another, and a rebuild of the tombstones keeps every lookup right.
+// under another, and a rebuild of the tombstones keeps every lookup right. A map whose host
+// lends its slots (docs/adr/0154), with and without an index, answers what the map that holds
+// its own arrays answers, takes no more than its limit, names each entry by a slot that a
+// remove or a clear makes stale, and retires a slot whose generation would wrap.
 //
 // Each check names what it holds; the line that breaks it is the one in the header that
 // spells what the check names.
@@ -194,8 +197,9 @@ static void a_record_key_is_its_fields_in_order(void) {
     expect(sce_map_count(&seen) == 4u, "four pairs are held");
 }
 
-// The entries of a `small_map_t` in order, written into `keys` and `values`: how many.
-static size_t small_entries(const small_map_t *map, uint8_t *keys, uint8_t *values) {
+// The entries of a `small_map_t` or a `small_map_lent_t` in order, written into `keys` and
+// `values`: how many.
+static size_t small_entries(const void *map, uint8_t *keys, uint8_t *values) {
     size_t n = 0u;
     for (uint32_t at = sce_map_first(map); at != SCE_MAP_NO_ENTRY; at = sce_map_next(map, at)) {
         keys[n] = *(const uint8_t *)sce_map_key_at(map, at);
@@ -739,6 +743,312 @@ static void a_map_of_maps_is_started_and_taken_whole_at_every_depth(void) {
     }
 }
 
+// The entries of a lent map of the type `order_map` and those of a map of it that holds its
+// own arrays are alike: the same keys and values in the same order.
+static bool walks_alike(const void *owned, const void *lent) {
+    uint32_t a = sce_map_first(owned);
+    uint32_t b = sce_map_first(lent);
+    while (a != SCE_MAP_NO_ENTRY && b != SCE_MAP_NO_ENTRY) {
+        if (*(const uint16_t *)sce_map_key_at(owned, a) != *(const uint16_t *)sce_map_key_at(lent, b) ||
+            *(const uint32_t *)sce_map_value_at(owned, a) != *(const uint32_t *)sce_map_value_at(lent, b)) {
+            return false;
+        }
+        a = sce_map_next(owned, a);
+        b = sce_map_next(lent, b);
+    }
+    return a == SCE_MAP_NO_ENTRY && b == SCE_MAP_NO_ENTRY && sce_map_count(owned) == sce_map_count(lent);
+}
+
+// docs/adr/0154, D1 and D2: a lent map answers what the map that holds its own arrays answers.
+// Many operations run on a map of the bound 12, on a lent map of 12 slots that keeps no index
+// and on one that keeps an index; after each the three answer the same outcome and hold the
+// same entries in the same order, each key is found in each or in none, and the slot each lent
+// map answered for a key it holds names that key's entry, while a slot read for an entry
+// removed or cleared since names none.
+static void a_lent_map_answers_what_a_map_that_holds_its_arrays_answers(void) {
+    enum { BOUND = 12, KEYS = 24, STEPS = 20000, FORMS = 2 };
+
+    static order_map_t owned;
+    static order_map_lent_t lent[FORMS];
+    static order_map_lent_slot_t runs[FORMS][BOUND];
+    static uint32_t cells[2u * BOUND];
+    sce_map_slot_t held[FORMS][KEYS];
+    uint64_t source = UINT64_C(0x2545f4914f6cdd1d);
+    bool kept = true;
+    order_map_start(&owned, SEED);
+    expect(order_map_init_over(&lent[0], SEED, runs[0], BOUND, BOUND), "a map lent its bound and no index is made");
+    expect(order_map_init_over_indexed(&lent[1], SEED, runs[1], BOUND, cells, 2u * BOUND, BOUND),
+           "a map lent its bound and an index is made");
+    for (size_t form = 0u; form < FORMS; ++form) {
+        for (size_t key = 0u; key < KEYS; ++key) {
+            held[form][key] = sce_slot_index_none();
+        }
+    }
+    for (int step = 0; step < STEPS && kept; ++step) {
+        const uint64_t draw = xorshift(&source);
+        const uint16_t key = (uint16_t)(draw % KEYS);
+        const uint32_t value = (uint32_t)(draw >> 32);
+        const uint64_t op = (draw >> 8) % 16u;
+        if (op <= 8u) {
+            const sce_map_put_outcome_t expected = order_map_put(&owned, key, value);
+            for (size_t form = 0u; form < FORMS; ++form) {
+                sce_map_slot_t slot = sce_slot_index(0u, 0u);
+                kept = kept && order_map_lent_put_slot(&lent[form], key, value, &slot) == expected;
+                if (expected == SCE_MAP_PUT_FULL) {
+                    kept = kept && sce_slot_index_equal(slot, sce_slot_index_none());
+                } else {
+                    // A replaced value stays in the slot its key was put in.
+                    kept = kept && (expected == SCE_MAP_PUT_INSERTED || sce_slot_index_equal(slot, held[form][key]));
+                    held[form][key] = slot;
+                }
+            }
+        } else if (op <= 14u) {
+            const sce_map_remove_outcome_t expected = order_map_remove(&owned, key);
+            for (size_t form = 0u; form < FORMS; ++form) {
+                kept = kept && order_map_lent_remove(&lent[form], key) == expected;
+                kept = kept && sce_map_at_slot(&lent[form], held[form][key]) == SCE_MAP_NO_ENTRY;
+            }
+        } else {
+            sce_map_clear(&owned);
+            for (size_t form = 0u; form < FORMS; ++form) {
+                sce_map_clear(&lent[form]);
+                for (size_t gone = 0u; gone < KEYS; ++gone) {
+                    kept = kept && sce_map_at_slot(&lent[form], held[form][gone]) == SCE_MAP_NO_ENTRY;
+                }
+            }
+        }
+        for (size_t form = 0u; form < FORMS; ++form) {
+            kept = kept && walks_alike(&owned, &lent[form]);
+            for (uint16_t probe = 0u; kept && probe < KEYS; ++probe) {
+                const sce_map_found_t want = sce_map_lookup(&owned, &probe, NULL);
+                const sce_map_found_t got = sce_map_lookup(&lent[form], &probe, NULL);
+                kept = want.found == got.found &&
+                       (!got.found || *(const uint32_t *)got.value == *(const uint32_t *)want.value);
+                if (kept && got.found) {
+                    const uint32_t at = sce_map_at_slot(&lent[form], held[form][probe]);
+                    kept = at != SCE_MAP_NO_ENTRY && *(const uint16_t *)sce_map_key_at(&lent[form], at) == probe &&
+                           sce_slot_index_equal(sce_map_slot_of(&lent[form], &probe, NULL), held[form][probe]);
+                }
+            }
+        }
+        kept = kept && lent[0].core.tombstones == 0u && lent[1].core.tombstones <= lent[1].core.live;
+        if (!kept) {
+            (void)fprintf(stderr, "FAIL: a lent map and the map that holds its arrays part at step %d\n", step);
+            failures++;
+        }
+    }
+}
+
+// docs/adr/0154, D1: a lent map takes no more entries than the slots it was lent, and a put of
+// another key into it answers `full` and leaves it as it was. A limit past the bound, a run of
+// slots shorter than the limit, a run of cells shorter than twice it, a missing run and a
+// layout of a map that holds its own arrays are refused, the map as it was; a map lent no slot
+// is made, holds nothing, and answers `full`.
+static void a_lent_map_takes_no_more_than_the_slots_it_was_lent(void) {
+    static small_map_lent_t map;
+    static small_map_lent_t before;
+    static small_map_lent_slot_t runs[3];
+    static uint32_t cells[6];
+    static small_map_t owned;
+    small_map_start(&owned, SEED);
+    expect(sce_map_limit(&owned) == 3u, "the limit of a map that holds its arrays is its bound");
+    for (int indexed = 0; indexed < 2; ++indexed) {
+        const bool made = indexed != 0 ? small_map_init_over_indexed(&map, SEED, runs, 3u, cells, 4u, 2u)
+                                       : small_map_init_over(&map, SEED, runs, 3u, 2u);
+        expect(made && sce_map_limit(&map) == 2u, "a map lent two of three slots is made with the limit 2");
+        expect(small_map_lent_put(&map, 1u, 10u) == SCE_MAP_PUT_INSERTED, "1 is inserted");
+        expect(small_map_lent_put(&map, 2u, 20u) == SCE_MAP_PUT_INSERTED, "2 is inserted");
+        memcpy(&before, &map, sizeof(map));
+        expect(small_map_lent_put(&map, 3u, 30u) == SCE_MAP_PUT_FULL, "a third key is full below the bound");
+        expect(memcmp(&map, &before, sizeof(map)) == 0, "a full lent map is as it was");
+        expect(small_map_lent_put(&map, 2u, 21u) == SCE_MAP_PUT_REPLACED, "a full lent map replaces a key it holds");
+        memcpy(&before, &map, sizeof(map));
+        expect(!small_map_init_over(&map, SEED, runs, 3u, 4u), "a limit past the bound is refused");
+        expect(!small_map_init_over(&map, SEED, runs, 2u, 3u), "a run of slots shorter than the limit is refused");
+        expect(!small_map_init_over(&map, SEED, NULL, 3u, 1u), "a missing run of slots is refused");
+        expect(!small_map_init_over_indexed(&map, SEED, runs, 3u, cells, 5u, 3u),
+               "a run of cells shorter than twice the limit is refused");
+        expect(!small_map_init_over_indexed(&map, SEED, runs, 3u, NULL, 6u, 1u), "a missing run of cells is refused");
+        expect(!sce_map_start_over(&map, small_map_layout(), SEED, runs, 3u, cells, 6u, 1u),
+               "the layout of a map that holds its arrays is refused");
+        expect(memcmp(&map, &before, sizeof(map)) == 0, "a refused start leaves the map as it was");
+    }
+    expect(small_map_init_over(&map, SEED, NULL, 0u, 0u), "a map lent no slot is made");
+    expect(sce_map_limit(&map) == 0u && sce_map_count(&map) == 0u, "a map lent no slot holds nothing");
+    expect(small_map_lent_put(&map, 1u, 10u) == SCE_MAP_PUT_FULL, "a map lent no slot is full");
+    expect(!sce_map_holds(&map, SCE_MAP_KEY_UINT(1), sce_map_key_uint64), "a map lent no slot holds no key");
+    expect(small_map_init_over_indexed(&map, SEED, NULL, 0u, NULL, 0u, 0u), "a map lent no slot and no cell is made");
+    expect(small_map_lent_put(&map, 1u, 10u) == SCE_MAP_PUT_FULL, "a map lent no slot and no cell is full");
+    expect(!sce_map_lookup(&map, SCE_MAP_KEY_UINT(1), sce_map_key_uint64).found, "it finds no key");
+}
+
+// docs/adr/0154, D2: an entry stays in the slot it was put in until it is removed, and the slot
+// a host read for it names it while it is there. A remove moves the slot's generation on, so
+// the slot read before names nothing, even once another entry is put in it; a clear moves the
+// generation of every slot that held an entry, and the puts after it take the slots from the
+// first. A slot the map never took, and any slot of a map that holds its own arrays, name none.
+static void a_slot_kept_past_its_entry_names_none(void) {
+    static small_map_lent_t map;
+    static small_map_lent_slot_t runs[3];
+    static small_map_t owned;
+    sce_map_slot_t one = sce_slot_index_none();
+    sce_map_slot_t two = sce_slot_index_none();
+    sce_map_slot_t again = sce_slot_index_none();
+    sce_map_slot_t three = sce_slot_index_none();
+    expect(small_map_init_over(&map, SEED, runs, 3u, 3u), "a map lent three slots is made");
+    expect(small_map_lent_put_slot(&map, 1u, 10u, &one) == SCE_MAP_PUT_INSERTED, "1 is inserted");
+    expect(one.slot == 0u && one.reserved == 0u && one.generation == 0u, "1 is held in slot 0 at generation 0");
+    expect(small_map_lent_put_slot(&map, 2u, 20u, &two) == SCE_MAP_PUT_INSERTED, "2 is inserted");
+    expect(two.slot == 1u && two.generation == 0u, "2 is held in slot 1 at generation 0");
+    expect(small_map_lent_put_slot(&map, 1u, 11u, &again) == SCE_MAP_PUT_REPLACED, "1 again is replaced");
+    expect(sce_slot_index_equal(again, one), "a replaced value stays in its key's slot");
+    expect(sce_slot_index_equal(sce_map_slot_of(&map, SCE_MAP_KEY_UINT(1), sce_map_key_uint64), one),
+           "the slot of 1 is read by a probe of another width");
+    const uint32_t at = sce_map_at_slot(&map, one);
+    expect(at != SCE_MAP_NO_ENTRY && *(const uint8_t *)sce_map_value_at(&map, at) == 11u, "slot 0 names 1's entry");
+    expect(sce_slot_index_equal(sce_map_slot_at(&map, at), one), "the entry's position reads its slot");
+    expect(small_map_lent_remove(&map, 1u) == SCE_MAP_REMOVE_REMOVED, "1 is removed");
+    expect(sce_map_at_slot(&map, one) == SCE_MAP_NO_ENTRY, "the slot read for 1 names nothing once 1 is removed");
+    expect(runs[0].generation == 1u, "the remove moved slot 0's generation on");
+    expect(small_map_lent_put_slot(&map, 3u, 30u, &three) == SCE_MAP_PUT_INSERTED, "3 is inserted");
+    expect(three.slot == 0u && three.generation == 1u, "3 takes the freed slot 0 at its next generation");
+    expect(sce_map_at_slot(&map, one) == SCE_MAP_NO_ENTRY, "the slot read for 1 does not name 3");
+    expect(sce_map_at_slot(&map, sce_slot_index(2u, 0u)) == SCE_MAP_NO_ENTRY, "a slot never taken names nothing");
+    expect(sce_slot_index_equal(sce_map_slot_of(&map, SCE_MAP_KEY_UINT(9), sce_map_key_uint64), sce_slot_index_none()),
+           "an absent key is held in no slot");
+    sce_map_clear(&map);
+    expect(sce_map_at_slot(&map, two) == SCE_MAP_NO_ENTRY && sce_map_at_slot(&map, three) == SCE_MAP_NO_ENTRY,
+           "a clear leaves no slot read before it naming an entry");
+    expect(runs[0].generation == 2u && runs[1].generation == 1u, "a clear moved each used slot's generation on");
+    sce_map_slot_t first = sce_slot_index_none();
+    sce_map_slot_t second = sce_slot_index_none();
+    sce_map_slot_t third = sce_slot_index_none();
+    expect(small_map_lent_put_slot(&map, 7u, 70u, &first) == SCE_MAP_PUT_INSERTED &&
+               small_map_lent_put_slot(&map, 8u, 80u, &second) == SCE_MAP_PUT_INSERTED &&
+               small_map_lent_put_slot(&map, 9u, 90u, &third) == SCE_MAP_PUT_INSERTED,
+           "a cleared map takes its limit again");
+    expect(first.slot == 0u && first.generation == 2u && second.slot == 1u && second.generation == 1u &&
+               third.slot == 2u && third.generation == 0u,
+           "the puts after a clear take the slots from the first");
+    small_map_start(&owned, SEED);
+    expect(small_map_put(&owned, 1u, 10u) == SCE_MAP_PUT_INSERTED, "1 is put into a map that holds its arrays");
+    expect(sce_slot_index_equal(sce_map_slot_at(&owned, sce_map_first(&owned)), sce_slot_index_none()) &&
+               sce_map_at_slot(&owned, sce_slot_index(0u, 0u)) == SCE_MAP_NO_ENTRY,
+           "a map that holds its arrays names no slot");
+}
+
+// docs/adr/0154, D2 as amended 2026-12-05: a slot whose generation would wrap is retired. A
+// remove or a clear that moves a slot to the retired generation puts it on no free list, so no
+// put takes it again and it counts as taken toward the limit: a map holding fewer entries than
+// its limit then answers `full` once every other slot is taken. Held of both lent forms.
+static void a_slot_whose_generation_would_wrap_is_retired(void) {
+    static small_map_lent_t map;
+    static small_map_lent_slot_t runs[2];
+    static uint32_t cells[4];
+    for (int indexed = 0; indexed < 2; ++indexed) {
+        sce_map_slot_t slot = sce_slot_index_none();
+        const bool made = indexed != 0 ? small_map_init_over_indexed(&map, SEED, runs, 2u, cells, 4u, 2u)
+                                       : small_map_init_over(&map, SEED, runs, 2u, 2u);
+        expect(made, "a map lent two slots is made");
+        expect(small_map_lent_put_slot(&map, 1u, 10u, &slot) == SCE_MAP_PUT_INSERTED && slot.slot == 0u,
+               "1 is held in slot 0");
+        runs[0].generation = SCE_SLOT_GENERATION_RETIRED - 1u;
+        expect(small_map_lent_remove(&map, 1u) == SCE_MAP_REMOVE_REMOVED, "1 is removed");
+        expect(runs[0].generation == SCE_SLOT_GENERATION_RETIRED && map.core.free == SCE_MAP_NO_ENTRY,
+               "slot 0 freed at the last generation is retired and on no free list");
+        expect(small_map_lent_put_slot(&map, 2u, 20u, &slot) == SCE_MAP_PUT_INSERTED && slot.slot == 1u,
+               "2 takes slot 1, not the retired slot 0");
+        expect(small_map_lent_put(&map, 3u, 30u) == SCE_MAP_PUT_FULL && sce_map_count(&map) == 1u,
+               "a map with a retired slot is full below its limit");
+        expect(sce_map_at_slot(&map, sce_slot_index(0u, SCE_SLOT_GENERATION_RETIRED)) == SCE_MAP_NO_ENTRY,
+               "a retired slot names nothing");
+        sce_map_clear(&map);
+        expect(small_map_lent_put_slot(&map, 4u, 40u, &slot) == SCE_MAP_PUT_INSERTED && slot.slot == 1u &&
+                   slot.generation == 1u,
+               "a clear gives back slot 1 and not the retired slot");
+        expect(small_map_lent_put(&map, 5u, 50u) == SCE_MAP_PUT_FULL, "a retired slot stays taken after a clear");
+        // A clear that frees a slot at the last generation retires it too.
+        runs[1].generation = SCE_SLOT_GENERATION_RETIRED - 1u;
+        sce_map_clear(&map);
+        expect(runs[1].generation == SCE_SLOT_GENERATION_RETIRED && map.core.free == SCE_MAP_NO_ENTRY,
+               "a clear that frees slot 1 at the last generation retires it");
+        expect(small_map_lent_put(&map, 6u, 60u) == SCE_MAP_PUT_FULL && sce_map_count(&map) == 0u,
+               "a map whose every slot is retired is full and empty");
+    }
+}
+
+// docs/adr/0154, D3: a walk's copy of a lent map is kept in the map of the same key, value and
+// bound that holds its own arrays, and holds the lent map's entries in its order, whatever the
+// lent map is written after.
+static void a_copy_for_a_walk_of_a_lent_map_holds_it_as_it_was(void) {
+    static small_map_lent_t map;
+    static small_map_lent_slot_t runs[3];
+    static small_map_t walked;
+    static small_map_t owned;
+    uint8_t keys[3];
+    uint8_t values[3];
+    expect(small_map_init_over(&map, SEED, runs, 3u, 3u), "a map lent three slots is made");
+    expect(small_map_lent_put(&map, 1u, 10u) == SCE_MAP_PUT_INSERTED, "1 is inserted");
+    expect(small_map_lent_put(&map, 2u, 20u) == SCE_MAP_PUT_INSERTED, "2 is inserted");
+    expect(small_map_lent_put(&map, 3u, 30u) == SCE_MAP_PUT_INSERTED, "3 is inserted");
+    expect(small_map_lent_remove(&map, 2u) == SCE_MAP_REMOVE_REMOVED, "2 is removed");
+    expect(small_map_lent_put(&map, 4u, 40u) == SCE_MAP_PUT_INSERTED, "4 takes the slot 2 gave back");
+    sce_map_copy_for_walk(&walked, &map);
+    expect(walked.core.layout == small_map_layout(), "the copy is a map that holds its arrays");
+    expect(small_map_lent_remove(&map, 1u) == SCE_MAP_REMOVE_REMOVED, "1 is removed from the lent map");
+    expect(small_map_lent_put(&map, 5u, 50u) == SCE_MAP_PUT_INSERTED, "5 is put into the lent map");
+    expect(small_entries(&walked, keys, values) == 3u && keys[0] == 1u && values[0] == 10u && keys[1] == 3u &&
+               values[1] == 30u && keys[2] == 4u && values[2] == 40u,
+           "the copy walks 1, 3, 4 with their values");
+    // A lent map is taken whole into a map that holds its arrays, and back.
+    small_map_start(&owned, OTHER_SEED);
+    sce_map_assign(&owned, &map);
+    expect(small_entries(&owned, keys, values) == 3u && keys[0] == 3u && keys[1] == 4u && keys[2] == 5u,
+           "a lent map assigned into a map that holds its arrays keeps its order");
+    expect(small_map_put(&owned, 6u, 60u) == SCE_MAP_PUT_FULL && small_map_remove(&owned, 3u) == SCE_MAP_REMOVE_REMOVED,
+           "the place is full, and 3 is removed from it");
+    sce_map_assign(&map, &owned);
+    expect(small_entries(&map, keys, values) == 2u && keys[0] == 4u && keys[1] == 5u &&
+               sce_map_holds(&map, SCE_MAP_KEY_UINT(5), sce_map_key_uint64),
+           "a map assigned into a lent map is held there in its order");
+}
+
+// docs/adr/0154, D1: a lent set is put and probed as a set is, and a lent map of maps starts
+// the value a read at an absent key gives and each inner map put in place, under the seed
+// drawn from its own.
+static void a_lent_set_and_a_lent_map_of_maps_are_written_as_owned_ones_are(void) {
+    static tag_set_lent_t tags;
+    static tag_set_lent_slot_t tag_runs[3];
+    static uint32_t tag_cells[6];
+    static region_map_lent_t regions;
+    static region_map_lent_slot_t region_runs[2];
+    sce_map_slot_t slot = sce_slot_index_none();
+    sce_map_put_outcome_t outcome = SCE_MAP_PUT_FULL;
+    expect(tag_set_init_over_indexed(&tags, SEED, tag_runs, 3u, tag_cells, 6u, 2u), "a set lent two slots is made");
+    expect(tag_set_lent_put(&tags, word8("red")) == SCE_MAP_PUT_INSERTED, "red is inserted");
+    expect(tag_set_lent_put_slot(&tags, word8("blue"), &slot) == SCE_MAP_PUT_INSERTED && slot.slot == 1u,
+           "blue is inserted in slot 1");
+    expect(tag_set_lent_put(&tags, word8("red")) == SCE_MAP_PUT_REPLACED, "red again is replaced");
+    expect(tag_set_lent_put(&tags, word8("green")) == SCE_MAP_PUT_FULL, "a third tag is full at the limit");
+    expect(sce_map_holds(&tags, SCE_MAP_KEY_TEXT("blue"), sce_map_key_text_at), "the set holds blue");
+    expect(tag_set_lent_remove(&tags, word8("red")) == SCE_MAP_REMOVE_REMOVED, "red is removed");
+    expect(!sce_map_holds(&tags, SCE_MAP_KEY_TEXT("red"), sce_map_key_text_at), "the set holds no red");
+    expect(region_map_init_over(&regions, SEED, region_runs, 2u, 2u), "a map of maps lent two slots is made");
+    expect(regions.absent.core.layout == face_map_layout() &&
+               same_seed(regions.absent.core.seed, sce_map_seed_of_inner(SEED)),
+           "the absent value of a lent map of maps is a started face map");
+    face_map_t *faces = region_map_lent_put_entry(&regions, 1u, &outcome);
+    expect(faces != NULL && outcome == SCE_MAP_PUT_INSERTED, "region 1 is inserted");
+    if (faces == NULL) {
+        return;
+    }
+    expect(faces->core.layout == face_map_layout() && same_seed(faces->core.seed, sce_map_seed_of_inner(SEED)),
+           "region 1 holds a started face map seeded from the outer");
+    expect(face_map_put(faces, 10u, 100u) == SCE_MAP_PUT_INSERTED, "face 10 is put into region 1 in place");
+    const sce_map_found_t through = sce_map_lookup(&regions, SCE_MAP_KEY_UINT(1), sce_map_key_uint64);
+    expect(through.found && face_holds(through.value, 10u, 100u), "a read through the lent map finds face 10");
+}
+
 int main(void) {
     siphash_meets_the_reference_vectors();
     keys_are_equal_by_their_canonical_bytes();
@@ -757,6 +1067,12 @@ int main(void) {
     an_entry_put_in_place_answers_what_a_put_answers();
     a_map_of_maps_writes_its_inner_maps_in_place();
     a_map_of_maps_is_started_and_taken_whole_at_every_depth();
+    a_lent_map_answers_what_a_map_that_holds_its_arrays_answers();
+    a_lent_map_takes_no_more_than_the_slots_it_was_lent();
+    a_slot_kept_past_its_entry_names_none();
+    a_slot_whose_generation_would_wrap_is_retired();
+    a_copy_for_a_walk_of_a_lent_map_holds_it_as_it_was();
+    a_lent_set_and_a_lent_map_of_maps_are_written_as_owned_ones_are();
     if (failures != 0) {
         (void)fprintf(stderr, "%d failure(s)\n", failures);
         return 1;
