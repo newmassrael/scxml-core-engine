@@ -827,12 +827,47 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * macrostep, and must not call back into the engine; an exception it throws
      * is not caught. Set it before `initialize` to be told the start. Setting it
      * drops a step half told to the port it replaces.
+     *
+     * Each step also says the data the model holds (docs/adr/0156, D17): the
+     * variables it left ([traceDatamodel]), the data of the event it took
+     * ([tracesEventData]), and the calls of the host it made, which the machine
+     * tells from the moment a port is set as it hands each to its host
+     * ([tellTraceCalls]); clearing the port gives the machine its host back.
      */
     var tracePort: ((TraceStep) -> Unit)?
         get() = trace.port
         set(value) {
             trace.set(value)
+            tellTraceCalls(if (value == null) null else trace::called)
         }
+
+    /**
+     * Whether a run trace says the data of [event]: an event whose data the
+     * document's model gives a type (an event of a `sce-static` document whose
+     * schema declares fields). The trace port says the data its delivery carried
+     * of such an event, and `null` of every other (docs/adr/0156, D17). `false`
+     * by default, a machine none of whose events the model gives data.
+     */
+    protected open fun tracesEventData(event: E): Boolean = false
+
+    /**
+     * The machine's variables as a run trace says them once a step is over: the
+     * JSON object of each `<data>` by its id with its value in the form a saved
+     * state writes it, for a machine whose state a saved state holds
+     * (docs/adr/0156, D17). Asked once each step is over, of a machine whose
+     * trace port is set. `null` by default, a machine that writes no saved form
+     * of its variables.
+     */
+    protected open fun traceDatamodel(): String? = null
+
+    /**
+     * From now on, tell [tell] each act the machine hands its host, by the act's
+     * name with the JSON object of its arguments in the saved form, or `null`
+     * for an act of no argument; `null` tells none, and the host is called as it
+     * was (docs/adr/0156, D17). Asked as [tracePort] is set and cleared. Nothing
+     * by default, a machine with no host.
+     */
+    protected open fun tellTraceCalls(tell: ((String, String?) -> Unit)?) {}
 
     /** What [tracePort] set, and the step being told. */
     private val trace = TraceRecorder()
@@ -7002,7 +7037,13 @@ abstract class StateMachineEngine<S : State, E : Event>(
      */
     private fun traceBegin(kind: TraceStepKind, event: E?) {
         if (!trace.isSet) return
-        trace.begin(kind, event?.let { currentEventMetadata.name.ifEmpty { eventNameOf(it) ?: "" } })
+        trace.begin(
+            kind,
+            event?.let { currentEventMetadata.name.ifEmpty { eventNameOf(it) ?: "" } },
+            // docs/adr/0156, D17: the data the delivery carried, of an event
+            // whose data the model gives a type.
+            event?.takeIf { tracesEventData(it) }?.let { saidData(currentEventMetadata.data) },
+        )
     }
 
     /**
@@ -7012,10 +7053,12 @@ abstract class StateMachineEngine<S : State, E : Event>(
      */
     private fun traceEnd() {
         if (!trace.isOpen) return
+        // docs/adr/0156, D17: the variables the step left, in the saved form.
+        val datamodel = traceDatamodel()
         if (trace.isStop) {
-            trace.end(emptyList(), terminalState?.let { stateIdOf(it) })
+            trace.end(emptyList(), terminalState?.let { stateIdOf(it) }, datamodel)
         } else {
-            trace.end(configuration.sortedBy { documentOrderOf(it) }.map { stateIdOf(it) }, null)
+            trace.end(configuration.sortedBy { documentOrderOf(it) }.map { stateIdOf(it) }, null, datamodel)
         }
     }
 

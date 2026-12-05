@@ -62,6 +62,7 @@ import com.sce.runtime.ActionRealization
 import com.sce.runtime.EventMetadata
 import com.sce.runtime.Json
 import com.sce.runtime.ManualClock
+import com.sce.runtime.RunTrace
 import com.sce.runtime.SavedState
 import com.sce.runtime.StateRefusal
 import java.io.File
@@ -255,6 +256,69 @@ class StaticDatamodelTest {
                 "after the call `idle`'s entry made: `plan` gives `due` a day and leaves `urgent` " +
                     "absent, `escalate` gives `urgent` a value, and `unplan` makes `due` absent and " +
                     "`urgent` false"
+            )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    /**
+     * docs/adr/0156, D17: each step of a traced run of `static_host_call` says the
+     * variables it left, in the form a saved state writes them, an absent optional
+     * as `null`, and the calls of the host it made, each act by its name with its
+     * arguments in that form, told once and of the step that made it; every call
+     * still reaches the host, and a cleared port gives the machine its host back.
+     * The twin of the Rust lane's
+     * `the_trace_port_says_the_datamodel_and_the_calls_of_each_step`, the C11
+     * lane's `c11_integration_traced_static_run` and the Go lane's
+     * `TestATracedStaticRunSaysItsData`, on the same document and events. Turns red
+     * if a step says no datamodel or another form of it, a call is told twice, of
+     * another step or not at all, an argument is told in another form, or the host
+     * the machine calls in place of its own does not hand a call on.
+     */
+    @Test
+    fun aTracedStaticRunSaysItsData() {
+        val host = RecordingStaticHostCallActions()
+        val sm = StaticHostCallStateMachine(host)
+        val trace = RunTrace()
+        sm.tracePort = trace::push
+        sm.initialize()
+        try {
+            for (event in listOf(StaticHostCallEvent.Plan, StaticHostCallEvent.Retry)) {
+                sm.send(event)
+                sm.tick()
+            }
+            val want = listOf(
+                """{"kind": "start", "entered": ["idle"], "configuration": ["idle"], """ +
+                    """"datamodel": {"attempts":0,"due":null,"urgent":null}, """ +
+                    """"called": [{"name": "showAttempts", "arguments": {"count":0,"exhausted":false}}]}""",
+                """{"kind": "external", "event": "plan", "data": null, "fired": [{"source": "idle", "index": 1}], """ +
+                    """"exited": [], "entered": [], "configuration": ["idle"], """ +
+                    """"datamodel": {"attempts":0,"due":7,"urgent":null}, """ +
+                    """"called": [{"name": "showDue", "arguments": {"day":7,"urgent":null}}]}""",
+                """{"kind": "external", "event": "retry", "data": null, "fired": [{"source": "idle", "index": 0}], """ +
+                    """"exited": ["idle"], "entered": ["idle"], "configuration": ["idle"], """ +
+                    """"datamodel": {"attempts":1,"due":7,"urgent":null}, """ +
+                    """"called": [{"name": "showAttempts", "arguments": {"count":1,"exhausted":false}}]}""",
+            )
+            assertEquals(want, trace.steps.map { it.toJson() }, "the steps the trace port was told")
+            val handed = listOf(
+                RecordingStaticHostCallActions.Call.ShowAttempts(0u, false),
+                RecordingStaticHostCallActions.Call.ShowDue(7, null),
+                RecordingStaticHostCallActions.Call.ShowAttempts(1u, false),
+            )
+            assertEquals(handed, host.calls, "the host is handed every call the machine made")
+
+            // A cleared port gives the machine its host back: the host is still
+            // handed each call, and no step is told.
+            sm.tracePort = null
+            sm.send(StaticHostCallEvent.Escalate)
+            sm.tick()
+            assertEquals(want.size, trace.steps.size, "a cleared port is told no step")
+            assertEquals(
+                handed + RecordingStaticHostCallActions.Call.ShowDue(7, true),
+                host.calls,
+                "with the port cleared the host is handed each call",
             )
         } finally {
             sm.cleanup()

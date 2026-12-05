@@ -2001,7 +2001,10 @@ fn render_with_options(
             Language::Python => {
                 python_trace_calls(&interface_name, &sigs, &child_hosts, has_duty, &inputs)
             }
-            Language::Rust | Language::Cpp | Language::Kotlin | Language::Swift => String::new(),
+            Language::Kotlin => {
+                kotlin_trace_calls(&interface_name, &sigs, &child_hosts, has_duty, &inputs)
+            }
+            Language::Rust | Language::Cpp | Language::Swift => String::new(),
         }
     };
 
@@ -2377,6 +2380,127 @@ fn python_told_argument(id: &str, ty: &EntryType) -> String {
                 "_sce_traced_saved.saved_write_optional({id}, {})",
                 writer(elem)
             )
+        }
+    }
+}
+
+/// docs/adr/0156, D17: the host a Kotlin machine whose trace port is on calls in
+/// place of its own ([`go_trace_calls`] is the Go twin): each act tells the open
+/// step the act by its name with the JSON object of its arguments in the saved
+/// form and hands the call on to the host; the realization, a child's host and
+/// an input are handed on untold. Its companion's `told`, which the machine's
+/// `tellTraceCalls` asks, answers the host the machine calls from then on. A
+/// class of the file alone, named by the interface it stands in for. Empty for a
+/// machine that performs no act.
+fn kotlin_trace_calls(
+    interface: &str,
+    sigs: &BTreeMap<String, Signature>,
+    children: &[ChildHost],
+    has_duty: bool,
+    inputs: &[HostInput],
+) -> String {
+    if sigs.is_empty() {
+        return String::new();
+    }
+    let lang = Language::Kotlin;
+    let traced = format!("Traced{interface}");
+    let mut methods = String::new();
+    if has_duty {
+        methods.push_str(
+            "\n    override val realization: ActionRealization\n        get() = sceHost.realization\n",
+        );
+    }
+    for (name, sig) in sigs {
+        let method = method_name(lang, name);
+        let params: Vec<String> = sig
+            .iter()
+            .flat_map(|(n, t)| params_for(lang, n, t))
+            .collect();
+        let args: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        let mut body = String::new();
+        let told = if sig.is_empty() {
+            "null".to_string()
+        } else {
+            body.push_str("        val arguments = LinkedHashMap<String, Any?>()\n");
+            for (n, t) in sig {
+                body.push_str(&format!(
+                    "        arguments[\"{}\"] = {}\n",
+                    filters::escape_kotlin(n.clone()),
+                    kotlin_told_argument(&param_ident(lang, n), t)
+                ));
+            }
+            "Json.write(arguments)".to_string()
+        };
+        methods.push_str(&format!(
+            "\n    override fun {method}({}) {{\n{body}        sceTell(\"{}\", {told})\n        \
+             sceHost.{method}({})\n    }}\n",
+            params.join(", "),
+            filters::escape_kotlin(name.clone()),
+            args.join(", ")
+        ));
+    }
+    for child in children {
+        let method = method_name(lang, &child.operation);
+        methods.push_str(&format!(
+            "\n    override fun {method}(): {} = sceHost.{method}()\n",
+            child.child_interface
+        ));
+    }
+    for input in inputs {
+        let HostInput { method, ty, .. } = input;
+        methods.push_str(&format!(
+            "\n    override fun {method}(): {ty} = sceHost.{method}()\n"
+        ));
+    }
+    format!(
+        "/**\n \
+         * The host a machine whose trace port is on calls in place of its own\n \
+         * (docs/adr/0156, D17): each act is told to the step that makes it, by its\n \
+         * name with its arguments in the saved form, and handed on to the host; a\n \
+         * child's host and an input, which are no acts, are handed on untold.\n \
+         */\n\
+         private class {traced}(\n    \
+         val sceHost: {interface},\n    \
+         private val sceTell: (String, String?) -> Unit,\n\
+         ) : {interface} {{\n\
+         {methods}\n    \
+         companion object {{\n        \
+         /**\n         \
+         * The host a machine calls from now on: one that tells [tell] each act\n         \
+         * and hands it on to [actions], or, for [tell] `null`, the host\n         \
+         * [actions] stands in for (docs/adr/0156, D17).\n         \
+         */\n        \
+         fun told(actions: {interface}, tell: ((String, String?) -> Unit)?): {interface} {{\n            \
+         val host = if (actions is {traced}) actions.sceHost else actions\n            \
+         return if (tell == null) host else {traced}(host, tell)\n        \
+         }}\n    \
+         }}\n\
+         }}\n"
+    )
+}
+
+/// The value of the argument `id` of the declared type `ty` in the saved form,
+/// as a Kotlin machine writes it ([`kotlin_trace_calls`]): the runtime's writer,
+/// one overload per scalar, wrapped by the optional value's own where it may be
+/// absent, which writes an absent one as null.
+fn kotlin_told_argument(id: &str, ty: &EntryType) -> String {
+    let scalar = |scalar: &SceType| {
+        if let SceType::Enum(reference) = scalar {
+            panic!(
+                "a host argument of the enum {} was told: `static_argument_type` refuses an \
+                 enum where a host is called",
+                reference.alias
+            );
+        }
+    };
+    match ty {
+        EntryType::Scalar(elem) => {
+            scalar(elem);
+            format!("SavedValues.of({id})")
+        }
+        EntryType::Optional { elem } => {
+            scalar(elem);
+            format!("SavedValues.optional({id}) {{ SavedValues.of(it) }}")
         }
     }
 }
@@ -5193,6 +5317,82 @@ mod tests {
         );
         assert_eq!(
             python_trace_calls("MActions", &BTreeMap::new(), &children, true, &inputs),
+            "",
+            "a machine of no act calls its host as it is"
+        );
+    }
+
+    /// The Kotlin host a machine whose trace port is on calls tells each act, by
+    /// its name with its arguments in the saved form (an act of none with
+    /// `null`), and hands it on to the host, and hands the realization, a child's
+    /// host and an input on untold; its companion's `told` wraps the host the
+    /// machine was built with, and gives a cleared port that host back.
+    #[test]
+    fn the_kotlin_trace_port_tells_each_act_and_hands_it_on() {
+        let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
+        sigs.insert(
+            "append_fragment".to_string(),
+            vec![
+                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
+                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
+                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+            ],
+        );
+        sigs.insert("reset_slot".to_string(), Vec::new());
+        sigs.insert(
+            "show_due".to_string(),
+            vec![(
+                "day".to_string(),
+                EntryType::Optional {
+                    elem: SceType::Int32,
+                },
+            )],
+        );
+        let worker = child_interface_type(Language::Kotlin, "worker", "");
+        let children = [ChildHost {
+            operation: "actions_for_worker".to_string(),
+            child_interface: worker.clone(),
+        }];
+        let inputs = [HostInput {
+            id: "level".to_string(),
+            method: "level".to_string(),
+            ty: "UByte".to_string(),
+            ty_def: None,
+        }];
+        let out = kotlin_trace_calls("MActions", &sigs, &children, true, &inputs);
+        for needle in [
+            "private class TracedMActions(\n    val sceHost: MActions,\n    \
+             private val sceTell: (String, String?) -> Unit,\n) : MActions {\n",
+            "    override val realization: ActionRealization\n        get() = sceHost.realization\n",
+            "    override fun appendFragment(payload: ",
+            "        val arguments = LinkedHashMap<String, Any?>()\n        \
+             arguments[\"payload\"] = SavedValues.of(payload)\n        \
+             arguments[\"offset\"] = SavedValues.of(offset)\n        \
+             arguments[\"total\"] = SavedValues.of(total)\n        \
+             sceTell(\"append_fragment\", Json.write(arguments))\n        \
+             sceHost.appendFragment(payload, offset, total)\n    }\n",
+            "    override fun resetSlot() {\n        sceTell(\"reset_slot\", null)\n        \
+             sceHost.resetSlot()\n    }\n",
+            "        arguments[\"day\"] = SavedValues.optional(day) { SavedValues.of(it) }\n",
+            "    override fun level(): UByte = sceHost.level()\n",
+            "        fun told(actions: MActions, tell: ((String, String?) -> Unit)?): MActions {\n            \
+             val host = if (actions is TracedMActions) actions.sceHost else actions\n            \
+             return if (tell == null) host else TracedMActions(host, tell)\n        }\n",
+        ] {
+            assert!(out.contains(needle), "`{needle}` in:\n{out}");
+        }
+        assert!(
+            out.contains(&format!(
+                "    override fun actionsForWorker(): {worker} = sceHost.actionsForWorker()\n"
+            )),
+            "{out}"
+        );
+        assert!(
+            !out.contains("sceTell(\"actions_for_worker") && !out.contains("sceTell(\"level"),
+            "a question that is no act is not told:\n{out}"
+        );
+        assert_eq!(
+            kotlin_trace_calls("MActions", &BTreeMap::new(), &children, true, &inputs),
             "",
             "a machine of no act calls its host as it is"
         );

@@ -43,12 +43,14 @@
 package com.sce.formal
 
 import com.sce.integration.turnstile.TurnstileStateMachine
+import com.sce.runtime.EventMetadata
 import com.sce.runtime.RunTrace
 import com.sce.w3c.W3CTestBase
 import com.sce.w3c.initializeOnVirtualTime
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -71,9 +73,11 @@ class AScenarioOfTheTurnstileIsItsRunTest {
 
     /**
      * One event the environment put on the external queue during a scenario,
-     * [after] the count of steps of the run that were over when it came, from 1.
+     * [after] the count of steps of the run that were over when it came, from 1,
+     * and [data] the JSON its event carries (docs/adr/0156, D17), its fields in
+     * the saved form, or `null` for an event that carries none.
      */
-    private data class Input(val kind: InputKind, val after: Int, val event: String)
+    private data class Input(val kind: InputKind, val after: Int, val event: String, val data: String?)
 
     /**
      * A directory of the turnstile's scenarios and of each lane's run of them:
@@ -105,15 +109,20 @@ class AScenarioOfTheTurnstileIsItsRunTest {
             val kind = (input?.get("kind") as? JsonPrimitive)?.takeIf { it.isString }?.content
             val after = (input?.get("after") as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
             val event = (input?.get("event") as? JsonPrimitive)?.takeIf { it.isString }?.content
-            if (input == null || input.size != 3 || kind == null || after == null || event == null) {
-                throw AssertionError("$name: inputs[$at] is not an object of a `kind`, an `after` and an `event`")
+            val data = input?.get("data")
+            if (input == null || input.size != 4 || kind == null || after == null || event == null || data == null) {
+                throw AssertionError(
+                    "$name: inputs[$at] is not an object of a `kind`, an `after`, an `event` and a `data`"
+                )
             }
             val read = when (kind) {
                 "arrive" -> InputKind.ARRIVE
                 "due" -> InputKind.DUE
                 else -> throw AssertionError("$name: inputs[$at] is of the kind '$kind', which the form does not have")
             }
-            Input(read, after, event)
+            // A number keeps the spelling it was written in, so the data are
+            // delivered as the scenario writes them.
+            Input(read, after, event, if (data is JsonNull) null else data.toString())
         }
     }
 
@@ -134,7 +143,10 @@ class AScenarioOfTheTurnstileIsItsRunTest {
                 )
                 when (input.kind) {
                     InputKind.ARRIVE -> {
-                        machine.sendEventByName(input.event)
+                        // docs/adr/0156, D17: the event carries the data the scenario
+                        // gives it, the JSON its delivery reads; one that carries none
+                        // is given none.
+                        machine.sendEventByName(input.event, EventMetadata.external(data = input.data ?: ""))
                         machine.tick()
                     }
                     InputKind.DUE -> {
