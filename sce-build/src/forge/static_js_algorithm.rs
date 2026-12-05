@@ -1822,7 +1822,9 @@ mod tests {
     /// A text buffer (docs/adr/0184, D3) is the string it holds: it starts
     /// empty, a text is appended whole and a code point as its character,
     /// each held to the bound in the UTF-8 bytes `len` reads, and it is
-    /// returned by name.
+    /// returned by name. Every `len` of it, on either side of a comparison,
+    /// reads those bytes, never the string's `length` in UTF-16 units, which
+    /// counts `\u{e9}` as one where the bound counts two.
     #[test]
     fn a_text_buffer_is_the_string_it_holds() {
         let function = text_buffer_lowered(
@@ -1831,7 +1833,7 @@ mod tests {
             r#"<sce:var name="out" type="string[8]"/>
     <sce:append target="out" expr="'K-'"/>
     <sce:append target="out" expr="65 + (b % 26)"/>
-    <sce:if cond="len(out) &lt; 6">
+    <sce:if cond="2 &lt; len(out) &amp;&amp; len(out) &lt; 6">
       <sce:append target="out" expr="233"/>
     </sce:if>
     <sce:return expr="out"/>"#,
@@ -1846,6 +1848,15 @@ mod tests {
         ] {
             assert!(function.contains(held), "no `{held}` in {function}");
         }
+        assert_eq!(
+            function.matches("SceStatic.utf8Length(out)").count(),
+            2,
+            "each `len(out)` reads the bytes appended: {function}"
+        );
+        assert!(
+            !function.contains("out.length"),
+            "a text buffer's length is no count of UTF-16 units: {function}"
+        );
         assert!(
             !function.contains("appendScalar"),
             "a body that is not may-fail checks no code point: {function}"

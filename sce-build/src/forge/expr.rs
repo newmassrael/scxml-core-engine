@@ -15676,13 +15676,17 @@ fn emit_js(expr: &TypedExpr, expected: InferredType) -> Result<JsExpr, ExprError
             if is_len_builtin(callee, args) {
                 let measured = emit_js(&args[0], InferredType::Unknown)?;
                 // A string is measured in the UTF-8 bytes its bound counts, which
-                // `length` (UTF-16 units) is not; a list and a byte string (one
+                // `length` (UTF-16 units) is not, and so is a text buffer, which is
+                // the string it builds here and whose `len` reads the bytes
+                // appended so far (docs/adr/0184, D3); a list and a byte string (one
                 // character to a byte) by their `length`.
-                return Ok(if args[0].ty == InferredType::Str {
-                    JsExpr::path_call(format!("{RUNTIME_GLOBAL}.utf8Length"), vec![measured])
-                } else {
-                    measured.member("length")
-                });
+                return Ok(
+                    if matches!(args[0].ty, InferredType::Str | InferredType::TextBuffer) {
+                        JsExpr::path_call(format!("{RUNTIME_GLOBAL}.utf8Length"), vec![measured])
+                    } else {
+                        measured.member("length")
+                    },
+                );
             }
             if let Some(op) = real_to_int_builtin(callee, args) {
                 // ⚠ NOT `Math.round`, which rounds half toward +∞: `Math.round(-0.5)`
