@@ -4007,6 +4007,7 @@ mod tests {
                     absent: "",
                     in_place: false,
                     value_ty: "",
+                    feeds: &[],
                 })
                 .expect("the Interpreter holds a map")
         };
@@ -4062,6 +4063,7 @@ mod tests {
                 absent: "",
                 in_place: false,
                 value_ty: "",
+                feeds: &[],
             })
             .is_none());
     }
@@ -4103,6 +4105,7 @@ mod tests {
                     absent: "",
                     in_place: false,
                     value_ty: "",
+                    feeds: &[],
                 })
                 .expect("the Interpreter writes through a nested place")
         };
