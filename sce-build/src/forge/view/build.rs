@@ -1211,13 +1211,13 @@ impl Build<'_> {
         };
         let most = i128::try_from(rows.most()).unwrap_or(i128::MAX);
         let rows_fit = matches!(field_type(held, "rows"), Some(ValueType::List { elem, max })
-            if *max == query.result.bound && is_record(&**elem, result));
+            if *max == query.result.bound && is_record(elem, result));
         let total_fits = field_type(held, "total").is_some_and(|ty| {
             !matches!(ty, ValueType::Optional { .. })
                 && matches!(scope::place_range(ty), Some((0, high)) if most <= high)
         });
         let next_fits = matches!(field_type(held, "next"), Some(ValueType::Optional { elem })
-            if is_record(&**elem, after));
+            if is_record(elem, after));
         if held.fields.len() != 3 || !rows_fit || !total_fits || !next_fits {
             return Err(mismatch(
                 "type",

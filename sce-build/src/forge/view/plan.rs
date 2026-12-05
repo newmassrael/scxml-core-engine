@@ -853,8 +853,14 @@ impl QueryPlan {
             .collect();
         for (place, (parameter, carried)) in lookups.iter().enumerate() {
             let column = &parameter.column.tree;
-            for at in parameter.at + 1..=self.output {
-                let carry = match &self.operators[at].op {
+            for (at, operator) in self
+                .operators
+                .iter()
+                .enumerate()
+                .take(self.output + 1)
+                .skip(parameter.at + 1)
+            {
+                let carry = match &operator.op {
                     Operator::Select { fields, .. } => Carry::Select {
                         gives: fields
                             .iter()
