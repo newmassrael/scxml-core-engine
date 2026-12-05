@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "lane": "cpp",
+  "steps": [
+    {"kind": "start", "entered": ["waiting"], "configuration": ["waiting"], "datamodel": {"level":250,"refusals":0}, "called": []},
+    {"kind": "external", "event": "up", "data": null, "fired": [{"source": "waiting", "index": 0}], "exited": [], "entered": [], "configuration": ["waiting"], "datamodel": {"level":253,"refusals":0}, "called": []},
+    {"kind": "external", "event": "up", "data": null, "fired": [{"source": "waiting", "index": 0}], "exited": [], "entered": [], "configuration": ["waiting"], "datamodel": {"level":253,"refusals":0}, "called": []},
+    {"kind": "internal", "event": "error.execution", "data": null, "fired": [{"source": "waiting", "index": 2}], "exited": [], "entered": [], "configuration": ["waiting"], "datamodel": {"level":253,"refusals":1}, "called": []},
+    {"kind": "external", "event": "probe", "data": null, "fired": [], "exited": [], "entered": [], "configuration": ["waiting"], "datamodel": {"level":253,"refusals":1}, "called": []},
+    {"kind": "internal", "event": "error.execution", "data": null, "fired": [{"source": "waiting", "index": 2}], "exited": [], "entered": [], "configuration": ["waiting"], "datamodel": {"level":253,"refusals":2}, "called": []},
+    {"kind": "external", "event": "up", "data": null, "fired": [{"source": "waiting", "index": 0}], "exited": [], "entered": [], "configuration": ["waiting"], "datamodel": {"level":253,"refusals":2}, "called": []},
+    {"kind": "internal", "event": "error.execution", "data": null, "fired": [{"source": "waiting", "index": 2}], "exited": [], "entered": [], "configuration": ["waiting"], "datamodel": {"level":253,"refusals":3}, "called": []}
+  ]
+}

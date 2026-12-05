@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "lane": "cpp",
+  "steps": [
+    {"kind": "start", "entered": ["counting"], "configuration": ["counting"], "datamodel": {"ticks":254,"fuel":2,"refusals":0}, "called": []},
+    {"kind": "external", "event": "tick", "data": null, "fired": [{"source": "counting", "index": 0}], "exited": [], "entered": [], "configuration": ["counting"], "datamodel": {"ticks":255,"fuel":2,"refusals":0}, "called": []},
+    {"kind": "external", "event": "tick", "data": null, "fired": [{"source": "counting", "index": 0}], "exited": [], "entered": [], "configuration": ["counting"], "datamodel": {"ticks":0,"fuel":2,"refusals":0}, "called": []},
+    {"kind": "external", "event": "tick", "data": null, "fired": [{"source": "counting", "index": 0}], "exited": [], "entered": [], "configuration": ["counting"], "datamodel": {"ticks":1,"fuel":2,"refusals":0}, "called": []},
+    {"kind": "external", "event": "burn", "data": null, "fired": [{"source": "counting", "index": 1}], "exited": [], "entered": [], "configuration": ["counting"], "datamodel": {"ticks":1,"fuel":1,"refusals":0}, "called": []},
+    {"kind": "external", "event": "burn", "data": null, "fired": [{"source": "counting", "index": 1}], "exited": [], "entered": [], "configuration": ["counting"], "datamodel": {"ticks":1,"fuel":0,"refusals":0}, "called": []},
+    {"kind": "external", "event": "burn", "data": null, "fired": [{"source": "counting", "index": 1}], "exited": [], "entered": [], "configuration": ["counting"], "datamodel": {"ticks":1,"fuel":0,"refusals":0}, "called": []},
+    {"kind": "external", "event": "probe", "data": null, "fired": [{"source": "counting", "index": 2}], "exited": ["counting"], "entered": ["near"], "configuration": ["near"], "datamodel": {"ticks":1,"fuel":0,"refusals":0}, "called": []},
+    {"kind": "stop", "exited": ["near"], "outcome": "near", "datamodel": {"ticks":1,"fuel":0,"refusals":0}, "called": []}
+  ]
+}
