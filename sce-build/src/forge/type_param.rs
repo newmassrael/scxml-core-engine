@@ -993,7 +993,7 @@ fn hold_expression(
     bound: &Bound,
     parameters: &Parameters,
     place: &str,
-) -> Result<(), ValidationError> {
+) -> Result<(), Box<ValidationError>> {
     let Some(expr) = &bound.expr else {
         return Ok(());
     };
@@ -1001,16 +1001,16 @@ fn hold_expression(
         return Ok(());
     }
     if parameters.bounds.is_empty() {
-        return Err(ValidationError::BoundExprNoParameter {
+        return Err(Box::new(ValidationError::BoundExprNoParameter {
             place: place.to_string(),
             written: expr.to_string(),
-        });
+        }));
     }
     if expr.parameters().is_empty() {
-        return Err(ValidationError::BoundExprConstant {
+        return Err(Box::new(ValidationError::BoundExprConstant {
             place: place.to_string(),
             value: expr.constant(),
-        });
+        }));
     }
     Ok(())
 }
