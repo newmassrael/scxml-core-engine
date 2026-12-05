@@ -4530,11 +4530,11 @@ fn parse_view(
             if let Some(second) = pages.get(1) {
                 return Err(one_per_view(second, "<sce:page>", doc));
             }
-            let mut read = read_view_query(query, result, doc)?;
-            read.page = match pages.first() {
+            let page = match pages.first() {
                 Some(page) => Some(read_view_page(page, result, doc)?),
                 None => None,
             };
+            let read = read_view_query(query, result, page, doc)?;
             // docs/adr/0194, D11: every read of a binding of the parameters is a
             // page, so a view with parameters declares how it is paged.
             if read.page.is_none() && !params.is_empty() {
@@ -4971,10 +4971,12 @@ const VIEW_GROUP_OUTPUTS: &[&str] = &["field", "count", "sum", "min", "max", "ne
 
 /// A `<sce:query>` and its `<sce:result>`: one `<sce:from>` first, then any
 /// number of `<sce:join>` and `<sce:where>` in the order they apply, then one
-/// `<sce:group>` or `<sce:select>`, then at most one `<sce:order>`.
+/// `<sce:group>` or `<sce:select>`, then at most one `<sce:order>`; `page` is
+/// the view's `<sce:page>`, read before it (docs/adr/0194, D4).
 fn read_view_query(
     query: &roxmltree::Node,
     result: &roxmltree::Node,
+    page: Option<ViewPage>,
     doc: &str,
 ) -> Result<ViewQuery, Located<ForgeError>> {
     let misplaced = |node: &roxmltree::Node, rule: &str| {
@@ -5121,6 +5123,7 @@ fn read_view_query(
         order,
         order_line,
         result: read_view_result(result, doc)?,
+        page,
         line: Some(row_of(query)),
     })
 }
