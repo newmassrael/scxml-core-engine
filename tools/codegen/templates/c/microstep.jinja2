@@ -149,6 +149,31 @@ SCE_SM_FN static SCE_C_UNUSED void trace_port_end({{ _t }}_t *sm) {
     }
     {{ _t }}_trace_step(sm, sce_trace_close(&sm->trace));
 }
+
+/* docs/adr/0156, D17: the data the event a step takes carried, as the run trace
+   says it: the text it was delivered with, for an event whose data the
+   document's model gives a type, and none for any other. */
+SCE_SM_FN static SCE_C_UNUSED const char *trace_port_event_data(const {{ _t }}_event_with_meta_t *evt) {
+{% set traced_data = namespace(any=false) %}
+{% for event_name in trace_data_events if event_name in model.events %}{% set traced_data.any = true %}{% endfor %}
+{% if traced_data.any %}
+    switch (evt->event) {
+{% for event_name in trace_data_events if event_name in model.events %}
+    case {{ _u }}_EVENT_{{ event_name | to_c11_upper_ident }}:
+{% endfor %}
+        return evt->data;
+    default:
+        return NULL;
+    }
+{% else %}
+    (void)evt;
+    return NULL;
+{% endif %}
+}
+{% if native_actions_trace_calls %}
+
+{{ native_actions_trace_calls }}
+{% endif %}
 #endif
 
 /* Appendix D's isCompoundState: a <state> with child states. A <parallel> is

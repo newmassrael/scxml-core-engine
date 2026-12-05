@@ -105,6 +105,16 @@ bool {{ _t }}_restore({{ _t }}_t *sm, const char *text, size_t len, int64_t wall
    writes them. The root's `_save` is this inside the object that names the format. */
 bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *w, sce_saved_error_t *err);
 
+/* Every variable of `sm`, by its id with its value in the saved form, in document order, as one
+   object: the `variables` of a saved state, and what a run trace says of them once a step is over
+   (docs/adr/0156, D17). */
+void {{ _t }}_save_variables(const {{ _t }}_t *sm, sce_jw_t *w);
+
+/* `{{ _t }}_save_variables` of `machine`, a `{{ _t }}_t`, as the writer of a run trace's steps
+   takes a machine's variables (`sce_trace_json_datamodel_fn`, `sce/trace_json.h`): what a host's
+   trace hook hands it with the machine it is handed. */
+void {{ _t }}_trace_datamodel(sce_jw_t *w, const void *machine);
+
 /* Refuse `members`, the object a child session was saved as in a tree of `form` (a child states no
    format: its tree's is its own), unless it is a state of this document, building nothing
    (docs/adr/0045, section 3, step 1). */

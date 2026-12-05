@@ -12,7 +12,8 @@
 // member a harness needs, `inputs`, and steps over every other member whole,
 // whatever its order. It refuses, rather than replay in part, an input with a
 // member the form does not have or without one it has, and more inputs than it
-// holds.
+// holds. An input's `data` (docs/adr/0156, D17) it reads as whether there is
+// any: a harness that gives its machine none refuses an input that carries some.
 
 #ifndef SCE_C_TESTS_SCENARIO_INPUTS_H
 #define SCE_C_TESTS_SCENARIO_INPUTS_H
@@ -39,6 +40,8 @@ typedef struct {
     // How many steps of the run were over when it came, from 1.
     size_t after;
     char event[SCENARIO_EVENT_CAP];
+    // Whether its event carries data: its `data` is a value and not null.
+    bool has_data;
 } scenario_input_t;
 
 typedef struct {
@@ -164,6 +167,8 @@ static bool scenario_input(scenario_cursor_t *c, scenario_input_t *input) {
     bool kind = false;
     bool after = false;
     bool event = false;
+    bool data = false;
+    input->has_data = false;
     if (scenario_take(c, '}')) {
         return false;
     }
@@ -195,6 +200,14 @@ static bool scenario_input(scenario_cursor_t *c, scenario_input_t *input) {
                 return false;
             }
             event = true;
+        } else if (strcmp(key, "data") == 0 && !data) {
+            scenario_space(c);
+            const char *from = c->at;
+            if (!scenario_skip(c, 1)) {
+                return false;
+            }
+            input->has_data = !((size_t)(c->at - from) == 4u && memcmp(from, "null", 4u) == 0);
+            data = true;
         } else {
             return false;
         }

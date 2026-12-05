@@ -1467,6 +1467,27 @@ SCE_SM_FN static bool {{ _t }}_saved_judge_session(const sce_saved_session_t *s,
 }
 
 {# ── Saving a session ───────────────────────────────────────────────────── #}
+/* Every variable of `sm`, by its id with its value in the saved form, in
+   document order, as one object: what a saved state holds of the variables, and
+   what a run trace says of them once a step is over (docs/adr/0156, D17). */
+void {{ _t }}_save_variables(const {{ _t }}_t *sm, sce_jw_t *w) {
+{% if not static_fields %}
+    (void)sm;
+{% endif %}
+    sce_jw_begin_object(w);
+{% for field in static_fields %}
+    sce_jw_key(w, "{{ field.id | escape_c }}");
+    {{ put_value(field, "sm->policy." ~ field.name) }}
+{% endfor %}
+    sce_jw_end_object(w);
+}
+
+/* docs/adr/0156, D17: the variables a run trace says once a step is over, as the
+   writer of its steps takes them (`sce/trace_json.h`). */
+void {{ _t }}_trace_datamodel(sce_jw_t *w, const void *machine) {
+    {{ _t }}_save_variables((const {{ _t }}_t *)machine, w);
+}
+
 /* The members of this session, in the order every backend writes them: the shape and the id, the
    configuration and where the machine stands, every variable, what each history recorded, the
    delayed sends still waiting as the wall-clock moment each comes due, the children, the host-run
@@ -1495,12 +1516,7 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
     sce_jw_key(w, "current");
     sce_jw_string(w, {{ _t }}_state_name(sm->policy.current_state));
     sce_jw_key(w, "variables");
-    sce_jw_begin_object(w);
-{% for field in static_fields %}
-    sce_jw_key(w, "{{ field.id | escape_c }}");
-    {{ put_value(field, "sm->policy." ~ field.name) }}
-{% endfor %}
-    sce_jw_end_object(w);
+    {{ _t }}_save_variables(sm, w);
     sce_jw_key(w, "history");
     sce_jw_begin_object(w);
 {% if model.has_history_states %}

@@ -1530,6 +1530,11 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
        open from `_init`, which clears the struct, until the entry into the
        initial configuration opens the first. */
     sce_trace_recorder_t trace;
+{% if native_actions_trace_calls %}
+    /* docs/adr/0156, D17: the host's own table, which the table in `actions`
+       hands each operation on to once the step making it is told the call. */
+    {{ native_actions_interface }} trace_host;
+{% endif %}
 #endif
 #if SCE_MAX_INBOX > 0
     /* A drain is applying what the inbox held. An input it applies raises an
