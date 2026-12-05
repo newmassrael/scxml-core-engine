@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The seams `documents/stock.scxml` and `documents/sender.scxml`, and the
-//! seam `sce:std/link/link_tx` below the second with the enumerations they
-//! import, generated.
+//! The seams `documents/stock.scxml`, `documents/sender.scxml` and
+//! `documents/measure.scxml`, and the seam `sce:std/link/link_tx` below the
+//! second with the enumerations they import, generated.
 //!
 //! GENERATED -- DO NOT EDIT (tools/codegen/trees/seam-conformance.toml).
 //! Each module is one document; they name one another as siblings
@@ -11,6 +11,7 @@
 
 pub mod init_outcome;
 pub mod link_tx;
+pub mod measure;
 pub mod sender;
 pub mod stock;
 pub mod tx_result;
