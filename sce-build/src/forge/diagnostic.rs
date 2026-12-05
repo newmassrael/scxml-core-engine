@@ -3572,6 +3572,22 @@ pub enum DiagnosticCode {
     /// (docs/adr/0166, D6).
     #[serde(rename = "type-param/instance-name-collision")]
     TypeParamInstanceNameCollision,
+    /// A bound written as an expression in a document that declares no
+    /// bound parameter (docs/adr/0192, D1).
+    #[serde(rename = "bound-expr/no-parameter")]
+    BoundExprNoParameter,
+    /// A bound expression of a generic that names no bound parameter
+    /// (docs/adr/0192, D1).
+    #[serde(rename = "bound-expr/constant")]
+    BoundExprConstant,
+    /// Two bounds of a generic checked once whose normal forms decide
+    /// neither way (docs/adr/0192, D2).
+    #[serde(rename = "bound-expr/not-comparable")]
+    BoundExprNotComparable,
+    /// An instance at whose arguments a bound expression is 0 or past
+    /// 2^32 - 1 (docs/adr/0192, D4).
+    #[serde(rename = "bound-expr/value-out-of-range")]
+    BoundExprValueOutOfRange,
 
     // ── Mesh pipeline ────────────────────────────────────────
     // Deploy stage
@@ -5150,6 +5166,11 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // ADR 0166, D6: an instance's unit
         TypeParamUninstantiated,
         TypeParamInstanceNameCollision,
+        // ADR 0192: a bound written as an expression of bound parameters
+        BoundExprNoParameter,
+        BoundExprConstant,
+        BoundExprNotComparable,
+        BoundExprValueOutOfRange,
         // Mesh Deploy
         MeshDeployRead,
         MeshDeployParse,
@@ -5562,6 +5583,9 @@ impl DiagnosticCode {
             | TypeParamArgumentCycle => Some("ADR 0166 D3"),
             TypeParamInstanceBreaksItsGeneric => Some("ADR 0166 D5"),
             TypeParamUninstantiated | TypeParamInstanceNameCollision => Some("ADR 0166 D6"),
+            BoundExprNoParameter | BoundExprConstant => Some("ADR 0192 D1"),
+            BoundExprNotComparable => Some("ADR 0192 D2"),
+            BoundExprValueOutOfRange => Some("ADR 0192 D4"),
 
             // ── Forge XSD ────────────────────────────────────────
             XmlSchemaValidation => Some("SCE Forge XSD"),
@@ -7088,6 +7112,10 @@ impl DiagnosticCode {
             | TypeParamInstanceBreaksItsGeneric
             | TypeParamUninstantiated
             | TypeParamInstanceNameCollision
+            | BoundExprNoParameter
+            | BoundExprConstant
+            | BoundExprNotComparable
+            | BoundExprValueOutOfRange
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployUnsupportedVersion
@@ -7827,6 +7855,10 @@ impl DiagnosticCode {
             TypeParamInstanceBreaksItsGeneric => "type-param/instance-breaks-its-generic",
             TypeParamUninstantiated => "type-param/uninstantiated",
             TypeParamInstanceNameCollision => "type-param/instance-name-collision",
+            BoundExprNoParameter => "bound-expr/no-parameter",
+            BoundExprConstant => "bound-expr/constant",
+            BoundExprNotComparable => "bound-expr/not-comparable",
+            BoundExprValueOutOfRange => "bound-expr/value-out-of-range",
             MeshDeployRead => "mesh/deploy-read",
             MeshDeployParse => "mesh/deploy-parse",
             MeshDeployUnsupportedVersion => "mesh/deploy-unsupported-version",
@@ -10503,6 +10535,49 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: None,
             fix: None,
             key_fragments: vec![generic.clone(), arguments.clone(), rule.clone()],
+        },
+        // docs/adr/0192, D1: `actual` is the expression in its normal form;
+        // the repair (a number, or a parameter to declare) is the author's.
+        ValidationError::BoundExprNoParameter { place, written } => DiagnosticPayload {
+            code: DiagnosticCode::BoundExprNoParameter,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(written.clone()),
+            fix: None,
+            key_fragments: vec![place.clone(), written.clone()],
+        },
+        ValidationError::BoundExprConstant { place, value } => DiagnosticPayload {
+            code: DiagnosticCode::BoundExprConstant,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.to_string()),
+            fix: None,
+            key_fragments: vec![place.clone(), value.to_string()],
+        },
+        // docs/adr/0192, D2: `expected` is the place's bound and `actual`
+        // the value's; which to rewrite is the author's, so no fix.
+        ValidationError::BoundExprNotComparable { site, value, place } => DiagnosticPayload {
+            code: DiagnosticCode::BoundExprNotComparable,
+            stage: Stage::Validation,
+            expected: Some(vec![place.clone()]),
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![site.clone(), value.clone(), place.clone()],
+        },
+        // docs/adr/0192, D4: the value is a consequence of the expression and
+        // the arguments, so the key names those and not the value.
+        ValidationError::BoundExprValueOutOfRange {
+            place,
+            expression,
+            arguments,
+            value,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::BoundExprValueOutOfRange,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![place.clone(), expression.clone(), arguments.clone()],
         },
         ValidationError::JournalValueAssigned {
             element,
@@ -16551,6 +16626,53 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:238000a760fc14ef","code":"type-param/instance-name-collision","stage":"generate","spec":"ADR 0166 D6","message":"the instances /a/orset_union.scxml#T1_En6_uint64B13_merge_entries1024_ and /b/orset_union.scxml#T1_En6_uint64B13_merge_entries1024_ of one set both name their unit `orset_union_T1_En6_uint64B13_merge_entries1024_`, so one unit would stand for two documents: a unit is named by its generic's name and its arguments, so give one of the two generics another name (docs/adr/0166, D6)"}"#,
+            ),
+            (
+                // A bound written as an expression in a document that declares
+                // no bound parameter (docs/adr/0192, D1).
+                "bound-expr/no-parameter",
+                ValidationError::BoundExprNoParameter {
+                    place: r#"<data> type="string[2 * $N]""#.into(),
+                    written: "2 * $N".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:3dc233f9e8ae6c9e","code":"bound-expr/no-parameter","stage":"validation","spec":"ADR 0192 D1","message":"<data> type=\"string[2 * $N]\": the bound `2 * $N` is written as an expression, and an expression is of the bound parameters of a generic document, which this document does not declare: its bound is a number or `name=N` (docs/adr/0192, D1)","actual":"2 * $N"}"#,
+            ),
+            (
+                // A bound expression that names no bound parameter
+                // (docs/adr/0192, D1).
+                "bound-expr/constant",
+                ValidationError::BoundExprConstant {
+                    place: r#"<data> type="string[2 * 3]""#.into(),
+                    value: 6,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:351bca377cd43d08","code":"bound-expr/constant","stage":"validation","spec":"ADR 0192 D1","message":"<data> type=\"string[2 * 3]\": a bound written as an expression names no bound parameter, so it is the number 6 and is written as one (docs/adr/0192, D1)","actual":"6"}"#,
+            ),
+            (
+                // Two bounds the normal forms decide neither way
+                // (docs/adr/0192, D2): `expected` is the place's.
+                "bound-expr/not-comparable",
+                ValidationError::BoundExprNotComparable {
+                    site: r#"<sce:var name="framed"> init="encode(payload)""#.into(),
+                    value: "$M".into(),
+                    place: "$N".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:1252ade35bbd26e8","code":"bound-expr/not-comparable","stage":"validation","spec":"ADR 0192 D2","message":"<sce:var name=\"framed\"> init=\"encode(payload)\": a value of the bound `$M` is held to the bound `$N`, and the check of a generic decides two bounds only where their normal forms are equal, where the place's is the value's plus a number, or where the value's is a number at most the place's least value: write one expression where both stand (docs/adr/0192, D2)","expected":["$N"],"actual":"$M"}"#,
+            ),
+            (
+                // A bound expression past 2^32 - 1 at an instance's arguments
+                // (docs/adr/0192, D4).
+                "bound-expr/value-out-of-range",
+                ValidationError::BoundExprValueOutOfRange {
+                    place: r#"<data> type="bytes[1024 * $N]""#.into(),
+                    expression: "1024 * $N".into(),
+                    arguments: "N = 4194304".into(),
+                    value: "4294967296".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:1813ee73d6d4856c","code":"bound-expr/value-out-of-range","stage":"validation","spec":"ADR 0192 D4","message":"<data> type=\"bytes[1024 * $N]\": the bound `1024 * $N` is 4294967296 at N = 4194304, and a bound is a whole number from 1 to 2^32 - 1, so the instance has no such type (docs/adr/0192, D4)","actual":"4294967296"}"#,
             ),
             (
                 "forge/strict-equality",
@@ -24679,6 +24801,11 @@ mod tests {
             // the declared type of a place. Declaring a class and changing the
             // use are both repairs, so neither is a `Fix` (docs/adr/0166, D4).
             | TypeParamClassNotHeld
+            // docs/adr/0192, D2: `expected` is the bound of the place a value
+            // is held to, as `expression/type-mismatch`'s is the declared type
+            // of a place. Which of the two expressions to rewrite is the
+            // author's, so it is not a `Fix`.
+            | BoundExprNotComparable
             // `validation/seam-type-unbounded`: `expected` is the types a seam
             // takes, as `expression/type-mismatch`'s is the declared type of a
             // place; several are patterns (`enum:<alias>`, `bytes[N]`) and no
@@ -25249,6 +25376,12 @@ mod tests {
             | TypeParamInstanceBreaksItsGeneric
             | TypeParamUninstantiated
             | TypeParamInstanceNameCollision
+            // docs/adr/0192, D1 and D4: the repair is the author's (an expression
+            // that names a parameter, a number, an argument in range): no
+            // candidate list.
+            | BoundExprNoParameter
+            | BoundExprConstant
+            | BoundExprValueOutOfRange
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployDuplicateMachine
@@ -26247,6 +26380,8 @@ mod tests {
                 | TypeParamInstanceAsEvent | TypeParamArgumentCycle
                 | TypeParamInstanceBreaksItsGeneric
                 | TypeParamUninstantiated | TypeParamInstanceNameCollision
+                | BoundExprNoParameter | BoundExprConstant
+                | BoundExprNotComparable | BoundExprValueOutOfRange
                 | MeshDeployRead | MeshDeployParse | MeshDeployUnsupportedVersion
                 | MeshDeployDuplicateMachine | MeshDeployInvalidOrderingTimings
                 | MeshDeployChildEntryShape | MeshDeployChildUnknownParent
@@ -26485,9 +26620,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            659,
+            665,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 659 distinct variants to match the DiagnosticCode \
+             expected 665 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -27505,6 +27640,12 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // statechart writes yet.
             | TypeParamUninstantiated
             | TypeParamInstanceNameCollision
+            // docs/adr/0192: read on forge documents and where a statechart's
+            // imports are read, which no anchored statechart writes yet.
+            | BoundExprNoParameter
+            | BoundExprConstant
+            | BoundExprNotComparable
+            | BoundExprValueOutOfRange
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployUnsupportedVersion

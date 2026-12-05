@@ -209,10 +209,13 @@
 
        `$` begins a parameter of a generic document, a type (`$E`) or a bound
        (`[$N]`) (docs/adr/0166, D1); which parameters a document declares is
-       its reader's to hold (`type-param/unknown-parameter`). -->
+       its reader's to hold (`type-param/unknown-parameter`). A bound may be an
+       expression of bound parameters, of `+`, `*`, `/` by a positive number
+       and parentheses (`[(4 * $N + 2) / 3]`, docs/adr/0192, D1); its reader
+       judges its structure (`bound-expr/constant`, `bound-expr/no-parameter`). -->
   <xs:simpleType name="valueTypeExpression">
     <xs:restriction base="xs:string">
-      <xs:pattern value="\s*[A-Za-z_$][A-Za-z0-9_:&lt;&gt;\[\]()=.,\-\s$]*"/>
+      <xs:pattern value="\s*[A-Za-z_$][A-Za-z0-9_:&lt;&gt;\[\]()=.,\-\s$+*/]*"/>
     </xs:restriction>
   </xs:simpleType>
 

@@ -327,6 +327,7 @@ fn a_local_reads_back_with_exactly_the_initializer_its_type_allows() {
                 type_spelling: None,
                 inout: false,
                 inout_spelling: None,
+                bound: None,
             }],
             return_type: Some(AlgorithmValueType::Bytes {
                 max: Some(Bound::of(4)),

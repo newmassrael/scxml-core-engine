@@ -93,7 +93,7 @@ fn with_page_bound(
         max,
         limit,
         min: 0,
-        param: None,
+        expr: None,
     })
     .map_err(|_| ParseError {
         line,
@@ -1596,15 +1596,20 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
             line: head.number,
             why: format!("`{p}` is not `<name>: <type>`"),
         })?;
+        let written = AlgorithmValueType::algorithm_from_attr(ptype).ok_or_else(|| ParseError {
+            line: head.number,
+            why: format!("`{ptype}` is not an sce:type"),
+        })?;
+        // A bound the parameter states is held beside its type, which stays a
+        // view's (docs/adr/0192, D3), as the document's reader holds it.
+        let (sce_type, bound) = written.split_outer_bound();
         params.push(AlgorithmParam {
             name: undo(pname, head.number)?,
-            sce_type: AlgorithmValueType::algorithm_from_attr(ptype).ok_or_else(|| ParseError {
-                line: head.number,
-                why: format!("`{ptype}` is not an sce:type"),
-            })?,
+            sce_type,
             type_spelling: None,
             inout,
             inout_spelling: None,
+            bound,
         });
     }
 

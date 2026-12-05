@@ -156,6 +156,15 @@ pub(crate) fn judge(
         ),
         collections,
         arrays: arrays.clone(),
+        stated_lengths: params
+            .iter()
+            .filter_map(|(name, ty)| {
+                let bound = ty
+                    .stated_outer_bound()
+                    .filter(|bound| bound.expr.is_none())?;
+                Some((name.clone(), i128::from(bound.max)))
+            })
+            .collect(),
         found: Vec::new(),
         safe: BTreeSet::new(),
         shifts: ShiftCounts::new(),
@@ -408,6 +417,9 @@ struct Analysis<'c, 'a> {
     collections: Vec<String>,
     /// Each build-time array's declared length.
     arrays: BTreeMap<String, i128>,
+    /// The most each parameter that states the bound of the text or byte
+    /// string it takes holds (docs/adr/0192, D3): what `len` of it is at most.
+    stated_lengths: BTreeMap<String, i128>,
     found: Vec<IntHazard>,
     /// Where each integer `+ - * / %` and unary `-` the reporting pass judged
     /// unable to fail is written ([`Self::safe_at`]): what
@@ -1250,10 +1262,19 @@ impl Analysis<'_, '_> {
                 }
                 // The length contract (SCE_FORGE.md §3.4.1): no sequence an
                 // algorithm reads holds more than `u32::MAX` elements, on
-                // every backend, whatever width its own length type has.
+                // every backend, whatever width its own length type has. A
+                // parameter that states the bound of what it takes holds at
+                // most that bound (docs/adr/0192, D3).
+                let stated = match args.as_slice() {
+                    [arg] => match &arg.kind {
+                        ExprKind::Ident(name) => self.stated_lengths.get(name).copied(),
+                        _ => None,
+                    },
+                    _ => None,
+                };
                 let contract = Interval {
                     lo: 0,
-                    hi: i128::from(u32::MAX),
+                    hi: stated.unwrap_or(i128::from(u32::MAX)),
                 };
                 Some(own.map_or(contract, |own| contract.clamp(own)))
             }
@@ -1780,7 +1801,7 @@ fn judge_algorithm(
         .signature
         .params
         .iter()
-        .map(|p| (p.name.clone(), p.sce_type.clone()))
+        .map(|p| (p.name.clone(), p.written_type()))
         .collect();
     let arrays: BTreeMap<String, i128> = m
         .consts
@@ -1899,6 +1920,7 @@ fn statechart_analysis<'c, 'a>(tree: &TypedExpr, ctx: &'c TypeCtx<'a>) -> (Analy
         returns_by_name: false,
         collections: Vec::new(),
         arrays: BTreeMap::new(),
+        stated_lengths: BTreeMap::new(),
         found: Vec::new(),
         safe: BTreeSet::new(),
         shifts: ShiftCounts::new(),
