@@ -18,6 +18,8 @@
 //   statement left it, through puts, a put at a key held, a remove and a clear.
 // - `a_restored_view_equals_the_one_before_it_was_saved`: the restored machine saves
 //   what was saved, and a change after the restore is a change of the view as it was.
+// - `a_tie_on_due_is_broken_by_the_key_as_a_number`: two tasks due at once whose keys
+//   cross a digit count, the larger put first, are ordered by the keys' numbers.
 
 use std::mem::MaybeUninit;
 
@@ -203,6 +205,22 @@ fn a_view_read_in_a_macrostep_sees_the_puts_before_it() {
         "the view built again counts no task the clear took"
     );
     assert_eq!(board(&saved), (vec![row(1, 1, "one")], 1));
+}
+
+#[test]
+fn a_tie_on_due_is_broken_by_the_key_as_a_number() {
+    // Ten is put before nine, and its digits come first as text: the view orders
+    // the two by the key's number (D2), so nine comes first.
+    let mut engine = Engine::new_boxed_with(built)
+        .unwrap_or_else(|refusal| panic!("the machine is built: {refusal}"));
+    assert!(engine.initialize().is_ok(), "the machine starts");
+    put(&mut engine, 10, 20, "ten");
+    put(&mut engine, 9, 20, "nine");
+    assert_eq!(
+        board(&save(&engine)),
+        (vec![row(9, 20, "nine"), row(10, 20, "ten")], 2),
+        "two tasks due at once are ordered by their keys as numbers"
+    );
 }
 
 #[test]
