@@ -221,7 +221,7 @@ class MicrostepTest {
 
     @Test
     fun theInitialConfigurationEntersEveryRegionByDefault() {
-        val entry = Microstep.computeEntrySet(Chart(), listOf(fromDocument(toState(St.S))))
+        val entry = Microstep.computeEntrySet(Chart(), listOf(fromDocument(toState(St.S))), emptyList())
         assertEquals(initialConfiguration, entry.statesToEnter)
         // A <parallel> is not compound, so it has no initial transition to run.
         assertEquals(listOf(St.S, St.R1, St.R2, St.R3), entry.statesForDefaultEntry.sorted())
@@ -230,7 +230,11 @@ class MicrostepTest {
 
     @Test
     fun aTargetSetEntersEveryTargetAndDefaultsTheRegionNoTargetReaches() {
-        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.T, toState(St.A2), toState(St.B2))))
+        val entry = Microstep.computeEntrySet(
+            Chart(),
+            listOf(entering(St.T, toState(St.A2), toState(St.B2))),
+            emptyList(),
+        )
         assertEquals(listOf(St.S, St.P, St.R1, St.A2, St.R2, St.B2, St.R3, St.C1), entry.statesToEnter)
         // s, r1 and r2 are entered as ANCESTORS of a named target, so their
         // initial transitions do not run; only r3, reached by nobody, defaults.
@@ -241,7 +245,7 @@ class MicrostepTest {
 
     @Test
     fun anUnrecordedShallowHistoryTakesItsDefaultAndOwesItsContentToItsParent() {
-        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.A1, toHistory(Hist.Hb))))
+        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.A1, toHistory(Hist.Hb))), listOf(St.S))
         // The domain is s: the history stands for b2, and the least compound
         // ancestor of a1 and b2 walks past the <parallel>.
         assertEquals(listOf(St.P, St.R1, St.A1, St.R2, St.B2, St.R3, St.C1), entry.statesToEnter)
@@ -254,7 +258,7 @@ class MicrostepTest {
     fun aRecordedShallowHistoryRestoresWhatItRecordedAndOwesNoContent() {
         val chart = Chart()
         chart.recorded[Hist.Hb] = listOf(St.B1)
-        val entry = Microstep.computeEntrySet(chart, listOf(entering(St.A1, toHistory(Hist.Hb))))
+        val entry = Microstep.computeEntrySet(chart, listOf(entering(St.A1, toHistory(Hist.Hb))), listOf(St.S))
         assertEquals(listOf(St.P, St.R1, St.A1, St.R2, St.B1, St.R3, St.C1), entry.statesToEnter)
         assertTrue(entry.defaultHistoryContent.isEmpty(), "a recorded history owes no default content")
     }
@@ -263,7 +267,7 @@ class MicrostepTest {
     fun aDeepHistoryThatRecordedEveryRegionRestoresAllOfThem() {
         val chart = Chart()
         chart.recorded[Hist.Hs] = listOf(St.A2, St.B1, St.C2)
-        val entry = Microstep.computeEntrySet(chart, listOf(entering(St.T, toHistory(Hist.Hs))))
+        val entry = Microstep.computeEntrySet(chart, listOf(entering(St.T, toHistory(Hist.Hs))), emptyList())
         assertEquals(listOf(St.S, St.P, St.R1, St.A2, St.R2, St.B1, St.R3, St.C2), entry.statesToEnter)
         // Nothing is entered by default: every compound state on the way is an
         // ancestor of a recorded state.
@@ -273,7 +277,7 @@ class MicrostepTest {
 
     @Test
     fun anUnrecordedDeepHistoryWithAMultiStateDefaultEntersTheWholeSet() {
-        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.T, toHistory(Hist.Hs))))
+        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.T, toHistory(Hist.Hs))), emptyList())
         assertEquals(listOf(St.S, St.P, St.R1, St.A2, St.R2, St.B2, St.R3, St.C1), entry.statesToEnter)
         assertEquals(listOf(St.R3), entry.statesForDefaultEntry)
         assertEquals(Hist.Hs, entry.defaultHistoryContentOf(St.S), "s must owe hs's default content")
@@ -281,21 +285,21 @@ class MicrostepTest {
 
     @Test
     fun anInternalTransitionToADescendantLeavesItsSourceOutOfTheSet() {
-        val entry = Microstep.computeEntrySet(Chart(), listOf(enteringInternal(St.S, toState(St.Q1))))
+        val entry = Microstep.computeEntrySet(Chart(), listOf(enteringInternal(St.S, toState(St.Q1))), listOf(St.S))
         assertEquals(listOf(St.Q, St.Q1), entry.statesToEnter)
         assertEquals(emptyList<St>(), entry.statesForDefaultEntry)
     }
 
     @Test
     fun anExternalTransitionToADescendantReentersItsSource() {
-        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.S, toState(St.Q1))))
+        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.S, toState(St.Q1))), emptyList())
         assertEquals(listOf(St.S, St.Q, St.Q1), entry.statesToEnter)
         assertEquals(emptyList<St>(), entry.statesForDefaultEntry)
     }
 
     @Test
     fun anExternalTransitionOnARegionRootReentersEverySiblingRegion() {
-        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.R1, toState(St.A2))))
+        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.R1, toState(St.A2))), listOf(St.S))
         // A <parallel> is never a domain, so the domain is s, and the sibling
         // regions are exited and entered again at their defaults.
         assertEquals(listOf(St.P, St.R1, St.A2, St.R2, St.B1, St.R3, St.C1), entry.statesToEnter)
@@ -304,7 +308,12 @@ class MicrostepTest {
 
     @Test
     fun anInternalTransitionOnARegionRootStaysInsideItsRegion() {
-        val entry = Microstep.computeEntrySet(Chart(), listOf(enteringInternal(St.R1, toState(St.A2))))
+        // Only a1 is exited; p stays active, so its regions are not filled again.
+        val entry = Microstep.computeEntrySet(
+            Chart(),
+            listOf(enteringInternal(St.R1, toState(St.A2))),
+            listOf(St.S, St.P, St.R1, St.R2, St.B1, St.R3, St.C1),
+        )
         assertEquals(listOf(St.A2), entry.statesToEnter)
     }
 
@@ -315,13 +324,14 @@ class MicrostepTest {
         val entry = Microstep.computeEntrySet(
             Chart(),
             listOf(entering(St.B1, toState(St.B2)), entering(St.A1, toState(St.A2))),
+            listOf(St.S, St.P, St.R1, St.R2, St.R3, St.C1),
         )
         assertEquals(listOf(St.A2, St.B2), entry.statesToEnter)
     }
 
     @Test
     fun aDeepMultiTargetInitialDefaultsOnlyTheStateThatNamesIt() {
-        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.T, toState(St.M))))
+        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.T, toState(St.M))), emptyList())
         assertEquals(listOf(St.S, St.M, St.Mp, St.M1, St.M1a, St.M2, St.M2b), entry.statesToEnter)
         // m is the target and defaults; m1 and m2 are ancestors of its initial
         // targets, and s an ancestor of the target itself.
@@ -330,9 +340,44 @@ class MicrostepTest {
 
     @Test
     fun aTargetlessTransitionEntersNothing() {
-        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.A1)))
+        val entry = Microstep.computeEntrySet(Chart(), listOf(entering(St.A1)), initialConfiguration)
         assertEquals(emptyList<St>(), entry.statesToEnter)
         assertEquals(emptyList<St>(), entry.statesForDefaultEntry)
+    }
+
+    @Test
+    fun aHistoryTakenBelowItsParentEntersNoneOfItsActiveAncestors() {
+        // docs/adr/0191: a1 -> hs, hs having recorded a2, has the domain r1, so
+        // only a1 is exited. As the recommendation writes it, a2 is entered with
+        // its ancestors up to hs's parent s, r1 and p, which are active, and p's
+        // other regions are filled again: r2 at its default b1, beside the b2 it
+        // holds. Amended, an active state is no state to enter.
+        val chart = Chart()
+        chart.recorded[Hist.Hs] = listOf(St.A2)
+        val entry = Microstep.computeEntrySet(
+            chart,
+            listOf(entering(St.A1, toHistory(Hist.Hs))),
+            listOf(St.S, St.P, St.R1, St.R2, St.B2, St.R3, St.C1),
+        )
+        assertEquals(listOf(St.A2), entry.statesToEnter)
+        assertEquals(emptyList<St>(), entry.statesForDefaultEntry)
+        assertTrue(entry.defaultHistoryContent.isEmpty(), "a recorded history owes no default content")
+    }
+
+    @Test
+    fun theAncestorsEnteredEndWhereTheConfigurationBegins() {
+        // docs/adr/0191: the ancestors of a target that are not active, up to
+        // the <scxml> element. With s left active by the step, a2 is entered
+        // with p and r1 and p's regions; with nothing active, with s too.
+        val transition = listOf(entering(St.A1, toState(St.A2)))
+        assertEquals(
+            listOf(St.P, St.R1, St.A2, St.R2, St.B1, St.R3, St.C1),
+            Microstep.computeEntrySet(Chart(), transition, listOf(St.S)).statesToEnter,
+        )
+        assertEquals(
+            listOf(St.S, St.P, St.R1, St.A2, St.R2, St.B1, St.R3, St.C1),
+            Microstep.computeEntrySet(Chart(), transition, emptyList()).statesToEnter,
+        )
     }
 
     @Test
