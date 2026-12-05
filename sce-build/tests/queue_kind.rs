@@ -1550,6 +1550,80 @@ fn a_go_queue_without_a_module_prefix_is_refused_not_guessed() {
     }
 }
 
+/// ADR 0157 D3 on Go: a `shared` queue that evicts and closes wraps the
+/// runtime's locked ring in a type of the package's own, whose push and pop
+/// answer only the arms its policy and close can produce, over its own slots and
+/// over lent ones; an `owner` queue that refuses wraps the sequential ring with
+/// no close and no loss count.
+#[test]
+fn a_go_ring_row_wraps_the_runtimes_ring_and_answers_only_its_own_arms() {
+    let xml = queue_doc(
+        "frame_queue",
+        "many",
+        "one",
+        "blocking",
+        r#"<sce:bounded capacity="4"/><sce:on-full>evict-oldest</sce:on-full><sce:closable/>"#,
+    );
+    let files = compile_files(Language::Go, &go_options(), &xml, "frame_queue.scxml")
+        .expect("a locked ring emits on Go");
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["frame_queue.go"], "a ring row has no companion");
+    let code = &files[0].1;
+    for line in [
+        "const Capacity = 4\n",
+        "const OnFull = queue.EvictOldest\n",
+        "const OnFullWord = \"evict-oldest\"\n",
+        "const Closable = true\n",
+        "const Pushed = Push(queue.RingPushed)\n",
+        "const Evicted = Push(queue.RingEvicted)\n",
+        "const PushClosed = Push(queue.RingClosed)\n",
+        "const PopClosed = Pop(queue.RingPopClosed)\n",
+        "\tring *queue.LockedRing[rx_event.RxEvent]\n",
+        "queue.NewLockedRing[rx_event.RxEvent](Capacity, OnFull)",
+        "queue.NewLockedRingOver(slots, capacity, OnFull)",
+        "func (q *FrameQueue) TryPush(value rx_event.RxEvent) (Push, rx_event.RxEvent) {",
+        "func (q *FrameQueue) TryPop() (rx_event.RxEvent, Pop) {",
+        "func (q *FrameQueue) Close() { q.ring.Close() }",
+        "func (q *FrameQueue) Lost() uint64 { return q.ring.Lost() }",
+        "func (q *FrameQueue) Drain(into func(rx_event.RxEvent)) { q.ring.Drain(into) }",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    for absent in ["const Full =", "const Dropped =", "//go:build", "RingSlots"] {
+        assert!(!code.contains(absent), "{absent}\n{code}");
+    }
+
+    let xml = queue_doc(
+        "frame_queue",
+        "one",
+        "one",
+        "wait-free",
+        r#"<sce:bounded capacity="8"/><sce:sharing>owner</sce:sharing>"#,
+    );
+    let files = compile_files(Language::Go, &go_options(), &xml, "frame_queue.scxml")
+        .expect("a sequential ring emits on Go");
+    let code = &files[0].1;
+    for line in [
+        "const OnFull = queue.Refuse\n",
+        "const Closable = false\n",
+        "const Full = Push(queue.RingFull)\n",
+        "\tring *queue.SequentialRing[rx_event.RxEvent]\n",
+        "queue.NewSequentialRing[rx_event.RxEvent](Capacity, OnFull)",
+        "func (q *FrameQueue) TryPop() (rx_event.RxEvent, bool) {",
+        "return value, answer == queue.RingPopped",
+    ] {
+        assert!(code.contains(line), "{line}\n{code}");
+    }
+    for absent in [
+        "PushClosed",
+        "func (q *FrameQueue) Close()",
+        "Lost()",
+        "type Pop ",
+    ] {
+        assert!(!code.contains(absent), "{absent}\n{code}");
+    }
+}
+
 #[test]
 fn a_storage_the_go_runtime_lacks_is_refused_by_name() {
     let located = compile_files(

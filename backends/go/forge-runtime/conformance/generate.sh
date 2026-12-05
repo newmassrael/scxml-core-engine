@@ -111,6 +111,8 @@ QUEUE_FIXTURES=(
     queue_conformance_scq
     queue_conformance_segmented
     queue_conformance_segmented_many
+    queue_conformance_locked
+    queue_conformance_sequential
 )
 for fixture in "${QUEUE_FIXTURES[@]}"; do
     pkg_dir="$OUT_DIR/$fixture"
