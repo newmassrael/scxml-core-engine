@@ -26,8 +26,8 @@
 //! import of the generic is read ([`crate::forge::instance`]), and generated
 //! as its own unit (D6): a set generates each instance its imports name once,
 //! and the command line names the instance of a generic root ([`hold_root`]).
-//! A lane that does not generate an instance's unit refuses it by name
-//! ([`crate::forge::instance::unit_not_generated`]).
+//! Every lane generates the unit, since the instance is a written document,
+//! and the Interpreter lowers it as it lowers one.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -40,7 +40,6 @@ use crate::forge::error::{ForgeError, ImportError, Located, SourceLocation, Vali
 use crate::forge::instance::{GenericDocument, Instance, InstanceImport};
 use crate::forge::model::{AlgorithmSignature, ForgeImport, ForgeKind, ParsedForge, SCE_NAMESPACE};
 use crate::forge::parser::{located, sce_children, sce_children_among};
-use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::{is_parameter_name, Bound, WrittenType};
 
 /// The kinds that take parameters, as a refusal names them (D1).
@@ -1170,15 +1169,13 @@ pub(crate) fn arguments_text(arguments: &Arguments) -> String {
 /// generated as it always was (`None`). A generic with a parameter given no
 /// argument generates nothing of its own (`type-param/uninstantiated`, on the
 /// declaration of that parameter). A generic given every argument is
-/// generated as the instance they make ([`crate::forge::instance::read`]), on
-/// a lane that generates one, and refused by name on any other
-/// ([`crate::forge::instance::generates_instances`]).
+/// generated as the instance they make ([`crate::forge::instance::read`]),
+/// on every lane.
 pub fn hold_root(
     parsed: &ParsedForge,
     text: &str,
     doc_name: &str,
     base_dir: &Path,
-    lane: HostLane,
 ) -> Result<Option<Instance>, Located<ForgeError>> {
     let arguments = root_arguments();
     if parsed.parameters.is_empty() && arguments.is_empty() {
@@ -1219,14 +1216,6 @@ pub fn hold_root(
         // An argument the line gives is written on no line of the document.
         refused => Located::<ForgeError>::new(refused.into(), doc_name, None, None),
     })?;
-    if !crate::forge::instance::generates_instances(lane) {
-        return Err(Located::new(
-            crate::forge::instance::unit_not_generated(&document, lane).into(),
-            doc_name,
-            None,
-            None,
-        ));
-    }
     crate::forge::instance::read(
         GenericDocument {
             path: Path::new(doc_name),
