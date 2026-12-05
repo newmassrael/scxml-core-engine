@@ -5480,3 +5480,18 @@ C11 and Rust of a machine that holds a map compile against the new runtime uncha
 - **The saved link table.** When ADR 0111's link table lands, its saved form writes each entry's generation as the 64
   bits of `SlotIndex`, as a 64-bit integer is saved, and a restore that would advance an entry to the retired
   generation restores it retired. No saved form written before this landing holds one.
+
+## A Rust view's chain scan is handed what it judges each entry by as a value (ADR 0195, decision 2)
+
+Landing: the commits that add this section. Every generated Rust view that scans a chain changes, so a consumer
+regenerates; what a view reads, refuses, shows a hook and holds does not change.
+
+- **`walk_chain` and `walk_chain_with` take the judge as a value**: `walk_chain::<W, C, H, K>(reader, hook, scan,
+  judge)` and `walk_chain_with::<W, H, A, K>(reader, rule, hook, scan, judge)`, with `judge: Option<&mut dyn
+  Judge<W::Entry<'f>>>`. Code that calls them by hand drops the `_` it gave for `J` from its turbofish, and passes
+  `None` where it passed `&mut ()` and `Some(&mut judge)` where it passed `&mut judge`. A generated view passes
+  `Some(&mut _law)` or `Some(&mut Noted { .. })`, and `None` where it judges nothing.
+- **The scan calls its judge through a trait object.** A tool that bounds an image's stack and resolves an indirect
+  call by the callees it is told adds this one: `Judging::judge` and the `Noted::judge` of each read the generated
+  tree declares beside a scan. A scan that judges nothing calls nothing, and every chain of one entry walk, hook and
+  admission is scanned by one instance whatever each site notes.

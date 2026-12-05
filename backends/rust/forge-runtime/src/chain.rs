@@ -27,9 +27,16 @@
 //! site, end, depth and flag, and what the rule decides is made out of that loop,
 //! one copy for every instance (`RuleScan`). Whether a chain states which
 //! entries it admits is the type of its table's admission ([`Admits`]), so a
-//! program none of whose chains states it links no judgement of it. A chain
-//! whose rule is no such data is scanned by [`walk_chain`], instantiated at its
-//! rule as a type.
+//! program none of whose chains states it links no judgement of it. What a
+//! scan hands each entry it counts beside the count, a law's judgement or what
+//! the view notes of the chain, is a value the scan is handed ([`Judge`] as a
+//! trait object) and no type of it, so the notes of one chain's site make no
+//! instance of their own (docs/adr/0195). It is the scan's one indirect call,
+//! and its callees are the law's [`crate::law::Judging`] and the struct each
+//! generated read declares beside its scan, none of which reads the frame, so a
+//! tool that bounds the stack resolves it by the impls of [`Judge`] a
+//! generated tree holds. A chain whose rule is no such data is scanned by
+//! [`walk_chain`], instantiated at its rule as a type.
 //!
 //! Both read through the frame's reader (docs/adr/0128): every read is total
 //! and the first refusal sticks, so the loop tests the failure at its head and
@@ -624,19 +631,21 @@ impl ChainScanned {
 ///
 /// Each entry counted is handed to `judge` as the scan has it, so a list held
 /// to a law is judged by the one read that counts it ([`crate::law::Judging`],
-/// docs/adr/0065 §6 R8); a list with no law hands `()`.
+/// docs/adr/0065 §6 R8); a list with no law and nothing noted hands `None`.
+/// The judge is a value the scan is handed, not a type it is instantiated at:
+/// the notes of each site that reads a chain of one walk, a type each site
+/// declares, are judged by the same instance (docs/adr/0195).
 #[inline(never)]
-pub fn walk_chain<'f, W, C, H, J, const K: usize>(
+pub fn walk_chain<'f, W, C, H, const K: usize>(
     reader: &mut SceReader<'f>,
     hook: &mut H,
     scan: ChainScan<K>,
-    judge: &mut J,
+    mut judge: Option<&mut dyn Judge<W::Entry<'f>>>,
 ) -> ChainScanned
 where
     W: ListWalkWith<'f, H, K>,
     C: ChainScanRule<W::Entry<'f>>,
     H: ChainHook<'f, W::Entry<'f>>,
-    J: Judge<W::Entry<'f>>,
 {
     let with_frame = C::END.with_frame();
     let mut args = scan.args;
@@ -658,7 +667,9 @@ where
         // is counted: one test of the frame for both.
         if !reader.failed() {
             scanned.counted(reader, start);
-            judge.judge(&entry);
+            if let Some(judge) = judge.as_deref_mut() {
+                judge.judge(&entry);
+            }
         }
         W::advance(&entry, &mut args);
         if !with_frame {
@@ -766,20 +777,21 @@ impl RuleScan {
 /// the count, so its size is the walk's and the hook's and no copy of the
 /// rule's branches.
 ///
-/// Each entry counted is handed to `judge`, as [`walk_chain`] hands it.
+/// Each entry counted is handed to `judge`, as [`walk_chain`] hands it: a
+/// value of the scan, so every chain of one entry walk, hook and admission is
+/// scanned by one instance whatever each site notes of it (docs/adr/0195).
 #[inline(never)]
-pub fn walk_chain_with<'f, W, H, J, A, const K: usize>(
+pub fn walk_chain_with<'f, W, H, A, const K: usize>(
     reader: &mut SceReader<'f>,
     rule: &'static ChainScanTable<A>,
     hook: &mut H,
     scan: ChainScan<K>,
-    judge: &mut J,
+    mut judge: Option<&mut dyn Judge<W::Entry<'f>>>,
 ) -> ChainScanned
 where
     W: ListWalkWith<'f, H, K>,
     W::Entry<'f>: EntryCarriers,
     H: ChainHook<'f, W::Entry<'f>>,
-    J: Judge<W::Entry<'f>>,
     A: Admits,
 {
     debug_assert_eq!(
@@ -808,7 +820,9 @@ where
         // is counted, as [`walk_chain`] counts and judges.
         if !reader.failed() {
             scanned.counted(reader, start);
-            judge.judge(&entry);
+            if let Some(judge) = judge.as_deref_mut() {
+                judge.judge(&entry);
+            }
         }
         W::advance(&entry, &mut args);
         another = chain.after(reader, carrier);
@@ -937,7 +951,7 @@ mod tests {
         assert_eq!(verdict, Ok(()));
         let mut r = SceReader::new(&[0x02, 0x04, 0x06]);
         assert_eq!(
-            walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut ()).count,
+            walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut (), scan(), None).count,
             3
         );
         assert_eq!(r.verdict(), Ok(()));
@@ -1179,7 +1193,7 @@ mod tests {
         // bit set) and one of one.
         let mut r = SceReader::new(&[0xAA, 0x03, 0x09, 0x04]);
         let _ = r.take_array::<1>();
-        let scanned = walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut ());
+        let scanned = walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut (), scan(), None);
         assert_eq!(
             scanned,
             ChainScanned {
@@ -1188,7 +1202,7 @@ mod tests {
             }
         );
         let mut r = SceReader::new(&[]);
-        let scanned = walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut ());
+        let scanned = walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut (), scan(), None);
         assert_eq!(scanned, ChainScanned::default());
     }
 
@@ -1196,25 +1210,25 @@ mod tests {
     fn a_scan_counts_the_entries_a_walk_yields_and_judges_the_chain_as_the_read_does() {
         let mut r = SceReader::new(&[2, 3, 9, 4]);
         assert_eq!(
-            walk_chain::<Walk, FrameAt4, _, _, 1>(&mut r, &mut (), scan(), &mut ()).count,
+            walk_chain::<Walk, FrameAt4, _, 1>(&mut r, &mut (), scan(), None).count,
             3
         );
         assert_eq!(r.verdict(), Ok(()));
         let mut r = SceReader::new(&[2, 4, 6]);
         assert_eq!(
-            walk_chain::<Walk, FrameAt2, _, _, 1>(&mut r, &mut (), scan(), &mut ()).count,
+            walk_chain::<Walk, FrameAt2, _, 1>(&mut r, &mut (), scan(), None).count,
             2
         );
         assert_eq!(r.verdict(), Err(CodecError::TooManyElements));
         let mut r = SceReader::new(&[0x82, 0x04, 0x06]);
         assert_eq!(
-            walk_chain::<Walk, FlagAt4, _, _, 1>(&mut r, &mut (), scan(), &mut ()).count,
+            walk_chain::<Walk, FlagAt4, _, 1>(&mut r, &mut (), scan(), None).count,
             2
         );
         assert_eq!((r.verdict(), r.remaining()), (Ok(()), 1));
         let mut r = SceReader::new(&[0x82]);
         assert_eq!(
-            walk_chain::<Walk, FlagAny, _, _, 1>(&mut r, &mut (), scan(), &mut ()).count,
+            walk_chain::<Walk, FlagAny, _, 1>(&mut r, &mut (), scan(), None).count,
             1
         );
         assert_eq!(r.verdict(), Err(CodecError::NeedMoreBytes));
@@ -1226,7 +1240,7 @@ mod tests {
         // refused, and not counted, so the count is the entries a walk yields.
         let mut r = SceReader::new(&[2, 3]);
         assert_eq!(
-            walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut ()).count,
+            walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut (), scan(), None).count,
             1
         );
         assert_eq!(r.verdict(), Err(CodecError::NeedMoreBytes));
@@ -1240,7 +1254,7 @@ mod tests {
         };
         let mut r = SceReader::new(&[2, 3, 9, 4]);
         assert_eq!(
-            walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut hook, scan(), &mut ()).count,
+            walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut hook, scan(), None).count,
             3
         );
         assert_eq!(hook.seen, [2, 3, 4]);
@@ -1256,7 +1270,7 @@ mod tests {
         let mut r = SceReader::new(&[2, 3, 9, 4]);
         // The refused entry is not counted, and no entry after it is read.
         assert_eq!(
-            walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut hook, scan(), &mut ()).count,
+            walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut hook, scan(), None).count,
             1
         );
         assert_eq!(hook.seen, [2, 3]);
@@ -1290,13 +1304,13 @@ mod tests {
         }
         let mut r = SceReader::new(&[2, 4, 2]);
         assert_eq!(
-            walk_chain::<Strict, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut ()).count,
+            walk_chain::<Strict, FrameAny, _, 1>(&mut r, &mut (), scan(), None).count,
             3
         );
         assert_eq!(r.verdict(), Ok(()));
         let mut r = SceReader::new(&[2, 2]);
         assert_eq!(
-            walk_chain::<Strict, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut ()).count,
+            walk_chain::<Strict, FrameAny, _, 1>(&mut r, &mut (), scan(), None).count,
             1
         );
         assert_eq!(r.verdict(), Err(CodecError::PresentIfMismatch));
@@ -1379,11 +1393,11 @@ mod tests {
         };
         let count = {
             let mut r = SceReader::new(&frame);
-            let count = walk_chain::<LentWalk, LentRule, _, _, 1>(
+            let count = walk_chain::<LentWalk, LentRule, _, 1>(
                 &mut r,
                 &mut hook,
                 ChainScan { args: [0] },
-                &mut (),
+                None,
             )
             .count;
             assert_eq!(r.verdict(), Ok(()));
@@ -1455,7 +1469,7 @@ mod tests {
         hook: &mut H,
     ) -> (u32, Result<(), CodecError>, usize) {
         let mut r = SceReader::new(bytes);
-        let count = walk_chain_with::<Walk, _, _, _, 1>(&mut r, rule, hook, scan(), &mut ()).count;
+        let count = walk_chain_with::<Walk, _, _, 1>(&mut r, rule, hook, scan(), None).count;
         (count, r.verdict(), r.remaining())
     }
 
@@ -1867,25 +1881,25 @@ mod tests {
         };
         let mut r = SceReader::new(&[2, 3, 9, 4]);
         let count =
-            walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut hook, scan(), &mut judge).count;
+            walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut hook, scan(), Some(&mut judge)).count;
         assert_eq!((count, judge.judged.as_slice()), (1, &[2][..]));
         // An entry whose read is cut short is neither.
         let mut judge = tally();
         let mut r = SceReader::new(&[2, 3]);
         let count =
-            walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut judge).count;
+            walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut (), scan(), Some(&mut judge)).count;
         assert_eq!((count, judge.judged.as_slice()), (1, &[2][..]));
         // By a rule as data: an entry read past unshown is counted and judged,
         // as the walk of the list yields it; a refused one is neither.
         let mut judge = tally();
         let mut hook = below_all();
         let mut r = SceReader::new(&[0x04, 0x0C, 0x08]);
-        let count = walk_chain_with::<Walk, _, _, _, 1>(
+        let count = walk_chain_with::<Walk, _, _, 1>(
             &mut r,
             &FRAME_ADMITTING,
             &mut hook,
             scan(),
-            &mut judge,
+            Some(&mut judge),
         )
         .count;
         assert_eq!(
@@ -1895,14 +1909,85 @@ mod tests {
         assert_eq!(hook.seen, [0x04, 0x08]);
         let mut judge = tally();
         let mut r = SceReader::new(&[0x04, 0x1C, 0x08]);
-        let count = walk_chain_with::<Walk, _, _, _, 1>(
+        let count = walk_chain_with::<Walk, _, _, 1>(
             &mut r,
             &FRAME_ADMITTING,
             &mut below_all(),
             scan(),
-            &mut judge,
+            Some(&mut judge),
         )
         .count;
         assert_eq!((count, judge.judged.as_slice()), (1, &[0x04][..]));
+    }
+
+    /// Counts the entries a scan hands its judge.
+    struct Counts(u32);
+
+    impl Judge<Entry> for Counts {
+        fn judge(&mut self, _entry: &Entry) {
+            self.0 += 1;
+        }
+    }
+
+    /// The scan of a chain of [`Entry`] by its rule as data, with no hook, as
+    /// one function: what it judges each entry by is its argument.
+    type ScanByData = fn(
+        &mut SceReader<'static>,
+        &'static ChainScanTable,
+        &mut (),
+        ChainScan<1>,
+        Option<&mut dyn Judge<Entry>>,
+    ) -> ChainScanned;
+
+    /// The scan of a chain of [`Entry`] by its rule as a type, with no hook,
+    /// as one function.
+    type ScanByType = fn(
+        &mut SceReader<'static>,
+        &mut (),
+        ChainScan<1>,
+        Option<&mut dyn Judge<Entry>>,
+    ) -> ChainScanned;
+
+    /// The judge is a value a scan is handed and not a type it is made at, so
+    /// one function of the scan judges by each judge it is handed, and by none
+    /// (docs/adr/0195): the notes two sites take of one chain, each a type of
+    /// its own, are one instance of the scan.
+    #[test]
+    fn one_function_of_a_scan_judges_by_each_judge_it_is_handed() {
+        let frame: &'static [u8] = &[2, 3, 9, 4];
+        let by_data: ScanByData = walk_chain_with::<Walk, (), AdmitsEvery, 1>;
+        let by_type: ScanByType = walk_chain::<Walk, FrameAny, (), 1>;
+        let mut tallied = tally();
+        let mut counted = Counts(0);
+        let mut r = SceReader::new(frame);
+        assert_eq!(
+            by_data(&mut r, &FRAME_ANY, &mut (), scan(), Some(&mut tallied)).count,
+            3
+        );
+        let mut r = SceReader::new(frame);
+        assert_eq!(
+            by_data(&mut r, &FRAME_ANY, &mut (), scan(), Some(&mut counted)).count,
+            3
+        );
+        let mut r = SceReader::new(frame);
+        assert_eq!(by_data(&mut r, &FRAME_ANY, &mut (), scan(), None).count, 3);
+        assert_eq!(tallied.judged.as_slice(), &[2, 3, 4][..]);
+        assert_eq!(counted.0, 3);
+        let mut tallied = tally();
+        let mut counted = Counts(0);
+        let mut r = SceReader::new(frame);
+        assert_eq!(
+            by_type(&mut r, &mut (), scan(), Some(&mut tallied)).count,
+            3
+        );
+        let mut r = SceReader::new(frame);
+        assert_eq!(
+            by_type(&mut r, &mut (), scan(), Some(&mut counted)).count,
+            3
+        );
+        let mut r = SceReader::new(frame);
+        assert_eq!(by_type(&mut r, &mut (), scan(), None).count, 3);
+        assert_eq!(tallied.judged.as_slice(), &[2, 3, 4][..]);
+        assert_eq!(counted.0, 3);
     }
 }

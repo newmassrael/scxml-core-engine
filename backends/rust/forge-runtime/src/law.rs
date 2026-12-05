@@ -323,7 +323,9 @@ impl<L, A: Law> Lawful<L, A> {
 /// What a scan does with each entry it has read whole, before it reads the
 /// next: a view's scan of a list hands each entry to the judgement of the
 /// list's law ([`Judging`]), and a list with no law to `()`, which does
-/// nothing (docs/adr/0065 §6 R8).
+/// nothing (docs/adr/0065 §6 R8). A chain's scan is handed its judge as a
+/// trait object, and none where it judges nothing, so a judge is a value of
+/// the scan and no type of it (docs/adr/0195).
 pub trait Judge<E: ?Sized> {
     /// Take `entry`, the next entry the scan read whole.
     fn judge(&mut self, entry: &E);

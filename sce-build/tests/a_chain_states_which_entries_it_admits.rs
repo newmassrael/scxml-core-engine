@@ -269,7 +269,7 @@ fn the_rust_scan_table_of_a_chain_holds_its_admission() {
         ".admitting(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT);".to_string(),
         format!(
             "{runtime}walk_chain_with::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, \
-             _, _, _, 0>(cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, _hook,"
+             _, _, 0>(cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, _hook,"
         ),
     ] {
         assert!(

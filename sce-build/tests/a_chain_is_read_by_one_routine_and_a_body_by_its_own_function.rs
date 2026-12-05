@@ -565,7 +565,7 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     // it and of where the scan says it ended, so no entry is read again
     // (docs/adr/0180, D6).
     let said = format!(
-        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, &mut Noted {{ law: &mut _law, "
+        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, Some(&mut Noted {{ law: &mut _law, "
     );
     assert!(
         body.contains(&said),

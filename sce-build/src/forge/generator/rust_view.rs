@@ -921,12 +921,14 @@ impl ViewList<'_> {
         }
     }
 
-    /// What the runtime's scan of a chain hands each entry it counts to.
+    /// What the runtime's scan of a chain hands each entry it counts to: the
+    /// law's judgement as the trait object the scan takes, and none where the
+    /// list has no law (docs/adr/0195).
     fn judge(&self) -> &'static str {
         if self.law.is_some() {
-            "&mut _law"
+            "Some(&mut _law)"
         } else {
-            "&mut ()"
+            "None"
         }
     }
 
@@ -1296,8 +1298,10 @@ impl ChainNotes<'_> {
     /// the runtime's `Judge` for the entry's view; `plain`, the judgement alone,
     /// where it notes nothing. The scan's routine is handed no function: the
     /// struct holds the locals it fills, and its `judge` is the one callee
-    /// (docs/adr/0136). Answers the declaration to print before the scan and
-    /// what the scan is handed.
+    /// (docs/adr/0136). It is handed as the trait object the routine takes, so
+    /// the struct each site declares makes no instance of the routine of its
+    /// own (docs/adr/0195). Answers the declaration to print before the scan
+    /// and what the scan is handed.
     fn judge(&self, plain: &str, law: bool, headed: bool) -> (String, String) {
         // The entry's view as the struct names it: by its own lifetime where
         // the view borrows the frame, which the read's `'a` is.
@@ -1397,7 +1401,7 @@ impl ChainNotes<'_> {
         );
         (
             definition,
-            format!("&mut Noted {{ {} }}", filled.join(", ")),
+            format!("Some(&mut Noted {{ {} }})", filled.join(", ")),
         )
     }
 
@@ -1784,11 +1788,11 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     let (noted, judge) = notes.judge(list.judge(), list.law.is_some(), headed);
     let call = match *by {
         ScanBy::Table(table) => format!(
-            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, _, {inputs}>(cursor, &{table}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
+            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, {inputs}>(cursor, &{table}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
             args = list.start_args(),
         ),
         ScanBy::Rule(rule) => format!(
-            "{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
+            "{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
             args = list.start_args(),
         ),
     };
