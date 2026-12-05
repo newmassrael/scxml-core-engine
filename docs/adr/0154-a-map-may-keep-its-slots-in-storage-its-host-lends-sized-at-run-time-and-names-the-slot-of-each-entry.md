@@ -302,3 +302,20 @@ Accepted by the owner's delegation to the main session, under the standing rule.
    retirement, the pool's index); C11 step 3 in `sce/forge/map.h` as Order of work step 3 now says; the C
    conformance harness on the inline, the lent and the indexed lent map; the `c11-mcu` gate's lent map; and the
    pools of both lanes through their templates only, never by hand in generated code.
+6. **A bounded collection's handle is the same index, and there is no other.** "One generational index" leaves no
+   exception, so the handle of a `bounded-collection` (SCE Protocol-Synthesis RFC, section synth-5-L), which packed
+   a 16-bit slot and a 16-bit generation into a `u32` and masked the generation on a wrap, moves to it. Its
+   generation wrapped after 65536 removes of one slot, and a handle kept from before the wrap then read what took the
+   slot. The Rust handle is `pub type <Name>Handle = ::sce_forge_runtime::portable::SlotIndex`, the C11 handle
+   `typedef sce_slot_index_t <name>_handle_t`; the C++, Go, Kotlin, Python and Swift backends, which have no shared
+   runtime type to name, emit the slot's number and a 64-bit generation, laid out as `sce_slot_index_t` where the
+   language lays a struct out (C++ holds the layout by `static_assert`, Go by a blank word). Each backend keeps a
+   64-bit generation per slot and the same rule: a remove or an eviction moves the slot's generation on, a slot it
+   would move to the retired generation is retired, an insert takes the lowest slot that is free and not retired,
+   and a retired slot counts as taken toward the capacity. Under `oldest-wins` an eviction that retires its slot
+   evicts the next oldest, so an insert is refused only by a collection whose every slot is retired. The capacity's
+   bound moves from 16 bits to a `u32` below the number of the name no slot has. A search for `generation` in
+   `tools/codegen/templates`, `backends/rust` and `backends/c` finds no other generational handle: the buffer
+   pool's lent slot is item 3's, its in-process `sce_slot_handle_t` holds a slot's state and number and no
+   generation, and the word's other uses name no slot (a key's generation, a provider's generation of text, a
+   changelog's identity).

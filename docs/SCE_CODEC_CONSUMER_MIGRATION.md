@@ -5386,8 +5386,8 @@ and the build refused the block (E0597, the buffer does not live long enough) wh
 ## SCE's one slot index is 64 bits and retires a slot that would wrap (ADR 0154, as accepted)
 
 Landing: the commits that add this section (ADR 0154, accepted 2026-12-05; ADR 0111 D4, "Amended 2026-12-05: one
-generational index"). No committed generated tree changes; a consumer that generates a buffer pool regenerates it, and
-the generated C11 and Rust of a machine that holds a map compile against the new runtime unchanged.
+generational index"). A consumer that generates a buffer pool or a bounded collection regenerates it, and the generated
+C11 and Rust of a machine that holds a map compile against the new runtime unchanged.
 
 - **One type, one layout, in both runtimes.** `sce_portable_bytes::SlotIndex` (re-exported by `sce_rust_runtime`) and
   C11's `sce_slot_index_t` (`sce/slot_index.h` of the C runtime) are `{ slot: u32, reserved: u32, generation: u64 }`,
@@ -5421,6 +5421,24 @@ the generated C11 and Rust of a machine that holds a map compile against the new
   core as any map. `sce_map_layout_t` gains four members at its end (`storage`, `runs_offset`, `generation_offset`,
   `owned`): a layout written by hand rather than by the macros names them, `SCE_MAP_OWNED, 0u, 0u` and its own layout
   function. A map that holds its own arrays keeps its size and its layout.
+- **A bounded collection's handle is the same index** (ADR 0154 as accepted, item 6). Its packed `u32` (a 16-bit slot
+  and a 16-bit generation, masked on a wrap) is gone, and the committed Swift static-datamodel tree that holds
+  `BcIndexedTable`, `BcRecentTable` and `LocalSubTable` is generated again with it. Rust:
+  `<Name>Handle` is `::sce_forge_runtime::portable::SlotIndex`, so `handle.slot()`, `handle.generation()` and
+  `handle.raw()` become the fields `handle.slot` and `handle.generation` (a `u64`), and `<Name>Handle::new(slot,
+  generation)` takes a `u64`. C11: `<name>_handle_t` is `sce_slot_index_t`, the header includes
+  `<sce/slot_index.h>`, `<name>_handle_pack`, `<name>_handle_slot` and `<name>_handle_generation` are gone for
+  `sce_slot_index` and the fields, and a refused insert or a missed `_find_by_index` names
+  `sce_slot_index_none()` where it held `raw = 0`. C++: `<Name>Handle` holds `slot`, `reserved` and
+  `generation` (`std::uint64_t`) laid out as `sce_slot_index_t`, with `make(slot, generation)` and `none()`;
+  `raw`, `slot()` and `generation()` are gone. Go: `<Name>Handle` is a struct with the fields `Slot` and
+  `Generation` (`uint64`) and `New<Name>Handle(slot, generation)`; a refusal answers `<Name>HandleNone`. Kotlin:
+  `data class <Name>Handle(val slot: UInt, val generation: ULong)`, no `raw` and no `pack`. Python: the frozen
+  dataclass holds `slot` and `generation`, no `raw` and no `pack`. Swift: `<Name>Handle(slot:generation:)` with a
+  `UInt64` generation, no `raw` and no `pack`. On every backend a remove or an eviction that would move a slot to
+  the retired generation retires it, an insert never takes a retired slot, and a retired slot counts as taken toward
+  the capacity, so `len` below the capacity can answer `full`; under `oldest-wins` an insert is refused only when
+  every slot is retired. The capacity may be any `u32` below `0xFFFFFFFF`, where it had to fit 16 bits.
 - **The saved link table.** When ADR 0111's link table lands, its saved form writes each entry's generation as the 64
   bits of `SlotIndex`, as a 64-bit integer is saved, and a restore that would advance an entry to the retired
   generation restores it retired. No saved form written before this landing holds one.

@@ -2109,7 +2109,7 @@ per-language shape is in the kind-owning section (§5.C/D/E/M).
 | §5.A `algorithm` | `pub fn <name>(...) -> T { for/while/if/let-mut }`. `#![no_std]`-clean when no `bytes`-typed param. | `T <name>(...) { for/while/if }` free function in `namespace sce::generated`. No exceptions, no STL containers. | `object <Name> { fun call(...): T }` Kotlin singleton; primitives only on the call boundary. | `func <Name>(...) T { for/if }`; no goroutines, no maps. | `def <name>(...) -> T:` pure function; no globals captured. | `static T <name>(...) { for/while }` with `_Static_assert` on bound constants. |
 | §5.B codec extensions (generic sub-features) | `encode/decode<&mut Cursor>` returning `Result<T, CodecError>`; `parse-mode: borrow` lowers to `&'buf [u8]`. | `bool encode(...)` / `optional<T> decode(...)` over `span<uint8_t>`; no exceptions. | `fun encode(buf: ByteBuffer, v: T): Boolean` / `fun decode(buf: ByteBuffer): T?` on `java.nio.ByteBuffer`. | `func encode(buf *Cursor, v T) error` / `func decode(buf *Cursor) (T, error)`. | `def encode(buf: bytearray, v) -> int` / `def decode(buf: memoryview) -> (T, int)` returning consumed-bytes count. | `int encode(sce_cursor_t*, const T*)` / `int decode(sce_cursor_t*, T*)` with `SCE_NEED_MORE_BYTES` return. |
 | §5.F const-fold | `pub static <NAME>: [T; N] = [ ... ];` (or `&'static [T]` slice). | `inline constexpr std::array<T, N> <NAME> = { ... };`. | `val <NAME>: <Array> = <Array>(intArrayOf(...))` top-level immutable. | `var <NAME> = [N]T{ ... }` package-level. | `<NAME>: tuple = ( ... )` module-level immutable. | `static const T <NAME>[N] = { ... };` declared inside the per-fixture `.h` (file-scope when the header is included; mirrors the §5.J.1 single-header decision pinned at `758aea3f`). |
-| §5.L `bounded-collection` | `heapless::Vec<T, N>` (no-std) or `Vec<T>` capped at N (std), with codegen-checked push/pop wrappers. | `std::array<T, N>` + `std::bitset<N>` occupancy + `size_t len`; iterators expose only occupied slots. | `Array<T?>(N)` + `BooleanArray(N)` occupancy + `var len: Int`. | fixed-length array + parallel occupancy mask + `len int`. | `list` of length N initialized to `None` + `bytearray(N)` mask + `len`. | `T <name>[N]; uint8_t <name>_mask[(N+7)/8]; size_t <name>_len;` with `_Static_assert(N <= UINT16_MAX)`. |
+| §5.L `bounded-collection` | `heapless::Vec<T, N>` (no-std) or `Vec<T>` capped at N (std), with codegen-checked push/pop wrappers. | `std::array<T, N>` + `std::bitset<N>` occupancy + `size_t len`; iterators expose only occupied slots. | `Array<T?>(N)` + `BooleanArray(N)` occupancy + `var len: Int`. | fixed-length array + parallel occupancy mask + `len int`. | `list` of length N initialized to `None` + `bytearray(N)` mask + `len`. | `T <name>[N]; uint8_t <name>_mask[(N+7)/8]; size_t <name>_len;` with `_Static_assert(N < UINT32_MAX)`. |
 | §5.O sourcemap | per-symbol `#[doc = "SCE-MAP: <state_path>:<line_range>"]`; release-stripped fallback as `// SCE-MAP:` comment; `out/{ap,mcu}/sce_sourcemap.json` shared sidecar. | `#line <n> "<scxml_file>"` directive + sidecar JSON. | header banner comment `// SCE-MAP:` per symbol + sidecar JSON (Kotlin has no preprocessor). | `//line <scxml_file>:<n>` Go directive + sidecar JSON. | `# SCE-MAP:` line comment per symbol + sidecar JSON. | `#line <n> "<scxml_file>"` directive + sidecar JSON. |
 
 The sidecar JSON `out/{ap,mcu}/sce_sourcemap.json` is identical
@@ -2587,9 +2587,9 @@ per the §5.J.5 emitter table:
 
 - Rust: `heapless::Vec<T, N>` under no_std, `Vec<T>` capped at N
   under std; codegen-checked push/pop wrappers.
-- C11: `struct { T slots[N]; uint32_t generation[N];
+- C11: `struct { T slots[N]; uint64_t generation[N];
   uint32_t bitmap[(N+31)/32]; uint32_t count; }` with a generated
-  `_insert/_remove/_find_by_index` API; `_Static_assert(N <= UINT16_MAX)`.
+  `_insert/_remove/_find_by_index` API; `_Static_assert(N < UINT32_MAX)`.
 - Cpp: `std::array<T, N>` + `std::bitset<N>` occupancy + a
   generation-counter array; iterators expose only occupied slots.
 - Kotlin: `Array<T?>(N)` + `BooleanArray(N)` occupancy + `var len: Int`.
@@ -2635,15 +2635,23 @@ len(&self) -> usize
 capacity() -> usize   // compile-time constant
 ```
 
-`Handle` is a newtype over `u32` carrying slot index + generation
-counter (to detect use-after-remove).
+`Handle` is SCE's one generational index (ADR 0154 as accepted): the
+slot's number (`u32`) and the generation the slot had when the entry was
+put in it (`u64`), `SlotIndex` in Rust and `sce_slot_index_t` in C11,
+laid out alike on every backend that lays it out. A slot's generation moves
+on when its entry is removed or evicted, so a stale handle names nothing
+(use-after-remove detection); a slot whose generation would reach the
+retired one is retired instead, never taken again and counted as taken
+toward the capacity, so no slot is named twice by one generation. Under
+`oldest-wins` an eviction that retires its slot evicts the next oldest, and
+only a collection whose every slot is retired refuses an insert.
 
 **MCU codegen shape (C):**
 
 ```c
 typedef struct {
     SubscriptionEntry slots[LOCAL_SUB_TABLE_CAPACITY];
-    uint32_t generation[LOCAL_SUB_TABLE_CAPACITY];
+    uint64_t generation[LOCAL_SUB_TABLE_CAPACITY];
     uint32_t bitmap[BITMAP_WORDS];
     uint32_t count;
     /* index-by tree, if declared */
