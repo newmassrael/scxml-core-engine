@@ -27,8 +27,8 @@ public enum AlgorithmBcIterMinimal {
     public static let sceDocumentDigest: UInt64 = 0x6930b48ed2a60b1d
 
     public static func algorithmBcIterMinimal(_ target: UInt32, _ subs: LocalSubTable) -> UInt16 {
-        for sceSlotIdx in 0..<LocalSubTable.capacity {
-            guard let entry = subs.getBySlot(UInt32(sceSlotIdx)) else { continue }
+        for sceSlotIdx in subs.walk() {
+            guard let entry = subs.getBySlot(sceSlotIdx) else { continue }
             if entry.callback_id == target {
                 return 0
             }

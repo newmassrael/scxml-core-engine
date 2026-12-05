@@ -1,8 +1,9 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 4287da083ec5d997a88fc05438a17f332e7cee73dc1a7ecda505005ac5b92936
+// source-hash: 51025232556d40a9204e9e328e485a6afb255f606ba05c82dea619475127f819
 // source: bc_entry.scxml
 // source: bc_indexed_table.scxml
 // source: bc_recent_table.scxml
+// source: bc_window_table.scxml
 // SCE-MAP: bc_indexed_table.scxml:7 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="bounded-collection")
@@ -11,43 +12,48 @@
 //
 // SCE Protocol-Synthesis RFC (section synth-5-L) bounded-collection: a typed container of a fixed capacity
 // whose occupancy varies at run time. The storage is `[Element?]` slots, an occupancy array and a
-// generation counter per slot; a handle packs the slot and its generation into a `UInt32` the same
-// 16/16 way every other backend does, so a stale handle (one whose slot was removed and reused) is
-// refused and not followed. The collection is a value: a copy holds its own slots.
+// 64-bit generation per slot; a handle is SCE's one generational index (docs/adr/0154 as accepted,
+// item 3 of its amendment), the slot's number and its generation, the two values every other backend's
+// handle holds, so a stale handle (one whose slot was removed and reused) is refused and not
+// followed. A slot whose generation would reach the retired one is retired: it is never taken again
+// and counts as taken toward the capacity. The collection is a value: a copy holds its own slots.
 //
 // Operations contract: insert / remove / get / getBySlot / findByIndex (if index-by is set) /
 // iteration (`Sequence`) / len / capacity.
+//
+// Walk: `firstSlot()` and `nextSlot(after:)` name the occupied slots in the order the collection is
+// walked, and `walk()`, iteration and an algorithm's `<sce:foreach>` over the collection follow them.
+// Under `<sce:ordering>insertion</sce:ordering>` that is the order the entries were inserted in
+// (docs/adr/0154 item 7 of its amendment), kept as an intrusive doubly linked list over the slots, each
+// slot holding the slot filled just before and just after it, the head the oldest and the tail the
+// newest. An insert links its slot at the tail and a remove or an eviction unlinks its slot in O(1), so
+// a slot taken again is walked where its new entry was inserted.
+// No count orders the slots, so nothing can wrap, and a retired slot is never filled, so it is never
+// linked. The same rule as the Rust runtime's `InsertionOrder` and the C11 runtime's
+// `sce/insertion_order.h`.
 
-/// Slot-index bit width inside the packed `BcIndexedTableHandle.raw`: 65536 slots by 65536 generations,
-/// the layout of the C11 `uint32_t` and the C++ `std::uint32_t` handle.
-private let BcIndexedTableSlotBits: UInt32 = 16
-private let BcIndexedTableSlotMask: UInt32 = 0xFFFF
-private let BcIndexedTableGenMask: UInt32 = 0xFFFF
+/// The generation of a retired slot, which no entry ever has: a slot freed at the generation before
+/// it is retired, never taken again.
+private let BcIndexedTableGenerationRetired: UInt64 = .max
 
-/// A stable handle into `BcIndexedTable`. Each `remove` then `insert` that reuses a slot increments the
-/// slot's generation, so a handle taken before the removal finds nothing.
+/// The name of an entry of `BcIndexedTable`: its slot's number and the generation the slot had when the
+/// entry was put in it. A slot's generation moves on each time its entry is removed or evicted, so a
+/// handle taken before the removal finds nothing.
 public struct BcIndexedTableHandle: Hashable, Sendable {
-    public let raw: UInt32
+    /// The slot's number, from 0.
+    public let slot: UInt32
+    /// The generation the slot had when the entry was put in it.
+    public let generation: UInt64
 
-    public init(raw: UInt32) {
-        self.raw = raw
-    }
-
-    /// The slot index (the low 16 bits).
-    public var slot: UInt32 { raw & BcIndexedTableSlotMask }
-
-    /// The generation counter (the high 16 bits).
-    public var generation: UInt32 { (raw >> BcIndexedTableSlotBits) & BcIndexedTableGenMask }
-
-    /// Packs a `(slot, generation)` pair into the `UInt32` a handle holds.
-    public static func pack(slot: UInt32, generation: UInt32) -> BcIndexedTableHandle {
-        BcIndexedTableHandle(raw: ((generation & BcIndexedTableGenMask) << BcIndexedTableSlotBits) | (slot & BcIndexedTableSlotMask))
+    public init(slot: UInt32, generation: UInt64) {
+        self.slot = slot
+        self.generation = generation
     }
 }
 
 /// The result of `BcIndexedTable.insert`. Under `<sce:on-overflow>oldest-wins</sce:on-overflow>` it is
-/// always `ok` (the oldest entry is evicted to make room); under `reject` and `diagnostic-event` it is
-/// `full` when every slot is occupied.
+/// `ok` unless every slot is retired (the oldest entry is evicted to make room); under `reject` and
+/// `diagnostic-event` it is `full` when no slot is free (each holds an entry or is retired).
 public enum BcIndexedTableInsertResult: Equatable, Sendable {
     case ok(BcIndexedTableHandle)
     case full
@@ -62,8 +68,19 @@ public struct BcIndexedTable: Sequence, Sendable {
 
     private var slots: [BcEntry?] = Array(repeating: nil, count: BcIndexedTable.capacity)
     private var occupied: [Bool] = Array(repeating: false, count: BcIndexedTable.capacity)
-    private var generations: [UInt32] = Array(repeating: 0, count: BcIndexedTable.capacity)
+    private var generations: [UInt64] = Array(repeating: 0, count: BcIndexedTable.capacity)
     private var count: Int = 0
+    /// For each slot, the slot filled just before it, or `noSlot`.
+    private var orderPrev: [Int] = Array(repeating: BcIndexedTable.noSlot, count: BcIndexedTable.capacity)
+    /// For each slot, the slot filled just after it, or `noSlot`.
+    private var orderNext: [Int] = Array(repeating: BcIndexedTable.noSlot, count: BcIndexedTable.capacity)
+    /// The oldest linked slot, or `noSlot` when none is linked.
+    private var orderHead: Int = BcIndexedTable.noSlot
+    /// The newest linked slot, or `noSlot` when none is linked.
+    private var orderTail: Int = BcIndexedTable.noSlot
+
+    /// The link that names no slot.
+    private static let noSlot: Int = -1
 
     public init() {}
 
@@ -76,30 +93,106 @@ public struct BcIndexedTable: Sequence, Sendable {
     /// The slot capacity.
     public var capacity: Int { Self.capacity }
 
-    /// Inserts `element`. A free slot is taken when there is one. When every slot is occupied the
-    /// insert is `full`.
+    /// Inserts `element`. The lowest slot that is free and not retired is taken when there is one.
+    /// When none is the insert is `full`.
     public mutating func insert(_ element: BcEntry) -> BcIndexedTableInsertResult {
-        if let free = occupied.firstIndex(of: false) {
-            slots[free] = element
-            occupied[free] = true
-            count += 1
-            return .ok(.pack(slot: UInt32(free), generation: generations[free]))
+        let free = firstFreeSlot()
+        guard let slot = free else {
+            return .full
         }
-        return .full
+        slots[slot] = element
+        occupied[slot] = true
+        count += 1
+        linkNewest(slot)
+        return .ok(BcIndexedTableHandle(slot: UInt32(slot), generation: generations[slot]))
+    }
+
+    /// The lowest slot that holds nothing and is not retired: a retired slot is never taken again.
+    private func firstFreeSlot() -> Int? {
+        for index in 0..<Self.capacity where !occupied[index] && generations[index] != BcIndexedTableGenerationRetired {
+            return index
+        }
+        return nil
+    }
+
+    /// Empties the occupied slot `index` and moves its generation on, so every handle to what it held
+    /// finds nothing. A slot whose generation reaches the retired one is retired by it and stays there.
+    private mutating func vacate(_ index: Int) {
+        slots[index] = nil
+        occupied[index] = false
+        if generations[index] != BcIndexedTableGenerationRetired {
+            generations[index] += 1
+        }
+        count -= 1
+        unlink(index)
+    }
+
+    /// Links the slot `index`, just filled, at the tail of the insertion order: it is the newest entry.
+    private mutating func linkNewest(_ index: Int) {
+        orderPrev[index] = orderTail
+        orderNext[index] = Self.noSlot
+        if orderTail == Self.noSlot {
+            orderHead = index
+        } else {
+            orderNext[orderTail] = index
+        }
+        orderTail = index
+    }
+
+    /// Unlinks the slot `index`, just emptied, wherever it is in the insertion order: its neighbours
+    /// become each other's.
+    private mutating func unlink(_ index: Int) {
+        let before = orderPrev[index]
+        let after = orderNext[index]
+        if before == Self.noSlot {
+            orderHead = after
+        } else {
+            orderNext[before] = after
+        }
+        if after == Self.noSlot {
+            orderTail = before
+        } else {
+            orderPrev[after] = before
+        }
+        orderPrev[index] = Self.noSlot
+        orderNext[index] = Self.noSlot
+    }
+
+    /// The slot of the first entry a walk of the collection visits, or `nil` when it is empty: the
+    /// slot of the oldest entry.
+    public func firstSlot() -> UInt32? {
+        orderHead == Self.noSlot ? nil : UInt32(orderHead)
+    }
+
+    /// The slot a walk of the collection visits after the occupied `slot`, or `nil` past the last:
+    /// the slot of the entry inserted just after its entry.
+    public func nextSlot(after slot: UInt32) -> UInt32? {
+        let index = Int(slot)
+        guard index < Self.capacity else { return nil }
+        let next = orderNext[index]
+        return next == Self.noSlot ? nil : UInt32(next)
+    }
+
+    /// The occupied slots in the order the collection is walked (`firstSlot()`, then
+    /// `nextSlot(after:)` until `nil`).
+    public func walk() -> UnfoldSequence<UInt32, UInt32?> {
+        sequence(state: firstSlot()) { (cursor: inout UInt32?) -> UInt32? in
+            guard let slot = cursor else { return nil }
+            cursor = self.nextSlot(after: slot)
+            return slot
+        }
     }
 
     /// Removes the entry `handle` names. `false` when the slot is free, or when the handle's
-    /// generation is not the slot's current one (a use after remove).
+    /// generation is not the slot's current one (a use after remove). The slot's generation moves on, and
+    /// a slot it moves to the retired one is retired.
     @discardableResult
     public mutating func remove(_ handle: BcIndexedTableHandle) -> Bool {
         let index = Int(handle.slot)
         guard index < Self.capacity, occupied[index], generations[index] == handle.generation else {
             return false
         }
-        slots[index] = nil
-        occupied[index] = false
-        generations[index] = (generations[index] &+ 1) & BcIndexedTableGenMask
-        count -= 1
+        vacate(index)
         return true
     }
 
@@ -127,21 +220,20 @@ public struct BcIndexedTable: Sequence, Sendable {
     public func findByIndex(_ key: UInt32) -> BcIndexedTableHandle? {
         for index in 0..<Self.capacity where occupied[index] {
             if let element = slots[index], element.callback_id == key {
-                return .pack(slot: UInt32(index), generation: generations[index])
+                return BcIndexedTableHandle(slot: UInt32(index), generation: generations[index])
             }
         }
         return nil
     }
 
-    /// The occupied entries in slot-index order. Under `<sce:ordering>insertion</sce:ordering>` that is
-    /// the order of insertion, as the parse-time gates validate.
+    /// The entries in the order the collection is walked (`walk()`): the order they were inserted in,
+    /// so an entry in a slot taken again comes where it was inserted.
     public func makeIterator() -> AnyIterator<BcEntry> {
-        var index = 0
         let snapshot = self
+        var walk = snapshot.walk().makeIterator()
         return AnyIterator {
-            while index < Self.capacity {
-                defer { index += 1 }
-                if snapshot.occupied[index], let element = snapshot.slots[index] {
+            while let slot = walk.next() {
+                if let element = snapshot.slots[Int(slot)] {
                     return element
                 }
             }
