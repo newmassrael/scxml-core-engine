@@ -72,13 +72,14 @@ impl Generic {
         }
     }
 
-    /// The bound of the return of the instance at `bound`, as the
-    /// document's return states it.
+    /// The bound of the return of the instance at `bound`: the characters
+    /// of a text of `bound` bytes, rounded up, which the document's return
+    /// states as `(4 * $N + 2) / 3` and `(8 * $N + 4) / 5`.
     fn returned(self, bound: u32) -> u32 {
         match self {
-            Generic::Base64url => (4 * bound + 2) / 3,
+            Generic::Base64url => (4 * bound).div_ceil(3),
             Generic::Hex => 2 * bound,
-            Generic::Base32 => (8 * bound + 4) / 5,
+            Generic::Base32 => (8 * bound).div_ceil(5),
             Generic::Base64urlBytes => (3 * bound) / 4,
         }
     }
