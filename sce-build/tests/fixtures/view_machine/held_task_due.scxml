@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A row of the view first_due: a task by its key, its title and when it
+     is due. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="held_task_due"
+       sce:event-name="board.held_task_due">
+  <datamodel>
+    <data id="task" sce:type="uint64" sce:direction="in"/>
+    <data id="title" sce:type="string[32]" sce:direction="in"/>
+    <data id="due" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

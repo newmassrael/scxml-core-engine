@@ -1112,6 +1112,67 @@ fn enforce_static_datamodel(
 
         if name == "data" && crate::sce_attr::read(&node, "kind").is_none() {
             let id = node.attribute("id").unwrap_or("");
+            // docs/adr/0151, D9: a variable that holds the value of a view is of
+            // the record the build derives for that value, which the tables it
+            // binds give whole and nothing else writes: it declares no type and
+            // takes no initial value, no source, no in-line content, and is no
+            // input. Its `<sce:bind>` children are read with the variable.
+            if let Some(view) = attribute_as_written_ns(&node, Some(SCE_NAMESPACE), "view") {
+                const HELD: &str = "a variable that holds a view is of the record the build \
+                                    derives for the view's value, which only the tables it binds \
+                                    write: it takes no sce:type, no expr, no src, no sce:from and \
+                                    no in-line content, and is no input (docs/adr/0151, D9)";
+                if view.trim().is_empty() {
+                    return Err(refused(
+                        format!("<data id=\"{id}\" sce:view=\"\">"),
+                        "sce:view names the alias the document imports the view under",
+                        &node,
+                        Some(name.to_string()),
+                    ));
+                }
+                for attribute in ["expr", "src"] {
+                    if let Some(written) = attribute_as_written(&node, attribute) {
+                        return Err(refused(
+                            format!("{attribute}=\"{written}\""),
+                            HELD,
+                            &node,
+                            (!written.is_empty()).then(|| written.to_string()),
+                        ));
+                    }
+                }
+                for attribute in ["type", "from"] {
+                    if let Some(written) =
+                        attribute_as_written_ns(&node, Some(SCE_NAMESPACE), attribute)
+                    {
+                        return Err(refused(
+                            format!("sce:{attribute}=\"{written}\""),
+                            HELD,
+                            &node,
+                            (!written.is_empty()).then(|| written.to_string()),
+                        ));
+                    }
+                }
+                if let Some(written) =
+                    attribute_as_written_ns(&node, Some(SCE_NAMESPACE), "direction")
+                        .filter(|written| written.trim() == "in")
+                {
+                    return Err(refused(
+                        format!("sce:direction=\"{written}\""),
+                        HELD,
+                        &node,
+                        Some(written.to_string()),
+                    ));
+                }
+                if !character_data(&node).trim().is_empty() {
+                    return Err(refused(
+                        format!("<data id=\"{id}\" sce:view=\"{view}\"> with in-line text"),
+                        HELD,
+                        &node,
+                        Some(name.to_string()),
+                    ));
+                }
+                continue;
+            }
             if attribute_as_written_ns(&node, Some(SCE_NAMESPACE), "type").is_none() {
                 return Err(refused(
                     format!("<data id=\"{id}\">"),
@@ -4178,6 +4239,11 @@ impl SCXMLParser {
             // writes is the callee's wherever it is walked (docs/adr/0108, D6
             // items 2 and 3).
             crate::forge::static_imports::name_in_place_arguments(&mut model);
+            // A variable that holds a view is of the record the build derives
+            // for its value, and binds the view's tables (docs/adr/0151, D9):
+            // read here, once every record the statechart imports is, before
+            // any expression that reads it is judged.
+            crate::forge::view::held::resolve(&mut model, dir, diag_label)?;
             // The enums the document imports, kept on the model: an `enum:<alias>`
             // variable is declared from one, and a backend that lowers the document
             // declares its type from the same model.
@@ -4392,6 +4458,18 @@ impl SCXMLParser {
             String::new()
         };
         let id = data.attribute("id").unwrap_or("").to_string();
+        // docs/adr/0151, D9: a variable that holds the value of a view, of the
+        // record the build derives for the view's value where the imports
+        // resolve ([`crate::forge::view::held`]), over the tables its
+        // `<sce:bind>` children name. `enforce_static_datamodel` has already
+        // refused a type, an initial value and every other source beside it.
+        // Under any other data model the attribute is read by nothing and
+        // refused as unread.
+        if model.datamodel == Datamodel::SceStatic {
+            if let Some(view) = crate::sce_attr::read(data, "view") {
+                return Self::read_held_view(data, model, source_name, id, view.trim()).map(Some);
+            }
+        }
         // `sce:type` is the variable's field type only under
         // `datamodel="sce-static"`, where `enforce_static_datamodel` has
         // already required it. Elsewhere it is the typed I/O declaration the
@@ -4534,6 +4612,61 @@ impl SCXMLParser {
             provenance,
             unresolved,
         }))
+    }
+
+    /// docs/adr/0151, D9: a `<data id sce:view="Alias">` of a `sce-static`
+    /// statechart, read as the variable it is and the view it holds. The
+    /// variable is of the record the build derives for the value of the view
+    /// [`crate::forge::view::held::value_alias`] names, which starts with no
+    /// row and a total of 0, as the empty tables a machine starts with give;
+    /// the view, with its bindings, is kept on `model.views`.
+    fn read_held_view(
+        data: &roxmltree::Node,
+        model: &mut SCXMLModel,
+        source_name: &str,
+        id: String,
+        view: &str,
+    ) -> Result<Variable, crate::forge::error::Located<crate::forge::error::ForgeError>> {
+        use crate::forge::model::SCE_NAMESPACE;
+        let element = format!("<data id=\"{id}\" sce:view=\"{view}\">");
+        let bindings = crate::forge::parser::read_view_bindings(data, source_name, element)?;
+        let direction = crate::sce_attr::read(data, "direction")
+            .and_then(|text| crate::forge::model::Direction::from_attr(text.trim()))
+            .unwrap_or(crate::forge::model::Direction::Internal);
+        let Traceability {
+            req,
+            provenance,
+            unresolved,
+        } = read_traceability(data, || format!("<data id=\"{id}\">"), source_name)?;
+        let source_location = source_location_of(data, source_name);
+        model.views.push(crate::model::HeldView {
+            id: id.clone(),
+            view: view.to_string(),
+            bindings,
+            source_location: source_location.clone(),
+            resolved: None,
+        });
+        Ok(Variable {
+            presence: presence_of(model, data),
+            requires: requires_of(model, data),
+            source_location,
+            value_type: Some(crate::forge::model::AlgorithmValueType::Record {
+                alias: crate::forge::view::held::value_alias(view),
+            }),
+            value_type_spelling: AttributeSpelling::of(data, Some(SCE_NAMESPACE), "view"),
+            record_fields: vec![crate::forge::model::RecordFieldInit {
+                name: crate::forge::view::held::TOTAL.to_string(),
+                name_spelling: None,
+                expr: "0".to_string(),
+                expr_spelling: None,
+            }],
+            direction: Some(direction),
+            req,
+            provenance,
+            unresolved,
+            id,
+            ..Variable::default()
+        })
     }
 
     /// SCE Forge: read a `<data sce:kind="...">` as a kind declared in

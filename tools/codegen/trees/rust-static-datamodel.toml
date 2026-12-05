@@ -124,6 +124,20 @@ arguments = [
 place = "backends/rust/tests/src/integration/static_datamodel"
 keep = ["*.rs"]
 
+# docs/adr/0151, D9: a machine that holds a view in a variable, kept by the
+# circuit the view's unit prints (docs/adr/0151, D4), a lane only Rust serves
+# (every other lane refuses the variable by name), so a generation of its own
+# apart from the static_datamodel fixtures every backend generates;
+# backends/rust/scenarios/tests/view.rs drives it.
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/view_machine/held_board.scxml",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/static_datamodel"
+keep = ["*.rs"]
+
 # docs/adr/0188, D5 and D8: the machines that normalise a text by the pinned
 # Unicode data, a lane only Rust serves (every other lane refuses the five
 # operations by name), so their own directory, apart from the static_datamodel
