@@ -67,14 +67,17 @@ jobs:
   # Measured 2026-12-04 on a build machine, one core each: about 95 minutes for
   # W3CTest388Flat (8 steps), about 30 for W3CTest570Flat (8), under 10 for
   # W3CTest403cFlat (6) and under one for ExitMomentFlat (2); DoorFlat, of a
-  # chart that calls a seam (docs/adr/0170), is not measured yet. Mixed into the
+  # chart that calls a seam (docs/adr/0170), and the flat modules of the three
+  # `sce-static` fixtures whose lanes' runs are judged with their data
+  # (StaticOverflowFlat, StaticWrappingCounterFlat, StaticHostCallFlat), are not
+  # measured yet. Mixed into the
   # parts of formal-models.yml, one part held two of them and never ended within
   # its 75 minutes. The ceiling is twice the longest part with the generator's
   # build, about 100 minutes, as `every_job_declares_how_long_it_may_run` in
   # sce-build/tests/ci_supersession_policy.rs asks of a job of 20 minutes or
   # more; it is read again from the lane's own runs.
   formal-symbolic:
-    name: Formal Symbolic (part ${{ matrix.shard }} of 6)
+    name: Formal Symbolic (part ${{ matrix.shard }} of 9)
     runs-on: ubuntu-24.04
     timeout-minutes: 200
     # `packages: write` for the image a run on main builds and pushes
@@ -85,9 +88,9 @@ jobs:
       packages: write
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 9
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     steps:
       - name: Checkout Repository
@@ -122,7 +125,7 @@ jobs:
 
       - name: Formal symbolic gate
         env:
-          SCE_FORMAL_SYMBOLIC_SHARD: ${{ matrix.shard }}/6
+          SCE_FORMAL_SYMBOLIC_SHARD: ${{ matrix.shard }}/9
         run: scripts/gate formal-symbolic
 
       # What the compile cache answered of this job, and what it could not

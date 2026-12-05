@@ -1579,6 +1579,126 @@
       ]
     },
     {
+      "module": "StaticOverflow",
+      "decision": "docs/adr/0156",
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "no_progress": "it waits on events from outside, which nothing owes it: its runs are the lanes' runs of its scenario, judged with their data by docs/formal/traces.json",
+      "symbolic": [
+        {
+          "run": "StaticOverflow.cfg",
+          "module": "StaticOverflowFlat",
+          "config": "StaticOverflowFlat.cfg"
+        }
+      ],
+      "runs": [
+        {
+          "config": "StaticOverflow.cfg",
+          "expect": "holds",
+          "outside": [
+            "up",
+            "probe"
+          ]
+        },
+        {
+          "config": "StaticOverflow_without_addition_checked.cfg",
+          "expect": "holds",
+          "why": "the configuration docs/formal/traces.json refuses a run of the Rust lane under (docs/adr/0156, D17): an addition that wraps breaks no invariant of this model, and the run the lanes made, where 253 + 3 fails, is no behaviour of it",
+          "outside": [
+            "up",
+            "probe"
+          ]
+        },
+        {
+          "config": "StaticOverflow_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 1, one below the cutoff of 2 its queues are held at",
+          "promise": "broken",
+          "outside": [
+            "up",
+            "probe"
+          ]
+        }
+      ]
+    },
+    {
+      "module": "StaticWrappingCounter",
+      "decision": "docs/adr/0156",
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "no_progress": "it waits on events from outside, which nothing owes it: its runs are the lanes' runs of its scenario, judged with their data by docs/formal/traces.json",
+      "symbolic": [
+        {
+          "run": "StaticWrappingCounter.cfg",
+          "module": "StaticWrappingCounterFlat",
+          "config": "StaticWrappingCounterFlat.cfg"
+        }
+      ],
+      "runs": [
+        {
+          "config": "StaticWrappingCounter.cfg",
+          "expect": "holds",
+          "outside": [
+            "tick",
+            "burn",
+            "probe"
+          ]
+        },
+        {
+          "config": "StaticWrappingCounter_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 1, one below the cutoff of 2 its queues are held at",
+          "promise": "broken",
+          "outside": [
+            "tick",
+            "burn",
+            "probe"
+          ]
+        }
+      ]
+    },
+    {
+      "module": "StaticHostCall",
+      "decision": "docs/adr/0156",
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "no_progress": "it waits on events from outside, which nothing owes it: its runs are the lanes' runs of its scenario, judged with their data by docs/formal/traces.json",
+      "symbolic": [
+        {
+          "run": "StaticHostCall.cfg",
+          "module": "StaticHostCallFlat",
+          "config": "StaticHostCallFlat.cfg"
+        }
+      ],
+      "runs": [
+        {
+          "config": "StaticHostCall.cfg",
+          "expect": "holds",
+          "outside": [
+            "retry",
+            "plan",
+            "escalate",
+            "unplan"
+          ]
+        },
+        {
+          "config": "StaticHostCall_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 1, one below the cutoff of 2 its queues are held at",
+          "promise": "broken",
+          "outside": [
+            "retry",
+            "plan",
+            "escalate",
+            "unplan"
+          ]
+        }
+      ]
+    },
+    {
       "module": "ExitMoment",
       "decision": "docs/adr/0156",
       "parts": {

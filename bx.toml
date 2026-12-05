@@ -2565,10 +2565,12 @@ outputs = [
 # assumptions module the flat module extends (docs/adr/0156, D4), and each W3C document's timed
 # module (D15), which the step writes beside the modules of docs/formal written by hand, the JANI
 # model of one of them (docs/adr/0119, D2), the model of the document whose runs are judged as
-# seen from outside (docs/adr/0190, D9), and the models of the three charts whose steps enter no
-# active state (docs/adr/0191, D5): its outputs name the files, and its inputs the generator's
-# block, whose sce-build/** holds the chart and its seam
-# (sce-build/tests/fixtures/formal_seam_call), the documents' directories of resources/ and
+# seen from outside (docs/adr/0190, D9), the models of the three charts whose steps enter no
+# active state (docs/adr/0191, D5), and the models of the `sce-static` fixtures whose lanes' runs
+# are judged with their data (docs/adr/0156, D17): its outputs name the files, and its inputs the
+# generator's block, whose sce-build/** holds the chart and its seam
+# (sce-build/tests/fixtures/formal_seam_call) and the fixtures
+# (sce-build/tests/fixtures/static_datamodel), the documents' directories of resources/ and
 # docs/formal/documents.
 [actions.regen-formal-models]
 run = 'scripts/regen_all_committed_trees.sh formal-models'
@@ -2659,6 +2661,15 @@ outputs = [
     "docs/formal/Door.tla",
     "docs/formal/DoorFlat.tla",
     "docs/formal/DoorAssumptions.tla",
+    "docs/formal/StaticOverflow.tla",
+    "docs/formal/StaticOverflowFlat.tla",
+    "docs/formal/StaticOverflowAssumptions.tla",
+    "docs/formal/StaticWrappingCounter.tla",
+    "docs/formal/StaticWrappingCounterFlat.tla",
+    "docs/formal/StaticWrappingCounterAssumptions.tla",
+    "docs/formal/StaticHostCall.tla",
+    "docs/formal/StaticHostCallFlat.tla",
+    "docs/formal/StaticHostCallAssumptions.tla",
 ]
 
 # THE CBOR PIN (docs/adr/0101, Landing order step 0 and section 8.3), the one action that is no step
