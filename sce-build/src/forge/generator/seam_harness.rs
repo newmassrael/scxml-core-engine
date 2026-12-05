@@ -27,41 +27,22 @@
 //! value of each byte, and a handle any value of a type the harness defines.
 //!
 //! Its contracts are translated into Rust by `seam_contract`, which the
-//! caller a statechart calls a seam through shares.
+//! caller a statechart calls a seam through shares, and its world calls are
+//! read by `seam_world`, which the simulated world of the seam
+//! (`seam_sim_world`, docs/adr/0178, D6) shares.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::seam_contract::{param_shapes, quoted, Named, Reading, Shape, Translator};
 use super::seam_interface::{byte_bounds, refused, snake, variant, RustNames, Scope};
+use super::seam_world::{
+    literal_text, message, shapes, unit_of, world_calls, world_state_fields, Units,
+};
 use super::*;
 use crate::forge::contract::{path_named, OLD, RESULT};
 use crate::forge::seam::{successes, Below, Enumeration, WORLD};
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
-
-/// A string as a Rust string literal.
-fn literal_text(text: &str) -> String {
-    format!("{text:?}")
-}
-
-/// A condition as an assertion's message: one line, and no brace a format
-/// string would read.
-fn message(text: String) -> String {
-    literal_text(&text.replace('{', "{{").replace('}', "}}"))
-}
-
-/// The fields of `fields` by their document names.
-fn shapes(fields: &[SeamField]) -> BTreeMap<String, Named> {
-    fields
-        .iter()
-        .map(|f| {
-            (
-                f.name.clone(),
-                Named::new(snake(&f.name), Shape::of_value(&f.sce_type)),
-            )
-        })
-        .collect()
-}
 
 /// The module the harness is, appended to the staged copy of the body's file
 /// (docs/adr/0170, the amendment of order step 3, item 1).
@@ -135,18 +116,6 @@ fn function_scope(m: &SeamModel) -> Scope<'_> {
         scope.hold(name, what.to_string());
     }
     scope
-}
-
-/// The path the harness brings the unit of an enumeration in by: its module
-/// beside the seam's unit, or the path the build names for it.
-fn enumeration_path(interface: &str, module: &str) -> String {
-    match module.strip_prefix("super::") {
-        Some(sibling) => match interface.rsplit_once("::") {
-            Some((parent, _)) => format!("{parent}::{sibling}"),
-            None => sibling.to_string(),
-        },
-        None => module.to_string(),
-    }
 }
 
 /// The arguments of a call after its world: a byte string by reference, every
@@ -224,95 +193,6 @@ fn below_frame(
             })
         })
         .collect()
-}
-
-/// The unit of the import `import`, its module's last name.
-fn unit_of(import: &ImportContext) -> &str {
-    import
-        .module
-        .rsplit("::")
-        .next()
-        .unwrap_or(import.module.as_str())
-}
-
-/// The units the harness brings in by `use`, each once, each name taken in
-/// the module's scope: the units of the enumerations of the seam and of the
-/// seams below it, and the units of the seams below.
-#[derive(Default)]
-struct Units {
-    lines: Vec<String>,
-    paths: BTreeMap<String, String>,
-    /// The types of the enumerations whose values the harness chooses, each
-    /// with its variants.
-    enum_any: Vec<serde_json::Value>,
-}
-
-impl Units {
-    /// Bring in the unit of `import`, taken for `what`; a unit brought in
-    /// already from the same path is brought in once.
-    fn bring(
-        &mut self,
-        module: &mut Scope<'_>,
-        interface: &str,
-        import: &ImportContext,
-        what: String,
-    ) -> Result<(), ForgeError> {
-        let unit = unit_of(import).to_string();
-        let path = enumeration_path(interface, &import.module);
-        if self.paths.get(&unit) == Some(&path) {
-            return Ok(());
-        }
-        module.take(&unit, what)?;
-        self.lines.push(format!("use {path};"));
-        self.paths.insert(unit, path);
-        Ok(())
-    }
-
-    /// Bring in the unit of each enumeration `m` names, spelled as `l` spells
-    /// it, and choose its values: `enums` are its variants.
-    fn enumerations(
-        &mut self,
-        module: &mut Scope<'_>,
-        interface: &str,
-        m: &SeamModel,
-        l: &LangCtx,
-        imports: &[ImportContext],
-        enums: &BTreeMap<String, Enumeration>,
-    ) -> Result<(), ForgeError> {
-        for alias in m.enum_aliases() {
-            let Some(import) = imports
-                .iter()
-                .find(|import| import.kind == "enum" && import.alias == alias)
-            else {
-                continue;
-            };
-            self.bring(
-                module,
-                interface,
-                import,
-                format!("the unit of the enumeration `{alias}`"),
-            )?;
-            let Some(enumeration) = enums.get(alias) else {
-                return Err(refused(
-                    m,
-                    format!("the enumeration `{alias}` cannot be read"),
-                ));
-            };
-            let ty = l.enum_type(alias).to_string();
-            if self.enum_any.iter().any(|e| e["ty"] == ty.as_str()) {
-                continue;
-            }
-            self.enum_any.push(serde_json::json!({
-                "ty": ty,
-                "variants": enumeration
-                    .variants
-                    .iter()
-                    .map(|v| variant(l, alias, v))
-                    .collect::<Vec<_>>(),
-            }));
-        }
-        Ok(())
-    }
 }
 
 /// The types the harness holds the seam below at `path` by (`[link]`,
@@ -767,70 +647,15 @@ pub(super) fn render_seam_harness_rust(
         below_fields(one, &one.alias, &mut below_paths);
     }
 
-    // The world.
+    // The world, read as the simulated world reads it (`seam_world`).
     let world_fields = shapes(&m.world.state);
     let abstract_fields = shapes(&m.state);
-    let world_state_fields: Vec<serde_json::Value> = m
-        .world
-        .state
-        .iter()
-        .map(|f| {
-            serde_json::json!({
-                "ident": snake(&f.name),
-                "ty": names.value(&l, &f.sce_type),
-                "initial": names.literal(&l, &f.initial, &f.sce_type),
-            })
-        })
-        .collect();
-    let world_names: BTreeSet<&str> = m.world.state.iter().map(|f| f.name.as_str()).collect();
+    let world_state_fields = world_state_fields(m, &l, &names);
     let no_fields = BTreeMap::new();
-    let mut calls = Vec::with_capacity(m.world.calls.len());
-    for call in &m.world.calls {
-        let what = format!("the world call `{}`", call.name);
-        let mut scope = Scope::new(m, Language::Rust);
-        scope.hold("self", "the world".to_string());
-        scope.hold(OLD, "the world state before the call".to_string());
-        scope.hold(RESULT, "the call's result".to_string());
-        let params = param_shapes(&call.params, &mut scope, &what)?;
-        let spelled = names.params(&l, &call.params, &mut Scope::new(m, Language::Rust), &what)?;
-        let reading = Reading {
-            bare: &world_fields,
-            bare_now: "self.state",
-            bare_then: OLD,
-            world: &no_fields,
-            world_now: "self.state",
-            world_then: OLD,
-            below: &no_fields,
-            below_now: "",
-            below_then: "",
-            params,
-            result: call.result.as_ref().map(Shape::of),
-        };
-        let requires = call
-            .requires
-            .iter()
-            .map(|clause| {
-                Ok(serde_json::json!({
-                    "rust": translator.condition(clause, &reading)?,
-                    "message": message(format!("{what} requires `{}`", quoted(clause))),
-                }))
-            })
-            .collect::<Result<Vec<_>, ForgeError>>()?;
-        let ensures = call
-            .ensures
-            .iter()
-            .map(|clause| translator.condition(clause, &reading))
-            .collect::<Result<Vec<_>, ForgeError>>()?;
-        let (chosen, _) = translator.named(&call.ensures, &world_names, &call.params)?;
-        calls.push(serde_json::json!({
-            "ident": snake(&call.name),
-            "params": spelled,
-            "result": call.result.as_ref().map(|ty| names.slot(&l, ty)),
-            "requires": requires,
-            "chosen": chosen.iter().map(String::as_str).map(snake).collect::<Vec<_>>(),
-            "ensures": ensures,
-        }));
-    }
+    let calls: Vec<serde_json::Value> = world_calls(m, &l, &names, &translator)?
+        .iter()
+        .map(|call| call.harness_json())
+        .collect();
 
     // The body.
     let body_fields: Vec<String> = match &target.fields {

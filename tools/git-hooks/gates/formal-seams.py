@@ -28,6 +28,9 @@
     "extra": ["docs/formal/seams.json", "sce-build/src/formal/**",
               "sce-build/src/forge/generator/seam_harness.rs",
               "sce-build/src/forge/generator/seam_interface.rs",
+              # The reading of a world call the harness shares with the
+              # simulated world (docs/adr/0178, D6).
+              "sce-build/src/forge/generator/seam_world.rs",
               "tools/codegen/templates/forge/rust/seam.rs.jinja2",
               "tools/codegen/templates/forge/rust/seam_harness.rs.jinja2",
               "stdlib/link/**", "stdlib/seam/**",

@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The simulated world of a seam is written from the seam's contracts
+//! (docs/adr/0178, D6), read as the Kani harness's world reads them.
+//!
+//! # What is held
+//!
+//! - A world call asserts its precondition as the harness's world asserts it,
+//!   tries each result and each value of the fields its postcondition names,
+//!   and keeps the answers the postcondition the harness assumes holds of: one
+//!   reading of the call, two printers.
+//! - The values it tries are the contract module's (`IntValues`,
+//!   `ByteValues`, `MaxBytesLength`), each candidate beside the call's
+//!   arguments and the world state's fields before the call of its type; a
+//!   field the postcondition does not name keeps its value.
+//! - A handle result is a fresh handle the world numbers, or none where it is
+//!   optional; an answer is written as `{"result": .., "<field>": ..}`, the
+//!   fields in the order the document declares them, and the host is handed
+//!   the contract module, the call and the texts of the answers.
+//! - A seam with a seam below it, and a parameter that takes a name of the
+//!   world's own, are refused by name.
+
+use std::path::{Path, PathBuf};
+
+use sce_build::forge::generator::{BodyFields, HarnessTarget};
+use sce_build::{seam_harness_file, seam_sim_world_file, seam_sim_world_name, ForgeCompileOptions};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// The simulated world of the seam at `path`, or the refusal.
+fn sim_world(path: &Path) -> Result<String, String> {
+    seam_sim_world_file(path, &[], &ForgeCompileOptions::default())
+        .map_err(|e| e.error.to_string())
+        .map(|written| written.expect("the document is a seam"))
+}
+
+/// The standard library's seam, the example docs/adr/0170 writes.
+fn link_tx() -> PathBuf {
+    repo_root().join("stdlib/link/link_tx.scxml")
+}
+
+/// The fixture of every form a seam's interface writes.
+fn every_form() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/every_form.scxml")
+}
+
+/// Assert that `text` holds each of `lines`.
+fn holds(text: &str, lines: &[&str]) {
+    for line in lines {
+        assert!(text.contains(line), "missing `{line}` in:\n{text}");
+    }
+}
+
+/// The seam `probe` of `body` in a directory of its own; the directory lives
+/// as long as the path is read.
+fn probe(body: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("probe.scxml");
+    std::fs::write(
+        &path,
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="probe">
+{body}
+</scxml>
+"#
+        ),
+    )
+    .expect("write the seam");
+    (dir, path)
+}
+
+/// Red if the simulated world reads `transmit` otherwise than the harness's
+/// world does: its postcondition is the condition the harness assumes,
+/// translated once (`seam_world`), and its precondition and named fields
+/// are the harness's too.
+#[test]
+fn the_simulated_world_of_link_tx_keeps_the_answers_the_harness_assumes() {
+    let simulated = sim_world(&link_tx()).expect("link_tx has a simulated world");
+    let harness = seam_harness_file(
+        &link_tx(),
+        &[],
+        &ForgeCompileOptions::default(),
+        &HarnessTarget {
+            interface: "crate::generated::link_tx".to_string(),
+            body: "CopyingLinkTx".to_string(),
+            fields: BodyFields::Named(vec!["staged".into()]),
+            body_loop_bound: 0,
+        },
+    )
+    .map_err(|e| e.error.to_string())
+    .expect("link_tx has a harness")
+    .expect("link_tx is a seam");
+    let assumed = harness
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("kani::assume((if (result == tx_result::TxResult::Sent)")
+                .map(|_| line.trim())
+        })
+        .expect("the harness's world assumes what transmit ensures");
+    let condition = assumed
+        .strip_prefix("kani::assume(")
+        .and_then(|rest| rest.strip_suffix(");"))
+        .expect("an assumption of one condition");
+    let kept = format!("        if ({condition}) {{");
+    holds(&simulated, &[kept.as_str()]);
+    holds(
+        &simulated,
+        &[
+            "use super::link_tx::*;",
+            "use super::tx_result;",
+            "pub const SIM_MODULE: &str = \"LinkTx\";",
+            "pub const SIM_INT_VALUES: [i128; 3] = [-1, 0, 1];",
+            "pub const SIM_BYTE_VALUES: [u8; 2] = [0, 1];",
+            "pub const SIM_MAX_BYTES_LENGTH: usize = 2;",
+            "pub struct LinkTxSimWorldState {",
+            "    pub sent: LinkTxBytes64,",
+            "            sent: LinkTxBytes64::new(),",
+            "impl<C> LinkTxWorld for LinkTxSimWorld<C>",
+            "    type FrameBuffer = FrameBufferHandle;",
+            "    fn transmit(&mut self, bytes: &LinkTxBytes64) -> tx_result::TxResult {",
+            "        let old = self.state.clone();",
+            "        for result in sim_among::<tx_result::TxResult>(&[]) {",
+            "        for chosen_sent in sim_among::<LinkTxBytes64>(&[bytes.clone(), old.sent.clone()]) {",
+            "        self.state.sent = chosen_sent;",
+            r#"            text.push_str("\"result\": ");"#,
+            "            SimAnswer::write(&result, &mut text);",
+            r#"            text.push_str(", \"sent\": ");"#,
+            "            SimAnswer::write(&self.state.sent, &mut text);",
+            "            answers.push((text, result.clone(), self.state.clone()));",
+            "        let at = (self.choose)(SIM_MODULE, \"transmit\", &offered);",
+            "        self.state = answer.2;",
+            "        answer.1",
+        ],
+    );
+    assert!(
+        !simulated.contains("self.handles += 1;"),
+        "transmit gives no handle:\n{simulated}"
+    );
+}
+
+/// Red if a precondition is not asserted as the harness asserts it, a field
+/// the postcondition names is not chosen, an integer the seam's initial values
+/// write is not tried, a handle result is not a fresh one, or a call of no
+/// result writes one.
+#[test]
+fn every_form_is_answered_from_the_contract_module_s_values() {
+    let simulated = sim_world(&every_form()).expect("every_form has a simulated world");
+    holds(
+        &simulated,
+        &[
+            "pub const SIM_INT_VALUES: [i128; 6] = [-3, -1, 0, 1, 2, 3];",
+            "pub struct FrameBufferHandle(pub u64);",
+            "    type FrameBuffer = FrameBufferHandle;",
+            "    fn borrow(&mut self) -> Option<Self::FrameBuffer> {",
+            "        for result in vec![None, Some(FrameBufferHandle(self.handles))] {",
+            "        for chosen_lent in sim_among::<u8>(&[old.lent.clone()]) {",
+            "        if (((self.state.lent as i128) >= (old.lent as i128))) {",
+            "        self.handles += 1;",
+            "    fn release(&mut self, buffer: Self::FrameBuffer) {",
+            "        assert!(((self.state.lent as i128) > 0i128), \
+             \"the world call `release` requires `lent > 0`\");",
+            "        if ((((self.state.lent as i128) + 1i128) == (old.lent as i128))) {",
+            r#"            text.push_str("\"lent\": ");"#,
+            "            answers.push((text, (), self.state.clone()));",
+        ],
+    );
+    // `release` names `lent` alone: `sent` keeps its value, and no handle is
+    // given.
+    let release = simulated
+        .split("    fn release(")
+        .nth(1)
+        .expect("the world call release");
+    assert!(
+        !release.contains("chosen_sent") && !release.contains("self.handles += 1;"),
+        "{release}"
+    );
+}
+
+/// Red if the simulated world's file is named otherwise than beside the
+/// seam's own unit.
+#[test]
+fn the_simulated_world_is_written_beside_the_seam_s_unit() {
+    assert_eq!(seam_sim_world_name("link_tx"), "link_tx_sim_world.rs");
+    assert_eq!(seam_sim_world_name("LinkTx"), "link_tx_sim_world.rs");
+}
+
+/// Red if a seam above another is given a world that answers for the seam
+/// below it, which its contract module is not.
+#[test]
+fn a_seam_with_a_seam_below_has_no_simulated_world() {
+    let transport =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/transport.scxml");
+    let why = sim_world(&transport).expect_err("transport is written above link_tx");
+    assert!(
+        why.contains("seam 'transport'")
+            && why.contains("the seam below imported as `link` is a world of seams"),
+        "{why}"
+    );
+}
+
+/// Red if a parameter that a local of the simulated world takes is written
+/// into a call, where it would be shadowed.
+#[test]
+fn a_parameter_a_local_of_the_simulated_world_takes_is_refused() {
+    let (_dir, path) = probe(
+        r#"  <sce:world>
+    <sce:call name="put">
+      <sce:param name="answers" type="uint8"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+    );
+    let why = sim_world(&path).expect_err("answers is the simulated world's local");
+    assert!(
+        why.contains(
+            "the simulated world's admitted answers and the parameter `answers` of the \
+             world call `put` are both `answers` in Rust"
+        ),
+        "{why}"
+    );
+}

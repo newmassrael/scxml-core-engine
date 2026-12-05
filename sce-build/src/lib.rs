@@ -3808,6 +3808,51 @@ pub fn seam_harness_file(
     })
 }
 
+/// The Rust simulated world of the seam at `path` (docs/adr/0178, D6): an
+/// implementation of its `<Seam>World` whose every call answers a value its
+/// host chooses among those the call's postcondition admits, written for a
+/// sibling module of the seam's own unit, `<seam>`, and named by
+/// [`seam_sim_world_name`]. The seam is read as `seam_harness_file` reads it;
+/// `None` for a document that is no seam, and a seam with seams below it is
+/// refused (`generate/unsupported-feature`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_sim_world_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
+    use forge::error::Located;
+
+    read_seam_rust(path, include_dirs, options, |seam| {
+        let template_base = locate_template_base().map_err(|missing| {
+            Located::in_file(
+                forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
+                seam.label,
+            )
+        })?;
+        let enums = forge::seam::enumerations(seam.parsed, seam.base_dir);
+        forge::generator::render_rust_seam_sim_world(
+            &template_base,
+            options,
+            seam.model,
+            seam.imports,
+            &enums,
+            seam.below,
+        )
+        .map_err(|err| Located::in_file(err, seam.label))
+    })
+}
+
+/// The name of the file the simulated world of the seam whose document is
+/// named `document_name` is written as ([`seam_sim_world_file`]): beside the
+/// seam's own unit, `<seam>_sim_world.rs`.
+pub fn seam_sim_world_name(document_name: &str) -> String {
+    format!(
+        "{}_sim_world.rs",
+        filters::to_snake_case(document_name.to_string())
+    )
+}
+
 /// The roles of the elements of the codec at `path` — which a value presents and
 /// which the encoding derives (docs/adr/0058 §1) — read as `compile_forge_file`
 /// reads it: expanded, parsed, its imports resolved and enriched, which is what

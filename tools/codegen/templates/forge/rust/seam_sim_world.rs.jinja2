@@ -1,0 +1,298 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{# docs/adr/0178, D6 (forge::generator::seam_sim_world): the simulated world
+   of a seam, a sibling module of the seam's own unit. #}
+// SCE Forge: the simulated world of the seam `{{ seam_name }}` (docs/adr/0178, D6),
+// written by `sce_build::seam_sim_world_file` for a host that runs on `std`.
+// Do not edit; regenerate from the seam's document.
+
+#![allow(
+    dead_code,
+    unused_imports,
+    unused_mut,
+    unused_parens,
+    unused_variables,
+    clippy::all
+)]
+
+use {{ interface }}::*;
+{% for stmt in enum_uses %}
+{{ stmt }}
+{% endfor %}
+
+/// The contract module the simulated world's choices name (docs/adr/0170, D4).
+pub const SIM_MODULE: &str = {{ module }};
+
+/// The integers the simulated world tries, within each type's range: the
+/// contract module's `IntValues`.
+pub const SIM_INT_VALUES: [i128; {{ int_values | length }}] = [{{ int_values | join(", ") }}];
+
+/// The values of a byte the simulated world tries: the contract module's
+/// `ByteValues`.
+pub const SIM_BYTE_VALUES: [u8; {{ byte_values | length }}] = [{{ byte_values | join(", ") }}];
+
+/// The longest byte string the simulated world tries: the contract module's
+/// `MaxBytesLength`.
+pub const SIM_MAX_BYTES_LENGTH: usize = {{ max_bytes_length }};
+
+/// A value as the text of an answer writes it (docs/SCE_SIM_HOST.md, section 7).
+pub trait SimAnswer {
+    fn write(&self, out: &mut String);
+}
+
+/// The values of the type the simulated world tries, in the order it tries
+/// them.
+pub trait SimDomain: SimAnswer + Clone + PartialEq + Sized {
+    fn domain() -> Vec<Self>;
+}
+
+/// The values of `T` the simulated world tries: its domain, then each of
+/// `witnesses` the domain does not hold, in order.
+pub fn sim_among<T: SimDomain>(witnesses: &[T]) -> Vec<T> {
+    let mut all = T::domain();
+    for witness in witnesses {
+        if !all.contains(witness) {
+            all.push(witness.clone());
+        }
+    }
+    all
+}
+
+impl SimAnswer for bool {
+    fn write(&self, out: &mut String) {
+        out.push_str(if *self { "true" } else { "false" });
+    }
+}
+
+impl SimDomain for bool {
+    fn domain() -> Vec<Self> {
+        vec![false, true]
+    }
+}
+{% for ty in ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"] %}
+
+impl SimAnswer for {{ ty }} {
+    fn write(&self, out: &mut String) {
+        out.push_str(&self.to_string());
+    }
+}
+
+impl SimDomain for {{ ty }} {
+    fn domain() -> Vec<Self> {
+        SIM_INT_VALUES
+            .iter()
+            .filter_map(|value| Self::try_from(*value).ok())
+            .collect()
+    }
+}
+{% endfor %}
+
+/// A fixed array as a list of its elements.
+impl<T: SimAnswer, const N: usize> SimAnswer for [T; N] {
+    fn write(&self, out: &mut String) {
+        out.push('[');
+        for (at, item) in self.iter().enumerate() {
+            if at > 0 {
+                out.push_str(", ");
+            }
+            item.write(out);
+        }
+        out.push(']');
+    }
+}
+
+/// The arrays of one value of the element's domain.
+impl<T: SimDomain, const N: usize> SimDomain for [T; N] {
+    fn domain() -> Vec<Self> {
+        T::domain()
+            .into_iter()
+            .map(|value| core::array::from_fn(|_| value.clone()))
+            .collect()
+    }
+}
+
+/// A byte string as its bytes in lowercase hexadecimal, two digits each.
+impl<const N: usize> SimAnswer for ::sce_portable_bytes::SceBytes<N, ::sce_portable_bytes::Inline> {
+    fn write(&self, out: &mut String) {
+        out.push('"');
+        for byte in self.as_slice() {
+            out.push_str(&format!("{byte:02x}"));
+        }
+        out.push('"');
+    }
+}
+
+/// The byte strings over `SIM_BYTE_VALUES` of length up to
+/// `SIM_MAX_BYTES_LENGTH` and the bound, shortest first and each length in
+/// the order of the bytes.
+impl<const N: usize> SimDomain for ::sce_portable_bytes::SceBytes<N, ::sce_portable_bytes::Inline> {
+    fn domain() -> Vec<Self> {
+        let mut all = vec![Self::new()];
+        let mut last: Vec<Vec<u8>> = vec![Vec::new()];
+        for _ in 0..N.min(SIM_MAX_BYTES_LENGTH) {
+            let mut next = Vec::new();
+            for prefix in &last {
+                for byte in SIM_BYTE_VALUES {
+                    let mut longer = prefix.clone();
+                    longer.push(byte);
+                    next.push(longer);
+                }
+            }
+            for bytes in &next {
+                all.push(Self::from_slice(bytes).expect("no longer than the bound"));
+            }
+            last = next;
+        }
+        all
+    }
+}
+
+/// An optional value as `null` or the value.
+impl<T: SimAnswer> SimAnswer for Option<T> {
+    fn write(&self, out: &mut String) {
+        match self {
+            Some(value) => value.write(out),
+            None => out.push_str("null"),
+        }
+    }
+}
+{% for e in enum_any %}
+
+/// A variant as the name its document gives it.
+impl SimAnswer for {{ e.ty }} {
+    fn write(&self, out: &mut String) {
+        const NAMES: [({{ e.ty }}, &str); {{ e.variants | length }}] = [
+{% for v in e.variants %}
+            ({{ v }}, {{ e.names[loop.index0] }}),
+{% endfor %}
+        ];
+        let name = NAMES
+            .iter()
+            .find(|(variant, _)| variant == self)
+            .map_or("", |(_, name)| *name);
+        out.push('"');
+        out.push_str(name);
+        out.push('"');
+    }
+}
+
+/// Every variant, in the order the document declares them.
+impl SimDomain for {{ e.ty }} {
+    fn domain() -> Vec<Self> {
+        vec![
+{% for v in e.variants %}
+            {{ v }},
+{% endfor %}
+        ]
+    }
+}
+{% endfor %}
+{% for h in handles %}
+
+/// The handle `{{ h.name }}` as the simulated world gives it: the number of the
+/// call that gave it, counted from 0 over the world's calls that give one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct {{ h.ident }}(pub u64);
+
+impl SimAnswer for {{ h.ident }} {
+    fn write(&self, out: &mut String) {
+        out.push_str(&self.0.to_string());
+    }
+}
+{% endfor %}
+
+/// The world state the seam's contracts read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct {{ state_type }} {
+{% for f in world_state_fields %}
+    pub {{ f.ident }}: {{ f.ty }},
+{% endfor %}
+}
+
+impl {{ state_type }} {
+    /// The world state before the first call, each field's `initial`.
+    pub fn initial() -> Self {
+        Self {
+{% for f in world_state_fields %}
+            {{ f.ident }}: {{ f.initial }},
+{% endfor %}
+        }
+    }
+}
+
+/// The world the seam's contracts describe, its answers chosen by `choose`:
+/// handed the contract module, the call's name and the texts of the answers
+/// the call's postcondition admits, in the order the world tries them, it
+/// answers the index of the one the call answers.
+pub struct {{ world_type }}<C> {
+    pub state: {{ state_type }},
+    choose: C,
+    handles: u64,
+}
+
+impl<C> {{ world_type }}<C>
+where
+    C: FnMut(&'static str, &'static str, &[String]) -> usize,
+{
+    /// The world at its initial state, its answers chosen by `choose`.
+    pub fn new(choose: C) -> Self {
+        Self {
+            state: {{ state_type }}::initial(),
+            choose,
+            handles: 0,
+        }
+    }
+}
+
+impl<C> {{ world_trait }} for {{ world_type }}<C>
+where
+    C: FnMut(&'static str, &'static str, &[String]) -> usize,
+{
+{% for h in handles %}
+    type {{ h.assoc }} = {{ h.ident }};
+{% endfor %}
+{% for c in calls %}
+
+    fn {{ c.ident }}(&mut self{{ c.params }}){% if c.result %} -> {{ c.result }}{% endif %} {
+{% for r in c.requires %}
+        assert!({{ r.rust }}, {{ r.message }});
+{% endfor %}
+        let old = self.state.clone();
+        let mut answers = Vec::new();
+{% if c.candidates %}
+        for result in {{ c.candidates }} {
+{% endif %}
+{% for f in c.fields %}
+        for {{ f.local }} in sim_among::<{{ f.ty }}>(&[{{ f.witnesses | join(", ") }}]) {
+        self.state.{{ f.ident }} = {{ f.local }};
+{% endfor %}
+        if {{ c.admitted }} {
+            let mut text = String::from("{");
+{% for w in c.writes %}
+            text.push_str({{ w.key }});
+            SimAnswer::write(&{{ w.value }}, &mut text);
+{% endfor %}
+            text.push('}');
+            answers.push((text, {% if c.candidates %}result.clone(){% else %}(){% endif %}, self.state.clone()));
+        }
+{% for f in c.fields %}
+        }
+{% endfor %}
+{% if c.candidates %}
+        }
+{% endif %}
+        assert!(!answers.is_empty(), {{ c.none_admitted }});
+        let offered: Vec<String> = answers.iter().map(|answer| answer.0.clone()).collect();
+        let at = (self.choose)(SIM_MODULE, {{ c.action }}, &offered);
+        assert!(at < answers.len(), {{ c.out_of_range }});
+        let answer = answers.swap_remove(at);
+        self.state = answer.2;
+{% if c.fresh_handle %}
+        self.handles += 1;
+{% endif %}
+{% if c.result %}
+        answer.1
+{% endif %}
+    }
+{% endfor %}
+}

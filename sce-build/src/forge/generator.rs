@@ -55,6 +55,12 @@ mod seam_contract;
 #[cfg(not(target_arch = "wasm32"))]
 mod seam_harness;
 mod seam_interface;
+// A seam's simulated world (docs/adr/0178, D6), which a native host that runs
+// on `std` builds, and the reading of a world call it shares with the harness.
+#[cfg(not(target_arch = "wasm32"))]
+mod seam_sim_world;
+#[cfg(not(target_arch = "wasm32"))]
+mod seam_world;
 pub(crate) use seam_interface::seam_caller_names;
 mod source_notation;
 mod swift_codec;
@@ -32342,6 +32348,29 @@ pub(crate) fn render_rust_seam_harness(
         options,
     )?;
     seam_harness::render_seam_harness_rust(&env, m, imports, enums, target, below)
+}
+
+/// The Rust simulated world of the seam `m` (docs/adr/0178, D6;
+/// `seam_sim_world`), read as [`render_rust_seam_harness`] reads it: its
+/// imports resolved for Rust, its enumerations read, and the seams `below` it,
+/// which a simulated world refuses.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn render_rust_seam_sim_world(
+    template_dir: &Path,
+    options: &crate::ForgeCompileOptions,
+    m: &SeamModel,
+    imports: &[ImportContext],
+    enums: &std::collections::BTreeMap<String, crate::forge::seam::Enumeration>,
+    below: &[crate::forge::seam::Below],
+) -> Result<String, ForgeError> {
+    let mut env = generator::new_env();
+    load_forge_templates(
+        &mut env,
+        &template_dir.join("forge/rust"),
+        crate::generator::Language::Rust,
+        options,
+    )?;
+    seam_sim_world::render_seam_sim_world_rust(&env, m, imports, enums, below)
 }
 
 /// Generate Rust code with cross-file import support.
