@@ -1036,6 +1036,36 @@
     }
     return bytes;
   }
+  /* A text a text buffer is built of (docs/adr/0184, D3), with `value` at its
+     end: the text is the string it holds and its bound counts the UTF-8 bytes
+     `len` reads, so a value that does not fit is appended not at all, a
+     capacity failure, never cut. */
+  function appendText(text, capacity, value) {
+    var held = utf8Length(text);
+    var more = utf8Length(value);
+    if (held + more > capacity) {
+      fail('the text holds ' + String(held) + ' UTF-8 bytes and takes ' + String(more) + ' more than its capacity of ' + String(capacity), 'capacity-exceeded');
+    }
+    return text + value;
+  }
+
+  /* The character a code point appended to a text buffer names, one to four
+     UTF-8 bytes. A code point that is no Unicode scalar value, a surrogate or
+     one past U+10FFFF, fails out-of-range where the body checks it, a body
+     that declares may-fail, and is U+FFFD where it does not, which the range
+     the judge proved of such a body never reaches (docs/adr/0184, D3). */
+  function codePointText(codePoint, checked) {
+    var point = Number(codePoint);
+    var scalar = Number.isInteger(point) && point >= 0 && point <= 0x10FFFF && (point < 0xD800 || point > 0xDFFF);
+    if (!scalar) {
+      if (checked) {
+        fail('the code point ' + String(codePoint) + ' is no Unicode scalar value', 'out-of-range');
+      }
+      point = 0xFFFD;
+    }
+    return String.fromCodePoint(point);
+  }
+
 
   /* A map or a set a statechart holds (docs/adr/0108), as this engine holds
      it: the array of its entries in the order their keys were first put (D2),
@@ -1303,6 +1333,13 @@
     mapUpdate: mapUpdate,
     utf8Length: utf8Length,
     utf8Bytes: utf8Bytes,
+    appendText: appendText,
+    appendCodePoint: function (text, capacity, codePoint) {
+      return appendText(text, capacity, codePointText(codePoint, false));
+    },
+    appendScalar: function (text, capacity, codePoint) {
+      return appendText(text, capacity, codePointText(codePoint, true));
+    },
     /* A text where a byte string is declared stands as its UTF-8 bytes
        (SCE_FORGE.md §3.4, "Typing convention"), and a byte string is the text
        of its bytes here, one character to a byte (docs/adr/0005, decision 2). */

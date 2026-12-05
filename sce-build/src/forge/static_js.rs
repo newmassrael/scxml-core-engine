@@ -3255,6 +3255,11 @@ mod tests {
             "mapPut: mapPut",
             "mapPutOrFail: function",
             "mapRemove: mapRemove",
+            // A text buffer (docs/adr/0184, D3): a text appended whole, and a
+            // code point as its character, checked in a may-fail body.
+            "appendText: appendText",
+            "appendCodePoint: function",
+            "appendScalar: function",
         ] {
             assert!(text.contains(member), "no `{member}` in the library");
         }

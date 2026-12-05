@@ -26,7 +26,8 @@
 //! intermediate product passes 2^53 is the hash. A BigInt leaves a function as
 //! the value it is, and a statechart that takes it from a call is the one that
 //! checks it ([`TypeCtx::exact_integers`]). A list and `bytes` are arrays, a
-//! record a plain object of its schema's fields, and none is changed in place:
+//! text buffer the string it holds (docs/adr/0184, D3), a record a plain object
+//! of its schema's fields, and none is changed in place:
 //! an `<sce:append>` and a field assignment are an assignment of the whole
 //! value, written again (`SceStatic.append`, `SceStatic.set`), so a record or a
 //! list a caller handed in is never changed under it — a parameter is read-only
@@ -411,10 +412,14 @@ enum BufferElement<'a> {
     /// A union, appended by the name of the parameter, local or loop item that
     /// holds it (docs/adr/0099, "Still open" item 2).
     Union,
+    /// A text a text buffer is built of (docs/adr/0184, D3): the string it
+    /// holds, appended a text or a code point at a time, its bound counted in
+    /// the UTF-8 bytes `len` reads.
+    Text,
 }
 
-/// A `bytes` or `list<T>` local: it starts empty, is appended to forward-only,
-/// and is returned by name (SCE_FORGE.md §4.12).
+/// A `bytes`, `list<T>` or `string[N]` local: it starts empty, is appended to
+/// forward-only, and is returned by name (SCE_FORGE.md §4.12; docs/adr/0184, D3).
 #[derive(Clone, Copy)]
 struct Buffer<'a> {
     capacity: u32,
@@ -446,8 +451,8 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                         | AlgorithmValueType::Param { .. }
                         | AlgorithmValueType::Inductive { .. } => None,
                     },
+                    AlgorithmValueType::Text { .. } => Some(BufferElement::Text),
                     AlgorithmValueType::Scalar(_)
-                    | AlgorithmValueType::Text { .. }
                     | AlgorithmValueType::Optional { .. }
                     | AlgorithmValueType::Record { .. }
                     | AlgorithmValueType::Union { .. }
@@ -520,6 +525,9 @@ struct Body<'a> {
     unions: AlgorithmUnions<'a>,
     /// Every map and set parameter and local, by name (docs/adr/0108, D5).
     maps: HashMap<&'a str, MapHeld>,
+    /// Whether the algorithm declares `may-fail`: a code point appended to a
+    /// text buffer is checked only where it does (docs/adr/0184, D3).
+    may_fail: bool,
 }
 
 impl Body<'_> {
@@ -797,9 +805,16 @@ impl Body<'_> {
                 format!("var {name} = [];")
             }
             // A buffer starts empty; its capacity is what an append is held to.
+            // A text buffer is the empty string, every other the empty array.
             AlgorithmStmt::Var { name, .. } if self.buffers.contains_key(name.as_str()) => {
                 check_name(self.algorithm, name)?;
-                format!("var {name} = [];")
+                match self.buffers[name.as_str()].element {
+                    BufferElement::Text => format!("var {name} = '';"),
+                    BufferElement::Byte
+                    | BufferElement::Scalar(_)
+                    | BufferElement::Record
+                    | BufferElement::Union => format!("var {name} = [];"),
+                }
             }
             AlgorithmStmt::Var {
                 name,
@@ -1000,6 +1015,50 @@ impl Body<'_> {
                     ));
                 };
                 let element = match buffer.element {
+                    // A text is appended whole, and a code point as the
+                    // character it names, the one to four UTF-8 bytes it
+                    // encodes to, whole or not at all against the bound. A
+                    // `may-fail` body checks that the code point is a Unicode
+                    // scalar value and fails `out-of-range` where it is not
+                    // (docs/adr/0184, D3); in any other body the range the
+                    // judge proved holds it to one.
+                    BufferElement::Text => {
+                        let rhs = expr::infer_expr_type(expr, self.ctx)
+                            .map_err(|e| refuse(self.algorithm, e.error))?;
+                        if matches!(rhs, InferredType::Str) {
+                            return Ok(format!(
+                                "{target} = {RUNTIME_GLOBAL}.appendText({target}, {}, {});",
+                                buffer.capacity,
+                                lowered(expr, InferredType::Str)?
+                            ));
+                        }
+                        if !rhs.is_code_point() {
+                            return Err(refusal(
+                                self.algorithm,
+                                format!(
+                                    "<sce:append target=\"{target}\"> of a value of type \
+                                     `{}`, which is neither a text nor a code point",
+                                    rhs.describe()
+                                ),
+                            ));
+                        }
+                        let append = if self.may_fail {
+                            "appendScalar"
+                        } else {
+                            "appendCodePoint"
+                        };
+                        return Ok(format!(
+                            "{target} = {RUNTIME_GLOBAL}.{append}({target}, {}, {});",
+                            buffer.capacity,
+                            lowered(
+                                expr,
+                                InferredType::Int {
+                                    signed: false,
+                                    bits: 32,
+                                },
+                            )?
+                        ));
+                    }
                     // A `bytes` value extends the buffer, a text extends it
                     // by its UTF-8 bytes (docs/adr/0187, D1), and a byte is
                     // pushed, as the expression's own type says.
@@ -1507,11 +1566,13 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
     // A list buffer is walked as a list parameter is (SCE_FORGE.md §4.12, v2):
     // the parser has refused a loop that appends to the buffer it walks, so
     // the array the loop reads is not written while it reads it. A byte
-    // buffer is walked by no backend.
+    // buffer and a text buffer are walked by no backend.
     iterable.extend(
         buffers
             .iter()
-            .filter(|(_, buffer)| !matches!(buffer.element, BufferElement::Byte))
+            .filter(|(_, buffer)| {
+                !matches!(buffer.element, BufferElement::Byte | BufferElement::Text)
+            })
             .map(|(name, _)| *name),
     );
 
@@ -1596,6 +1657,7 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
         whole_values,
         unions: types.union_rules(),
         maps,
+        may_fail: m.signature.may_fail,
     };
     let mut statements = body.statements(&m.body, 0, &Facts::none())?;
     // docs/adr/0092, section 6.1 item 4: a body that ends where the tests of a
@@ -1731,35 +1793,79 @@ mod tests {
         );
     }
 
-    /// A text buffer (docs/adr/0184, D3) has no lowering here yet: the local that
-    /// declares it is refused by name, before any append to it is read.
-    #[test]
-    fn a_text_buffer_is_refused_where_its_local_is_declared() {
-        let text = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+    /// The algorithm document whose body is `body`, taking `params` and returning
+    /// the `string[8]` the body builds in a text buffer.
+    fn text_buffer_lowered(may_fail: bool, params: &str, body: &str) -> String {
+        let text = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe" version="1.0">
   <sce:signature>
-    <sce:param name="b" type="uint8"/>
-    <sce:return type="string[8]"/>
+    {params}
+    <sce:return type="string[8]"{fail}/>
   </sce:signature>
   <sce:body>
-    <sce:var name="out" type="string[8]"/>
-    <sce:append target="out" expr="'K'"/>
-    <sce:return expr="out"/>
+    {body}
   </sce:body>
-</scxml>"#;
+</scxml>"#,
+            fail = if may_fail { r#" may-fail="true""# } else { "" }
+        );
         let parsed =
-            crate::forge::parser::parse_forge(text, crate::DocumentLabel::symmetric("probe"))
+            crate::forge::parser::parse_forge(&text, crate::DocumentLabel::symmetric("probe"))
                 .unwrap_or_else(|e| panic!("the probe does not parse: {e:?}"))
                 .expect("an algorithm document");
         let ForgeDocument::Algorithm(algorithm) = parsed else {
             panic!("the probe is not an algorithm");
         };
-        let refused = lower(&algorithm, &no_imports())
-            .expect_err("the Interpreter builds no text in a buffer yet")
-            .to_string();
+        lower(&algorithm, &no_imports()).unwrap_or_else(|e| panic!("the probe is refused: {e}"))
+    }
+
+    /// A text buffer (docs/adr/0184, D3) is the string it holds: it starts
+    /// empty, a text is appended whole and a code point as its character,
+    /// each held to the bound in the UTF-8 bytes `len` reads, and it is
+    /// returned by name.
+    #[test]
+    fn a_text_buffer_is_the_string_it_holds() {
+        let function = text_buffer_lowered(
+            false,
+            r#"<sce:param name="b" type="uint8"/>"#,
+            r#"<sce:var name="out" type="string[8]"/>
+    <sce:append target="out" expr="'K-'"/>
+    <sce:append target="out" expr="65 + (b % 26)"/>
+    <sce:if cond="len(out) &lt; 6">
+      <sce:append target="out" expr="233"/>
+    </sce:if>
+    <sce:return expr="out"/>"#,
+        );
+        for held in [
+            "var out = '';",
+            "out = SceStatic.appendText(out, 8, 'K-');",
+            "out = SceStatic.appendCodePoint(out, 8, ",
+            "SceStatic.utf8Length(out) < 6",
+            "out = SceStatic.appendCodePoint(out, 8, 233);",
+            "return out;",
+        ] {
+            assert!(function.contains(held), "no `{held}` in {function}");
+        }
         assert!(
-            refused.contains("the buffer `out` of type `string[8]` has no ecmascript lowering yet"),
-            "{refused}"
+            !function.contains("appendScalar"),
+            "a body that is not may-fail checks no code point: {function}"
+        );
+    }
+
+    /// A `may-fail` body checks the code point it appends, which fails
+    /// `out-of-range` where it is no Unicode scalar value.
+    #[test]
+    fn a_may_fail_text_buffer_checks_the_code_point_it_appends() {
+        let function = text_buffer_lowered(
+            true,
+            r#"<sce:param name="cp" type="uint32"/>"#,
+            r#"<sce:var name="out" type="string[8]"/>
+    <sce:append target="out" expr="cp"/>
+    <sce:return expr="out"/>"#,
+        );
+        assert!(
+            function.contains("out = SceStatic.appendScalar(out, 8, cp);"),
+            "{function}"
         );
     }
 
