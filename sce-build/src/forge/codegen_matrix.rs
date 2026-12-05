@@ -656,7 +656,10 @@ pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Languag
 /// `SceChecked.addCodePoint` checks it. Python builds it in the `bytearray` a
 /// byte string is built in and returns its bytes decoded; the runtime's
 /// `sce_algorithm.append_code_point` encodes a code point and
-/// `sce_algorithm.append_scalar` checks it.
+/// `sce_algorithm.append_scalar` checks it. Swift builds it in the `[UInt8]` a
+/// byte string is built in and returns it as the `String` its bytes decode to;
+/// the runtime's `TextBuffer.appendCodePoint` encodes a code point and
+/// `Checked.appendCodePoint` checks it.
 pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] = &[
     Language::Rust,
     Language::C11,
@@ -664,6 +667,7 @@ pub const ALGORITHM_TEXT_BUFFER_BACKENDS: &[Language] = &[
     Language::Go,
     Language::Kotlin,
     Language::Python,
+    Language::Swift,
 ];
 
 /// The backends that lower an algorithm over a list of the values of an enum,

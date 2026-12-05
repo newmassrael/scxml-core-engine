@@ -45611,11 +45611,17 @@ fn optional_record_member(
 /// to another algorithm, an element appended to a list, a returned borrow.
 /// The caseless enums `SceForgeRuntime` declares, which a body names to reach what they
 /// hold (`Real.round`, `Checked.add`, `SceOptional.proven`, `Wrapping.sub`,
-/// `Saturating.add`). A body that names one is a file that imports the runtime. The one
+/// `Saturating.add`, `TextBuffer.appendCodePoint`). A body that names one is a file that imports the runtime. The one
 /// list, so a name the runtime gains is added here and not at each place a body is read
 /// for the runtime it uses.
-const SWIFT_FORGE_RUNTIME_ENUMS: &[&str] =
-    &["Real", "Checked", "SceOptional", "Wrapping", "Saturating"];
+const SWIFT_FORGE_RUNTIME_ENUMS: &[&str] = &[
+    "Real",
+    "Checked",
+    "SceOptional",
+    "Wrapping",
+    "Saturating",
+    "TextBuffer",
+];
 
 /// What ends a statement of an algorithm's body in `lang`: nothing in the languages
 /// that end it with the line (Kotlin, Python, Swift), a `;` in the rest. The one rule a
@@ -48549,17 +48555,8 @@ fn lower_algorithm_stmt(
                     }
                     // The byte buffer the backend declares, whose bytes the
                     // return reads as a text ([`text_buffer_returned`]).
-                    Language::Go | Language::Kotlin | Language::Python => {
+                    Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
                         byte_buffer_declared(lang, pad, &local, cap)
-                    }
-                    Language::Swift => {
-                        return Err(GenerateError::InvalidConfig(format!(
-                            "algorithm text buffer '{name}' reached the {} lowering, which \
-                             refuses an algorithm that builds a text in a buffer before its \
-                             body is lowered",
-                            lang.canonical_name()
-                        ))
-                        .into())
                     }
                 };
                 out.push_str(&line);
@@ -49541,17 +49538,14 @@ fn lower_algorithm_stmt(
                     Language::Python if code_point => {
                         format!("{pad}sce_algorithm.append_code_point({local}, {e})\n")
                     }
-                    Language::Go | Language::Kotlin | Language::Python => {
-                        text_bytes_appended(lang, pad, &local, &e, cap_n, &channel)
+                    Language::Swift if code_point && channel.may_fail => {
+                        format!("{pad}try Checked.appendCodePoint(&{local}, {e})\n")
                     }
-                    Language::Swift => {
-                        return Err(GenerateError::InvalidConfig(format!(
-                            "an append to the text buffer '{target_key}' reached the {} \
-                             lowering, which refuses an algorithm that builds a text in a \
-                             buffer before its body is lowered",
-                            lang.canonical_name()
-                        ))
-                        .into())
+                    Language::Swift if code_point => {
+                        format!("{pad}TextBuffer.appendCodePoint(&{local}, {e})\n")
+                    }
+                    Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
+                        text_bytes_appended(lang, pad, &local, &e, cap_n, &channel)
                     }
                 };
                 out.push_str(&line);
@@ -52236,7 +52230,7 @@ fn text_buffer_returned(lang: crate::generator::Language, local: &str) -> Option
         Language::Go => Some(format!("string({local})")),
         Language::Kotlin => Some(format!("{local}.toText()")),
         Language::Python => Some(format!("{local}.decode(\"utf-8\")")),
-        Language::Swift => None,
+        Language::Swift => Some(format!("String(decoding: {local}, as: UTF8.self)")),
     }
 }
 

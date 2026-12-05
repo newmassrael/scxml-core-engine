@@ -546,6 +546,39 @@ fn a_may_fail_python_body_checks_the_code_point_it_appends() {
     );
 }
 
+/// Swift builds the text in the `[UInt8]` a byte buffer is, appends a code
+/// point through the runtime, which the unit imports for it, and returns the
+/// `String` its bytes decode to.
+#[test]
+fn swift_builds_the_text_in_a_byte_array_of_its_own() {
+    let code = compact(&unit("key_of", &key_of(), Language::Swift, ".swift"));
+    for held in [
+        "importSceForgeRuntime",
+        "varout:[UInt8]=[]",
+        "out.reserveCapacity(8)",
+        "out.append(contentsOf:(",
+        "TextBuffer.appendCodePoint(&out,",
+        "returnString(decoding:out,as:UTF8.self)",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the unit:\n{code}");
+    }
+    assert!(
+        !code.contains("Checked.appendCodePoint"),
+        "a body that is not may-fail checks no code point:\n{code}"
+    );
+}
+
+/// A `may-fail` Swift body checks the code point it appends through the
+/// runtime, which throws the failure.
+#[test]
+fn a_may_fail_swift_body_checks_the_code_point_it_appends() {
+    let code = compact(&unit("point_of", &point_of(), Language::Swift, ".swift"));
+    assert!(
+        code.contains("tryChecked.appendCodePoint(&out,"),
+        "no checked append in the unit:\n{code}"
+    );
+}
+
 /// A body that does not declare `may-fail` appends only a code point the range
 /// analysis proves a scalar value: a `uint32` it does not bound is refused as
 /// an undeclared failure, as an index it does not prove in bounds is.

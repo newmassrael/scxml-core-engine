@@ -36,7 +36,8 @@ public enum AlgorithmError: Error, Sendable, Equatable, CustomStringConvertible 
     /// algorithm's domain.
     case precondition
 
-    /// An index below 0 or not below its collection's length.
+    /// An index below 0 or not below its collection's length, or a code point
+    /// appended to a text that is no Unicode scalar value.
     case outOfRange
 
     /// The failure's name in the contract: the spelling every backend shares.
@@ -212,6 +213,18 @@ public enum Checked {
     /// local of a literal alone would be an `Int`.
     public static func element<T>(of list: [T], _ value: T) -> T {
         value
+    }
+
+    /// Appends the UTF-8 bytes of `codePoint` to the text buffer `text`, or an
+    /// out-of-range failure with nothing appended for a code point that is no
+    /// Unicode scalar value (docs/adr/0184, D3).
+    public static func appendCodePoint<T: BinaryInteger>(
+        _ text: inout [UInt8], _ codePoint: T
+    ) throws(AlgorithmError) {
+        guard TextBuffer.isScalar(codePoint) else {
+            throw .outOfRange
+        }
+        TextBuffer.appendCodePoint(&text, codePoint)
     }
 
     /// `value`, or an out-of-range failure for a reading that found nothing: the
