@@ -2630,7 +2630,7 @@ insert(&mut self, elem: T) -> Result<Handle, OverflowError>
 remove(&mut self, handle: Handle) -> bool
 get(&self, handle: Handle) -> Option<&T>
 find_by_index(&self, key: IndexKey) -> Option<Handle>    // if index-by set
-iter(&self) -> impl Iterator<Item = &T>
+iter(&self) -> impl Iterator<Item = &T>  // in the order the collection is walked
 len(&self) -> usize
 capacity() -> usize   // compile-time constant
 ```
@@ -2643,14 +2643,18 @@ on when its entry is removed or evicted, so a stale handle names nothing
 (use-after-remove detection); a slot whose generation would reach the
 retired one is retired instead, never taken again and counted as taken
 toward the capacity, so no slot is named twice by one generation. Under
-`oldest-wins` a full collection evicts its oldest entry, the one inserted
-longest ago and still held, whatever slot it sits in: the collection keeps its
-entries' insertion order as an intrusive doubly linked list over its slots (the
-head the oldest, the tail the newest), which an insert links at the tail and a
-remove or an eviction unlinks, each in O(1). No count orders the slots, so
-nothing wraps, and a retired slot is never linked. An eviction that retires its
-slot evicts the next oldest, and only a collection whose every slot is retired
-refuses an insert.
+`ordering="insertion"` the collection keeps its entries' insertion order as
+an intrusive doubly linked list over its slots (the head the oldest, the
+tail the newest), which an insert links at the tail and a remove or an
+eviction unlinks, each in O(1); no count orders the slots, so nothing wraps,
+and a retired slot is never linked. `iter`, and an algorithm's
+`<sce:foreach>` over the collection, walk that list from head to tail
+whatever the overflow policy, so an entry in a slot taken again comes where
+it was inserted; under any other ordering they walk the occupied slots in
+slot order, and the collection keeps no list. Under `oldest-wins` a full
+collection evicts the head, the entry inserted longest ago and still held,
+whatever slot it sits in. An eviction that retires its slot evicts the next
+oldest, and only a collection whose every slot is retired refuses an insert.
 
 **MCU codegen shape (C):**
 
