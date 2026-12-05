@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An algorithm that imports the generic algorithm entry_equal.scxml beside
+     this file at uint64, and the generic entry at uint64 as the record it
+     passes it (docs/adr/0166, D3): each import is read as the instance its
+     arguments make (D5), and the two name one instance of the entry. A
+     record crosses the call of one algorithm by another on every lane
+     (SCE_FORGE.md §4.12), so every lane generates it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="tag_equal">
+  <sce:import kind="event-schema" src="orset_entry.scxml" as="Tag">
+    <sce:type-arg name="E" type="uint64"/>
+  </sce:import>
+  <sce:import kind="algorithm" src="entry_equal.scxml" as="entry_equal">
+    <sce:type-arg name="E" type="uint64"/>
+  </sce:import>
+  <sce:signature>
+    <sce:param name="a" type="record:Tag"/>
+    <sce:param name="b" type="record:Tag"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="entry_equal(a, b)"/>
+  </sce:body>
+</scxml>

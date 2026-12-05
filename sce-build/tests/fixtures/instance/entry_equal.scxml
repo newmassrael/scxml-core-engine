@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A generic algorithm over the generic entry beside this file
+     (docs/adr/0166, D1): whether two entries of the observed-remove set
+     are the same entry, generic in the type E of their element, a key the
+     body compares with === and an entry of the record it takes (D2), which
+     it hands on to the record it imports. It takes and returns no list, so
+     every lane generates an algorithm that calls it (SCE_FORGE.md §4.12).
+     Imported at uint64 by tag_equal.scxml. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="entry_equal">
+  <sce:type-param name="E" of="key entry"/>
+  <sce:import kind="event-schema" src="orset_entry.scxml" as="Entry">
+    <sce:type-arg name="E" type="$E"/>
+  </sce:import>
+  <sce:signature>
+    <sce:param name="a" type="record:Entry"/>
+    <sce:param name="b" type="record:Entry"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="a.element === b.element &amp;&amp; a.wallTime === b.wallTime &amp;&amp; a.counter === b.counter &amp;&amp; a.nodeId === b.nodeId"/>
+  </sce:body>
+</scxml>
