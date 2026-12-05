@@ -321,6 +321,7 @@ pub fn imported_src(
         .map_err(ImportFailure::Refused)?;
         source.instance = Some(crate::forge::instance::InstanceOf {
             identity: instance.identity.text(),
+            record: instance.record(),
             added: instance.added,
         });
         source.content = instance.text;
