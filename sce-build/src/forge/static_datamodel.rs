@@ -319,6 +319,10 @@ pub const PUT_OUTCOME_DOCUMENT: &str = "sce:std/collection/put_outcome.scxml";
 /// D4): `removed` or `absent`.
 pub const REMOVE_OUTCOME_DOCUMENT: &str = "sce:std/collection/remove_outcome.scxml";
 
+/// The standard enum an `<sce:append>` writes its outcome as (docs/adr/0157,
+/// D4): `appended`, `full`, `dropped` or `evicted`.
+pub const APPEND_OUTCOME_DOCUMENT: &str = "sce:std/collection/append_outcome.scxml";
+
 /// Why an `idlocation` that names no string variable the document declares is
 /// refused, a `<send>`'s or an `<invoke>`'s.
 const IDLOCATION_NAMES_A_STRING_VARIABLE: &str =
@@ -800,7 +804,12 @@ pub(crate) fn record_field_place(
 pub(crate) fn places_written(action: &Action) -> Vec<(&'static str, &'static str, &str)> {
     match action.action_type.as_str() {
         "assign" => vec![("<assign>", "location", action.location.as_str())],
-        "sce_append" => vec![("<sce:append>", "target", action.location.as_str())],
+        // docs/adr/0157, D4: an append writes its list, and the outcome it
+        // names.
+        "sce_append" => vec![
+            ("<sce:append>", "target", action.location.as_str()),
+            ("<sce:append>", "outcome", action.outcome.as_str()),
+        ],
         "sce_clear" => vec![("<sce:clear>", "target", action.location.as_str())],
         "sce_render" => vec![("<sce:render>", "location", action.location.as_str())],
         "sce_lift" => vec![
@@ -2934,6 +2943,62 @@ impl<'a> Judge<'a> {
         )
     }
 
+    /// What an `<sce:append>` declares beside its value (docs/adr/0157, D4):
+    /// `on-full`, when written, `refuse`, `drop-newest` or `evict-oldest`;
+    /// `limit`, when written, an integer expression, the list's capacity for
+    /// this append, read where the statement runs; and `outcome`, when written,
+    /// a variable of the standard append outcome ([`APPEND_OUTCOME_DOCUMENT`]).
+    /// A limit outside one to the list's bound is the run's to answer: it
+    /// appends nothing and raises `error.execution`.
+    fn append_policy(
+        &self,
+        ctx: &TypeCtx<'_>,
+        action: &Action,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        let target = action.location.trim();
+        let on_full = action.on_full.trim();
+        if !on_full.is_empty() && crate::forge::model::QueueOnFull::from_word(on_full).is_none() {
+            let spelling = action.spellings.get("on-full");
+            return Err(self.rule_at(
+                format!("<sce:append target=\"{target}\" on-full=\"{on_full}\">"),
+                "on-full is what an append to a full list does: refuse (the default), which \
+                 appends nothing, drop-newest, which drops the value, or evict-oldest, which \
+                 removes the oldest elements to make room for it (docs/adr/0157, D4)",
+                spelling.map(|s| s.row()),
+                spelling.map(|s| s.col()),
+                state,
+                on_full,
+            ));
+        }
+        let limit = action.limit.trim();
+        if !limit.is_empty() {
+            let spelling = action.spellings.get("limit");
+            let ty = self.expr(ctx, limit, spelling, Expected::Hint(InferredType::Unknown))?;
+            if !matches!(ty, InferredType::Int { .. } | InferredType::UntypedInt) {
+                return Err(self.rule_at(
+                    format!("<sce:append target=\"{target}\" limit=\"{limit}\">"),
+                    &format!(
+                        "limit is an integer expression, the most elements the list holds \
+                         after this append, from one to its bound (docs/adr/0157, D4), and \
+                         `{limit}` is a value of {}",
+                        self.spelled_type(ctx, limit, ty)
+                    ),
+                    spelling.map(|s| s.row()),
+                    spelling.map(|s| s.col()),
+                    state,
+                    limit,
+                ));
+            }
+        }
+        self.map_outcome(
+            action,
+            APPEND_OUTCOME_DOCUMENT,
+            "appended, full, dropped, evicted",
+            state,
+        )
+    }
+
     /// An `<sce:append>` whose `target` is no list variable: a list held at a
     /// key of a map, or in a field of a record held there (docs/adr/0108, D12
     /// rule 1, [`Self::written_through`]), `m[k]` and `m[k].tags`, takes the
@@ -3609,9 +3674,10 @@ impl<'a> Judge<'a> {
     }
 
     /// The `outcome` of an `<sce:put>` or an `<sce:remove>` (docs/adr/0108,
-    /// D4): none, or the name of a variable of the standard enum `document`,
-    /// imported as any enum is, whose variants are `variants`. The statement
-    /// writes what it did there, a full map among it, and raises nothing.
+    /// D4), or of an `<sce:append>` (docs/adr/0157, D4): none, or the name of a
+    /// variable of the standard enum `document`, imported as any enum is, whose
+    /// variants are `variants`. The statement writes what it did there, a full
+    /// map or list among it, and raises nothing.
     fn map_outcome(
         &self,
         action: &Action,
@@ -7491,6 +7557,9 @@ impl<'a> Judge<'a> {
             // against the list's element, as a typed assignment is judged
             // against its variable — the rule E8 holds an algorithm's list to.
             "sce_append" => {
+                // What it does when its list is full, wherever the list is held
+                // (docs/adr/0157, D4).
+                self.append_policy(ctx, action, state)?;
                 // A list held at a key of a map, or in a field of a record held
                 // there, is appended to through its place (docs/adr/0108, D12
                 // rule 1).

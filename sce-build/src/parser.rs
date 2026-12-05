@@ -6062,6 +6062,15 @@ impl SCXMLParser {
                 action.action_type = format!("sce_{name}");
                 action.location = child.attribute("target").unwrap_or("").to_string();
                 action.expr = child.attribute("expr").unwrap_or("").to_string();
+                // docs/adr/0157, D4: what an append to a full list does, the
+                // limit it is full at, and the variable it writes what it did
+                // to; the checker judges each with the rest of the typed scope.
+                // The grammar declares the three on `<sce:append>` alone.
+                if name == "append" {
+                    action.on_full = child.attribute("on-full").unwrap_or("").to_string();
+                    action.limit = child.attribute("limit").unwrap_or("").to_string();
+                    action.outcome = child.attribute("outcome").unwrap_or("").to_string();
+                }
             }
             // docs/adr/0108, D3 and D4: write and remove an entry of a
             // `sce-static` map or set variable `target` names, at `key`, the
