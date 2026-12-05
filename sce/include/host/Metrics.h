@@ -164,10 +164,11 @@ enum class HostOperation : std::uint8_t {
     JournalRead,
     PasswordHash,
     PasswordVerify,
+    KeyImport,
 };
 
 /// The `type` of every standard host operation, in the order of HostOperation.
-inline constexpr std::array<const char *, 30> kHostOperationTypes = {
+inline constexpr std::array<const char *, 31> kHostOperationTypes = {
     "sce-host-clock-now",
     "sce-host-clock-zone",
     "sce-host-kv-get",
@@ -198,6 +199,7 @@ inline constexpr std::array<const char *, 30> kHostOperationTypes = {
     "sce-host-journal-read",
     "sce-host-password-hash",
     "sce-host-password-verify",
+    "sce-host-key-import",
 };
 
 /// The label value `operation` is: its `type`.
