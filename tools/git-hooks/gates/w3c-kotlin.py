@@ -48,7 +48,12 @@
               # Kotlin lane's recorded runs of them, which
               # `com.sce.formal.AScenarioOfTheTurnstileIsItsRunTest` replays
               # and holds its runs to at run time (docs/adr/0115, D15).
-              "sce-build/tests/fixtures/formal_properties/**"],
+              "sce-build/tests/fixtures/formal_properties/**",
+              # The scenarios of the sce-static fixtures, which
+              # `com.sce.formal.ARunOfAScenarioIsABehaviourOfItsModelTest`
+              # replays with the trace port set at run time and holds the runs
+              # of to the Kotlin lane's recorded ones (docs/adr/0156, D17).
+              "sce-build/tests/fixtures/static_datamodel/scenarios/**"],
     "deps": ["codegen-build"],
     # 69s was measured on a push whose Kotlin tree was already current.
     # 152s, pace-normalised, is what it cost on 2026-08-24 when a
