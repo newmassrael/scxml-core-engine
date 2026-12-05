@@ -2718,6 +2718,13 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // and refused in the lift's words.
 {{ event_payload_admit }}
 {% endif %}
+{% if event_payload_trace_data and not no_std %}
+
+    // docs/adr/0156, D17: the data a run trace says of the event being taken,
+    // written in the saved form from the data every reader reads, owned by a
+    // queue or lent by a host alike.
+{{ event_payload_trace_data }}
+{% endif %}
 {% else %}
     // docs/adr/0124: this document's events carry no typed data.
     fn event_data<'a>(_held: &'a ::sce_rust_runtime::CurrentEventData<'_, Self>) -> Self::EventData<'a> {}

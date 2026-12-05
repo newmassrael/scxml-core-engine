@@ -357,6 +357,16 @@ impl Recorder {
         }
     }
 
+    /// The event the engine is taking carried `data`, the JSON of its typed
+    /// data in the saved form (docs/adr/0156, D17), which the event step that
+    /// takes it says in place of what its wire carried; none leaves what
+    /// [`taken_under`](Self::taken_under) took, the wire's.
+    pub(crate) fn taken_typed(&mut self, data: Option<&str>) {
+        if let (Some(_), Some(data)) = (&self.port, data) {
+            self.taken_data = said_data(data);
+        }
+    }
+
     /// Whether a step is being told.
     pub(crate) fn is_open(&self) -> bool {
         self.step.is_some()
@@ -735,6 +745,41 @@ mod tests {
                 Some(r#""not json""#.to_string()),
                 None,
                 None,
+            ]
+        );
+    }
+
+    /// docs/adr/0156, D17: the typed data of the event being taken is said in
+    /// place of what its wire carried, the data a host lent, which no wire
+    /// carries, among it; with none, the wire's is said. Turns red if the typed
+    /// data are dropped, or if a delivery with none loses its wire's.
+    #[test]
+    fn an_event_step_says_its_typed_data_in_place_of_its_wire() {
+        let told: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let sink = Arc::clone(&told);
+        let mut recorder = Recorder::new();
+        recorder.set(Box::new(move |step: &TraceStep| {
+            sink.lock().expect("not poisoned").push(step.data.clone());
+        }));
+        let take = |recorder: &mut Recorder, wire: Option<&str>, typed: Option<&str>| {
+            recorder.taken_under("", wire);
+            recorder.taken_typed(typed);
+            recorder.begin(StepKind::External, Some("coin"));
+            recorder.end(vec!["s"], None, None);
+        };
+        take(&mut recorder, Some(""), Some(r#"{"note": "lent"}"#));
+        take(&mut recorder, Some(r#"{"note":"wire"}"#), None);
+        take(
+            &mut recorder,
+            Some(r#"{"note":"wire"}"#),
+            Some(r#"{"note":"typed"}"#),
+        );
+        assert_eq!(
+            *told.lock().expect("not poisoned"),
+            vec![
+                Some(r#"{"note":"lent"}"#.to_string()),
+                Some(r#"{"note":"wire"}"#.to_string()),
+                Some(r#"{"note":"typed"}"#.to_string()),
             ]
         );
     }

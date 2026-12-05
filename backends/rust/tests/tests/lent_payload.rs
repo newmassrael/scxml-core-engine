@@ -169,3 +169,58 @@ fn a_byte_string_is_read_alike_queued_or_lent() {
     assert_eq!(lent.policy().seen(), 9);
     assert_eq!(lent.policy().refusals(), 0);
 }
+
+/// docs/adr/0156, D17: the event step that takes an event a host lent its data
+/// to says that data, as the step that takes the same event off a wire says
+/// what it carried: this machine writes no wire of a lent event (it has no
+/// script engine and no autoforwarded child), so the data is written from the
+/// typed data every reader reads, in the saved form. Turns red if a lent
+/// event's step says `null`, or says its data in another form than a queued
+/// one's.
+#[test]
+fn a_lent_event_says_its_data_in_its_run_trace_as_a_queued_one_does() {
+    use sce_rust_runtime::trace_port::{StepKind, TraceStep};
+    use std::sync::{Arc, Mutex};
+    let traced = || {
+        let told: Arc<Mutex<Vec<(StepKind, Option<String>)>>> = Arc::default();
+        let sink = Arc::clone(&told);
+        let mut engine = Engine::new(StatechartLentPayloadPolicy::new());
+        engine.set_trace_port(move |step: &TraceStep| {
+            sink.lock()
+                .expect("the trace is not poisoned")
+                .push((step.kind, step.data.clone()));
+        });
+        let Ok(()) = engine.initialize();
+        (engine, told)
+    };
+    let external = |told: &Arc<Mutex<Vec<(StepKind, Option<String>)>>>| {
+        told.lock()
+            .expect("the trace is not poisoned")
+            .iter()
+            .filter(|(kind, _)| *kind == StepKind::External)
+            .map(|(_, data)| data.clone())
+            .collect::<Vec<_>>()
+    };
+
+    let (mut queued, queued_told) = traced();
+    queued.raise_external_by_name("note.received", &note_wire("sentinel"));
+    queued.step();
+
+    let (mut lent, lent_told) = traced();
+    let received = "sentinel".to_string();
+    lent.process_note_received_with(StatechartLentPayloadNoteReceivedRef { note: &received });
+    drop(received);
+
+    let said = vec![Some(r#"{"note":"sentinel"}"#.to_string())];
+    assert_eq!(
+        external(&queued_told),
+        said,
+        "queued: the data its wire carried"
+    );
+    assert_eq!(external(&lent_told), said, "lent: the data it was lent");
+    assert_eq!(
+        lent.get_current_state(),
+        StatechartLentPayloadState::Noted,
+        "the lent note was taken"
+    );
+}
