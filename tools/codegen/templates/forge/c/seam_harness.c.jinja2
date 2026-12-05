@@ -1,0 +1,191 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{# docs/adr/0170, D3 and D4, and the amendment of order step 4
+   (forge::generator::seam_harness_c11): the CBMC harness of one C11
+   implementation of a seam, a translation unit that includes the seam's header
+   and the body's file, so that it names the struct only that file completes. #}
+/* SCE Forge: the CBMC harness of an implementation of the seam `{{ seam_name }}`
+ * (docs/adr/0170, D4), written beside the body by `sce-codegen formal seams`.
+ * Do not edit; it is never committed. */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include {{ interface }}
+#include {{ body }}
+
+/* A cover is a goal of the run with `--cover cover` alone, which the judge
+ * compiles with SCE_SEAM_PROOF_COVERS defined: the run of the properties holds
+ * none, so no cover is read there as a property of its own. */
+#ifdef SCE_SEAM_PROOF_COVERS
+#define SCE_SEAM_PROOF_COVER(condition) __CPROVER_cover(condition)
+#else
+#define SCE_SEAM_PROOF_COVER(condition) ((void)0)
+#endif
+
+/* A byte string as a contract reads it: its bytes and its length. */
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+} sce_seam_proof_view_t;
+
+static sce_seam_proof_view_t sce_seam_proof_view(const uint8_t *data, size_t len) {
+    sce_seam_proof_view_t view;
+    view.data = data;
+    view.len = len;
+    return view;
+}
+
+/* Whether two byte strings hold the same bytes. */
+static bool sce_seam_proof_same_bytes(sce_seam_proof_view_t a, sce_seam_proof_view_t b) {
+    if (a.len != b.len) {
+        return false;
+    }
+    for (size_t i = 0; i < a.len; ++i) {
+        if (a.data[i] != b.data[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The bytes of `bytes` from `from` up to `to`, which a contract keeps within it. */
+static sce_seam_proof_view_t sce_seam_proof_slice(sce_seam_proof_view_t bytes, __int128 from, __int128 to) {
+    __CPROVER_assert(0 <= from && from <= to && to <= (__int128)bytes.len,
+                     "a slice lies within its byte string");
+    return sce_seam_proof_view(bytes.data + (size_t)from, (size_t)(to - from));
+}
+
+/* The world state the seam's contracts read, which the harness completes the
+ * world with. */
+struct {{ prefix }}_world {
+{% for f in world_state_fields %}
+    {{ f.ty }} {{ f.ident }};
+{% endfor %}
+{% if not world_state_fields %}
+    uint8_t sce_seam_proof_empty;
+{% endif %}
+};
+{% for c in calls %}
+
+/* The world call `{{ c.name }}` as its contract describes it and no more: it asserts
+ * its precondition, chooses its result and the fields its postcondition names,
+ * and assumes its postcondition (the amendment of order step 3, item 4). A
+ * local left uninitialised is any value of its type to CBMC. */
+{{ c.returns }} {{ c.ident }}({{ prefix }}_world_t *world{{ c.params }}) {
+{% for r in c.requires %}
+    __CPROVER_assert({{ r.c }}, {{ r.message }});
+{% endfor %}
+    struct {{ prefix }}_world old = *world;
+{% for f in c.chosen %}
+    {
+        {{ f.ty }} chosen;
+{% if f.well_formed %}
+        __CPROVER_assume({{ f.well_formed }});
+{% endif %}
+        world->{{ f.ident }} = chosen;
+    }
+{% endfor %}
+{% if c.result %}
+    {{ c.result.ty }} result;
+{% if c.result.well_formed %}
+    __CPROVER_assume({{ c.result.well_formed }});
+{% endif %}
+{% endif %}
+{% for e in c.ensures %}
+    __CPROVER_assume({{ e }});
+{% endfor %}
+    (void)old;
+{% if c.result %}
+    return result;
+{% endif %}
+}
+{% endfor %}
+{% if init %}
+
+/* Obligation 1 (docs/adr/0170, D3): from the world's initial state, the init
+ * succeeds into a state of `inv` whose abstraction is the initial one, or fails
+ * with a failure it declares; its postcondition holds either way. */
+void sce_seam_proof_init(void) {
+    struct {{ prefix }}_world world = {{ world_initial }};
+    struct {{ prefix }}_world world_before = world;
+{% for p in init.params %}
+    {{ p.ty }} {{ p.ident }};
+{% if p.well_formed %}
+    __CPROVER_assume({{ p.well_formed }});
+{% endif %}
+{% endfor %}
+{% for r in init.requires %}
+    __CPROVER_assume({{ r }});
+{% endfor %}
+    SCE_SEAM_PROOF_COVER(true);
+    {{ prefix }}_t body;
+    {{ init.result_ty }} result = {{ prefix }}_init(&body, &world{{ init.arguments }});
+    __CPROVER_assert({{ init.declared }}, "the init answers its success or a failure it declares");
+{% for e in init.ensures %}
+    __CPROVER_assert({{ e.c }}, {{ e.message }});
+{% endfor %}
+{% for u in init.world_frame %}
+    __CPROVER_assert({{ u.c }}, {{ u.message }});
+{% endfor %}
+    if ({{ init.succeeded }}) {
+        SCE_SEAM_PROOF_COVER(true);
+        __CPROVER_assert({{ prefix }}_invariant(&body), "the init establishes the invariant");
+{% if has_state %}
+        {{ prefix }}_state_t after = {{ prefix }}_abstract(&body);
+        {{ prefix }}_state_t initial = {{ prefix }}_initial_state();
+        __CPROVER_assert({{ init.state_same }},
+                         "the init's state stands for the initial abstract state");
+{% endif %}
+    }
+}
+{% endif %}
+{% for op in operations %}
+
+/* Obligation 2 (docs/adr/0170, D3) of the operation `{{ op.name }}`: from any state
+ * `inv` admits, any world state and any arguments under its precondition. */
+void {{ op.function }}(void) {
+    struct {{ prefix }}_world world;
+{% for w in world_well_formed %}
+    __CPROVER_assume({{ w }});
+{% endfor %}
+    {{ prefix }}_t body;
+    __CPROVER_assume({{ prefix }}_invariant(&body));
+{% if has_state %}
+    {{ prefix }}_state_t before = {{ prefix }}_abstract(&body);
+{% endif %}
+    struct {{ prefix }}_world world_before = world;
+{% for p in op.params %}
+    {{ p.ty }} {{ p.ident }};
+{% if p.well_formed %}
+    __CPROVER_assume({{ p.well_formed }});
+{% endif %}
+{% endfor %}
+{% for r in op.requires %}
+    __CPROVER_assume({{ r }});
+{% endfor %}
+    SCE_SEAM_PROOF_COVER(true);
+{% if op.result %}
+    {{ op.result.ty }} result = {{ prefix }}_{{ op.ident }}(&body, &world{{ op.arguments }});
+{% if op.result.well_formed %}
+    __CPROVER_assert({{ op.result.well_formed }}, {{ op.result.message }});
+{% endif %}
+{% else %}
+    {{ prefix }}_{{ op.ident }}(&body, &world{{ op.arguments }});
+{% endif %}
+    __CPROVER_assert({{ prefix }}_invariant(&body), {{ op.invariant }});
+{% if has_state %}
+    {{ prefix }}_state_t after = {{ prefix }}_abstract(&body);
+{% endif %}
+{% for e in op.ensures %}
+    __CPROVER_assert({{ e.c }}, {{ e.message }});
+{% endfor %}
+{% for u in op.unchanged %}
+    __CPROVER_assert({{ u.c }}, {{ u.message }});
+{% endfor %}
+{% for c in op.covers %}
+    SCE_SEAM_PROOF_COVER({{ c }});
+{% endfor %}
+}
+{% endfor %}

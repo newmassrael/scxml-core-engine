@@ -951,7 +951,7 @@ fn frame(
 /// The bounds of the byte strings and the texts and the lengths of the fixed
 /// arrays a value of `ty` holds: each a loop of that length in what copies or
 /// compares it.
-fn lengths(ty: &ValueType) -> Vec<u32> {
+pub(super) fn lengths(ty: &ValueType) -> Vec<u32> {
     match ty {
         TypeOf::Bytes { max } | TypeOf::Text { max } => vec![max.max],
         TypeOf::List { elem, max } => {

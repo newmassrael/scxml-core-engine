@@ -3588,15 +3588,15 @@ pub fn seam_contract_module_file(
     })
 }
 
-/// A seam as the Rust lane reads it: what [`read_seam_rust`] hands its reader.
+/// A seam as one lane reads it: what [`read_seam`] hands its reader.
 #[cfg(not(target_arch = "wasm32"))]
-struct SeamRust<'a> {
+struct SeamRead<'a> {
     parsed: &'a forge::model::ParsedForge,
     model: &'a forge::model::SeamModel,
     imports: &'a [forge::generator::ImportContext],
-    /// The seams below it, each with its imports resolved as the Rust lane
-    /// resolves them (docs/adr/0170, the amendment for the first seam written
-    /// above another, item 2).
+    /// The seams below it, each with its imports resolved as the lane resolves
+    /// them (docs/adr/0170, the amendment for the first seam written above
+    /// another, item 2).
     below: &'a [forge::seam::Below],
     base_dir: &'a Path,
     /// What a refusal names the document by.
@@ -3606,15 +3606,16 @@ struct SeamRust<'a> {
 }
 
 /// Read the seam at `path` as [`seam_contract_module_file`] reads it (expanded,
-/// parsed, and held to every rule `generate` holds it to), its imports resolved
-/// and enriched as the Rust lane resolves them, and answer what `read` reads of
-/// it. `None` for a document that is no seam.
+/// parsed, and held to every rule `generate` holds it to for `language`), its
+/// imports resolved and enriched as that lane resolves them, and answer what
+/// `read` reads of it. `None` for a document that is no seam.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_seam_rust<R>(
+fn read_seam<R>(
     path: &Path,
     include_dirs: &[PathBuf],
     options: &ForgeCompileOptions,
-    read: impl FnOnce(&SeamRust<'_>) -> Result<R, forge::error::Located<forge::error::ForgeError>>,
+    language: generator::Language,
+    read: impl FnOnce(&SeamRead<'_>) -> Result<R, forge::error::Located<forge::error::ForgeError>>,
 ) -> Result<Option<R>, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
 
@@ -3630,7 +3631,6 @@ fn read_seam_rust<R>(
     let forge::model::ForgeDocument::Seam(model) = &parsed.document else {
         return Ok(None);
     };
-    let language = generator::Language::Rust;
     compile_forge_from_parsed(&parsed, label, language, base_dir, options)
         .map_err(|err| loaded.positions.authored(err))?;
     let mut import_ctx = forge::generator::resolve_imports(&parsed.imports, &language, options)
@@ -3647,7 +3647,7 @@ fn read_seam_rust<R>(
     let mut below = forge::seam::belows(&parsed, base_dir, label.diagnostic_label)
         .map_err(|err| loaded.positions.authored(err))?;
     resolve_below_imports(&mut below, &language, options)?;
-    read(&SeamRust {
+    read(&SeamRead {
         parsed: &parsed,
         model,
         imports: &import_ctx,
@@ -3715,22 +3715,114 @@ pub fn seam_reading_file(
     include_dirs: &[PathBuf],
     options: &ForgeCompileOptions,
 ) -> Result<Option<SeamReading>, forge::error::Located<forge::error::ForgeError>> {
-    read_seam_rust(path, include_dirs, options, |seam| {
-        let mut documents = vec![(seam.label.to_string(), seam.text.to_string())];
-        push_imported_documents(
-            &mut documents,
-            &seam.parsed.imports,
-            seam.base_dir,
-            seam.label,
-            "",
-        )?;
-        push_below_documents(&mut documents, seam.below, "world")?;
-        Ok(SeamReading {
-            names: forge::generator::seam_rust_names(seam.model, seam.imports, seam.below),
-            pure: seam.model.is_pure(),
-            documents,
-        })
-    })
+    read_seam(
+        path,
+        include_dirs,
+        options,
+        generator::Language::Rust,
+        |seam| {
+            Ok(SeamReading {
+                names: forge::generator::seam_rust_names(seam.model, seam.imports, seam.below),
+                pure: seam.model.is_pure(),
+                documents: seam_documents(seam)?,
+            })
+        },
+    )
+}
+
+/// Every document the proof of a body of `seam` is a function of: the seam's
+/// text as it was read, by its path, then the text of each document it
+/// imports, by its `src`, and of each document a seam below it imports.
+#[cfg(not(target_arch = "wasm32"))]
+fn seam_documents(
+    seam: &SeamRead<'_>,
+) -> Result<Vec<(String, String)>, forge::error::Located<forge::error::ForgeError>> {
+    let mut documents = vec![(seam.label.to_string(), seam.text.to_string())];
+    push_imported_documents(
+        &mut documents,
+        &seam.parsed.imports,
+        seam.base_dir,
+        seam.label,
+        "",
+    )?;
+    push_below_documents(&mut documents, seam.below, "world")?;
+    Ok(documents)
+}
+
+/// What `sce-codegen formal seams` reads of a seam before it reads a C11 body
+/// (docs/adr/0170, D6, and the amendment of order step 4): the names of its
+/// C11 header, and every document its proof is a function of.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeamC11Reading {
+    /// The names the rule reads a body by.
+    pub names: forge::generator::SeamCNames,
+    /// The seam's text as it was read, by its path, then the text of each
+    /// document it imports, by its `src`.
+    pub documents: Vec<(String, String)>,
+}
+
+/// The seam at `path` as [`seam_c11_harness_file`] reads it, and what a C11
+/// body of it is read and keyed by ([`SeamC11Reading`]). `None` for a
+/// document that is no seam.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_c11_reading_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+) -> Result<Option<SeamC11Reading>, forge::error::Located<forge::error::ForgeError>> {
+    read_seam(
+        path,
+        include_dirs,
+        options,
+        generator::Language::C11,
+        |seam| {
+            Ok(SeamC11Reading {
+                names: forge::generator::seam_c_names(seam.model),
+                documents: seam_documents(seam)?,
+            })
+        },
+    )
+}
+
+/// The CBMC harness of `target`, a C11 implementation of the seam at `path`
+/// (docs/adr/0170, D4, and the amendment of order step 4), the seam read as
+/// `read_seam` reads it for C11: expanded, parsed, held to every rule
+/// `generate` holds it to, its imports resolved as the C11 lane resolves them.
+/// `None` for a document that is no seam.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_c11_harness_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+    target: &forge::generator::C11HarnessTarget,
+) -> Result<Option<forge::generator::C11Harness>, forge::error::Located<forge::error::ForgeError>> {
+    use forge::error::Located;
+
+    read_seam(
+        path,
+        include_dirs,
+        options,
+        generator::Language::C11,
+        |seam| {
+            let template_base = locate_template_base().map_err(|missing| {
+                Located::in_file(
+                    forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
+                    seam.label,
+                )
+            })?;
+            let enums = forge::seam::enumerations(seam.parsed, seam.base_dir);
+            forge::generator::render_c11_seam_harness(
+                &template_base,
+                options,
+                seam.model,
+                seam.imports,
+                &enums,
+                target,
+            )
+            .map_err(|err| Located::in_file(err, seam.label))
+        },
+    )
 }
 
 /// Push the text of each document `imports` names, read from `base_dir`, by
@@ -3786,9 +3878,9 @@ fn push_below_documents(
 
 /// The Kani harness of `target`, an implementation of the seam at `path`
 /// (docs/adr/0170, D4, and the amendment of order step 3, items 1 and 3 to 7),
-/// the seam read as `read_seam_rust` reads it: expanded, parsed, held to every
-/// rule `generate` holds it to, its imports resolved as the Rust lane resolves
-/// them. `None` for a document that is no seam.
+/// the seam read as `read_seam` reads it for Rust: expanded, parsed, held to
+/// every rule `generate` holds it to, its imports resolved as the Rust lane
+/// resolves them. `None` for a document that is no seam.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn seam_harness_file(
     path: &Path,
@@ -3798,25 +3890,31 @@ pub fn seam_harness_file(
 ) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
 
-    read_seam_rust(path, include_dirs, options, |seam| {
-        let template_base = locate_template_base().map_err(|missing| {
-            Located::in_file(
-                forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
-                seam.label,
+    read_seam(
+        path,
+        include_dirs,
+        options,
+        generator::Language::Rust,
+        |seam| {
+            let template_base = locate_template_base().map_err(|missing| {
+                Located::in_file(
+                    forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
+                    seam.label,
+                )
+            })?;
+            let enums = forge::seam::enumerations(seam.parsed, seam.base_dir);
+            forge::generator::render_rust_seam_harness(
+                &template_base,
+                options,
+                seam.model,
+                seam.imports,
+                &enums,
+                target,
+                seam.below,
             )
-        })?;
-        let enums = forge::seam::enumerations(seam.parsed, seam.base_dir);
-        forge::generator::render_rust_seam_harness(
-            &template_base,
-            options,
-            seam.model,
-            seam.imports,
-            &enums,
-            target,
-            seam.below,
-        )
-        .map_err(|err| Located::in_file(err, seam.label))
-    })
+            .map_err(|err| Located::in_file(err, seam.label))
+        },
+    )
 }
 
 /// The Rust simulated world of the seam at `path` (docs/adr/0178, D6): an
@@ -3834,24 +3932,30 @@ pub fn seam_sim_world_file(
 ) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
 
-    read_seam_rust(path, include_dirs, options, |seam| {
-        let template_base = locate_template_base().map_err(|missing| {
-            Located::in_file(
-                forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
-                seam.label,
+    read_seam(
+        path,
+        include_dirs,
+        options,
+        generator::Language::Rust,
+        |seam| {
+            let template_base = locate_template_base().map_err(|missing| {
+                Located::in_file(
+                    forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
+                    seam.label,
+                )
+            })?;
+            let enums = forge::seam::enumerations(seam.parsed, seam.base_dir);
+            forge::generator::render_rust_seam_sim_world(
+                &template_base,
+                options,
+                seam.model,
+                seam.imports,
+                &enums,
+                seam.below,
             )
-        })?;
-        let enums = forge::seam::enumerations(seam.parsed, seam.base_dir);
-        forge::generator::render_rust_seam_sim_world(
-            &template_base,
-            options,
-            seam.model,
-            seam.imports,
-            &enums,
-            seam.below,
-        )
-        .map_err(|err| Located::in_file(err, seam.label))
-    })
+            .map_err(|err| Located::in_file(err, seam.label))
+        },
+    )
 }
 
 /// The name of the file the simulated world of the seam whose document is
@@ -3866,7 +3970,7 @@ pub fn seam_sim_world_name(document_name: &str) -> String {
 
 /// The Verus specification of `target`, an implementation of the pure seam
 /// at `path` (docs/adr/0170, D4, and the amendment in order step 7), the seam
-/// read as `read_seam_rust` reads it for its Kani harness. `None` for a
+/// read as `read_seam` reads it for its Kani harness. `None` for a
 /// document that is no seam; a seam that is not pure is refused.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn seam_verus_file(
@@ -3877,22 +3981,28 @@ pub fn seam_verus_file(
 ) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
 
-    read_seam_rust(path, include_dirs, options, |seam| {
-        let template_base = locate_template_base().map_err(|missing| {
-            Located::in_file(
-                forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
-                seam.label,
+    read_seam(
+        path,
+        include_dirs,
+        options,
+        generator::Language::Rust,
+        |seam| {
+            let template_base = locate_template_base().map_err(|missing| {
+                Located::in_file(
+                    forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
+                    seam.label,
+                )
+            })?;
+            forge::generator::render_rust_seam_verus(
+                &template_base,
+                options,
+                seam.model,
+                seam.imports,
+                target,
             )
-        })?;
-        forge::generator::render_rust_seam_verus(
-            &template_base,
-            options,
-            seam.model,
-            seam.imports,
-            target,
-        )
-        .map_err(|err| Located::in_file(err, seam.label))
-    })
+            .map_err(|err| Located::in_file(err, seam.label))
+        },
+    )
 }
 
 /// The roles of the elements of the codec at `path` — which a value presents and

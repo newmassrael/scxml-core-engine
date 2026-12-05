@@ -17,6 +17,12 @@
 //! docs/adr/0170, the amendment in order step 7), in Verus's dialect of
 //! specifications ([`Dialect::Verus`]). A form the translation does not know
 //! is refused by name (`generate/unsupported-feature`).
+//!
+//! The CBMC harness of a C11 body (`seam_harness_c11`, docs/adr/0170, the
+//! amendment of order step 4) reads the same contracts in C11 as CBMC reads it:
+//! an integer as `__int128`, a byte string as a view of its bytes and its
+//! length, two byte strings or two fixed arrays compared element by element,
+//! since C compares neither by `==`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,10 +45,21 @@ pub(super) const VERUS_QUOT: &str = "sce_quot";
 /// one [`VERUS_QUOT`]'s quotient leaves.
 pub(super) const VERUS_REM: &str = "sce_rem";
 
+/// The harness's view of a byte string in C11, its bytes and its length, made
+/// by this function of the harness (`forge/c/seam_harness.c.jinja2`).
+const C_VIEW: &str = "sce_seam_proof_view";
+/// The harness's function in C11 that answers whether two views hold the same
+/// bytes.
+const C_SAME_BYTES: &str = "sce_seam_proof_same_bytes";
+/// The harness's function in C11 that answers the view of a part of a view,
+/// asserting that the part lies within it.
+const C_SLICE: &str = "sce_seam_proof_slice";
+
 /// The language a contract is translated into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Dialect {
-    /// Rust that runs, in a harness or at a call: an integer read as `i128`.
+    /// Rust that runs, in a Kani harness or at a call: an integer read as
+    /// `i128`.
     Rust,
     /// Verus's specifications (docs/adr/0170, the amendment in order step 7):
     /// an integer read as `int`, the mathematical integers, so no operation
@@ -52,6 +69,12 @@ pub(super) enum Dialect {
     /// the fixed-width integers.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Verus,
+    /// C11 as CBMC reads it, for the harness of a C11 body (docs/adr/0170, the
+    /// amendment of order step 4): an integer read as `__int128`, a byte
+    /// string as the harness's view of it, and two byte strings or two fixed
+    /// arrays compared element by element, since C compares neither by `==`.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    C11,
 }
 
 /// What a contract's value is in the harness, which decides how a name of it
@@ -96,6 +119,7 @@ impl Shape {
     /// dialect has no translation of the shape.
     fn read(&self, place: String, dialect: Dialect) -> Option<String> {
         match (self, dialect) {
+            (_, Dialect::C11) => self.read_c11(place),
             (Shape::Int, Dialect::Rust) => Some(format!("({place} as i128)")),
             (Shape::Int, Dialect::Verus) => Some(format!("({place} as int)")),
             (Shape::Bytes, Dialect::Rust) => Some(format!("{place}.as_slice()")),
@@ -106,6 +130,77 @@ impl Shape {
             (Shape::Bytes | Shape::Text | Shape::List(_) | Shape::Handle, Dialect::Verus) => None,
         }
     }
+
+    /// The place `place` read as a value of this shape in C11; None for a
+    /// text, which C11 holds in a buffer its text begins and the harness makes
+    /// no value of (`render_seam_harness_c11` refuses a seam that holds one).
+    fn read_c11(&self, place: String) -> Option<String> {
+        match self {
+            Shape::Int => Some(format!("((__int128)({place}))")),
+            Shape::Bytes => Some(format!("{C_VIEW}(({place}).data, ({place}).len)")),
+            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle => Some(place),
+            Shape::Text => None,
+        }
+    }
+
+    /// Whether a value of this shape holds a text, itself or as an element.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn holds_text(&self) -> bool {
+        match self {
+            Shape::Text => true,
+            Shape::List(element) => element.holds_text(),
+            Shape::Bool | Shape::Int | Shape::Enum | Shape::Bytes | Shape::Handle => false,
+        }
+    }
+}
+
+/// Whether the C11 values `a` and `b` of `shape` are equal, each read as its
+/// shape is: a byte string by its bytes, a fixed array element by element, by
+/// a loop of its length whose index is named for `depth`, every other value
+/// by `==`. None where a text is compared, which C11 reads no value of
+/// ([`Shape::read_c11`]).
+fn c_equal(shape: &Shape, a: &str, b: &str, depth: usize) -> Option<String> {
+    match shape {
+        Shape::Bytes => Some(format!("{C_SAME_BYTES}({a}, {b})")),
+        Shape::List(element) => {
+            let index = format!("sce_seam_proof_i{depth}");
+            let same = format!("sce_seam_proof_same{depth}");
+            let left = element.read_c11(format!("({a}).items[{index}]"))?;
+            let right = element.read_c11(format!("({b}).items[{index}]"))?;
+            Some(format!(
+                "({{ bool {same} = true; for (size_t {index} = 0; {index} < sizeof ({a}).items / \
+                 sizeof ({a}).items[0]; ++{index}) {{ {same} = {same} && {}; }} {same}; }})",
+                c_equal(element, &left, &right, depth + 1)?
+            ))
+        }
+        Shape::Bool | Shape::Int | Shape::Enum | Shape::Handle => Some(format!("({a} == {b})")),
+        Shape::Text => None,
+    }
+}
+
+/// Whether the C11 places `a` and `b`, each a value of `shape`, hold the same
+/// value: what the harness of a C11 body asserts of a field its frame leaves
+/// out, and of the abstract state an init must make. None where they hold a
+/// text, which C11 reads no value of ([`Shape::read_c11`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn c_same(shape: &Shape, a: &str, b: &str) -> Option<String> {
+    c_equal(
+        shape,
+        &shape.read_c11(a.to_string())?,
+        &shape.read_c11(b.to_string())?,
+        0,
+    )
+}
+
+/// An integer as a C11 constant of `__int128`, which no decimal constant of C
+/// writes beyond 64 bits: None for one whose magnitude does not fit them.
+fn c_wide(value: i128) -> Option<String> {
+    let magnitude = u64::try_from(value.unsigned_abs()).ok()?;
+    Some(if value < 0 {
+        format!("(-((__int128){magnitude}ULL))")
+    } else {
+        format!("((__int128){magnitude}ULL)")
+    })
 }
 
 /// A name a contract reads: its Rust identifier and its shape.
@@ -174,9 +269,9 @@ impl<'r> Reading<'r> {
     }
 }
 
-/// The translation of a contract's condition into Rust, or into Verus's
-/// specifications. `enums` are the aliases of the seam's enumerations, whose
-/// variants a condition names.
+/// The translation of a contract's condition into Rust, into Verus's
+/// specifications, or into C11. `enums` are the aliases of the seam's
+/// enumerations, whose variants a condition names.
 pub(super) struct Translator<'t> {
     m: &'t SeamModel,
     l: &'t LangCtx,
@@ -232,7 +327,19 @@ impl<'t> Translator<'t> {
         })
     }
 
-    /// `clause` as one Rust condition.
+    /// The translation of the contracts of `m` into C11, its enumerations'
+    /// variants named as `l`, a C11 context, names them.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn c11(m: &'t SeamModel, l: &'t LangCtx, enums: &'t BTreeSet<String>) -> Self {
+        Self {
+            m,
+            l,
+            enums,
+            dialect: Dialect::C11,
+        }
+    }
+
+    /// `clause` as one condition of the translator's language.
     pub(super) fn condition(
         &self,
         clause: &ContractClause,
@@ -262,8 +369,8 @@ impl<'t> Translator<'t> {
         )
     }
 
-    /// `node` in Rust, the values the call changes read after it where `now`
-    /// says so, and before it inside `old`.
+    /// `node` in the translator's language, the values the call changes read
+    /// after it where `now` says so, and before it inside `old`.
     fn term(
         &self,
         node: &TypedExpr,
@@ -271,6 +378,7 @@ impl<'t> Translator<'t> {
         now: bool,
         cond: &str,
     ) -> Result<Term, ForgeError> {
+        let dialect = self.dialect;
         let named = |prefix: &str, name: &Named| -> Result<Term, ForgeError> {
             Ok(Term {
                 code: self.read(&name.shape, format!("{prefix}.{}", name.ident), node, cond)?,
@@ -282,15 +390,23 @@ impl<'t> Translator<'t> {
                 code: value.to_string(),
                 shape: Shape::Bool,
             }),
-            ExprKind::NumberLit(text) => match parse_int_literal(text) {
-                Some(value) => Ok(Term {
-                    code: match self.dialect {
-                        Dialect::Rust => format!("{value}i128"),
-                        Dialect::Verus => format!("({value} as int)"),
-                    },
+            ExprKind::NumberLit(text) => match (parse_int_literal(text), dialect) {
+                (Some(value), Dialect::Rust) => Ok(Term {
+                    code: format!("{value}i128"),
                     shape: Shape::Int,
                 }),
-                None => Err(self.untranslated(node, cond, "a number that is no integer")),
+                (Some(value), Dialect::Verus) => Ok(Term {
+                    code: format!("({value} as int)"),
+                    shape: Shape::Int,
+                }),
+                (Some(value), Dialect::C11) => match c_wide(value) {
+                    Some(code) => Ok(Term {
+                        code,
+                        shape: Shape::Int,
+                    }),
+                    None => Err(self.untranslated(node, cond, "a number wider than 64 bits")),
+                },
+                (None, _) => Err(self.untranslated(node, cond, "a number that is no integer")),
             },
             ExprKind::Ident(name) if name == RESULT => match &reading.result {
                 Some(shape) => Ok(Term {
@@ -363,13 +479,14 @@ impl<'t> Translator<'t> {
                     return Err(self.untranslated(node, cond, "the reading of one byte"));
                 };
                 let index = self.term(index, reading, now, cond)?;
+                let place = match dialect {
+                    Dialect::Rust | Dialect::Verus => {
+                        format!("{}[({}) as usize]", list.code, index.code)
+                    }
+                    Dialect::C11 => format!("({}).items[(size_t)({})]", list.code, index.code),
+                };
                 Ok(Term {
-                    code: self.read(
-                        &element,
-                        format!("{}[({}) as usize]", list.code, index.code),
-                        node,
-                        cond,
-                    )?,
+                    code: self.read(&element, place, node, cond)?,
                     shape: *element,
                 })
             }
@@ -379,25 +496,35 @@ impl<'t> Translator<'t> {
                 };
                 match (function.as_str(), args.as_slice()) {
                     (OLD, [value]) => self.term(value, reading, false, cond),
-                    (LEN | SLICE, _) if self.dialect == Dialect::Verus => {
+                    (LEN | SLICE, _) if dialect == Dialect::Verus => {
                         Err(self.untranslated(node, cond, "a byte string in Verus's specification"))
                     }
-                    (LEN, [value]) => Ok(Term {
-                        code: format!(
-                            "({}.len() as i128)",
-                            self.term(value, reading, now, cond)?.code
-                        ),
-                        shape: Shape::Int,
-                    }),
-                    (SLICE, [bytes, from, to]) => Ok(Term {
-                        code: format!(
-                            "(&{}[({}) as usize..({}) as usize])",
-                            self.term(bytes, reading, now, cond)?.code,
-                            self.term(from, reading, now, cond)?.code,
-                            self.term(to, reading, now, cond)?.code
-                        ),
-                        shape: Shape::Bytes,
-                    }),
+                    (LEN, [value]) => {
+                        let value = self.term(value, reading, now, cond)?.code;
+                        Ok(Term {
+                            code: match dialect {
+                                Dialect::Rust | Dialect::Verus => {
+                                    format!("({value}.len() as i128)")
+                                }
+                                Dialect::C11 => format!("((__int128)({value}).len)"),
+                            },
+                            shape: Shape::Int,
+                        })
+                    }
+                    (SLICE, [bytes, from, to]) => {
+                        let bytes = self.term(bytes, reading, now, cond)?.code;
+                        let from = self.term(from, reading, now, cond)?.code;
+                        let to = self.term(to, reading, now, cond)?.code;
+                        Ok(Term {
+                            code: match dialect {
+                                Dialect::Rust | Dialect::Verus => {
+                                    format!("(&{bytes}[({from}) as usize..({to}) as usize])")
+                                }
+                                Dialect::C11 => format!("{C_SLICE}({bytes}, {from}, {to})"),
+                            },
+                            shape: Shape::Bytes,
+                        })
+                    }
                     _ => Err(self.untranslated(node, cond, &format!("the call `{function}`"))),
                 }
             }
@@ -450,14 +577,32 @@ impl<'t> Translator<'t> {
                         return Err(self.untranslated(node, cond, &format!("`{}`", other.token())));
                     }
                 };
-                Ok(Term {
-                    code: format!(
-                        "({} {symbol} {})",
-                        self.term(left, reading, now, cond)?.code,
-                        self.term(right, reading, now, cond)?.code
+                let left = self.term(left, reading, now, cond)?;
+                let right = self.term(right, reading, now, cond)?;
+                // C11 compares neither two byte strings nor two fixed arrays by
+                // `==`, and orders neither.
+                let whole = matches!(left.shape, Shape::Bytes | Shape::List(_));
+                let code = match (dialect, op) {
+                    (Dialect::C11, BinOp::StrictEq) if whole => {
+                        c_equal(&left.shape, &left.code, &right.code, 0)
+                            .ok_or_else(|| self.untranslated(node, cond, "a comparison of texts"))?
+                    }
+                    (Dialect::C11, BinOp::StrictNeq) if whole => format!(
+                        "(!{})",
+                        c_equal(&left.shape, &left.code, &right.code, 0).ok_or_else(
+                            || self.untranslated(node, cond, "a comparison of texts")
+                        )?
                     ),
-                    shape,
-                })
+                    (Dialect::C11, BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq) if whole => {
+                        return Err(self.untranslated(
+                            node,
+                            cond,
+                            "the order of two byte strings or two fixed arrays",
+                        ));
+                    }
+                    _ => format!("({} {symbol} {})", left.code, right.code),
+                };
+                Ok(Term { code, shape })
             }
             ExprKind::Conditional {
                 condition,
@@ -468,10 +613,16 @@ impl<'t> Translator<'t> {
                 let consequent = self.term(consequent, reading, now, cond)?;
                 let alternate = self.term(alternate, reading, now, cond)?;
                 Ok(Term {
-                    code: format!(
-                        "(if {} {{ {} }} else {{ {} }})",
-                        condition.code, consequent.code, alternate.code
-                    ),
+                    code: match dialect {
+                        Dialect::Rust | Dialect::Verus => format!(
+                            "(if {} {{ {} }} else {{ {} }})",
+                            condition.code, consequent.code, alternate.code
+                        ),
+                        Dialect::C11 => format!(
+                            "(({}) ? ({}) : ({}))",
+                            condition.code, consequent.code, alternate.code
+                        ),
+                    },
                     shape: consequent.shape,
                 })
             }

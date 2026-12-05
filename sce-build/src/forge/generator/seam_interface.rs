@@ -18,7 +18,7 @@
 //! | the operations | the trait `<Seam><W>`, `init` among them | `<seam>_init` and `<seam>_<operation>` |
 //! | the abstract state | the struct `<Seam>State` | `<seam>_state_t` |
 //! | the abstraction | the trait `<Seam>Abstraction` | `<seam>_abstract` and `<seam>_invariant` |
-//! | the checked call | `<Seam>Calls`, `<Seam>Caller` and `<Seam>Fault` | (docs/adr/0170, order step 4) |
+//! | the checked call | `<Seam>Calls`, `<Seam>Caller` and `<Seam>Fault` | none: the amendment of order step 4 of docs/adr/0170 records what remains |
 //!
 //! A handle is an abstract type (Mitchell and Plotkin, "Abstract types have
 //! existential type", 1988): the world chooses its representation, and a body,
@@ -643,6 +643,66 @@ pub(crate) fn seam_rust_names(
     }
 }
 
+/// The names of the C11 header of a seam that the rule reads a C11 body by
+/// (docs/adr/0170, the amendment of order step 4): each spelled here as the
+/// header spells it, so the header and its reader spell it once.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeamCNames {
+    /// `<seam>`, the start of every name of the header.
+    pub prefix: String,
+    /// `<seam>_world_<call>`, one per call: the functions of the world a body
+    /// calls and never defines.
+    pub world_calls: Vec<String>,
+    /// The functions a body defines: `<seam>_init` where the seam has an init,
+    /// each `<seam>_<operation>`, `<seam>_abstract` where it has an abstract
+    /// state, and `<seam>_invariant`.
+    pub defined: Vec<String>,
+    /// The functions the header defines itself: `<seam>_initial_state` where
+    /// the seam has an abstract state, and the function that fills each byte
+    /// string the seam holds from the runtime's view of bytes, its buffer's
+    /// and, where the document names its bound by a limit, its own.
+    pub header: Vec<String>,
+}
+
+/// The names of the C11 header of `m` a reader of a body reads it by.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn seam_c_names(m: &SeamModel) -> SeamCNames {
+    let names = CNames::of(m);
+    let p = names.prefix();
+    let mut defined: Vec<String> = m.init.iter().map(|_| format!("{p}_init")).collect();
+    defined.extend(
+        m.operations
+            .iter()
+            .map(|op| format!("{p}_{}", snake(&op.name))),
+    );
+    let mut header = Vec::new();
+    if !m.state.is_empty() {
+        defined.push(format!("{p}_abstract"));
+        header.push(format!("{p}_initial_state"));
+    }
+    for bound in byte_bounds(m) {
+        header.push(crate::forge::static_lowering::c_bytes_storage_of(bound.max));
+        if bound.limit.is_some() {
+            header.push(names.bytes_of(&bound));
+        }
+    }
+    header.sort();
+    header.dedup();
+    defined.push(format!("{p}_invariant"));
+    SeamCNames {
+        prefix: p.to_string(),
+        world_calls: m
+            .world
+            .calls
+            .iter()
+            .map(|call| format!("{p}_world_{}", snake(&call.name)))
+            .collect(),
+        defined,
+        header,
+    }
+}
+
 /// The module that seals `<Seam>Calls`, so that the checked caller is its one
 /// implementation (docs/adr/0170, the amendment of order step 6, item 7).
 const SEALED_MODULE: &str = "sce_sealed";
@@ -1001,15 +1061,21 @@ pub(super) fn render_seam_rust(
 
 /// The C names of the interface of the seam `m`, every one carrying the
 /// document's name, since C has no namespace to put them in.
-struct CNames {
+pub(super) struct CNames {
     prefix: String,
 }
 
 impl CNames {
-    fn of(m: &SeamModel) -> Self {
+    pub(super) fn of(m: &SeamModel) -> Self {
         Self {
             prefix: snake(&m.name),
         }
+    }
+
+    /// `<seam>`, the start of every name of the header.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn prefix(&self) -> &str {
+        &self.prefix
     }
 
     /// The struct a fixed array of `elem` and `bound` elements is held in,
@@ -1028,7 +1094,7 @@ impl CNames {
     }
 
     /// The C type of a value of `ty`.
-    fn value(&self, l: &LangCtx, ty: &ValueType) -> String {
+    pub(super) fn value(&self, l: &LangCtx, ty: &ValueType) -> String {
         match ty {
             TypeOf::Scalar(scalar) => l.type_name(scalar).into_owned(),
             TypeOf::Bytes { max } => {
@@ -1098,7 +1164,7 @@ impl CNames {
     }
 
     /// The C type of a slot of `ty`, a result or a field.
-    fn slot(&self, l: &LangCtx, ty: &SeamType) -> String {
+    pub(super) fn slot(&self, l: &LangCtx, ty: &SeamType) -> String {
         match ty {
             SeamType::Value(value) => self.value(l, value),
             SeamType::Handle { handle } => self.handle(handle),
@@ -1118,7 +1184,7 @@ impl CNames {
     }
 
     /// A literal of `ty`, as an initializer writes it.
-    fn literal(&self, l: &LangCtx, literal: &SeamLiteral, ty: &ValueType) -> String {
+    pub(super) fn literal(&self, l: &LangCtx, literal: &SeamLiteral, ty: &ValueType) -> String {
         match (literal, ty) {
             (SeamLiteral::Bool(value), _) => value.to_string(),
             (SeamLiteral::Int(value), TypeOf::Scalar(scalar)) => c_integer(*value, scalar),
@@ -1145,7 +1211,7 @@ impl CNames {
 
     /// The parameters of a function after its receiver and its world, each
     /// taken in `scope`.
-    fn params(
+    pub(super) fn params(
         &self,
         l: &LangCtx,
         params: &[SeamParam],
@@ -1202,9 +1268,9 @@ pub(super) fn render_seam_c11(
             m,
             format!(
                 "the seam below imported as `{}` is a world call of this seam through its \
-                 checked caller, which the C11 interface does not have until order step 4 of \
-                 docs/adr/0170 gives C11 the checked call; a seam above another is generated \
-                 for Rust",
+                 checked caller, which the C11 interface does not have (docs/adr/0170, the \
+                 amendment of order step 4, records what remains of it); a seam above another \
+                 is generated for Rust",
                 below.alias
             ),
         ));
