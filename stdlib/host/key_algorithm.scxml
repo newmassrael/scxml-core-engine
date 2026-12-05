@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/host/key_algorithm.scxml — the algorithm of a key a document imports
+  into its host's key ring (docs/SCE_HOST_FEATURES.md, "Keys"), the field
+  `algorithm` of key_import_request.scxml. Each is the algorithm of one use,
+  which the request does not name, since the algorithm fixes it:
+
+  - `hmac_sha256`: an HMAC-SHA-256 key, which tags and verifies;
+  - `hmac_sha1`: an HMAC-SHA-1 key, which tags and verifies. SHA-1 is named
+    nowhere else: it is the hash of HMAC under a key shared with a party that
+    computes nothing else (an authenticator of one-time passwords, RFC 4226),
+    and never a digest of its own.
+
+  The algorithm is the key's for its life: no request that uses the key names
+  it. A request carries the value as its name, which the host reads.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="key_algorithm" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="hmac_sha256" value="0"/>
+      <sce:variant name="hmac_sha1" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
