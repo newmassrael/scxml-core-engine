@@ -2302,8 +2302,9 @@ pub enum ValidationError {
     /// whose two bounds the normal forms decide neither way: they are not
     /// equal, the place's is not the value's plus a natural, and the value is
     /// no number at most the place's least value. `site` is where the value
-    /// is held to the place, `value` its bound (the record's `actual`) and
-    /// `place` the place's (its `expected`).
+    /// is held to the place, `value` its bound (the record's `actual`, where
+    /// the record is placed at no attribute whose text it reports) and `place`
+    /// the place's (its `expected`).
     ///
     /// Wire code: `bound-expr/not-comparable`.
     #[error(
