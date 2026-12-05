@@ -206,18 +206,35 @@ pub struct SymbolicDecl {
 }
 
 impl TraceDecl {
-    /// The run as the checkers are given it, its trace module written by
-    /// `written` over the module it extends.
-    fn judging<'a>(&'a self, written: &'a dyn Fn(&str) -> String) -> Judging<'a> {
+    /// The run `trace` as the checkers are given it, its trace module written
+    /// by `written` over the module it extends.
+    fn judging<'a>(&'a self, trace: &RunTrace, written: &'a dyn Fn(&str) -> String) -> Judging<'a> {
         Judging {
             module: &self.module,
             config: &self.config,
             outside: self.outside.as_deref(),
             symbolic: self.symbolic.as_ref(),
-            max_outside: None,
+            max_outside: self.arrivals(trace),
             suffix: "Trace",
             written,
         }
+    }
+
+    /// The most events that come from outside the run `trace`, which the
+    /// judge gives the model as `MaxOutside` where the declaration states
+    /// events from outside, as it gives an observed run its receives
+    /// (docs/adr/0190, D2): one for each of the run's external steps, each an
+    /// event that arrived or a delayed send that came due, so a run of any
+    /// length is judged under the configuration a model's own runs are. None
+    /// where it states none, and the configuration's `MaxOutside` judges it.
+    fn arrivals(&self, trace: &RunTrace) -> Option<usize> {
+        self.outside.as_ref().map(|_| {
+            trace
+                .steps
+                .iter()
+                .filter(|step| matches!(step, Step::External { .. }))
+                .count()
+        })
     }
 }
 
@@ -1708,7 +1725,7 @@ fn alone_reaches(
     stop: usize,
 ) -> Result<(Result<bool, i32>, String), FormalError> {
     let written = |module: &str| trace_module_to(module, plan.trace, plan.steps, stop);
-    let judging = plan.decl.judging(&written);
+    let judging = plan.decl.judging(plan.trace, &written);
     let (module, extra, constants, length) = symbolic_run(judging, config_text, plan.length);
     let answer = apalache::run(&apalache::Run {
         tools: plan.symbolic,
@@ -1972,7 +1989,7 @@ fn judge_recorded(
         }
     };
     let module_of = |module: &str| trace_module(module, trace, steps);
-    let judging = decl.judging(&module_of);
+    let judging = decl.judging(trace, &module_of);
     if past_tlc {
         let plan = AlonePlan {
             symbolic,
@@ -2047,7 +2064,7 @@ fn check_recorded(
                 symbolic,
                 resources.memory,
                 dir,
-                decl.judging(&module_of),
+                decl.judging(&trace, &module_of),
                 &output,
             )?
             .map(|(why, printed)| {
@@ -2529,7 +2546,8 @@ mod tests {
         .expect("a declaration");
         let values = values_of(&trace);
         let written = |module: &str| trace_module(module, &trace, &values);
-        let (carried, extra, config) = trace_run(decl.judging(&written), "M", "M.cfg", CONFIG);
+        let (carried, extra, config) =
+            trace_run(decl.judging(&trace, &written), "M", "M.cfg", CONFIG);
         assert_eq!(carried, "M_OutsideTrace");
         let names: Vec<&str> = extra.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["M_OutsideTrace.tla", "M_Outside.tla"]);
@@ -2550,7 +2568,8 @@ mod tests {
             "{config}"
         );
         decl.outside = None;
-        let (carried, extra, config) = trace_run(decl.judging(&written), "M", "M.cfg", CONFIG);
+        let (carried, extra, config) =
+            trace_run(decl.judging(&trace, &written), "M", "M.cfg", CONFIG);
         assert_eq!(carried, "MTrace");
         assert_eq!(extra.len(), 1);
         assert_eq!(config, trace_config(CONFIG));
@@ -3017,7 +3036,8 @@ mod tests {
         .expect("a declaration");
         let values = values_of(&trace);
         let written = |module: &str| trace_module(module, &trace, &values);
-        let (module, extra, constants, length) = symbolic_run(decl.judging(&written), CONFIG, 2);
+        let (module, extra, constants, length) =
+            symbolic_run(decl.judging(&trace, &written), CONFIG, 2);
         assert_eq!(module, "MTrace");
         assert_eq!(extra.len(), 1);
         assert_eq!(length, 2);
@@ -3027,7 +3047,7 @@ mod tests {
             "symbolic": {"module": "MFlat", "config": "MFlat.cfg"}, "altered": [],
         }))
         .expect("a declaration");
-        let (module, extra, _, _) = symbolic_run(over.judging(&written), CONFIG, 2);
+        let (module, extra, _, _) = symbolic_run(over.judging(&trace, &written), CONFIG, 2);
         assert_eq!(module, "MFlatTrace");
         assert_eq!(extra.len(), 1);
         assert!(extra[0].1.contains("EXTENDS MFlat\n"), "{}", extra[0].1);
@@ -3453,7 +3473,34 @@ mod tests {
         .expect("a declaration");
         let values = values_of(&trace);
         let written = |module: &str| trace_module(module, &trace, &values);
-        let (_, _, config) = trace_run(recorded.judging(&written), "M", "M.cfg", CONFIG);
+        let (_, _, config) = trace_run(recorded.judging(&trace, &written), "M", "M.cfg", CONFIG);
+        assert!(config.contains("\n    MaxOutside = 0\n"), "{config}");
+    }
+
+    /// docs/adr/0190, D2, as a recorded run takes it: a run whose declaration
+    /// states events from outside is given as many as it has external steps,
+    /// whatever its configuration gives, and one that states none keeps the
+    /// configuration's. Turns red if a recorded run of more events than its
+    /// model's configuration allows is judged under that bound.
+    #[test]
+    fn a_recorded_run_with_events_from_outside_is_given_as_many_as_it_took() {
+        let taken = RUN.replace(r#""kind": "internal""#, r#""kind": "external""#);
+        let trace = RunTrace::from_json(&taken).expect("a run");
+        let decl: TraceDecl = serde_json::from_value(json!({
+            "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg",
+            "outside": ["go.on"], "altered": [],
+        }))
+        .expect("a declaration");
+        assert_eq!(decl.arrivals(&trace), Some(1));
+        let written = |module: &str| format!("---- MODULE {module}Trace ----\n====\n");
+        let (_, _, config) = trace_run(decl.judging(&trace, &written), "M", "M.cfg", CONFIG);
+        assert!(config.contains("\n    MaxOutside = 1\n"), "{config}");
+        let unstated: TraceDecl = serde_json::from_value(json!({
+            "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg", "altered": [],
+        }))
+        .expect("a declaration");
+        assert_eq!(unstated.arrivals(&trace), None);
+        let (_, _, config) = trace_run(unstated.judging(&trace, &written), "M", "M.cfg", CONFIG);
         assert!(config.contains("\n    MaxOutside = 0\n"), "{config}");
     }
 
