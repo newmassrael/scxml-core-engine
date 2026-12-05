@@ -35,6 +35,21 @@
 //!   scan, and every viewer, the viewer's rows there are the same over two
 //!   contents whose [`vis`] of that viewer are the same. It is proved by
 //!   induction on the plan, the operator's position (D7).
+//! - T3 ([`lemma_t3`], docs/adr/0194, D9): the selection a parameter makes of
+//!   its column ([`part`]) commutes with every operator after it the rule of
+//!   [`lets_pass`] admits: one that gives rows of each row, each holding the
+//!   row's value of the column ([`flat`]), and a group whose by holds the
+//!   column and one of whose fields gives it ([`grouped`]). So the part of the
+//!   lifted plan keyed by a value is the plan with the value in place. The
+//!   reference evaluator's `page.rs` includes this file as well, and its
+//!   `passes` is the rule the build's check holds a plan to.
+//! - T4 ([`lemma_t4`]): a walk of pages, each read after the last seek key of
+//!   the one before ([`walk`]), reads keys strictly ascending across the walk,
+//!   and every key in every content of the walk exactly once. It rests on the
+//!   seek keys of a binding being strictly ascending, which the seek key's
+//!   holding the result's key makes so ([`lemma_seek_key_tells_rows_apart`]),
+//!   and on each read's limit being 1 at least. [`lemma_seek_begins_the_page`]
+//!   says the descent `first_after` begins the page this specification reads.
 
 use vstd::prelude::*;
 
@@ -330,6 +345,980 @@ pub proof fn lemma_one_partition(parts: Seq<Seq<Row>>, k: int)
 {
     assert(gather(parts, k, k) == Seq::<Row>::empty());
     assert(gather(parts, k, k + 1) =~= parts[k]);
+}
+
+
+// docs/adr/0194: a view's parameters, which a lookup and a seek bound keep, and
+// its pages.
+
+/// What an operator after a lookup's selection is to the lookup's column, as the
+/// check of a plan reads it (docs/adr/0194, D3): one that gives, of each row of
+/// its input, rows that each hold the column's value where `gives` says so (a
+/// filter, a join, a where, a select, an order); or a group, whose by holds the
+/// column where `holds` says so and one of whose fields gives it where `gives`
+/// says so.
+pub enum Pass {
+    Each { gives: bool },
+    Group { holds: bool, gives: bool },
+}
+
+/// Whether a lookup's column passes the operator `pass` reads: T3 is of plans
+/// whose every operator after the selection it lets pass.
+pub open spec fn lets_pass(pass: Pass) -> bool {
+    match pass {
+        Pass::Each { gives } => gives,
+        Pass::Group { holds, gives } => holds && gives,
+    }
+}
+
+/// The rows of `rows` whose column `c` holds a value `keep` keeps, in their
+/// order: the selection a lookup makes, `keep` the equality with its value, or a
+/// seek bound's, `keep` its comparison (docs/adr/0194, D2).
+pub open spec fn part(rows: Seq<Row>, c: int, keep: spec_fn(int) -> bool) -> Seq<Row>
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        rows
+    } else {
+        let rest = part(rows.drop_last(), c, keep);
+        if keep(rows.last()[c]) {
+            rest.push(rows.last())
+        } else {
+            rest
+        }
+    }
+}
+
+/// The rows the operator at `i`, which gives rows of each row of its input,
+/// gives of `rows`: each row's, `each(i, row)`, one after another.
+pub open spec fn flat(rows: Seq<Row>, each: spec_fn(int, Row) -> Seq<Row>, i: int) -> Seq<Row>
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        Seq::empty()
+    } else {
+        flat(rows.drop_last(), each, i) + each(i, rows.last())
+    }
+}
+
+/// The values of the by of the group at `i` over `rows`, each once, in the
+/// order of the first row of each.
+pub open spec fn group_keys(rows: Seq<Row>, key_of: spec_fn(int, Row) -> Row, i: int) -> Seq<Row>
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        Seq::empty()
+    } else {
+        let held = group_keys(rows.drop_last(), key_of, i);
+        if held.contains(key_of(i, rows.last())) {
+            held
+        } else {
+            held.push(key_of(i, rows.last()))
+        }
+    }
+}
+
+/// The rows of `rows` the group at `i` keys by `key`, in their order.
+pub open spec fn members(rows: Seq<Row>, key_of: spec_fn(int, Row) -> Row, i: int, key: Row) -> Seq<Row>
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        rows
+    } else {
+        let rest = members(rows.drop_last(), key_of, i, key);
+        if key_of(i, rows.last()) == key {
+            rest.push(rows.last())
+        } else {
+            rest
+        }
+    }
+}
+
+/// The row the group at `i` gives of the rows of each key of `keys`.
+pub open spec fn outs(
+    rows: Seq<Row>,
+    keys: Seq<Row>,
+    key_of: spec_fn(int, Row) -> Row,
+    give: spec_fn(int, Seq<Row>) -> Row,
+    i: int,
+) -> Seq<Row>
+    decreases keys.len(),
+{
+    if keys.len() == 0 {
+        Seq::empty()
+    } else {
+        outs(rows, keys.drop_last(), key_of, give, i).push(give(i, members(rows, key_of, i, keys.last())))
+    }
+}
+
+/// The rows the group at `i` gives of `rows`: one for each value of its by.
+pub open spec fn grouped(
+    rows: Seq<Row>,
+    key_of: spec_fn(int, Row) -> Row,
+    give: spec_fn(int, Seq<Row>) -> Row,
+    i: int,
+) -> Seq<Row> {
+    outs(rows, group_keys(rows, key_of, i), key_of, give, i)
+}
+
+/// The rows of the first `n` operators after a lookup's selection over `rows`,
+/// each of the kind `pass` names.
+pub open spec fn run(
+    n: int,
+    pass: spec_fn(int) -> Pass,
+    rows: Seq<Row>,
+    each: spec_fn(int, Row) -> Seq<Row>,
+    key_of: spec_fn(int, Row) -> Row,
+    give: spec_fn(int, Seq<Row>) -> Row,
+) -> Seq<Row>
+    decreases n,
+{
+    if n <= 0 {
+        rows
+    } else {
+        let read = run(n - 1, pass, rows, each, key_of, give);
+        match pass(n - 1) {
+            Pass::Each { .. } => flat(read, each, n - 1),
+            Pass::Group { .. } => grouped(read, key_of, give, n - 1),
+        }
+    }
+}
+
+/// What the operator at `i` does to the column, at `c` in a row of its input
+/// and at `d` in a row it gives, as `pass` says it does: each row it gives of a
+/// row holds the row's value of the column; and, for a group, the value at
+/// `held` of a row's key is the row's value of the column, and the row it gives
+/// of a key's rows holds the first's value of the column.
+pub open spec fn carries_at(
+    pass: Pass,
+    i: int,
+    c: int,
+    d: int,
+    held: int,
+    each: spec_fn(int, Row) -> Seq<Row>,
+    key_of: spec_fn(int, Row) -> Row,
+    give: spec_fn(int, Seq<Row>) -> Row,
+) -> bool {
+    match pass {
+        Pass::Each { gives } => gives ==> forall|x: Row, j: int|
+            0 <= j < each(i, x).len() ==> (#[trigger] each(i, x)[j])[d] == x[c],
+        Pass::Group { holds, gives } => {
+            &&& holds ==> forall|r: Row| (#[trigger] key_of(i, r))[held] == r[c]
+            &&& gives ==> forall|ms: Seq<Row>|
+                ms.len() > 0 ==> (#[trigger] give(i, ms))[d] == ms[0][c]
+        },
+    }
+}
+
+/// A sequence with one more value holds what it held and that value.
+pub proof fn lemma_push_contains<A>(s: Seq<A>, v: A, y: A)
+    ensures
+        s.push(v).contains(y) == (s.contains(y) || v == y),
+{
+    if s.contains(y) {
+        let k = choose|k: int| 0 <= k < s.len() && s[k] == y;
+        assert(s.push(v)[k] == y);
+        assert(s.push(v).contains(y));
+    }
+    if v == y {
+        assert(s.push(v)[s.len() as int] == y);
+        assert(s.push(v).contains(y));
+    }
+    if s.push(v).contains(y) {
+        let k = choose|k: int| 0 <= k < s.push(v).len() && s.push(v)[k] == y;
+        if k < s.len() {
+            assert(s[k] == y);
+            assert(s.contains(y));
+        }
+    }
+}
+
+/// A selection of the rows of two relations, one after the other, is the
+/// selection of each, one after the other.
+pub proof fn lemma_part_add(a: Seq<Row>, b: Seq<Row>, c: int, keep: spec_fn(int) -> bool)
+    ensures
+        part(a + b, c, keep) == part(a, c, keep) + part(b, c, keep),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(part(a, c, keep) + part(b, c, keep) =~= part(a, c, keep));
+    } else {
+        lemma_part_add(a, b.drop_last(), c, keep);
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        let pa = part(a, c, keep);
+        let pb = part(b.drop_last(), c, keep);
+        assert((pa + pb).push(b.last()) =~= pa + pb.push(b.last()));
+    }
+}
+
+/// The selection of rows that all hold `v` in the column keeps all or none.
+pub proof fn lemma_part_constant(ys: Seq<Row>, c: int, v: int, keep: spec_fn(int) -> bool)
+    requires
+        forall|j: int| 0 <= j < ys.len() ==> (#[trigger] ys[j])[c] == v,
+    ensures
+        part(ys, c, keep) == if keep(v) {
+            ys
+        } else {
+            Seq::<Row>::empty()
+        },
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(ys =~= Seq::<Row>::empty());
+    } else {
+        let init = ys.drop_last();
+        assert forall|j: int| 0 <= j < init.len() implies (#[trigger] init[j])[c] == v by {
+            assert(init[j] == ys[j]);
+        }
+        lemma_part_constant(init, c, v, keep);
+        assert(ys[ys.len() - 1][c] == v);
+        assert(init.push(ys.last()) =~= ys);
+    }
+}
+
+/// T3 for an operator that gives rows of each row: the selection commutes with
+/// it, since each row it gives holds the value of the row it is given.
+pub proof fn lemma_flat_part(
+    rows: Seq<Row>,
+    each: spec_fn(int, Row) -> Seq<Row>,
+    i: int,
+    c: int,
+    d: int,
+    keep: spec_fn(int) -> bool,
+)
+    requires
+        forall|x: Row, j: int| 0 <= j < each(i, x).len() ==> (#[trigger] each(i, x)[j])[d] == x[c],
+    ensures
+        part(flat(rows, each, i), d, keep) == flat(part(rows, c, keep), each, i),
+    decreases rows.len(),
+{
+    if rows.len() > 0 {
+        let init = rows.drop_last();
+        let x = rows.last();
+        lemma_flat_part(init, each, i, c, d, keep);
+        lemma_part_add(flat(init, each, i), each(i, x), d, keep);
+        assert forall|j: int| 0 <= j < each(i, x).len() implies (#[trigger] each(i, x)[j])[d] == x[c] by {}
+        lemma_part_constant(each(i, x), d, x[c], keep);
+        let pi = part(init, c, keep);
+        if keep(x[c]) {
+            assert(pi.push(x).drop_last() =~= pi);
+            assert(pi.push(x).last() == x);
+        } else {
+            assert(flat(pi, each, i) + Seq::<Row>::empty() =~= flat(pi, each, i));
+        }
+    }
+}
+
+/// Every row of a key's rows is keyed by it.
+pub proof fn lemma_members_key(rows: Seq<Row>, key_of: spec_fn(int, Row) -> Row, i: int, key: Row)
+    ensures
+        forall|j: int|
+            0 <= j < members(rows, key_of, i, key).len() ==> key_of(i, #[trigger] members(rows, key_of, i, key)[j]) == key,
+    decreases rows.len(),
+{
+    if rows.len() > 0 {
+        lemma_members_key(rows.drop_last(), key_of, i, key);
+        let rest = members(rows.drop_last(), key_of, i, key);
+        let x = rows.last();
+        if key_of(i, x) == key {
+            assert forall|j: int| 0 <= j < rest.push(x).len() implies key_of(i, #[trigger] rest.push(x)[j]) == key by {
+                if j < rest.len() {
+                    assert(rest.push(x)[j] == rest[j]);
+                }
+            }
+        }
+    }
+}
+
+/// A key the group gives has a row.
+pub proof fn lemma_members_nonempty(rows: Seq<Row>, key_of: spec_fn(int, Row) -> Row, i: int, key: Row)
+    requires
+        group_keys(rows, key_of, i).contains(key),
+    ensures
+        members(rows, key_of, i, key).len() > 0,
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        assert(!Seq::<Row>::empty().contains(key));
+    } else {
+        let init = rows.drop_last();
+        let x = rows.last();
+        let held = group_keys(init, key_of, i);
+        lemma_push_contains(held, key_of(i, x), key);
+        if held.contains(key) {
+            lemma_members_nonempty(init, key_of, i, key);
+        }
+    }
+}
+
+/// A key of a group whose by holds the column, of a value the selection keeps,
+/// has the same rows before and after the selection.
+pub proof fn lemma_members_part(
+    rows: Seq<Row>,
+    key_of: spec_fn(int, Row) -> Row,
+    i: int,
+    c: int,
+    held: int,
+    keep: spec_fn(int) -> bool,
+    key: Row,
+)
+    requires
+        forall|r: Row| (#[trigger] key_of(i, r))[held] == r[c],
+        keep(key[held]),
+    ensures
+        members(part(rows, c, keep), key_of, i, key) == members(rows, key_of, i, key),
+    decreases rows.len(),
+{
+    if rows.len() > 0 {
+        let init = rows.drop_last();
+        let x = rows.last();
+        lemma_members_part(init, key_of, i, c, held, keep, key);
+        let pi = part(init, c, keep);
+        assert(key_of(i, x)[held] == x[c]);
+        if keep(x[c]) {
+            assert(pi.push(x).drop_last() =~= pi);
+            assert(pi.push(x).last() == x);
+        }
+    }
+}
+
+/// A selection holds a value where what it selects of holds it and keeps it.
+pub proof fn lemma_part_contains(ks: Seq<Row>, h: int, keep: spec_fn(int) -> bool, y: Row)
+    ensures
+        part(ks, h, keep).contains(y) == (ks.contains(y) && keep(y[h])),
+    decreases ks.len(),
+{
+    if ks.len() == 0 {
+        assert(!ks.contains(y));
+    } else {
+        let init = ks.drop_last();
+        let x = ks.last();
+        lemma_part_contains(init, h, keep, y);
+        assert(init.push(x) =~= ks);
+        lemma_push_contains(init, x, y);
+        lemma_push_contains(part(init, h, keep), x, y);
+    }
+}
+
+/// The keys of a group of the selected rows are the selection of its keys, by
+/// the value of the column the by holds.
+pub proof fn lemma_keys_part(
+    rows: Seq<Row>,
+    key_of: spec_fn(int, Row) -> Row,
+    i: int,
+    c: int,
+    held: int,
+    keep: spec_fn(int) -> bool,
+)
+    requires
+        forall|r: Row| (#[trigger] key_of(i, r))[held] == r[c],
+    ensures
+        group_keys(part(rows, c, keep), key_of, i) == part(group_keys(rows, key_of, i), held, keep),
+    decreases rows.len(),
+{
+    if rows.len() > 0 {
+        let init = rows.drop_last();
+        let x = rows.last();
+        let kx = key_of(i, x);
+        lemma_keys_part(init, key_of, i, c, held, keep);
+        let ks = group_keys(init, key_of, i);
+        let pi = part(init, c, keep);
+        assert(kx[held] == x[c]);
+        lemma_part_contains(ks, held, keep, kx);
+        assert(ks.push(kx).drop_last() =~= ks);
+        assert(ks.push(kx).last() == kx);
+        if keep(x[c]) {
+            assert(pi.push(x).drop_last() =~= pi);
+            assert(pi.push(x).last() == x);
+        }
+    }
+}
+
+/// T3 for a group's rows of keys `keys`, each a key of the group: the selection
+/// of what it gives is what it gives of the selection's keys.
+pub proof fn lemma_outs_part(
+    rows: Seq<Row>,
+    keys: Seq<Row>,
+    key_of: spec_fn(int, Row) -> Row,
+    give: spec_fn(int, Seq<Row>) -> Row,
+    i: int,
+    c: int,
+    d: int,
+    held: int,
+    keep: spec_fn(int) -> bool,
+)
+    requires
+        forall|r: Row| (#[trigger] key_of(i, r))[held] == r[c],
+        forall|ms: Seq<Row>| ms.len() > 0 ==> (#[trigger] give(i, ms))[d] == ms[0][c],
+        forall|j: int| 0 <= j < keys.len() ==> group_keys(rows, key_of, i).contains(#[trigger] keys[j]),
+    ensures
+        part(outs(rows, keys, key_of, give, i), d, keep) == outs(
+            part(rows, c, keep),
+            part(keys, held, keep),
+            key_of,
+            give,
+            i,
+        ),
+    decreases keys.len(),
+{
+    if keys.len() > 0 {
+        let k0 = keys.drop_last();
+        let k = keys.last();
+        assert forall|j: int| 0 <= j < k0.len() implies group_keys(rows, key_of, i).contains(#[trigger] k0[j]) by {
+            assert(k0[j] == keys[j]);
+        }
+        lemma_outs_part(rows, k0, key_of, give, i, c, d, held, keep);
+        assert(group_keys(rows, key_of, i).contains(keys[keys.len() - 1]));
+        lemma_members_nonempty(rows, key_of, i, k);
+        lemma_members_key(rows, key_of, i, k);
+        let ms = members(rows, key_of, i, k);
+        assert(key_of(i, ms[0]) == k);
+        assert(key_of(i, ms[0])[held] == ms[0][c]);
+        let o = give(i, ms);
+        assert(o[d] == k[held]);
+        let po = outs(rows, k0, key_of, give, i);
+        assert(po.push(o).drop_last() =~= po);
+        assert(po.push(o).last() == o);
+        let pk = part(k0, held, keep);
+        if keep(k[held]) {
+            lemma_members_part(rows, key_of, i, c, held, keep, k);
+            assert(pk.push(k).drop_last() =~= pk);
+            assert(pk.push(k).last() == k);
+        }
+    }
+}
+
+/// T3 for a group whose by holds the column and one of whose fields gives it.
+pub proof fn lemma_grouped_part(
+    rows: Seq<Row>,
+    key_of: spec_fn(int, Row) -> Row,
+    give: spec_fn(int, Seq<Row>) -> Row,
+    i: int,
+    c: int,
+    d: int,
+    held: int,
+    keep: spec_fn(int) -> bool,
+)
+    requires
+        forall|r: Row| (#[trigger] key_of(i, r))[held] == r[c],
+        forall|ms: Seq<Row>| ms.len() > 0 ==> (#[trigger] give(i, ms))[d] == ms[0][c],
+    ensures
+        part(grouped(rows, key_of, give, i), d, keep) == grouped(part(rows, c, keep), key_of, give, i),
+{
+    let ks = group_keys(rows, key_of, i);
+    assert forall|j: int| 0 <= j < ks.len() implies ks.contains(#[trigger] ks[j]) by {}
+    lemma_outs_part(rows, ks, key_of, give, i, c, d, held, keep);
+    lemma_keys_part(rows, key_of, i, c, held, keep);
+}
+
+/// T3 (docs/adr/0194, D9): the part of the rows of a plan the rule of
+/// `lets_pass` admits, after the selection of a lookup, whose column holds a
+/// value `keep` keeps, is the plan's rows over the part of its input that does:
+/// the selection commutes with every operator after it, so the lifted plan
+/// keyed by a value answers as the plan with the value in place. `column(i)` is
+/// where the column stands in the rows the operator at `i` reads, and
+/// `held(i)` where a group's key holds it. A seek bound is a selection as well,
+/// of a range of the value, and commutes alike.
+pub proof fn lemma_t3(
+    n: int,
+    pass: spec_fn(int) -> Pass,
+    rows: Seq<Row>,
+    each: spec_fn(int, Row) -> Seq<Row>,
+    key_of: spec_fn(int, Row) -> Row,
+    give: spec_fn(int, Seq<Row>) -> Row,
+    column: spec_fn(int) -> int,
+    held: spec_fn(int) -> int,
+    keep: spec_fn(int) -> bool,
+)
+    requires
+        0 <= n,
+        forall|i: int| 0 <= i < n ==> lets_pass(#[trigger] pass(i)),
+        forall|i: int|
+            0 <= i < n ==> carries_at(#[trigger] pass(i), i, column(i), column(i + 1), held(i), each, key_of, give),
+    ensures
+        part(run(n, pass, rows, each, key_of, give), column(n), keep) == run(
+            n,
+            pass,
+            part(rows, column(0), keep),
+            each,
+            key_of,
+            give,
+        ),
+    decreases n,
+{
+    if n > 0 {
+        let i = n - 1;
+        lemma_t3(i, pass, rows, each, key_of, give, column, held, keep);
+        let read = run(i, pass, rows, each, key_of, give);
+        assert(lets_pass(pass(i)));
+        assert(carries_at(pass(i), i, column(i), column(i + 1), held(i), each, key_of, give));
+        match pass(i) {
+            Pass::Each { .. } => {
+                lemma_flat_part(read, each, i, column(i), column(i + 1), keep);
+            },
+            Pass::Group { .. } => {
+                lemma_grouped_part(read, key_of, give, i, column(i), column(i + 1), held(i), keep);
+            },
+        }
+    }
+}
+
+/// The keys of an order a page is sought by, from the first up to the end, of an
+/// order whose first `fixed` keys a binding fixes, then the `written` keys the
+/// document writes and the `appended` keys of the result's key the order does not
+/// name (docs/adr/0194, D4).
+pub open spec fn seek_range(fixed: int, written: int, appended: int) -> (int, int) {
+    (fixed, fixed + written + appended)
+}
+
+/// The seek key tells apart every two rows of a binding: rows whose order keys
+/// differ and agree on the keys a binding fixes differ in their seek keys, since
+/// the order ends with the result's key, which no two rows share.
+pub proof fn lemma_seek_key_tells_rows_apart(
+    x: Seq<int>,
+    y: Seq<int>,
+    fixed: int,
+    written: int,
+    appended: int,
+)
+    requires
+        0 <= fixed,
+        0 <= written,
+        0 <= appended,
+        x.len() == fixed + written + appended,
+        y.len() == x.len(),
+        x != y,
+        forall|k: int| 0 <= k < fixed ==> x[k] == y[k],
+    ensures
+        x.subrange(seek_range(fixed, written, appended).0, seek_range(fixed, written, appended).1)
+            != y.subrange(seek_range(fixed, written, appended).0, seek_range(fixed, written, appended).1),
+{
+    let end = fixed + written + appended;
+    if x.subrange(fixed, end) == y.subrange(fixed, end) {
+        assert forall|k: int| 0 <= k < x.len() implies x[k] == y[k] by {
+            if k >= fixed {
+                assert(x.subrange(fixed, end)[k - fixed] == x[k]);
+                assert(y.subrange(fixed, end)[k - fixed] == y[k]);
+            }
+        }
+        assert(x =~= y);
+    }
+}
+
+/// Whether the comparisons `s` of a binding's rows, in the order, with the key a
+/// page is read after never go down: the rows are in the order of their seek
+/// keys.
+pub open spec fn ascending_cmp(s: Seq<i8>) -> bool {
+    forall|i: int, j: int| 0 <= i <= j < s.len() ==> s[i] <= s[j]
+}
+
+/// Whether a page begins at `first` of rows whose comparisons with the key read
+/// after are `s`: every row before it is not after the key, and every row from
+/// it is.
+pub open spec fn begins_after(s: Seq<i8>, first: int) -> bool {
+    &&& 0 <= first <= s.len()
+    &&& forall|i: int| 0 <= i < first ==> s[i] <= 0
+    &&& forall|i: int| first <= i < s.len() ==> s[i] > 0
+}
+
+/// Whether the seek keys `keys` of a binding's rows are strictly ascending, as
+/// a total order makes them.
+pub open spec fn ascending(keys: Seq<int>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < keys.len() ==> keys[i] < keys[j]
+}
+
+/// Whether every value of `xs` is below every value of `ys`.
+pub open spec fn below(xs: Seq<int>, ys: Seq<int>) -> bool {
+    forall|a: int, b: int| 0 <= a < xs.len() && 0 <= b < ys.len() ==> xs[a] < ys[b]
+}
+
+/// The seek keys of `keys` after the key `after`, where `has` says a page is read
+/// after one, in their order.
+pub open spec fn past(keys: Seq<int>, has: bool, after: int) -> Seq<int>
+    decreases keys.len(),
+{
+    if keys.len() == 0 {
+        keys
+    } else {
+        let rest = past(keys.drop_last(), has, after);
+        if !has || keys.last() > after {
+            rest.push(keys.last())
+        } else {
+            rest
+        }
+    }
+}
+
+/// The rows of a page of a binding whose rows' seek keys are `keys`, read after
+/// `after` where `has` says so, `limit` the lesser of the rows asked for and
+/// the result's bound: the first `limit` of those after it.
+pub open spec fn page_of(keys: Seq<int>, has: bool, after: int, limit: int) -> Seq<int> {
+    let rest = past(keys, has, after);
+    rest.take(
+        if limit < rest.len() {
+            limit
+        } else {
+            rest.len() as int
+        },
+    )
+}
+
+/// The seek key the next page is read after, where a row follows the page: the
+/// last row's.
+pub open spec fn next_of(keys: Seq<int>, has: bool, after: int, limit: int) -> (bool, int) {
+    let rest = past(keys, has, after);
+    if 0 < limit < rest.len() {
+        (true, rest[limit - 1])
+    } else {
+        (false, 0)
+    }
+}
+
+/// The key the read at `j` of a walk is read after: none for the first, and the
+/// next of the read before for every other, over the contents `contents(j)` of
+/// each read and its limit `limits(j)`.
+pub open spec fn walk_after(contents: spec_fn(int) -> Seq<int>, limits: spec_fn(int) -> int, j: int) -> (
+    bool,
+    int,
+)
+    decreases j,
+{
+    if j <= 0 {
+        (false, 0)
+    } else {
+        let before = walk_after(contents, limits, j - 1);
+        next_of(contents(j - 1), before.0, before.1, limits(j - 1))
+    }
+}
+
+/// The rows the read at `j` of a walk reads.
+pub open spec fn walk_read(contents: spec_fn(int) -> Seq<int>, limits: spec_fn(int) -> int, j: int) -> Seq<int> {
+    page_of(contents(j), walk_after(contents, limits, j).0, walk_after(contents, limits, j).1, limits(j))
+}
+
+/// A walk of the reads `0` to `last`: each over contents in a total order, each
+/// of a limit of 1 at least (a read's limit and a bound, D9), each but the last
+/// with a next page, and the last without.
+pub open spec fn walk(contents: spec_fn(int) -> Seq<int>, limits: spec_fn(int) -> int, last: int) -> bool {
+    &&& 0 <= last
+    &&& forall|j: int| 0 <= j <= last ==> ascending(#[trigger] contents(j)) && limits(j) >= 1
+    &&& forall|j: int| 0 < j <= last ==> (#[trigger] walk_after(contents, limits, j)).0
+    &&& !walk_after(contents, limits, last + 1).0
+}
+
+/// Every key of what is after a key is a key of `keys` after it.
+pub proof fn lemma_past_from(keys: Seq<int>, has: bool, after: int)
+    ensures
+        forall|k: int|
+            0 <= k < past(keys, has, after).len() ==> keys.contains(#[trigger] past(keys, has, after)[k])
+                && (!has || past(keys, has, after)[k] > after),
+    decreases keys.len(),
+{
+    if keys.len() > 0 {
+        let init = keys.drop_last();
+        let x = keys.last();
+        lemma_past_from(init, has, after);
+        let rest = past(init, has, after);
+        assert forall|k: int| 0 <= k < rest.len() implies keys.contains(#[trigger] rest[k]) && (!has || rest[k] > after) by {
+            let w = choose|w: int| 0 <= w < init.len() && init[w] == rest[k];
+            assert(keys[w] == init[w]);
+            assert(keys[w] == rest[k]);
+        }
+        if !has || x > after {
+            assert forall|k: int| 0 <= k < rest.push(x).len() implies keys.contains(#[trigger] rest.push(x)[k]) && (!has || rest.push(x)[k] > after) by {
+                if k < rest.len() {
+                    assert(rest.push(x)[k] == rest[k]);
+                } else {
+                    assert(keys[keys.len() - 1] == rest.push(x)[k]);
+                }
+            }
+        }
+    }
+}
+
+/// A key of `keys` after the key read is among those after it.
+pub proof fn lemma_past_has(keys: Seq<int>, has: bool, after: int, u: int)
+    requires
+        keys.contains(u),
+        !has || u > after,
+    ensures
+        past(keys, has, after).contains(u),
+    decreases keys.len(),
+{
+    let w = choose|w: int| 0 <= w < keys.len() && keys[w] == u;
+    let init = keys.drop_last();
+    let x = keys.last();
+    let rest = past(init, has, after);
+    if x == u {
+        assert(rest.push(x)[rest.len() as int] == u);
+    } else {
+        assert(w < keys.len() - 1);
+        assert(init[w] == u);
+        lemma_past_has(init, has, after, u);
+        if !has || x > after {
+            let v = choose|v: int| 0 <= v < rest.len() && rest[v] == u;
+            assert(rest.push(x)[v] == u);
+        }
+    }
+}
+
+/// What is after a key of keys in a total order is in that order.
+pub proof fn lemma_past_ascending(keys: Seq<int>, has: bool, after: int)
+    requires
+        ascending(keys),
+    ensures
+        ascending(past(keys, has, after)),
+    decreases keys.len(),
+{
+    if keys.len() > 0 {
+        let init = keys.drop_last();
+        let x = keys.last();
+        assert forall|i: int, j: int| 0 <= i < j < init.len() implies init[i] < init[j] by {
+            assert(init[i] == keys[i]);
+            assert(init[j] == keys[j]);
+        }
+        lemma_past_ascending(init, has, after);
+        lemma_past_from(init, has, after);
+        let rest = past(init, has, after);
+        if !has || x > after {
+            assert forall|i: int, j: int| 0 <= i < j < rest.push(x).len() implies rest.push(x)[i] < rest.push(x)[j] by {
+                assert(rest.push(x)[i] == rest[i]);
+                if j < rest.len() {
+                    assert(rest.push(x)[j] == rest[j]);
+                } else {
+                    let w = choose|w: int| 0 <= w < init.len() && init[w] == rest[i];
+                    assert(keys[w] == init[w]);
+                    assert(keys[w] < keys[keys.len() - 1]);
+                }
+            }
+        }
+    }
+}
+
+/// The page a descent begins at `first` is what is after the key read: the
+/// rows from `first` on (`first_after` in `sce_view_reference::page`).
+pub proof fn lemma_seek_begins_the_page(keys: Seq<int>, after: int, cmp: Seq<i8>, first: int)
+    requires
+        ascending(keys),
+        cmp.len() == keys.len(),
+        forall|i: int| 0 <= i < keys.len() ==> ((#[trigger] cmp[i]) > 0) == (keys[i] > after),
+        begins_after(cmp, first),
+    ensures
+        keys.subrange(first, keys.len() as int) == past(keys, true, after),
+    decreases keys.len(),
+{
+    if keys.len() == 0 {
+        assert(keys.subrange(first, 0) =~= keys);
+    } else {
+        let n = keys.len() as int;
+        let init = keys.drop_last();
+        let ci = cmp.drop_last();
+        let f = if first < n {
+            first
+        } else {
+            n - 1
+        };
+        assert forall|i: int, j: int| 0 <= i < j < init.len() implies init[i] < init[j] by {
+            assert(init[i] == keys[i]);
+            assert(init[j] == keys[j]);
+        }
+        assert forall|i: int| 0 <= i < init.len() implies ((#[trigger] ci[i]) > 0) == (init[i] > after) by {
+            assert(ci[i] == cmp[i]);
+            assert(init[i] == keys[i]);
+        }
+        assert forall|i: int| 0 <= i < f implies ci[i] <= 0 by {
+            assert(ci[i] == cmp[i]);
+        }
+        assert forall|i: int| f <= i < ci.len() implies ci[i] > 0 by {
+            assert(ci[i] == cmp[i]);
+        }
+        lemma_seek_begins_the_page(init, after, ci, f);
+        if first < n {
+            assert(cmp[n - 1] > 0);
+            assert(keys.subrange(first, n) =~= init.subrange(first, n - 1).push(keys.last()));
+        } else {
+            assert(cmp[n - 1] <= 0);
+            assert(keys.subrange(first, n) =~= init.subrange(n - 1, n - 1));
+        }
+    }
+}
+
+/// A read of a walk reads keys in the order, each after the key it is read after.
+pub proof fn lemma_read_after(contents: spec_fn(int) -> Seq<int>, limits: spec_fn(int) -> int, last: int, j: int)
+    requires
+        walk(contents, limits, last),
+        0 <= j <= last,
+    ensures
+        ascending(walk_read(contents, limits, j)),
+        forall|a: int|
+            0 <= a < walk_read(contents, limits, j).len() ==> (walk_after(contents, limits, j).0
+                ==> #[trigger] walk_read(contents, limits, j)[a] > walk_after(contents, limits, j).1),
+{
+    let after = walk_after(contents, limits, j);
+    let keys = contents(j);
+    assert(ascending(keys) && limits(j) >= 1);
+    lemma_past_ascending(keys, after.0, after.1);
+    lemma_past_from(keys, after.0, after.1);
+    let rest = past(keys, after.0, after.1);
+    let page = walk_read(contents, limits, j);
+    assert forall|a: int, b: int| 0 <= a < b < page.len() implies page[a] < page[b] by {
+        assert(page[a] == rest[a]);
+        assert(page[b] == rest[b]);
+    }
+    assert forall|a: int| 0 <= a < page.len() implies (after.0 ==> #[trigger] page[a] > after.1) by {
+        assert(page[a] == rest[a]);
+    }
+}
+
+/// A read of a walk but the last has a next page: it read its limit of rows,
+/// the next read is after its last, and a row follows it.
+pub proof fn lemma_next(contents: spec_fn(int) -> Seq<int>, limits: spec_fn(int) -> int, last: int, j: int)
+    requires
+        walk(contents, limits, last),
+        0 <= j < last,
+    ensures
+        0 < limits(j) < past(contents(j), walk_after(contents, limits, j).0, walk_after(contents, limits, j).1).len(),
+        walk_after(contents, limits, j + 1) == (
+            true,
+            past(contents(j), walk_after(contents, limits, j).0, walk_after(contents, limits, j).1)[limits(j) - 1],
+        ),
+        walk_read(contents, limits, j) == past(
+            contents(j),
+            walk_after(contents, limits, j).0,
+            walk_after(contents, limits, j).1,
+        ).take(limits(j)),
+{
+    assert(walk_after(contents, limits, j + 1).0);
+}
+
+/// Every key a read of a walk reads is at most the key every later read is read
+/// after, and that read is after one.
+pub proof fn lemma_mono(contents: spec_fn(int) -> Seq<int>, limits: spec_fn(int) -> int, last: int, j1: int, j2: int)
+    requires
+        walk(contents, limits, last),
+        0 <= j1 < j2 <= last,
+    ensures
+        walk_after(contents, limits, j2).0,
+        forall|a: int|
+            0 <= a < walk_read(contents, limits, j1).len() ==> #[trigger] walk_read(contents, limits, j1)[a]
+                <= walk_after(contents, limits, j2).1,
+    decreases j2 - j1,
+{
+    if j2 == j1 + 1 {
+        lemma_next(contents, limits, last, j1);
+        let after = walk_after(contents, limits, j1);
+        assert(ascending(contents(j1)) && limits(j1) >= 1);
+        lemma_past_ascending(contents(j1), after.0, after.1);
+        let rest = past(contents(j1), after.0, after.1);
+        let l = limits(j1);
+        let page = walk_read(contents, limits, j1);
+        assert forall|a: int| 0 <= a < page.len() implies #[trigger] page[a] <= walk_after(contents, limits, j2).1 by {
+            assert(page[a] == rest[a]);
+            if a < l - 1 {
+                assert(rest[a] < rest[l - 1]);
+            }
+        }
+    } else {
+        lemma_mono(contents, limits, last, j1, j2 - 1);
+        lemma_next(contents, limits, last, j2 - 1);
+        lemma_read_after(contents, limits, last, j2 - 1);
+        let r = walk_read(contents, limits, j2 - 1);
+        let l = limits(j2 - 1);
+        assert(r[l - 1] > walk_after(contents, limits, j2 - 1).1);
+        assert(walk_after(contents, limits, j2).1 == r[l - 1]);
+    }
+}
+
+/// A key in every content of a walk that the read at `j` is not yet past is
+/// read by that read or a later one.
+pub proof fn lemma_found(contents: spec_fn(int) -> Seq<int>, limits: spec_fn(int) -> int, last: int, u: int, j: int)
+    requires
+        walk(contents, limits, last),
+        0 <= j <= last,
+        forall|jj: int| 0 <= jj <= last ==> (#[trigger] contents(jj)).contains(u),
+        walk_after(contents, limits, j).0 ==> u > walk_after(contents, limits, j).1,
+    ensures
+        exists|jj: int| 0 <= jj <= last && (#[trigger] walk_read(contents, limits, jj)).contains(u),
+    decreases last - j,
+{
+    let after = walk_after(contents, limits, j);
+    let keys = contents(j);
+    assert(keys.contains(u));
+    assert(ascending(keys) && limits(j) >= 1);
+    lemma_past_has(keys, after.0, after.1, u);
+    lemma_past_ascending(keys, after.0, after.1);
+    let rest = past(keys, after.0, after.1);
+    let idx = choose|idx: int| 0 <= idx < rest.len() && rest[idx] == u;
+    let page = walk_read(contents, limits, j);
+    if j == last {
+        assert(!walk_after(contents, limits, last + 1).0);
+        assert(!(0 < limits(j) < rest.len()));
+        assert(page =~= rest);
+        assert(page[idx] == u);
+        assert(walk_read(contents, limits, j).contains(u));
+    } else {
+        lemma_next(contents, limits, last, j);
+        if idx < limits(j) {
+            assert(page[idx] == u);
+            assert(walk_read(contents, limits, j).contains(u));
+        } else {
+            assert(rest[limits(j) - 1] < rest[idx]);
+            lemma_found(contents, limits, last, u, j + 1);
+        }
+    }
+}
+
+/// T4 (docs/adr/0194, D9): a walk reads each unmoved row once. Over every walk,
+/// each read's rows are in the order, every row a read reads is before every row
+/// a later read reads, and a row whose seek key is in every content of the walk
+/// is read by one read and by no other. It rests on the order being total, so
+/// a binding's seek keys are strictly ascending, and on each limit being 1 at
+/// least.
+pub proof fn lemma_t4(contents: spec_fn(int) -> Seq<int>, limits: spec_fn(int) -> int, last: int, u: int)
+    requires
+        walk(contents, limits, last),
+    ensures
+        forall|j: int| 0 <= j <= last ==> ascending(#[trigger] walk_read(contents, limits, j)),
+        forall|j1: int, j2: int|
+            0 <= j1 < j2 <= last ==> below(
+                #[trigger] walk_read(contents, limits, j1),
+                #[trigger] walk_read(contents, limits, j2),
+            ),
+        (forall|j: int| 0 <= j <= last ==> (#[trigger] contents(j)).contains(u)) ==> exists|j: int|
+            0 <= j <= last && (#[trigger] walk_read(contents, limits, j)).contains(u),
+        forall|j1: int, j2: int|
+            0 <= j1 < j2 <= last && (#[trigger] walk_read(contents, limits, j1)).contains(u)
+                ==> !(#[trigger] walk_read(contents, limits, j2)).contains(u),
+{
+    assert forall|j: int| 0 <= j <= last implies ascending(#[trigger] walk_read(contents, limits, j)) by {
+        lemma_read_after(contents, limits, last, j);
+    }
+    assert forall|j1: int, j2: int| 0 <= j1 < j2 <= last implies below(
+        #[trigger] walk_read(contents, limits, j1),
+        #[trigger] walk_read(contents, limits, j2),
+    ) by {
+        lemma_mono(contents, limits, last, j1, j2);
+        lemma_read_after(contents, limits, last, j2);
+    }
+    if forall|j: int| 0 <= j <= last ==> (#[trigger] contents(j)).contains(u) {
+        assert(walk_after(contents, limits, 0) == (false, 0int));
+        lemma_found(contents, limits, last, u, 0);
+    }
+    assert forall|j1: int, j2: int|
+        0 <= j1 < j2 <= last && (#[trigger] walk_read(contents, limits, j1)).contains(u) implies !(#[trigger] walk_read(contents, limits, j2)).contains(u) by {
+        if walk_read(contents, limits, j2).contains(u) {
+            lemma_mono(contents, limits, last, j1, j2);
+            lemma_read_after(contents, limits, last, j2);
+            let r1 = walk_read(contents, limits, j1);
+            let r2 = walk_read(contents, limits, j2);
+            let a = choose|a: int| 0 <= a < r1.len() && r1[a] == u;
+            let b = choose|b: int| 0 <= b < r2.len() && r2[b] == u;
+            assert(r1[a] <= walk_after(contents, limits, j2).1);
+            assert(r2[b] > walk_after(contents, limits, j2).1);
+        }
+    }
 }
 
 } // verus!
