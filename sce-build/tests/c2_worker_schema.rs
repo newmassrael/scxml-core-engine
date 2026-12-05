@@ -1,6 +1,6 @@
 //! Worker kind schema + parse-time shared-state author guard.
 //!
-//! Per RFC §synth-5-D lines 858-913 + spec line 911 layered enforcement
+//! Per RFC §synth-5-D layered enforcement
 //! (locked 2026-05-10): the schema vertical slice covers
 //! `<sce:link-rx>` / `<sce:inbox>` / `<sce:outbox>` / `<sce:body>`, and
 //! the parse-time author guard fires `worker/shared-mutable-state` on:
@@ -312,7 +312,7 @@ fn worker_import_kind_worker_fires_layer1_guard() {
         other => panic!("expected WorkerSharedMutableState, got {other:?}"),
     }
     // Diagnostic must surface as `worker/shared-mutable-state` per
-    // spec line 911.
+    // §synth-5-D.
     let diags = err.to_diagnostics();
     assert_eq!(diags.len(), 1);
     assert!(matches!(
@@ -497,8 +497,8 @@ fn worker_body_numeric_literal_does_not_fire_layer2() {
 }
 
 /// Diagnostic surface check: layer 1 + layer 2 both surface as
-/// `worker/shared-mutable-state` (single code, multi-layer per spec
-/// line 911 unification).
+/// `worker/shared-mutable-state` (single code, multi-layer per §synth-5-D
+/// unification).
 #[test]
 fn worker_shared_state_layers_share_diagnostic_code() {
     // Layer 1.

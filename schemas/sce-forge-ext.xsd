@@ -3375,7 +3375,7 @@
     the per-backend buffer_pool templates).
   -->
 
-  <!-- RFC §synth-5-E lines 948-957 cache-policy enumeration. -->
+  <!-- RFC §synth-5-E cache-policy enumeration. -->
   <xs:simpleType name="cachePolicyType">
     <xs:restriction base="xs:string">
       <xs:enumeration value="maintain"/>
@@ -3534,7 +3534,7 @@
 
   <xs:element name="outbox">
     <xs:complexType>
-      <!-- `ref` carries the recipient namespace; spec line 895 example
+      <!-- `ref` carries the recipient namespace; §synth-5-D example
            `session_fsm.inbox` uses dot notation, so `xs:string` rather
            than the NCName restriction the pool-side refs use. -->
       <xs:attribute name="ref" type="xs:string" use="required"/>
@@ -3542,7 +3542,7 @@
   </xs:element>
 
   <!-- SCE Protocol-Synthesis RFC §synth-5-E sample-callback: SCXML state-level
-       subscriber declaration. Lifts the spec line 1269 callback
+       subscriber declaration. Lifts the §synth-5-E callback
        contract ("the subscriber callback receives `&Sample<'_>`")
        into a state-scoped `<sce:on-sample link="X" event="E"/>`
        parser-AST extension; attributes are link + event (both
@@ -3890,8 +3890,8 @@
 
        TWO forms, and the parser takes exactly one of them:
        `source="deploy" key="machines.X.limits.Y"` reads the bound out of
-       the deployment (RFC §synth-5-L lines 2570-2571), `const="N"` fixes
-       it at build time (line 2619). All three attributes are therefore
+       the deployment (RFC §synth-5-L), `const="N"` fixes
+       it at build time (§synth-5-L). All three attributes are therefore
        OPTIONAL here, and none carries a narrower type than `xs:string`.
        This grammar names the SURFACE — which attributes exist — and the
        parser judges the combination and the values, because that is

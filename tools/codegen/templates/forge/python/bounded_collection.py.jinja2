@@ -9,10 +9,10 @@
 # Do not edit — regenerate from the source SCXML file.
 #
 # SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
-# container per spec lines 2597-2598 emit shape: `list` of length N
+# container per §synth-5-L emit shape: `list` of length N
 # initialized to None + `bytearray(N)` mask + `int count`.
 #
-# Operations contract (spec lines 2626-2636):
+# Operations contract (§synth-5-L):
 #   insert / remove / get / find_by_index (if index-by set) / __iter__ /
 #   __len__ / capacity.
 #
@@ -77,7 +77,7 @@ from typing import Callable, Iterator, Optional
 {% endfor %}
 {% endif %}
 
-# Slot capacity per `<sce:capacity>` (spec lines 2600-2602).
+# Slot capacity per `<sce:capacity>` (§synth-5-L).
 CAPACITY: int = {{ capacity }}
 
 # Drift guard (parity with C11 _Static_assert + Rust const _ + Go
@@ -250,15 +250,15 @@ class {{ pascal }}:
 
     @staticmethod
     def capacity() -> int:
-        """Compile-time capacity (spec line 2635)."""
+        """Compile-time capacity (§synth-5-L)."""
         return CAPACITY
 
     def __len__(self) -> int:
-        """Occupied slot count (spec line 2634)."""
+        """Occupied slot count (§synth-5-L)."""
         return self._count
 
     def insert(self, elem: {{ element_pascal }}) -> Optional[{{ pascal }}Handle]:
-        """Insert ``elem`` (spec line 2629).
+        """Insert ``elem`` (§synth-5-L).
 
         Takes the lowest slot that is free and not retired; the
         generation is not moved on by an insert, so the handle carries
@@ -293,7 +293,7 @@ class {{ pascal }}:
         return {{ pascal }}Handle(slot, self._generation[slot])
 
     def remove(self, handle: {{ pascal }}Handle) -> bool:
-        """Remove the entry referenced by ``handle`` (spec line 2630).
+        """Remove the entry referenced by ``handle`` (§synth-5-L).
 
         Returns ``False`` when the slot is already free OR when the
         handle's generation no longer matches (stale handle /
@@ -312,7 +312,7 @@ class {{ pascal }}:
         return True
 
     def get(self, handle: {{ pascal }}Handle) -> Optional[{{ element_pascal }}]:
-        """Look up the entry referenced by ``handle`` (spec line 2631).
+        """Look up the entry referenced by ``handle`` (§synth-5-L).
 
         Returns ``None`` when the slot is free OR when the handle's
         generation no longer matches.
@@ -345,7 +345,7 @@ class {{ pascal }}:
 
 {% if has_index_by %}
     def find_by_index(self, key: {{ index_by_py_type }}) -> Optional[{{ pascal }}Handle]:
-        """Find the first occupied slot whose ``{{ index_by_field_snake }}`` equals ``key`` (spec line 2632).
+        """Find the first occupied slot whose ``{{ index_by_field_snake }}`` equals ``key`` (§synth-5-L).
 
         Linear scan bounded by CAPACITY (build-time constant) →
         satisfies §synth-5-A ``max-iter`` requirement when this method is
@@ -361,7 +361,7 @@ class {{ pascal }}:
 {% endif %}
 
     def __iter__(self) -> Iterator[{{ element_pascal }}]:
-        """Iterate over the entries in the order the table is walked (spec line 2633)."""
+        """Iterate over the entries in the order the table is walked (§synth-5-L)."""
         for slot in self.walk():
             elem = self._slots[slot]
             if elem is not None:

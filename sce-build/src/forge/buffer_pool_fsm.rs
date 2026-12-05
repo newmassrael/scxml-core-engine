@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 //
-// SCE Forge: Buffer-pool slot-lifecycle FSM (SCE Protocol-Synthesis RFC §synth-5-E
-// lines 1116-1180). Single source of truth for the canonical 7-state
+// SCE Forge: Buffer-pool slot-lifecycle FSM (SCE Protocol-Synthesis RFC §synth-5-E).
+// Single source of truth for the canonical 7-state
 // FSM declared by the `buffer-pool` kind itself; consumed by the Rust
 // + C11 buffer-pool templates as the contract that pins their
 // phantom-typed (Rust) and tag-checked (C11) APIs to the same edge
 // set.
 //
-// Per spec §synth-5-E line 1117-1118: "modeled as a fixed FSM, declared
+// Per spec §synth-5-E: "modeled as a fixed FSM, declared
 // canonically by the kind itself (not authored per pool)" — the table
 // below is therefore a `const`, not a per-pool field. Future bus
 // masters (hardware crypto, compression IP, GPU/NPU DMA) will *add*
-// states under §synth-5-E lines 1166-1180 ("FSM extension policy"); the
+// states under §synth-5-E ("FSM extension policy"); the
 // existing seven states + eleven edges are stable across that
 // extension and the Rust phantom-type API is preserved.
 
-/// One of the seven slot ownership states. Spec §synth-5-E lines 1129-1135.
+/// One of the seven slot ownership states. Spec §synth-5-E.
 ///
 /// Discriminant values are stable: the C11 backend emits these as
 /// `sce_slot_state_t` enum values for runtime tag checks, and the
@@ -100,7 +100,7 @@ impl SlotState {
     /// holds the handle it needs to write the descriptor.
     ///
     /// An edge *into* one of these is a hand-off, which is what the
-    /// spec's deferred cache-clean (line 1154) comes due on.
+    /// spec's deferred cache-clean comes due on.
     pub fn is_dma_owned(self) -> bool {
         matches!(
             self,
@@ -128,7 +128,7 @@ impl SlotState {
     /// state, by which point the address is already in the
     /// peripheral's descriptor and re-publishing it would name memory
     /// the bus master is actively using. A bus master added under the
-    /// §synth-5-E FSM extension policy (lines 1166-1180) inherits the
+    /// §synth-5-E FSM extension policy inherits the
     /// requirement from its edges instead of having to be remembered.
     pub fn publishes_bus_address(self) -> bool {
         self.is_dma_owned()
@@ -234,7 +234,7 @@ impl SlotState {
 }
 
 /// Which way bytes move across the bus while a bus master owns a
-/// slot. Spec §synth-5-E lines 1131-1134 name the two directions in
+/// slot. Spec §synth-5-E names the two directions in
 /// the state descriptions themselves ("DMA actively reading slot for
 /// TX" / "DMA actively writing slot from peripheral").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,8 +257,8 @@ pub const STATES: [SlotState; 7] = [
     SlotState::CpuRef,
 ];
 
-/// Cache-maintenance annotation on a transition edge. Spec §synth-5-E
-/// lines 1182-1228. The IR carries this annotation; per-edge
+/// Cache-maintenance annotation on a transition edge. Spec §synth-5-E.
+/// The IR carries this annotation; per-edge
 /// emission has no consumer — the shipped cache-maintenance emit
 /// (item C5) gates on the pool-level `cache-policy: maintain` flag
 /// instead, so per-edge gating is not implemented until a consumer
@@ -272,15 +272,15 @@ pub enum CacheOp {
     CleanIfMaintain,
     /// `cache_invalidate_by_addr(slot, len)` evicts speculative /
     /// post-DMA stale lines. The Rx-arm pre-invalidate is gated on
-    /// `platform.has_speculative_prefetch == true` (line 1190);
+    /// `platform.has_speculative_prefetch == true` (§synth-5-E);
     /// post-Rx invalidate is unconditional under `maintain`.
     InvalidateIfMaintain { gated_speculative: bool },
     /// `cache_clean_by_addr(slot, len)` on next CPU→DMA hand-off
-    /// after in-place mutate (cpu-ref → cpu-mut). Spec line 1154.
+    /// after in-place mutate (cpu-ref → cpu-mut). §synth-5-E.
     CleanOnNextHandOff,
 }
 
-/// One legal edge of the slot-lifecycle FSM. Spec §synth-5-E lines 1141-1156.
+/// One legal edge of the slot-lifecycle FSM. Spec §synth-5-E.
 #[derive(Debug, Clone, Copy)]
 pub struct Transition {
     /// Source state.
@@ -290,11 +290,11 @@ pub struct Transition {
     /// Human-readable trigger label from the spec body — mirrors the
     /// right-hand side of the spec's transition table verbatim.
     pub trigger: &'static str,
-    /// Cache-maintenance annotation (spec lines 1182-1228; carried
+    /// Cache-maintenance annotation (§synth-5-E; carried
     /// in the IR, not yet consumed by emission — see [`CacheOp`]).
     pub cache_op: CacheOp,
     /// Whether author code can directly invoke this edge through
-    /// the public author-visible API (spec lines 1232-1237). False
+    /// the public author-visible API (§synth-5-E). False
     /// for IRQ-driven, peripheral-driven, and intermediate edges
     /// that the runtime owns.
     pub author_callable: bool,
@@ -303,7 +303,7 @@ pub struct Transition {
     /// `<pool>_<op_name>` on C11). Rendering from one field is what
     /// keeps the two backends from drifting into different spellings
     /// of the same transition; `pool_return` deliberately repeats
-    /// because spec line 1234 gives `cpu-mut → free` and
+    /// because §synth-5-E gives `cpu-mut → free` and
     /// `cpu-ref → free` a single author-visible operation.
     pub op_name: &'static str,
     /// Line in `docs/spec/synth/rfc-sce-protocol-synthesis.md` declaring this
@@ -314,9 +314,9 @@ pub struct Transition {
     pub spec_line: u32,
 }
 
-/// The eleven legal transitions, verbatim from spec §synth-5-E lines
-/// 1141-1156. Every emitted slot operation maps to one entry; the
-/// FSM is total per spec line 1156 ("every emitted operation that
+/// The eleven legal transitions, verbatim from spec §synth-5-E.
+/// Every emitted slot operation maps to one entry; the
+/// FSM is total per §synth-5-E ("every emitted operation that
 /// touches a slot maps to a transition").
 pub const TRANSITIONS: [Transition; 11] = [
     Transition {
@@ -447,7 +447,7 @@ pub fn transitions_from(state: SlotState) -> impl Iterator<Item = &'static Trans
 }
 
 /// All transitions that author code can directly invoke via the
-/// public author-visible API (spec lines 1232-1237). Excludes
+/// public author-visible API (§synth-5-E). Excludes
 /// IRQ-driven and intermediate edges. Used by the codegen layer
 /// to pick which edges become public methods on `Slot<state>` /
 /// the C11 handle.
@@ -466,7 +466,7 @@ pub fn author_callable_transitions() -> impl Iterator<Item = &'static Transition
 /// dma-armed-{tx,rx}` are author-callable, so a pool with no seam
 /// can be drained but never refilled: `dma-busy-tx → free` and
 /// `dma-busy-rx → cpu-ref` are the only paths back to the freelist
-/// and both live here. Spec line 1156 states the FSM is total over
+/// and both live here. §synth-5-E states the FSM is total over
 /// emitted operations, which is only true of an emit that carries
 /// every edge.
 ///
@@ -483,17 +483,14 @@ mod tests {
 
     #[test]
     fn states_count_matches_spec() {
-        assert_eq!(
-            STATE_COUNT, 7,
-            "spec §5.E lines 1129-1135 declare seven states"
-        );
+        assert_eq!(STATE_COUNT, 7, "§synth-5-E declares seven states");
     }
 
     #[test]
     fn transitions_count_matches_spec() {
         assert_eq!(
             TRANSITION_COUNT, 11,
-            "spec §5.E lines 1141-1156 declare eleven legal transitions"
+            "§synth-5-E declares eleven legal transitions"
         );
     }
 
@@ -669,14 +666,14 @@ mod tests {
 
     #[test]
     fn cache_annotations_match_spec_lines_1182_1228() {
-        // cpu-mut → dma-armed-tx: clean if maintain (spec line 1186-1188)
+        // cpu-mut → dma-armed-tx: clean if maintain (§synth-5-E)
         let tx_arm = TRANSITIONS
             .iter()
             .find(|t| t.from == SlotState::CpuMut && t.to == SlotState::DmaArmedTx)
             .expect("tx-arm edge present");
         assert!(matches!(tx_arm.cache_op, CacheOp::CleanIfMaintain));
 
-        // free → dma-armed-rx: invalidate if maintain && speculative (spec line 1189-1194)
+        // free → dma-armed-rx: invalidate if maintain && speculative (§synth-5-E)
         let rx_arm = TRANSITIONS
             .iter()
             .find(|t| t.from == SlotState::Free && t.to == SlotState::DmaArmedRx)
@@ -688,7 +685,7 @@ mod tests {
             }
         ));
 
-        // dma-busy-rx → cpu-ref: invalidate if maintain (spec line 1195-1197, unconditional)
+        // dma-busy-rx → cpu-ref: invalidate if maintain (§synth-5-E, unconditional)
         let rx_complete = TRANSITIONS
             .iter()
             .find(|t| t.from == SlotState::DmaBusyRx && t.to == SlotState::CpuRef)
@@ -700,7 +697,7 @@ mod tests {
             }
         ));
 
-        // cpu-ref → cpu-mut: clean on next hand-off (spec line 1154)
+        // cpu-ref → cpu-mut: clean on next hand-off (§synth-5-E)
         let in_place = TRANSITIONS
             .iter()
             .find(|t| t.from == SlotState::CpuRef && t.to == SlotState::CpuMut)
@@ -710,17 +707,14 @@ mod tests {
 
     #[test]
     fn author_callable_transitions_match_spec_lines_1232_1237() {
-        // Spec lines 1232-1237 list four author-visible operations:
+        // §synth-5-E lists four author-visible operations:
         //   pool_acquire_for_encode  (free → cpu-mut)
         //   pool_return              (cpu-mut|cpu-ref → free) — two edges
         //   link_arm_tx              (cpu-mut → dma-armed-tx)
         //   link_arm_rx              (free → dma-armed-rx)
         // → five author-callable edges total.
         let count = author_callable_transitions().count();
-        assert_eq!(
-            count, 5,
-            "five author-visible edges per spec lines 1232-1237"
-        );
+        assert_eq!(count, 5, "five author-visible edges per §synth-5-E");
 
         let pairs: Vec<(SlotState, SlotState)> = author_callable_transitions()
             .map(|t| (t.from, t.to))
@@ -735,7 +729,7 @@ mod tests {
     /// A deferred cache-clean has to be discharged by whatever edge
     /// comes due, and this is what checks that something does.
     ///
-    /// Spec line 1154 attaches no call to `cpu-ref → cpu-mut` itself:
+    /// §synth-5-E attaches no call to `cpu-ref → cpu-mut` itself:
     /// the in-place mutate leaves dirty CPU lines and the obligation
     /// falls on the *next* hand-off to a bus master. Today that is
     /// `link_arm_tx`, which cleans on every hand-off under `maintain`
@@ -783,7 +777,7 @@ mod tests {
                     "{} → {} defers a cache-clean, but the hand-off {} → {} that \
                      comes due carries {:?} instead of CleanIfMaintain — a slot \
                      mutated in place would reach the bus master with dirty CPU \
-                     lines (spec §synth-5-E line 1154)",
+                     lines (spec §synth-5-E)",
                     d.from.spec_name(),
                     d.to.spec_name(),
                     h.from.spec_name(),
@@ -920,7 +914,7 @@ mod tests {
                     other => panic!(
                         "hand-off {} → {} carries {other:?}: a slot crossing into \
                          bus-master ownership needs its cache state settled one way \
-                         or the other (spec §synth-5-E lines 1182-1228)",
+                         or the other (spec §synth-5-E)",
                         t.from.spec_name(),
                         t.to.spec_name(),
                     ),
@@ -1028,7 +1022,7 @@ mod tests {
     ///
     /// Stated over `TRANSITIONS` rather than over a hand-listed set,
     /// so a state added under the §synth-5-E FSM extension policy
-    /// (lines 1166-1180) inherits the requirement instead of slipping
+    /// inherits the requirement instead of slipping
     /// in unreachable.
     #[test]
     fn every_state_is_reachable_from_free_and_has_a_way_out() {
@@ -1080,7 +1074,7 @@ mod tests {
     /// name: on Rust they would collide in one `impl Slot<From>`
     /// block, on C11 in one function name. Edges leaving *different*
     /// states may share one (`pool_return` covers `cpu-mut → free`
-    /// and `cpu-ref → free` per spec line 1234).
+    /// and `cpu-ref → free` per §synth-5-E).
     #[test]
     fn op_names_are_unique_per_source_state() {
         for s in STATES.iter() {

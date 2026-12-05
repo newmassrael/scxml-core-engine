@@ -79,7 +79,7 @@ typedef bool (*sce_forge_link_rx_fn)(void *self, sce_forge_link_rx_frame_t *out)
  * it), `block` blocks until the driver accepts the frame. */
 typedef sce_forge_link_status_t (*sce_forge_link_tx_fn)(void *self, sce_forge_link_tx_frame_t frame);
 
-/* Budget-aware tick hook (SCE Protocol-Synthesis RFC §synth-5-N line 3067).
+/* Budget-aware tick hook (SCE Protocol-Synthesis RFC §synth-5-N).
  * The cooperative scheduler invokes `poll(self, deadline_us)` once
  * per tick per link, with `deadline_us` capped to the deploy.yaml
  * `scheduler.per_link_budget_us` value the scheduler codegen (item C10) pins as

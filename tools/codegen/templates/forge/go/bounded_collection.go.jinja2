@@ -9,10 +9,10 @@
 // Do not edit — regenerate from the source SCXML file.
 //
 // SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
-// container per spec line 2596 emit shape: `[N]T` fixed array +
+// container per §synth-5-L emit shape: `[N]T` fixed array +
 // `[N]bool` occupancy mask + `[N]uint64` generation + `int count`.
 //
-// Operations contract (spec lines 2626-2636):
+// Operations contract (§synth-5-L):
 //   Insert / Remove / Get / FindByIndex (if index-by set) / ForEach /
 //   Len / Capacity.
 //
@@ -23,7 +23,7 @@
 //
 // Iteration (locked 2026-05-13): ForEach
 // callback iteration. The callback fires exactly once per occupied
-// slot, in the order the table is walked, per spec line 2633 ("exposes
+// slot, in the order the table is walked, per §synth-5-L ("exposes
 // only occupied slots"). Matches the `slices.Sort` / `slices.Index`
 // callback precedent.
 //
@@ -75,8 +75,8 @@ import (
 {% endif %}
 )
 
-// CAPACITY is the slot capacity per `<sce:capacity>` (spec lines
-// 2600-2602). For `source="deploy"` the value is resolved from
+// CAPACITY is the slot capacity per `<sce:capacity>` (§synth-5-L).
+// For `source="deploy"` the value is resolved from
 // `machines.<m>.limits.<k>` at codegen time; for `const="N"` the
 // value comes from the SCXML.
 const {{ pascal }}Capacity = {{ capacity }}
@@ -119,7 +119,7 @@ var {{ pascal }}HandleNone = New{{ pascal }}Handle(math.MaxUint32, {{ pascal }}G
 var Err{{ pascal }}Overflow = errors.New(
 	"{{ snake }}: capacity {{ capacity }} exhausted")
 
-// {{ pascal }} is the bounded-collection storage (spec line 2596).
+// {{ pascal }} is the bounded-collection storage (§synth-5-L).
 // Capacity `{{ capacity }}`, on-overflow `{{ on_overflow }}`,
 // ordering `{{ ordering }}`, concurrency `{{ concurrency }}`.
 type {{ pascal }} struct {
@@ -143,12 +143,12 @@ func New{{ pascal }}() *{{ pascal }} {
 	return &{{ pascal }}{}
 }
 
-// Len returns the number of occupied slots (spec line 2634).
+// Len returns the number of occupied slots (§synth-5-L).
 func (t *{{ pascal }}) Len() int {
 	return t.count
 }
 
-// Capacity returns the compile-time capacity (spec line 2635).
+// Capacity returns the compile-time capacity (§synth-5-L).
 func (t *{{ pascal }}) Capacity() int {
 	return {{ pascal }}Capacity
 }
@@ -264,7 +264,7 @@ func (t *{{ pascal }}) NextSlot(slot uint32) (uint32, bool) {
 	return next - 1, true
 }
 
-// Insert (spec line 2629). Takes the lowest slot that is free and not
+// Insert (§synth-5-L). Takes the lowest slot that is free and not
 // retired; the generation is not moved on by an insert, so the handle
 // carries the slot's current generation. When no slot is free (each
 // holds an entry or is retired) it returns ({{ pascal }}HandleNone,
@@ -304,7 +304,7 @@ func (t *{{ pascal }}) Insert(elem {{ element_qualified }}) ({{ pascal }}Handle,
 	return New{{ pascal }}Handle(uint32(slot), t.generation[slot]), nil
 }
 
-// Remove (spec line 2630). Returns false when the slot is already
+// Remove (§synth-5-L). Returns false when the slot is already
 // free OR when the handle's generation no longer matches (stale
 // handle / use-after-remove). On success, the slot's generation moves
 // on so any other Handle to the same slot becomes stale; a slot it
@@ -324,7 +324,7 @@ func (t *{{ pascal }}) Remove(handle {{ pascal }}Handle) bool {
 	return true
 }
 
-// Get (spec line 2631). Returns (nil, false) when the slot is free
+// Get (§synth-5-L). Returns (nil, false) when the slot is free
 // OR when the handle's generation no longer matches.
 func (t *{{ pascal }}) Get(handle {{ pascal }}Handle) (*{{ element_qualified }}, bool) {
 	slot := handle.Slot
@@ -360,7 +360,7 @@ func (t *{{ pascal }}) GetBySlot(slot uint32) (*{{ element_qualified }}, bool) {
 {% if has_index_by %}
 {# An element printed from its plan (docs/adr/0081 step 4) presents the index
    field through its method (`index_by_accessor`). #}
-// FindByIndex (spec line 2632). Linear scan over occupied slots
+// FindByIndex (§synth-5-L). Linear scan over occupied slots
 // (CAPACITY upper bound is compile-time constant → satisfies §synth-5-A
 // `max-iter` requirement when called from algorithm bodies). On
 // miss, returns ({{ pascal }}HandleNone, false).
@@ -377,7 +377,7 @@ func (t *{{ pascal }}) FindByIndex(key {{ index_by_go_type }}) ({{ pascal }}Hand
 }
 {% endif %}
 
-// ForEach (spec line 2633). Invokes fn once per entry in the order the
+// ForEach (§synth-5-L). Invokes fn once per entry in the order the
 // table is walked (FirstSlot, then NextSlot): {% if ordering_is_sorted %}the ascending order of
 // {{ index_by_field_pascal }}{% else %}the order the entries were inserted in{% endif %}. The element is passed by value; the callback cannot
 // mutate the underlying slot through this argument.

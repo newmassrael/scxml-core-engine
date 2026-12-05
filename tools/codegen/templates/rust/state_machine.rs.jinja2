@@ -99,8 +99,8 @@
 
 {# SCE Protocol-Synthesis RFC §synth-5-O: per-backend SCE-MAP marker
    anchoring the generated module to the `<scxml>` root element's
-   post-preprocessor source position. Both forms emitted per spec
-   lines 3152-3153 — the `#![doc]` form survives in rustdoc, the
+   post-preprocessor source position. Both forms emitted per §synth-5-O
+   — the `#![doc]` form survives in rustdoc, the
    `//` form survives as a stable comment grep target. #}
 {{ sce_map.source_marker(model.source_location, "rust", module_level=true, symbol_artifact=sce_artifact.machine) }}
 
@@ -3296,7 +3296,7 @@ impl ::sce_rust_runtime::test::ComponentMachine for {{ machine_name }}Component 
 // the link's concrete metadata type. The
 // user's call site instantiates `M` from their link driver's
 // `Sample<'pool, MyMeta>` value; rustc enforces the user-callback
-// signature against the borrow contract (spec lines 1513-1519).
+// signature against the borrow contract (§synth-5-E).
 //
 // The trait declares one delivery method per link; the impl below
 // carries the full pipeline: active-config filter, callback
@@ -3339,7 +3339,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}LinkRx for ::sce_rust_runtime::
                     // Callback dispatch — synchronous extern
                     // call. rustc enforces the user's callback
                     // signature against the borrow contract
-                    // (spec lines 1513-1519). A `c:` path names a
+                    // (§synth-5-E). A `c:` path names a
                     // flat C identifier with no Rust lowering and is
                     // skipped here, mirroring the C11 backend
                     // skipping a `rust:` one.

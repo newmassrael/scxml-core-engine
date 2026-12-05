@@ -394,8 +394,7 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
     /// and is refused like any other count past the end, and is no trap.
 {% else %}
     /// Decodes the frame at the cursor and moves the cursor past it. A cursor with fewer than
-    /// `frameLength` bytes left answers `needMoreBytes` and is left where it was (RFC §synth-5-B
-    /// L494-519).
+    /// `frameLength` bytes left answers `needMoreBytes` and is left where it was (RFC §synth-5-B).
 {% endif %}
     public static func decode(_ cursor: inout SceCursor{% for input in flag_params %}, {{ input }}: UInt8{% endfor %}{% if caller_tag %}, tag: UInt8{% endif %}) throws(CodecError) -> {{ struct_name }} {
 {% if sequential %}

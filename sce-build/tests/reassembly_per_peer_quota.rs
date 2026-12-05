@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // Reassembly per-peer-quota cross-doc validator — SCE Protocol-Synthesis RFC
-// §synth-5-M lines 2858-2878 invariant
+// §synth-5-M invariant
 // `peer_table.capacity × per_peer_quota >= slot_count`.
 //
 // Sibling declared-vs-consumed invariants are enforced by existing

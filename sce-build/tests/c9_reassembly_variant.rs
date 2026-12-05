@@ -1,21 +1,21 @@
 //! Fragment / reassembly buffer-pool variant schema + parse +
 //! 2 parse-time structure validators.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-M lines 2693-2715 + 2961-2962: the
+//! Per SCE Protocol-Synthesis RFC §synth-5-M: the
 //! `<sce:variant>reassembly</sce:variant>` discriminator on a
 //! `<scxml sce:kind="buffer-pool">` document opens three required
 //! sibling elements:
-//!   - `<sce:max-fragments-per-message>` (spec line 2705) — fragment-
+//!   - `<sce:max-fragments-per-message>` (§synth-5-M) — fragment-
 //!     index bitmap width per slot
-//!   - `<sce:reassembly-timeout-ms>` (spec line 2706) — per-slot
+//!   - `<sce:reassembly-timeout-ms>` (§synth-5-M) — per-slot
 //!     deadline field
-//!   - `<sce:per-peer-quota>` (spec line 2707, 2858-2878) — peer-id-
+//!   - `<sce:per-peer-quota>` (§synth-5-M) — peer-id-
 //!     scoped slot allocation cap
 //!
 //! Two spec-named codes fire on the first two siblings' absence
 //! (`mem/reassembly-pool-variant-missing-max-fragments` +
-//! `mem/reassembly-pool-variant-missing-timeout` per spec line
-//! 2961-2962); the third (`per-peer-quota`) reuses the generic
+//! `mem/reassembly-pool-variant-missing-timeout` per §synth-5-M);
+//! the third (`per-peer-quota`) reuses the generic
 //! `ValidationError::MissingElement`
 //! since spec only names the first two codes explicitly.
 //!
@@ -38,7 +38,7 @@
 //! (`link/listener-link-not-paired-with-established-sibling` +
 //! `reassembly/binding-on-unpaired-listener`) are covered by
 //! `c10_alpha_listener_sibling_pair.rs`
-//! per spec line 2837-2841 (§synth-5-C codegen contract).
+//! per §synth-5-M (§synth-5-C codegen contract).
 
 use sce_build::forge::diagnostic::DiagnosticCode;
 use sce_build::forge::error::{ForgeError, Located, ValidationError};
@@ -107,7 +107,7 @@ fn buffer_pool_explicit_default_variant_parses() {
 /// sum-type `Reassembly(ReassemblyConfig { ... })` arm carries the
 /// three field values verbatim from the parsed XML body text.
 ///
-/// Verbatim spec example values come from RFC §synth-5-M lines 2700-2708.
+/// Verbatim spec example values come from RFC §synth-5-M.
 #[test]
 fn buffer_pool_reassembly_variant_full_schema_parses() {
     let xml = r##"<?xml version="1.0" encoding="UTF-8"?>
@@ -139,7 +139,7 @@ fn buffer_pool_reassembly_variant_full_schema_parses() {
     }
 }
 
-/// Spec-named code #1: RFC §synth-5-M line 2961 —
+/// Spec-named code #1: RFC §synth-5-M —
 /// `<sce:variant>reassembly</sce:variant>` declared without
 /// `<sce:max-fragments-per-message>` raises
 /// `mem/reassembly-pool-variant-missing-max-fragments`.
@@ -170,7 +170,7 @@ fn reassembly_variant_missing_max_fragments_fires_spec_code() {
     assert_eq!(pool_name, "rx_reassembly_pool");
 }
 
-/// Spec-named code #2: RFC §synth-5-M line 2962 —
+/// Spec-named code #2: RFC §synth-5-M —
 /// `<sce:variant>reassembly</sce:variant>` declared without
 /// `<sce:reassembly-timeout-ms>` raises
 /// `mem/reassembly-pool-variant-missing-timeout`.
@@ -204,7 +204,7 @@ fn reassembly_variant_missing_timeout_fires_spec_code() {
 /// Generic MissingElement: `<sce:per-peer-quota>` absence under
 /// `variant=reassembly` reuses the generic
 /// `ValidationError::MissingElement` per `[[feedback-no-versioning]]`
-/// — spec line 2961-2962 names only the first two reassembly-specific
+/// — §synth-5-M names only the first two reassembly-specific
 /// codes. The reassembly surface is held tight.
 #[test]
 fn reassembly_variant_missing_per_peer_quota_uses_generic_code() {
@@ -273,7 +273,7 @@ fn default_variant_with_reassembly_sibling_rejects() {
 
 /// Closed-enum gate: `<sce:variant>unknown</sce:variant>` body text
 /// outside the `{default, reassembly}` set rejects via
-/// `InvalidAttribute`. Spec §synth-5-M line 2699 fixes the only currently-
+/// `InvalidAttribute`. Spec §synth-5-M fixes the only currently-
 /// defined variant value; future spec extensions (per §synth-5-E "FSM
 /// extension policy") will add new values additively.
 #[test]

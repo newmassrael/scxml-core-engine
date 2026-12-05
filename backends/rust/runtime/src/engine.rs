@@ -54,7 +54,7 @@
 //! HTTP send (§scxml-C-2) is the `http-send` feature, which asks for the
 //! `std` profile; `<invoke>` plumbing (§scxml-6.4) belongs to `std`.
 
-// SCE Protocol-Synthesis RFC §synth-5-J-2 (lines 2006-2011): `Arc`/`Mutex` back the
+// SCE Protocol-Synthesis RFC §synth-5-J-2: `Arc`/`Mutex` back the
 // parent→child external event queue plumbing in `get_external_queue_handle`,
 // which is invoke-coupled. The codegen-time validator rejects `<invoke>` under
 // `--no-std` via `codegen/no-std-invoke-not-supported`, so the handle is never
@@ -112,7 +112,7 @@ const CHILD_MESH_ROUTER_HELD: &str =
     "a child's Mesh router is never left mid-call: nothing in it panics while locked";
 
 // ─────────────────────────────────────────────────────────────────────
-// Scheduler time point alias (SCE Protocol-Synthesis RFC §synth-5-J-2 line 2001 HAL)
+// Scheduler time point alias (SCE Protocol-Synthesis RFC §synth-5-J-2 HAL)
 // ─────────────────────────────────────────────────────────────────────
 // `SchedTimePoint` decouples the scheduler's comparable-timestamp type from
 // the host clock. Both build profiles use `u64` millisecond ticks read from
@@ -219,7 +219,7 @@ pub type SchedTimePoint = u64;
 /// keeps the scheduler clock-source-agnostic and makes it unit-testable with
 /// synthetic clocks.
 ///
-/// SCE Protocol-Synthesis RFC §synth-5-J-2 (lines 2006-2011): under `--no-default-features`
+/// SCE Protocol-Synthesis RFC §synth-5-J-2: under `--no-default-features`
 /// the backing store is a stack-allocated `heapless::Vec` of `N` entries. A
 /// generated machine names `N` in its policy: the capacity the generator proves
 /// from its document, or the one the document declares when none is proven
@@ -3531,7 +3531,7 @@ impl<P: StatePolicy> EngineState<P> {
     }
 
     // ════════════════════════════════════════
-    // HAL-routed queries (SCE Protocol-Synthesis RFC §synth-5-J-2 line 2001)
+    // HAL-routed queries (SCE Protocol-Synthesis RFC §synth-5-J-2)
     // ════════════════════════════════════════
 
     /// Return the policy's [`Hal`]-routed monotonic millisecond tick count.

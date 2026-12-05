@@ -1,11 +1,11 @@
 //! C13 deferred-2 — peer_table invariant + stateless_accept extern
 //! allowlist validators.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-K lines 2477-2479 + 2483-2486, this
+//! Per SCE Protocol-Synthesis RFC §synth-5-K, this
 //! file pins two spec codes:
 //!
 //!   1. `deploy/session-arming-quota-vs-peer-table-invariant-violated`
-//!      (line 2477-2479) — `session_arming_quota ×
+//!      (§synth-5-K) — `session_arming_quota ×
 //!      max_handshake_time_s ≤ peer_table.capacity`. Fires when a
 //!      slow legitimate handshake can be evicted under attack. The
 //!      validator slots into `validate_links` after the
@@ -13,8 +13,8 @@
 //!      silent-skip when any of the three inputs is absent, per the
 //!      shared silent-skip discipline.
 //!
-//!   2. `deploy/stateless-accept-extern-not-whitelisted` (line
-//!      2483-2486) — `hmac_extern` / `rng_extern` symbol must
+//!   2. `deploy/stateless-accept-extern-not-whitelisted`
+//!      (§synth-5-K) — `hmac_extern` / `rng_extern` symbol must
 //!      resolve against the §synth-5-I baseline whitelist OR a loaded
 //!      `target_plugin` entry. Lives at the orchestrator level
 //!      where target-plugin loading converges with the baseline.

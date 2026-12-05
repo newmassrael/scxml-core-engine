@@ -290,7 +290,7 @@ topology:
 // CLI flag, wired through `cmd_generate`). When set, the Rust template
 // emits `#![no_std]` at the crate root and elides the
 // `parent_external_queue` field whose `Arc<Mutex<...>>` type is
-// alloc-coupled (per SCE Protocol-Synthesis RFC §synth-5-J-2 lines 2006-2011 —
+// alloc-coupled (per SCE Protocol-Synthesis RFC §synth-5-J-2 —
 // "no path from generated no_std code into alloc::*"). Owned
 // collection TYPES, however, are profile-neutral: both modes name the
 // runtime's profile-resolving aliases (SceBytes / SceString /

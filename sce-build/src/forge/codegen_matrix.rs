@@ -91,7 +91,7 @@ pub const fn kind_class(kind: ForgeKind) -> KindClass {
         | ForgeKind::Timer
         | ForgeKind::Observer
         | ForgeKind::Algorithm
-        // RFC §synth-5-L lines 2583-2598: BoundedCollection ships on all 6
+        // RFC §synth-5-L: BoundedCollection ships on all 6
         // backends with language-builtin primitives (no MCU-specific
         // hardware constraint like DMA section/cache for BufferPool, no
         // cross-core atomics constraint like Worker). Generic class.
@@ -217,8 +217,8 @@ pub const fn template_ships(kind: ForgeKind, lang: Language) -> bool {
             Language::Swift => false,
         },
         // RFC §synth-5-A Algorithm: closed across all six backends.
-        // Item A3 landed Rust + Cpp; item A5 closed C11 (RFC §synth-7
-        // line 4241); a follow-up trio added Go + Kotlin + Python
+        // Item A3 landed Rust + Cpp; item A5 closed C11 (RFC §synth-7);
+        // a follow-up trio added Go + Kotlin + Python
         // in three independent commits.
         ForgeKind::Algorithm => match lang {
             Language::Rust
@@ -272,19 +272,19 @@ pub const fn template_ships(kind: ForgeKind, lang: Language) -> bool {
             | Language::Swift => false,
         },
         // RFC §synth-5-L BoundedCollection: the 6-backend codegen matrix is
-        // closed per spec lines 2588-2598. `Rust` ships (heapless::Vec
+        // closed per §synth-5-L. `Rust` ships (heapless::Vec
         // <T, N> std / no_std + SlotIndex Handle + insert/remove/
-        // get/find_by_index/iter/len/capacity per spec lines 2626-2639),
+        // get/find_by_index/iter/len/capacity per §synth-5-L),
         // `Cpp` (std::array + std::bitset + uint64_t generation
-        // + forward-iterator begin/end per spec line 2593-2594) + `Kotlin`
+        // + forward-iterator begin/end per §synth-5-L) + `Kotlin`
         // (Array<T?>(N) + BooleanArray + LongArray generation + Iterable<T>
-        // per spec line 2595), `Go` ([N]T + [N]bool + [N]uint64
-        // + ForEach callback per spec line 2596) + `Python` (list[Optional
+        // per §synth-5-L), `Go` ([N]T + [N]bool + [N]uint64
+        // + ForEach callback per §synth-5-L) + `Python` (list[Optional
         // [T]] + bytearray mask + list[int] gen + __iter__ + Optional[H]
-        // overflow per spec lines 2597-2598) + `C11` (struct slots[N] +
+        // overflow per §synth-5-L) + `C11` (struct slots[N] +
         // generation[N] + bitmap[(N+31)/32] + count with snake_case
-        // _insert/_remove/_get/_find_by_index/_foreach API per spec
-        // lines 2590-2592). All 6 backends emit; the §synth-5-L matrix is
+        // _insert/_remove/_get/_find_by_index/_foreach API per §synth-5-L).
+        // All 6 backends emit; the §synth-5-L matrix is
         // entirely closed. Swift has no emitter yet.
         ForgeKind::BoundedCollection => match lang {
             Language::Rust

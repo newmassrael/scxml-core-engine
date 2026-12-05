@@ -61,7 +61,7 @@
 // dispatch raises `error.execution` on the parent engine with the
 // `rpc_error_message` carried through `EventWithMetadata::data` so authors'
 // `<transition event="error.execution">` observes the same raise shape as the
-// transport-absent local fallback (SCE_MESH.md §mesh-9.6 line 1396).
+// transport-absent local fallback (SCE_MESH.md §mesh-9.6).
 //
 // FieldRead/FieldWrite are inbound on the server role (SCE_MESH.md §mesh-8.1
 // `field.get` / `field.set` pattern semantics): the server's queryable /

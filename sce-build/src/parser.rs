@@ -8727,7 +8727,7 @@ fn validate_on_sample_event_names(
 }
 
 /// SCE Protocol-Synthesis RFC §synth-5-E callback path validator
-/// (`pool/sample-callback-signature-non-borrow`, spec lines 1516-1519).
+/// (`pool/sample-callback-signature-non-borrow`, §synth-5-E).
 /// When `<sce:on-sample callback="...">` is present (an extern
 /// reference), enforce the language-prefixed Rust
 /// path subset before any downstream consumer ever sees the value:

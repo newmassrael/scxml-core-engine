@@ -10,7 +10,7 @@
 //! port provides the initialization orchestration logic; actual script engine
 //! calls happen through the `IScriptEngine` trait from `crate::scripting`.
 //!
-//! SCE Protocol-Synthesis RFC §synth-5-J-2 (lines 2006-2011): the no_std statechart variant
+//! SCE Protocol-Synthesis RFC §synth-5-J-2: the no_std statechart variant
 //! has zero `alloc` dependency. Filesystem-coupled helpers (`Path`/`PathBuf`
 //! types, `std::env::current_exe`, `std::fs::read_to_string`) are gated to
 //! `cfg(feature = "std")`. Author-side `<data src="...">` is rejected

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 //
-// SCE Protocol-Synthesis RFC §synth-5-E lines 1276-1346 — application-facing Sample
+// SCE Protocol-Synthesis RFC §synth-5-E — application-facing Sample
 // API + typestate spelling + capability-attribute family. Lives
 // in the C11 backend's Tier 1 INTERFACE (sce_c_runtime per
 // ARCHITECTURE.md §"C11 Backend Layering") so generated code, downstream consumer
@@ -39,7 +39,7 @@
 //     `sce_sub_callback_t` (typedef for the subscriber-side
 //     callback signature).
 //
-//   * the analyzer annotations (spec lines 1349-1365) on the two
+//   * the analyzer annotations (§synth-5-E) on the two
 //     function declarations — PC-lint Plus `-sem` semantics and
 //     Coverity function-model primitives. Both are rendered from
 //     `sce-build/src/forge/ownership_contract.rs`, which is also what
@@ -74,7 +74,7 @@
 //     `sce_sample_t`, keeping the borrow shape stable across all
 //     possible downstream typedefs.
 //
-//   * Polyspace-specific annotations. Spec line 1351 groups Polyspace
+//   * Polyspace-specific annotations. §synth-5-E groups Polyspace
 //     with PC-Lint and Coverity, but Polyspace's in-source
 //     `/* polyspace ... */` comments justify *findings* — they cannot
 //     declare function behaviour. Behaviour mapping goes through
@@ -85,7 +85,7 @@
 //     MISRA C:2012 Rule 17.7, which `SCE_WARN_UNUSED` below states in
 //     the form every conforming MISRA checker reads.
 //
-//   * A shadow slot table. Spec line 1478 budgets one byte per slot
+//   * A shadow slot table. §synth-5-E budgets one byte per slot
 //     for the defensive layer; none is allocated, because `sce_sample_t`
 //     already carries the slot handle and the boundary compares
 //     entry against exit in a scope-local.
@@ -224,7 +224,7 @@ extern "C" {
 // or timestamp semantics. Downstream consumers (zenoh-pico, DDS, MQTT)
 // provide the struct body and typedef their concrete shape against the
 // same tag. The borrow form in `sce_sample_t` is therefore a pointer
-// to an opaque type — the by-value spec form (RFC §synth-5-E line 1313) is
+// to an opaque type — the by-value spec form (RFC §synth-5-E) is
 // achievable by consumers that supply a complete struct body before
 // including this header, but the pointer form is the canonical SCE-
 // side API surface.
@@ -293,7 +293,7 @@ typedef struct SCE_CONSUMABLE {
     sce_slot_handle_t _slot;
 } sce_sample_t;
 
-// ── 3 function declarations (RFC §synth-5-E lines 1318-1334) ───────────
+// ── 3 function declarations (RFC §synth-5-E) ───────────
 
 /// Borrow accessor — returns a pointer to the sample's payload bytes.
 /// Valid only while the sample is unconsumed. Calling after
@@ -338,13 +338,13 @@ sce_result_t sce_sample_take(const sce_sample_t *sample SCE_PARAM_TYPESTATE(unco
 /// that lets the borrow escape its scope without a `take`.
 typedef void (*sce_sub_callback_t)(const sce_sample_t *sample SCE_PARAM_TYPESTATE(unconsumed), void *ctx);
 
-// ── Runtime ownership checking (spec lines 1367-1378 + 1462-1484)
+// ── Runtime ownership checking (§synth-5-E)
 //
 // The typestate layer is intra-procedural: it loses the borrow at an
 // indirect
 // call, so a subscriber callback that stores `sample` in a global
-// is the one violation class no compile-time layer can see (spec
-// lines 1464-1467). the debug-poison and defensive layers close it at runtime.
+// is the one violation class no compile-time layer can see (§synth-5-E).
+// the debug-poison and defensive layers close it at runtime.
 //
 // ── Where the check lives, and why ──────────────────────────────
 //
@@ -374,25 +374,24 @@ typedef void (*sce_sub_callback_t)(const sce_sample_t *sample SCE_PARAM_TYPESTAT
 //
 // ── No shadow table ─────────────────────────────────────────────
 //
-// Spec line 1478 budgets "one `uint8_t` per slot in the shadow
+// §synth-5-E budgets "one `uint8_t` per slot in the shadow
 // table". None is needed: `sce_sample_t` already carries the slot's
 // handle, so the entry state is read from `sample->_slot.state` and
 // compared against the exit state in a scope-local. The check costs
 // zero bytes of RAM, which matters more on an MCU than the table
 // would have.
 
-/// Debug-poison layer. Opt-in, never a release default (spec lines
-/// 1367-1370). Implies the defensive boundary checks and adds the
+/// Debug-poison layer. Opt-in, never a release default (§synth-5-E).
+/// Implies the defensive boundary checks and adds the
 /// poison fill.
 #ifndef SCE_DEBUG_OWNERSHIP
 #define SCE_DEBUG_OWNERSHIP 0
 #endif
 
-/// The defensive layer — defensive boundary checks, release-safe (spec lines
-/// 1462-1484).
+/// The defensive layer — defensive boundary checks, release-safe (§synth-5-E).
 ///
 /// The default keys on whether the typestate layer is *actually* live, not on
-/// which compiler is running. Spec lines 1441-1443 write the default
+/// which compiler is running. §synth-5-E writes the default
 /// as "GCC → 1, Clang → 0", but a Clang build whose `consumable`
 /// family is unavailable (older Clang, `-fno-thread-safety`) has no
 /// typestate layer either — the case the removed `#warning` covered.
@@ -411,7 +410,7 @@ typedef void (*sce_sub_callback_t)(const sce_sample_t *sample SCE_PARAM_TYPESTAT
 #define SCE_OWNERSHIP_CHECKED (SCE_DEBUG_OWNERSHIP || SCE_DEFENSIVE_OWNERSHIP)
 
 /// Byte written over a consumed borrow's payload under the debug-poison layer
-/// (spec line 1371). Chosen by the spec; pinned here so the
+/// (§synth-5-E). Chosen by the spec; pinned here so the
 /// generated boundary and any downstream `sce_sample_take` agree on
 /// what a poisoned read looks like.
 #define SCE_OWNERSHIP_POISON_BYTE 0xDE
@@ -444,7 +443,7 @@ typedef void (*sce_sub_callback_t)(const sce_sample_t *sample SCE_PARAM_TYPESTAT
 /// naming the seam, which is how it learns that the boundary needs one.
 void _sce_ownership_trap(const char *what);
 
-/// Raise a per-pool tag-check failure (spec line 1373, "traps on
+/// Raise a per-pool tag-check failure (§synth-5-E, "traps on
 /// double `sce_sample_take`, take-after-callback-return").
 ///
 /// The generated pool API already tag-checks every transition and
@@ -459,7 +458,7 @@ void _sce_ownership_trap(const char *what);
 /// bug, but a release build that defensively probes state and handles
 /// the failure return must not be stopped for doing so. the defensive layer
 /// therefore leaves this inert and instruments only the callback
-/// boundary, matching spec line 1474 ("skips the heavier checks").
+/// boundary, matching §synth-5-E ("skips the heavier checks").
 #if SCE_DEBUG_OWNERSHIP
 #define SCE_OWNERSHIP_TAG_VIOLATION(msg) _sce_ownership_trap(msg)
 #else
@@ -482,7 +481,7 @@ typedef struct {
 
 /// Open a callback scope. Verifies the borrow arrives in a
 /// CPU-visible state: `cpu-ref` is the state the RX path hands a
-/// subscriber (spec line 1471). A sample arriving DMA-armed or
+/// subscriber (§synth-5-E). A sample arriving DMA-armed or
 /// DMA-busy means the link published a slot the peripheral still
 /// owns — a bug that would otherwise surface as intermittently
 /// corrupt payload bytes.
@@ -517,13 +516,12 @@ static inline sce_ownership_scope_t sce_ownership_callback_enter(const sce_sampl
 /// conclusion drawn from it — including this function's own poison
 /// fill — would be aimed at the wrong memory.
 ///
-/// Under the debug-poison layer the payload is then poisoned unconditionally (spec
-/// lines 1371-1372): a handler that stashed `sample` reads
+/// Under the debug-poison layer the payload is then poisoned unconditionally (§synth-5-E):
+/// a handler that stashed `sample` reads
 /// `SCE_OWNERSHIP_POISON_BYTE` afterwards instead of bytes that still
 /// look plausible. Doing it after a `take` is harmless — `take`
 /// copies to the caller's buffer first. the defensive layer skips the fill;
-/// that is the whole difference between the two (spec lines
-/// 1473-1475).
+/// that is the whole difference between the two (§synth-5-E).
 static inline void sce_ownership_callback_exit(const sce_ownership_scope_t *scope, const sce_sample_t *sample) {
     if (scope == NULL || sample == NULL) {
         _sce_ownership_trap("ownership scope closed against a NULL sample");

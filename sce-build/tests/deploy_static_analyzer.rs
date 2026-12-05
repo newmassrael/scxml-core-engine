@@ -4,7 +4,7 @@
 // `build.static_analyzer` is descriptive, and that is exactly why it
 // needs a reader.
 //
-// SCE Protocol-Synthesis RFC, synth-5-E lines 1409-1429 lists three accepted
+// SCE Protocol-Synthesis RFC, synth-5-E lists three accepted
 // release configurations for the ownership contract. The second is "the
 // defensive layer off plus a recognized commercial analyzer in CI,
 // declared via `build.static_analyzer` so deploy review can see which

@@ -117,7 +117,7 @@ fn rust_emits_both_doc_and_comment_marker() {
         .find(|p| p.extension().map(|e| e == "rs").unwrap_or(false))
         .expect("rust artifact");
     let body = std::fs::read_to_string(rs).expect("read rust output");
-    // Spec lines 3152-3153 — Rust MUST emit BOTH forms.
+    // §synth-5-O — Rust MUST emit BOTH forms.
     assert!(
         body.contains("#![doc = \"SCE-MAP: marker_probe.scxml"),
         "rust output missing `#![doc = \"SCE-MAP: ...\"]` form"

@@ -3,7 +3,7 @@
 //
 // Per-symbol SCE-MAP marker attribution.
 //
-// Spec lines 3134 / 3170 / 3175 fix the comment-form marker as
+// §synth-5-O fixes the comment-form marker as
 // `SCE-MAP: <scxml_file>:<line> :: <state> :: <artifact>` for the three
 // backends that carry attribution as a comment (Rust `#[doc]` + `//`,
 // Kotlin `//`, Python `#`). C / Cpp / Go carry it as a `#line` /
@@ -283,7 +283,7 @@ fn committed_markers_name_a_symbol_the_sidecar_contains() {
     assert!(
         unattributed.is_empty(),
         "{} committed markers carry no `:: <state> :: <artifact>` attribution \
-         (spec lines 3134/3170/3175). First 10:\n{}",
+         (§synth-5-O). First 10:\n{}",
         unattributed.len(),
         unattributed
             .iter()

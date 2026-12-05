@@ -7,7 +7,7 @@
 // markers above every generated function header and to drive the
 // per-symbol attribution sourcemap JSON. The
 // markers are silent when the IR field is `None`, which would
-// regress the spec contract (lines 3298-3302 + 3307-3308) without
+// regress the spec contract (§synth-5-O) without
 // any visible signal — a classic silently-broken-hook situation.
 //
 // This pre-emit walker is the consumer that prevents that regression.
@@ -34,7 +34,7 @@
 // resolve_history_targets stubs) that do not derive from a single
 // authored XML element are *intentionally* left `None` and excluded
 // from this walker per the inherited-content-branch carve-out
-// documented in spec lines 3303-3305 ("XInclude / sce:template
+// documented in §synth-5-O ("XInclude / sce:template
 // composition MUST track per-element coordinates and attach them to
 // every IR node"). The walker covers the four types above; the
 // per-action attribution emit extends coverage to statement level.
@@ -218,7 +218,7 @@ fn action_pinned_id(state_id: &str, action: &Action) -> String {
 /// non-statechart kinds: each `ForgeDocument` variant lowers to a
 /// per-kind body function that carries an SCE-MAP marker driven by
 /// the model's `source_location`. A `None` here would silently strip
-/// the marker, regressing spec lines 3298-3302 + 3304-3308 — the
+/// the marker, regressing §synth-5-O — the
 /// same silently-broken-hook regression the SCXML-side walker
 /// prevents.
 ///

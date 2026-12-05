@@ -3,7 +3,7 @@
 
 """Codec cursor + typed error contract for sce:kind="codec" decode bodies.
 
-Mirrors ``backends/rust/forge-runtime/src/codec.rs``. RFC §5.B L494-519 pins a
+Mirrors ``backends/rust/forge-runtime/src/codec.rs``. RFC §synth-5-B pins a
 per-language cursor + ``NeedMoreBytes`` contract on decode so a truncated
 input never aborts.
 

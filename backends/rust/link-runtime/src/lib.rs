@@ -84,7 +84,7 @@ pub trait Link {
     /// SCXML interpreter's idle slot.
     fn rx(&mut self) -> Option<RxFrame<'_>>;
 
-    /// Budget-aware tick hook (SCE Protocol-Synthesis RFC §5.N line 3067).
+    /// Budget-aware tick hook (SCE Protocol-Synthesis RFC §synth-5-N).
     /// The cooperative scheduler invokes `poll(deadline_us)` once per
     /// tick per link, with `deadline_us` capped to the deploy.yaml
     /// `scheduler.per_link_budget_us` value the codegen pins as
@@ -216,7 +216,7 @@ impl<T: LinkTx<W>, W: LinkTxWorld + Link> Link for Driver<T, W> {
 //   - Separate `StageCopyHook` trait at link construction.
 //   - `take()` ordering: stage-copy first, drop guard last (race-free
 //     under cross-thread callback dispatch). Deviates from upstream
-//     spec line 1268; the deviation is documented for upstream
+//     §synth-5-E; the deviation is documented for upstream
 //     coordination.
 //   - `SlotGuard` is constructed only by RX drivers; consumers never type it.
 
@@ -348,7 +348,7 @@ impl<'pool, M: SampleMeta + 'pool> Sample<'pool, M> {
     /// `M::Owned` already holds an independent payload `Vec`.
     ///
     /// The intra-`take()` ordering choice is consistent with
-    /// `docs/spec/synth/rfc-sce-protocol-synthesis.md` lines 1262-1274,
+    /// `docs/spec/synth/rfc-sce-protocol-synthesis.md` §synth-5-E,
     /// which describe `take()` as "releases the underlying slot immediately"
     /// (an API-timing contract: slot is released synchronously by the time
     /// `take()` returns) without pinning intra-method ordering. The

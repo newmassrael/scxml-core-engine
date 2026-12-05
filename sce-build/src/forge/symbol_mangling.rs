@@ -3,7 +3,7 @@
 //
 // SCE Protocol-Synthesis RFC §synth-5-O — symbol mangling.
 //
-// Spec lines 3072-3074 (`<machine>__<state_path>__<artifact>`) fix the
+// §synth-5-N (`<machine>__<state_path>__<artifact>`) fixes the
 // per-symbol identifier shape the sourcemap JSON keys off. The mangler
 // has three jobs:
 //
@@ -111,8 +111,8 @@ fn unescape_segment(s: &str) -> String {
 }
 
 /// Mangle `(machine, state_path, artifact)` into a single
-/// `<machine>__<state_path>__<artifact>` identifier per spec lines
-/// 3072-3074. Each component is escape-rewritten before being joined
+/// `<machine>__<state_path>__<artifact>` identifier per §synth-5-N.
+/// Each component is escape-rewritten before being joined
 /// so the result is C-identifier-safe AND uniquely decodable.
 ///
 /// `state_path` is the canonical state hierarchy path (e.g. `s1/s1p1`).
@@ -170,7 +170,7 @@ pub fn demangle(mangled: &str) -> Option<(String, String, String)> {
 }
 
 /// Whether the mangled identifier exceeds the C99 external identifier
-/// length limit per spec line 3072 (which delegates to the C standard
+/// length limit per §synth-5-N (which delegates to the C standard
 /// for downstream MCU consumers). Public so deploy.yaml's
 /// `platform.strict_c99_identifiers` flag can decide whether to
 /// upgrade a warn into a hard-error.

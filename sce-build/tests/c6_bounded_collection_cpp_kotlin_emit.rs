@@ -1,7 +1,7 @@
 //! Bounded-collection Cpp + Kotlin template emit
 //! integration tests.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-L lines 2557-2672, this suite covers
+//! Per SCE Protocol-Synthesis RFC §synth-5-L, this suite covers
 //! the Cpp + Kotlin backends for `<scxml sce:kind=
 //! "bounded-collection">`. Both backends reuse the
 //! [`BoundedCollectionResolution`] resolution bundle threaded by
@@ -116,13 +116,13 @@ fn cpp_happy_compile_const_no_index_by() {
     assert!(code.contains("#ifndef SCE_FORGE_LOCAL_SUB_TABLE_H"));
     assert!(code.contains("namespace SCE::Generated::LocalSubTable {"));
 
-    // Element-type cross-doc include (spec line 2583-2584).
+    // Element-type cross-doc include (§synth-5-L).
     assert!(code.contains("#include \"subscription_entry.h\""));
     assert!(code.contains(
         "using SubscriptionEntryType = ::SCE::Generated::SubscriptionEntry::SubscriptionEntry;"
     ));
 
-    // Capacity literal (spec line 2600-2602).
+    // Capacity literal (§synth-5-L).
     assert!(code.contains("inline constexpr std::size_t CAPACITY = 8;"));
 
     // POD Handle struct: SCE's one generational index, laid out as the
@@ -138,12 +138,12 @@ fn cpp_happy_compile_const_no_index_by() {
     ));
     assert!(!code.contains("SLOT_BITS") && !code.contains("GEN_MASK"));
 
-    // std::array + std::bitset (spec line 2593-2594).
+    // std::array + std::bitset (§synth-5-L).
     assert!(code.contains("std::array<SubscriptionEntryType, CAPACITY> slots_{};"));
     assert!(code.contains("std::bitset<CAPACITY> bitmap_;"));
     assert!(code.contains("std::array<std::uint64_t, CAPACITY> generation_{};"));
 
-    // Operations contract (spec lines 2626-2636).
+    // Operations contract (§synth-5-L).
     assert!(code.contains("LocalSubTableInsertResult insert(const SubscriptionEntryType& elem)"));
     assert!(code.contains("bool remove(LocalSubTableHandle handle)"));
     assert!(
@@ -158,7 +158,7 @@ fn cpp_happy_compile_const_no_index_by() {
         "no <sce:index-by> means no find_by_index method emit"
     );
 
-    // Iterator emit per spec line 2633 — begin()/end() pair.
+    // Iterator emit per §synth-5-L — begin()/end() pair.
     assert!(code.contains("class const_iterator {"));
     assert!(code.contains("const_iterator begin() const"));
     assert!(code.contains("const_iterator end() const"));
@@ -181,8 +181,8 @@ fn cpp_happy_compile_const_with_index_by() {
         "local_sub_table.scxml",
     );
 
-    // find_by_index emits with const-ref uint32_t key (spec line
-    // 2632 + cpp_type(SceType::Uint32) = "uint32_t").
+    // find_by_index emits with const-ref uint32_t key (§synth-5-L
+    // + cpp_type(SceType::Uint32) = "uint32_t").
     assert!(
         code.contains(
             "std::optional<LocalSubTableHandle> find_by_index(const uint32_t& key) const"
@@ -372,12 +372,12 @@ fn kotlin_happy_compile_const_no_index_by() {
     assert!(code.contains("const val GENERATION_RETIRED: ULong = ULong.MAX_VALUE"));
     assert!(!code.contains("SLOT_BITS") && !code.contains("GEN_MASK"));
 
-    // Spec line 2595: Array<T?>(N) + BooleanArray(N) + LongArray(N).
+    // §synth-5-L: Array<T?>(N) + BooleanArray(N) + LongArray(N).
     assert!(code.contains("private val slots: Array<SubscriptionEntry?> = arrayOfNulls(CAPACITY)"));
     assert!(code.contains("private val occupied: BooleanArray = BooleanArray(CAPACITY)"));
     assert!(code.contains("private val generation: LongArray = LongArray(CAPACITY)"));
 
-    // Iterable<T> conformance (spec line 2633).
+    // Iterable<T> conformance (§synth-5-L).
     assert!(code.contains("class LocalSubTable : Iterable<SubscriptionEntry>"));
     assert!(code.contains("override fun iterator(): Iterator<SubscriptionEntry>"));
 

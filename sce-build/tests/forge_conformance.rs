@@ -11106,7 +11106,7 @@ fn forge_codec_dma_misaligned_byte_rejects() {
     );
 }
 
-/// RFC §synth-5-B B3 line 558-583 "fixed-offset positions only — no VLE-
+/// RFC §synth-5-B B3 "fixed-offset positions only — no VLE-
 /// following alignment": a `sce:dma-burst-align` field after any
 /// variable-length predecessor (vle here) rejects with the same
 /// diagnostic. The reason names the offending predecessor + its
@@ -16127,7 +16127,7 @@ fn forge_c11_codec_zenoh_timestamp_ext() {
 // ── RFC §synth-5-B B3 TLV chain primitive (C11, trunk) ────────────
 // `codec_tlv_chain_basic` declares a uint8 header_flags then a TLV
 // chain bounded at max-depth=8. Each entry
-// is `codec_tlv_entry` (id+len+value, RFC line 488). MCU-class —
+// is `codec_tlv_entry` (id+len+value, §synth-5-B). MCU-class —
 // only Rust + C11 emit; cpp/kotlin/go/python typed-reject in
 // render_codec via the codec-content MCU gate. The entry body codec
 // `codec_tlv_entry` is plain (no MCU-only sub-features) so it ships

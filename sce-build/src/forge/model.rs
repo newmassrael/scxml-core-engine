@@ -114,7 +114,7 @@ pub enum ForgeKind {
     /// intrinsic registry.
     BufferPool,
     /// Concurrent execution context driven by a `<sce:link-rx>` source —
-    /// SCE Protocol-Synthesis RFC §synth-5-D lines 858-913. Third MCU-class kind (RFC
+    /// SCE Protocol-Synthesis RFC §synth-5-D. Third MCU-class kind (RFC
     /// §synth-5-J-4): emits only on `(rust, *)` (tokio::spawn on AP, cooperative-
     /// scheduler slot on MCU) and `(c11, bare_metal)` (cooperative-
     /// scheduler slot, fixed ring-buffer inbox). The schema carries a
@@ -125,7 +125,7 @@ pub enum ForgeKind {
     /// deploy.yaml.
     Worker,
     /// Typed container with build-time-declared capacity but runtime-varying
-    /// occupancy — SCE Protocol-Synthesis RFC §synth-5-L lines 2557-2672. zenoh-pico parity
+    /// occupancy — SCE Protocol-Synthesis RFC §synth-5-L. zenoh-pico parity
     /// (runtime subscription declare/undeclare + queryable + reassembly
     /// tables) requires this on MCU where heap is forbidden. Six-language
     /// emitter table per §synth-5-J-5 (Rust `heapless::Vec<T, N>` / C11 slot+bitmap
@@ -491,7 +491,7 @@ impl ForgeKind {
             // consumer}_t handle pair on C11). The inbox storage + head/
             // tail indices are instance state of the generated struct.
             Self::Worker => true,
-            // RFC §synth-5-L lines 2583-2598: BoundedCollection emits a typed
+            // RFC §synth-5-L: BoundedCollection emits a typed
             // fixed-capacity container — Rust `heapless::Vec<T, N>` /
             // Cpp `std::array<T, N>` + `std::bitset<N>` / Kotlin
             // `Array<T?>` + `BooleanArray` / Go fixed array + mask /
@@ -596,7 +596,7 @@ impl ForgeKind {
             // through §synth-5-I `<sce:extern>` whitelist (`sce_intrinsics_runtime`
             // baseline); the SCE-side helper-crate tier is `None`.
             Self::Worker => RuntimeDep::None,
-            // RFC §synth-5-L lines 2588-2598: BoundedCollection lowers to a
+            // RFC §synth-5-L: BoundedCollection lowers to a
             // self-contained slot table per backend (no SCE-side helper
             // crate) — `heapless` is a third-party Rust crate, the
             // C11/Cpp/Kotlin/Go/Python forms use language-builtin
@@ -5245,7 +5245,7 @@ pub struct InterpolationModel {
 
 // ── Timer kind ────────────────────────────────────────────────
 
-/// Timer kind shape per SCE Protocol-Synthesis RFC §synth-5-D line 880-886.
+/// Timer kind shape per SCE Protocol-Synthesis RFC §synth-5-D.
 ///
 /// One timer per forge doc — keepalive, retry, watchdog, etc. The
 /// timer self-manages its lifecycle through `reset_on` (event-driven
@@ -5261,13 +5261,13 @@ pub struct InterpolationModel {
 /// `feedback_spec_mirror_parity.md` and
 /// `feedback_pre_release_no_compat.md` (pre-1.0 rename permitted).
 ///
-/// Codegen contract (RFC §synth-5-D lines 902-906):
+/// Codegen contract (RFC §synth-5-D):
 /// - AP: deadline tracker on top of generic event queue
 ///   (e.g. `tokio::time::interval` for Rust, `ScheduledExecutorService`
 ///   for Kotlin, `time.AfterFunc` for Go, `asyncio.sleep` for Python)
 /// - MCU: compile-time slot in a static timer wheel
 ///
-/// Diagnostics (RFC §synth-5-D lines 909-910):
+/// Diagnostics (RFC §synth-5-D):
 /// - `timer/period-below-tick-rate` — `period_us` declared shorter
 ///   than `scheduler.tick_period_us`; cooperative scheduler cannot
 ///   dispatch faster than its tick rate.
@@ -6762,8 +6762,8 @@ impl LinkClass {
     }
 
     /// Returns `true` iff this link class admits the given target OS
-    /// per RFC §synth-5-C "Link-class enumeration" table (lines 765-771).
-    /// Strict-literal reading per RFC §synth-5-C lines 776-782 "additive"
+    /// per RFC §synth-5-C "Link-class enumeration" table.
+    /// Strict-literal reading per RFC §synth-5-C "additive"
     /// policy: classes are added when wired, not pre-reserved as
     /// namespace placeholder. Anything off the table fires
     /// `link/class-unsupported-on-target` at validate-time.
@@ -6987,14 +6987,14 @@ pub struct LinkModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_pool: Option<String>,
     /// `<sce:accept-stage-copy-rate/>` — SCE Protocol-Synthesis RFC §synth-5-K
-    /// lines 2373-2378 + 2526-2528 per-link opt-out for the §synth-5-M /
+    /// per-link opt-out for the §synth-5-M /
     /// ARCHITECTURE §9.3 stage-copy-rate gate. Presence of the
     /// element (presence-only: no body / no attribute
     /// parsing) suppresses
     /// `reassembly/expected-fragmentation-rate-high` under
     /// `pool_defaults.stage_copy_policy: warn` and
     /// `pool/stage-copy-policy-error` under `error`. Under `forbid`
-    /// (RFC line 2529-2533) the opt-out itself is rejected via
+    /// (§synth-5-K) the opt-out itself is rejected via
     /// `pool/stage-copy-accept-rejected-under-forbid`.
     ///
     /// Default `false` so existing fixtures without the opt-out
@@ -7014,15 +7014,15 @@ pub struct LinkModel {
     pub source_location: Option<SourceLocation>,
 }
 
-/// SCE Protocol-Synthesis RFC §synth-5-C lines 814-820 — listener-link sibling-pair
+/// SCE Protocol-Synthesis RFC §synth-5-C — listener-link sibling-pair
 /// role discriminator. A `<sce:link>` whose deploy-resolved
 /// `domain_attrs.trust_class` is `session_arming` and whose machine
-/// source SCXML carries any `Accepting.*` substate (RFC §synth-5-C line 806 +
+/// source SCXML carries any `Accepting.*` substate (RFC §synth-5-C +
 /// `docs/session-fsm.md` §2.6) is modeled by codegen as TWO logical
 /// link-instances sharing one physical socket: the `Listener` half
 /// receives bytes pre-handshake (`session_arming` trust), the
 /// `Sibling` half receives them post-handshake (`established_session`
-/// trust). RFC §synth-5-C lines 802-803 + §synth-5-M lines 2799-2800 mandate the
+/// trust). RFC §synth-5-C + §synth-5-M mandate the
 /// codegen-time split so `reassembly/untrusted-link-binding` retains
 /// its static semantics (the runtime per-peer `Established` flag is
 /// out of reach at validate-time).
@@ -7041,9 +7041,9 @@ pub enum LinkInstanceRole {
     /// bytes when the per-peer session FSM has transitioned out of
     /// `Accepting.*`. Inherits `bind`, `driver`, `mtu_bytes`,
     /// `expected_p99_bytes`, `burst_pps`, `rx_dispatch` from the
-    /// Listener entry (RFC §synth-5-C lines 814-816); deliberately does NOT
+    /// Listener entry (RFC §synth-5-C); deliberately does NOT
     /// inherit the §synth-5-K accept-side hardening fields per RFC §synth-5-C
-    /// lines 816-820 (those are meaningful only on the `session_arming`
+    /// (those are meaningful only on the `session_arming`
     /// half).
     Sibling,
 }
@@ -7059,7 +7059,7 @@ impl LinkInstanceRole {
     }
 }
 
-/// SCE Protocol-Synthesis RFC §synth-5-C lines 802-833 + §synth-5-M lines 2799-2800
+/// SCE Protocol-Synthesis RFC §synth-5-C + §synth-5-M
 /// — resolved link-instance produced by the orchestrator's
 /// listener-pair walker. For a non-listener `<sce:link>` the
 /// orchestrator emits a single `Listener`-role instance; for a
@@ -7083,7 +7083,7 @@ impl LinkInstanceRole {
 /// downstream consumers can iterate without re-joining against the
 /// deploy schema. The Listener role echoes the source link's fields
 /// verbatim; the Sibling role echoes the same six values (per RFC
-/// §synth-5-C lines 814-816 the sibling is field-by-field identical on
+/// §synth-5-C the sibling is field-by-field identical on
 /// these axes), and the validator + template never reach for the
 /// hardening fields on a Sibling instance.
 #[derive(Debug, Clone, Serialize)]
@@ -7100,24 +7100,24 @@ pub struct ResolvedLinkInstance {
     pub link_name: String,
     /// Listener vs Sibling. See [`LinkInstanceRole`].
     pub role: LinkInstanceRole,
-    /// RFC §synth-5-C line 814 — `bind`.
+    /// RFC §synth-5-C — `bind`.
     pub bind: String,
-    /// RFC §synth-5-C line 814 — `driver`.
+    /// RFC §synth-5-C — `driver`.
     pub driver: String,
-    /// RFC §synth-5-C line 814-816 — `mtu_bytes`.
+    /// RFC §synth-5-C — `mtu_bytes`.
     pub mtu_bytes: Option<u32>,
-    /// RFC §synth-5-C line 814-816 — `expected_p99_bytes`.
+    /// RFC §synth-5-C — `expected_p99_bytes`.
     pub expected_p99_bytes: Option<u32>,
-    /// RFC §synth-5-C line 814-816 — `burst_pps`.
+    /// RFC §synth-5-C — `burst_pps`.
     pub burst_pps: Option<u32>,
-    /// RFC §synth-5-C line 814-816 — `rx_dispatch` (resolved per
+    /// RFC §synth-5-C — `rx_dispatch` (resolved per
     /// [`crate::mesh::deploy::LinkConfig::resolved_rx_dispatch`]).
     /// Carried by value so downstream consumers don't re-resolve the
     /// default. Wire form is the kebab-case `as_str` of `RxDispatch`.
     pub rx_dispatch: String,
 }
 
-/// `<sce:cache-policy>` enum — RFC §synth-5-E lines 948-957. Three policies
+/// `<sce:cache-policy>` enum — RFC §synth-5-E. Three policies
 /// determine how codegen positions cache-maintenance ops on FSM edges:
 /// `maintain` emits clean/invalidate around DMA boundaries;
 /// `non-cacheable` declares MPU non-cacheable region (deploy.yaml
@@ -7202,8 +7202,8 @@ impl PoolSharing {
     }
 }
 
-/// `<sce:variant>` on `<scxml sce:kind="buffer-pool">` — RFC §synth-5-M lines
-/// 2693-2715. The reassembly variant of §synth-5-E carries three additional
+/// `<sce:variant>` on `<scxml sce:kind="buffer-pool">` — RFC §synth-5-M.
+/// The reassembly variant of §synth-5-E carries three additional
 /// fields (`max-fragments-per-message`, `reassembly-timeout-ms`,
 /// `per-peer-quota`) bundled on the `Reassembly` arm via the
 /// [`ReassemblyConfig`] payload. The `Default` arm covers the absence
@@ -7218,11 +7218,11 @@ impl PoolSharing {
 /// `Option<u32>` fields would spread the coupling across the
 /// `BufferPoolModel` struct.
 ///
-/// Future variants per spec §synth-5-E lines 1166-1180 "FSM extension
+/// Future variants per spec §synth-5-E "FSM extension
 /// policy" (TX-only, crypto-DMA, etc.) add new arms additively — the
 /// existing `Default` / `Reassembly` arms are stable.
 ///
-/// **Backend coverage (spec line 2676-2681)**: reassembly variant
+/// **Backend coverage (§synth-5-M)**: reassembly variant
 /// inherits §synth-5-E backend coverage — emits only on `(rust, *)` and
 /// `(c11, bare_metal)`. The existing
 /// `codegen/mcu-class-kind-on-non-mcu-language` diagnostic on the
@@ -7236,8 +7236,8 @@ pub enum BufferPoolVariant {
     /// `<sce:variant>default</sce:variant>`). Regular RX / TX / stage
     /// pool semantics; carries no extra fields.
     Default,
-    /// `<sce:variant>reassembly</sce:variant>` (RFC §synth-5-M lines 2699,
-    /// 2705-2707). Per-slot fragment-index bitmap + deadline + peer-id
+    /// `<sce:variant>reassembly</sce:variant>` (RFC §synth-5-M).
+    /// Per-slot fragment-index bitmap + deadline + peer-id
     /// emission (codegen contract per RFC §synth-5-M). Parse-time enforces
     /// the three sibling elements `<sce:max-fragments-per-message>`,
     /// `<sce:reassembly-timeout-ms>`, `<sce:per-peer-quota>` are all
@@ -7245,7 +7245,7 @@ pub enum BufferPoolVariant {
     Reassembly(ReassemblyConfig),
 }
 
-/// Reassembly-variant configuration — RFC §synth-5-M lines 2699, 2705-2707.
+/// Reassembly-variant configuration — RFC §synth-5-M.
 ///
 /// Bundles the three required fields a reassembly-variant buffer pool
 /// declares beyond the base §synth-5-E shape. The shape is validated at
@@ -7256,19 +7256,19 @@ pub enum BufferPoolVariant {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ReassemblyConfig {
-    /// `<sce:max-fragments-per-message>` (RFC §synth-5-M line 2705) — fragment-
+    /// `<sce:max-fragments-per-message>` (RFC §synth-5-M) — fragment-
     /// index bitmap width per slot; bounds the worst-case fragment count
     /// per reassembled message. Parse rejection: missing element
     /// (`mem/reassembly-pool-variant-missing-max-fragments`) or
     /// value == 0 (`<sce:max-fragments-per-message> body text: 0`
     /// generic `InvalidAttribute`).
     pub max_fragments_per_message: u32,
-    /// `<sce:reassembly-timeout-ms>` (RFC §synth-5-M line 2706) — per-slot
+    /// `<sce:reassembly-timeout-ms>` (RFC §synth-5-M) — per-slot
     /// deadline emitted at codegen time. Parse rejection: missing
     /// element (`mem/reassembly-pool-variant-missing-timeout`) or
     /// value == 0 (generic `InvalidAttribute`).
     pub reassembly_timeout_ms: u32,
-    /// `<sce:per-peer-quota>` (RFC §synth-5-M lines 2707, 2858-2878) — caps
+    /// `<sce:per-peer-quota>` (RFC §synth-5-M) — caps
     /// the in-flight reassembly slots a single peer may hold. The
     /// `peer_table.capacity × per-peer-quota ≥ slot_count` invariant
     /// is enforced build-time against the §synth-5-K `peer_table.capacity`
@@ -7276,7 +7276,7 @@ pub struct ReassemblyConfig {
     /// generic `MissingElement` rather than minting a third
     /// reassembly-specific code — the
     /// two spec-named codes are reserved for the cases the spec
-    /// explicitly names at line 2961-2962) or value == 0 (generic).
+    /// explicitly names in §synth-5-M) or value == 0 (generic).
     pub per_peer_quota: u32,
 }
 
@@ -7297,7 +7297,7 @@ pub struct ReassemblyConfig {
 /// - `<sce:cache-policy>` ([`CachePolicy`]) — `maintain` /
 ///   `non-cacheable` / `none`; cache-maintenance pinning rides the
 ///   lifecycle-FSM edges
-/// - `<sce:variant>` (optional, RFC §synth-5-M line 2699) — `default` (no
+/// - `<sce:variant>` (optional, RFC §synth-5-M) — `default` (no
 ///   `<sce:variant>` element; plain buffer-pool behavior) OR
 ///   `reassembly` ([`ReassemblyConfig`] payload).
 #[derive(Debug, Clone, Serialize)]
@@ -7325,7 +7325,7 @@ pub struct BufferPoolModel {
     /// `<sce:sharing>` — who moves the pool's slots: `owner` (the
     /// default, when the element is absent) or `shared` (docs/adr/0111 D4).
     pub sharing: PoolSharing,
-    /// `<sce:variant>` discriminator (RFC §synth-5-M line 2699). The
+    /// `<sce:variant>` discriminator (RFC §synth-5-M). The
     /// `Default` arm covers the absence of `<sce:variant>` —
     /// regular RX/TX/stage pool behavior. `Reassembly` carries the
     /// three reassembly-specific fields (max-fragments-per-message,
@@ -7361,11 +7361,11 @@ pub struct InboxConfig {
 
 // ── Bounded-collection kind (RFC §synth-5-L) ─────────────────────────
 
-/// `<sce:capacity>` source — RFC §synth-5-L lines 2570-2571 + 2617-2620.
+/// `<sce:capacity>` source — RFC §synth-5-L.
 ///
 /// Either resolved from `deploy.yaml` at codegen time
 /// (`<sce:capacity source="deploy" key="machines.X.limits.Y"/>`) or a
-/// build-time constant (`<sce:capacity const="N"/>`). Spec line 2600-2602
+/// build-time constant (`<sce:capacity const="N"/>`). §synth-5-L
 /// fixes the lowering: both shapes resolve to a per-language compile-time
 /// constant in the emitted code. The cross-backend parity contract
 /// (§synth-6.2.6) verifies that the same insertion sequence produces the same
@@ -7388,14 +7388,13 @@ pub enum CapacitySource {
     CompileConst { value: u32 },
 }
 
-/// `<sce:on-overflow>` policy — RFC §synth-5-L lines 2573-2574 + 2621.
+/// `<sce:on-overflow>` policy — RFC §synth-5-L.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum OverflowPolicy {
     /// `<sce:on-overflow>diagnostic-event</sce:on-overflow>` — emit a
-    /// runtime diagnostic event when the table is full (default per spec
-    /// line 2573).
+    /// runtime diagnostic event when the table is full (default per §synth-5-L).
     DiagnosticEvent,
     /// `<sce:on-overflow>reject</sce:on-overflow>` — return
     /// `Err(OverflowError)` from `insert`; caller decides.
@@ -7407,13 +7406,13 @@ pub enum OverflowPolicy {
     OldestWins,
 }
 
-/// `<sce:ordering>` mode — RFC §synth-5-L lines 2575-2576 + 2622.
+/// `<sce:ordering>` mode — RFC §synth-5-L.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CollectionOrdering {
     /// `<sce:ordering>insertion</sce:ordering>` — iterator yields entries
-    /// in insertion order (default per spec line 2575).
+    /// in insertion order (default per §synth-5-L).
     Insertion,
     /// `<sce:ordering>sorted-by(index-by)</sce:ordering>` — iterator
     /// yields entries sorted by the `<sce:index-by field="...">` field.
@@ -7422,13 +7421,13 @@ pub enum CollectionOrdering {
     SortedByIndex,
 }
 
-/// `<sce:concurrency>` mode — RFC §synth-5-L lines 2577-2579 + 2623.
+/// `<sce:concurrency>` mode — RFC §synth-5-L.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum ConcurrencyMode {
     /// `<sce:concurrency>single-writer</sce:concurrency>` — exactly one
-    /// task may call mutating ops. Default per spec line 2577.
+    /// task may call mutating ops. Default per §synth-5-L.
     SingleWriter,
     /// `<sce:concurrency>multi-writer</sce:concurrency>` — multiple
     /// tasks may call mutating ops. Requires §synth-5-I `<sce:call>` atomic
@@ -7437,7 +7436,7 @@ pub enum ConcurrencyMode {
     MultiWriter,
 }
 
-/// Bounded-collection document — RFC §synth-5-L lines 2557-2672.
+/// Bounded-collection document — RFC §synth-5-L.
 ///
 /// Typed container with build-time-declared capacity but runtime-varying
 /// occupancy. The MCU use case (zenoh-pico parity) requires runtime
@@ -7447,7 +7446,7 @@ pub enum ConcurrencyMode {
 /// Schema (per `<scxml sce:kind="bounded-collection">` body):
 /// - `<sce:element-type>NAME</sce:element-type>` (required, body text)
 ///   — references another forge kind by name (codec-kind struct or
-///   procedure-kind state record per spec line 2583-2584). Stored
+///   procedure-kind state record per §synth-5-L). Stored
 ///   as opaque `String` at parse time; cross-doc resolution against
 ///   `SceCrossDocRegistry` (verifying the name resolves AND is a
 ///   codec/procedure kind) raises
@@ -7455,7 +7454,7 @@ pub enum ConcurrencyMode {
 /// - `<sce:capacity .../>` (required, exactly one attribute form) — see
 ///   [`CapacitySource`] doc.
 /// - `<sce:index-by field="FIELD"/>` (optional) — enables `find_by_index`
-///   API per spec line 2632. Stores the field name as
+///   API per §synth-5-L. Stores the field name as
 ///   `Option<String>`; cross-doc verification that the field exists in
 ///   the element-type struct raises
 ///   `collection/index-by-field-missing`.
@@ -7471,7 +7470,7 @@ pub enum ConcurrencyMode {
 ///   `SortedByIndex`, `<sce:index-by>` must be present.
 /// - `collection/overflow-policy-oldest-wins-requires-ordering-insertion`
 ///   — if `on_overflow` is `OldestWins`, `ordering` must be `Insertion`
-///   (spec line 2672).
+///   (§synth-5-L).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct BoundedCollectionModel {
@@ -7487,11 +7486,11 @@ pub struct BoundedCollectionModel {
     /// `collection/index-by-field-missing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index_by: Option<String>,
-    /// `<sce:on-overflow>` — default `DiagnosticEvent` per spec line 2573.
+    /// `<sce:on-overflow>` — default `DiagnosticEvent` per §synth-5-L.
     pub on_overflow: OverflowPolicy,
-    /// `<sce:ordering>` — default `Insertion` per spec line 2575.
+    /// `<sce:ordering>` — default `Insertion` per §synth-5-L.
     pub ordering: CollectionOrdering,
-    /// `<sce:concurrency>` — default `SingleWriter` per spec line 2577.
+    /// `<sce:concurrency>` — default `SingleWriter` per §synth-5-L.
     pub concurrency: ConcurrencyMode,
     /// SCE Protocol-Synthesis RFC §synth-5-O: post-preprocessor source
     /// position of the `<scxml sce:kind="bounded-collection">` root element.
@@ -7919,7 +7918,7 @@ impl BroadcastLogModel {
 ///   worker recipients happens against the
 ///   [`crate::forge::cross_doc_registry::SceCrossDocRegistry`] in
 ///   the orchestrator pass.
-/// - `<sce:body>` (optional, usually empty per spec line 897) — SCXML
+/// - `<sce:body>` (optional, usually empty per §synth-5-D) — SCXML
 ///   actions. The parser scans for `worker/shared-mutable-state` violations
 ///   (any `<sce:import kind="worker">` in the document, plus body
 ///   SCXML data-refs to foreign namespaces).
@@ -7931,8 +7930,8 @@ impl BroadcastLogModel {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct WorkerModel {
     pub name: String,
-    /// `<sce:link-rx ref="...">` — required driver source. Spec line
-    /// 893 phrasing "drives this worker" → required. Empty-ref parse
+    /// `<sce:link-rx ref="...">` — required driver source. §synth-5-D
+    /// phrasing "drives this worker" → required. Empty-ref parse
     /// rejects; cross-ref resolution against `SceCrossDocRegistry`
     /// raises `worker/link-rx-ref-unknown`.
     pub link_rx: String,
@@ -8296,7 +8295,7 @@ impl ForgeDocument {
             // RFC §synth-5-D: heapless::spsc on Rust + bare ring-buffer on C11
             // with §synth-5-I atomic intrinsics. No SCE-side runtime helper.
             Self::Worker(_) => RuntimeDep::None,
-            // RFC §synth-5-L lines 2588-2598: self-contained slot table per
+            // RFC §synth-5-L: self-contained slot table per
             // backend (heapless::Vec / std::array / Array+BooleanArray /
             // fixed array + mask / list + bytearray / C array + bitmap).
             // No SCE-side runtime helper crate. Cross-backend parity is

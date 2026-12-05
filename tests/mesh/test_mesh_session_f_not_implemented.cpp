@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // SCE Mesh §9.6 Session F transport-absent fallback — verifies the
-// local-raise path declared in SCE_MESH.md §9.6 line 1396 still fires
+// local-raise path declared in SCE_MESH.md §9.6 still fires
 // when no mesh transport binding exists between parent and peer.
 //
 // Spec contract: "Absent the transport binding the parent raises locally

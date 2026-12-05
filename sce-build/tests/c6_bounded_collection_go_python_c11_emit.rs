@@ -1,7 +1,7 @@
 //! Bounded-collection Go + Python + C11 template emit
 //! integration tests.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-L lines 2557-2672, this suite covers
+//! Per SCE Protocol-Synthesis RFC §synth-5-L, this suite covers
 //! the Go, Python, and C11 backends for `<scxml
 //! sce:kind="bounded-collection">`, entirely closing the §synth-5-L
 //! 6-backend codegen matrix. All three backends reuse the
@@ -142,11 +142,11 @@ fn c11_happy_compile_const_no_index_by() {
         "local_sub_table.scxml",
     );
 
-    // Header guard + sibling include (spec line 2583-2584).
+    // Header guard + sibling include (§synth-5-L).
     assert!(code.contains("#ifndef SCE_FORGE_LOCAL_SUB_TABLE_H"));
     assert!(code.contains("#include \"subscription_entry.h\""));
 
-    // Capacity literal + drift guard (spec line 2592 + 2600-2602).
+    // Capacity literal + drift guard (§synth-5-L).
     assert!(code.contains("#define LOCAL_SUB_TABLE_CAPACITY ((uint32_t)8)"));
     // Spelled `SCE_STATIC_ASSERT`, not `_Static_assert`: this header
     // opens `extern "C"` and so claims to be consumable from C++, where
@@ -160,7 +160,7 @@ fn c11_happy_compile_const_no_index_by() {
     assert!(code.contains("typedef sce_slot_index_t local_sub_table_handle_t;"));
     assert!(!code.contains("SLOT_BITS") && !code.contains("GEN_MASK"));
 
-    // Storage shape per spec lines 2590-2592 verbatim. The element-
+    // Storage shape per §synth-5-L verbatim. The element-
     // type reference uses the codec's emitted typedef
     // `<element_snake>_t` (C7-lowering 2026-05-13 foundation fix —
     // pre-C7-lowering the BC C11 template referenced `<element_pascal>`
@@ -176,7 +176,7 @@ fn c11_happy_compile_const_no_index_by() {
         "uint32_t count;\n    sce_slot_order_link_t order_link[LOCAL_SUB_TABLE_CAPACITY];\n    sce_slot_order_t order;\n} local_sub_table_t;"
     ));
 
-    // Operations contract (spec line 2592 snake_case API).
+    // Operations contract (§synth-5-L snake_case API).
     assert!(code.contains("static inline local_sub_table_insert_result_t local_sub_table_insert("));
     assert!(code.contains("static inline bool local_sub_table_remove("));
     assert!(code.contains("static inline const subscription_entry_t *local_sub_table_get("));
@@ -410,7 +410,7 @@ fn go_happy_compile_const_no_index_by() {
     assert!(code.contains("const LocalSubTableGenerationRetired uint64 = math.MaxUint64"));
     assert!(!code.contains("LocalSubTableSlotBits") && !code.contains("LocalSubTableGenMask"));
 
-    // Storage shape per spec line 2596.
+    // Storage shape per §synth-5-L.
     assert!(code.contains("slots      [LocalSubTableCapacity]subscription_entry.SubscriptionEntry"));
     assert!(code.contains("generation [LocalSubTableCapacity]uint64"));
     assert!(code.contains("occupied   [LocalSubTableCapacity]bool"));

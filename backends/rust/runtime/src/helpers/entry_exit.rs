@@ -11,7 +11,7 @@
 //! error isolation is provided by lambda scope (return stops one block only).
 //! In Rust, we use `&mut [Box<dyn FnMut()>]` or closures for the same effect.
 //!
-//! SCE Protocol-Synthesis RFC §synth-5-J-2 (lines 2006-2011): the `Box<dyn FnMut()>` block
+//! SCE Protocol-Synthesis RFC §synth-5-J-2: the `Box<dyn FnMut()>` block
 //! variants (`execute_entry_blocks` / `execute_exit_blocks`, `!no_std`-gated) require
 //! `alloc` and are gated to `!no_std`. The pure-closure variants
 //! ([`execute_entry_closures`] / [`execute_exit_closures`]) take

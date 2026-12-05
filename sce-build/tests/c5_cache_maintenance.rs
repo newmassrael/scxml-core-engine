@@ -1,7 +1,7 @@
 //! C5 — Cache maintenance intrinsics wired into §synth-5-E codegen.
 //!
-//! Pins the spec-driven 6-code surface (RFC §synth-5-E lines 1543-1545 +
-//! 1548 + 1552-1553) + the auto-inject + 2 author-visible cache call
+//! Pins the spec-driven 6-code surface (RFC §synth-5-E)
+//! + the auto-inject + 2 author-visible cache call
 //! sites + sidecar pinning matrix. Per `feedback_silently_broken_hooks.md`
 //! every conditional emission path needs an explicit fixture.
 
@@ -134,7 +134,7 @@ topology:
 
 #[test]
 fn cache_maintain_with_speculative_prefetch_emits_both_edges_rust() {
-    // Spec §synth-5-E lines 1186-1198: cache-clean before TX hand-off (always
+    // Spec §synth-5-E: cache-clean before TX hand-off (always
     // when maintain) AND pre-arm cache-invalidate before RX arm
     // (gated on has_speculative_prefetch=true).
     let out = compile_pool_with_deploy(
@@ -184,7 +184,7 @@ fn cache_maintain_with_speculative_prefetch_emits_both_edges_c11() {
 /// Site-scoped assertions need this. "The file contains no
 /// `sce_dcache_invalidate_by_addr` call" used to mean "the RX pre-arm
 /// edge emits none", but only because the pre-arm edge was the sole
-/// invalidate site in the emit. Spec line 1151 puts a second one on
+/// invalidate site in the emit. §synth-5-E puts a second one on
 /// `dma-busy-rx → cpu-ref` with no speculative condition, so the
 /// file-wide proxy now answers a different question than the one these
 /// tests ask.
@@ -205,7 +205,7 @@ fn emitted_fn_body<'a>(src: &'a str, name: &str) -> &'a str {
 
 #[test]
 fn cache_maintain_without_speculative_prefetch_skips_the_pre_arm_invalidate_rust() {
-    // Spec lines 1199-1212: M3/M4 (no speculative prefetch) doesn't
+    // §synth-5-E: M3/M4 (no speculative prefetch) doesn't
     // need pre-arm RX invalidate; emit just the TX cache-clean.
     let out = compile_pool_with_deploy(
         "maintain",
@@ -224,14 +224,14 @@ fn cache_maintain_without_speculative_prefetch_skips_the_pre_arm_invalidate_rust
         "RX pre-arm invalidate must NOT emit when has_speculative_prefetch=false:\n{pre_arm}"
     );
     // The post-RX invalidate is a different edge under a different
-    // gate: spec line 1151 attaches no speculative condition to
+    // gate: §synth-5-E attaches no speculative condition to
     // `dma-busy-rx → cpu-ref`, so it emits under `maintain` alone.
     // Asserting it here keeps the negative above from quietly widening
     // into "this pool performs no invalidation at all".
     let rx_done = emitted_fn_body(body, "rx_complete");
     assert!(
         rx_done.contains("sce_dcache_invalidate_by_addr("),
-        "post-RX invalidate is ungated under maintain (spec line 1151):\n{rx_done}"
+        "post-RX invalidate is ungated under maintain (§synth-5-E):\n{rx_done}"
     );
 }
 
@@ -276,7 +276,7 @@ fn cache_none_emits_no_cache_calls() {
 
 #[test]
 fn cache_maintain_auto_injects_three_externs_in_sidecar_rust() {
-    // Spec lines 1753-1757: `sce_dcache_clean_by_addr`,
+    // §synth-5-I: `sce_dcache_clean_by_addr`,
     // `sce_dcache_invalidate_by_addr`, `sce_dcache_clean_invalidate_by_addr`.
     // All 3 visible in `<snake>_externs.rs` for deploy
     // review transparency (auto-injected by parser hook when
@@ -333,7 +333,7 @@ fn cache_non_cacheable_emits_no_externs_sidecar() {
 
 #[test]
 fn mem_cache_line_alignment_fires_when_alignment_smaller_than_dcache_line_size() {
-    // Spec line 1544: alignment=16 < dcache_line_size=32 with maintain
+    // §synth-5-E: alignment=16 < dcache_line_size=32 with maintain
     let err = expect_compile_err(
         compile_pool_with_deploy(
             "maintain",
@@ -401,7 +401,7 @@ fn mem_dcache_line_size_not_power_of_two_rejects() {
 /// The slot size is always a whole number of cache lines, so no
 /// separate check for it is emitted.
 ///
-/// Spec line 1545 asked for one. Three rules now compose to make it
+/// §synth-5-E asked for one. Three rules now compose to make it
 /// unreachable: `<sce:alignment>` is a power of two
 /// (`mem/alignment-not-power-of-two`), `<sce:slot-size>` is a whole
 /// multiple of it (`mem/slot-size-not-alignment-multiple`), and the
@@ -428,7 +428,7 @@ fn slot_size_is_always_a_whole_number_of_cache_lines() {
                     0,
                     "slot-size {slot_size} (= alignment {alignment} x {multiple}) leaves \
                      a remainder against a {line_size}-byte cache line, so the check \
-                     spec line 1545 asked for is reachable after all and its removal \
+                     §synth-5-E asked for is reachable after all and its removal \
                      dropped real coverage",
                 );
                 examined += 1;
@@ -491,7 +491,7 @@ fn a_slot_size_with_a_cache_line_remainder_is_unreachable_through_the_pipeline()
 
 #[test]
 fn mem_cache_policy_unsupported_on_no_dcache_core_for_maintain() {
-    // Spec line 1543: maintain on has_dcache=false rejects.
+    // §synth-5-E: maintain on has_dcache=false rejects.
     let err = expect_compile_err(
         compile_pool_with_deploy(
             "maintain",
@@ -514,7 +514,7 @@ fn mem_cache_policy_unsupported_on_no_dcache_core_for_maintain() {
 
 #[test]
 fn mem_cache_policy_unsupported_on_no_dcache_core_for_non_cacheable() {
-    // Spec line 1543 covers both `maintain` and `non-cacheable` on
+    // §synth-5-E covers both `maintain` and `non-cacheable` on
     // has_dcache=false — both are meaningless, only `none` is legal.
     let err = expect_compile_err(
         compile_pool_with_deploy(
@@ -537,7 +537,7 @@ fn mem_cache_policy_unsupported_on_no_dcache_core_for_non_cacheable() {
 
 #[test]
 fn pool_speculative_prefetch_flag_missing_when_maintain_and_has_dcache_true() {
-    // Spec line 1553: has_dcache=true + maintain pool, but
+    // §synth-5-E: has_dcache=true + maintain pool, but
     // has_speculative_prefetch unset.
     let deploy_yaml = r#"
 version: "1.0"
@@ -601,7 +601,7 @@ topology:
 
 #[test]
 fn pool_cache_maintenance_misplaced_for_each_trio_symbol() {
-    // Spec line 1548 + lines 1222-1227: author authoring of the cache
+    // §synth-5-E: author authoring of the cache
     // trio via `<sce:extern>` is forbidden. Fires at parse time
     // before the §synth-5-I baseline whitelist validator.
     use sce_build::forge::parser::parse_forge_with_imports;
@@ -642,7 +642,7 @@ fn pool_cache_maintenance_misplaced_for_each_trio_symbol() {
 
 #[test]
 fn pool_cache_pre_arm_invalidate_missing_force_fixture() {
-    // Spec line 1552 codegen-invariant. In normal use the template
+    // §synth-5-E codegen-invariant. In normal use the template
     // emits the pre-arm invalidate by construction; this fixture
     // drives the ValidationError → Diagnostic → DiagnosticCode pipeline
     // directly so the diagnostic has a live consumer per
@@ -665,7 +665,7 @@ fn pool_cache_pre_arm_invalidate_missing_force_fixture() {
     assert!(d.message.contains("rx_pool_sram1"));
     assert!(d.message.contains("rust"));
     assert!(d.message.contains("free → dma-armed-rx"));
-    assert!(d.message.contains("§5.E lines 1186-1198"));
+    assert!(d.message.contains("§synth-5-E"));
 }
 
 // ────────────────────────────────────────────────────────────────────
