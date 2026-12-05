@@ -26,8 +26,8 @@ use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState, StateRefusal};
 use sce_rust_runtime::{Engine, SceClock};
 use sce_rust_scenarios::integration::static_datamodel::held_board_sm::HeldBoardPolicy as Policy;
 
-/// A row of the view as a saved state writes it: the task's key, when it is due and
-/// its title.
+/// A row of the view as a saved state holds it: the task's key (a `uint64`, saved as
+/// its digits), when it is due and its title.
 type Row = (u64, u64, String);
 
 /// The policy written into `slot`, as a host builds it.
@@ -62,6 +62,18 @@ fn save(engine: &Engine<Policy>) -> SavedState {
         .unwrap_or_else(|refusal| panic!("the machine saves: {refusal}"))
 }
 
+/// The 64-bit integer `value` is, which a saved state writes as the text of its
+/// digits and not as a number (docs/SCE_ACCEPTED_SUBSET.md, "A 64-bit integer"),
+/// named `what` where it is not one.
+fn digits(value: Option<&Value>, what: &str) -> u64 {
+    match value {
+        Some(Value::Text(spelled)) => spelled
+            .parse()
+            .unwrap_or_else(|e| panic!("`{what}` ({spelled}) is a key: {e}")),
+        other => panic!("`{what}` is saved as the text of its digits: {other:?}"),
+    }
+}
+
 /// The number `value` is, named `what` where it is not one.
 fn number(value: Option<&Value>, what: &str) -> u64 {
     match value {
@@ -92,7 +104,7 @@ fn board(saved: &SavedState) -> (Vec<Row>, u64) {
                     other => panic!("a row's title is saved as a text: {other:?}"),
                 };
                 (
-                    number(row.member("task"), "board.rows[].task"),
+                    digits(row.member("task"), "board.rows[].task"),
                     number(row.member("due"), "board.rows[].due"),
                     title,
                 )
