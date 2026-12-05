@@ -1700,6 +1700,21 @@ impl StaticData {
     }
 }
 
+/// The events of `model` whose data its model holds (docs/adr/0156, D17):
+/// each of a `sce-static` document whose schema declares fields of kinds the
+/// model holds, by its name. A run trace says the data of these events and of
+/// no other, so every lane's generator asks this, and a lane says the data of
+/// exactly the events whose data the model gives a type.
+pub fn events_with_data(model: &SCXMLModel) -> Vec<String> {
+    StaticData::of(model).map_or_else(Vec::new, |statics| {
+        statics
+            .payloads
+            .into_iter()
+            .filter_map(|(event, fields)| fields.map(|_| event))
+            .collect()
+    })
+}
+
 /// How a block reads the data of the event `name`, whose schema's fields are
 /// `fields`: the record the event carries where it is of that name, and a
 /// record of the same fields, read by no step, where it is not (Variants.tla's
@@ -9156,5 +9171,46 @@ mod tests {
             assert_eq!(written_data_saved(&text), Some(saved), "{text}");
         }
         assert_eq!(written_data_saved("DocTypes == TRUE\n"), None);
+    }
+
+    /// docs/adr/0156, D17: the events whose data a lane's run trace says are
+    /// the events whose data the model gives a type: an event of a
+    /// `sce-static` document whose schema declares fields, and no event of a
+    /// document that imports no schema. Turns red if an event the model gives
+    /// data is left out, one it gives none is named, or the two disagree.
+    #[test]
+    fn a_lane_says_the_data_of_the_events_the_model_gives_data() {
+        let typed = model_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="event-schema"
+                    src="sce:std/host/notify_permission_result.scxml" as="Permission"/>
+                <state id="a">
+                    <transition event="host.notify.permission.result" target="b"/>
+                    <transition event="plain" target="b"/>
+                </state>
+                <final id="b"/>
+            </scxml>"#,
+        );
+        assert_eq!(
+            events_with_data(&typed),
+            vec!["host.notify.permission.result".to_string()]
+        );
+        let tables = write(&typed, "doc.scxml", Options::default())
+            .expect("a model")
+            .tables;
+        assert_eq!(
+            events_with_data(&typed),
+            tables.payloads.keys().cloned().collect::<Vec<_>>(),
+            "the lanes and the model name the same events"
+        );
+        let untyped = model_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                    datamodel="ecmascript" initial="a">
+                <state id="a"><transition event="plain" target="b"/></state>
+                <final id="b"/>
+            </scxml>"#,
+        );
+        assert!(events_with_data(&untyped).is_empty());
     }
 }

@@ -106,7 +106,13 @@ fn replay_on<P: StatePolicy>(policy: P, name: &str, inputs: &[Input]) -> RunTrac
         );
         match input.kind {
             InputKind::Arrive => {
-                engine.raise_external_by_name(&input.event, "");
+                // docs/adr/0156, D17: the event carries the data the scenario
+                // gives it, its fields in the saved form, the JSON its delivery
+                // reads; one that carries none is given none.
+                let data = input.data.as_ref().map_or_else(String::new, |fields| {
+                    serde_json::Value::Object(fields.clone()).to_string()
+                });
+                engine.raise_external_by_name(&input.event, &data);
                 engine.tick();
             }
             InputKind::Due => {
@@ -157,12 +163,12 @@ fn holds_to_the_recorded_run(path: &Path, trace: &RunTrace) {
 fn two_sends_of_one_deadline_come_due_with_one_move_of_the_clock() {
     let step = |kind: &str, event: &str, fired: &str, exited: &str, entered: &str, at: &str| {
         format!(
-            r#"{{"kind": "{kind}", "event": "{event}", "fired": [{fired}], "exited": [{exited}], "entered": [{entered}], "configuration": ["{at}"]}}"#
+            r#"{{"kind": "{kind}", "event": "{event}", "data": null, "fired": [{fired}], "exited": [{exited}], "entered": [{entered}], "configuration": ["{at}"], "datamodel": null, "called": []}}"#
         )
     };
     let fired = |source: &str, index: u32| format!(r#"{{"source": "{source}", "index": {index}}}"#);
     let steps = [
-        r#"{"kind": "start", "entered": ["locked"], "configuration": ["locked"]}"#.to_string(),
+        r#"{"kind": "start", "entered": ["locked"], "configuration": ["locked"], "datamodel": null, "called": []}"#.to_string(),
         step(
             "external",
             "coin",
@@ -198,12 +204,12 @@ fn two_sends_of_one_deadline_come_due_with_one_move_of_the_clock() {
         step("external", "relock", "", "", "", "locked"),
     ];
     let text = format!(
-        r#"{{"version": 1, "lane": "model", "steps": [{}], "inputs": [
-            {{"kind": "arrive", "after": 1, "event": "coin"}},
-            {{"kind": "arrive", "after": 2, "event": "push"}},
-            {{"kind": "arrive", "after": 3, "event": "coin"}},
-            {{"kind": "due", "after": 4, "event": "relock"}},
-            {{"kind": "due", "after": 5, "event": "relock"}}]}}"#,
+        r#"{{"version": 2, "lane": "model", "steps": [{}], "inputs": [
+            {{"kind": "arrive", "after": 1, "event": "coin", "data": null}},
+            {{"kind": "arrive", "after": 2, "event": "push", "data": null}},
+            {{"kind": "arrive", "after": 3, "event": "coin", "data": null}},
+            {{"kind": "due", "after": 4, "event": "relock", "data": null}},
+            {{"kind": "due", "after": 5, "event": "relock", "data": null}}]}}"#,
         steps.join(", ")
     );
     let scenario = Scenario::from_json(&text).expect("the scenario is a run trace");

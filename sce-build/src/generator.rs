@@ -4982,6 +4982,9 @@ fn render_rust(
         event_derives_attr => &event_derives_attr,
         default_state_id => &default_state_id,
         externally_drivable_events => &externally_drivable_events,
+        // docs/adr/0156, D17: the events whose data the machine's run trace
+        // says, those whose data the document's model gives a type.
+        trace_data_events => crate::formal::document_model::events_with_data(model),
         event_payload_defs => &payload.defs,
         event_payload_type => &payload.type_name,
         event_data_type => &payload.data_type,

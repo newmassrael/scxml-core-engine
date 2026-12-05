@@ -957,6 +957,30 @@ fn sce_migration_convert_{{ step_index }}_{{ loop.index0 }}(
 
 {% endfor %}
 {% endfor %}
+{# docs/adr/0156, D17: the variables as a saved state writes them, each `<data>`
+   by its id with its value in the saved form: one writer for a saved state and
+   for the datamodel a run trace says once each step is over. #}
+impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
+    /// Each `<data>` by its id with its value in the saved form, in document
+    /// order: what a saved state holds of the variables, and what a run trace
+    /// says of them once a step is over (docs/adr/0156, D17).
+    fn saved_variables(&self) -> Vec<(String, ::sce_rust_runtime::json::Value)> {
+        vec![
+{% for field in static_fields %}
+{% if field.saved_type == "bytes" and field.saved_kind == "optional" %}
+            ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::optional_to_saved(self.{{ field.name }}.as_deref(), ::sce_rust_runtime::saved_state::bytes_to_saved)),
+{% elif field.saved_type == "bytes" %}
+            ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::bytes_to_saved(&self.{{ field.name }})),
+{% elif field.saved_map %}
+            ("{{ field.id }}".to_string(), {{ saved_keyed_writer("&self." ~ field.name, field.saved_map) }}),
+{% else %}
+            ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.{{ field.name }})),
+{% endif %}
+{% endfor %}
+        ]
+    }
+}
+
 impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_name }}Policy{{ policy_generics_use }}> {
     type Policy = {{ machine_name }}Policy{{ policy_generics_use }};
 
@@ -1078,25 +1102,10 @@ impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_n
     ];
 
     fn save_at(&self, wall_now_ms: u64) -> Result<::sce_rust_runtime::saved_state::SavedState, ::sce_rust_runtime::saved_state::StateRefusal> {
-{% if static_fields %}
-        let policy = self.policy();
-{% endif %}
         ::sce_rust_runtime::saved_state::save(
             self,
             &Self::SHAPE,
-            vec![
-{% for field in static_fields %}
-{% if field.saved_type == "bytes" and field.saved_kind == "optional" %}
-                ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::optional_to_saved(policy.{{ field.name }}.as_deref(), ::sce_rust_runtime::saved_state::bytes_to_saved)),
-{% elif field.saved_type == "bytes" %}
-                ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::bytes_to_saved(&policy.{{ field.name }})),
-{% elif field.saved_map %}
-                ("{{ field.id }}".to_string(), {{ saved_keyed_writer("&policy." ~ field.name, field.saved_map) }}),
-{% else %}
-                ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::SavedValue::to_saved(&policy.{{ field.name }})),
-{% endif %}
-{% endfor %}
-            ],
+            self.policy().saved_variables(),
             // What each history recorded is the engine's (docs/adr/0064).
             ::sce_rust_runtime::saved_state::save_history(self, Self::HISTORIES),
 {% if model.invokes | scxml_family %}
@@ -2654,6 +2663,32 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     fn null_event() -> Self::Event {
         {{ machine_name }}Event::Null
     }
+{% if trace_data_events and not no_std %}
+
+    // docs/adr/0156, D17: the events whose data the document's model gives a
+    // type, the data of which a run trace says.
+    fn traces_event_data(event: Self::Event) -> bool {
+        matches!(Self::get_event_name(event), {% for event in trace_data_events %}"{{ event | escape_rust }}"{% if not loop.last %} | {% endif %}{% endfor %})
+    }
+{% endif %}
+{% if static_saved_shape and not no_std %}
+
+    // docs/adr/0156, D17: the variables a run trace says once a step is over,
+    // written as a saved state writes them.
+    fn trace_datamodel(&self) -> Option<String> {
+        Some(::sce_rust_runtime::json::write(&::sce_rust_runtime::json::Value::Object(
+            self.saved_variables(),
+        )))
+    }
+{% endif %}
+{% if has_native_actions and not no_std %}
+
+    // docs/adr/0156, D17: the calls of the host a run trace says, as the host
+    // tells them.
+    fn told_calls(&mut self, tell: &mut dyn FnMut(&'static str, Option<&str>)) {
+        self.actions.told_calls(tell);
+    }
+{% endif %}
 
 {% if event_payload_type != '()' %}
     // docs/adr/0124: the data the engine holds for the event being processed,

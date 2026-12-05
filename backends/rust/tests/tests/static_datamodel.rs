@@ -250,6 +250,77 @@ fn a_host_action_takes_an_argument_that_may_be_absent_as_an_option() {
     );
 }
 
+/// docs/adr/0156, D17: the trace port of a `sce-static` machine says, at each
+/// step, the variables it left in the form a saved state writes them, and the
+/// calls of its host the step made, each act by its name with its arguments
+/// in that form (an absent one `null`), each told once and of the step that
+/// made it. Turns red if a step's datamodel or calls are dropped, said of
+/// another step, told twice, or written in another form than a saved state's.
+#[test]
+fn the_trace_port_says_the_datamodel_and_the_calls_of_each_step() {
+    use sce_rust_runtime::trace_port::{StepKind, TraceCall, TraceStep};
+    use std::sync::{Arc, Mutex};
+    let told: Arc<Mutex<Vec<TraceStep>>> = Arc::default();
+    let sink = Arc::clone(&told);
+    let mut engine = Engine::new(StaticHostCallPolicy::new(
+        RecordingStaticHostCallActions::default(),
+    ));
+    engine.set_trace_port(move |step: &TraceStep| {
+        sink.lock()
+            .expect("the trace is not poisoned")
+            .push(step.clone());
+    });
+    let Ok(()) = engine.initialize();
+    for event in ["plan", "retry"] {
+        engine.raise_external_by_name(event, "");
+        engine.step();
+    }
+    let call = |name: &'static str, arguments: &str| TraceCall {
+        name,
+        arguments: Some(arguments.to_string()),
+    };
+    // What a step said: its kind, the data of the event it took, the
+    // datamodel after it, and the calls of its host it made.
+    type Said = (StepKind, Option<String>, Option<String>, Vec<TraceCall>);
+    let said: Vec<Said> = told
+        .lock()
+        .expect("the trace is not poisoned")
+        .iter()
+        .map(|step| {
+            (
+                step.kind,
+                step.data.clone(),
+                step.datamodel.clone(),
+                step.called.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        vec![
+            (
+                StepKind::Start,
+                None,
+                Some(r#"{"attempts":0,"due":null,"urgent":null}"#.to_string()),
+                vec![call("showAttempts", r#"{"count":0,"exhausted":false}"#)],
+            ),
+            (
+                StepKind::External,
+                None,
+                Some(r#"{"attempts":0,"due":7,"urgent":null}"#.to_string()),
+                vec![call("showDue", r#"{"day":7,"urgent":null}"#)],
+            ),
+            (
+                StepKind::External,
+                None,
+                Some(r#"{"attempts":1,"due":7,"urgent":null}"#.to_string()),
+                vec![call("showAttempts", r#"{"count":1,"exhausted":false}"#)],
+            ),
+        ],
+        "each step's variables once it is over, and the calls it made"
+    );
+}
+
 #[test]
 fn a_machine_that_publishes_no_variable_snapshots_its_configuration_alone() {
     // `attempts` is not declared sce:direction="out", so it is the machine's

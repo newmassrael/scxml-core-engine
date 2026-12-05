@@ -3394,9 +3394,14 @@ impl<P: StatePolicy> Engine<P> {
         // docs/adr/0115, D4: the event step that takes this event names it by
         // the name `_event.name` holds, the member's own unless a door resolved
         // a longer one to it. An `error.execution` a door took in a delivery's
-        // place returned above and is named by its own.
+        // place returned above and is named by its own. docs/adr/0156, D17: it
+        // says the data the delivery carried, of an event whose data the model
+        // gives a type.
         #[cfg(feature = "trace-port")]
-        self.state.trace.taken_under(metadata.name.as_str());
+        self.state.trace.taken_under(
+            metadata.name.as_str(),
+            P::traces_event_data(P::event_of(delivered)).then_some(metadata.data.as_str()),
+        );
         if external {
             // §scxml-6.5: Execute finalize before parent's own transition matching
             if concepts::has_finalize::<P>() {
@@ -7329,10 +7334,18 @@ impl<P: StatePolicy> MainLoop for EngineHost<'_, '_, P> {
 
     #[cfg(feature = "trace-port")]
     fn trace_end(&mut self) {
-        let state = &mut self.engine.state;
-        if !state.trace.is_open() {
+        if !self.engine.state.trace.is_open() {
             return;
         }
+        // docs/adr/0156, D17: the calls of the host the step made, as the host
+        // tells them, and the variables it left, in the saved form.
+        self.engine.with_policy(|policy, engine| {
+            policy.told_calls(&mut |name: &'static str, arguments: Option<&str>| {
+                engine.trace.called(name, arguments);
+            });
+        });
+        let datamodel = self.engine.policy.trace_datamodel();
+        let state = &mut self.engine.state;
         let configuration = state
             .run_store
             .view()
@@ -7345,7 +7358,7 @@ impl<P: StatePolicy> MainLoop for EngineHost<'_, '_, P> {
             .main_loop
             .terminal_state
             .map(|ended| P::get_state_name(P::state_of(ended)));
-        state.trace.end(configuration, outcome);
+        state.trace.end(configuration, outcome, datamodel);
     }
 }
 
