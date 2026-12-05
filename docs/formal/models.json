@@ -1370,6 +1370,7 @@
         {
           "config": "SingleRegionDeepHistory.cfg",
           "expect": "holds",
+          "states": 6,
           "outside": [
             "e"
           ]
@@ -1409,6 +1410,7 @@
         {
           "config": "HistoryBelowDomain.cfg",
           "expect": "holds",
+          "states": 35,
           "outside": [
             "e",
             "f",
@@ -1466,6 +1468,7 @@
         {
           "config": "HistoryChainBelowDomain.cfg",
           "expect": "holds",
+          "states": 35,
           "outside": [
             "e",
             "f",
