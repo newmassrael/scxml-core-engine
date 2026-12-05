@@ -204,21 +204,28 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
 
-    /// A left row `[[key, project]]`, a right row `[[key]]`: joined on
-    /// `left.project === right.key`, keyed by the left key, as a join on the
-    /// right side's key is.
-    fn rule_parts() -> (
-        impl Fn(&Atom) -> Atom,
-        impl Fn(&Atom) -> Atom,
-        impl Fn(&Atom) -> bool,
-        impl Fn(&Atom) -> Atom,
-    ) {
-        (
-            |row: &Atom| Atom::record([row.at(&[0, 1]).clone()]),
-            |row: &Atom| Atom::record([row.at(&[0, 0]).clone()]),
-            |row: &Atom| row.at(&[0, 1]) == row.at(&[1, 0]),
-            |row: &Atom| Atom::record([row.at(&[0, 0]).clone()]),
-        )
+    // A left row `[[key, project]]`, a right row `[[key]]`: joined on
+    // `left.project === right.key`, keyed by the left key, as a join on the
+    // right side's key is. Each part of the rule is a function of its own.
+
+    /// The left side's join value, its project.
+    fn left_on(row: &Atom) -> Atom {
+        Atom::record([row.at(&[0, 1]).clone()])
+    }
+
+    /// The right side's join value, its key.
+    fn right_on(row: &Atom) -> Atom {
+        Atom::record([row.at(&[0, 0]).clone()])
+    }
+
+    /// Whether a joined row's left project is its right key.
+    fn on(row: &Atom) -> bool {
+        row.at(&[0, 1]) == row.at(&[1, 0])
+    }
+
+    /// A joined row's key, its left key.
+    fn key(row: &Atom) -> Atom {
+        Atom::record([row.at(&[0, 0]).clone()])
     }
 
     fn task(key: i128, project: i128) -> Update {
@@ -243,7 +250,6 @@ mod tests {
 
     #[test]
     fn a_left_row_no_right_row_meets_is_kept_with_its_right_side_absent() {
-        let (left_on, right_on, on, key) = rule_parts();
         let rule = JoinRule {
             left_on: &left_on,
             right_on: &right_on,
@@ -275,7 +281,6 @@ mod tests {
 
     #[test]
     fn an_inner_join_reads_only_the_rows_its_change_meets() {
-        let (left_on, right_on, on, key) = rule_parts();
         let rule = JoinRule {
             left_on: &left_on,
             right_on: &right_on,
