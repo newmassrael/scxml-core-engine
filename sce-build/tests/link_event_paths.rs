@@ -410,6 +410,57 @@ fn c11_transmit_path_encodes_into_a_slot_of_the_transmit_pool() {
     assert_has(over, "(void)scout_tx_pool_over_pool_return(pool, &slot);");
 }
 
+/// docs/adr/0111, D3 and D4: a C11 link that declares its stages gives the
+/// runtime's channel (sce/forge/link_batch.h) the table of its pool's lending
+/// operations, in the header of its sends into a pool of the lending type, and
+/// names the events it declares for its instances; a link that declares none
+/// includes none of it.
+#[test]
+fn c11_batching_transmit_side_lends_its_pool_to_a_channel_of_instances() {
+    let files = generate_files(BATCHING, Language::C11).expect("c11 link with a batching side");
+    assert_eq!(
+        files
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["udp_scout.h", "udp_scout_over.h"],
+    );
+    let body = &files[0].1;
+    let over = &files[1].1;
+    assert!(
+        !body.contains("link_batch.h"),
+        "the link's own header includes nothing of the lending form; full source:\n{body}"
+    );
+    for needle in [
+        "#include \"sce/forge/link_batch.h\"",
+        "#define UDP_SCOUT_STAGES 2u",
+        "#define UDP_SCOUT_HEADROOM 2u",
+        "#define UDP_SCOUT_ARMED(places) ((places) * SCOUT_TX_POOL_SLOT_COUNT)",
+        "*slot = scout_tx_pool_over_pool_acquire_for_encode(over, len, headroom);",
+        "sce_slot_handle_t slot = scout_tx_pool_over_un_arm_tx(over, armed.idx);",
+        "scout_tx_pool_over_take_prefixed(over, scout_tx_pool_over_slot_index(over, &armed), prefix, prefix_len);",
+        "return scout_tx_pool_over_tx_complete((scout_tx_pool_over_t *)pool, busy.idx);",
+        "    posts.room = true;\n    posts.idle = false;\n    posts.closed = true;",
+        "    case SCE_LINK_EVENT_ROOM:\n        return \"scout.room\";",
+        "    case SCE_LINK_EVENT_IDLE:\n        return NULL;",
+        "    case SCE_LINK_EVENT_CLOSED:\n        return \"scout.closed\";",
+        "return sce_link_encoding_of(scout_frame_codec_encode_to_buf(",
+        "static inline sce_link_message_t udp_scout_message_scout_query_send(const ",
+        "static inline void udp_scout_close(sce_link_instance_t *instance, sce_link_close_cause_t cause) {",
+    ] {
+        assert_has(over, needle);
+    }
+
+    let plain = generate_files(OUTBOUND_THROUGH_POOL, Language::C11).expect("c11 link with a pool");
+    let plain_over = &plain[1].1;
+    for absent in ["link_batch.h", "_message_", "UDP_SCOUT_STAGES"] {
+        assert!(
+            !plain_over.contains(absent),
+            "a link without stages must not name `{absent}`; full source:\n{plain_over}"
+        );
+    }
+}
+
 /// docs/adr/0111, D3 and D4: a link's batching transmit side is refused,
 /// on both backends, without what it needs of the rest of the document: a
 /// transmit pool and an outbound row for its stages, and stages for its

@@ -22,6 +22,9 @@
 
 #include "{{ snake_name }}.h"
 {{ events.tx_pool.c_over_include }}
+{% if events.batching %}
+#include "sce/forge/link_batch.h"
+{% endif %}
 
 #ifdef __cplusplus
 extern "C" {
@@ -65,6 +68,148 @@ static inline {{ snake_name }}_send_result_t {{ prefix }}_send_{{ row.snake }}_o
 {{ over_sends(snake_name ~ "_link_t", snake_name ~ "_link", events, snake_name) }}
 {% if is_listener_with_sibling %}
 {{ over_sends(snake_name ~ "_established_session_t", snake_name ~ "_established_session", events, snake_name) }}
+{% endif %}
+{% if events.batching %}
+{% set batching = events.batching %}
+{% set bp = events.tx_pool.prefix %}
+{% set bpu = events.tx_pool.upper %}
+
+/* ── The batching transmit side (docs/adr/0111, D3 and D4) ─────────────
+ *
+ * The instances of `{{ name }}` build their batches in slots of a pool of the
+ * transmit pool's lending type, `{{ bp }}_over_t`, through the runtime's
+ * channel (sce/forge/link_batch.h): the table of the pool's operations below
+ * is the channel's way to it, the stages and the headroom are the link's,
+ * and the events its instances are posted are named by
+ * `{{ snake_name }}_event_name`. */
+
+/* `<sce:stages count="{{ batching.stages }}"/>`: the stages an instance holds a batch open on. */
+#define {{ upper_name }}_STAGES {{ batching.stages }}u
+
+/* `<sce:tx-pool headroom="{{ batching.headroom }}"/>`: the bytes each lent slot keeps in
+ * front of its frame, into which the driver writes a streamed frame's length,
+ * little-endian. */
+#define {{ upper_name }}_HEADROOM {{ batching.headroom }}u
+
+/* The storage a channel of `places` instances holds besides its places: an
+ * open batch per stage, and an armed slot per slot of the pool. */
+#define {{ upper_name }}_BATCHES(places) ((places) * {{ upper_name }}_STAGES)
+#define {{ upper_name }}_ARMED(places) ((places) * {{ bpu }}_SLOT_COUNT)
+
+static inline size_t {{ snake_name }}_lend_slot_len(void *pool) {
+    return {{ bp }}_over_slot_len(({{ bp }}_over_t *)pool);
+}
+
+static inline sce_link_lend_t {{ snake_name }}_lend(void *pool, size_t len, size_t headroom, sce_slot_handle_t *slot) {
+    {{ bp }}_over_t *over = ({{ bp }}_over_t *)pool;
+    *slot = {{ bp }}_over_pool_acquire_for_encode(over, len, headroom);
+    if (slot->state != SCE_SLOT_INVALID) {
+        return SCE_LINK_LENT;
+    }
+    return {{ bp }}_over_lend_refusal(over, len, headroom) == {{ bpu }}_LEND_FITS ? SCE_LINK_LEND_EXHAUSTED
+                                                                                  : SCE_LINK_LEND_SHORT;
+}
+
+static inline uint8_t *{{ snake_name }}_lend_room(void *pool, sce_slot_handle_t *slot, size_t *len) {
+    {{ bp }}_over_t *over = ({{ bp }}_over_t *)pool;
+    *len = {{ bp }}_over_slot_capacity(over, slot);
+    return {{ bp }}_over_slot_write(over, slot);
+}
+
+static inline bool {{ snake_name }}_lend_arm(void *pool, sce_slot_handle_t *slot, size_t frame) {
+    return {{ bp }}_over_link_arm_tx(({{ bp }}_over_t *)pool, slot, frame);
+}
+
+static inline void {{ snake_name }}_lend_give_back(void *pool, sce_slot_handle_t *slot) {
+    (void){{ bp }}_over_pool_return(({{ bp }}_over_t *)pool, slot);
+}
+
+/* The instance armed the slot and no driver has taken it, so no transfer of
+ * it has started: it is un-armed and returned. */
+static inline bool {{ snake_name }}_lend_unarm(void *pool, sce_slot_handle_t armed) {
+    {{ bp }}_over_t *over = ({{ bp }}_over_t *)pool;
+    sce_slot_handle_t slot = {{ bp }}_over_un_arm_tx(over, armed.idx);
+    if (slot.state == SCE_SLOT_INVALID) {
+        return false;
+    }
+    return {{ bp }}_over_pool_return(over, &slot);
+}
+
+static inline const uint8_t *{{ snake_name }}_lend_take(void *pool, sce_slot_handle_t armed, const uint8_t *prefix,
+                                                  size_t prefix_len, size_t *len) {
+    {{ bp }}_over_t *over = ({{ bp }}_over_t *)pool;
+    {{ bp }}_span_t span = {{ bp }}_over_take_prefixed(over, {{ bp }}_over_slot_index(over, &armed), prefix, prefix_len);
+    *len = span.len;
+    return span.ptr;
+}
+
+static inline bool {{ snake_name }}_lend_complete(void *pool, sce_slot_handle_t busy) {
+    return {{ bp }}_over_tx_complete(({{ bp }}_over_t *)pool, busy.idx);
+}
+
+/* The transmit pool `{{ bp }}` as the instances of this link lend from it
+ * (docs/adr/0111, D4), by the pool's own lending operations. */
+static inline const sce_link_pool_ops_t *{{ snake_name }}_pool_ops(void) {
+    static const sce_link_pool_ops_t ops = {
+        {{ snake_name }}_lend_slot_len, {{ snake_name }}_lend,     {{ snake_name }}_lend_room,
+        {{ snake_name }}_lend_arm,      {{ snake_name }}_lend_give_back, {{ snake_name }}_lend_unarm,
+        {{ snake_name }}_lend_take,     {{ snake_name }}_lend_complete};
+    return &ops;
+}
+
+/* The events the link declares for its instances. */
+static inline sce_link_posts_t {{ snake_name }}_posts(void) {
+    sce_link_posts_t posts;
+    posts.room = {{ "true" if batching.room else "false" }};
+    posts.idle = {{ "true" if batching.idle else "false" }};
+    posts.closed = {{ "true" if batching.closed else "false" }};
+    return posts;
+}
+
+/* The instances of `{{ name }}` over `pool`, at most `place_count` at once, in
+ * storage the caller holds: `places[place_count]`,
+ * `batches[{{ upper_name }}_BATCHES(place_count)]` and
+ * `armed[{{ upper_name }}_ARMED(place_count)]`. */
+static inline void {{ snake_name }}_channel_init(sce_link_channel_t *channel, {{ bp }}_over_t *pool,
+                                              sce_link_place_t *places, size_t place_count,
+                                              sce_link_batch_t *batches, sce_link_armed_t *armed) {
+    sce_link_channel_init(channel, {{ snake_name }}_pool_ops(), pool, {{ upper_name }}_HEADROOM, {{ snake_name }}_posts(), places,
+                          place_count, batches, {{ upper_name }}_STAGES, armed, {{ bpu }}_SLOT_COUNT);
+}
+
+/* The host ends its instance, for `cause` (docs/adr/0111, D3). */
+static inline void {{ snake_name }}_close(sce_link_instance_t *instance, sce_link_close_cause_t cause) {
+    sce_link_close(instance, cause);
+}
+
+/* The name the link declares for an event posted for its instance; NULL for
+ * one it declares no name for, which is never posted. */
+static inline const char *{{ snake_name }}_event_name(const sce_link_event_t *event) {
+    switch (event->kind) {
+    case SCE_LINK_EVENT_ROOM:
+        return {% if batching.room %}"{{ batching.room.event }}"{% else %}NULL{% endif %};
+    case SCE_LINK_EVENT_IDLE:
+        return {% if batching.idle %}"{{ batching.idle.event }}"{% else %}NULL{% endif %};
+    case SCE_LINK_EVENT_CLOSED:
+        return {% if batching.closed %}"{{ batching.closed.event }}"{% else %}NULL{% endif %};
+    }
+    return NULL;
+}
+{% for row in events.outbound %}
+
+/* `{{ row.event }}` as a message of a batch, encoded by `{{ row.codec_prefix }}`. */
+static inline sce_link_encoding_t {{ snake_name }}_encode_{{ row.snake }}(const void *value, uint8_t *room, size_t len,
+                                                                 size_t *written) {
+    return sce_link_encoding_of({{ row.codec_prefix }}_encode_to_buf((const {{ row.codec_type }} *)value, room, len, written));
+}
+
+static inline sce_link_message_t {{ snake_name }}_message_{{ row.snake }}(const {{ row.codec_type }} *value) {
+    sce_link_message_t message;
+    message.encode = {{ snake_name }}_encode_{{ row.snake }};
+    message.value = value;
+    return message;
+}
+{% endfor %}
 {% endif %}
 
 #ifdef __cplusplus

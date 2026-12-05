@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "link_events_batching_over.h"
 #include "link_events_direct.h"
 #include "link_events_pooled.h"
 
@@ -233,10 +234,241 @@ static void a_send_without_a_pool_encodes_into_a_buffer(void) {
           "the hello sent is the hello read back");
 }
 
+/* ── A batching link (docs/adr/0111, D3 and D4) ───────────────────────── */
+
+/* A lending world: each frame it is lent goes onto its record as it lies in
+ * its slot, and the world holds the slot until the test says the medium is
+ * done with it. */
+typedef struct {
+    frame_t sent[WIRE_FRAMES];
+    size_t sent_count;
+    sce_slot_handle_t held[WIRE_FRAMES];
+    size_t held_count;
+    sce_slot_handle_t done[WIRE_FRAMES];
+    size_t done_count;
+} lender_t;
+
+static bool lender_ready(void *self) {
+    (void)self;
+    return true;
+}
+
+static sce_link_lending_t lender_lend(void *self, sce_slot_handle_t ticket, sce_forge_link_tx_frame_t frame) {
+    lender_t *lender = (lender_t *)self;
+    frame_t *sent = &lender->sent[lender->sent_count % WIRE_FRAMES];
+    memcpy(sent->bytes, frame.data, frame.len);
+    sent->len = frame.len;
+    ++lender->sent_count;
+    lender->held[lender->held_count % WIRE_FRAMES] = ticket;
+    ++lender->held_count;
+    return SCE_LINK_LENDING_HELD;
+}
+
+static bool lender_completed(void *self, sce_slot_handle_t *ticket) {
+    lender_t *lender = (lender_t *)self;
+    if (lender->done_count == 0u) {
+        return false;
+    }
+    --lender->done_count;
+    *ticket = lender->done[lender->done_count];
+    return true;
+}
+
+static const sce_link_lend_ops_t LENDER_OPS = {lender_ready, lender_lend, lender_completed};
+
+static sce_link_lender_t lender_on(lender_t *lender) {
+    sce_link_lender_t world;
+    world.ops = &LENDER_OPS;
+    world.self = lender;
+    return world;
+}
+
+/* The medium is done with every frame the world holds. */
+static void lender_finish(lender_t *lender) {
+    for (size_t at = 0; at < lender->held_count; ++at) {
+        lender->done[at] = lender->held[at];
+    }
+    lender->done_count = lender->held_count;
+    lender->held_count = 0u;
+}
+
+static bool lent_is(const lender_t *lender, size_t index, const uint8_t *bytes, size_t len) {
+    return index < lender->sent_count && lender->sent[index].len == len &&
+           memcmp(lender->sent[index].bytes, bytes, len) == 0;
+}
+
+/* A streamed instance whose frames are at most 32 bytes, in slots of 64. */
+static sce_link_opened_t streamed(void) {
+    sce_link_opened_t opened;
+    opened.slot_len = 64u;
+    opened.frame_limit = 32u;
+    opened.streamed = true;
+    return opened;
+}
+
+/* The channel of the batching link: its pool of two slots of 64 bytes over
+ * storage the test holds, and room for two instances. */
+typedef struct {
+    _Alignas(32) uint8_t arena[128];
+    link_events_tx_pool_over_t pool;
+    sce_link_place_t places[2];
+    sce_link_batch_t batches[LINK_EVENTS_BATCHING_BATCHES(2)];
+    sce_link_armed_t armed[LINK_EVENTS_BATCHING_ARMED(2)];
+    sce_link_channel_t channel;
+} batching_t;
+
+static bool batching_init(batching_t *batching) {
+    memset(batching, 0, sizeof *batching);
+    if (!link_events_tx_pool_init_over(&batching->pool, batching->arena, sizeof batching->arena, 2u, 64u)) {
+        return false;
+    }
+    link_events_batching_channel_init(&batching->channel, &batching->pool, batching->places, 2u, batching->batches,
+                                      batching->armed);
+    return true;
+}
+
+/* The fixture that ends explicitly: an instance's batches, built in slots the
+ * pool lends, are taken by a lending world in strict priority of their stage
+ * with the stream's length in front, the slots return when the world is done,
+ * and the close the machine asked is completed by the host's. */
+static void a_batching_instance_sends_its_batches_and_ends_by_the_host_s_close(void) {
+    static const uint8_t lower[] = {3, 0, 1, 2, 0};
+    static const uint8_t higher[] = {5, 0, 1, 2, 0, 9, 4};
+    static batching_t batching;
+    lender_t lender;
+    link_events_frame_t header;
+    link_events_query_t query;
+    sce_link_instance_t instance;
+    sce_link_pumped_t pumped;
+    sce_link_key_t key;
+    sce_link_event_t event;
+    memset(&lender, 0, sizeof lender);
+    memset(&header, 0, sizeof header);
+    memset(&query, 0, sizeof query);
+    header.msg_id = 1;
+    header.payload_len = 2;
+    query.query_id = 9;
+    query.window = 4;
+    CHECK(batching_init(&batching), "the pool is made over two slots of 64 bytes");
+    CHECK(sce_link_open(&batching.channel, streamed(), &instance), "a place");
+
+    CHECK(sce_link_open_batch(&batching.channel, instance.key, 1,
+                              link_events_batching_message_scout_frame_send(&header)) == SCE_LINK_TX_OK,
+          "the second stage opens its batch with the header");
+    CHECK(sce_link_append(&batching.channel, instance.key, 1, link_events_batching_message_scout_query_send(&query)) ==
+              SCE_LINK_TX_OK,
+          "the query is appended");
+    CHECK(sce_link_arm(&batching.channel, instance.key, 1) == SCE_LINK_TX_OK, "the second stage arms");
+    CHECK(sce_link_open_batch(&batching.channel, instance.key, 0,
+                              link_events_batching_message_scout_frame_send(&header)) == SCE_LINK_TX_OK,
+          "the first stage opens its batch");
+    CHECK(sce_link_arm(&batching.channel, instance.key, 0) == SCE_LINK_TX_OK, "the first stage arms");
+    CHECK(link_events_tx_pool_over_free_count(&batching.pool) == 0u, "both slots are armed");
+
+    pumped = sce_link_pump(&instance, lender_on(&lender));
+    CHECK(pumped.taken == 2u && pumped.completed == 0u, "both frames are lent and held");
+    CHECK(lent_is(&lender, 0, lower, sizeof lower), "the lower stage first, behind its length");
+    CHECK(lent_is(&lender, 1, higher, sizeof higher), "then the higher, behind its length");
+    CHECK(link_events_tx_pool_over_free_count(&batching.pool) == 0u, "a held frame keeps its slot");
+    lender_finish(&lender);
+    CHECK(sce_link_pump(&instance, lender_on(&lender)).completed == 2u, "the world is done with both");
+    CHECK(link_events_tx_pool_over_free_count(&batching.pool) == 2u, "both slots are free again");
+
+    CHECK(!sce_link_close_due(&instance), "nothing asked the close yet");
+    CHECK(sce_link_ask_close(&batching.channel, instance.key, false) == SCE_LINK_TX_OK, "the machine asks the close");
+    CHECK(sce_link_arm(&batching.channel, instance.key, 0) == SCE_LINK_TX_STALE_LINK,
+          "an asked instance answers staleLink");
+    CHECK(sce_link_close_due(&instance), "nothing is armed, so the close is due");
+    link_events_batching_close(&instance, SCE_LINK_CAUSE_HOST);
+    CHECK(instance.channel == NULL, "a closed instance names no channel");
+
+    CHECK(sce_link_next_event(&batching.channel, &key, &event), "the closed record is posted");
+    CHECK(event.kind == SCE_LINK_EVENT_CLOSED && event.closed.reason == SCE_LINK_CLOSE_ASKED &&
+              event.closed.unsent == 0u,
+          "the reason is the machine's, and nothing went unsent");
+    CHECK(strcmp(link_events_batching_event_name(&event), "link.closed") == 0, "the closed event keeps its name");
+    CHECK(!sce_link_next_event(&batching.channel, &key, &event), "the closed record is the last event");
+    CHECK(sce_link_open_batch(&batching.channel, instance.key, 0,
+                              link_events_batching_message_scout_frame_send(&header)) == SCE_LINK_TX_STALE_LINK,
+          "the key of an ended instance is stale");
+    CHECK(link_events_tx_pool_over_ownership_violations(&batching.pool) == 0u, "no slot was misused");
+}
+
+/* The copying driver lends as it sends: a frame is done when its tx returns.
+ * Its slot's return tells the instance whose open found the pool exhausted,
+ * and the instance whose armed slots were all taken while it holds an open
+ * batch is told it is idle; the machine's discarding close returns what was
+ * armed unsent. */
+static void a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_idle(void) {
+    static const uint8_t lower[] = {3, 0, 1, 2, 0};
+    static batching_t batching;
+    wire_t wire;
+    sce_forge_link_t driver;
+    link_events_frame_t header;
+    sce_link_instance_t busy;
+    sce_link_instance_t waiting;
+    sce_link_pumped_t pumped;
+    sce_link_key_t key;
+    sce_link_event_t event;
+    memset(&wire, 0, sizeof wire);
+    memset(&header, 0, sizeof header);
+    header.msg_id = 1;
+    header.payload_len = 2;
+    driver = loopback_on(&wire);
+    CHECK(batching_init(&batching), "the pool is made over two slots of 64 bytes");
+    CHECK(sce_link_open(&batching.channel, streamed(), &busy), "a place");
+    CHECK(sce_link_open(&batching.channel, streamed(), &waiting), "another place");
+
+    CHECK(sce_link_open_batch(&batching.channel, busy.key, 0, link_events_batching_message_scout_frame_send(&header)) ==
+              SCE_LINK_TX_OK,
+          "the first stage opens");
+    CHECK(sce_link_open_batch(&batching.channel, busy.key, 1, link_events_batching_message_scout_frame_send(&header)) ==
+              SCE_LINK_TX_OK,
+          "the second stage opens");
+    CHECK(sce_link_open_batch(&batching.channel, waiting.key, 0,
+                              link_events_batching_message_scout_frame_send(&header)) == SCE_LINK_TX_POOL_EXHAUSTED,
+          "no slot is left for the other instance");
+    CHECK(sce_link_open_batch(&batching.channel, busy.key, 2, link_events_batching_message_scout_frame_send(&header)) ==
+              SCE_LINK_TX_NO_OPEN_BATCH,
+          "a stage past the link's count opens no batch");
+    CHECK(sce_link_arm(&batching.channel, busy.key, 0) == SCE_LINK_TX_OK, "the first stage arms");
+
+    pumped = sce_link_pump(&busy, sce_link_copying_lender(&driver));
+    CHECK(pumped.taken == 1u && pumped.completed == 1u, "the copying driver is done at once");
+    CHECK(sent_is(&wire, 0, lower, sizeof lower), "the frame is on the wire behind its length");
+
+    CHECK(sce_link_next_event(&batching.channel, &key, &event) && sce_link_key_eq(key, busy.key) &&
+              event.kind == SCE_LINK_EVENT_IDLE,
+          "the drained instance with an open batch is idle");
+    CHECK(strcmp(link_events_batching_event_name(&event), "link.idle") == 0, "the idle event keeps its name");
+    CHECK(sce_link_next_event(&batching.channel, &key, &event) && sce_link_key_eq(key, waiting.key) &&
+              event.kind == SCE_LINK_EVENT_ROOM,
+          "the exhausted instance is told of the room");
+    CHECK(strcmp(link_events_batching_event_name(&event), "link.room") == 0, "the room event keeps its name");
+    CHECK(!sce_link_next_event(&batching.channel, &key, &event), "nothing else is posted");
+
+    CHECK(sce_link_arm(&batching.channel, busy.key, 1) == SCE_LINK_TX_OK, "the second stage arms");
+    CHECK(sce_link_ask_close(&batching.channel, busy.key, true) == SCE_LINK_TX_OK, "the machine discards");
+    CHECK(sce_link_close_due(&busy), "a discarding close is due at once");
+    CHECK(link_events_tx_pool_over_free_count(&batching.pool) == 2u, "what was armed is back in the pool");
+    link_events_batching_close(&busy, SCE_LINK_CAUSE_HOST);
+    link_events_batching_close(&waiting, SCE_LINK_CAUSE_PEER);
+    CHECK(sce_link_next_event(&batching.channel, &key, &event) && sce_link_key_eq(key, busy.key) &&
+              event.kind == SCE_LINK_EVENT_CLOSED && event.closed.reason == SCE_LINK_CLOSE_DISCARDED &&
+              event.closed.unsent == 1u,
+          "the discarded instance counts its armed slot unsent");
+    CHECK(sce_link_next_event(&batching.channel, &key, &event) && sce_link_key_eq(key, waiting.key) &&
+              event.kind == SCE_LINK_EVENT_CLOSED && event.closed.reason == SCE_LINK_CLOSE_PEER &&
+              event.closed.unsent == 0u,
+          "the host's own close names its cause");
+}
+
 int main(void) {
     a_pump_injects_every_row_that_holds();
     a_send_through_the_pool_is_the_frame_the_next_pump_reads();
     a_send_without_a_pool_encodes_into_a_buffer();
+    a_batching_instance_sends_its_batches_and_ends_by_the_host_s_close();
+    a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_idle();
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;
