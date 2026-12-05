@@ -7,10 +7,11 @@
   the computed condition of data independence of D7, which no verdict reads yet, and the elaboration of D5, its
   identity and the encoding of D6, with the codes of step 4, its tests and the property test of C1, C4 and C5), as
   "Decided while building" says. Each import of a generic is read as its instance.
-  Of step 5, the generation on Rust (one unit per instance in a set, the root's flags, the name's limit and its
-  collision, the manifest and the sourcemap), as "Decided while building" says; every other lane and the Interpreter
-  refuse an instance's unit by name (`generate/unsupported-feature`), and the conformance harness is not built. ADR 0192, which lets a bound be an expression of bound parameters and an algorithm's parameter state the
-  bound of what it takes, is built on step 4 (D1 to D4 of that record), as "Decided while building" says.
+  Of step 5, the generation on every lane (one unit per instance in a set, the root's flags, the name's limit and its
+  collision, the manifest and the sourcemap), the Interpreter's lowering of an instance, and the conformance harness's
+  instance fixtures, as "Decided while building" says. ADR 0192, which lets a bound be an expression of bound
+  parameters and an algorithm's parameter state the bound of what it takes, is built on step 4 (D1 to D4 of that
+  record), as "Decided while building" says.
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted)
 - Amended by: ADR 0192 (2026-12-05, accepted, not yet built): D2's bound parameter may be written in an expression of
   bound parameters, compared by the check once (D4) by its normal form and evaluated by the elaboration (D5); an
@@ -1190,9 +1191,11 @@ recorded here.
     `schemas/sce-sourcemap.v1.schema.json`, so the change is additive.
 36. **The source set.** The drift context of a root, and so its `source-hash`, is taken over its generic and each
     document its arguments name, at any depth, wherever it lies.
-37. **Not built in this step.** The conformance harness (its fixture schema, its renderers and the Interpreter's
-    runner), the instance fixtures of `tests/forge/conformance/fixtures.json`, and step 5 on C11, C++, Go, Kotlin,
-    Python, Swift and the Interpreter, each of which refuses an instance by name until it is held to one.
+37. **Not built in step 5.** Instance fixtures of a text instance, of a generic given an algorithm argument (a
+    comparator), of a record-class union and of a CBOR codec, and of a document that names `$W`. The harness's reader
+    of a set's codec body reads (`BodyReadSites::of_documents`) reads each document by its path, so a codec instance
+    fixture would be read there as its generic; it waits on the first such fixture. Items 42 to 49 replace this item's
+    earlier list.
 38. **A list or a byte string the body does not build.** `tag_union.scxml` returned the union's list straight from
     the call. The check accepted it, since `validate_byte_buffer_build` judged nothing in a body that declares no
     buffer, and the generator refused it, saying the validator had. The parser now refuses, on every lane, a return of
@@ -1215,6 +1218,51 @@ recorded here.
 41. **C5's oracle is named for its unit.** Item 28 names an instance's root by its unit and reads it under that
     identifier, so C5's oracle (item 24) writes the root's `name` as the unit and is read under it, the unit taken
     from the identity of the instance (`instance::identify`), as C4 reads it.
+
+Step 5 on every other lane, the Interpreter and the conformance harness (D6, items 42 to 49), decided as items 28 to 41 were.
+
+42. **Every lane generates the unit.** `instance::generates_instances` and the refusal of item 30 are gone. Every lane
+    generates an instance's unit as Rust does, at the import that names it and at a root given arguments, and
+    `lower-algorithm` reads its root through `type_param::hold_root` as `generate` does, so it lowers the instance the
+    command line's flags make and its symbol is the unit. Each lane writes the unit under its own spelling of the
+    unit's name (`forge_import_identity`: a file, a module, a package directory, a type, a guard), as it writes a
+    written document of that name, so no lane names a unit by its generic.
+43. **A unit's name ends in no `_`.** D6 ends every argument's encoding in `_`, and a lane that joins a suffix to the
+    unit (`_t`, `_H`, `_test`) wrote `__`, which C++ reserves to the implementation (ISO/IEC 14882:2020, 5.10) and
+    Rust's snake case refuses. The unit is its generic, `_` and the encoding without its last `_`
+    (`symbol_mangling::instance_unit_name`). The name stays injective, since every encoding ends in `_` and so the one
+    dropped is known, and an instance's identity, which item 28 keys the unit by, is unchanged.
+44. **A spelling two units share.** Two units whose names differ and whose spelling on a lane agrees are two units
+    written to one file, which a set's writers refuse where they meet. No rule of this record is added; item 33 judges
+    the name D6 writes.
+45. **The C11 limit.** Item 32's limit holds the unit's name. An identifier a lane joins to the unit is judged as the
+    identifier it joins to a written document of that name is.
+46. **A fixture gives its document arguments.** An entry of `tests/forge/conformance/fixtures.json` may carry
+    `arguments`, each a parameter's `name`, its `sort` (`type`, `bound`, `algorithm`) and its `value` as the flag of
+    its sort writes it; its `document` names the generic. `Fixture::document` answers a `FixtureDocument`, the path
+    and the arguments, and every reader of a fixture's document reads it: its text, its parse and every model the
+    harness derives are the instance's, and a reader that compiles it holds the arguments in force for that compile
+    alone (`FixtureDocument::scope`). The fixture is named for the unit in snake case and an algorithm's `function` is
+    that name (`check_instance_fixture_name`, held where the harness is rendered), so every lane's spelling of the
+    name reaches the unit the lane wrote.
+47. **Each lane's build asks for the arguments.** `list-fixtures --documents --with-arguments` writes each document
+    with the flags that give it its fixture's arguments: in `plain`, a line of the document and the flags,
+    tab-separated; in `cmake`, a list element of them separated by `|`; `space` is refused, and so is a part that
+    holds the separator. `--documents` alone refuses a fixture that gives arguments, since the generic it would name
+    is no document `generate` takes as it is. The C11 and C++ CMake lanes pass the flags as the generation's `ARGS`,
+    Go, Kotlin and Python as `generate`'s arguments, the Rust harness's build holds them in force for its compile, and
+    the Interpreter's runner hands them to `lower-algorithm`.
+48. **The Swift tree.** A catalog member of a tree manifest is a document and the flags of its fixture's arguments,
+    which its generation is handed after the rule's own arguments; two instances of one generic are two members.
+    `instances = true` keeps, of a catalog, the fixtures that give arguments, and the Swift tree generates the records
+    of those instances from it, since no rule over the files reaches an instance.
+49. **The instance fixtures.** The entry at `uint64` and at `uint32` (`orset_entry_t1_en6_uint64`,
+    `orset_entry_t1_en6_uint32`) and the union at `uint64` and 1024 and at `uint32` and 4
+    (`orset_union_t1_en6_uint64_b13_merge_entries1024`, `orset_union_t1_en6_uint32_b13_merge_entries4`), of the
+    generics in `sce-build/tests/fixtures/instance/`, which lie outside the resources so that no rule over the
+    resources reads a generic. The union at 4 answers `capacity-exceeded` where the union holds more than four
+    entries, so a bound argument that did not reach a lane's unit fails there; `gen_cases.py` models both unions
+    (`orset_union_within`) and draws the `uint32` one's elements within `uint32`.
 
 ADR 0192, built on step 4: a bound may be an expression of the bound parameters (its D1), the check once compares
 two by their normal forms (D2), an algorithm's parameter may state the bound of what it takes (D3), and an instance
