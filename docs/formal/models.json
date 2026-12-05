@@ -1595,6 +1595,8 @@
         {
           "config": "StaticOverflow.cfg",
           "expect": "holds",
+          "states": 27,
+          "depth": 8,
           "outside": [
             "up",
             "probe"
@@ -1603,6 +1605,7 @@
         {
           "config": "StaticOverflow_without_addition_checked.cfg",
           "expect": "holds",
+          "states": 22,
           "why": "the configuration docs/formal/traces.json refuses a run of the Rust lane under (docs/adr/0156, D17): an addition that wraps breaks no invariant of this model, and the run the lanes made, where 253 + 3 fails, is no behaviour of it",
           "outside": [
             "up",
@@ -1639,6 +1642,8 @@
         {
           "config": "StaticWrappingCounter.cfg",
           "expect": "holds",
+          "states": 44,
+          "depth": 7,
           "outside": [
             "tick",
             "burn",
@@ -1676,6 +1681,8 @@
         {
           "config": "StaticHostCall.cfg",
           "expect": "holds",
+          "states": 71,
+          "depth": 6,
           "outside": [
             "retry",
             "plan",
