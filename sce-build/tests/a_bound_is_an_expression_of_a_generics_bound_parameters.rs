@@ -89,6 +89,14 @@ fn line_of(text: &str, needle: &str) -> Option<u32> {
         .map(|at| u32::try_from(at + 1).expect("a short document"))
 }
 
+/// The column, counted from 1 in characters, at which `token` first stands
+/// on the row of `text` that first holds `needle`.
+fn col_of(text: &str, needle: &str, token: &str) -> Option<u32> {
+    let row = text.lines().find(|line| line.contains(needle))?;
+    let at = row.find(token)?;
+    u32::try_from(row[..at].chars().count() + 1).ok()
+}
+
 /// The document `import` names, read from `dir` as every reader of an
 /// imported document reads it: its parse, or the refusal of the document or
 /// of the arguments the import passes.
@@ -267,7 +275,9 @@ fn a_buffer_and_its_return_are_one_bound_only_where_their_forms_are_equal() {
         "2 * $N",
         "$N + $N",
     ));
-    let text = byte_builder(r#"  <sce:bound-param name="N"/>"#, "$N", "(2 * $N) / 2");
+    // Written without the spaces of its normal form, so the record's
+    // `actual` is told apart from the form the message names.
+    let text = byte_builder(r#"  <sce:bound-param name="N"/>"#, "$N", "(2*$N)/2");
     let err = refused(&text);
     assert_eq!(
         code_of(&err),
@@ -276,11 +286,16 @@ fn a_buffer_and_its_return_are_one_bound_only_where_their_forms_are_equal() {
             line_of(&text, r#"<sce:var name="out""#)
         )
     );
-    // Placed at the `type` that states the buffer's bound, whose text is the
-    // record's `actual` (SCE_ERROR_CONTRACT.md section 3.1.1); the message
-    // names the two normal forms.
-    let diagnostic = &err.error.to_diagnostics()[0];
-    assert_eq!(diagnostic.actual.as_deref(), Some("bytes[(2 * $N) / 2]"));
+    // Placed at the bound inside the bracket of the `type` that states it,
+    // the token the refusal is about, which the record reports as written
+    // (SCE_ERROR_CONTRACT.md section 3.1.1); the message names the two
+    // normal forms.
+    assert_eq!(
+        err.location.col,
+        col_of(&text, r#"<sce:var name="out""#, "(2*$N)/2")
+    );
+    let diagnostic = &err.to_diagnostics()[0];
+    assert_eq!(diagnostic.actual.as_deref(), Some("(2*$N)/2"));
     assert!(
         diagnostic.message.contains("(2 * $N) / 2"),
         "{}",
@@ -297,6 +312,28 @@ fn a_buffer_and_its_return_are_one_bound_only_where_their_forms_are_equal() {
         code_of(&refused(&text)).0,
         DiagnosticCode::BoundExprNotComparable
     );
+}
+
+/// The rule that a buffer is of the bound it returns, between two numbers
+/// written in brackets, refuses the buffer's at the bound inside its
+/// `type`, as the rule of two expressions does, and reports that number as
+/// written.
+#[test]
+fn a_buffer_bound_in_its_type_is_refused_at_its_bracket() {
+    let text = byte_builder("", "16", "8");
+    let err = refused(&text);
+    assert_eq!(
+        code_of(&err),
+        (
+            DiagnosticCode::ValidationInvalidAttribute,
+            line_of(&text, r#"<sce:var name="out""#)
+        )
+    );
+    assert_eq!(
+        err.location.col,
+        col_of(&text, r#"<sce:var name="out""#, "8]")
+    );
+    assert_eq!(err.to_diagnostics()[0].actual.as_deref(), Some("8"));
 }
 
 /// The fixtures of `sce-build/tests/fixtures/instance/`.

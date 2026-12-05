@@ -188,6 +188,22 @@ impl<'a> WrittenAt<'a> {
             None => Self::default(),
         }
     }
+
+    /// `range` of `spelling`'s value, decoded and trimmed, as written —
+    /// where a refusal of one piece of an attribute's value is placed, with
+    /// the text it reports (the bound inside a type's bracket). The whole
+    /// value where the range does not read back; nowhere without an
+    /// attribute.
+    pub fn piece(spelling: Option<&'a AttributeSpelling>, range: Range<usize>) -> Self {
+        match spelling.and_then(|spelling| spelling.locate_trimmed(range)) {
+            Some(written) => Self {
+                line: Some(written.row),
+                col: Some(written.col),
+                written: Some(written),
+            },
+            None => Self::value(spelling),
+        }
+    }
 }
 
 impl WrittenAt<'_> {
