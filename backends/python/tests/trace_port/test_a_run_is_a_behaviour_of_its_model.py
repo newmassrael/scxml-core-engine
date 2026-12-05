@@ -14,6 +14,12 @@ never judged in its place. The Python twin of the Rust lane's
 ``a_run_is_a_behaviour_of_its_model`` and of the C11 lane's
 ``c11_a_run_of_test_*_is_the_recorded_run_of_its_model``.
 
+Each scenario case replays the scenario of one ``sce-static`` fixture that has
+a model (``StaticOverflow``, ``StaticWrappingCounter``, ``StaticHostCall``,
+docs/adr/0156, D17) through the scenario suite's own ``replay``, which holds
+every value the scenario expects, with the trace port set, and holds the run,
+each step's data with it, to the recorded run of that model the same way.
+
 These documents leave a run's steps no choice, so each lane's run of one is the
 same run but its lane: the recorded Python run of each is the recorded Rust run
 with its lane changed, and a case below holds that too.
@@ -38,12 +44,23 @@ _TESTS = Path(__file__).resolve().parents[1]
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TRACES = _REPO_ROOT / "docs" / "formal" / "traces"
 sys.path.insert(0, str(_TESTS.parent / "runtime"))
+# The tests directory, so the scenario suite is importable by the name it has there.
+sys.path.insert(0, str(_TESTS))
 
+from integration.static_datamodel.test_static_scenarios import replay  # noqa: E402
 from sce_runtime.trace_port import RunTrace, StepKind, TraceStep  # noqa: E402
 
 # The W3C cases ``docs/formal`` has a model of: the id the generator names the
 # machine by, and the model its recorded runs are judged against.
 _MODELED = [("388", "W3CTest388"), ("570", "W3CTest570"), ("403c", "W3CTest403c")]
+
+# The ``sce-static`` fixtures ``docs/formal`` has a model of: the scenario its
+# machine is replayed by, and the model its recorded runs are judged against.
+_MODELED_SCENARIOS = [
+    ("static_overflow", "StaticOverflow"),
+    ("static_wrapping_counter", "StaticWrappingCounter"),
+    ("static_host_call", "StaticHostCall"),
+]
 
 # How long a run may take, in the virtual time the engine is driven by, and the
 # step it is driven in, as the Rust lane's run waits.
@@ -140,6 +157,19 @@ def test_a_run_of_a_modeled_w3c_document_is_the_recorded_run_of_its_model(
     trace, engine = _run(_w3c_machine(test_id))
     assert str(engine.terminal_state) == "pass"
     _starts_and_stops(trace)
+    _holds_to_the_recorded_run(model, trace)
+
+
+@pytest.mark.parametrize(
+    "scenario, model", _MODELED_SCENARIOS, ids=[model for _, model in _MODELED_SCENARIOS]
+)
+def test_a_run_of_a_modeled_scenario_is_the_recorded_run_of_its_model(
+    scenario: str, model: str
+) -> None:
+    """The scenario's run, each step's variables and calls of the host with it,
+    is the recorded run of its model (docs/adr/0156, D17), as every lane's is."""
+    trace = RunTrace()
+    replay(scenario, trace_port=trace.push)
     _holds_to_the_recorded_run(model, trace)
 
 
