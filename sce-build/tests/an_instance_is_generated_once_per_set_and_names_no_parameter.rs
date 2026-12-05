@@ -224,6 +224,67 @@ fn one_unit_is_generated_for_an_instance_two_documents_import() {
     );
 }
 
+/// D6 and C4: a record of an instance is one type under every alias that
+/// imports the instance, and another type than a record of another instance
+/// of the same generic. `tag_union.scxml` takes whole into its `Tag` list
+/// the list the union returns, of the union's own import of the entry at
+/// `uint64`, which is generated; the same document importing the entry at
+/// `uint32` holds a record of another document, and the list is refused as
+/// one, where it is taken.
+#[test]
+fn a_record_of_an_instance_is_one_type_under_two_aliases_and_another_instance_another() {
+    let dir = tempdir().expect("tempdir");
+    write_generics(dir.path());
+    let importer = read(&fixtures().join("tag_union.scxml"));
+    let other = importer.replacen(
+        r#"<sce:type-arg name="E" type="uint64"/>"#,
+        r#"<sce:type-arg name="E" type="uint32"/>"#,
+        1,
+    );
+    assert_ne!(other, importer, "the entry is imported at another argument");
+    std::fs::write(dir.path().join("tag_union.scxml"), &importer).expect("write an importer");
+    std::fs::write(
+        dir.path().join("tag_union_other.scxml"),
+        other.replace(r#"name="tag_union""#, r#"name="tag_union_other""#),
+    )
+    .expect("write the other importer");
+    let generate = |document: &str| {
+        let out = dir.path().join(format!("out_{document}"));
+        codegen(
+            dir.path(),
+            &[
+                "generate",
+                "--with-imports",
+                "-l",
+                "rust",
+                document,
+                "-o",
+                out.to_str().expect("a UTF-8 path"),
+            ],
+        )
+    };
+    let same = generate("tag_union.scxml");
+    assert!(
+        same.ok,
+        "one instance, two aliases: {}\n{}",
+        same.stdout, same.stderr
+    );
+    let refused = generate("tag_union_other.scxml");
+    assert!(!refused.ok, "{}\n{}", refused.stdout, refused.stderr);
+    let misfit = records(&refused)
+        .into_iter()
+        .find(|record| {
+            record["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("of another document than"))
+        })
+        .unwrap_or_else(|| panic!("refused as another document: {}", refused.stderr));
+    assert_eq!(
+        misfit["location"]["file"], "tag_union_other.scxml",
+        "refused in the importer: {misfit}"
+    );
+}
+
 /// D6: the Rust of an instance is the document its arguments make. No
 /// parameter of its generic is left in it, as a parameter or as a type, and
 /// nothing stands in for one at run time: no trait object, no `Any`.

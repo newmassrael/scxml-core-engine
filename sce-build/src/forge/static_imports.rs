@@ -61,8 +61,8 @@ pub(crate) fn enum_identity(
     let import = imports
         .iter()
         .find(|i| i.alias == alias && i.kind == ForgeKind::Enum)?;
-    let source = crate::forge::import_source::ImportSource::read(base_dir, import).ok()?;
-    Some(crate::forge::stdlib::identity(&source.path))
+    let imported = crate::forge::import_source::imported(base_dir, import).ok()?;
+    Some(imported.source.identity())
 }
 
 /// The enum document the import `alias` of `imports` names, read from `base_dir`;
@@ -79,7 +79,7 @@ fn enum_document(imports: &[ForgeImport], base_dir: &Path, alias: &str) -> Optio
         return None;
     };
     Some(EnumDocument {
-        identity: crate::forge::stdlib::identity(&source.path),
+        identity: source.identity(),
         strict: model.strict_variants,
     })
 }
@@ -142,7 +142,7 @@ fn record_schema(
     let ForgeDocument::EventSchema(schema) = &parsed.document else {
         return None;
     };
-    let id = RecordId::intern(&crate::forge::stdlib::identity(&source.path), &schema.name);
+    let id = RecordId::intern(&source.identity(), &schema.name);
     let schema = match schema.entry_schema() {
         Ok(schema) => schema,
         Err(composed) => {
@@ -431,9 +431,9 @@ fn own_union_aliases(model: &SCXMLModel, base_dir: &Path) -> HashMap<String, Str
         .iter()
         .filter(|i| i.kind == ForgeKind::Union)
     {
-        if let Ok(source) = crate::forge::import_source::ImportSource::read(base_dir, import) {
+        if let Ok(imported) = crate::forge::import_source::imported(base_dir, import) {
             aliases
-                .entry(crate::forge::stdlib::identity(&source.path))
+                .entry(imported.source.identity())
                 .or_insert_with(|| import.alias.clone());
         }
     }
@@ -553,15 +553,12 @@ fn crossing_union(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let own_alias = own_unions
-        .get(&crate::forge::stdlib::identity(&source.path))
-        .cloned()
-        .ok_or_else(|| {
-            format!(
-                "it names a union of the document `{alias}` stands for, and the statechart \
+    let own_alias = own_unions.get(&source.identity()).cloned().ok_or_else(|| {
+        format!(
+            "it names a union of the document `{alias}` stands for, and the statechart \
                  does not import that document as a union"
-            )
-        })?;
+        )
+    })?;
     Ok(crate::forge::type_ctx::UnionSlot {
         alias: own_alias,
         document: union.name.clone(),
@@ -616,11 +613,7 @@ impl LentNames<'_> {
             },
             AlgorithmValueType::Union { alias } => AlgorithmValueType::Union {
                 alias: union_source(self.imports, self.base, alias)
-                    .and_then(|source| {
-                        self.own_unions
-                            .get(&crate::forge::stdlib::identity(&source.path))
-                            .cloned()
-                    })
+                    .and_then(|source| self.own_unions.get(&source.identity()).cloned())
                     .ok_or_else(|| {
                         format!(
                             "its {} holds a union of the document `{alias}` stands for, and the \
@@ -670,7 +663,9 @@ fn union_import<'a>(imports: &'a [ForgeImport], alias: &str) -> Option<&'a Forge
 }
 
 /// The source of the union document `imports` (written relative to `base_dir`)
-/// names `alias`, or `None` when no union import carries the alias or its file
+/// names `alias`, as its import reads it: the instance its arguments make where
+/// it passes any (docs/adr/0166, D5), so the union is named by that instance's
+/// identity. `None` when no union import carries the alias or its document
 /// cannot be read.
 fn union_source(
     imports: &[ForgeImport],
@@ -678,7 +673,9 @@ fn union_source(
     alias: &str,
 ) -> Option<crate::forge::import_source::ImportSource> {
     let import = union_import(imports, alias)?;
-    crate::forge::import_source::ImportSource::read(base_dir, import).ok()
+    crate::forge::import_source::imported(base_dir, import)
+        .ok()
+        .map(|imported| imported.source)
 }
 
 /// Each enum `model` imports, by the alias it imports it under: what an enum a
