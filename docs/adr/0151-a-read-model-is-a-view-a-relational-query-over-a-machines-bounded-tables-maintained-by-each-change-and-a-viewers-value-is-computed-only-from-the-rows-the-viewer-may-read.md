@@ -636,6 +636,46 @@ Step 3 (2026-11-29), each fork the record left open decided by the textbook:
    `sce-build/tests/fixtures/view/task_projects.scxml`. Each case's edit of `lifted.rs` is a mutant of the proof's
    entry in `docs/formal/proofs.json`, so Verus refuses it as the test turns red.
 
+Step 5 (2026-12-05), on the Rust lane:
+
+9. **A change is a keyed update, the Z-set of a table by key.** A table holds one row per key, so the runtime's delta
+   is the row before and the row after under one key (`view_maintenance::Update`), DBSP's weights -1 and +1 paired
+   by the key they share. Each operator gathers the changes of a step by key (`Changes`), so a row taken out and put
+   back as it was moves nothing, and writes what it changed as updates of the same form. A table's change enters a
+   circuit by `scan`, which holds no state.
+10. **One domain of values, `Atom`, ordered by D2's comparison.** A circuit reads every value as an atom (an integer,
+    a truth, a floating number by its bits, a text, bytes, a list, a record, or absent), whose order is D2's
+    (`atom::compare`). A row of the relation of a scan or a join is a record of its aliases, each `[key, row]` for a
+    map, `[key]` for a set, and the row of a view's table; after a select or a group, a record of its columns in the
+    operator's order. The build resolves every name to its position when it prints the circuit, so nothing is looked
+    up by name when it runs, and the converters between a record and its atom are printed once per record.
+11. **A join is indexed by its equalities of one kind.** Each `===` of its condition, as a conjunct, that equates a
+    name of the left side with a name of the right side of the same kind of value is a column of both sides' index;
+    the condition, whole, decides each pair the index meets, so the index only narrows what is read. A condition that
+    equates none indexes every row under one value. A step that changes both sides takes the left side's change
+    first, against the right side before the step (DBSP's `dL x R + L' x dR`).
+12. **The plan rides with the compile.** `compile_forge_from_parsed` plans a view from the document and every view it
+    imports, once, before any backend is asked, and hands the typed plan to the lane in the compile's options
+    (`ForgeCompileOptions::view_plan`), as it does a document's digest. A route that compiles the document alone reads
+    no import and so has no plan, and the Rust lane refuses the view there by name rather than print a circuit of
+    part of it.
+13. **A view that reads a view holds its circuit (D3).** The reading circuit holds the read one as a field, gives it
+    the changes of that view's tables, and takes in the change of its first rows as the change of its table; its
+    work is both circuits' (`ViewWork::plus`). A nest is read as its record declares it, its rows and its total in
+    that record's order.
+14. **On Rust, a view with a viewer is refused by name until a person may be one.** A lifted plan's circuit keeps a
+    value per kept viewer, which needs the table of viewers and its holds (D9), and a viewer that is a person needs
+    ADR 0116 step 4; so the lane refuses a view with a viewer, and a document of relations read alone, as
+    `generate/unsupported-feature` with the view's name, and every other backend keeps `view/backend-unsupported`
+    (`VIEW_BACKENDS` is Rust alone).
+15. **The kit's sizes are chosen for the reference.** `forge_view.rs` holds `open_board`, the board of D1 with public
+    tables and no viewer, cut at three, at 10 000 tasks over six projects and four people: the reference evaluates a
+    join as a nested loop, so few projects keep it affordable after every change while the circuit carries the
+    tasks. D4's test changes one task of a project of four at 10 000 and at 20 000 tasks. The test of D7's bytes on a
+    circuit, `a_change_outside_a_viewers_relations_publishes_the_same_bytes`, waits for a circuit with a viewer; until
+    then D7 is held on the reference alone
+    (`sce-build/tests/a_change_outside_a_viewers_relations_leaves_its_value_byte_identical.rs`).
+
 ## Not in scope
 
 A query a client writes at run time (the plan is the build's, and an ad hoc query is an interpreter, which §10's second
