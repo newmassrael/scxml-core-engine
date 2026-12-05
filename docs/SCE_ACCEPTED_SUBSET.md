@@ -12353,7 +12353,7 @@ word per entry.
   that lead back to a kind already on the way, are
   `validation/host-handle-scope`.
 
-## Appendix — `DiagnosticCode` index (657 codes)
+## Appendix — `DiagnosticCode` index (660 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12660,6 +12660,9 @@ Codes that the author can avoid by writing a better SCXML /
 | `queue/allocator-progress-missing` | Validation |
 | `queue/progress-unreachable` | Validation |
 | `queue/participants-unresolved` | Validation |
+| `queue/full-policy-not-for-storage` | Validation |
+| `queue/close-not-for-storage` | Validation |
+| `queue/owner-queue-in-two-contexts` | Validation |
 | `queue/deploy-limit-unresolved` | Validation |
 | `queue/element-type-not-a-kind` | Validation |
 | `queue/intrusive-link-field-removed` | Validation |

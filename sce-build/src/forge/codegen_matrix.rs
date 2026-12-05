@@ -1288,6 +1288,27 @@ pub const fn rust_runtime_row_atomics(algorithm: QueueAlgorithm) -> (u32, &'stat
             64,
             "the ring's entries are 64-bit atomics, which a target whose widest read-modify-write atomic is smaller does not have",
         ),
+        // The sequential ring makes no atomic access, and the locked ring's
+        // lock is `std`'s mutex or the `critical-section` crate's section,
+        // neither of which this row asks the target for (ADR 0157 D3).
+        QueueAlgorithm::SequentialRing | QueueAlgorithm::LockedRing => (0, ""),
+    }
+}
+
+/// Whether a language's forge runtime has the two rings ADR 0157 D3 adds, the
+/// sequential ring and the locked ring, with the full policies, the close, the
+/// loss count, the drain and the lent storage they carry. They land language
+/// by language (ADR 0157, Order of work); a language without them refuses a
+/// queue that selects one by name (`queue/storage-runtime-missing`).
+pub const fn queue_ring_rows_in_runtime(lang: Language) -> bool {
+    match lang {
+        Language::Rust
+        | Language::C11
+        | Language::Cpp
+        | Language::Go
+        | Language::Kotlin
+        | Language::Python
+        | Language::Swift => false,
     }
 }
 

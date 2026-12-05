@@ -795,6 +795,66 @@ fn a_deploy_that_places_nothing_asks_nothing_about_placement() {
         .expect("without a placement there is no ISR side to judge");
 }
 
+/// ADR 0157 D2: an `owner` queue is the sequential ring, which no lock guards,
+/// so a deploy that places its producer and its consumer in two contexts is
+/// refused at the owner's `<sce:sharing>`, and one that places both in the
+/// same kind of context on the same cores is read as the one context.
+#[test]
+fn an_owner_queue_placed_in_two_contexts_is_refused_by_the_deploy() {
+    let scxml = queue_doc(
+        "one",
+        "one",
+        "wait-free",
+        "<sce:bounded capacity=\"6\"/>\n  <sce:sharing>owner</sce:sharing>",
+    );
+    for (producer, consumer) in [("isr", "thread"), ("thread", "isr")] {
+        let yaml = platform_deploy_yaml(
+            "          atomic_rmw_width: 64",
+            &placement_block(producer, consumer, ""),
+        );
+        let err = compile_for_language(Language::Rust, &scxml, &yaml)
+            .expect_err("an interrupt handler and a thread are two contexts");
+        assert_eq!(err.location.line, Some(10), "on <sce:sharing>");
+        let codes: Vec<DiagnosticCode> =
+            err.error.to_diagnostics().iter().map(|d| d.code).collect();
+        assert_eq!(codes, [DiagnosticCode::QueueOwnerQueueInTwoContexts]);
+        match err.error {
+            ForgeError::Validation(boxed) => match *boxed {
+                ValidationError::QueueOwnerQueueInTwoContexts {
+                    queue_name,
+                    contexts,
+                } => {
+                    assert_eq!(queue_name, "rx_events");
+                    assert!(
+                        contexts.contains("machines.mcu_node.queues.rx_events.placement")
+                            && contexts.contains("an interrupt handler")
+                            && contexts.contains("a thread"),
+                        "{contexts}"
+                    );
+                }
+                other => panic!("expected QueueOwnerQueueInTwoContexts, got {other:?}"),
+            },
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+    }
+    // One thread on core 0 on both sides is the one context: whatever the
+    // build then says, it is not this refusal.
+    let yaml = platform_deploy_yaml(
+        "          atomic_rmw_width: 64",
+        &placement_block("thread", "thread", ""),
+    );
+    if let Err(err) = compile_for_language(Language::Rust, &scxml, &yaml) {
+        assert!(
+            !matches!(
+                &err.error,
+                ForgeError::Validation(boxed)
+                    if matches!(**boxed, ValidationError::QueueOwnerQueueInTwoContexts { .. })
+            ),
+            "{err:?}"
+        );
+    }
+}
+
 const SEGMENTED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
