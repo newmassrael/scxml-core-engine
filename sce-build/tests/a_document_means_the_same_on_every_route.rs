@@ -8,10 +8,12 @@
 // refusing it while the other accepts it, or the two printing it apart, would
 // give one document two meanings.
 //
-// What a set says of itself is the one thing it adds, and it moves no
-// meaning: which functions another document of the set calls (SCE_FORGE.md
-// §4.12) decides only whether a Rust function a document of the set calls is
-// hinted `#[inline]`, which the documents compared below are not.
+// Nor is a document printed apart for being called by another document of its
+// set: whether a Rust function is hinted `#[inline]` is read from its own
+// document and imports (SCE_FORGE.md §4.12). Measured 2026-12-05 while the hint
+// was written only on a leaf no document of its set imported: a build that
+// generated one tree in several runs wrote a leaf one run reached by an import
+// and another named on its own with different bytes, and refused the tree.
 //
 // Measured 2026-11-23 before the element of a collection was read at its
 // import: an algorithm that walks a bounded collection typed each item from
@@ -144,19 +146,93 @@ fn a_document_that_walks_a_collection_prints_alike_alone_and_in_a_set() {
     }
 }
 
+/// A leaf, an algorithm that calls no function a document generates.
+const LEAF: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="route_even" version="1.0">
+  <sce:signature>
+    <sce:param name="n" type="uint8"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="n % 2 === 0"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// An algorithm that calls the leaf it imports, and is no leaf itself.
+const CALLER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="route_pick" version="1.0">
+  <sce:import kind="algorithm" src="route_even.scxml" as="even"/>
+  <sce:signature>
+    <sce:param name="n" type="uint8"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="even(n)">
+      <sce:return expr="1"/>
+    </sce:if>
+    <sce:return expr="0"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// Every file `output` holds, joined.
+fn text_of(output: &GeneratedOutput) -> String {
+    output
+        .files
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A leaf another document of its set calls prints as it does alone, file for
+/// file, on every backend that writes an algorithm: in Rust it keeps the
+/// `#[inline]` a leaf carries (SCE_FORGE.md §4.12) in the set as well, and its
+/// caller, no leaf, carries none in either.
+#[test]
+fn a_leaf_its_set_calls_prints_alike_alone_and_in_the_set() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let leaf = tmp.path().join("route_even.scxml");
+    let caller = tmp.path().join("route_pick.scxml");
+    std::fs::write(&leaf, LEAF).expect("write the leaf");
+    std::fs::write(&caller, CALLER).expect("write its caller");
+    let members = [leaf.clone(), caller];
+
+    let langs: Vec<Language> = emitting(ForgeKind::Algorithm).collect();
+    assert!(!langs.is_empty(), "no backend writes an algorithm");
+    for lang in langs {
+        let set = in_set(&leaf, &members, lang)
+            .unwrap_or_else(|e| panic!("route_even ({lang:?}): the set refused it: {e}"));
+        let single = alone(&leaf, lang)
+            .unwrap_or_else(|e| panic!("route_even ({lang:?}): generated alone, refused: {e}"));
+        assert_eq!(
+            single.files, set.files,
+            "route_even ({lang:?}): a leaf its set calls prints otherwise than alone"
+        );
+    }
+
+    let rust_leaf = text_of(&in_set(&leaf, &members, Language::Rust).expect("the Rust leaf"));
+    assert!(
+        rust_leaf.contains("#[inline]\npub fn route_even("),
+        "a leaf its set calls is hinted inline:\n{rust_leaf}"
+    );
+    let rust_caller =
+        text_of(&in_set(&members[1], &members, Language::Rust).expect("the Rust caller"));
+    assert!(
+        rust_caller.contains("pub fn route_pick(")
+            && !rust_caller.contains("#[inline]\npub fn route_pick("),
+        "a caller of a generated function is not hinted inline:\n{rust_caller}"
+    );
+}
+
 /// The Go a document alone prints reads the element's field as the element
 /// presents it, through its method: the line that did not compile while the
 /// element was read only by a document set.
 #[test]
 fn a_document_alone_reads_the_field_of_a_printed_go_element_by_its_method() {
     let path = resource("algorithm_bc_iter_minimal.scxml");
-    let single = alone(&path, Language::Go).expect("the Go of the document alone");
-    let code: String = single
-        .files
-        .iter()
-        .map(|(_, text)| text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let code = text_of(&alone(&path, Language::Go).expect("the Go of the document alone"));
     assert!(
         code.contains("entry.CallbackId()"),
         "the element's field is read through its method:\n{code}"

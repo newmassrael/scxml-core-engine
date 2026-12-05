@@ -29,7 +29,6 @@ use crate::filters;
 use crate::forge::body_reads::{BodyReadSites, HotCodecs, InlineDecode};
 use crate::forge::diagnostic::{Diagnostic, ToDiagnostics};
 use crate::forge::error::{ForgeError, Located, RelatedRole};
-use crate::forge::set_calls::SetCalls;
 use crate::manifest::{
     ArtifactEntry, DeployInfo, LanguageVerdict, Manifest, ManifestKind, RejectedInfo,
 };
@@ -8218,14 +8217,7 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
             .build_lists(named(roots), named(&args.printed))
             .unwrap_or_else(|refusal| error_format.emit_and_exit(&refusal, "Forge codegen error: "))
     });
-    // SCE_FORGE.md §4.12: the functions of the set a document of it calls,
-    // read from the walk that found the set; only a Rust template reads it.
-    let calls = if matches!(lang, Language::Rust) {
-        SetCalls::of_units(&units)
-    } else {
-        SetCalls::default()
-    };
-    let body_reads = SetBodyReads { sites, hot, calls };
+    let body_reads = SetBodyReads { sites, hot };
 
     let root = PathBuf::from(&args.output_dir);
     let mut set = GenerateReport {
@@ -8304,18 +8296,13 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
 /// What the set a document is generated in says of the reads of its codecs'
 /// bodies: the sites of the set that read each body (docs/adr/0137), and the
 /// codecs whose reads the build names as on its hot path, each checked to be a
-/// codec of the set (`--inline-decode-for`, docs/adr/0139); and the functions
-/// of the set a document of it calls. The default is a document generated
-/// alone, a set of one: no body of it read by a site of the set, no codec
-/// named, and no function called.
+/// codec of the set (`--inline-decode-for`, docs/adr/0139). The default is a
+/// document generated alone, a set of one: no body of it read by a site of the
+/// set, and no codec named.
 #[derive(Debug, Clone, Default)]
 struct SetBodyReads {
     sites: BodyReadSites,
     hot: Option<HotCodecs>,
-    /// The documents of the set whose function another document of it calls
-    /// (SCE_FORGE.md §4.12): read from the walk that found the set, for a
-    /// Rust set, and none for a document generated alone.
-    calls: SetCalls,
 }
 
 /// The units a run names by their path (`--extern`, docs/adr/0174), held to
@@ -8421,7 +8408,6 @@ fn forge_compile_options(
         inline_encode: args.inline_encode,
         inline_decode,
         body_reads: set.sites.clone(),
-        set_calls: set.calls.clone(),
         // docs/adr/0174, D1: the units the run names by their path, the same
         // for every document of its set.
         externs: args.externs.iter().cloned().collect(),

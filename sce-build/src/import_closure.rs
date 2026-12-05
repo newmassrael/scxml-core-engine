@@ -46,9 +46,7 @@ use crate::forge::error::{
     ForgeError, ImportError, Located, RelatedRole, RelatedSite, SourceLocation, ValidationError,
     XmlError,
 };
-use crate::forge::generator::StatelessFunction;
 use crate::forge::import_source::{element_src, ImportSource};
-use crate::forge::model::ForgeDocument;
 use crate::forge::stdlib;
 use crate::generator::Language;
 use crate::DocumentLabel;
@@ -106,15 +104,7 @@ pub struct Unit {
     pub reads: Vec<PathBuf>,
     /// Whether an `<sce:import>` of a document the run reads names it: a
     /// unit of the run, or a standard statechart one of them starts in-line.
-    /// The tree the run writes then holds a caller of what it generates
-    /// ([`crate::forge::set_calls`]).
     pub imported: bool,
-    /// Whether a caller reaches it by one free function
-    /// ([`crate::forge::generator::StatelessFunction`]): an algorithm, a
-    /// transform, a condition, a lookup or an interpolation. `false` for a
-    /// statechart, and for a kind reached through an instance or that
-    /// declares a type.
-    pub callable: bool,
 }
 
 impl Unit {
@@ -257,7 +247,7 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
             .map_err(refused)?;
         let text = loaded.text();
         let label = DocumentLabel::for_input_path(&next.document);
-        let (kind, name, callable, references) = match crate::classify_document(text) {
+        let (kind, name, references) = match crate::classify_document(text) {
             crate::Pipeline::Forge => {
                 let parsed = crate::forge::parser::parse_forge_with_imports(text, label)
                     .map_err(|error| refused(loaded.positions.authored(error)))?
@@ -285,12 +275,9 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                     })
                     .chain(element_references(text))
                     .collect();
-                let callable = !matches!(parsed.document, ForgeDocument::Statechart(_))
-                    && StatelessFunction::of(&parsed.document).is_some();
                 (
                     UnitKind::Forge,
                     parsed.document.name().to_string(),
-                    callable,
                     references,
                 )
             }
@@ -299,7 +286,6 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
             crate::Pipeline::Scxml => (
                 UnitKind::Statechart,
                 crate::model::statechart_machine_name(label.identifier),
-                false,
                 statechart_references(text),
             ),
         };
@@ -451,7 +437,6 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
             reached_from: next.reached_from,
             reads: loaded.deps,
             imported: false,
-            callable,
         });
     }
     for unit in &mut units {
@@ -1321,10 +1306,7 @@ mod tests {
             role: Role::Imported,
             reached_from: Vec::new(),
             reads: Vec::new(),
-            // Its role says an import of the run names it; whether it is
-            // called by a free function does not bear on where it is placed.
             imported: true,
-            callable: false,
         };
         assert_eq!(
             forge.directory(Language::Kotlin, Some("com.acme.app")),

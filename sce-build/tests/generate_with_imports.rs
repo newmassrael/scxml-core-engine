@@ -18,6 +18,8 @@
 //     package the machine's import line names, whatever the machine's prefix,
 //     and the machine in its `--kotlin-package-prefix` package;
 //   - Rust: every unit lands beside the others, as `use super::` names them;
+//   - a unit is written with the same bytes by every run that reaches it, a
+//     leaf with its inline hint whether a document of the run calls it or not;
 //   - Swift: every forge unit lands beside the others, the files of one module;
 //   - no file is written twice, and the run's manifest names each once;
 //   - a second run with `--assert-unchanged` passes, and an edit to one
@@ -364,6 +366,59 @@ fn rust_places_every_unit_beside_the_others() {
     for path in &written {
         assert!(out.join(path).is_file(), "{path} was not written");
     }
+}
+
+/// A unit is written with the same bytes by every run that reaches it: the
+/// leaf `inner_even`, which the outer algorithm calls, is one file in the run
+/// of the machine, in the run of the outer algorithm and in its own run, and
+/// carries the `#[inline]` a Rust leaf carries (SCE_FORGE.md §4.12) in all
+/// three; the outer algorithm, which calls it, carries none in either run that
+/// writes it. A build that generates one tree in several runs, each over the
+/// set one document reaches, refuses a file two of its runs write apart.
+#[test]
+fn a_unit_is_written_alike_by_every_run_that_reaches_it() {
+    let tmp = project();
+    let src = tmp.path().join("src");
+
+    let by_machine = tmp.path().join("by_machine");
+    succeeded(
+        &generate(tmp.path(), &by_machine, "rust", &[]),
+        "the run of the machine",
+    );
+    let by_outer = tmp.path().join("by_outer");
+    succeeded(
+        &generate_documents(&[src.join("algorithm_outer.scxml")], &by_outer, "rust", &[]),
+        "the run of the outer algorithm",
+    );
+    let by_inner = tmp.path().join("by_inner");
+    succeeded(
+        &generate_documents(&[src.join("algorithm_inner.scxml")], &by_inner, "rust", &[]),
+        "the run of the inner algorithm",
+    );
+
+    let leaf = rust_of(&by_inner, "inner_even");
+    assert!(
+        leaf.contains("#[inline]\npub fn inner_even("),
+        "a leaf its own run writes is hinted inline:\n{leaf}"
+    );
+    for (run, out) in [("machine", &by_machine), ("outer algorithm", &by_outer)] {
+        assert_eq!(
+            rust_of(out, "inner_even"),
+            leaf,
+            "the run of the {run}, which calls the leaf, writes it otherwise than its own run"
+        );
+    }
+
+    let caller = rust_of(&by_outer, "outer_pick");
+    assert!(
+        caller.contains("pub fn outer_pick(") && !caller.contains("#[inline]\npub fn outer_pick("),
+        "a caller of a generated function is not hinted inline:\n{caller}"
+    );
+    assert_eq!(
+        rust_of(&by_machine, "outer_pick"),
+        caller,
+        "the run of the machine writes the outer algorithm otherwise than its own run"
+    );
 }
 
 #[test]
