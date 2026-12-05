@@ -275,7 +275,7 @@ def sources(transitions: Sequence[EnabledTransition]) -> List[Tuple[St, int]]:
 
 
 def test_the_initial_configuration_enters_every_region_by_default():
-    entry = compute_entry_set(Chart(), [entering(None, (StateTarget(St.S),))])
+    entry = compute_entry_set(Chart(), [entering(None, (StateTarget(St.S),))], [])
     assert entry.states_to_enter == INITIAL_CONFIGURATION
     # A `<parallel>` is not compound, so it has no initial transition to run.
     assert sorted(entry.states_for_default_entry) == [St.S, St.R1, St.R2, St.R3]
@@ -283,8 +283,9 @@ def test_the_initial_configuration_enters_every_region_by_default():
 
 
 def test_a_target_set_enters_every_target_and_defaults_the_region_no_target_reaches():
+    # `t` exits and its domain is the `<scxml>` element: nothing stays active.
     entry = compute_entry_set(
-        Chart(), [entering(St.T, (StateTarget(St.A2), StateTarget(St.B2)))]
+        Chart(), [entering(St.T, (StateTarget(St.A2), StateTarget(St.B2)))], []
     )
     assert entry.states_to_enter == [
         St.S, St.P, St.R1, St.A2, St.R2, St.B2, St.R3, St.C1
@@ -297,7 +298,7 @@ def test_a_target_set_enters_every_target_and_defaults_the_region_no_target_reac
 
 
 def test_an_unrecorded_shallow_history_takes_its_default_and_owes_its_content_to_its_parent():
-    entry = compute_entry_set(Chart(), [entering(St.A1, (HistoryTarget(HB),))])
+    entry = compute_entry_set(Chart(), [entering(St.A1, (HistoryTarget(HB),))], [St.S])
     # The domain is `s`: the history stands for `b2`, and the least compound
     # ancestor of `a1` and `b2` walks past the `<parallel>`.
     assert entry.states_to_enter == [St.P, St.R1, St.A1, St.R2, St.B2, St.R3, St.C1]
@@ -308,7 +309,7 @@ def test_an_unrecorded_shallow_history_takes_its_default_and_owes_its_content_to
 
 def test_a_recorded_shallow_history_restores_what_it_recorded_and_owes_no_content():
     entry = compute_entry_set(
-        Chart(recorded={HB: [St.B1]}), [entering(St.A1, (HistoryTarget(HB),))]
+        Chart(recorded={HB: [St.B1]}), [entering(St.A1, (HistoryTarget(HB),))], [St.S]
     )
     assert entry.states_to_enter == [St.P, St.R1, St.A1, St.R2, St.B1, St.R3, St.C1]
     assert not entry.default_history_content
@@ -318,6 +319,7 @@ def test_a_deep_history_that_recorded_every_region_restores_all_of_them():
     entry = compute_entry_set(
         Chart(recorded={HS: [St.A2, St.B1, St.C2]}),
         [entering(St.T, (HistoryTarget(HS),))],
+        [],
     )
     assert entry.states_to_enter == [
         St.S, St.P, St.R1, St.A2, St.R2, St.B1, St.R3, St.C2
@@ -329,7 +331,7 @@ def test_a_deep_history_that_recorded_every_region_restores_all_of_them():
 
 
 def test_an_unrecorded_deep_history_with_a_multi_state_default_enters_the_whole_set():
-    entry = compute_entry_set(Chart(), [entering(St.T, (HistoryTarget(HS),))])
+    entry = compute_entry_set(Chart(), [entering(St.T, (HistoryTarget(HS),))], [])
     assert entry.states_to_enter == [
         St.S, St.P, St.R1, St.A2, St.R2, St.B2, St.R3, St.C1
     ]
@@ -338,19 +340,21 @@ def test_an_unrecorded_deep_history_with_a_multi_state_default_enters_the_whole_
 
 
 def test_an_internal_transition_to_a_descendant_leaves_its_source_out_of_the_set():
-    entry = compute_entry_set(Chart(), [entering(St.S, (StateTarget(St.Q1),), True)])
+    entry = compute_entry_set(
+        Chart(), [entering(St.S, (StateTarget(St.Q1),), True)], [St.S]
+    )
     assert entry.states_to_enter == [St.Q, St.Q1]
     assert not entry.states_for_default_entry
 
 
 def test_an_external_transition_to_a_descendant_reenters_its_source():
-    entry = compute_entry_set(Chart(), [entering(St.S, (StateTarget(St.Q1),))])
+    entry = compute_entry_set(Chart(), [entering(St.S, (StateTarget(St.Q1),))], [])
     assert entry.states_to_enter == [St.S, St.Q, St.Q1]
     assert not entry.states_for_default_entry
 
 
 def test_an_external_transition_on_a_region_root_reenters_every_sibling_region():
-    entry = compute_entry_set(Chart(), [entering(St.R1, (StateTarget(St.A2),))])
+    entry = compute_entry_set(Chart(), [entering(St.R1, (StateTarget(St.A2),))], [St.S])
     # A `<parallel>` is never a domain, so the domain is `s`, and the sibling
     # regions are exited and entered again at their defaults.
     assert entry.states_to_enter == [St.P, St.R1, St.A2, St.R2, St.B1, St.R3, St.C1]
@@ -358,7 +362,12 @@ def test_an_external_transition_on_a_region_root_reenters_every_sibling_region()
 
 
 def test_an_internal_transition_on_a_region_root_stays_inside_its_region():
-    entry = compute_entry_set(Chart(), [entering(St.R1, (StateTarget(St.A2),), True)])
+    # Only `a1` is exited; `p` stays active, so its regions are not filled again.
+    entry = compute_entry_set(
+        Chart(),
+        [entering(St.R1, (StateTarget(St.A2),), True)],
+        [St.S, St.P, St.R1, St.R2, St.B1, St.R3, St.C1],
+    )
     assert entry.states_to_enter == [St.A2]
 
 
@@ -371,12 +380,13 @@ def test_transitions_of_one_microstep_enter_in_document_order():
             entering(St.B1, (StateTarget(St.B2),)),
             entering(St.A1, (StateTarget(St.A2),)),
         ],
+        [St.S, St.P, St.R1, St.R2, St.R3, St.C1],
     )
     assert entry.states_to_enter == [St.A2, St.B2]
 
 
 def test_a_deep_multi_target_initial_defaults_only_the_state_that_names_it():
-    entry = compute_entry_set(Chart(), [entering(St.T, (StateTarget(St.M),))])
+    entry = compute_entry_set(Chart(), [entering(St.T, (StateTarget(St.M),))], [])
     assert entry.states_to_enter == [St.S, St.M, St.MP, St.M1, St.M1A, St.M2, St.M2B]
     # `m` is the target and defaults; `m1` and `m2` are ancestors of its
     # initial targets, and `s` an ancestor of the target itself.
@@ -384,9 +394,37 @@ def test_a_deep_multi_target_initial_defaults_only_the_state_that_names_it():
 
 
 def test_a_targetless_transition_enters_nothing():
-    entry = compute_entry_set(Chart(), [entering(St.A1, ())])
+    entry = compute_entry_set(Chart(), [entering(St.A1, ())], INITIAL_CONFIGURATION)
     assert not entry.states_to_enter
     assert not entry.states_for_default_entry
+
+
+def test_a_history_taken_below_its_parent_enters_none_of_its_active_ancestors():
+    # docs/adr/0191: `a1 -> hs`, `hs` having recorded `a2`, has the domain
+    # `r1`, so only `a1` is exited. As the recommendation writes it, `a2` is
+    # entered with its ancestors up to `hs`'s parent `s`, `r1` and `p`, which
+    # are active, and `p`'s other regions are filled again. Amended, an active
+    # state is no state to enter.
+    entry = compute_entry_set(
+        Chart(recorded={HS: [St.A2]}),
+        [entering(St.A1, (HistoryTarget(HS),))],
+        [St.S, St.P, St.R1, St.R2, St.B1, St.R3, St.C1],
+    )
+    assert entry.states_to_enter == [St.A2]
+    assert not entry.states_for_default_entry
+
+
+def test_the_ancestors_entered_end_where_the_configuration_begins():
+    # docs/adr/0191: the ancestors of a target that are not active, up to the
+    # `<scxml>` element. With `s` left active by the step, `a2` is entered
+    # with `p` and `r1` and `p`'s regions; with nothing active, with `s` too.
+    transition = [entering(St.A1, (StateTarget(St.A2),))]
+    assert compute_entry_set(Chart(), transition, [St.S]).states_to_enter == [
+        St.P, St.R1, St.A2, St.R2, St.B1, St.R3, St.C1
+    ]
+    assert compute_entry_set(Chart(), transition, []).states_to_enter == [
+        St.S, St.P, St.R1, St.A2, St.R2, St.B1, St.R3, St.C1
+    ]
 
 
 def test_the_domain_is_asked_of_the_states_a_history_stands_for():

@@ -3870,8 +3870,10 @@ class _MicrostepHost(Generic[S, E]):
         engine = self._engine
         policy = self._policy
         # §scxml-D-enterStates: into the configuration first, so the state's
-        # own `<onentry>` already finds it there.
-        engine._configuration.append(state)
+        # own `<onentry>` already finds it there. The configuration is an
+        # ordered set: a state it holds is not added again (docs/adr/0191, D7).
+        if state not in engine._configuration:
+            engine._configuration.append(state)
         # docs/adr/0115, D4: the step being told enters it, in this order.
         if engine._trace is not None:
             engine._trace.entered(self._policy.get_state_name(state))
