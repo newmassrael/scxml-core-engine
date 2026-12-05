@@ -273,6 +273,308 @@
         {"step": 3, "kind": "eventless", "field": "fired", "value": [{"source": "s1", "index": 1}]},
         {"step": 4, "kind": "stop", "field": "outcome", "value": null}
       ]
+    },
+    {
+      "trace": "traces/StaticOverflow.rust.json",
+      "module": "StaticOverflow",
+      "config": "StaticOverflow.cfg",
+      "outside": ["up", "probe"],
+      "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"level": 0, "refusals": 0}},
+        {"step": 3, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 0}},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "waiting", "index": 1}]},
+        {"step": 5, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 1}}
+      ]
+    },
+    {
+      "trace": "traces/StaticWrappingCounter.rust.json",
+      "module": "StaticWrappingCounter",
+      "config": "StaticWrappingCounter.cfg",
+      "outside": ["tick", "burn", "probe"],
+      "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 6, "kind": "external", "field": "datamodel", "value": {"ticks": 1, "fuel": 255, "refusals": 0}},
+        {"step": 7, "kind": "external", "field": "configuration", "value": ["counting"]},
+        {"step": 8, "kind": "stop", "field": "outcome", "value": null}
+      ]
+    },
+    {
+      "trace": "traces/StaticHostCall.rust.json",
+      "module": "StaticHostCall",
+      "config": "StaticHostCall.cfg",
+      "outside": ["retry", "plan", "escalate", "unplan"],
+      "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
+        {"step": 3, "kind": "external", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 3, "exhausted": false}}]},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "idle", "index": 0}]},
+        {"step": 5, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]},
+        {"step": 7, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]}
+      ]
+    },
+    {
+      "trace": "traces/StaticOverflow.rust.json",
+      "module": "StaticOverflow",
+      "config": "StaticOverflow_without_addition_checked.cfg",
+      "outside": ["up", "probe"],
+      "without": "AdditionChecked",
+      "refused_at": 2
+    },
+    {
+      "trace": "traces/StaticOverflow.c11.json",
+      "module": "StaticOverflow",
+      "config": "StaticOverflow.cfg",
+      "outside": ["up", "probe"],
+      "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"level": 0, "refusals": 0}},
+        {"step": 3, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 0}},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "waiting", "index": 1}]},
+        {"step": 5, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 1}}
+      ]
+    },
+    {
+      "trace": "traces/StaticWrappingCounter.c11.json",
+      "module": "StaticWrappingCounter",
+      "config": "StaticWrappingCounter.cfg",
+      "outside": ["tick", "burn", "probe"],
+      "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 6, "kind": "external", "field": "datamodel", "value": {"ticks": 1, "fuel": 255, "refusals": 0}},
+        {"step": 7, "kind": "external", "field": "configuration", "value": ["counting"]},
+        {"step": 8, "kind": "stop", "field": "outcome", "value": null}
+      ]
+    },
+    {
+      "trace": "traces/StaticHostCall.c11.json",
+      "module": "StaticHostCall",
+      "config": "StaticHostCall.cfg",
+      "outside": ["retry", "plan", "escalate", "unplan"],
+      "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
+        {"step": 3, "kind": "external", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 3, "exhausted": false}}]},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "idle", "index": 0}]},
+        {"step": 5, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]},
+        {"step": 7, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]}
+      ]
+    },
+    {
+      "trace": "traces/StaticOverflow.kotlin.json",
+      "module": "StaticOverflow",
+      "config": "StaticOverflow.cfg",
+      "outside": ["up", "probe"],
+      "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"level": 0, "refusals": 0}},
+        {"step": 3, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 0}},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "waiting", "index": 1}]},
+        {"step": 5, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 1}}
+      ]
+    },
+    {
+      "trace": "traces/StaticWrappingCounter.kotlin.json",
+      "module": "StaticWrappingCounter",
+      "config": "StaticWrappingCounter.cfg",
+      "outside": ["tick", "burn", "probe"],
+      "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 6, "kind": "external", "field": "datamodel", "value": {"ticks": 1, "fuel": 255, "refusals": 0}},
+        {"step": 7, "kind": "external", "field": "configuration", "value": ["counting"]},
+        {"step": 8, "kind": "stop", "field": "outcome", "value": null}
+      ]
+    },
+    {
+      "trace": "traces/StaticHostCall.kotlin.json",
+      "module": "StaticHostCall",
+      "config": "StaticHostCall.cfg",
+      "outside": ["retry", "plan", "escalate", "unplan"],
+      "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
+        {"step": 3, "kind": "external", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 3, "exhausted": false}}]},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "idle", "index": 0}]},
+        {"step": 5, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]},
+        {"step": 7, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]}
+      ]
+    },
+    {
+      "trace": "traces/StaticOverflow.python.json",
+      "module": "StaticOverflow",
+      "config": "StaticOverflow.cfg",
+      "outside": ["up", "probe"],
+      "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"level": 0, "refusals": 0}},
+        {"step": 3, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 0}},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "waiting", "index": 1}]},
+        {"step": 5, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 1}}
+      ]
+    },
+    {
+      "trace": "traces/StaticWrappingCounter.python.json",
+      "module": "StaticWrappingCounter",
+      "config": "StaticWrappingCounter.cfg",
+      "outside": ["tick", "burn", "probe"],
+      "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 6, "kind": "external", "field": "datamodel", "value": {"ticks": 1, "fuel": 255, "refusals": 0}},
+        {"step": 7, "kind": "external", "field": "configuration", "value": ["counting"]},
+        {"step": 8, "kind": "stop", "field": "outcome", "value": null}
+      ]
+    },
+    {
+      "trace": "traces/StaticHostCall.python.json",
+      "module": "StaticHostCall",
+      "config": "StaticHostCall.cfg",
+      "outside": ["retry", "plan", "escalate", "unplan"],
+      "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
+        {"step": 3, "kind": "external", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 3, "exhausted": false}}]},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "idle", "index": 0}]},
+        {"step": 5, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]},
+        {"step": 7, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]}
+      ]
+    },
+    {
+      "trace": "traces/StaticOverflow.go.json",
+      "module": "StaticOverflow",
+      "config": "StaticOverflow.cfg",
+      "outside": ["up", "probe"],
+      "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"level": 0, "refusals": 0}},
+        {"step": 3, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 0}},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "waiting", "index": 1}]},
+        {"step": 5, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 1}}
+      ]
+    },
+    {
+      "trace": "traces/StaticWrappingCounter.go.json",
+      "module": "StaticWrappingCounter",
+      "config": "StaticWrappingCounter.cfg",
+      "outside": ["tick", "burn", "probe"],
+      "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 6, "kind": "external", "field": "datamodel", "value": {"ticks": 1, "fuel": 255, "refusals": 0}},
+        {"step": 7, "kind": "external", "field": "configuration", "value": ["counting"]},
+        {"step": 8, "kind": "stop", "field": "outcome", "value": null}
+      ]
+    },
+    {
+      "trace": "traces/StaticHostCall.go.json",
+      "module": "StaticHostCall",
+      "config": "StaticHostCall.cfg",
+      "outside": ["retry", "plan", "escalate", "unplan"],
+      "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
+        {"step": 3, "kind": "external", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 3, "exhausted": false}}]},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "idle", "index": 0}]},
+        {"step": 5, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]},
+        {"step": 7, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]}
+      ]
+    },
+    {
+      "trace": "traces/StaticOverflow.swift.json",
+      "module": "StaticOverflow",
+      "config": "StaticOverflow.cfg",
+      "outside": ["up", "probe"],
+      "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"level": 0, "refusals": 0}},
+        {"step": 3, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 0}},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "waiting", "index": 1}]},
+        {"step": 5, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 1}}
+      ]
+    },
+    {
+      "trace": "traces/StaticWrappingCounter.swift.json",
+      "module": "StaticWrappingCounter",
+      "config": "StaticWrappingCounter.cfg",
+      "outside": ["tick", "burn", "probe"],
+      "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 6, "kind": "external", "field": "datamodel", "value": {"ticks": 1, "fuel": 255, "refusals": 0}},
+        {"step": 7, "kind": "external", "field": "configuration", "value": ["counting"]},
+        {"step": 8, "kind": "stop", "field": "outcome", "value": null}
+      ]
+    },
+    {
+      "trace": "traces/StaticHostCall.swift.json",
+      "module": "StaticHostCall",
+      "config": "StaticHostCall.cfg",
+      "outside": ["retry", "plan", "escalate", "unplan"],
+      "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
+        {"step": 3, "kind": "external", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 3, "exhausted": false}}]},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "idle", "index": 0}]},
+        {"step": 5, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]},
+        {"step": 7, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]}
+      ]
+    },
+    {
+      "trace": "traces/StaticOverflow.cpp.json",
+      "module": "StaticOverflow",
+      "config": "StaticOverflow.cfg",
+      "outside": ["up", "probe"],
+      "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"level": 0, "refusals": 0}},
+        {"step": 3, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 0}},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "waiting", "index": 1}]},
+        {"step": 5, "kind": "internal", "field": "datamodel", "value": {"level": 253, "refusals": 1}}
+      ]
+    },
+    {
+      "trace": "traces/StaticWrappingCounter.cpp.json",
+      "module": "StaticWrappingCounter",
+      "config": "StaticWrappingCounter.cfg",
+      "outside": ["tick", "burn", "probe"],
+      "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 2, "kind": "external", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
+        {"step": 6, "kind": "external", "field": "datamodel", "value": {"ticks": 1, "fuel": 255, "refusals": 0}},
+        {"step": 7, "kind": "external", "field": "configuration", "value": ["counting"]},
+        {"step": 8, "kind": "stop", "field": "outcome", "value": null}
+      ]
+    },
+    {
+      "trace": "traces/StaticHostCall.cpp.json",
+      "module": "StaticHostCall",
+      "config": "StaticHostCall.cfg",
+      "outside": ["retry", "plan", "escalate", "unplan"],
+      "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
+      "altered": [
+        {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
+        {"step": 3, "kind": "external", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 3, "exhausted": false}}]},
+        {"step": 4, "kind": "external", "field": "fired", "value": [{"source": "idle", "index": 0}]},
+        {"step": 5, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]},
+        {"step": 7, "kind": "external", "field": "called", "value": [{"name": "showDue", "arguments": {"day": 7, "urgent": false}}]}
+      ]
     }
   ],
   "observed": [
