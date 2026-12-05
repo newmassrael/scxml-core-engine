@@ -336,11 +336,11 @@ pub use sce_portable_bytes as portable;
 /// `Linear` for a small map that must never allocate and keeps no hash index,
 /// and `Lent` or `LentIndexed` for a map whose slots are a run of memory the
 /// host lends it, sized at run time (docs/adr/0154), each entry's slot read as
-/// a `MapSlot`.
+/// a `MapSlot`, SCE's one generational index, `SlotIndex`.
 pub use sce_portable_bytes::{
     BoundedMap, BoundedSet, FieldAtoms, FromSeed, Inline, KeyAtom, LendRefused, Lent, LentCell,
     LentIndexed, LentIndexedSlot, LentSlot, Linear, ListStorage, MapCursor, MapFound, MapKey,
-    MapSeed, MapSeeds, MapSlot, MapStorage, PutOutcome, RecordAtoms, RemoveOutcome,
+    MapSeed, MapSeeds, MapSlot, MapStorage, PutOutcome, RecordAtoms, RemoveOutcome, SlotIndex,
 };
 
 /// A seed for the maps of one machine, drawn from the operating system's
