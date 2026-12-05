@@ -119,8 +119,21 @@ pub mod generated;
 // amendment of order step 3, item 13), each proved by its harness.
 pub mod link_tx_bodies;
 
+// A link's batching transmit side (docs/adr/0111, D3): the instances of one
+// link over the transmit pool they share, the machine's operations on their
+// batches, and the lending transmit operation of the world that takes them.
+pub mod batch;
+
+// The observer of a host's contract, which a value the host holds reports its
+// drop without an end to (docs/adr/0111, D3).
+pub mod contract;
+
+pub use generated::close_cause::CloseCause;
+pub use generated::close_reason::CloseReason;
+pub use generated::closed::ClosedPayload;
 pub use generated::init_outcome::InitOutcome;
 pub use generated::link_tx::{LinkTx, LinkTxBytesFrameMax, LinkTxWorld};
+pub use generated::tx_outcome::TxOutcome;
 pub use generated::tx_result::TxResult;
 
 /// The one place a body of the seam `link_tx` meets its world (docs/adr/0170,
