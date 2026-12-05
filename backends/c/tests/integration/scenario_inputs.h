@@ -8,12 +8,16 @@
 // it came. A scenario is a document of the run trace form
 // (tests/forge/conformance/run_trace.schema.json) that `sce-codegen formal
 // properties --scenarios` writes, and `sce_build::run_trace` is its reader of
-// reference; a C test has no JSON library to borrow, so this reads the one
-// member a harness needs, `inputs`, and steps over every other member whole,
-// whatever its order. It refuses, rather than replay in part, an input with a
-// member the form does not have or without one it has, and more inputs than it
-// holds. An input's `data` (docs/adr/0156, D17) it keeps as the JSON text it is,
-// the data its event's delivery carries, and none where it is null.
+// reference; a C test has no JSON library to borrow, so this reads the two
+// members a harness needs, `version` and `inputs`, and steps over every other
+// member whole, whatever its order. It refuses a scenario of another version of
+// the form than the one this lane's trace port writes (`SCE_TRACE_FORMAT_VERSION`),
+// as the reader of reference does, so a scenario written before the form moved
+// is not replayed as though it were of this one. It refuses, rather than replay
+// in part, an input with a member the form does not have or without one it has,
+// `data` among them, and more inputs than it holds. An input's `data`
+// (docs/adr/0156, D17) it keeps as the JSON text it is, the data its event's
+// delivery carries, and none where it is null.
 
 #ifndef SCE_C_TESTS_SCENARIO_INPUTS_H
 #define SCE_C_TESTS_SCENARIO_INPUTS_H
@@ -22,6 +26,8 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+
+#include <sce/trace_port.h>
 
 #define SCENARIO_INPUTS_MAX 64u
 #define SCENARIO_EVENT_CAP 128u
@@ -225,7 +231,7 @@ static bool scenario_input(scenario_cursor_t *c, scenario_input_t *input) {
             return false;
         }
         if (scenario_take(c, '}')) {
-            return kind && after && event;
+            return kind && after && event && data;
         }
         if (!scenario_take(c, ',')) {
             return false;
@@ -233,22 +239,27 @@ static bool scenario_input(scenario_cursor_t *c, scenario_input_t *input) {
     }
 }
 
-// The inputs of the scenario in `text`, of `len` bytes.
+// The inputs of the scenario in `text`, of `len` bytes: a scenario of the
+// version this lane writes, which names it once.
 static bool scenario_parse(const char *text, size_t len, scenario_t *out) {
     scenario_cursor_t c = {text, text + len};
+    bool version = false;
     out->count = 0u;
-    if (!scenario_take(&c, '{')) {
+    if (!scenario_take(&c, '{') || scenario_take(&c, '}')) {
         return false;
-    }
-    if (scenario_take(&c, '}')) {
-        return true;
     }
     for (;;) {
         char key[32];
         if (!scenario_string(&c, key, sizeof(key)) || !scenario_take(&c, ':')) {
             return false;
         }
-        if (strcmp(key, "inputs") == 0) {
+        if (strcmp(key, "version") == 0) {
+            size_t named = 0u;
+            if (version || !scenario_count(&c, &named) || named != (size_t)SCE_TRACE_FORMAT_VERSION) {
+                return false;
+            }
+            version = true;
+        } else if (strcmp(key, "inputs") == 0) {
             if (!scenario_take(&c, '[')) {
                 return false;
             }
@@ -271,7 +282,7 @@ static bool scenario_parse(const char *text, size_t len, scenario_t *out) {
         }
         if (scenario_take(&c, '}')) {
             scenario_space(&c);
-            return c.at == c.end;
+            return version && c.at == c.end;
         }
         if (!scenario_take(&c, ',')) {
             return false;
@@ -279,8 +290,9 @@ static bool scenario_parse(const char *text, size_t len, scenario_t *out) {
     }
 }
 
-// The inputs of the scenario at `path`.
-static bool scenario_read(const char *path, scenario_t *out) {
+// The inputs of the scenario at `path`. Inline, so a program that parses a
+// scenario's text alone (unit/scenario_inputs_test.c) is not warned of it.
+static inline bool scenario_read(const char *path, scenario_t *out) {
     static char text[SCENARIO_TEXT_CAP];
     FILE *in = fopen(path, "rb");
     if (in == NULL) {
