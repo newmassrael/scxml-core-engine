@@ -72,6 +72,18 @@ const OUTBOUND_THROUGH_POOL: &str = r##"  <sce:import as="scout_tx_pool" src="sc
     <sce:outbound event="scout.query.send" encode="scout_frame_codec"/>
   </sce:events>"##;
 
+/// A batching transmit side (docs/adr/0111, D3 and D4): two stages, a
+/// two-byte headroom, and the room and closed events of its instances, with
+/// no idle event.
+const BATCHING: &str = r##"  <sce:import as="scout_tx_pool" src="scout_tx_pool.scxml" kind="buffer-pool"/>
+  <sce:tx-pool ref="scout_tx_pool" headroom="2"/>
+  <sce:stages count="2"/>
+  <sce:tx-room event="scout.room"/>
+  <sce:closed event="scout.closed"/>
+  <sce:events>
+    <sce:outbound event="scout.query.send" encode="scout_frame_codec"/>
+  </sce:events>"##;
+
 /// The one file a link writes when it sends through no pool's lending form.
 fn generate(body: &str, lang: Language) -> Result<String, ForgeError> {
     let mut files = generate_files(body, lang)?;
@@ -195,6 +207,52 @@ fn rust_transmit_path_encodes_into_a_slot_of_the_transmit_pool() {
     assert_has(&body, "SliceSink::new(tx_pool.tx_room(&mut slot))");
     assert_has(&body, ".tx(&tx_pool.tx_bytes(&slot)[..length])");
     assert_has(&body, "tx_pool.tx_return(slot);");
+}
+
+/// docs/adr/0111, D3 and D4: a link that declares its stages lends its
+/// transmit pool to the runtime's channel of instances, by the pool's own
+/// lending operations, and names the events it declares for them; a link
+/// that declares none has none of it.
+#[test]
+fn rust_batching_transmit_side_lends_its_pool_to_a_channel_of_instances() {
+    let body = generate(BATCHING, Language::Rust).expect("rust link with a batching side");
+    assert_has(
+        &body,
+        "use sce_link_runtime::batch::{Encoding, LendRefusal, LinkChannel, LinkEvent, Posts, TxLend};",
+    );
+    assert_has(
+        &body,
+        "pub struct UdpScoutLend<'p, St: super::scout_tx_pool::SlotStore>(&'p super::scout_tx_pool::ScoutTxPool<St>);",
+    );
+    assert_has(&body, "pub const STAGES: usize = 2;");
+    assert_has(&body, "pub const HEADROOM: usize = 2;");
+    assert_has(&body, "    { super::scout_tx_pool::SLOT_COUNT },");
+    assert_has(
+        &body,
+        "    room: true,\n    idle: false,\n    closed: true,",
+    );
+    assert_has(&body, "LinkEvent::Room => Some(\"scout.room\"),");
+    assert_has(&body, "LinkEvent::Idle => None,");
+    assert_has(&body, "LinkEvent::Closed(_) => Some(\"scout.closed\"),");
+    assert_has(
+        &body,
+        "Err(CodecError::BufferOverflow) => Err(Encoding::Short),",
+    );
+    assert_has(
+        &body,
+        "LinkChannel::new(Self(pool), HEADROOM, POSTS, observer)",
+    );
+    assert_has(&body, ".pool_acquire_for_encode(len, headroom)");
+    assert_has(&body, "slot.link_arm_tx(self.0, frame)");
+    assert_has(&body, "self.0.take_prefixed(index, prefix)");
+
+    let plain = generate(OUTBOUND_THROUGH_POOL, Language::Rust).expect("rust link with a pool");
+    for absent in ["sce_link_runtime::batch", "encode_into", "UdpScoutLend"] {
+        assert!(
+            !plain.contains(absent),
+            "a link without stages must not name `{absent}`; full source:\n{plain}"
+        );
+    }
 }
 
 #[test]

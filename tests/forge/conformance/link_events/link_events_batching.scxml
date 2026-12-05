@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A link whose instances build their batches in slots of its transmit pool
+  (docs/adr/0111, D3 and D4): two stages, a two-byte headroom in front of each
+  frame for a stream's length, and the three events an instance is posted,
+  room in the pool, idle, and closed. Its outbound rows encode the envelope
+  and the messages of a batch, the framer's three bytes and the query codec's
+  two.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_batching" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:import as="link_events_query" src="link_events_query.scxml" kind="codec"/>
+  <sce:import as="link_events_tx_pool" src="link_events_tx_pool.scxml" kind="buffer-pool"/>
+  <sce:tx-pool ref="link_events_tx_pool" headroom="2"/>
+  <sce:stages count="2"/>
+  <sce:tx-room event="link.room"/>
+  <sce:tx-idle event="link.idle"/>
+  <sce:closed event="link.closed"/>
+  <sce:events>
+    <sce:outbound event="scout.frame.send" encode="link_events_frame"/>
+    <sce:outbound event="scout.query.send" encode="link_events_query"/>
+  </sce:events>
+</scxml>
