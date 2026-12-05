@@ -1480,6 +1480,81 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # Appendix D as docs/adr/0191 amends it: a state is entered only where it
+    # is not active. computeEntrySet enters the ancestors of a transition's
+    # targets that are not active, up to the scxml element, and what a history
+    # stands for with its ancestors that are not active. Each fixture is a
+    # chart on which the recommendation as written enters an active state or
+    # leaves a parallel state out below its active region.
+    sce_generate_static_integration_c_test(single_region_deep_history "${SCE_C_INTEGRATION_GENERATED_DIR}")
+
+    add_executable(sce_c_integration_single_region_deep_history
+        integration/test_single_region_deep_history.c
+        ${INTEGRATION_C_TEST_single_region_deep_history_SOURCES}
+    )
+    sce_c_link_runtime(sce_c_integration_single_region_deep_history)
+    target_include_directories(sce_c_integration_single_region_deep_history PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+    )
+    set_target_properties(sce_c_integration_single_region_deep_history PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_single_region_deep_history
+        COMMAND sce_c_integration_single_region_deep_history
+    )
+    set_tests_properties(c11_integration_single_region_deep_history PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
+    sce_generate_static_integration_c_test(history_below_domain "${SCE_C_INTEGRATION_GENERATED_DIR}")
+
+    add_executable(sce_c_integration_history_below_domain
+        integration/test_history_below_domain.c
+        ${INTEGRATION_C_TEST_history_below_domain_SOURCES}
+    )
+    sce_c_link_runtime(sce_c_integration_history_below_domain)
+    target_include_directories(sce_c_integration_history_below_domain PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+    )
+    set_target_properties(sce_c_integration_history_below_domain PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_history_below_domain
+        COMMAND sce_c_integration_history_below_domain
+    )
+    set_tests_properties(c11_integration_history_below_domain PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
+    sce_generate_static_integration_c_test(history_chain_below_domain "${SCE_C_INTEGRATION_GENERATED_DIR}")
+
+    add_executable(sce_c_integration_history_chain_below_domain
+        integration/test_history_chain_below_domain.c
+        ${INTEGRATION_C_TEST_history_chain_below_domain_SOURCES}
+    )
+    sce_c_link_runtime(sce_c_integration_history_chain_below_domain)
+    target_include_directories(sce_c_integration_history_chain_below_domain PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+    )
+    set_target_properties(sce_c_integration_history_chain_below_domain PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_history_chain_below_domain
+        COMMAND sce_c_integration_history_chain_below_domain
+    )
+    set_tests_properties(c11_integration_history_chain_below_domain PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # W3C SCXML Appendix D exitStates: a state leaves the configuration AFTER
     # its own <onexit> — onexit, cancelInvoke, configuration.delete(s). The
     # handlers record what In() answered while they ran, because the

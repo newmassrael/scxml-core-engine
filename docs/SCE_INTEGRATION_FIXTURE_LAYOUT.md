@@ -1415,6 +1415,26 @@ the forwarded event reaches it and `sawMarkerOnly` if all it ever sees is
 the `marker` the parent's own transition body sent. Both are top-level
 `<final>` states of the child, following `autoforward_internal_queue`.
 
+`single_region_deep_history`, `history_below_domain` and
+`history_chain_below_domain` cover Appendix D as docs/adr/0191 amends it: a
+state is entered only where it is not active. The recommendation's
+computeEntrySet computes a transition's domain again after exitStates has
+recorded a history, and enters what a history stands for with every ancestor
+up to the history's parent; on these three charts the first leaves a parallel
+state of one region out below its active region, and the second enters
+ancestors that are active and were not exited, and fills an active parallel
+state's region again beside the state active in it. The amended computeEntrySet
+enters the ancestors of the targets that are not active, up to the scxml
+element, and what a history stands for with its ancestors that are not active.
+Each state's `<onentry>` counts its entries, and `check` lands each clause in
+a `<final>` of its own, so the Kotlin and Swift channels, which see one current
+leaf, are held to the counts; the other channels also hold the configuration
+after the events to the one the amendment gives, each state once (`p`, `a`,
+`a1`; `P`, `Q`, `R1`, `A`, `A1`, `R2`, `B2`; `Z`, `P`, `A`, `A1`, `R`,
+`B2`). Every lane passed the W3C suite with the defect: no document of the
+suite has either shape. The same charts are modelled in `docs/formal/documents`,
+where taking either line of the amendment out is refused by TLC.
+
 `onexit_runs_before_the_state_leaves` covers the per-state order inside
 §scxml-D-exitStates: for each state in exitOrder the processor runs its
 `<onexit>`, then cancels its invocations, then deletes it from the
