@@ -727,6 +727,43 @@ const RETURN_OTHER_BUFFER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// A list returned where the body builds none: the parameter it is handed
+/// back whole — refused at the return's value: an algorithm that returns a
+/// list returns the buffer its body builds, which Rust and C11 write into the
+/// caller's destination (SCE_FORGE.md §4.12, byte-buffer-build v2).
+const RETURN_UNBUILT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_return_unbuilt" version="1.0">
+  <sce:signature>
+    <sce:param name="xs" type="list&lt;int64&gt;"/>
+    <sce:return type="list&lt;int64&gt;" returns-max-size="4"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return
+        expr="xs"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// A return of a parameter where another return gives back the output —
+/// refused at the second return's value, as a return of a working list is.
+const RETURN_BESIDE_OUTPUT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_return_beside_output" version="1.0">
+  <sce:signature>
+    <sce:param name="xs" type="list&lt;int64&gt;"/>
+    <sce:param name="n" type="int64"/>
+    <sce:return type="list&lt;int64&gt;" returns-max-size="4"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;int64&gt;" capacity="4"/>
+    <sce:if cond="n &gt; 0">
+      <sce:return expr="out"/>
+    </sce:if>
+    <sce:return
+        expr="xs"/>
+  </sce:body>
+</scxml>
+"#;
+
 /// The bytes buffer the body is building, compared as a value — refused at
 /// the buffer: it is the algorithm's own storage (C11's result struct,
 /// Kotlin's SceByteBuf), read back only by `len` and an index, not a `bytes`
@@ -1123,6 +1160,22 @@ const CASES: &[Case] = &[
     Case {
         file: "probe_return_other_buffer.scxml",
         document: RETURN_OTHER_BUFFER,
+        code: "validation/incompatible-attributes",
+        line: 14,
+        col: 15,
+        actual: None,
+    },
+    Case {
+        file: "probe_return_unbuilt.scxml",
+        document: RETURN_UNBUILT,
+        code: "validation/incompatible-attributes",
+        line: 9,
+        col: 15,
+        actual: None,
+    },
+    Case {
+        file: "probe_return_beside_output.scxml",
+        document: RETURN_BESIDE_OUTPUT,
         code: "validation/incompatible-attributes",
         line: 14,
         col: 15,
