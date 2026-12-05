@@ -384,6 +384,8 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             // Whether each module of the library the pinned Apalache carries is in its
             // directory of standard modules.
             ("missing_library", 1),
+            // Whether the pinned Apalache is installed at all, its place a directory.
+            ("apalache_modules_in", 1),
             // Whether the tool is there already; the installer it runs otherwise is a
             // script of its own, which this scan does not read.
             ("install_tlc", 1),
