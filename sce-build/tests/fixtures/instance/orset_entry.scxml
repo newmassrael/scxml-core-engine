@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The record of the observed-remove set, generic in its element
+  (docs/adr/0166, D1): sce:std/merge/orset_entry.scxml with the type of its
+  element the type parameter E, a key.
+
+  Every node stands on the row the standard document writes it on: the
+  root on its first row, the declaration on the second, and the rows the
+  standard document gives the rest of its root left blank. So the instance
+  at uint64 is, node for node, the standard document (docs/adr/0166, C5),
+  each row and each position its own.
+
+  orset_union.scxml beside it imports it at its own parameter, as the
+  standard union imports the standard entry.
+
+  Read by
+  sce-build/tests/an_instance_is_the_document_its_arguments_make.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="orset_entry" sce:event-name="merge.orset_entry">
+  <sce:type-param name="E" of="key"/>
+
+
+
+
+  <datamodel>
+    <data id="element" sce:type="$E" sce:direction="in"/>
+    <data id="wallTime" sce:type="int64" sce:direction="in"/>
+    <data id="counter" sce:type="uint32" sce:direction="in"/>
+    <data id="nodeId" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>

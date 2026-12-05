@@ -62,6 +62,7 @@ pub mod host_invoker_interface;
 pub mod import_source;
 pub mod import_use;
 pub mod inductive;
+pub mod instance;
 pub mod int_ranges;
 pub mod intrinsic_registry;
 pub mod journal;

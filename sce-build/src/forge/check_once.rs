@@ -48,12 +48,13 @@ use crate::forge::expr::{
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::generator::AlgorithmTypes;
 use crate::forge::import_source::ImportSource;
+use crate::forge::instance::Substitution;
 use crate::forge::model::{
     AlgorithmModel, AlgorithmSignature, AlgorithmStmt, ForgeDocument, ForgeImport, ForgeKind,
     ParsedForge, SceType, SCE_NAMESPACE,
 };
 use crate::forge::parser::located;
-use crate::forge::type_param::{Parameters, TypeArgument, TypeClass, TypeParameter};
+use crate::forge::type_param::{Arguments, Parameters, TypeArgument, TypeClass, TypeParameter};
 use crate::forge::types::{InferredType, TypeCtx};
 use crate::forge::value_type::{Bound, TypeOf, TypeScope, WrittenType};
 use crate::DocumentLabel;
@@ -464,9 +465,11 @@ enum NumberSort {
 }
 
 /// A member of a numeric class: a type the whole judgement runs at, with what
-/// `_x.types.$W.bits`, `.min` and `.max` are at it (docs/adr/0166, D2).
+/// `_x.types.$W.bits`, `.min` and `.max` are at it (docs/adr/0166, D2). An
+/// instance writes them so where its argument is the member
+/// (`crate::forge::instance`).
 #[derive(Debug, Clone, Copy)]
-struct Member {
+pub(crate) struct Member {
     spelling: &'static str,
     sort: NumberSort,
     bits: u32,
@@ -579,6 +582,19 @@ const NUMBERS: &[Member] = &[
     },
 ];
 
+/// The member `ty` is, where it is a fixed-width number: what an instance
+/// whose argument it is writes `_x.types.$W.*` as.
+pub(crate) fn member_of(ty: &WrittenType) -> Option<Member> {
+    let TypeOf::Scalar(scalar) = ty else {
+        return None;
+    };
+    let spelling = scalar.as_attr();
+    NUMBERS
+        .iter()
+        .copied()
+        .find(|member| member.spelling == spelling)
+}
+
 /// The members `parameter` ranges over where it holds a numeric class: the
 /// numbers that hold every class it declares. `None` for a parameter of no
 /// numeric class, which is typed as a type of its own, equal only to itself.
@@ -637,10 +653,7 @@ fn written_at(
             continue;
         }
         let range = node.range();
-        let blank: String = content[range.clone()]
-            .bytes()
-            .map(|byte| if byte == b'\n' { '\n' } else { ' ' })
-            .collect();
+        let blank = blanked(&content[range.clone()]);
         text.replace_range(range, &blank);
     }
     for (parameter, member) in combination {
@@ -650,9 +663,18 @@ fn written_at(
     text
 }
 
+/// `text` with every byte but a line break written as a space: a
+/// declaration taken out of a document whose every other node keeps its row
+/// and its offset.
+pub(crate) fn blanked(text: &str) -> String {
+    text.bytes()
+        .map(|byte| if byte == b'\n' { '\n' } else { ' ' })
+        .collect()
+}
+
 /// `text` with each `_x.types.$<name>.bits`, `.min` and `.max` written as the
 /// literal it is at `member`; any other read is left as written.
-fn write_reads(text: &str, name: &str, member: Member) -> String {
+pub(crate) fn write_reads(text: &str, name: &str, member: Member) -> String {
     let at = format!("_x.types.${name}.");
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -680,17 +702,23 @@ fn write_reads(text: &str, name: &str, member: Member) -> String {
 /// `text` with each use `$<name>` that does not begin a longer name written as
 /// `spelling`.
 fn write_uses(text: &str, name: &str, spelling: &str) -> String {
-    let sigil = format!("${name}");
+    write_word(text, &format!("${name}"), spelling)
+}
+
+/// `text` with each `word` that does not begin a longer name written as
+/// `spelling`: a use `$W`, or a read `_x.limits.$N` an instance writes as its
+/// number.
+pub(crate) fn write_word(text: &str, word: &str, spelling: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(found) = rest.find(&sigil) {
-        let after = &rest[found + sigil.len()..];
+    while let Some(found) = rest.find(word) {
+        let after = &rest[found + word.len()..];
         let longer = after
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
         out.push_str(&rest[..found]);
-        out.push_str(if longer { sigil.as_str() } else { spelling });
+        out.push_str(if longer { word } else { spelling });
         rest = after;
     }
     out.push_str(rest);
@@ -1004,12 +1032,7 @@ fn body_elements<'a, 'input>(
     root: &roxmltree::Node<'a, 'input>,
 ) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
     root.descendants().filter(|node| {
-        node.is_element()
-            && node.tag_name().namespace() == Some(SCE_NAMESPACE)
-            && node.ancestors().any(|ancestor| {
-                ancestor.tag_name().namespace() == Some(SCE_NAMESPACE)
-                    && ancestor.tag_name().name() == "body"
-            })
+        node.is_element() && node.tag_name().namespace() == Some(SCE_NAMESPACE) && in_body(node)
     })
 }
 
@@ -1640,7 +1663,7 @@ impl<'p> Generic<'p> {
                 }
             }
             self.statement(scope, followed, node, &mut reached);
-            for attr in ["expr", "init", "cond", "key"] {
+            for attr in BODY_EXPRESSIONS.iter().copied() {
                 let Some(text) = node.attribute(attr) else {
                     continue;
                 };
@@ -2045,6 +2068,74 @@ impl<'p> Generic<'p> {
             }
             None => Ok(()),
         }
+    }
+}
+
+/// The attributes of an element of an algorithm's body that hold an
+/// expression the check once types.
+pub(crate) const BODY_EXPRESSIONS: &[&str] = &["expr", "init", "cond", "key"];
+
+/// Whether `node` is in an algorithm's `<sce:body>`.
+pub(crate) fn in_body(node: &roxmltree::Node) -> bool {
+    node.ancestors().any(|ancestor| {
+        ancestor.tag_name().namespace() == Some(SCE_NAMESPACE)
+            && ancestor.tag_name().name() == "body"
+    })
+}
+
+/// The typing the check once gives the values of an algorithm's body
+/// (docs/adr/0166, D2): the type parameter a value is of, read by the walk
+/// of the body ([`Generic::value_of`]), a place an import types read through
+/// the import, as the generic it names ([`imported_parameter`]). What an
+/// instance reads to write a key's comparison in the form D2 gives it
+/// (`crate::forge::instance`), so the comparisons it writes so are the ones
+/// the check once judged as a key's.
+pub(crate) struct BodyTyping<'p> {
+    generic: Generic<'p>,
+    scope: Scope,
+    imports: &'p [ForgeImport],
+    base_dir: &'p Path,
+}
+
+impl<'p> BodyTyping<'p> {
+    /// The typing of the body of the algorithm `root`, declaring
+    /// `parameters` and importing `imports`, written relative to
+    /// `base_dir`.
+    pub(crate) fn of(
+        root: &roxmltree::Node,
+        parameters: &'p Parameters,
+        imports: &'p [ForgeImport],
+        base_dir: &'p Path,
+    ) -> Self {
+        Self {
+            generic: Generic::new(parameters, ""),
+            scope: Scope::of(root, parameters),
+            imports,
+            base_dir,
+        }
+    }
+
+    /// The type parameter whose value `tree` compares with `===` or `!==`,
+    /// and whether it is `!==`; `None` where `tree` is no such comparison.
+    pub(crate) fn compared(&self, tree: &TypedExpr) -> Option<(String, bool)> {
+        let ExprKind::Binary { op, left, right } = &tree.kind else {
+            return None;
+        };
+        let negated = match op {
+            BinOp::StrictEq => false,
+            BinOp::StrictNeq => true,
+            _ => return None,
+        };
+        let parameter = [left, right].into_iter().find_map(|operand| {
+            match self
+                .generic
+                .value_of(&self.scope, operand, Followed::Every)?
+            {
+                Value::Param(name) => Some(name),
+                Value::Imported(value) => imported_parameter(self.imports, self.base_dir, &value),
+            }
+        })?;
+        Some((parameter, negated))
     }
 }
 
@@ -2467,7 +2558,13 @@ impl Generic<'_> {
         }
         let read = read_import(&importer.imports, base_dir, alias, ForgeKind::Algorithm)?;
         match read.parsed.document {
-            ForgeDocument::Algorithm(model) => Some(model.signature),
+            // An algorithm given arguments of its own is read as the generic
+            // it names, its signature written at the arguments the import
+            // passes, in the importer's names, its own parameters among them
+            // (docs/adr/0166, D3).
+            ForgeDocument::Algorithm(model) => {
+                Some(signature_at(&model.signature, &read.import.arguments))
+            }
             _ => None,
         }
     }
@@ -2607,37 +2704,64 @@ fn flat_record(alias: &str, scope: &TypeScope) -> Option<String> {
         })
 }
 
-/// `ty` with each type parameter `arguments` gives written as its argument.
+/// `ty` with each type parameter `arguments` gives written as its argument,
+/// every other part as written: the substitution an instance makes
+/// (`crate::forge::instance::substituted`), at the type arguments alone.
 fn substitute(ty: &WrittenType, arguments: &[TypeArgument]) -> WrittenType {
-    match ty {
-        TypeOf::Param { name } => arguments
-            .iter()
-            .find(|argument| &argument.name == name)
-            .map_or_else(|| ty.clone(), |argument| argument.ty.clone()),
-        TypeOf::Optional { elem } => TypeOf::Optional {
-            elem: Box::new(substitute(elem, arguments)),
+    crate::forge::instance::substituted(
+        ty,
+        &Substitution {
+            param: &|name: &str| {
+                arguments
+                    .iter()
+                    .find(|argument| argument.name == name)
+                    .map(|argument| argument.ty.clone())
+            },
+            bound: &|bound: &Bound| bound.clone(),
+            alias: &|alias: &str| alias.to_string(),
         },
-        TypeOf::List { elem, max } => TypeOf::List {
-            elem: Box::new(substitute(elem, arguments)),
-            max: max.clone(),
-        },
-        TypeOf::Map { key, value, max } => TypeOf::Map {
-            key: Box::new(substitute(key, arguments)),
-            value: Box::new(substitute(value, arguments)),
-            max: max.clone(),
-        },
-        TypeOf::Set { key, max } => TypeOf::Set {
-            key: Box::new(substitute(key, arguments)),
-            max: max.clone(),
-        },
-        TypeOf::Scalar(_)
-        | TypeOf::Text { .. }
-        | TypeOf::Bytes { .. }
-        | TypeOf::Record { .. }
-        | TypeOf::Union { .. }
-        | TypeOf::Decimal(_)
-        | TypeOf::Inductive { .. } => ty.clone(),
+    )
+}
+
+/// `signature`, a generic algorithm's, with each of its type and bound
+/// parameters written as the argument `arguments` passes it; a written
+/// algorithm's, which declares none, as it is.
+fn signature_at(signature: &AlgorithmSignature, arguments: &Arguments) -> AlgorithmSignature {
+    let at = |ty: &WrittenType| {
+        crate::forge::instance::substituted(
+            ty,
+            &Substitution {
+                param: &|name: &str| {
+                    arguments
+                        .types
+                        .iter()
+                        .find(|argument| argument.name == name)
+                        .map(|argument| argument.ty.clone())
+                },
+                bound: &|bound: &Bound| match &bound.param {
+                    Some(name) => arguments
+                        .bounds
+                        .iter()
+                        .find(|argument| &argument.name == name)
+                        .map_or_else(
+                            || bound.clone(),
+                            |argument| Bound {
+                                min: bound.min,
+                                ..argument.bound.clone()
+                            },
+                        ),
+                    None => bound.clone(),
+                },
+                alias: &|alias: &str| alias.to_string(),
+            },
+        )
+    };
+    let mut signature = signature.clone();
+    for param in &mut signature.params {
+        param.sce_type = at(&param.sce_type);
     }
+    signature.return_type = signature.return_type.as_ref().map(at);
+    signature
 }
 
 /// Why `given` does not fit `declared` at the type arguments `arguments`

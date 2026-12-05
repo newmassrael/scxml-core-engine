@@ -572,20 +572,53 @@ fn the_fixtures_declare_every_parameter_and_pass_every_argument() {
     assert_eq!(generic.arguments.algorithms[0].name, "before");
     assert_eq!(generic.arguments.algorithms[0].alias, "less_than");
 
-    // Every argument given, each import of a generic is refused by name where
-    // it would be read as an instance, which this build makes none of (D5).
-    for (importer, alias) in [(&holder, "Entry"), (&ordered, "first_of")] {
+    // Every argument given, each import of a generic is read as the instance
+    // its arguments make (D5): a document that declares no parameter, each
+    // parameter written as its argument, a named limit as its number in this
+    // build (D8), and an algorithm argument imported under the name of the
+    // parameter it is given to, which the body calls.
+    let instance = |importer: &ParsedForge, alias: &str| {
         let import = importer
             .imports
             .iter()
             .find(|import| import.alias == alias)
             .expect("the import of the generic");
-        let refused = read_import(&dir, import).expect_err("no instance is made");
-        let got = code_of(&refused).0;
+        let parsed = read_import(&dir, import)
+            .unwrap_or_else(|refused| panic!("{alias}: the instance is read: {refused:?}"))
+            .expect("an instance is a forge document");
         assert!(
-            matches!(got, DiagnosticCode::GenerateUnsupportedFeature),
-            "{alias}: {}",
-            got.as_str()
+            parsed.parameters.is_empty(),
+            "{alias}: an instance declares no parameter"
         );
+        parsed
+    };
+    let entry = instance(&holder, "Entry");
+    let ForgeDocument::EventSchema(model) = &entry.document else {
+        panic!("an event schema, got {:?}", entry.document.kind());
+    };
+    let field = |id: &str| {
+        model
+            .fields
+            .iter()
+            .find(|field| field.id == id)
+            .unwrap_or_else(|| panic!("the field {id}"))
+            .sce_type
+            .to_string()
+    };
+    assert_eq!(field("element"), "string[32]");
+    assert_eq!(field("label"), "string[256]");
+    assert_eq!(field("counter"), "uint32");
+    let first = instance(&ordered, "first_of");
+    let ForgeDocument::Algorithm(model) = &first.document else {
+        panic!("an algorithm, got {:?}", first.document.kind());
+    };
+    for param in &model.signature.params {
+        assert_eq!(param.sce_type.to_string(), "uint32", "{}", param.name);
     }
+    let before = first
+        .imports
+        .iter()
+        .find(|import| import.alias == "before")
+        .expect("the algorithm argument, imported under its parameter's name");
+    assert!(before.src.ends_with("less_than.scxml"), "{}", before.src);
 }

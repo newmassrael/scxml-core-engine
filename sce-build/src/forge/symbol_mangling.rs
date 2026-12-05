@@ -31,8 +31,10 @@
 // edit lands one place.
 
 use crate::forge::error::SourceLocation;
-use crate::forge::model::ForgeDocument;
+use crate::forge::instance::CanonicalArgument;
+use crate::forge::model::{EnumRef, ForgeDocument, SceType};
 use crate::forge::provenance::forge_doc_source_location;
+use crate::forge::value_type::{Bound, DecimalType, MemberSort, TypeOf, WrittenType};
 use crate::model::{Action, SCXMLModel, State, Transition};
 use std::collections::BTreeMap;
 
@@ -472,6 +474,365 @@ fn forge_doc_name(doc: &ForgeDocument) -> &str {
     }
 }
 
+// The names of the units of instances (docs/adr/0166, D6).
+
+/// The name of the unit of the instance of the generic document named
+/// `generic` at `arguments` (docs/adr/0166, D6): the generic's name, `_`, and
+/// the injective encoding of the arguments ([`encode_arguments`]).
+pub fn instance_unit_name(generic: &str, arguments: &[CanonicalArgument]) -> String {
+    format!("{generic}_{}", encode_arguments(arguments))
+}
+
+/// The injective encoding of an instance's canonical arguments
+/// (docs/adr/0166, D6), as the Itanium C++ ABI and Rust's v0 mangling encode
+/// a template's arguments.
+///
+/// Each argument is its sort's letter (`T` a type, `B` a bound, `A` an
+/// algorithm), its parameter's name as a segment, and its value: a type by
+/// the letter of its constructor and its parts, a bound by its number, an
+/// algorithm by its document's identity as a segment. A number is its decimal
+/// digits ended by `_`. A segment is its length ended by `_`, then its text,
+/// with each byte outside `[A-Za-z0-9_]`, each `Z`, and each `_` that starts
+/// the text or follows a `_` written as `Z` and two lowercase hex digits.
+///
+/// So the text is the tail of a C identifier that holds no `__` (a `_` the
+/// encoding writes follows a digit) and no `#`, which an instance's identity
+/// is joined to its generic's by ([`crate::forge::instance::InstanceIdentity::text`]);
+/// and [`decode_arguments`] reads it back, so two encodings are equal exactly
+/// where the arguments are. `mangle`, which escapes only `__`, is not
+/// injective over this grammar: `a__b` and `a_u_b` mangle alike.
+pub fn encode_arguments(arguments: &[CanonicalArgument]) -> String {
+    let mut out = String::new();
+    for argument in arguments {
+        match argument {
+            CanonicalArgument::Type { name, ty } => {
+                out.push('T');
+                push_segment(&mut out, name);
+                push_type(&mut out, ty);
+            }
+            CanonicalArgument::Bound { name, value } => {
+                out.push('B');
+                push_segment(&mut out, name);
+                push_number(&mut out, *value);
+            }
+            CanonicalArgument::Algorithm { name, identity } => {
+                out.push('A');
+                push_segment(&mut out, name);
+                push_segment(&mut out, identity);
+            }
+        }
+    }
+    out
+}
+
+/// The arguments [`encode_arguments`] encoded as `encoded`, or `None` where
+/// no arguments encode as it.
+pub fn decode_arguments(encoded: &str) -> Option<Vec<CanonicalArgument>> {
+    let mut reader = Reader {
+        text: encoded.as_bytes(),
+        at: 0,
+    };
+    let mut out = Vec::new();
+    while let Some(sort) = reader.take() {
+        let name = reader.segment()?;
+        out.push(match sort {
+            b'T' => CanonicalArgument::Type {
+                name,
+                ty: reader.ty()?,
+            },
+            b'B' => CanonicalArgument::Bound {
+                name,
+                value: reader.number()?,
+            },
+            b'A' => CanonicalArgument::Algorithm {
+                name,
+                identity: reader.segment()?,
+            },
+            _ => return None,
+        });
+    }
+    // Only the encoding of what it decodes to is read as it: a number with a
+    // leading zero, or a byte escaped that need not be, is no encoding.
+    (encode_arguments(&out) == encoded).then_some(out)
+}
+
+/// The escape of a byte in a segment's text.
+const SEGMENT_ESCAPE: u8 = b'Z';
+
+/// `number`, ended by `_`.
+fn push_number(out: &mut String, number: u32) {
+    out.push_str(&number.to_string());
+    out.push('_');
+}
+
+/// `text` as a segment: its length as written, ended by `_`, then the text,
+/// each byte the encoding escapes written as `Z` and its two hex digits.
+fn push_segment(out: &mut String, text: &str) {
+    let mut written = String::new();
+    let mut previous = None;
+    for byte in text.bytes() {
+        let plain = (byte.is_ascii_alphanumeric() && byte != SEGMENT_ESCAPE)
+            || (byte == b'_' && previous.is_some_and(|previous| previous != b'_'));
+        if plain {
+            written.push(char::from(byte));
+        } else {
+            written.push_str(&format!("{}{byte:02x}", char::from(SEGMENT_ESCAPE)));
+        }
+        previous = Some(byte);
+    }
+    out.push_str(&written.len().to_string());
+    out.push('_');
+    out.push_str(&written);
+}
+
+/// `bound`: its lower count and its number, each ended by `_`, then the
+/// limit that names it, `L` and a segment, and the parameter it is, `P` and
+/// a segment, where it has them.
+fn push_bound(out: &mut String, bound: &Bound) {
+    push_number(out, bound.min);
+    push_number(out, bound.max);
+    if let Some(limit) = &bound.limit {
+        out.push('L');
+        push_segment(out, limit);
+    }
+    if let Some(param) = &bound.param {
+        out.push('P');
+        push_segment(out, param);
+    }
+}
+
+/// A bound a type may leave out: `z` where it is not written, `b` and the
+/// bound where it is.
+fn push_written_bound(out: &mut String, bound: Option<&Bound>) {
+    match bound {
+        Some(bound) => {
+            out.push('b');
+            push_bound(out, bound);
+        }
+        None => out.push('z'),
+    }
+}
+
+/// `ty`: the letter of its constructor, then its parts in the grammar's
+/// order.
+fn push_type(out: &mut String, ty: &WrittenType) {
+    match ty {
+        TypeOf::Scalar(SceType::Enum(reference)) => {
+            out.push('e');
+            push_segment(out, &reference.alias);
+        }
+        TypeOf::Scalar(scalar) => {
+            out.push('n');
+            push_segment(out, &scalar.as_attr());
+        }
+        TypeOf::Text { max } => {
+            out.push('t');
+            push_written_bound(out, max.as_ref());
+        }
+        TypeOf::Bytes { max } => {
+            out.push('y');
+            push_written_bound(out, max.as_ref());
+        }
+        TypeOf::Optional { elem } => {
+            out.push('o');
+            push_type(out, elem);
+        }
+        TypeOf::Record { alias } => {
+            out.push('r');
+            push_segment(out, alias);
+        }
+        TypeOf::Union { alias } => {
+            out.push('u');
+            push_segment(out, alias);
+        }
+        TypeOf::List { elem, max } => {
+            out.push('l');
+            push_type(out, elem);
+            push_written_bound(out, max.as_ref());
+        }
+        TypeOf::Map { key, value, max } => {
+            out.push('m');
+            push_type(out, key);
+            push_type(out, value);
+            push_written_bound(out, max.as_ref());
+        }
+        TypeOf::Set { key, max } => {
+            out.push('s');
+            push_type(out, key);
+            push_written_bound(out, max.as_ref());
+        }
+        TypeOf::Decimal(decimal) => {
+            out.push('d');
+            push_number(out, u32::from(decimal.precision()));
+            push_number(out, u32::from(decimal.scale()));
+        }
+        TypeOf::Param { name } => {
+            out.push('p');
+            push_segment(out, name);
+        }
+        TypeOf::Inductive {
+            sort,
+            alias,
+            nodes,
+            depth,
+        } => {
+            out.push('i');
+            out.push(match sort {
+                MemberSort::Record => 'r',
+                MemberSort::Union => 'u',
+            });
+            push_segment(out, alias);
+            push_bound(out, nodes);
+            push_written_bound(out, depth.as_deref());
+        }
+    }
+}
+
+/// A reader of an encoding, at the byte `at`.
+struct Reader<'s> {
+    text: &'s [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    /// The next byte, read.
+    fn take(&mut self) -> Option<u8> {
+        let byte = *self.text.get(self.at)?;
+        self.at += 1;
+        Some(byte)
+    }
+
+    /// The next byte, unread.
+    fn peek(&self) -> Option<u8> {
+        self.text.get(self.at).copied()
+    }
+
+    /// A number ended by `_`.
+    fn number(&mut self) -> Option<u32> {
+        let start = self.at;
+        while self.peek()?.is_ascii_digit() {
+            self.at += 1;
+        }
+        let digits = std::str::from_utf8(&self.text[start..self.at]).ok()?;
+        let number = digits.parse().ok()?;
+        (self.take()? == b'_').then_some(number)
+    }
+
+    /// A segment's text.
+    fn segment(&mut self) -> Option<String> {
+        let length = usize::try_from(self.number()?).ok()?;
+        let end = self.at.checked_add(length)?;
+        let written = self.text.get(self.at..end)?;
+        self.at = end;
+        let mut bytes = Vec::with_capacity(written.len());
+        let mut at = 0;
+        while let Some(&byte) = written.get(at) {
+            if byte == SEGMENT_ESCAPE {
+                let hex = std::str::from_utf8(written.get(at + 1..at + 3)?).ok()?;
+                bytes.push(u8::from_str_radix(hex, 16).ok()?);
+                at += 3;
+            } else {
+                bytes.push(byte);
+                at += 1;
+            }
+        }
+        String::from_utf8(bytes).ok()
+    }
+
+    /// The segment after `tag` where the next byte is `tag`; `Some(None)`
+    /// where it is not.
+    fn tagged(&mut self, tag: u8) -> Option<Option<String>> {
+        if self.peek() != Some(tag) {
+            return Some(None);
+        }
+        self.at += 1;
+        Some(Some(self.segment()?))
+    }
+
+    /// A bound ([`push_bound`]).
+    fn bound(&mut self) -> Option<Bound> {
+        let min = self.number()?;
+        let max = self.number()?;
+        let limit = self.tagged(b'L')?;
+        let param = self.tagged(b'P')?;
+        Some(Bound {
+            max,
+            limit,
+            min,
+            param,
+        })
+    }
+
+    /// A bound a type may leave out ([`push_written_bound`]).
+    fn written_bound(&mut self) -> Option<Option<Bound>> {
+        match self.take()? {
+            b'b' => Some(Some(self.bound()?)),
+            b'z' => Some(None),
+            _ => None,
+        }
+    }
+
+    /// A type ([`push_type`]).
+    fn ty(&mut self) -> Option<WrittenType> {
+        Some(match self.take()? {
+            b'e' => TypeOf::Scalar(SceType::Enum(EnumRef {
+                alias: self.segment()?,
+            })),
+            b'n' => TypeOf::Scalar(SceType::from_attr(&self.segment()?)?),
+            b't' => TypeOf::Text {
+                max: self.written_bound()?,
+            },
+            b'y' => TypeOf::Bytes {
+                max: self.written_bound()?,
+            },
+            b'o' => TypeOf::Optional {
+                elem: Box::new(self.ty()?),
+            },
+            b'r' => TypeOf::Record {
+                alias: self.segment()?,
+            },
+            b'u' => TypeOf::Union {
+                alias: self.segment()?,
+            },
+            b'l' => TypeOf::List {
+                elem: Box::new(self.ty()?),
+                max: self.written_bound()?,
+            },
+            b'm' => TypeOf::Map {
+                key: Box::new(self.ty()?),
+                value: Box::new(self.ty()?),
+                max: self.written_bound()?,
+            },
+            b's' => TypeOf::Set {
+                key: Box::new(self.ty()?),
+                max: self.written_bound()?,
+            },
+            b'd' => {
+                let precision = u8::try_from(self.number()?).ok()?;
+                let scale = u8::try_from(self.number()?).ok()?;
+                TypeOf::Decimal(DecimalType::new(precision, scale)?)
+            }
+            b'p' => TypeOf::Param {
+                name: self.segment()?,
+            },
+            b'i' => {
+                let sort = match self.take()? {
+                    b'r' => MemberSort::Record,
+                    b'u' => MemberSort::Union,
+                    _ => return None,
+                };
+                TypeOf::Inductive {
+                    sort,
+                    alias: self.segment()?,
+                    nodes: Box::new(self.bound()?),
+                    depth: self.written_bound()?.map(Box::new),
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
 /// Silence unused-import false-positive when `Transition` is only
 /// referenced via the `state.transitions` field access. Keeping the
 /// import explicit makes the walker's contract self-documenting.
@@ -608,5 +969,186 @@ mod tests {
         assert!(table.contains_key(&mangle(mname, "s1", "_state_body")));
         assert!(table.contains_key(&mangle(mname, "s1", "_transition_0")));
         assert!(table.contains_key(&mangle(mname, "s2", "_state_body")));
+    }
+
+    fn bound(min: u32, max: u32) -> Bound {
+        Bound {
+            max,
+            limit: None,
+            min,
+            param: None,
+        }
+    }
+
+    fn uint64() -> WrittenType {
+        TypeOf::Scalar(SceType::Uint64)
+    }
+
+    /// Arguments that cover every constructor of the grammar and every escape
+    /// of a segment.
+    fn every_shape() -> Vec<Vec<CanonicalArgument>> {
+        let record = |alias: &str| TypeOf::Record {
+            alias: alias.to_string(),
+        };
+        vec![
+            vec![
+                CanonicalArgument::Type {
+                    name: "E".to_string(),
+                    ty: uint64(),
+                },
+                CanonicalArgument::Bound {
+                    name: "merge_entries".to_string(),
+                    value: 1024,
+                },
+            ],
+            vec![CanonicalArgument::Type {
+                name: "K".to_string(),
+                ty: record("sce:std/merge/orset_entry.scxml"),
+            }],
+            vec![CanonicalArgument::Type {
+                name: "K".to_string(),
+                ty: record("a__b"),
+            }],
+            vec![CanonicalArgument::Type {
+                name: "K".to_string(),
+                ty: record("a_u_b"),
+            }],
+            vec![CanonicalArgument::Type {
+                name: "_V".to_string(),
+                ty: TypeOf::Map {
+                    key: Box::new(TypeOf::Scalar(SceType::Enum(EnumRef {
+                        alias: "dir/colour.scxml".to_string(),
+                    }))),
+                    value: Box::new(TypeOf::Optional {
+                        elem: Box::new(TypeOf::List {
+                            elem: Box::new(TypeOf::Text {
+                                max: Some(bound(0, 32)),
+                            }),
+                            max: Some(bound(2, 8)),
+                        }),
+                    }),
+                    max: Some(bound(0, 16)),
+                },
+            }],
+            vec![CanonicalArgument::Type {
+                name: "S".to_string(),
+                ty: TypeOf::Set {
+                    key: Box::new(TypeOf::Bytes { max: None }),
+                    max: Some(Bound {
+                        max: 64,
+                        limit: Some("Z_limit".to_string()),
+                        min: 0,
+                        param: Some("N".to_string()),
+                    }),
+                },
+            }],
+            vec![CanonicalArgument::Type {
+                name: "D".to_string(),
+                ty: TypeOf::Decimal(DecimalType::new(10, 2).expect("decimal(10, 2)")),
+            }],
+            vec![CanonicalArgument::Type {
+                name: "Tree".to_string(),
+                ty: TypeOf::Inductive {
+                    sort: MemberSort::Union,
+                    alias: "node@tree.scxml".to_string(),
+                    nodes: Box::new(bound(0, 255)),
+                    depth: Some(Box::new(bound(0, 7))),
+                },
+            }],
+            vec![CanonicalArgument::Type {
+                name: "U".to_string(),
+                ty: TypeOf::Union {
+                    alias: "9lives.scxml".to_string(),
+                },
+            }],
+            vec![
+                CanonicalArgument::Type {
+                    name: String::new(),
+                    ty: TypeOf::Param {
+                        name: "T".to_string(),
+                    },
+                },
+                CanonicalArgument::Algorithm {
+                    name: "merge".to_string(),
+                    identity: "sce:std/merge/orset_union.scxml#T1_En6_uint64".to_string(),
+                },
+            ],
+            vec![
+                CanonicalArgument::Algorithm {
+                    name: String::new(),
+                    identity: "3abc".to_string(),
+                },
+                CanonicalArgument::Algorithm {
+                    name: "03abc".to_string(),
+                    identity: String::new(),
+                },
+            ],
+            vec![CanonicalArgument::Bound {
+                name: "N".to_string(),
+                value: 0,
+            }],
+        ]
+    }
+
+    #[test]
+    fn an_instance_unit_is_named_by_its_generic_and_the_encoding_of_its_arguments() {
+        let arguments = &every_shape()[0];
+        assert_eq!(
+            instance_unit_name("orset_union", arguments),
+            "orset_union_T1_En6_uint64B13_merge_entries1024_"
+        );
+    }
+
+    #[test]
+    fn the_encoding_of_arguments_decodes_to_them() {
+        for arguments in every_shape() {
+            let encoded = encode_arguments(&arguments);
+            assert_eq!(
+                decode_arguments(&encoded).as_ref(),
+                Some(&arguments),
+                "{encoded}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_lists_of_arguments_never_encode_alike() {
+        let shapes = every_shape();
+        for (i, left) in shapes.iter().enumerate() {
+            for right in &shapes[i + 1..] {
+                assert_ne!(encode_arguments(left), encode_arguments(right));
+            }
+        }
+        // `mangle` writes these two alike, which is why the encoding is not it.
+        assert_eq!(mangle("a__b", "", ""), mangle("a_u_b", "", ""));
+    }
+
+    #[test]
+    fn the_encoding_is_an_identifier_tail_with_no_double_underscore() {
+        for arguments in every_shape() {
+            let encoded = encode_arguments(&arguments);
+            assert!(
+                encoded
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
+                "{encoded}"
+            );
+            assert!(!encoded.contains("__"), "{encoded}");
+        }
+    }
+
+    #[test]
+    fn a_text_no_arguments_encode_as_decodes_to_none() {
+        // A leading zero, a needless escape, a cut segment, an unknown sort,
+        // and an enum written as a scalar's spelling.
+        for text in [
+            "B1_N01_",
+            "T3_Z45n6_uint64",
+            "T5_E",
+            "X1_E",
+            "T1_En8_enumZ3ax",
+        ] {
+            assert_eq!(decode_arguments(text), None, "{text}");
+        }
     }
 }

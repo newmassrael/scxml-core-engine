@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- An event schema that holds the generic entry beside this file, passing its
      type parameter a text and its bound parameter a named limit (docs/adr/0166,
-     D3). Every argument is given, and the import is refused by name where it
-     would be read as an instance, since this build makes none (D5). -->
+     D3). Every argument is given, so the import is read as the instance they
+     make (D5), each limit written as its number in this build (D8). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="event-schema" name="entry_holder" sce:event-name="type_param.holder">

@@ -18144,6 +18144,10 @@ pub fn parse_imports(
             arguments,
         });
     }
+    // docs/adr/0166, D3 and D5: the documents each import's arguments name,
+    // read from the imports beside it, and the refusal of arguments that name
+    // each other in a cycle.
+    crate::forge::type_param::resolve_argument_documents(&mut imports, doc_name)?;
 
     Ok(imports)
 }

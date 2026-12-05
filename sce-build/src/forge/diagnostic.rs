@@ -742,7 +742,7 @@ impl Stage {
 /// `DiagnosticCode` (compile-time exhaustiveness on the `to_fields`
 /// match). Consumers depending on SCE can enumerate this type to build
 /// a complete dispatch table.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum DiagnosticCode {
     #[serde(rename = "xml/parse")]
     XmlParse,

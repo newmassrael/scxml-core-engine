@@ -39,6 +39,11 @@ pub struct ImportSource {
     pub content: String,
     pub src: String,
     pub arguments: crate::forge::type_param::Arguments,
+    /// What makes the document an instance, where the reference passes a
+    /// generic its arguments (docs/adr/0166, D5): `content` is then the
+    /// instance's text, and `path` stays the generic's, whose lines the
+    /// instance keeps and whose directory its imports are read from.
+    pub instance: Option<crate::forge::instance::InstanceOf>,
 }
 
 impl ImportSource {
@@ -66,6 +71,7 @@ impl ImportSource {
                     content: content.to_string(),
                     src: src.to_string(),
                     arguments: Default::default(),
+                    instance: None,
                 }),
                 None => Err(ImportError::FileNotFound {
                     src: src.to_string(),
@@ -94,6 +100,7 @@ impl ImportSource {
             content,
             src: src.to_string(),
             arguments: Default::default(),
+            instance: None,
         })
     }
 
@@ -115,18 +122,27 @@ impl ImportSource {
         }
     }
 
-    /// The label the document parses under: its file stem identifies it,
-    /// and its path labels its diagnostics.
+    /// The label the document parses under ([`label_of`]).
     pub fn label(&self) -> DocumentLabel<'_> {
-        let identifier = self
-            .path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("unknown");
-        DocumentLabel {
-            identifier,
-            diagnostic_label: self.path.to_str().unwrap_or(identifier),
+        label_of(&self.path)
+    }
+
+    /// The document's identity, which the build's types are told apart by
+    /// (SCE_FORGE §4.12): an instance's (docs/adr/0166, D3), or that of the
+    /// document at its path ([`crate::forge::stdlib::identity`]).
+    pub fn identity(&self) -> String {
+        match &self.instance {
+            Some(instance) => instance.identity.clone(),
+            None => crate::forge::stdlib::identity(&self.path),
         }
+    }
+
+    /// The aliases of the imports an instance adds for the documents its
+    /// arguments name (docs/adr/0166, D5); none for a written document.
+    fn added(&self) -> &[String] {
+        self.instance
+            .as_ref()
+            .map_or(&[][..], |instance| instance.added.as_slice())
     }
 
     /// The document parsed, or `None` when it is a plain statechart —
@@ -136,8 +152,8 @@ impl ImportSource {
     /// where every reader of an imported document reads it, so no reader meets
     /// a generic's parameters where it expects a written document's types:
     /// a parameter without its argument and an argument without its
-    /// parameter are refused, and so is a generic given every argument, whose
-    /// instance no part of this build makes (`type_param::hold_import`).
+    /// parameter are refused (`type_param::hold_import`), and a generic given
+    /// every argument is read as its instance by the fact [`imported`].
     ///
     /// Asked only by the fact [`imported`] computes, which every reader of an
     /// imported document asks instead.
@@ -182,6 +198,21 @@ impl ImportSource {
         crate::parser::SCXMLParser::new()
             .parse_file(&self.path.to_string_lossy())
             .map(Some)
+    }
+}
+
+/// The label a document read from `path` parses under: its file stem
+/// identifies it, and its path labels its diagnostics. An instance parses
+/// under its generic's (docs/adr/0166, D5), so a refusal of it names the
+/// generic's file and line.
+pub fn label_of(path: &Path) -> DocumentLabel<'_> {
+    let identifier = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown");
+    DocumentLabel {
+        identifier,
+        diagnostic_label: path.to_str().unwrap_or(identifier),
     }
 }
 
@@ -245,6 +276,10 @@ impl ImportFailure {
 /// `parse` it asks. So an edited document is read again, and a document
 /// whose bound a deployment moves is parsed again. A failure is not kept.
 ///
+/// A generic given its arguments is read as the instance they make, made once
+/// per identity by the fact [`crate::forge::instance::INSTANCES`] and judged
+/// as a written document is (docs/adr/0166, D5).
+///
 /// Every reader that parses an imported document asks this, and reads the
 /// document itself ([`ImportSource::read`]) only to look at its text before
 /// a parse, as the import enrichment looks at its kind.
@@ -267,8 +302,32 @@ pub fn imported_src(
     crate::query::get(IMPORTS, key, || {
         let mut source = ImportSource::read_src(base_dir, src).map_err(ImportFailure::Unread)?;
         source.arguments = arguments.clone();
-        let parsed = source.parse().map_err(ImportFailure::Refused)?;
-        Ok(Imported { source, parsed })
+        let generic = match source.parse().map_err(ImportFailure::Refused)? {
+            Some(parsed) if !parsed.parameters.is_empty() => parsed,
+            parsed => return Ok(Imported { source, parsed }),
+        };
+        let instance = crate::forge::instance::read(
+            crate::forge::instance::GenericDocument {
+                path: &source.path,
+                text: &source.content,
+                parsed: &generic,
+            },
+            crate::forge::instance::InstanceImport {
+                src,
+                arguments,
+                base_dir,
+            },
+        )
+        .map_err(ImportFailure::Refused)?;
+        source.instance = Some(crate::forge::instance::InstanceOf {
+            identity: instance.identity.text(),
+            added: instance.added,
+        });
+        source.content = instance.text;
+        Ok(Imported {
+            source,
+            parsed: Some(instance.parsed),
+        })
     })
 }
 
@@ -361,15 +420,17 @@ pub fn scoped_record(
     base_dir: &Path,
 ) -> ScopedRecord {
     let mut walk = ScopeWalk::starting_at(path);
-    scoped_record_at(path, schema, imports, base_dir, &mut walk)
+    let identity = crate::forge::stdlib::identity(path);
+    scoped_record_at(identity, schema, imports, base_dir, &[], &mut walk)
 }
 
-/// What a walk of a document's imports carries down: the schemas on the way,
-/// which are not read again, and the marks (`sce:sensitivity`) of every record
-/// it read and the schema of each, by the record's identity.
+/// What a walk of a document's imports carries down: the documents on the
+/// way, which are not read again, and the marks (`sce:sensitivity`) of every
+/// record it read and the schema of each, by the record's identity.
 #[derive(Default)]
 struct ScopeWalk {
-    on_path: Vec<PathBuf>,
+    /// Each document on the way down, by its path and its identity.
+    on_path: Vec<(PathBuf, String)>,
     marks: crate::forge::sensitivity::Marks,
     schemas: std::collections::BTreeMap<String, crate::forge::model::EventSchemaModel>,
 }
@@ -378,20 +439,44 @@ impl ScopeWalk {
     /// A walk that starts in the document at `path`.
     fn starting_at(path: &Path) -> Self {
         Self {
-            on_path: vec![path.to_path_buf()],
+            on_path: vec![(path.to_path_buf(), crate::forge::stdlib::identity(path))],
             ..Self::default()
         }
     }
+
+    /// Whether the document `source` holds is on the way down already, and
+    /// is not read again: the same document, or, through an import its
+    /// importer wrote, the same file. An import an instance adds for its
+    /// arguments (`added`) names a document its importer's arguments name,
+    /// below the import that made the instance in the acyclic graph of those
+    /// arguments (docs/adr/0166, D5), so it may be another instance of a
+    /// generic on the way, and a walk that follows it ends. Any other import
+    /// that reaches a file on the way is a cycle of the documents' imports,
+    /// refused where the imports are walked (`crate::forge::cross_kind_check`).
+    fn holds(&self, source: &ImportSource, added: bool) -> bool {
+        let identity = source.identity();
+        self.on_path
+            .iter()
+            .any(|(path, on)| *on == identity || (!added && *path == source.path))
+    }
+
+    /// Go down into the document `source` holds.
+    fn enter(&mut self, source: &ImportSource) {
+        self.on_path.push((source.path.clone(), source.identity()));
+    }
 }
 
+/// The record `schema` is, the document of identity `identity`, its imports
+/// `imports` written relative to `base_dir`, `added` the aliases of those an
+/// instance added for its arguments.
 fn scoped_record_at(
-    path: &Path,
+    identity: String,
     schema: &crate::forge::model::EventSchemaModel,
     imports: &[ForgeImport],
     base_dir: &Path,
+    added: &[String],
     walk: &mut ScopeWalk,
 ) -> ScopedRecord {
-    let identity = crate::forge::stdlib::identity(path);
     walk.marks.note(identity.clone(), schema);
     walk.schemas
         .entry(identity.clone())
@@ -404,7 +489,7 @@ fn scoped_record_at(
             .iter()
             .map(|f| (f.id.clone(), f.sce_type.clone()))
             .collect(),
-        scope: type_scope_at(imports, base_dir, walk),
+        scope: type_scope_at(imports, base_dir, added, walk),
         added: added_fields(&schema.fields),
         lineage: scoped_lineage(schema, |alias| enum_model_in(imports, base_dir, alias)),
     }
@@ -537,7 +622,7 @@ pub fn imported_types(imports: &[ForgeImport], base_dir: &Path) -> ImportedTypes
     let key = (base_dir.to_path_buf(), format!("{imports:?}"));
     let walked = crate::query::get(TYPE_SCOPE, key, || {
         let mut walk = ScopeWalk::default();
-        let scope = type_scope_at(imports, base_dir, &mut walk);
+        let scope = type_scope_at(imports, base_dir, &[], &mut walk);
         Ok::<_, std::convert::Infallible>(ImportedTypes {
             scope,
             marks: walk.marks,
@@ -551,12 +636,19 @@ pub fn imported_types(imports: &[ForgeImport], base_dir: &Path) -> ImportedTypes
 /// `base_dir`), read as a size reads it. Silent as [`parse_quietly`] is: an
 /// import that cannot be read is left out, and a type that names it has no
 /// size, refused where the size is asked. A schema already on the way down is
-/// not read again: a record that holds itself through its documents is an
-/// import cycle, refused where the imports are walked
-/// (`crate::forge::cross_kind_check`).
-fn type_scope_at(imports: &[ForgeImport], base_dir: &Path, walk: &mut ScopeWalk) -> TypeScope {
+/// not read again ([`ScopeWalk::holds`]): a record that holds itself through
+/// its documents is an import cycle, refused where the imports are walked
+/// (`crate::forge::cross_kind_check`). `added` names the imports an
+/// instance added for its arguments (docs/adr/0166, D5).
+fn type_scope_at(
+    imports: &[ForgeImport],
+    base_dir: &Path,
+    added: &[String],
+    walk: &mut ScopeWalk,
+) -> TypeScope {
     let mut scope = TypeScope::default();
     for import in imports {
+        let by_instance = added.contains(&import.alias);
         match import.kind {
             ForgeKind::Enum => {
                 if let Some(ForgeDocument::Enum(model)) =
@@ -575,15 +667,22 @@ fn type_scope_at(imports: &[ForgeImport], base_dir: &Path, walk: &mut ScopeWalk)
                 else {
                     continue;
                 };
-                if walk.on_path.contains(&source.path) {
+                if walk.holds(&source, by_instance) {
                     continue;
                 }
                 let ForgeDocument::EventSchema(schema) = &parsed.document else {
                     continue;
                 };
                 let dir = source.path.parent().unwrap_or(base_dir);
-                walk.on_path.push(source.path.clone());
-                let record = scoped_record_at(&source.path, schema, &parsed.imports, dir, walk);
+                walk.enter(&source);
+                let record = scoped_record_at(
+                    source.identity(),
+                    schema,
+                    &parsed.imports,
+                    dir,
+                    source.added(),
+                    walk,
+                );
                 walk.on_path.pop();
                 scope.records.insert(import.alias.clone(), record);
             }
@@ -597,15 +696,22 @@ fn type_scope_at(imports: &[ForgeImport], base_dir: &Path, walk: &mut ScopeWalk)
                 else {
                     continue;
                 };
-                if walk.on_path.contains(&source.path) {
+                if walk.holds(&source, by_instance) {
                     continue;
                 }
                 let ForgeDocument::Union(model) = &parsed.document else {
                     continue;
                 };
                 let dir = source.path.parent().unwrap_or(base_dir);
-                walk.on_path.push(source.path.clone());
-                let union = scoped_union_at(&source.path, model, &parsed.imports, dir, walk);
+                walk.enter(&source);
+                let union = scoped_union_at(
+                    source.identity(),
+                    model,
+                    &parsed.imports,
+                    dir,
+                    source.added(),
+                    walk,
+                );
                 walk.on_path.pop();
                 if let Some(union) = union {
                     scope.unions.insert(import.alias.clone(), union);
@@ -626,15 +732,15 @@ fn type_scope_at(imports: &[ForgeImport], base_dir: &Path, walk: &mut ScopeWalk)
                 else {
                     continue;
                 };
-                if walk.on_path.contains(&source.path) {
+                if walk.holds(&source, by_instance) {
                     continue;
                 }
                 let ForgeDocument::Inductive(model) = &parsed.document else {
                     continue;
                 };
                 let dir = source.path.parent().unwrap_or(base_dir);
-                walk.on_path.push(source.path.clone());
-                let own = type_scope_at(&parsed.imports, dir, walk);
+                walk.enter(&source);
+                let own = type_scope_at(&parsed.imports, dir, source.added(), walk);
                 walk.on_path.pop();
                 if let Some(scoped) =
                     crate::forge::inductive::scoped_member(&source.path, model, member, own)
@@ -661,18 +767,22 @@ pub fn scoped_union(
     base_dir: &Path,
 ) -> Option<ScopedUnion> {
     let mut walk = ScopeWalk::starting_at(path);
-    scoped_union_at(path, model, imports, base_dir, &mut walk)
+    let identity = crate::forge::stdlib::identity(path);
+    scoped_union_at(identity, model, imports, base_dir, &[], &mut walk)
 }
 
+/// The union `model` is, the document of identity `identity`, read as
+/// [`scoped_record_at`] reads a record.
 fn scoped_union_at(
-    path: &Path,
+    identity: String,
     model: &crate::forge::model::UnionModel,
     imports: &[ForgeImport],
     base_dir: &Path,
+    added: &[String],
     walk: &mut ScopeWalk,
 ) -> Option<ScopedUnion> {
-    let scope = type_scope_at(imports, base_dir, walk);
-    union_in_scope(crate::forge::stdlib::identity(path), model, scope)
+    let scope = type_scope_at(imports, base_dir, added, walk);
+    union_in_scope(identity, model, scope)
 }
 
 /// The cases of `model` in its tag enum `tag_enum`'s declaration order, each

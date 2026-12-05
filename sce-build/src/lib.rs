@@ -8998,6 +8998,18 @@ fn validate_and_enrich_imports(
         let imported = forge::import_source::imported(base_dir, imp).map_err(|failure| {
             failure.located(|e| Located::new(e.into(), importing_doc, imp.line, None))
         })?;
+        // docs/adr/0166, D5 and D6: an import that passes a generic its
+        // arguments has its instance read and judged above, and the importer
+        // generated here would call the instance's unit, which step 5 of the
+        // record generates.
+        if !imp.arguments.is_empty() {
+            return Err(Located::new(
+                forge::instance::unit_not_generated(&imp.src).into(),
+                importing_doc,
+                imp.line,
+                None,
+            ));
+        }
         if let Some(parsed) = imported.parsed {
             // A union this one imports is held to the rules that read its own
             // imports here, at the import, and refused in its own words

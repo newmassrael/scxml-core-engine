@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An event schema generic in the most elements its list holds, a bound
+     parameter of at least two (docs/adr/0166, D1), whose list holds at least
+     two: the lower count is at most the least the parameter takes, so the
+     check once admits it (D4). An argument below that least leaves the
+     instance's list no value, which is a refusal by a number (D5). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="counted" sce:event-name="instance.counted">
+  <sce:bound-param name="N" min="2"/>
+  <datamodel>
+    <data id="items" sce:type="list&lt;uint8&gt;[2..$N]" sce:direction="in"/>
+  </datamodel>
+</scxml>

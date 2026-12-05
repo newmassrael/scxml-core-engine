@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- An algorithm that imports first_of beside this file at uint32, passing
      less_than as the order it compares by (docs/adr/0166, D3). The import is
-     refused by name where it would be read as an instance (D5). -->
+     read as the instance its arguments make, which imports less_than under
+     the name of the parameter its body calls (D5). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="algorithm" name="ordered_first">

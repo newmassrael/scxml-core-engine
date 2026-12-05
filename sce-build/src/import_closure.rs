@@ -281,6 +281,7 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                         line: import.line,
                         by: By::Import,
                         read: None,
+                        arguments: !import.arguments.is_empty(),
                     })
                     .chain(element_references(text))
                     .collect();
@@ -341,6 +342,15 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                                 src: reference.src.clone(),
                             }
                             .into(),
+                        ));
+                    }
+                    // docs/adr/0166, D5 and D6: the unit an import that passes
+                    // arguments names is the instance they make, which step 5
+                    // of the record generates; the importer's own read has
+                    // judged the instance.
+                    if reference.arguments {
+                        return Err(at_site(
+                            crate::forge::instance::unit_not_generated(&reference.src).into(),
                         ));
                     }
                     let document = as_generated(&source.path);
@@ -653,6 +663,10 @@ struct Reference {
     /// `<stem>.scxml` (`model::ScxmlInvokeInfo::child_document_path`), which
     /// [`reads`] follows. `None` for every other reference.
     read: Option<PathBuf>,
+    /// Whether an `<sce:import>` passes the document it names arguments
+    /// (docs/adr/0166, D3): the unit it names is then that document's
+    /// instance, not the document's own.
+    arguments: bool,
 }
 
 /// The element a bounded collection, a queue or a broadcast log holds, which
@@ -682,6 +696,7 @@ fn element_references(text: &str) -> Vec<Reference> {
             line: Some(document.text_pos_at(node.range().start).row),
             by: By::Element,
             read: None,
+            arguments: false,
         });
     }
     found
@@ -710,6 +725,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                     line,
                     by: By::Import,
                     read: None,
+                    arguments: passes_arguments(&node),
                 });
             }
         } else if tag.name() == "invoke" && tag.namespace() == Some(crate::model::SCXML_NAMESPACE) {
@@ -722,6 +738,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                     line,
                     by: By::StandardChild,
                     read: None,
+                    arguments: false,
                 });
             } else if let Some((file, read)) = file_child(&node) {
                 found.push(Reference {
@@ -729,6 +746,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                     line,
                     by: By::FileChild,
                     read: Some(read),
+                    arguments: false,
                 });
             }
             if let Some(entries) = crate::sce_attr::read(&node, "candidates") {
@@ -739,6 +757,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                             line,
                             by: By::Candidate,
                             read: None,
+                            arguments: false,
                         });
                     }
                 }
@@ -746,6 +765,19 @@ fn statechart_references(text: &str) -> Vec<Reference> {
         }
     }
     found
+}
+
+/// Whether the `<sce:import>` `node` passes the document it names arguments:
+/// a `<sce:type-arg>`, `<sce:bound-arg>` or `<sce:algorithm-arg>` child, as
+/// the forge parse reads them (docs/adr/0166, D3).
+fn passes_arguments(node: &roxmltree::Node) -> bool {
+    node.children().any(|child| {
+        child.tag_name().namespace() == Some(crate::template::SCE_EXT_NS)
+            && matches!(
+                child.tag_name().name(),
+                "type-arg" | "bound-arg" | "algorithm-arg"
+            )
+    })
 }
 
 /// The file of the child an `<invoke>` starts by its `src`, as the parser
