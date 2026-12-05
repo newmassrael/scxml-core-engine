@@ -99,7 +99,11 @@ abstract class GenerateForgeFixtures : DefaultTask() {
         // name: a path under the resource directory, or the `sce:std/...`
         // name of a standard document, which `generate` reads from the
         // library it embeds. Asked rather than spelled here, so this build
-        // does not know where a fixture's document lives.
+        // does not know where a fixture's document lives. A fixture that
+        // gives a generic arguments runs the instance they make
+        // (docs/adr/0166, D6), and its line is the document followed by the
+        // flags that give them, tab-separated (`--with-arguments`), which
+        // `generate` is run with.
         val listOut = ByteArrayOutputStream()
         execOperations.exec {
             commandLine(
@@ -110,6 +114,7 @@ abstract class GenerateForgeFixtures : DefaultTask() {
                 "--resource-dir", res.absolutePath,
                 "--format", "plain",
                 "--documents",
+                "--with-arguments",
             )
             standardOutput = listOut
         }
@@ -117,15 +122,16 @@ abstract class GenerateForgeFixtures : DefaultTask() {
             .lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+            .map { it.split('\t') }
             .toList()
 
         // Step 1: per-fixture product code generation.
-        for (document in documents) {
+        for (documentAndArguments in documents) {
             execOperations.exec {
                 commandLine(
                     bin.absolutePath,
                     "generate",
-                    document,
+                    *documentAndArguments.toTypedArray(),
                     "--language", "kotlin",
                     "--output-dir", out.absolutePath,
                 )

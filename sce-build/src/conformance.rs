@@ -714,6 +714,15 @@ pub struct Fixture {
     /// the same oracle as every fixture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document: Option<String>,
+    /// The arguments the fixture gives its document, a generic one
+    /// (docs/adr/0166, D6), which the fixture runs as the instance they make:
+    /// every reader of the document reads that instance ([`Fixture::document`]),
+    /// every lane generates its unit as `generate` given the same arguments
+    /// does (`list-fixtures --documents --with-arguments`), and the fixture is
+    /// named for the unit, as every lane spells it
+    /// ([`check_instance_fixture_name`]). None for a written document.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arguments: Vec<FixtureArgument>,
     #[serde(flatten)]
     pub spec: FixtureSpec,
 }
@@ -736,6 +745,234 @@ impl Fixture {
             None => resource_dir.join(format!("{}.scxml", self.name)),
         }
     }
+
+    /// The fixture's document as every reader of it reads it: the file
+    /// [`Self::document_path`] names, given the fixture's arguments.
+    pub fn document(&self, resource_dir: &Path) -> FixtureDocument {
+        FixtureDocument {
+            path: self.document_path(resource_dir),
+            arguments: self.arguments.clone(),
+        }
+    }
+
+    /// The arguments of `sce-codegen` that give the fixture's document its
+    /// arguments, in the order the manifest writes them: what a lane hands
+    /// `generate` after the document. Empty for a written document.
+    pub fn argument_flags(&self) -> Vec<String> {
+        self.arguments
+            .iter()
+            .flat_map(FixtureArgument::flags)
+            .collect()
+    }
+}
+
+/// The sort of an argument a fixture gives its document (docs/adr/0166, D6):
+/// the sort of the parameter it is given to, as the manifest of a run names it
+/// (`instances[].arguments[].sort`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum FixtureArgumentSort {
+    Type,
+    Bound,
+    Algorithm,
+}
+
+impl FixtureArgumentSort {
+    /// The flag of `sce-codegen` that gives an argument of this sort.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::Type => "--type-arg",
+            Self::Bound => "--bound-arg",
+            Self::Algorithm => "--algorithm-arg",
+        }
+    }
+}
+
+/// One argument a fixture gives the generic document it names (docs/adr/0166,
+/// D6): the parameter's name, its sort, and its value as the flag of its sort
+/// writes it (`uint64`, `1024`, `tags_max=256`, an algorithm's document).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FixtureArgument {
+    pub name: String,
+    pub sort: FixtureArgumentSort,
+    pub value: String,
+}
+
+impl FixtureArgument {
+    /// The flag that gives the argument and the flag's value, `NAME=VALUE`.
+    pub fn flags(&self) -> [String; 2] {
+        [
+            self.sort.flag().to_string(),
+            format!("{}={}", self.name, self.value),
+        ]
+    }
+}
+
+/// A fixture's document as its readers read it (docs/adr/0166, D6): the file,
+/// and the arguments the fixture gives it. A document given none is read as it
+/// is written; a generic given arguments is read as the instance they make, its
+/// text and its parse the instance's, so the harness derives what it builds
+/// from the document each lane generates, and a path alone, which two
+/// instances of one generic share, never stands for it.
+#[derive(Debug, Clone)]
+pub struct FixtureDocument {
+    pub path: PathBuf,
+    pub arguments: Vec<FixtureArgument>,
+}
+
+impl FixtureDocument {
+    /// Whether the document is there to read.
+    pub fn exists(&self) -> bool {
+        document_exists(&self.path)
+    }
+
+    /// The path, for a sentence about the document.
+    pub fn display(&self) -> std::path::Display<'_> {
+        self.path.display()
+    }
+
+    /// The arguments as the generator holds them, read as the command line's
+    /// flags are ([`crate::forge::type_param::arguments_from_flags`]).
+    pub fn held_arguments(&self) -> Result<crate::forge::type_param::Arguments, String> {
+        let of = |sort: FixtureArgumentSort| -> Vec<String> {
+            self.arguments
+                .iter()
+                .filter(|argument| argument.sort == sort)
+                .map(|argument| format!("{}={}", argument.name, argument.value))
+                .collect()
+        };
+        crate::forge::type_param::arguments_from_flags(
+            &of(FixtureArgumentSort::Type),
+            &of(FixtureArgumentSort::Bound),
+            &of(FixtureArgumentSort::Algorithm),
+        )
+        .map_err(|refused| format!("{}: {refused}", self.display()))
+    }
+
+    /// The arguments put in force for a compile of [`Self::path`], as the
+    /// command line puts its own in force for `generate`
+    /// ([`crate::forge::type_param::scope`]), until the answer is dropped. A
+    /// reader that compiles the document holds it while the compile runs, and
+    /// no longer: a document the compile does not reach as its root is no
+    /// instance of these arguments.
+    pub fn scope(&self) -> Result<crate::forge::type_param::Scope, String> {
+        Ok(crate::forge::type_param::scope(&self.held_arguments()?))
+    }
+
+    /// The instance the arguments make of the document, read and judged as
+    /// `generate` reads the root it is given them for
+    /// ([`crate::forge::type_param::hold_root`]); `None` for a document given
+    /// no arguments.
+    pub fn instance(&self) -> Result<Option<crate::forge::instance::Instance>, String> {
+        if self.arguments.is_empty() {
+            return Ok(None);
+        }
+        let generic = self.expanded_as_written()?;
+        let spelled = self.path.display().to_string();
+        let parsed = crate::forge::parser::parse_forge_with_imports(
+            &generic,
+            crate::DocumentLabel::for_input_path(&spelled),
+        )
+        .map_err(|refused| format!("{spelled}: {refused}"))?
+        .ok_or_else(|| format!("{spelled} is not a forge document"))?;
+        let _arguments = self.scope()?;
+        let base_dir = self.path.parent().unwrap_or_else(|| Path::new("."));
+        crate::forge::type_param::hold_root(&parsed, &generic, &spelled, base_dir)
+            .map_err(|refused| format!("{spelled}: {refused}"))
+    }
+
+    /// The name of the unit the instance of the document is generated as
+    /// (docs/adr/0166, D6); `None` for a document given no arguments.
+    pub fn instance_unit(&self) -> Result<Option<String>, String> {
+        Ok(self
+            .instance()?
+            .map(|instance| instance.parsed.document.name().to_string()))
+    }
+
+    /// The text as the file writes it, or the instance's for a generic given
+    /// arguments.
+    pub fn text(&self) -> Result<String, String> {
+        match self.instance()? {
+            Some(instance) => Ok(instance.text),
+            None => read_document(&self.path)
+                .map_err(|e| format!("cannot read {}: {e}", self.display())),
+        }
+    }
+
+    /// The text with each `<xi:include>` and `<sce:use>` expanded, as the
+    /// generator parses it, or the instance's for a generic given arguments.
+    pub fn expanded(&self) -> Result<String, String> {
+        match self.instance()? {
+            Some(instance) => Ok(instance.text),
+            None => self.expanded_as_written(),
+        }
+    }
+
+    /// The file's text, expanded, whatever arguments the document is given.
+    fn expanded_as_written(&self) -> Result<String, String> {
+        crate::load_forge_source(&self.path, &[])
+            .map(|loaded| loaded.positions.expanded)
+            .map_err(|e| format!("cannot read {}: {e}", self.display()))
+    }
+}
+
+/// Hold an instance fixture's name to the unit its instance is generated as,
+/// `unit` (docs/adr/0166, D6). Every lane writes the unit under a spelling of
+/// its name (a file, a module, a package, a directory, a type, a guard), and a
+/// harness spells the fixture's name the same way to reach it, so the name is
+/// the unit's in snake case, whose Pascal and camel spellings are the unit's
+/// own, and an algorithm's `function` is the name, so each lane's symbol for
+/// it is the one the unit defines. Any other name would ask a lane for a unit
+/// it never wrote.
+pub fn check_instance_fixture_name(fixture: &Fixture, unit: &str) -> Result<(), String> {
+    use crate::filters::{to_camel_case, to_pascal_case, to_snake_case};
+    let snake = to_snake_case(unit.to_string());
+    if fixture.name != snake {
+        return Err(format!(
+            "fixture {}: its document is generated as the unit `{unit}` (docs/adr/0166, D6), \
+             so the fixture is named `{snake}`, the unit's name in snake case, which every \
+             lane writes it under",
+            fixture.name
+        ));
+    }
+    let spellings: [(&str, fn(String) -> String); 2] = [
+        ("Pascal case", to_pascal_case),
+        ("camel case", to_camel_case),
+    ];
+    for (case, spell) in spellings {
+        let (named, written) = (spell(fixture.name.clone()), spell(unit.to_string()));
+        if named != written {
+            return Err(format!(
+                "fixture {}: a lane writes the unit `{unit}` in {case} as `{written}`, and \
+                 the fixture's name in {case} is `{named}`, so no spelling of the name reaches \
+                 the unit",
+                fixture.name
+            ));
+        }
+    }
+    if let FixtureSpec::Algorithm { function, .. } = &fixture.spec {
+        let unit_symbol =
+            |language| crate::forge::generator::forge_algorithm_symbol(unit, language);
+        let called = |language| crate::forge::generator::forge_algorithm_symbol(function, language);
+        if let Some(language) = Language::ALL
+            .iter()
+            .copied()
+            .find(|language| called(*language) != unit_symbol(*language))
+        {
+            return Err(format!(
+                "fixture {}: the function `{function}` is `{}` on the lane `{}`, where the \
+                 unit `{unit}` defines `{}`; an instance's function is the fixture's name",
+                fixture.name,
+                called(language),
+                language.canonical_name(),
+                unit_symbol(language)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Whether the document at `path` — a file, or an `sce:std/...` name — is
@@ -2519,8 +2756,8 @@ pub fn lang_supports_fixture(
             | crate::generator::Language::Swift
     );
     if is_non_mcu && matches!(fixture.spec, FixtureSpec::Codec { .. }) {
-        let scxml_path = fixture.document_path(resource_dir);
-        if document_exists(&scxml_path) && codec_has_mcu_only_features(&scxml_path)? {
+        let document = fixture.document(resource_dir);
+        if document.exists() && codec_has_mcu_only_features(&document)? {
             return Ok(false);
         }
     }
@@ -2529,9 +2766,9 @@ pub fn lang_supports_fixture(
     // not to — the language lowers it and, on C11, every string entry is
     // bounded — which is the same answer the generator reads.
     if matches!(fixture.spec, FixtureSpec::Codec { .. }) {
-        let scxml_path = fixture.document_path(resource_dir);
-        if document_exists(&scxml_path) {
-            let model = read_codec_model(&scxml_path, &fixture.name)?;
+        let document = fixture.document(resource_dir);
+        if document.exists() {
+            let model = read_codec_model(&document, &fixture.name)?;
             if model.encoding == crate::forge::model::CodecEncoding::Cbor
                 && crate::forge::cbor_codec::refusal(language, &model).is_some()
             {
@@ -2558,8 +2795,9 @@ pub fn lang_supports_fixture(
                         .then(|| GO_CONFORMANCE_MODULE_PREFIX.to_string()),
                     ..crate::ForgeCompileOptions::default()
                 };
+                let _arguments = document.scope()?;
                 let refused =
-                    crate::codec_construct_refusal_file(&scxml_path, &[], &options, language)
+                    crate::codec_construct_refusal_file(&document.path, &[], &options, language)
                         .map_err(|e| format!("fixture {}: {}", fixture.name, e.error))?;
                 if refused.flatten().is_some() {
                     return Ok(false);
@@ -2574,8 +2812,8 @@ pub fn lang_supports_fixture(
     if matches!(fixture.spec, FixtureSpec::Algorithm { .. })
         && !crate::forge::generator::lowers_may_fail(language)
     {
-        let scxml_path = fixture.document_path(resource_dir);
-        if document_exists(&scxml_path) && read_algorithm_may_fail(&scxml_path, &fixture.name)? {
+        let document = fixture.document(resource_dir);
+        if document.exists() && read_algorithm_may_fail(&document, &fixture.name)? {
             return Ok(false);
         }
     }
@@ -2586,8 +2824,8 @@ pub fn lang_supports_fixture(
     if matches!(fixture.spec, FixtureSpec::Algorithm { .. })
         && !crate::forge::codegen_matrix::ALGORITHM_MAP_BACKENDS.contains(&language)
     {
-        let scxml_path = fixture.document_path(resource_dir);
-        if document_exists(&scxml_path) && read_algorithm_holds_map(&scxml_path, &fixture.name)? {
+        let document = fixture.document(resource_dir);
+        if document.exists() && read_algorithm_holds_map(&document, &fixture.name)? {
             return Ok(false);
         }
     }
@@ -2599,8 +2837,8 @@ pub fn lang_supports_fixture(
     if matches!(fixture.spec, FixtureSpec::Algorithm { .. })
         && !crate::forge::codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS.contains(&language)
     {
-        let scxml_path = fixture.document_path(resource_dir);
-        if document_exists(&scxml_path) && read_algorithm_builds_text(&scxml_path, &fixture.name)? {
+        let document = fixture.document(resource_dir);
+        if document.exists() && read_algorithm_builds_text(&document, &fixture.name)? {
             return Ok(false);
         }
     }
@@ -2639,11 +2877,13 @@ fn generator_writes_fixture(
     language: crate::generator::Language,
     resource_dir: &Path,
 ) -> Result<bool, String> {
-    let path = fixture.document_path(resource_dir);
-    if !document_exists(&path) {
+    let document = fixture.document(resource_dir);
+    if !document.exists() {
         return Ok(false);
     }
-    match crate::compile_forge_file(&path, language, &[], &crate::ForgeCompileOptions::default()) {
+    let path = &document.path;
+    let _arguments = document.scope()?;
+    match crate::compile_forge_file(path, language, &[], &crate::ForgeCompileOptions::default()) {
         Ok(_) => Ok(true),
         Err(refused) if refused.error.exit_code() == 7 => Ok(false),
         Err(failed) => Err(format!(
@@ -2742,11 +2982,12 @@ pub fn c11_supported_kind(spec: &FixtureSpec) -> bool {
 /// harness uses this to drive positional `execute()` argument ordering from
 /// the SCXML (single source of truth) while fixtures.json only supplies the
 /// stub implementation dict, making name-drift structurally impossible.
-pub(crate) fn read_procedure_helper_names(scxml_path: &Path) -> Result<Vec<String>, String> {
-    let text = read_document(scxml_path)
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?;
+pub(crate) fn read_procedure_helper_names(
+    document: &FixtureDocument,
+) -> Result<Vec<String>, String> {
+    let text = document.text()?;
     let doc = roxmltree::Document::parse(&text)
-        .map_err(|e| format!("invalid SCXML at {}: {e}", scxml_path.display()))?;
+        .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let scxml_ns = "http://www.w3.org/2005/07/scxml";
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
     let Some(datamodel) = doc.root_element().children().find(|n| {
@@ -2766,7 +3007,7 @@ pub(crate) fn read_procedure_helper_names(scxml_path: &Path) -> Result<Vec<Strin
         let name = child.attribute("name").ok_or_else(|| {
             format!(
                 "{}: <sce:helper> missing 'name' attribute",
-                scxml_path.display()
+                document.display()
             )
         })?;
         names.push(name.to_string());
@@ -2785,11 +3026,10 @@ pub(crate) fn read_procedure_helper_names(scxml_path: &Path) -> Result<Vec<Strin
 ///   2. `<data sce:direction="internal">` in `<datamodel>`
 ///   3. `<onentry><send>` (any send action — service/event/etc.)
 ///   4. `<donedata>` on a `<final>` state
-pub(crate) fn read_procedure_is_l2(scxml_path: &Path) -> Result<bool, String> {
-    let text = read_document(scxml_path)
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?;
+pub(crate) fn read_procedure_is_l2(document: &FixtureDocument) -> Result<bool, String> {
+    let text = document.text()?;
     let doc = roxmltree::Document::parse(&text)
-        .map_err(|e| format!("invalid SCXML at {}: {e}", scxml_path.display()))?;
+        .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let scxml_ns = "http://www.w3.org/2005/07/scxml";
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
 
@@ -2854,11 +3094,10 @@ pub(crate) fn read_procedure_is_l2(scxml_path: &Path) -> Result<bool, String> {
 /// harness uses this to derive the generated lookup function name without
 /// duplicating it in fixtures.json — the SCXML file is the single source of
 /// truth.
-fn read_lookup_output_id(scxml_path: &Path) -> Result<String, String> {
-    let text = read_document(scxml_path)
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?;
+fn read_lookup_output_id(document: &FixtureDocument) -> Result<String, String> {
+    let text = document.text()?;
     let doc = roxmltree::Document::parse(&text)
-        .map_err(|e| format!("invalid SCXML at {}: {e}", scxml_path.display()))?;
+        .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let scxml_ns = "http://www.w3.org/2005/07/scxml";
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
     let datamodel = doc
@@ -2869,7 +3108,7 @@ fn read_lookup_output_id(scxml_path: &Path) -> Result<String, String> {
                 && n.tag_name().name() == "datamodel"
                 && n.tag_name().namespace() == Some(scxml_ns)
         })
-        .ok_or_else(|| format!("{}: missing <datamodel>", scxml_path.display()))?;
+        .ok_or_else(|| format!("{}: missing <datamodel>", document.display()))?;
     for data in datamodel
         .children()
         .filter(|n| n.is_element() && n.tag_name().name() == "data")
@@ -2879,14 +3118,14 @@ fn read_lookup_output_id(scxml_path: &Path) -> Result<String, String> {
             return data.attribute("id").map(|s| s.to_string()).ok_or_else(|| {
                 format!(
                     "{}: <data sce:direction=\"out\"> missing id",
-                    scxml_path.display()
+                    document.display()
                 )
             });
         }
     }
     Err(format!(
         "{}: no <data sce:direction=\"out\"> found",
-        scxml_path.display()
+        document.display()
     ))
 }
 
@@ -2894,11 +3133,10 @@ fn read_lookup_output_id(scxml_path: &Path) -> Result<String, String> {
 /// return the unique entry values in declaration order. Used by the harness
 /// to generate an enum-to-string conversion helper for string-output lookups
 /// without duplicating the values in fixtures.json.
-fn read_lookup_enum_values(scxml_path: &Path) -> Result<Vec<String>, String> {
-    let text = read_document(scxml_path)
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?;
+fn read_lookup_enum_values(document: &FixtureDocument) -> Result<Vec<String>, String> {
+    let text = document.text()?;
     let doc = roxmltree::Document::parse(&text)
-        .map_err(|e| format!("invalid SCXML at {}: {e}", scxml_path.display()))?;
+        .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let scxml_ns = "http://www.w3.org/2005/07/scxml";
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
     let datamodel = doc
@@ -2909,7 +3147,7 @@ fn read_lookup_enum_values(scxml_path: &Path) -> Result<Vec<String>, String> {
                 && n.tag_name().name() == "datamodel"
                 && n.tag_name().namespace() == Some(scxml_ns)
         })
-        .ok_or_else(|| format!("{}: missing <datamodel>", scxml_path.display()))?;
+        .ok_or_else(|| format!("{}: missing <datamodel>", document.display()))?;
     let mut values = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for entry in datamodel.descendants().filter(|n| {
@@ -2947,18 +3185,17 @@ fn read_lookup_enum_values(scxml_path: &Path) -> Result<Vec<String>, String> {
 /// `sce-codegen list-fixtures --has-test-vectors` CLI can drive the
 /// cmake harness's sidecar OUTPUT enumeration from the same SCXML
 /// scan as the harness renderer.
-pub fn has_test_vectors(scxml_path: &Path) -> Result<bool, String> {
-    has_test_vectors_in_file(scxml_path)
+pub fn has_test_vectors(document: &FixtureDocument) -> Result<bool, String> {
+    has_test_vectors_in_file(document)
 }
 
 /// Internal helper used by `render_harness` enrichment so the
 /// destructured-field binding `has_test_vectors` (a `&mut bool`)
 /// does not shadow the kind-agnostic public scan function.
-fn has_test_vectors_in_file(scxml_path: &Path) -> Result<bool, String> {
-    let text = read_document(scxml_path)
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?;
+fn has_test_vectors_in_file(document: &FixtureDocument) -> Result<bool, String> {
+    let text = document.text()?;
     let doc = roxmltree::Document::parse(&text)
-        .map_err(|e| format!("invalid SCXML at {}: {e}", scxml_path.display()))?;
+        .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
     Ok(doc.root_element().children().any(|n| {
         n.is_element()
@@ -2986,11 +3223,10 @@ fn has_test_vectors_in_file(scxml_path: &Path) -> Result<bool, String> {
 /// Returns `Ok(false)` for non-codec SCXMLs and SCXMLs that exist but
 /// don't carry any MCU-only marker; returns the IO/parse error
 /// otherwise.
-pub fn codec_has_mcu_only_features(scxml_path: &Path) -> Result<bool, String> {
-    let text = read_document(scxml_path)
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?;
+pub fn codec_has_mcu_only_features(document: &FixtureDocument) -> Result<bool, String> {
+    let text = document.text()?;
     let doc = roxmltree::Document::parse(&text)
-        .map_err(|e| format!("invalid SCXML at {}: {e}", scxml_path.display()))?;
+        .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
     // Walk every descendant. MCU-only markers today are attribute-only
     // (`sce:dma-burst-align` on `<sce:field>`); the element-form check
@@ -3020,8 +3256,8 @@ pub fn codec_has_mcu_only_features(scxml_path: &Path) -> Result<bool, String> {
 /// Whether an algorithm fixture declares `may-fail` (SCE_FORGE.md §3.4.1) —
 /// asked of the parse the generator reads, as [`read_transform_holder`]
 /// asks its question, so the harness and the product cannot disagree.
-fn read_algorithm_may_fail(scxml_path: &Path, fixture_name: &str) -> Result<bool, String> {
-    Ok(read_algorithm_model(scxml_path, fixture_name)?
+fn read_algorithm_may_fail(document: &FixtureDocument, fixture_name: &str) -> Result<bool, String> {
+    Ok(read_algorithm_model(document, fixture_name)?
         .signature
         .may_fail)
 }
@@ -3031,8 +3267,11 @@ fn read_algorithm_may_fail(scxml_path: &Path, fixture_name: &str) -> Result<bool
 /// [`crate::forge::codegen_matrix::ALGORITHM_MAP_BACKENDS`] lists it and
 /// refuses by name everywhere else: the question the generator asks
 /// (`AlgorithmModel::first_map`), of the parse it reads.
-fn read_algorithm_holds_map(scxml_path: &Path, fixture_name: &str) -> Result<bool, String> {
-    Ok(read_algorithm_model(scxml_path, fixture_name)?
+fn read_algorithm_holds_map(
+    document: &FixtureDocument,
+    fixture_name: &str,
+) -> Result<bool, String> {
+    Ok(read_algorithm_model(document, fixture_name)?
         .first_map()
         .is_some())
 }
@@ -3042,49 +3281,46 @@ fn read_algorithm_holds_map(scxml_path: &Path, fixture_name: &str) -> Result<boo
 /// [`crate::forge::codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS`] lists it and
 /// refuses by name everywhere else: the question the generator asks
 /// (`AlgorithmModel::text_buffers`), of the parse it reads.
-fn read_algorithm_builds_text(scxml_path: &Path, fixture_name: &str) -> Result<bool, String> {
-    Ok(!read_algorithm_model(scxml_path, fixture_name)?
+fn read_algorithm_builds_text(
+    document: &FixtureDocument,
+    fixture_name: &str,
+) -> Result<bool, String> {
+    Ok(!read_algorithm_model(document, fixture_name)?
         .text_buffers()
         .is_empty())
 }
 
 /// The algorithm fixture's document, as the generator parses it.
 fn read_algorithm_model(
-    scxml_path: &Path,
+    document: &FixtureDocument,
     fixture_name: &str,
 ) -> Result<crate::forge::model::AlgorithmModel, String> {
-    let text = crate::load_forge_source(scxml_path, &[])
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?
-        .positions
-        .expanded;
+    let text = document.expanded()?;
     match crate::forge::parser::parse_forge(&text, crate::DocumentLabel::symmetric(fixture_name))
-        .map_err(|e| format!("{}: {e}", scxml_path.display()))?
+        .map_err(|e| format!("{}: {e}", document.display()))?
     {
         Some(crate::forge::model::ForgeDocument::Algorithm(m)) => Ok(m),
         _ => Err(format!(
             "fixture {fixture_name}: the manifest says `algorithm`, and {} is not an \
              algorithm document",
-            scxml_path.display()
+            document.display()
         )),
     }
 }
 
 /// The codec fixture's document, as the generator parses it.
 fn read_codec_model(
-    scxml_path: &Path,
+    document: &FixtureDocument,
     fixture_name: &str,
 ) -> Result<crate::forge::model::CodecModel, String> {
-    let text = crate::load_forge_source(scxml_path, &[])
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?
-        .positions
-        .expanded;
+    let text = document.expanded()?;
     match crate::forge::parser::parse_forge(&text, crate::DocumentLabel::symmetric(fixture_name))
-        .map_err(|e| format!("{}: {e}", scxml_path.display()))?
+        .map_err(|e| format!("{}: {e}", document.display()))?
     {
         Some(crate::forge::model::ForgeDocument::Codec(m)) => Ok(m),
         _ => Err(format!(
             "fixture {fixture_name}: the manifest says `codec`, and {} is not a codec document",
-            scxml_path.display()
+            document.display()
         )),
     }
 }
@@ -3107,21 +3343,18 @@ struct EnumCarrier {
 /// the number the enum document gives the variant. Read with the parse the
 /// generator reads, so the harness and the product cannot name another width.
 fn read_enum_carriers(
-    scxml_path: &Path,
+    document: &FixtureDocument,
     fixture_name: &str,
 ) -> Result<std::collections::BTreeMap<String, EnumCarrier>, String> {
     use crate::forge::model::SceType;
-    let text = crate::load_forge_source(scxml_path, &[])
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?
-        .positions
-        .expanded;
+    let text = document.expanded()?;
     let parsed = crate::forge::parser::parse_forge_with_imports(
         &text,
         crate::DocumentLabel::symmetric(fixture_name),
     )
-    .map_err(|e| format!("{}: {e}", scxml_path.display()))?
-    .ok_or_else(|| format!("{} is not a forge document", scxml_path.display()))?;
-    let base_dir = scxml_path.parent().unwrap_or_else(|| Path::new("."));
+    .map_err(|e| format!("{}: {e}", document.display()))?
+    .ok_or_else(|| format!("{} is not a forge document", document.display()))?;
+    let base_dir = document.path.parent().unwrap_or_else(|| Path::new("."));
     let mut carriers = std::collections::BTreeMap::new();
     for import in &parsed.imports {
         let Some(vocabulary) =
@@ -3161,14 +3394,14 @@ fn read_enum_carriers(
 /// not exist, which the fragment would report as a compile error rather than as
 /// the manifest's.
 fn derive_codec_shape(
-    scxml_path: &Path,
+    document: &FixtureDocument,
     fixture_name: &str,
     fields: &mut [StructField],
     cbor: &mut bool,
     content_line: &mut bool,
     encode_may_fail: &mut bool,
 ) -> Result<(), String> {
-    let model = read_codec_model(scxml_path, fixture_name)?;
+    let model = read_codec_model(document, fixture_name)?;
     *cbor = model.encoding == crate::forge::model::CodecEncoding::Cbor;
     *content_line = model.encoding == crate::forge::model::CodecEncoding::ContentLine;
     *encode_may_fail = model.encode_may_fail;
@@ -3176,7 +3409,7 @@ fn derive_codec_shape(
         format!(
             "fixture {fixture_name}: field `{}` is not an entry of the {what} codec {}",
             field.name,
-            scxml_path.display()
+            document.display()
         )
     };
     if *cbor {
@@ -3201,9 +3434,10 @@ fn derive_codec_shape(
                 });
         }
         // The fields the encode derives whole (docs/adr/0081 §3), as its plan
-        // says.
+        // says, of the document the fixture's arguments make.
+        let _arguments = document.scope()?;
         let derived: Vec<String> = crate::encode_plan_file(
-            scxml_path,
+            &document.path,
             &[],
             &crate::ForgeCompileOptions::default(),
             |plan| match plan {
@@ -3218,7 +3452,7 @@ fn derive_codec_shape(
                 _ => Vec::new(),
             },
         )
-        .map_err(|e| format!("{}: {e:?}", scxml_path.display()))?
+        .map_err(|e| format!("{}: {e:?}", document.display()))?
         .unwrap_or_default();
         for field in fields.iter_mut() {
             field.derived = derived.contains(&field.name);
@@ -3237,7 +3471,7 @@ fn derive_codec_shape(
         };
         // What a member of a record is in `decoded`: a string, or the carrier of
         // the enum it reads by text (docs/adr/0015).
-        let carriers = read_enum_carriers(scxml_path, fixture_name)?;
+        let carriers = read_enum_carriers(document, fixture_name)?;
         let enum_of = |entry: &crate::forge::model::ContentLineEntry| match entry.present_type() {
             crate::forge::model::SceType::Enum(eref) => {
                 carriers.get(&eref.alias).map(Some).ok_or_else(|| {
@@ -3372,16 +3606,13 @@ const STATEFUL_TRANSFORMS: &str = "stateful_transforms";
 /// generator reads, not a scan of the XML, so the harness and the product
 /// cannot answer it differently.
 fn read_transform_holder(
-    scxml_path: &Path,
+    document: &FixtureDocument,
     fixture_name: &str,
     language: Language,
 ) -> Result<Option<crate::forge::generator::TransformHolderSymbols>, String> {
-    let text = crate::load_forge_source(scxml_path, &[])
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?
-        .positions
-        .expanded;
+    let text = document.expanded()?;
     match crate::forge::parser::parse_forge(&text, crate::DocumentLabel::symmetric(fixture_name))
-        .map_err(|e| format!("{}: {e}", scxml_path.display()))?
+        .map_err(|e| format!("{}: {e}", document.display()))?
     {
         Some(crate::forge::model::ForgeDocument::Transform(m)) => {
             Ok(crate::forge::generator::transform_holder(&m, language))
@@ -3389,7 +3620,7 @@ fn read_transform_holder(
         _ => Err(format!(
             "fixture {fixture_name}: the manifest says `transform`, and {} is not a \
              transform document",
-            scxml_path.display()
+            document.display()
         )),
     }
 }
@@ -3503,13 +3734,13 @@ fn read_record_schema(
     resource_dir: &Path,
     record: &str,
 ) -> Result<EventSchemaAndEnums, String> {
-    let path = manifest
+    let document = manifest
         .fixtures
         .iter()
         .find(|g| g.name == record && matches!(g.spec, FixtureSpec::EventSchema { .. }))
         .ok_or_else(|| format!("record `{record}` names no event-schema fixture in this manifest"))?
-        .document_path(resource_dir);
-    read_event_schema(&path, record)
+        .document(resource_dir);
+    read_event_schema(&document, record)
 }
 
 /// Put on every record a Rust fragment names, wherever the fixture `value` holds
@@ -3696,25 +3927,22 @@ fn read_enum_arg_variants(
     enum_fixture: &str,
     language: Language,
 ) -> Result<Vec<RecordEnumVariant>, String> {
-    let path = manifest
+    let document = manifest
         .fixtures
         .iter()
         .find(|g| g.name == enum_fixture && matches!(g.spec, FixtureSpec::Enum { .. }))
         .ok_or_else(|| format!("enum `{enum_fixture}` names no enum fixture in this manifest"))?
-        .document_path(resource_dir);
-    let text = crate::load_forge_source(&path, &[])
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?
-        .positions
-        .expanded;
+        .document(resource_dir);
+    let text = document.expanded()?;
     match crate::forge::parser::parse_forge(&text, crate::DocumentLabel::symmetric(enum_fixture))
-        .map_err(|e| format!("{}: {e}", path.display()))?
+        .map_err(|e| format!("{}: {e}", document.display()))?
     {
         Some(crate::forge::model::ForgeDocument::Enum(model)) => {
             Ok(enum_variants_of(&model, language))
         }
         _ => Err(format!(
             "enum `{enum_fixture}`: {} is not an enum document",
-            path.display()
+            document.display()
         )),
     }
 }
@@ -3736,21 +3964,18 @@ fn read_union_shape(
     language: Language,
 ) -> Result<UnionShape, String> {
     use crate::forge::model::{ForgeDocument, ForgeKind, ParsedForge};
-    let path = manifest
+    let document = manifest
         .fixtures
         .iter()
         .find(|g| g.name == union_fixture && matches!(g.spec, FixtureSpec::Union { .. }))
         .ok_or_else(|| format!("union `{union_fixture}` names no union fixture in this manifest"))?
-        .document_path(resource_dir);
-    let text = crate::load_forge_source(&path, &[])
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?
-        .positions
-        .expanded;
+        .document(resource_dir);
+    let text = document.expanded()?;
     let parsed = crate::forge::parser::parse_forge_with_imports(
         &text,
         crate::DocumentLabel::symmetric(union_fixture),
     )
-    .map_err(|e| format!("{}: {e}", path.display()))?;
+    .map_err(|e| format!("{}: {e}", document.display()))?;
     let Some(ParsedForge {
         document: ForgeDocument::Union(model),
         imports,
@@ -3759,10 +3984,10 @@ fn read_union_shape(
     else {
         return Err(format!(
             "union `{union_fixture}`: {} is not a union document",
-            path.display()
+            document.display()
         ));
     };
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let base_dir = document.path.parent().unwrap_or_else(|| Path::new("."));
     let tag_enum = crate::forge::import_source::enum_model_in(&imports, base_dir, &model.tag_enum)
         .ok_or_else(|| {
             format!(
@@ -3896,17 +4121,17 @@ type EventSchemaAndEnums = (
 /// The event-schema document at `path`, and each enum it imports by the alias it
 /// imports it under, read from the schema's own directory as every reader of the
 /// schema reads it. `label` names the document in a refusal.
-fn read_event_schema(path: &Path, label: &str) -> Result<EventSchemaAndEnums, String> {
+fn read_event_schema(
+    document: &FixtureDocument,
+    label: &str,
+) -> Result<EventSchemaAndEnums, String> {
     use crate::forge::model::{ForgeDocument, ForgeKind};
-    let text = crate::load_forge_source(path, &[])
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?
-        .positions
-        .expanded;
+    let text = document.expanded()?;
     let parsed = crate::forge::parser::parse_forge_with_imports(
         &text,
         crate::DocumentLabel::symmetric(label),
     )
-    .map_err(|e| format!("{}: {e}", path.display()))?;
+    .map_err(|e| format!("{}: {e}", document.display()))?;
     let Some(crate::forge::model::ParsedForge {
         document: ForgeDocument::EventSchema(model),
         imports,
@@ -3915,7 +4140,7 @@ fn read_event_schema(path: &Path, label: &str) -> Result<EventSchemaAndEnums, St
     else {
         return Err(format!(
             "record `{label}`: {} is not an event-schema document",
-            path.display()
+            document.display()
         ));
     };
     // The harness builds and compares a record one field at a time, each one
@@ -3924,7 +4149,7 @@ fn read_event_schema(path: &Path, label: &str) -> Result<EventSchemaAndEnums, St
     let model = model
         .entry_schema()
         .map_err(|composed| composed.sentence(label, "the conformance harness"))?;
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let base_dir = document.path.parent().unwrap_or_else(|| Path::new("."));
     let mut enums = std::collections::BTreeMap::new();
     for import in imports.iter().filter(|i| i.kind == ForgeKind::Enum) {
         if let Some(ForgeDocument::Enum(enum_model)) =
@@ -3936,11 +4161,10 @@ fn read_event_schema(path: &Path, label: &str) -> Result<EventSchemaAndEnums, St
     Ok((model, enums))
 }
 
-fn read_validator_has_state(scxml_path: &Path) -> Result<bool, String> {
-    let text = read_document(scxml_path)
-        .map_err(|e| format!("cannot read {}: {e}", scxml_path.display()))?;
+fn read_validator_has_state(document: &FixtureDocument) -> Result<bool, String> {
+    let text = document.text()?;
     let doc = roxmltree::Document::parse(&text)
-        .map_err(|e| format!("invalid SCXML at {}: {e}", scxml_path.display()))?;
+        .map_err(|e| format!("invalid SCXML at {}: {e}", document.display()))?;
     let scxml_ns = "http://www.w3.org/2005/07/scxml";
     let sce_ns = crate::forge::model::SCE_NAMESPACE;
     // Trigger 1: any ROC field — `sce:max-delta` requires prev-value
@@ -4756,10 +4980,12 @@ fn fold_case_rows(
         resource_dir,
         deployment,
     } = documents;
-    let document = fixture.document_path(resource_dir);
+    // The plan of the document the fixture's arguments make.
+    let document = fixture.document(resource_dir);
+    let _arguments = document.scope()?;
     let include = [resource_dir.to_path_buf()];
     crate::encode_plan_file_with_imports(
-        &document,
+        &document.path,
         &include,
         &crate::ForgeCompileOptions::default(),
         |codec_plan, imported| -> Result<Vec<serde_json::Value>, String> {
@@ -5040,7 +5266,7 @@ fn fold_event_schema_enum_fields(
     if !fields.iter().any(|f| f.sce_type.starts_with("enum:")) {
         return Ok(());
     }
-    let (_, enums) = read_event_schema(&fixture.document_path(resource_dir), &fixture.name)?;
+    let (_, enums) = read_event_schema(&fixture.document(resource_dir), &fixture.name)?;
     let rows = value
         .get_mut("fields")
         .and_then(|v| v.as_array_mut())
@@ -5209,7 +5435,12 @@ pub fn render_harness(
 
     for f in fixtures.iter_mut() {
         let fixture_name = f.name.clone();
-        let scxml_path = f.document_path(resource_dir);
+        let document = f.document(resource_dir);
+        // An instance fixture is named for the unit its instance is generated
+        // as (docs/adr/0166, D6), the name every lane writes it under.
+        if let Some(unit) = document.instance_unit()? {
+            check_instance_fixture_name(f, &unit)?;
+        }
         match &mut f.spec {
             FixtureSpec::Lookup {
                 function,
@@ -5218,7 +5449,7 @@ pub fn render_harness(
                 enum_values,
                 ..
             } => {
-                let raw_output_id = read_lookup_output_id(&scxml_path)?;
+                let raw_output_id = read_lookup_output_id(&document)?;
                 // Symbol-name SSOT: lower to the exact symbol render_lookup
                 // defines — the bare call-base plus the C11 flat prefix, via
                 // the same two helpers the codegen uses (flat-scope naming rule).
@@ -5232,11 +5463,11 @@ pub fn render_harness(
                 // String-output lookups: derive enum variant names from SCXML
                 // entries so the harness can generate enum-to-string helpers.
                 if output.ty == CanonicalType::String {
-                    *enum_values = read_lookup_enum_values(&scxml_path)?;
+                    *enum_values = read_lookup_enum_values(&document)?;
                 }
             }
             FixtureSpec::Validator { has_state, .. } => {
-                *has_state = read_validator_has_state(&scxml_path)?;
+                *has_state = read_validator_has_state(&document)?;
             }
             FixtureSpec::Condition { function, .. } => {
                 // Symbol-name SSOT: lower the manifest `function` to the
@@ -5256,8 +5487,7 @@ pub fn render_harness(
                 holder,
                 ..
             } => {
-                if let Some(symbols) = read_transform_holder(&scxml_path, &fixture_name, language)?
-                {
+                if let Some(symbols) = read_transform_holder(&document, &fixture_name, language)? {
                     // A holder is driven by a sequence and compared from the
                     // record its update returns — so the oracle is the
                     // stateful section, and every output has a key there.
@@ -5334,42 +5564,51 @@ pub fn render_harness(
                 // printer lowers. A Swift codec printed from its plan holds no element
                 // its encode derives and each byte string and text in its
                 // bounded type, which its `cases` fragment makes.
-                if document_exists(&scxml_path) {
+                if document.exists() {
+                    // Each printer compiles the document the fixture's
+                    // arguments make.
+                    let _arguments = document.scope()?;
                     let options = crate::ForgeCompileOptions::default();
                     let read = match language {
                         Language::Cpp => {
-                            Some(crate::cpp_codec_printed_file(&scxml_path, &[], &options))
+                            Some(crate::cpp_codec_printed_file(&document.path, &[], &options))
                         }
-                        Language::Python => {
-                            Some(crate::python_codec_printed_file(&scxml_path, &[], &options))
-                        }
-                        Language::Swift => {
-                            Some(crate::swift_codec_printed_file(&scxml_path, &[], &options))
-                        }
-                        Language::Kotlin => {
-                            Some(crate::kotlin_codec_printed_file(&scxml_path, &[], &options))
-                        }
+                        Language::Python => Some(crate::python_codec_printed_file(
+                            &document.path,
+                            &[],
+                            &options,
+                        )),
+                        Language::Swift => Some(crate::swift_codec_printed_file(
+                            &document.path,
+                            &[],
+                            &options,
+                        )),
+                        Language::Kotlin => Some(crate::kotlin_codec_printed_file(
+                            &document.path,
+                            &[],
+                            &options,
+                        )),
                         Language::Go => {
                             let options = crate::ForgeCompileOptions {
                                 go_module_prefix: Some(GO_CONFORMANCE_MODULE_PREFIX.to_string()),
                                 ..options
                             };
-                            Some(crate::go_codec_printed_file(&scxml_path, &[], &options))
+                            Some(crate::go_codec_printed_file(&document.path, &[], &options))
                         }
                         Language::C11 => {
-                            Some(crate::c11_codec_printed_file(&scxml_path, &[], &options))
+                            Some(crate::c11_codec_printed_file(&document.path, &[], &options))
                         }
                         Language::Rust => None,
                     };
                     if let Some(read) = read {
                         *printed = read
-                            .map_err(|e| format!("{}: {e:?}", scxml_path.display()))?
+                            .map_err(|e| format!("{}: {e:?}", document.display()))?
                             .unwrap_or(false);
                     }
                 }
-                if document_exists(&scxml_path) {
+                if document.exists() {
                     derive_codec_shape(
-                        &scxml_path,
+                        &document,
                         &fixture_name,
                         fields,
                         cbor,
@@ -5379,11 +5618,11 @@ pub fn render_harness(
                     if *content_line {
                         // A content-line codec imports enums alone, so whether
                         // `Inline` holds it is its own entries' answer.
-                        let model = read_codec_model(&scxml_path, &fixture_name)?;
+                        let model = read_codec_model(&document, &fixture_name)?;
                         *grows = !model.inline_holds_with(|_| true);
                     }
                     if !*cbor && !*content_line {
-                        let model = read_codec_model(&scxml_path, &fixture_name)?;
+                        let model = read_codec_model(&document, &fixture_name)?;
                         // A codec printed from its plan holds each bound in a
                         // type, and its encode refuses nothing of it
                         // (docs/adr/0081 step 4).
@@ -5396,12 +5635,13 @@ pub fn render_harness(
                         // profile only where `Inline` holds every list of it
                         // and of what it holds; otherwise a fragment names the
                         // eager form at the growing profile.
+                        let _arguments = document.scope()?;
                         *grows = !crate::codec_lent_holds_file(
-                            &scxml_path,
+                            &document.path,
                             &[],
                             &crate::ForgeCompileOptions::default(),
                         )
-                        .map_err(|e| format!("{}: {e:?}", scxml_path.display()))?
+                        .map_err(|e| format!("{}: {e:?}", document.display()))?
                         .unwrap_or(true);
                     }
                     // A Kotlin codec printed from its plan, positional or a
@@ -5438,7 +5678,7 @@ pub fn render_harness(
                 // false on those 4 backends (mirrors the rotating
                 // gate-rejection tests in `forge_conformance.rs`).
                 *has_test_vectors = if matches!(language, Language::Rust | Language::C11) {
-                    has_test_vectors_in_file(&scxml_path)?
+                    has_test_vectors_in_file(&document)?
                 } else {
                     false
                 };
@@ -5451,9 +5691,9 @@ pub fn render_harness(
                 may_fail,
                 builds_text,
             } => {
-                *has_test_vectors = has_test_vectors_in_file(&scxml_path)?;
-                *may_fail = read_algorithm_may_fail(&scxml_path, &fixture_name)?;
-                *builds_text = read_algorithm_builds_text(&scxml_path, &fixture_name)?;
+                *has_test_vectors = has_test_vectors_in_file(&document)?;
+                *may_fail = read_algorithm_may_fail(&document, &fixture_name)?;
+                *builds_text = read_algorithm_builds_text(&document, &fixture_name)?;
                 // A record's fields come from its event-schema document, as
                 // this language spells them.
                 // A list's record element too.
@@ -5555,7 +5795,7 @@ pub fn render_harness(
                 // against the fixtures.json helpers dict. Missing in either
                 // direction fails loud here rather than drifting silently into
                 // positional-argument swaps at test compile time.
-                let scxml_helper_names = read_procedure_helper_names(&scxml_path)?;
+                let scxml_helper_names = read_procedure_helper_names(&document)?;
                 for scxml_name in &scxml_helper_names {
                     if !helpers.contains_key(scxml_name) {
                         return Err(format!(
@@ -5589,7 +5829,7 @@ pub fn render_harness(
                 // C11 backend's kind-subset fixture filter
                 // (`c11_supported_kind`) can gate by procedure level
                 // without re-parsing each candidate fixture.
-                *is_l2 = read_procedure_is_l2(&scxml_path)?;
+                *is_l2 = read_procedure_is_l2(&document)?;
             }
             FixtureSpec::Interpolation { symbol, .. } => {
                 // Symbol-name SSOT: derive the exact accessor symbol
@@ -5827,7 +6067,7 @@ mod tests {
         let mut fields = fields.clone();
         let (mut cbor, mut content_line, mut encode_may_fail) = (false, false, false);
         derive_codec_shape(
-            &found.document_path(&root.join("tests/forge/resources")),
+            &found.document(&root.join("tests/forge/resources")),
             fixture,
             &mut fields,
             &mut cbor,
@@ -5901,7 +6141,10 @@ mod tests {
         }];
         let (mut cbor, mut content_line, mut encode_may_fail) = (false, false, false);
         let refusal = derive_codec_shape(
-            &root.join("tests/forge/resources/codec_content_line_records.scxml"),
+            &FixtureDocument {
+                path: root.join("tests/forge/resources/codec_content_line_records.scxml"),
+                arguments: Vec::new(),
+            },
             "codec_content_line_records",
             &mut fields,
             &mut cbor,
@@ -8425,6 +8668,61 @@ mod tests {
         assert!(fixture.contains("union `shape` is derived"), "{fixture}");
     }
 
+    /// Every fixture of the catalog that gives its document arguments runs the
+    /// instance they make and is named for its unit (docs/adr/0166, D6): its
+    /// readers read the instance, and a name or a function of another spelling
+    /// is refused.
+    #[test]
+    fn a_catalog_instance_fixture_runs_its_instance_and_is_named_for_its_unit() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
+            .expect("manifest must load and validate");
+        let resource_dir = root.join("tests/forge/resources");
+        let mut units = Vec::new();
+        for fixture in manifest.fixtures.iter().filter(|f| !f.arguments.is_empty()) {
+            let document = fixture.document(&resource_dir);
+            let unit = document
+                .instance_unit()
+                .unwrap_or_else(|e| panic!("{}: {e}", fixture.name))
+                .unwrap_or_else(|| panic!("{}: given arguments, and no instance", fixture.name));
+            check_instance_fixture_name(fixture, &unit).unwrap_or_else(|e| panic!("{e}"));
+            let text = document
+                .text()
+                .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+            assert!(
+                !text.contains("$E") && text.contains(&unit),
+                "{}: its readers read the generic, not the instance {unit}",
+                fixture.name
+            );
+            units.push(unit);
+        }
+        units.sort();
+        assert_eq!(
+            units,
+            [
+                "orset_entry_T1_En6_uint32",
+                "orset_entry_T1_En6_uint64",
+                "orset_union_T1_En6_uint32B13_merge_entries4",
+                "orset_union_T1_En6_uint64B13_merge_entries1024",
+            ]
+        );
+
+        let union = manifest
+            .fixtures
+            .iter()
+            .find(|f| f.name == "orset_union_t1_en6_uint64_b13_merge_entries1024")
+            .expect("the union at uint64 and 1024 is a fixture");
+        let unit = "orset_union_T1_En6_uint64B13_merge_entries1024";
+        let mut renamed = union.clone();
+        renamed.name = "orset_union_uint64".to_string();
+        assert!(check_instance_fixture_name(&renamed, unit).is_err());
+        let mut called = union.clone();
+        if let FixtureSpec::Algorithm { function, .. } = &mut called.spec {
+            *function = "orset_union".to_string();
+        }
+        assert!(check_instance_fixture_name(&called, unit).is_err());
+    }
+
     /// Oracle cross-check: verify structural integrity between fixtures.json
     /// and numerical_reference.json.
     ///
@@ -8724,6 +9022,15 @@ mod tests {
             let base_dir = scxml_path
                 .parent()
                 .map_or_else(|| resource_dir.clone(), Path::to_path_buf);
+            // The arguments the fixture gives its document, in force for its
+            // compile as the Rust harness's build puts them (docs/adr/0166, D6).
+            let _arguments = match fixture.document(&resource_dir).scope() {
+                Ok(scope) => scope,
+                Err(e) => {
+                    failures.push(format!("{}: arguments: {e}", fixture.name));
+                    continue;
+                }
+            };
             // Read + expand: a fixture using `<sce:use>` must be checked
             // as the author wrote it, not as the parser would see it with
             // the expansion pass skipped.

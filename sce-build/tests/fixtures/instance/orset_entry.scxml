@@ -13,8 +13,8 @@
   orset_union.scxml beside it imports it at its own parameter, as the
   standard union imports the standard entry.
 
-  Read by
-  sce-build/tests/an_instance_is_the_document_its_arguments_make.rs.
+  Read by sce-build/tests/an_instance_is_the_document_its_arguments_make.rs,
+  and run as two instances by tests/forge/conformance/fixtures.json.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="orset_entry" sce:event-name="merge.orset_entry">
   <sce:type-param name="E" of="key"/>

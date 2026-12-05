@@ -149,7 +149,10 @@ endif()
 # Each fixture's document, in the same order: a path under RESOURCE_DIR, or
 # the `sce:std/...` name of a standard document, which `generate` reads from
 # the library it embeds. Asked rather than spelled here, so this build does
-# not know where a fixture's document lives.
+# not know where a fixture's document lives. A fixture that gives a generic
+# arguments runs the instance they make (docs/adr/0166, D6), and its element
+# is the document followed by the flags that give them, `|` between each
+# (`--with-arguments`), which the generation is run with.
 execute_process(
     COMMAND "${SCE_CODEGEN}" list-fixtures
             --manifest "${FIXTURE_MANIFEST}"
@@ -157,6 +160,7 @@ execute_process(
             --language cpp
             --resource-dir "${RESOURCE_DIR}"
             --documents
+            --with-arguments
     OUTPUT_VARIABLE FIXTURE_DOCUMENTS
     OUTPUT_STRIP_TRAILING_WHITESPACE
     RESULT_VARIABLE _documents_rc
@@ -183,13 +187,16 @@ foreach(_fixture_index RANGE ${_fixture_count})
         break()
     endif()
     list(GET FIXTURES ${_fixture_index} fixture)
-    list(GET FIXTURE_DOCUMENTS ${_fixture_index} scxml)
+    list(GET FIXTURE_DOCUMENTS ${_fixture_index} _fixture_entry)
+    string(REPLACE "|" ";" _fixture_arguments "${_fixture_entry}")
+    list(POP_FRONT _fixture_arguments scxml)
     sce_codegen_generation(_FIXTURE
         STEM "${fixture}"
         DOCUMENT "${scxml}"
         OUTPUT_DIR "${GENERATED_DIR}"
         LANGUAGE cpp
         CLAIM SCE_FORGE_CONFORMANCE_CPP_DECLARED_OUTPUTS
+        ARGS ${_fixture_arguments}
         COMMENT "Generating C++ fixture ${fixture}")
     list(APPEND GENERATED_HEADERS ${_FIXTURE_HEADERS})
 endforeach()
