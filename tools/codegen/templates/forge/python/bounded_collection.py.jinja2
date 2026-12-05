@@ -41,24 +41,29 @@
 # generation would reach _GENERATION_RETIRED is retired instead: it is
 # never taken again and counts as taken toward the capacity.
 #
-# Walk (spec line 2633): `first_slot` and `next_slot` name the occupied
-# slots in the order the table is walked, and `walk`, `__iter__`,
-# `for_each` and an algorithm's `<sce:foreach>` over the table follow them.
-{% if ordering_is_insertion %}
-# Under `<sce:ordering>insertion</sce:ordering>` that is the order the
-# entries were inserted in (docs/adr/0154 item 7 of its amendment), kept as
-# an intrusive doubly linked list over the slots, each slot holding the
-# slot filled just before and just after it, the head the oldest and the
-# tail the newest. An insert links its slot at the tail and a remove or an
-# eviction unlinks its slot in O(1), so a slot taken again is walked where
-# its new entry was inserted{% if overflow_is_oldest_wins %}, and an overflow evicts the head{% endif %}. No count
-# orders the slots, so nothing can wrap, and a retired slot is never
-# filled, so it is never linked. The same rule as the Rust runtime's
-# `InsertionOrder` and the C11 runtime's `sce/insertion_order.h`.
+# Walk: `first_slot` and `next_slot` name the occupied slots in the order
+# the table is walked, and `walk`, `__iter__`, `for_each` and an
+# algorithm's `<sce:foreach>` over the table follow them. The table keeps
+# that order as an intrusive doubly linked list over the slots
+# (docs/adr/0154, item 7 of its amendment), each slot holding the slot just
+# before and just after it; a remove or an eviction unlinks its slot in
+# O(1).
+{% if ordering_is_sorted %}
+# Under `<sce:ordering>sorted-by(index-by)</sce:ordering>` that is the
+# ascending order of `{{ index_by_field_snake }}`: an insert links its slot after the
+# last slot whose key is not above its own, found by a search back from the
+# tail, O(n) in the entries held, which CAPACITY bounds, and O(1) for keys
+# inserted in ascending order; entries of equal keys are walked in the order
+# they were inserted in.
 {% else %}
-# Under any ordering but `insertion` that is the order of the slots, and
-# the table keeps no list.
+# Under `<sce:ordering>insertion</sce:ordering>` that is the order the
+# entries were inserted in: an insert links its slot at the tail in O(1), the
+# head is the oldest entry, and a slot taken again is walked where its new
+# entry was inserted{% if overflow_is_oldest_wins %}; an overflow evicts the head{% endif %}.
 {% endif %}
+# No count orders the slots, so nothing can wrap, and a retired slot is
+# never filled, so it is never linked. The same rule as the Rust runtime's
+# `SlotOrder` and the C11 runtime's `sce/slot_order.h`.
 
 from __future__ import annotations
 
@@ -86,11 +91,9 @@ assert CAPACITY < 0xFFFF_FFFF, (
 # The generation of a retired slot, which no entry ever has: a slot freed
 # at the generation before it is retired, never taken again.
 _GENERATION_RETIRED: int = 0xFFFF_FFFF_FFFF_FFFF
-{% if ordering_is_insertion %}
 
-# The link that names no slot in the insertion order.
+# The link that names no slot in the order the table is walked.
 _NO_SLOT: int = -1
-{% endif %}
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -115,7 +118,6 @@ class {{ pascal }}:
     ordering ``{{ ordering }}``, concurrency ``{{ concurrency }}``.
     """
 
-{% if ordering_is_insertion %}
     __slots__ = (
         "_slots",
         "_generation",
@@ -126,24 +128,19 @@ class {{ pascal }}:
         "_order_head",
         "_order_tail",
     )
-{% else %}
-    __slots__ = ("_slots", "_generation", "_occupied", "_count")
-{% endif %}
 
     def __init__(self) -> None:
         self._slots: list[Optional[{{ element_pascal }}]] = [None] * CAPACITY
         self._generation: list[int] = [0] * CAPACITY
         self._occupied: bytearray = bytearray(CAPACITY)
         self._count: int = 0
-{% if ordering_is_insertion %}
-        # For each slot, the slot filled just before and just after it, or
-        # _NO_SLOT; the head is the oldest linked slot and the tail the
-        # newest.
+        # For each slot, the slot just before and just after it in the walk,
+        # or _NO_SLOT; the head is the first linked slot and the tail the
+        # last.
         self._order_prev: list[int] = [_NO_SLOT] * CAPACITY
         self._order_next: list[int] = [_NO_SLOT] * CAPACITY
         self._order_head: int = _NO_SLOT
         self._order_tail: int = _NO_SLOT
-{% endif %}
 
     def _first_free_slot(self) -> Optional[int]:
         """The lowest slot that holds nothing and is not retired.
@@ -167,21 +164,44 @@ class {{ pascal }}:
         if self._generation[slot] != _GENERATION_RETIRED:
             self._generation[slot] += 1
         self._count -= 1
-{% if ordering_is_insertion %}
         self._unlink(slot)
 
-    def _link_newest(self, slot: int) -> None:
-        """Link ``slot``, just filled, at the tail of the insertion order."""
-        self._order_prev[slot] = self._order_tail
-        self._order_next[slot] = _NO_SLOT
-        if self._order_tail == _NO_SLOT:
+    def _link_after(self, slot: int, after: int) -> None:
+        """Link ``slot``, just filled, just after the linked slot ``after``.
+
+        First when ``after`` is ``_NO_SLOT``.
+        """
+        if after == _NO_SLOT:
+            following = self._order_head
             self._order_head = slot
         else:
-            self._order_next[self._order_tail] = slot
-        self._order_tail = slot
+            following = self._order_next[after]
+            self._order_next[after] = slot
+        self._order_prev[slot] = after
+        self._order_next[slot] = following
+        if following == _NO_SLOT:
+            self._order_tail = slot
+        else:
+            self._order_prev[following] = slot
+{% if ordering_is_sorted %}
+
+    def _link_by_key(self, slot: int) -> None:
+        """Link ``slot``, just filled, after the last slot of a key not above its own.
+
+        The search goes back from the tail, and the slot goes first when
+        every linked key is above its own: the walk is in ascending order of
+        ``{{ index_by_field_snake }}``, and an entry of a key already held comes after the
+        entries of that key inserted before it.
+        """
+        key = self._slots[slot].{{ index_by_field_snake }}
+        after = self._order_tail
+        while after != _NO_SLOT and key < self._slots[after].{{ index_by_field_snake }}:
+            after = self._order_prev[after]
+        self._link_after(slot, after)
+{% endif %}
 
     def _unlink(self, slot: int) -> None:
-        """Unlink ``slot``, just emptied, wherever it is in the insertion order.
+        """Unlink ``slot``, just emptied, wherever it is in the order.
 
         Its neighbours become each other's.
         """
@@ -197,42 +217,26 @@ class {{ pascal }}:
             self._order_prev[after] = before
         self._order_prev[slot] = _NO_SLOT
         self._order_next[slot] = _NO_SLOT
-{% else %}
-
-    def _occupied_from(self, start: int) -> Optional[int]:
-        """The lowest occupied slot at or above ``start``, or ``None``."""
-        for slot in range(start, CAPACITY):
-            if self._occupied[slot]:
-                return slot
-        return None
-{% endif %}
 
     def first_slot(self) -> Optional[int]:
         """The slot of the first entry a walk of the table visits.
 
-        ``None`` when the table is empty; otherwise {% if ordering_is_insertion %}the slot of the
-        oldest entry{% else %}the lowest occupied slot{% endif %}.
+        ``None`` when the table is empty; otherwise {% if ordering_is_sorted %}the slot of the
+        entry of the lowest key{% else %}the slot of the oldest entry{% endif %}.
         """
-{% if ordering_is_insertion %}
         return None if self._order_head == _NO_SLOT else self._order_head
-{% else %}
-        return self._occupied_from(0)
-{% endif %}
 
     def next_slot(self, slot: int) -> Optional[int]:
         """The slot a walk of the table visits after the occupied ``slot``.
 
-        ``None`` past the last; otherwise {% if ordering_is_insertion %}the slot of the entry
-        inserted just after its entry{% else %}the next occupied slot above it{% endif %}.
+        ``None`` past the last; otherwise {% if ordering_is_sorted %}the slot of the entry
+        that follows its entry in the order of the key{% else %}the slot of the entry inserted
+        just after its entry{% endif %}.
         """
         if slot < 0 or slot >= CAPACITY:
             return None
-{% if ordering_is_insertion %}
         after = self._order_next[slot]
         return None if after == _NO_SLOT else after
-{% else %}
-        return self._occupied_from(slot + 1)
-{% endif %}
 
     def walk(self) -> Iterator[int]:
         """The occupied slots in the order the table is walked."""
@@ -268,7 +272,7 @@ class {{ pascal }}:
         slot = self._first_free_slot()
 {% if overflow_is_oldest_wins %}
         # <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts
-        # the head of the insertion order, so the loop ends within CAPACITY
+        # the head of the order, the oldest entry, so the loop ends within CAPACITY
         # turns.
         while slot is None and self._order_head != _NO_SLOT:
             self._vacate(self._order_head)
@@ -281,8 +285,10 @@ class {{ pascal }}:
         self._slots[slot] = elem
         self._occupied[slot] = 1
         self._count += 1
-{% if overflow_is_oldest_wins %}
-        self._link_newest(slot)
+{% if ordering_is_sorted %}
+        self._link_by_key(slot)
+{% else %}
+        self._link_after(slot, self._order_tail)
 {% endif %}
         return {{ pascal }}Handle(slot, self._generation[slot])
 

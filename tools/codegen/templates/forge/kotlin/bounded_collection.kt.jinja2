@@ -23,24 +23,28 @@
 //   insert / remove / get / findByIndex (if index-by set) / iter
 //   (via `Iterable<T>` conformance) / len / capacity.
 //
-// Walk (spec line 2633): `firstSlot()` and `nextSlot()` name the occupied
-// slots in the order the table is walked, and `walk()`, the iterator and an
-// algorithm's `<sce:foreach>` over the table follow them.
-{% if ordering_is_insertion %}
-// Under `<sce:ordering>insertion</sce:ordering>` that is the order the
-// entries were inserted in (docs/adr/0154 item 7 of its amendment), kept as
-// an intrusive doubly linked list over the slots, each slot holding the
-// slot filled just before and just after it, the head the oldest and the
-// tail the newest. An insert links its slot at the tail and a remove or an
-// eviction unlinks its slot in O(1), so a slot taken again is walked where
-// its new entry was inserted{% if overflow_is_oldest_wins %}, and an overflow evicts the head{% endif %}. No count
-// orders the slots, so nothing can wrap, and a retired slot is never
-// filled, so it is never linked. The same rule as the Rust runtime's
-// `InsertionOrder` and the C11 runtime's `sce/insertion_order.h`.
+// Walk: `firstSlot()` and `nextSlot()` name the occupied slots in the order
+// the table is walked, and `walk()`, the iterator and an algorithm's
+// `<sce:foreach>` over the table follow them. The table keeps that order as
+// an intrusive doubly linked list over the slots (docs/adr/0154, item 7 of
+// its amendment), each slot holding the slot just before and just after it;
+// a remove or an eviction unlinks its slot in O(1).
+{% if ordering_is_sorted %}
+// Under `<sce:ordering>sorted-by(index-by)</sce:ordering>` that is the
+// ascending order of `{{ index_by_field }}`: an insert links its slot after the
+// last slot whose key is not above its own, found by a search back from the
+// tail, O(n) in the entries held, which CAPACITY bounds, and O(1) for keys
+// inserted in ascending order; entries of equal keys are walked in the order
+// they were inserted in.
 {% else %}
-// Under any ordering but `insertion` that is the order of the slots, and
-// the table keeps no list.
+// Under `<sce:ordering>insertion</sce:ordering>` that is the order the
+// entries were inserted in: an insert links its slot at the tail in O(1), the
+// head is the oldest entry, and a slot taken again is walked where its new
+// entry was inserted{% if overflow_is_oldest_wins %}; an overflow evicts the head{% endif %}.
 {% endif %}
+// No count orders the slots, so nothing can wrap, and a retired slot is
+// never filled, so it is never linked. The same rule as the Rust runtime's
+// `SlotOrder` and the C11 runtime's `sce/slot_order.h`.
 
 @file:Suppress(
     "ClassName",
@@ -98,16 +102,14 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     private val occupied: BooleanArray = BooleanArray(CAPACITY)
     private val generation: LongArray = LongArray(CAPACITY)
     private var count: Int = 0
-{% if ordering_is_insertion %}
-    /// For each slot, the slot filled just before it, or `NO_SLOT`.
+    /// For each slot, the slot just before it in the walk, or `NO_SLOT`.
     private val orderPrev: IntArray = IntArray(CAPACITY) { NO_SLOT }
-    /// For each slot, the slot filled just after it, or `NO_SLOT`.
+    /// For each slot, the slot just after it in the walk, or `NO_SLOT`.
     private val orderNext: IntArray = IntArray(CAPACITY) { NO_SLOT }
-    /// The oldest linked slot, or `NO_SLOT` when none is linked.
+    /// The first linked slot, or `NO_SLOT` when none is linked.
     private var orderHead: Int = NO_SLOT
-    /// The newest linked slot, or `NO_SLOT` when none is linked.
+    /// The last linked slot, or `NO_SLOT` when none is linked.
     private var orderTail: Int = NO_SLOT
-{% endif %}
 
     /// Occupied slot count (spec line 2634).
     fun len(): Int = count
@@ -129,7 +131,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
 {% if overflow_is_oldest_wins %}
         var freeSlot = firstFreeSlot()
         // <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts
-        // the head of the insertion order, moving its slot's generation on
+        // the head of the order, the oldest entry, moving its slot's generation on
         // so a handle to it names nothing, so the loop ends within CAPACITY
         // turns.
         while (freeSlot < 0 && orderHead != NO_SLOT) {
@@ -143,8 +145,10 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         slots[freeSlot] = elem
         occupied[freeSlot] = true
         ++count
-{% if ordering_is_insertion %}
-        linkNewest(freeSlot)
+{% if ordering_is_sorted %}
+        linkByKey(freeSlot)
+{% else %}
+        linkAfter(freeSlot, orderTail)
 {% endif %}
         return {{ pascal }}InsertResult.Ok(
             {{ pascal }}Handle(freeSlot.toUInt(), generationOf(freeSlot))
@@ -208,34 +212,27 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     }
 {% endif %}
     /// The slot of the first entry a walk of the table visits, or `null`
-    /// when the table is empty: {% if ordering_is_insertion %}the slot of the oldest entry{% else %}the lowest occupied slot{% endif %}.
+    /// when the table is empty: {% if ordering_is_sorted %}the slot of the entry of the lowest key{% else %}the slot of the oldest entry{% endif %}.
     fun firstSlot(): UInt? =
-{% if ordering_is_insertion %}
         if (orderHead == NO_SLOT) null else orderHead.toUInt()
-{% else %}
-        occupiedFrom(0)
-{% endif %}
 
     /// The slot a walk of the table visits after the occupied `slot`, or
-    /// `null` past the last: {% if ordering_is_insertion %}the slot of the entry inserted just after its
-    /// entry{% else %}the next occupied slot above it{% endif %}.
+    /// `null` past the last: {% if ordering_is_sorted %}the slot of the entry that follows its entry in
+    /// the order of the key{% else %}the slot of the entry inserted just after its entry{% endif %}.
     fun nextSlot(slot: UInt): UInt? {
         if (slot >= CAPACITY.toUInt()) return null
-{% if ordering_is_insertion %}
         val next = orderNext[slot.toInt()]
         return if (next == NO_SLOT) null else next.toUInt()
-{% else %}
-        return occupiedFrom(slot.toInt() + 1)
-{% endif %}
     }
 
     /// The occupied slots in the order the table is walked (`firstSlot`,
     /// then `nextSlot` until `null`).
     fun walk(): Sequence<UInt> = generateSequence(firstSlot()) { slot -> nextSlot(slot) }
 
-    /// Iterate the entries in the order the table is walked (spec line
-    /// 2633, `walk`){% if ordering_is_insertion %}: the order they were inserted in, so an entry in a
-    /// slot taken again comes where it was inserted{% endif %}.
+    /// Iterate the entries in the order the table is walked (`walk`):
+    /// {% if ordering_is_sorted %}the ascending order of `{{ index_by_field }}`, entries of equal keys in the
+    /// order they were inserted in{% else %}the order they were inserted in, so an entry in a slot taken
+    /// again comes where it was inserted{% endif %}.
     override fun iterator(): Iterator<{{ element_pascal }}> =
         walk().map { slot -> slots[slot.toInt()]!! }.iterator()
 
@@ -261,23 +258,35 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         val gen = generationOf(slotIdx)
         if (gen != GENERATION_RETIRED) generation[slotIdx] = (gen + 1uL).toLong()
         --count
-{% if ordering_is_insertion %}
         unlink(slotIdx)
-{% endif %}
     }
-{% if ordering_is_insertion %}
 
-    /// Link the slot `slotIdx`, just filled, at the tail of the insertion
-    /// order: it is the newest entry.
-    private fun linkNewest(slotIdx: Int) {
-        orderPrev[slotIdx] = orderTail
-        orderNext[slotIdx] = NO_SLOT
-        if (orderTail == NO_SLOT) orderHead = slotIdx else orderNext[orderTail] = slotIdx
-        orderTail = slotIdx
+    /// Link the slot `slotIdx`, just filled, just after the linked slot
+    /// `after`, or first when `after` is `NO_SLOT`.
+    private fun linkAfter(slotIdx: Int, after: Int) {
+        val next = if (after == NO_SLOT) orderHead else orderNext[after]
+        if (after == NO_SLOT) orderHead = slotIdx else orderNext[after] = slotIdx
+        orderPrev[slotIdx] = after
+        orderNext[slotIdx] = next
+        if (next == NO_SLOT) orderTail = slotIdx else orderPrev[next] = slotIdx
     }
+{% if ordering_is_sorted %}
+
+    /// Link the slot `slotIdx`, just filled, after the last linked slot
+    /// whose `{{ index_by_field }}` is not above its own, searching back from the
+    /// tail, or first when every linked key is above it: the walk is in
+    /// ascending order of the key, and an entry of a key already held comes
+    /// after the entries of that key inserted before it.
+    private fun linkByKey(slotIdx: Int) {
+        val key = slots[slotIdx]!!.{{ index_by_field }}{{ sort_key_suffix }}
+        var after = orderTail
+        while (after != NO_SLOT && key < slots[after]!!.{{ index_by_field }}{{ sort_key_suffix }}) after = orderPrev[after]
+        linkAfter(slotIdx, after)
+    }
+{% endif %}
 
     /// Unlink the slot `slotIdx`, just emptied, wherever it is in the
-    /// insertion order: its neighbours become each other's.
+    /// order: its neighbours become each other's.
     private fun unlink(slotIdx: Int) {
         val before = orderPrev[slotIdx]
         val after = orderNext[slotIdx]
@@ -291,14 +300,4 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         /// The link that names no slot.
         const val NO_SLOT: Int = -1
     }
-{% else %}
-
-    /// The lowest occupied slot at or above `start`, or `null`.
-    private fun occupiedFrom(start: Int): UInt? {
-        for (slotIdx in start until CAPACITY) {
-            if (occupied[slotIdx]) return slotIdx.toUInt()
-        }
-        return null
-    }
-{% endif %}
 }

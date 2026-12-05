@@ -37,26 +37,30 @@
 // instead: it is never taken again and counts as taken toward the
 // capacity.
 //
-// Walk (spec line 2633): FirstSlot and NextSlot name the occupied slots in
-// the order the table is walked, and ForEach and an algorithm's
-// <sce:foreach> over the table follow them.
-{% if ordering_is_insertion %}
-// Under <sce:ordering>insertion</sce:ordering> that is the order the
-// entries were inserted in (docs/adr/0154 item 7 of its amendment), kept
-// as an intrusive doubly linked list over the slots, each slot holding the
-// slot filled just before and just after it, the head the oldest and the
-// tail the newest. Insert links its slot at the tail and Remove and an
-// eviction unlink their slot in O(1), so a slot taken again is walked
-// where its new entry was inserted{% if overflow_is_oldest_wins %}, and an overflow evicts the head{% endif %}. No
-// count orders the slots, so nothing can wrap, and a retired slot is never
-// filled, so it is never linked. A link holds the slot's number plus one
-// and 0 names no slot, so the zero value of the table is an empty order,
-// as it is an empty table. The same rule as the Rust runtime's
-// InsertionOrder and the C11 runtime's sce/insertion_order.h.
+// Walk: FirstSlot and NextSlot name the occupied slots in the order the
+// table is walked, and ForEach and an algorithm's <sce:foreach> over the
+// table follow them. The table keeps that order as an intrusive doubly
+// linked list over the slots (docs/adr/0154, item 7 of its amendment), each
+// slot holding the slot just before and just after it; Remove and an
+// eviction unlink their slot in O(1).
+{% if ordering_is_sorted %}
+// Under <sce:ordering>sorted-by(index-by)</sce:ordering> that is the
+// ascending order of {{ index_by_field_pascal }}: Insert links its slot after the last slot
+// whose key is not above its own, found by a search back from the tail,
+// O(n) in the entries held, which the capacity bounds, and O(1) for keys
+// inserted in ascending order; entries of equal keys are walked in the
+// order they were inserted in.
 {% else %}
-// Under any ordering but insertion that is the order of the slots, and
-// the table keeps no list.
+// Under <sce:ordering>insertion</sce:ordering> that is the order the
+// entries were inserted in: Insert links its slot at the tail in O(1), the
+// head is the oldest entry, and a slot taken again is walked where its new
+// entry was inserted{% if overflow_is_oldest_wins %}; an overflow evicts the head{% endif %}.
 {% endif %}
+// No count orders the slots, so nothing can wrap, and a retired slot is
+// never filled, so it is never linked. A link holds the slot's number plus
+// one and 0 names no slot, so the zero value of the table is an empty
+// order, as it is an empty table. The same rule as the Rust runtime's
+// SlotOrder and the C11 runtime's sce/slot_order.h.
 
 package {{ package }}
 
@@ -123,16 +127,14 @@ type {{ pascal }} struct {
 	generation [{{ pascal }}Capacity]uint64
 	occupied   [{{ pascal }}Capacity]bool
 	count      int
-{% if ordering_is_insertion %}
 
-	// orderPrev and orderNext hold, for each slot, the slot filled just
-	// before and just after it (number plus one, 0 for none); orderHead is
-	// the oldest linked slot and orderTail the newest, alike.
+	// orderPrev and orderNext hold, for each slot, the slot just before and
+	// just after it in the walk (number plus one, 0 for none); orderHead is
+	// the first linked slot and orderTail the last, alike.
 	orderPrev [{{ pascal }}Capacity]uint32
 	orderNext [{{ pascal }}Capacity]uint32
 	orderHead uint32
 	orderTail uint32
-{% endif %}
 }
 
 // New{{ pascal }} returns a zero-initialized bounded-collection.
@@ -173,28 +175,48 @@ func (t *{{ pascal }}) vacate(slot int) {
 		t.generation[slot]++
 	}
 	t.count--
-{% if ordering_is_insertion %}
 	t.unlink(slot)
-{% endif %}
 }
-{% if ordering_is_insertion %}
 
-// linkNewest links the slot, just filled, at the tail of the insertion
-// order: it is the newest entry.
-func (t *{{ pascal }}) linkNewest(slot int) {
+// linkAfter links the slot, just filled, just after the linked slot whose
+// link is after (its number plus one), or first when after is 0.
+func (t *{{ pascal }}) linkAfter(slot int, after uint32) {
 	link := uint32(slot) + 1
-	t.orderPrev[slot] = t.orderTail
-	t.orderNext[slot] = 0
-	if t.orderTail == 0 {
+	var next uint32
+	if after == 0 {
+		next = t.orderHead
 		t.orderHead = link
 	} else {
-		t.orderNext[t.orderTail-1] = link
+		next = t.orderNext[after-1]
+		t.orderNext[after-1] = link
 	}
-	t.orderTail = link
+	t.orderPrev[slot] = after
+	t.orderNext[slot] = next
+	if next == 0 {
+		t.orderTail = link
+	} else {
+		t.orderPrev[next-1] = link
+	}
 }
+{% if ordering_is_sorted %}
 
-// unlink takes the slot, just emptied, out of the insertion order
-// wherever it is: its neighbours become each other's.
+// linkByKey links the slot, just filled, after the last linked slot whose
+// {{ index_by_field_pascal }} is not above its own, searching back from the tail, or first
+// when every linked key is above it: the walk is in ascending order of the
+// key, and an entry of a key already held comes after the entries of that
+// key inserted before it.
+func (t *{{ pascal }}) linkByKey(slot int) {
+	key := t.slots[slot].{{ index_by_field_pascal }}{% if index_by_accessor %}(){% endif %}
+	after := t.orderTail
+	for after != 0 && key < t.slots[after-1].{{ index_by_field_pascal }}{% if index_by_accessor %}(){% endif %} {
+		after = t.orderPrev[after-1]
+	}
+	t.linkAfter(slot, after)
+}
+{% endif %}
+
+// unlink takes the slot, just emptied, out of the order wherever it is:
+// its neighbours become each other's.
 func (t *{{ pascal }}) unlink(slot int) {
 	before, after := t.orderPrev[slot], t.orderNext[slot]
 	if before == 0 {
@@ -211,56 +233,36 @@ func (t *{{ pascal }}) unlink(slot int) {
 	t.orderNext[slot] = 0
 }
 
-// oldestSlot is the head of the insertion order, the slot of the entry
-// inserted longest ago and still held, or -1 when the table is empty.
+{% if overflow_is_oldest_wins %}
+// oldestSlot is the head of the order, the slot of the entry inserted
+// longest ago and still held, or -1 when the table is empty.
 func (t *{{ pascal }}) oldestSlot() int {
 	return int(t.orderHead) - 1
 }
-{% endif %}
 
+{% endif %}
 // FirstSlot is the slot of the first entry a walk of the table visits,
-// and false when the table is empty: {% if ordering_is_insertion %}the slot of the oldest entry{% else %}the lowest occupied slot{% endif %}.
+// and false when the table is empty: {% if ordering_is_sorted %}the slot of the entry of the lowest key{% else %}the slot of the oldest entry{% endif %}.
 func (t *{{ pascal }}) FirstSlot() (uint32, bool) {
-{% if ordering_is_insertion %}
 	if t.orderHead == 0 {
 		return 0, false
 	}
 	return t.orderHead - 1, true
-{% else %}
-	return t.occupiedFrom(0)
-{% endif %}
 }
 
 // NextSlot is the slot a walk of the table visits after the occupied
-// slot, and false past the last: {% if ordering_is_insertion %}the slot of the entry inserted just after
-// its entry{% else %}the next occupied slot above it{% endif %}.
+// slot, and false past the last: {% if ordering_is_sorted %}the slot of the entry that follows its entry
+// in the order of the key{% else %}the slot of the entry inserted just after its entry{% endif %}.
 func (t *{{ pascal }}) NextSlot(slot uint32) (uint32, bool) {
 	if slot >= {{ pascal }}Capacity {
 		return 0, false
 	}
-{% if ordering_is_insertion %}
 	next := t.orderNext[slot]
 	if next == 0 {
 		return 0, false
 	}
 	return next - 1, true
-{% else %}
-	return t.occupiedFrom(slot + 1)
-{% endif %}
 }
-{% if not ordering_is_insertion %}
-
-// occupiedFrom is the lowest occupied slot at or above start, and false
-// when there is none.
-func (t *{{ pascal }}) occupiedFrom(start uint32) (uint32, bool) {
-	for slot := start; slot < {{ pascal }}Capacity; slot++ {
-		if t.occupied[slot] {
-			return slot, true
-		}
-	}
-	return 0, false
-}
-{% endif %}
 
 // Insert (spec line 2629). Takes the lowest slot that is free and not
 // retired; the generation is not moved on by an insert, so the handle
@@ -275,7 +277,7 @@ func (t *{{ pascal }}) Insert(elem {{ element_qualified }}) ({{ pascal }}Handle,
 	slot := t.firstFreeSlot()
 {% if overflow_is_oldest_wins %}
 	// <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts the
-	// head of the insertion order, so the loop ends within the capacity's
+	// head of the order, the oldest entry, so the loop ends within the capacity's
 	// turns.
 	for slot < 0 {
 		oldest := t.oldestSlot()
@@ -294,8 +296,10 @@ func (t *{{ pascal }}) Insert(elem {{ element_qualified }}) ({{ pascal }}Handle,
 	t.slots[slot] = elem
 	t.occupied[slot] = true
 	t.count++
-{% if ordering_is_insertion %}
-	t.linkNewest(slot)
+{% if ordering_is_sorted %}
+	t.linkByKey(slot)
+{% else %}
+	t.linkAfter(slot, t.orderTail)
 {% endif %}
 	return New{{ pascal }}Handle(uint32(slot), t.generation[slot]), nil
 }
@@ -374,8 +378,8 @@ func (t *{{ pascal }}) FindByIndex(key {{ index_by_go_type }}) ({{ pascal }}Hand
 {% endif %}
 
 // ForEach (spec line 2633). Invokes fn once per entry in the order the
-// table is walked (FirstSlot, then NextSlot){% if ordering_is_insertion %}: the order the entries were
-// inserted in{% endif %}. The element is passed by value; the callback cannot
+// table is walked (FirstSlot, then NextSlot): {% if ordering_is_sorted %}the ascending order of
+// {{ index_by_field_pascal }}{% else %}the order the entries were inserted in{% endif %}. The element is passed by value; the callback cannot
 // mutate the underlying slot through this argument.
 func (t *{{ pascal }}) ForEach(fn func({{ element_qualified }})) {
 	for slot, ok := t.FirstSlot(); ok; slot, ok = t.NextSlot(slot) {

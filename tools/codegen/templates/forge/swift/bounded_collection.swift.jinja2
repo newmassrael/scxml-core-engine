@@ -21,18 +21,21 @@
 //
 // Walk: `firstSlot()` and `nextSlot(after:)` name the occupied slots in the order the collection is
 // walked, and `walk()`, iteration and an algorithm's `<sce:foreach>` over the collection follow them.
-{% if ordering_is_insertion %}
-// Under `<sce:ordering>insertion</sce:ordering>` that is the order the entries were inserted in
-// (docs/adr/0154 item 7 of its amendment), kept as an intrusive doubly linked list over the slots, each
-// slot holding the slot filled just before and just after it, the head the oldest and the tail the
-// newest. An insert links its slot at the tail and a remove or an eviction unlinks its slot in O(1), so
-// a slot taken again is walked where its new entry was inserted{% if overflow_is_oldest_wins %}, and an overflow evicts the head{% endif %}.
-// No count orders the slots, so nothing can wrap, and a retired slot is never filled, so it is never
-// linked. The same rule as the Rust runtime's `InsertionOrder` and the C11 runtime's
-// `sce/insertion_order.h`.
+// The collection keeps that order as an intrusive doubly linked list over the slots (docs/adr/0154,
+// item 7 of its amendment), each slot holding the slot just before and just after it; a remove or an
+// eviction unlinks its slot in O(1).
+{% if ordering_is_sorted %}
+// Under `<sce:ordering>sorted-by(index-by)</sce:ordering>` that is the ascending order of
+// `{{ index_by_field }}`: an insert links its slot after the last slot whose key is not above its own, found
+// by a search back from the tail, O(n) in the entries held, which the capacity bounds, and O(1) for
+// keys inserted in ascending order; entries of equal keys are walked in the order they were inserted in.
 {% else %}
-// Under any ordering but `insertion` that is the order of the slots, and the collection keeps no list.
+// Under `<sce:ordering>insertion</sce:ordering>` that is the order the entries were inserted in: an
+// insert links its slot at the tail in O(1), the head is the oldest entry, and a slot taken again is
+// walked where its new entry was inserted{% if overflow_is_oldest_wins %}; an overflow evicts the head{% endif %}.
 {% endif %}
+// No count orders the slots, so nothing can wrap, and a retired slot is never filled, so it is never
+// linked. The same rule as the Rust runtime's `SlotOrder` and the C11 runtime's `sce/slot_order.h`.
 {% if swift_extern_imports %}
 
 {% for line in swift_extern_imports %}
@@ -78,19 +81,17 @@ public struct {{ pascal }}: Sequence, Sendable {
     private var occupied: [Bool] = Array(repeating: false, count: {{ pascal }}.capacity)
     private var generations: [UInt64] = Array(repeating: 0, count: {{ pascal }}.capacity)
     private var count: Int = 0
-{% if ordering_is_insertion %}
-    /// For each slot, the slot filled just before it, or `noSlot`.
+    /// For each slot, the slot just before it in the walk, or `noSlot`.
     private var orderPrev: [Int] = Array(repeating: {{ pascal }}.noSlot, count: {{ pascal }}.capacity)
-    /// For each slot, the slot filled just after it, or `noSlot`.
+    /// For each slot, the slot just after it in the walk, or `noSlot`.
     private var orderNext: [Int] = Array(repeating: {{ pascal }}.noSlot, count: {{ pascal }}.capacity)
-    /// The oldest linked slot, or `noSlot` when none is linked.
+    /// The first linked slot, or `noSlot` when none is linked.
     private var orderHead: Int = {{ pascal }}.noSlot
-    /// The newest linked slot, or `noSlot` when none is linked.
+    /// The last linked slot, or `noSlot` when none is linked.
     private var orderTail: Int = {{ pascal }}.noSlot
 
     /// The link that names no slot.
     private static let noSlot: Int = -1
-{% endif %}
 
     public init() {}
 
@@ -105,13 +106,13 @@ public struct {{ pascal }}: Sequence, Sendable {
 
     /// Inserts `element`. The lowest slot that is free and not retired is taken when there is one.
     /// When none is the insert is `full`{% if overflow_is_oldest_wins %}, except under `oldest-wins`, which
-    /// evicts the oldest entry, the head of the insertion order (the one inserted longest ago and still
+    /// evicts the oldest entry, the head of the order (the one inserted longest ago and still
     /// held), and takes its slot. An eviction that retires the slot evicts the next oldest, and only a
     /// collection whose every slot is retired answers `full`{% endif %}.
     public mutating func insert(_ element: {{ element_pascal }}) -> {{ pascal }}InsertResult {
 {% if overflow_is_oldest_wins %}
         var free = firstFreeSlot()
-        // Each turn evicts the head of the insertion order, so the loop ends within the capacity's turns.
+        // Each turn evicts the head of the order, the oldest entry, so the loop ends within the capacity's turns.
         while free == nil, orderHead != Self.noSlot {
             vacate(orderHead)
             free = firstFreeSlot()
@@ -125,8 +126,10 @@ public struct {{ pascal }}: Sequence, Sendable {
         slots[slot] = element
         occupied[slot] = true
         count += 1
-{% if ordering_is_insertion %}
-        linkNewest(slot)
+{% if ordering_is_sorted %}
+        linkByKey(slot)
+{% else %}
+        link(slot, after: orderTail)
 {% endif %}
         return .ok({{ pascal }}Handle(slot: UInt32(slot), generation: generations[slot]))
     }
@@ -148,26 +151,46 @@ public struct {{ pascal }}: Sequence, Sendable {
             generations[index] += 1
         }
         count -= 1
-{% if ordering_is_insertion %}
         unlink(index)
-{% endif %}
     }
-{% if ordering_is_insertion %}
 
-    /// Links the slot `index`, just filled, at the tail of the insertion order: it is the newest entry.
-    private mutating func linkNewest(_ index: Int) {
-        orderPrev[index] = orderTail
-        orderNext[index] = Self.noSlot
-        if orderTail == Self.noSlot {
+    /// Links the slot `index`, just filled, just after the linked slot `after`, or first when `after` is
+    /// `noSlot`.
+    private mutating func link(_ index: Int, after: Int) {
+        let next: Int
+        if after == Self.noSlot {
+            next = orderHead
             orderHead = index
         } else {
-            orderNext[orderTail] = index
+            next = orderNext[after]
+            orderNext[after] = index
         }
-        orderTail = index
+        orderPrev[index] = after
+        orderNext[index] = next
+        if next == Self.noSlot {
+            orderTail = index
+        } else {
+            orderPrev[next] = index
+        }
     }
+{% if ordering_is_sorted %}
 
-    /// Unlinks the slot `index`, just emptied, wherever it is in the insertion order: its neighbours
-    /// become each other's.
+    /// Links the slot `index`, just filled, after the last linked slot whose `{{ index_by_field }}` is not above
+    /// its own, searching back from the tail, or first when every linked key is above it: the walk is in
+    /// ascending order of the key, and an entry of a key already held comes after the entries of that key
+    /// inserted before it.
+    private mutating func linkByKey(_ index: Int) {
+        let key = slots[index]!.{{ index_by_field }}{{ sort_key_suffix }}
+        var after = orderTail
+        while after != Self.noSlot, key < slots[after]!.{{ index_by_field }}{{ sort_key_suffix }} {
+            after = orderPrev[after]
+        }
+        link(index, after: after)
+    }
+{% endif %}
+
+    /// Unlinks the slot `index`, just emptied, wherever it is in the order: its neighbours become each
+    /// other's.
     private mutating func unlink(_ index: Int) {
         let before = orderPrev[index]
         let after = orderNext[index]
@@ -184,38 +207,20 @@ public struct {{ pascal }}: Sequence, Sendable {
         orderPrev[index] = Self.noSlot
         orderNext[index] = Self.noSlot
     }
-{% else %}
 
-    /// The lowest occupied slot at or above `start`, or `nil`.
-    private func firstOccupied(from start: Int) -> UInt32? {
-        for index in start..<Self.capacity where occupied[index] {
-            return UInt32(index)
-        }
-        return nil
-    }
-{% endif %}
-
-    /// The slot of the first entry a walk of the collection visits, or `nil` when it is empty: {% if ordering_is_insertion %}the
-    /// slot of the oldest entry{% else %}the lowest occupied slot{% endif %}.
+    /// The slot of the first entry a walk of the collection visits, or `nil` when it is empty: {% if ordering_is_sorted %}the
+    /// slot of the entry of the lowest key{% else %}the slot of the oldest entry{% endif %}.
     public func firstSlot() -> UInt32? {
-{% if ordering_is_insertion %}
         orderHead == Self.noSlot ? nil : UInt32(orderHead)
-{% else %}
-        firstOccupied(from: 0)
-{% endif %}
     }
 
     /// The slot a walk of the collection visits after the occupied `slot`, or `nil` past the last:
-    /// {% if ordering_is_insertion %}the slot of the entry inserted just after its entry{% else %}the next occupied slot above it{% endif %}.
+    /// {% if ordering_is_sorted %}the slot of the entry that follows its entry in the order of the key{% else %}the slot of the entry inserted just after its entry{% endif %}.
     public func nextSlot(after slot: UInt32) -> UInt32? {
         let index = Int(slot)
         guard index < Self.capacity else { return nil }
-{% if ordering_is_insertion %}
         let next = orderNext[index]
         return next == Self.noSlot ? nil : UInt32(next)
-{% else %}
-        return firstOccupied(from: index + 1)
-{% endif %}
     }
 
     /// The occupied slots in the order the collection is walked (`firstSlot()`, then
@@ -273,7 +278,8 @@ public struct {{ pascal }}: Sequence, Sendable {
     }
 {% endif %}
 
-    /// The entries in the order the collection is walked (`walk()`){% if ordering_is_insertion %}: the order they were inserted in,
+    /// The entries in the order the collection is walked (`walk()`): {% if ordering_is_sorted %}the ascending order of
+    /// `{{ index_by_field }}`, entries of equal keys in the order they were inserted in{% else %}the order they were inserted in,
     /// so an entry in a slot taken again comes where it was inserted{% endif %}.
     public func makeIterator() -> AnyIterator<{{ element_pascal }}> {
         let snapshot = self

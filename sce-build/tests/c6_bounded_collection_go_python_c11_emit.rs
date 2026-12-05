@@ -170,10 +170,10 @@ fn c11_happy_compile_const_no_index_by() {
         .contains("typedef struct {\n    subscription_entry_t slots[LOCAL_SUB_TABLE_CAPACITY];"));
     assert!(code.contains("uint64_t generation[LOCAL_SUB_TABLE_CAPACITY];"));
     assert!(code.contains("uint32_t bitmap[LOCAL_SUB_TABLE_BITMAP_WORDS];"));
-    // The default ordering is `insertion`, so the table holds its insertion
-    // order after its count (docs/adr/0154, item 7 of its amendment).
+    // The table holds the order it is walked in after its count, under
+    // every ordering (docs/adr/0154, item 7 of its amendment).
     assert!(code.contains(
-        "uint32_t count;\n    sce_insertion_link_t order_link[LOCAL_SUB_TABLE_CAPACITY];\n    sce_insertion_order_t order;\n} local_sub_table_t;"
+        "uint32_t count;\n    sce_slot_order_link_t order_link[LOCAL_SUB_TABLE_CAPACITY];\n    sce_slot_order_t order;\n} local_sub_table_t;"
     ));
 
     // Operations contract (spec line 2592 snake_case API).
@@ -249,14 +249,12 @@ fn c11_overflow_reject_emits_err_return() {
     // order and walks it (docs/adr/0154, item 7 of its amendment), but a
     // reject table evicts nothing.
     assert!(
-        code.contains("sce_insertion_order_push_newest(&self->order, self->order_link, slot);")
-            && code.contains("sce_insertion_order_unlink(&self->order, self->order_link, slot);"),
+        code.contains("sce_slot_order_push_last(&self->order, self->order_link, slot);")
+            && code.contains("sce_slot_order_unlink(&self->order, self->order_link, slot);"),
         "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
     );
     assert!(
-        code.contains(
-            "    const uint32_t next = sce_insertion_order_after(self->order_link, slot);\n"
-        ),
+        code.contains("    const uint32_t next = sce_slot_order_after(self->order_link, slot);\n"),
         "an insertion-ordered table walks its insertion order; got:\n{code}"
     );
     assert!(
@@ -271,9 +269,11 @@ fn c11_overflow_reject_emits_err_return() {
 }
 
 #[test]
-fn c11_sorted_ordering_keeps_no_insertion_order() {
-    // Under any ordering but `insertion` the walk is the order of the slots,
-    // and the table keeps no list (docs/adr/0154, item 7 of its amendment).
+fn c11_sorted_ordering_links_each_entry_by_its_key() {
+    // Under `sorted-by(index-by)` the table keeps its entries in the
+    // ascending order of the index field, ties in insertion order, in the
+    // runtime's `sce/slot_order.h` list an insertion-ordered table keeps,
+    // and walks that list (docs/adr/0154, item 7 of its amendment).
     let codec = codec_doc("subscription_entry");
     let bc = bc_doc(
         "local_sub_table",
@@ -290,13 +290,20 @@ fn c11_sorted_ordering_keeps_no_insertion_order() {
     );
 
     assert!(
-        !code.contains("sce_insertion_order")
-            && code.contains("uint32_t count;\n} local_sub_table_t;"),
-        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+        code.contains(
+            "    sce_slot_order_insert_ordered(&self->order, self->order_link, slot,\n                                  local_sub_table_key_stays_before_, self);\n"
+        ) && !code.contains("sce_slot_order_push_last("),
+        "a sorted table links an entry by its key, not after the last; got:\n{code}"
     );
     assert!(
-        code.contains("    return local_sub_table_occupied_from_(self, slot + 1u);\n"),
-        "a table not ordered by insertion walks its slots in order; got:\n{code}"
+        code.contains(
+            "    return !(self->slots[slot].key_expr_id < self->slots[other].key_expr_id);\n"
+        ),
+        "a sorted table links an entry after every entry whose key is not above its own; got:\n{code}"
+    );
+    assert!(
+        code.contains("    const uint32_t next = sce_slot_order_after(self->order_link, slot);\n"),
+        "a sorted table walks its list; got:\n{code}"
     );
 }
 
@@ -318,22 +325,22 @@ fn c11_overflow_oldest_wins_evicts() {
     );
 
     // The entries' insertion order is the C11 runtime's
-    // `sce/insertion_order.h` over links the table holds: an insert links
+    // `sce/slot_order.h` over links the table holds: an insert links
     // at the tail, a vacate unlinks, and an overflow evicts the head
     // (docs/adr/0154, item 7 of its amendment).
     assert!(
-        code.contains("#include <sce/insertion_order.h>")
-            && code.contains("sce_insertion_link_t order_link[LOCAL_SUB_TABLE_CAPACITY];")
-            && code.contains("sce_insertion_order_init(&self->order, self->order_link,"),
+        code.contains("#include <sce/slot_order.h>")
+            && code.contains("sce_slot_order_link_t order_link[LOCAL_SUB_TABLE_CAPACITY];")
+            && code.contains("sce_slot_order_init(&self->order, self->order_link,"),
         "oldest-wins must hold and initialise an insertion order; got:\n{code}"
     );
     assert!(
-        code.contains("sce_insertion_order_push_newest(&self->order, self->order_link, slot);")
-            && code.contains("sce_insertion_order_unlink(&self->order, self->order_link, slot);"),
+        code.contains("sce_slot_order_push_last(&self->order, self->order_link, slot);")
+            && code.contains("sce_slot_order_unlink(&self->order, self->order_link, slot);"),
         "take must link its slot and vacate unlink it; got:\n{code}"
     );
     assert!(
-        code.contains("uint32_t oldest = sce_insertion_order_oldest(&self->order);"),
+        code.contains("uint32_t oldest = sce_slot_order_first(&self->order);"),
         "oldest-wins must evict the head of the insertion order; got:\n{code}"
     );
     assert!(
@@ -493,7 +500,7 @@ fn go_overflow_reject_emits_err_return() {
     // order and walks it (docs/adr/0154, item 7 of its amendment), but a
     // reject table evicts nothing.
     assert!(
-        code.contains("\tt.linkNewest(slot)\n") && code.contains("\tt.unlink(slot)\n"),
+        code.contains("\tt.linkAfter(slot, t.orderTail)\n") && code.contains("\tt.unlink(slot)\n"),
         "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
     );
     assert!(
@@ -507,9 +514,11 @@ fn go_overflow_reject_emits_err_return() {
 }
 
 #[test]
-fn go_sorted_ordering_keeps_no_insertion_order() {
-    // Under any ordering but `insertion` the walk is the order of the slots,
-    // and the table keeps no list (docs/adr/0154, item 7 of its amendment).
+fn go_sorted_ordering_links_each_entry_by_its_key() {
+    // Under `sorted-by(index-by)` the table keeps its entries in the
+    // ascending order of the index field, ties in insertion order, in the
+    // list an insertion-ordered table keeps, and walks that list
+    // (docs/adr/0154, item 7 of its amendment).
     let codec = codec_doc("subscription_entry");
     let bc = bc_doc(
         "local_sub_table",
@@ -526,12 +535,20 @@ fn go_sorted_ordering_keeps_no_insertion_order() {
     );
 
     assert!(
-        !code.contains("orderNext") && !code.contains("linkNewest"),
-        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+        code.contains("\tt.linkByKey(slot)\n")
+            && !code.contains("\tt.linkAfter(slot, t.orderTail)\n"),
+        "a sorted table links an entry by its key, not after the last; got:\n{code}"
     );
     assert!(
-        code.contains("\treturn t.occupiedFrom(slot + 1)\n"),
-        "a table not ordered by insertion walks its slots in order; got:\n{code}"
+        code.contains("\tkey := t.slots[slot].KeyExprId()\n")
+            && code.contains(
+                "\tfor after != 0 && key < t.slots[after-1].KeyExprId() {\n\t\tafter = t.orderPrev[after-1]\n"
+            ),
+        "a sorted table links an entry after every entry whose key is not above its own; got:\n{code}"
+    );
+    assert!(
+        code.contains("\tnext := t.orderNext[slot]\n"),
+        "a sorted table walks its list; got:\n{code}"
     );
 }
 
@@ -559,7 +576,7 @@ fn go_overflow_oldest_wins_evicts() {
     // The entries' insertion order is an intrusive doubly linked list over
     // the slots (docs/adr/0154, item 7 of its amendment).
     assert!(
-        code.contains("\tt.linkNewest(slot)\n") && code.contains("\tt.unlink(slot)\n"),
+        code.contains("\tt.linkAfter(slot, t.orderTail)\n") && code.contains("\tt.unlink(slot)\n"),
         "Insert must link its slot and vacate unlink it; got:\n{code}"
     );
     // The slot an eviction frees is taken, with a nil error.
@@ -666,8 +683,8 @@ fn python_happy_compile_const_no_index_by() {
 
     // Class scaffolding.
     assert!(code.contains("class LocalSubTable:"));
-    // The default ordering is `insertion`, so the table holds its insertion
-    // order too (docs/adr/0154, item 7 of its amendment).
+    // The table holds the order it is walked in too, under every ordering
+    // (docs/adr/0154, item 7 of its amendment).
     assert!(code.contains(
         "    __slots__ = (\n        \"_slots\",\n        \"_generation\",\n        \"_occupied\",\n        \"_count\",\n        \"_order_prev\",\n        \"_order_next\",\n        \"_order_head\",\n        \"_order_tail\",\n    )"
     ));
@@ -744,7 +761,7 @@ fn python_overflow_reject_returns_none() {
     // order and walks it (docs/adr/0154, item 7 of its amendment), but a
     // reject table evicts nothing.
     assert!(
-        code.contains("        self._link_newest(slot)\n")
+        code.contains("        self._link_after(slot, self._order_tail)\n")
             && code.contains("        self._unlink(slot)\n"),
         "an insertion-ordered table keeps its insertion order under any policy; got:\n{code}"
     );
@@ -759,9 +776,11 @@ fn python_overflow_reject_returns_none() {
 }
 
 #[test]
-fn python_sorted_ordering_keeps_no_insertion_order() {
-    // Under any ordering but `insertion` the walk is the order of the slots,
-    // and the table keeps no list (docs/adr/0154, item 7 of its amendment).
+fn python_sorted_ordering_links_each_entry_by_its_key() {
+    // Under `sorted-by(index-by)` the table keeps its entries in the
+    // ascending order of the index field, ties in insertion order, in the
+    // list an insertion-ordered table keeps, and walks that list
+    // (docs/adr/0154, item 7 of its amendment).
     let codec = codec_doc("subscription_entry");
     let bc = bc_doc(
         "local_sub_table",
@@ -778,13 +797,20 @@ fn python_sorted_ordering_keeps_no_insertion_order() {
     );
 
     assert!(
-        !code.contains("_order_head") && !code.contains("_link_newest"),
-        "a table not ordered by insertion keeps no insertion order; got:\n{code}"
+        code.contains("        self._link_by_key(slot)\n")
+            && !code.contains("        self._link_after(slot, self._order_tail)\n"),
+        "a sorted table links an entry by its key, not after the last; got:\n{code}"
     );
-    assert!(code.contains("__slots__ = (\"_slots\", \"_generation\", \"_occupied\", \"_count\")"));
     assert!(
-        code.contains("        return self._occupied_from(slot + 1)\n"),
-        "a table not ordered by insertion walks its slots in order; got:\n{code}"
+        code.contains("        key = self._slots[slot].key_expr_id\n")
+            && code.contains(
+                "        while after != _NO_SLOT and key < self._slots[after].key_expr_id:\n            after = self._order_prev[after]\n"
+            ),
+        "a sorted table links an entry after every entry whose key is not above its own; got:\n{code}"
+    );
+    assert!(
+        code.contains("        after = self._order_next[slot]\n"),
+        "a sorted table walks its list; got:\n{code}"
     );
 }
 
@@ -808,7 +834,7 @@ fn python_overflow_oldest_wins_evicts() {
     // The entries' insertion order is an intrusive doubly linked list over
     // the slots (docs/adr/0154, item 7 of its amendment).
     assert!(
-        code.contains("        self._link_newest(slot)\n")
+        code.contains("        self._link_after(slot, self._order_tail)\n")
             && code.contains("        self._unlink(slot)\n"),
         "insert must link its slot and _vacate unlink it; got:\n{code}"
     );
