@@ -1107,6 +1107,33 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AUnionCrossesACallOfA
     std::filesystem::remove_all(dir, ec);
 }
 
+// docs/adr/0157, D4: an append that declares what it does when its list is full, the
+// Interpreter the reference for what it does while no generated lane lowers one. Its
+// documents and scenarios stand under `sce-build/tests/fixtures/append_policy/`, outside
+// the directory every lane replays, until the ring an evict-oldest append holds its list
+// in lands on each lane: refuse and drop-newest leaving a full list as it was, evict-oldest
+// removing the oldest down to one fewer than the limit, a limit read where the append runs,
+// one outside one to the bound failing the append whatever its outcome, and each written
+// to the outcome or, where none is named and the list is refused, raised.
+TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AnAppendDoesWhatItDeclaresWhenItsListIsFull) {
+    const auto fixtures = std::filesystem::path(SCE_PROJECT_ROOT) / "sce-build/tests/fixtures/append_policy";
+    for (const char *name : {"append_policy", "append_policy_at_a_key"}) {
+        SCOPED_TRACE(name);
+        const auto scenario =
+            nlohmann::json::parse(slurp(fixtures / "scenarios" / (std::string(name) + ".json")), nullptr, false);
+        ASSERT_FALSE(scenario.is_discarded()) << "a scenario is JSON";
+        ASSERT_EQ(scenario.value("machine", std::string()), name);
+        const auto dir =
+            std::filesystem::temp_directory_path() / ("sce-" + std::string(name) + "-" + std::to_string(::getpid()));
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        const LoweredSet set = lowerSet(fixtures / (std::string(name) + ".scxml"), dir);
+        ASSERT_TRUE(set.ok) << name << " is not lowered: " << set.refusal.dump();
+        replay(set.documents.at(0), scenario);
+        std::filesystem::remove_all(dir, ec);
+    }
+}
+
 // docs/adr/0084, D7: the scenarios of the standard host features
 // (tests/host_features/scenarios), replayed on the lowered documents of the machines
 // the generated C++ engine runs them on, with the reference host registered on the
