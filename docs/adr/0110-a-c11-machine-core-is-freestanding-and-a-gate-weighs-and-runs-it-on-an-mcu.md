@@ -5,6 +5,8 @@
   a firmware image from generated C11 machines and wants this repository's own gate to be the evidence for what the
   image costs and that it runs.
 - Date: 2026-11-20
+- Amended by: ADR 0154 (2026-12-05): D3's set gains a lent map, `lent_map_any_above`, weighed as the program that
+  drives it is, as the codec is.
 - Amends, once landed (each amended document gains an "Amended by: ADR 0110" line in the landing that moves it):
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.15, a paragraph "What a C11 machine's core links" (the document had no C11
     section of its own): what a machine's core may include and what each hosted unit is (D1, D2);
@@ -135,7 +137,9 @@ The set, each of which already replays on the host C11 lane:
 - `static_map`: maps of scalars and of records (ADR 0108);
 - `static_map_take`: a map lent to an algorithm in place (ADR 0108, step 7);
 - `static_state_algorithm`: algorithm calls over records and lists;
-- one codec unit (`codec_cbor_map`), weighed and linked alone, because no statechart imports a codec yet.
+- one codec unit (`codec_cbor_map`), weighed and linked alone, because no statechart imports a codec yet;
+- `lent_map_any_above`: a map whose slots its program lends, of each lent storage (ADR 0154, D1 and D2), lent to the
+  algorithm `algorithm_any_above.scxml`, which walks it; weighed as the object of that program, as the codec is.
 
 The gate writes what it measured to `target/c11-mcu/report.md`, which names the toolchain, the flags, the board and
 each figure, so a consumer can cite it as the evidence for its own image.

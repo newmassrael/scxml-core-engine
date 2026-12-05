@@ -18,8 +18,9 @@
 #      sections and the libgcc members its map file names are reported beside.
 #   3. RUN. The machine's replay scenario, turned into a C table when the machine
 #      is generated (`sce-codegen scenario-table`), so the program reads no file,
-#      run under QEMU with semihosting. QEMU's exit status is the verdict, and a
-#      run past RUN_SECONDS fails.
+#      run under QEMU with semihosting; a unit generated alone runs the program
+#      that drives it. QEMU's exit status is the verdict, and a run past
+#      RUN_SECONDS fails.
 #
 # What it measured goes to target/c11-mcu/report.md: the toolchain, the flags,
 # the board and each figure, which a consumer cites for its own image.
@@ -43,9 +44,12 @@ REPORT="$OUT/report.md"
 RUN_SECONDS=60
 BOARD="mps2-an386"
 
-# The set of docs/adr/0110 D3, one entry each: `name|kind|document|scenario`. A
-# `machine` is generated as a C11 statechart and its scenario replayed; a `codec`
-# is generated alone and its program writes and reads one value of it.
+# The set of docs/adr/0110 D3, one entry each: `name|kind|document|driver`. A
+# `machine` is generated as a C11 statechart and its driver, its scenario,
+# replayed; any other unit is generated alone and driven by the program its entry
+# names, which is weighed as the unit's code is: a `codec`'s writes and reads one
+# value of it, and an `algorithm`'s lends it a map whose slots the program holds
+# (docs/adr/0154).
 # `sce-build/tests/the_c11_mcu_gate_weighs_the_set_its_record_names.rs` holds
 # these names to the ADR's and to the budget's.
 C11_MCU_SET=(
@@ -54,7 +58,8 @@ C11_MCU_SET=(
     "static_map|machine|sce-build/tests/fixtures/static_datamodel/static_map.scxml|sce-build/tests/fixtures/static_datamodel/scenarios/static_map.json"
     "static_map_take|machine|sce-build/tests/fixtures/static_datamodel/static_map_take.scxml|sce-build/tests/fixtures/static_datamodel/scenarios/static_map_take.json"
     "static_state_algorithm|machine|sce-build/tests/fixtures/static_datamodel/static_state_algorithm.scxml|sce-build/tests/fixtures/static_datamodel/scenarios/static_state_algorithm.json"
-    "codec_cbor_map|codec|tests/forge/resources/codec_cbor_map.scxml|"
+    "codec_cbor_map|codec|tests/forge/resources/codec_cbor_map.scxml|backends/c/mcu/codec_main.c"
+    "lent_map_any_above|algorithm|sce-build/tests/fixtures/static_datamodel/algorithm_any_above.scxml|backends/c/mcu/lent_map_main.c"
 )
 
 # D3's flags, exactly: every object of an image is compiled with them.
@@ -148,7 +153,7 @@ UNMEASURED=0
 RUN_FAILED=()
 
 for entry in "${C11_MCU_SET[@]}"; do
-    IFS='|' read -r name kind document scenario <<<"$entry"
+    IFS='|' read -r name kind document driver <<<"$entry"
     dir="$OUT/$name"
     gen="$dir/generated"
     obj="$dir/obj"
@@ -166,7 +171,7 @@ for entry in "${C11_MCU_SET[@]}"; do
     machine_objects=()
     program_objects=()
     if [[ "$kind" == machine ]]; then
-        "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" scenario-table --machine "$document" "$scenario" \
+        "$CODEGEN" --workspace-root "$SCE_REPO_ROOT" scenario-table --machine "$document" "$driver" \
             >"$dir/${name}_mcu_scenario.c" 2>"$dir/scenario-table.log" \
             || { cat "$dir/scenario-table.log" >&2; sce_gate_fail "$name: its scenario could not be tabled"; }
         # Every translation unit the generator wrote, but the saved-state unit: a
@@ -187,9 +192,10 @@ for entry in "${C11_MCU_SET[@]}"; do
             || sce_gate_fail "$name: the scenario runner does not compile"
         program_objects=("$obj/scenario.o" "$obj/scenario_runner.o")
     else
-        compile "$MCU_DIR/codec_main.c" "$obj/codec_main.o" -I "$gen" \
-            || sce_gate_fail "$name: the codec does not compile for the target with D3's flags"
-        machine_objects=("$obj/codec_main.o")
+        program="$obj/$(basename "${driver%.c}").o"
+        compile "$driver" "$program" -I "$gen" \
+            || sce_gate_fail "$name: the $kind and its program $driver do not compile for the target with D3's flags"
+        machine_objects=("$program")
     fi
 
     # 2. Link: an undefined symbol is a call the core makes to something no
