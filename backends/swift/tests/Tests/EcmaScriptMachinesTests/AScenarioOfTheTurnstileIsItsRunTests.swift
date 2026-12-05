@@ -70,7 +70,8 @@ private func eachScenarioIsItsRun(_ directory: URL, writer: String) throws {
 }
 
 /// One event the environment put on the external queue during a scenario, `after` the count of
-/// steps of the run that were over when it came, from 1.
+/// steps of the run that were over when it came, from 1, and `data` the JSON its event carries
+/// (docs/adr/0156, D17), its fields in the saved form, or nil for an event that carries none.
 private struct ScenarioInput {
     enum Kind {
         /// It came from outside.
@@ -82,6 +83,7 @@ private struct ScenarioInput {
     let kind: Kind
     let after: Int
     let event: String
+    let data: String?
 }
 
 /// Why a scenario is not replayed.
@@ -91,31 +93,40 @@ private struct ScenarioRefusal: Error, CustomStringConvertible {
 
 /// The inputs of the scenario `data` holds, which `sce_build::run_trace` reads of reference: every
 /// other member of the document is read there and stepped over here. An input with a member the form
-/// does not have, or without one it has, is refused rather than replayed in part.
+/// does not have, or without one it has, is refused rather than replayed in part. The document is
+/// read keeping each number in the spelling it was written in (`parseJSON`), so the data an input
+/// gives its event are delivered as the scenario writes them.
 private func scenarioInputs(_ name: String, _ data: Data) throws -> [ScenarioInput] {
-    guard let document = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+    guard let text = String(data: data, encoding: .utf8), let document = try? parseJSON(text),
+        case .object = document
+    else {
         throw ScenarioRefusal(description: "\(name): the scenario is no JSON object")
     }
-    guard let listed = document["inputs"] else {
+    guard let listed = document.member("inputs") else {
         return []
     }
-    guard let elements = listed as? [Any] else {
+    guard case .array(let elements) = listed else {
         throw ScenarioRefusal(description: "\(name): `inputs` is no array")
     }
     var inputs: [ScenarioInput] = []
     for (at, element) in elements.enumerated() {
-        guard let input = element as? [String: Any], Set(input.keys) == ["kind", "after", "event"],
-            let kind = input["kind"] as? String, let after = input["after"] as? Int, after >= 1,
-            let event = input["event"] as? String, !event.isEmpty
+        guard case .object(let members) = element,
+            Set(members.map { $0.key }) == ["kind", "after", "event", "data"], members.count == 4,
+            case .text(let kind)? = element.member("kind"),
+            case .number(let spelled)? = element.member("after"), let after = Int(spelled), after >= 1,
+            case .text(let event)? = element.member("event"), !event.isEmpty,
+            let carried = element.member("data")
         else {
             throw ScenarioRefusal(
-                description: "\(name): inputs[\(at)] is not an object of a `kind`, an `after` and an `event`")
+                description:
+                    "\(name): inputs[\(at)] is not an object of a `kind`, an `after`, an `event` and a `data`")
         }
+        let delivered = carried == .null ? nil : writeJSON(carried)
         switch kind {
         case "arrive":
-            inputs.append(ScenarioInput(kind: .arrive, after: after, event: event))
+            inputs.append(ScenarioInput(kind: .arrive, after: after, event: event, data: delivered))
         case "due":
-            inputs.append(ScenarioInput(kind: .due, after: after, event: event))
+            inputs.append(ScenarioInput(kind: .due, after: after, event: event, data: delivered))
         default:
             throw ScenarioRefusal(
                 description: "\(name): inputs[\(at)] is of the kind '\(kind)', which the form does not have")
@@ -142,7 +153,9 @@ private func replay(_ name: String, _ inputs: [ScenarioInput]) throws -> RunTrac
         }
         switch input.kind {
         case .arrive:
-            engine.raiseExternalByName(input.event)
+            // docs/adr/0156, D17: the event carries the data the scenario gives it, the JSON its
+            // delivery reads; one that carries none is given none.
+            engine.raiseExternalByName(input.event, eventData: input.data ?? "")
             engine.tick()
         case .due:
             // None pending: the send came due with an earlier one of its

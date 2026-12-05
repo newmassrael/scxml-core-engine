@@ -27,12 +27,19 @@
 // the interpreter (AppendixD's `Arrive` and `Due`): the engine cannot tell where an event on its
 // external queue came from, and the external step that takes it names it.
 //
+// Beside what it took, a step says the data the model holds (docs/adr/0156, D17): the machine's
+// variables once it is over, in the saved form a saved state writes them in, where the machine writes
+// one (`StatePolicy.traceDatamodel`); the data of the event an event step took, as its delivery
+// carried it, for an event whose data the model gives a type (`StatePolicy.tracesEventData`); and
+// the calls of the host it made, which the machine tells as it hands each to its host
+// (`StatePolicy.tellTraceCalls`).
+//
 // The cross-language siblings are the Rust runtime's `trace_port` module (feature `trace-port`) and
 // the C11 runtime's `sce/trace_port.h` with `sce/trace_json.h` (`SCE_TRACE_PORT`).
 
 /// The version of the run trace format `RunTrace.toJSON` writes, the `TRACE_FORMAT_VERSION` its
-/// reader in sce-build checks.
-public let traceFormatVersion = 1
+/// reader in sce-build checks: 2, each step with its data (docs/adr/0156, D17).
+public let traceFormatVersion = 2
 
 /// The lane this runtime is, as a run trace names it.
 public let traceLane = "swift"
@@ -85,6 +92,20 @@ public struct TraceFired: Hashable, Sendable {
     }
 }
 
+/// A call of the host a step made (an `<sce:action>`), as the machine told it (docs/adr/0156, D17).
+public struct TraceCall: Hashable, Sendable {
+    /// The act's name, as the document writes it.
+    public var name: String
+
+    /// The JSON object of its arguments in the saved form; nil for an act of no argument.
+    public var arguments: String?
+
+    public init(name: String, arguments: String? = nil) {
+        self.name = name
+        self.arguments = arguments
+    }
+}
+
 /// One step a run took, as the port is told it.
 ///
 /// Each kind says what the run trace format asks of it and no more: a start what it entered and the
@@ -116,6 +137,18 @@ public struct TraceStep: Hashable, Sendable {
     /// The top-level `<final>` the run ended in, of a stop that ends one.
     public var outcome: String?
 
+    /// The data of the event an event step took, the JSON its delivery carried, for an event whose
+    /// data the model gives a type; nil for another event, a delivery that carried none, and any
+    /// other step (docs/adr/0156, D17).
+    public var data: String?
+
+    /// The machine's variables once the step was over, the JSON object of them in the saved form;
+    /// nil for a machine that writes none, at every step of its run.
+    public var datamodel: String?
+
+    /// The calls of the host the step made, in the order it made them.
+    public var called: [TraceCall]
+
     public init(
         kind: TraceStepKind,
         event: String? = nil,
@@ -123,7 +156,10 @@ public struct TraceStep: Hashable, Sendable {
         exited: [String] = [],
         entered: [String] = [],
         configuration: [String] = [],
-        outcome: String? = nil
+        outcome: String? = nil,
+        data: String? = nil,
+        datamodel: String? = nil,
+        called: [TraceCall] = []
     ) {
         self.kind = kind
         self.event = event
@@ -132,6 +168,9 @@ public struct TraceStep: Hashable, Sendable {
         self.entered = entered
         self.configuration = configuration
         self.outcome = outcome
+        self.data = data
+        self.datamodel = datamodel
+        self.called = called
     }
 
     /// The step as one object of the run trace format: the fields its kind says, in the order the
@@ -145,6 +184,7 @@ public struct TraceStep: Hashable, Sendable {
         case .eventless, .internal, .external:
             if kind != .eventless {
                 out += ", \"event\": " + quoteJSON(event ?? "")
+                out += ", \"data\": " + (data ?? "null")
             }
             out += ", \"fired\": ["
             for (at, row) in fired.enumerated() {
@@ -161,8 +201,32 @@ public struct TraceStep: Hashable, Sendable {
             appendTraceNames(&out, "exited", exited)
             out += ", \"outcome\": " + (outcome.map(quoteJSON) ?? "null")
         }
-        out += "}"
+        out += ", \"datamodel\": " + (datamodel ?? "null")
+        out += ", \"called\": ["
+        for (at, call) in called.enumerated() {
+            if at > 0 {
+                out += ", "
+            }
+            out += "{\"name\": " + quoteJSON(call.name) + ", \"arguments\": " + (call.arguments ?? "null") + "}"
+        }
+        out += "]}"
         return out
+    }
+}
+
+/// The data a delivery carried, `data`, as a step says it (docs/adr/0156, D17): the JSON value its
+/// text is, written again as one compact value with each number in the spelling it came in, or nil
+/// for a delivery that carried nothing. A text that is no JSON is said as the string it is, which the
+/// reader of the format refuses where it reads an object: the step says what came, and does not
+/// guess at what was meant.
+public func saidData(_ data: String) -> String? {
+    guard !data.isEmpty else {
+        return nil
+    }
+    do {
+        return writeJSON(try parseJSON(data))
+    } catch {
+        return writeJSON(.text(data))
     }
 }
 
@@ -239,13 +303,17 @@ struct TraceRecorder {
         step != nil
     }
 
-    /// Begins a step of `kind`, which took the event named `event` when it is an event step (nil
-    /// otherwise), in place of any step left open; nothing when no port is set.
-    mutating func begin(_ kind: TraceStepKind, event: @autoclosure () -> String?) {
+    /// Begins a step of `kind`, which took the event named `event`, which carried `data`, when it is
+    /// an event step (nil otherwise), in place of any step left open; nothing when no port is set.
+    mutating func begin(
+        _ kind: TraceStepKind,
+        event: @autoclosure () -> String?,
+        data: @autoclosure () -> String?
+    ) {
         guard port != nil else {
             return
         }
-        step = TraceStep(kind: kind, event: event())
+        step = TraceStep(kind: kind, event: event(), data: data())
     }
 
     /// The open step's microstep takes the transition written `index`-th in the state named
@@ -276,13 +344,21 @@ struct TraceRecorder {
         step?.entered.append(name)
     }
 
+    /// The open step calls the host's act `name`, with `arguments`, the JSON object of them in the
+    /// saved form, nil for an act of none (docs/adr/0156, D17).
+    mutating func called(_ name: String, _ arguments: String?) {
+        step?.called.append(TraceCall(name: name, arguments: arguments))
+    }
+
     /// Closes the open step with what it left, the configuration or, for a stop, the top-level
-    /// `<final>` the run ended in, and hands it back with the port to tell it; nil when no step was
+    /// `<final>` the run ended in, and the machine's variables once it was over, `datamodel` (nil for
+    /// a machine that writes none), and hands it back with the port to tell it; nil when no step was
     /// open. The caller tells the port once this has returned, so a port is never called while the
     /// recorder is being changed.
     mutating func close(
         configuration: @autoclosure () -> [String],
-        outcome: @autoclosure () -> String?
+        outcome: @autoclosure () -> String?,
+        datamodel: @autoclosure () -> String?
     ) -> (port: TracePort, step: TraceStep)? {
         guard let port, var closed = step else {
             return nil
@@ -293,6 +369,7 @@ struct TraceRecorder {
         } else {
             closed.configuration = configuration()
         }
+        closed.datamodel = datamodel()
         return (port, closed)
     }
 }

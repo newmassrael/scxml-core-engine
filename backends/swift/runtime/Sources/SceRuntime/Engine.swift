@@ -1844,14 +1844,24 @@ public final class Engine<Policy: StatePolicy> {
     /// the start. A test sets one; `RunTrace` keeps what it is told and writes the file
     /// `sce-codegen formal traces` judges. Only in a build that asks for the `TracePort` trait of
     /// this package.
+    ///
+    /// Each step also says the data the model holds (docs/adr/0156, D17): the variables it left
+    /// (`StatePolicy.traceDatamodel`), the data of the event it took (`StatePolicy.tracesEventData`),
+    /// and the calls of the host it made, which the machine tells from now on as it hands each to its
+    /// host (`StatePolicy.tellTraceCalls`).
     public func setTracePort(_ port: @escaping (TraceStep) -> Void) {
         trace.set(port)
+        // Weak: the policy this engine holds keeps the teller, and must not keep the engine.
+        policy.tellTraceCalls { [weak self] name, arguments in
+            self?.trace.called(name, arguments)
+        }
     }
 
     /// Tells no trace port anything; the engine is then as it was before one was set (docs/adr/0115,
-    /// D4).
+    /// D4), and the machine calls its host as it did.
     public func clearTracePort() {
         trace.clear()
+        policy.tellTraceCalls(nil)
     }
     #endif
 
@@ -2445,9 +2455,17 @@ public final class Engine<Policy: StatePolicy> {
     /// arrived under when a door resolved a longer one to its event, the event's own otherwise.
     /// Nothing when no trace port is set.
     private func traceBegin(_ kind: TraceStepKind, event: EventWithMetadata<Event>? = nil) {
-        trace.begin(kind, event: event.map { taken in
-            taken.metadata.name.isEmpty ? policy.getEventName(taken.event) : taken.metadata.name
-        })
+        trace.begin(
+            kind,
+            event: event.map { taken in
+                taken.metadata.name.isEmpty ? policy.getEventName(taken.event) : taken.metadata.name
+            },
+            // docs/adr/0156, D17: the data the delivery carried, of an event whose data the model
+            // gives a type.
+            data: event.flatMap { taken in
+                policy.tracesEventData(taken.event) ? saidData(taken.metadata.data) : nil
+            }
+        )
     }
 
     /// The step being traced is over: tells the trace port it, with the configuration it left in
@@ -2460,7 +2478,9 @@ public final class Engine<Policy: StatePolicy> {
             configuration: getActiveStates()
                 .sorted { policy.getDocumentOrder($0) < policy.getDocumentOrder($1) }
                 .map { policy.getStateName($0) },
-            outcome: terminalState.map { policy.getStateName($0) }
+            outcome: terminalState.map { policy.getStateName($0) },
+            // docs/adr/0156, D17: the variables the step left, in the saved form.
+            datamodel: policy.traceDatamodel()
         )
         if let told {
             told.port(told.step)
