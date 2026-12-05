@@ -3,7 +3,7 @@
 
 // sce_forge_runtime — codec cursor + sink + typed error contract.
 //
-// Mirrors `backends/rust/forge-runtime/src/codec.rs`. RFC §synth-5-B L494-519 pins
+// Mirrors `backends/rust/forge-runtime/src/codec.rs`. RFC §synth-5-B pins
 // the per-language cursor + need-more-bytes contract on decode so a
 // truncated input never aborts. RFC §synth-5-B extends the contract to the
 // write side: `SceSink` is the abstract base that codec `encode`
