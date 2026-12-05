@@ -558,6 +558,9 @@ pub mod invoke;
 #[cfg(feature = "std")]
 pub mod json;
 // Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
+// No allocator and no `std`: the pool of a bare-metal host is kept in storage it lends.
+pub mod keyed_pool;
+// Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
 // `std` only, like the host core that writes what it holds.
 #[cfg(feature = "std")]
 pub mod journal;

@@ -91,7 +91,11 @@
               # generates for
               # `c11_integration_a_compiled_machine_runs_as_its_engine_does`
               # (docs/adr/0168, step 8).
-              "tests/integration/static_class/**"],
+              "tests/integration/static_class/**",
+              # The rule of a keyed pool in lent storage, which
+              # `c11_unit_keyed_pool` reads at run time (docs/adr/0113, D7
+              # as amended on 2026-12-05).
+              "tests/mesh/keyed_pool_bounded.json"],
     "deps": ["codegen-build"],
     "ci_only": "391s inside a push, measured 2026-08-23 — and that number "
                "is the point. The same 245 tests read 85s and 95s run on "

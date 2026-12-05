@@ -1,0 +1,165 @@
+{
+  "about": "The rule a keyed pool in storage its host lends follows (docs/adr/0113, D7 as amended on 2026-12-05; SCE_MESH.md section 14.4): which instance an input reaches, when one starts, when one is removed, and when an input reaches none. Read by sce_rust_runtime::keyed_pool's test and by the C11 runtime's backends/c/tests/unit/keyed_pool_test.c, each over an instance that counts the inputs it took since its start: `hit` is one more, `end` is one more and ends its run at a top-level final. `lent` is how many slots the host lends, each with `key_room` bytes for its key. A step either delivers `input` to `key` and states the answer, the count the instance holds after it (a delivered input) and how many instances are live after it, or hands `each` to every live instance and states how many it visited, how many ended and were removed, and how many are live after it.",
+  "key_room": 8,
+  "cases": [
+    {
+      "name": "a_key_starts_its_own_instance_and_keeps_it",
+      "key": "client",
+      "max_key_bytes": 4,
+      "max_live": 3,
+      "lent": 3,
+      "lend": "lent",
+      "steps": [
+        {"key": "a", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1},
+        {"key": "a", "input": "hit", "answer": "delivered", "started": false, "ended": false, "count": 2, "live": 1},
+        {"key": "b", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 2},
+        {"key": "a", "input": "hit", "answer": "delivered", "started": false, "ended": false, "count": 3, "live": 2},
+        {"key": "b", "input": "hit", "answer": "delivered", "started": false, "ended": false, "count": 2, "live": 2}
+      ]
+    },
+    {
+      "name": "a_full_pool_sheds_a_new_key_and_keeps_every_live_instance",
+      "key": "client",
+      "max_key_bytes": 4,
+      "max_live": 2,
+      "lent": 2,
+      "lend": "lent",
+      "steps": [
+        {"key": "a", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1},
+        {"key": "b", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 2},
+        {"key": "c", "input": "hit", "answer": "shed", "live": 2},
+        {"key": "a", "input": "hit", "answer": "delivered", "started": false, "ended": false, "count": 2, "live": 2},
+        {"key": "b", "input": "hit", "answer": "delivered", "started": false, "ended": false, "count": 2, "live": 2}
+      ]
+    },
+    {
+      "name": "an_instance_that_ends_frees_its_slot_and_its_key_starts_again",
+      "key": "client",
+      "max_key_bytes": 4,
+      "max_live": 2,
+      "lent": 2,
+      "lend": "lent",
+      "steps": [
+        {"key": "a", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1},
+        {"key": "b", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 2},
+        {"key": "c", "input": "hit", "answer": "shed", "live": 2},
+        {"key": "a", "input": "end", "answer": "delivered", "started": false, "ended": true, "count": 2, "live": 1},
+        {"key": "c", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 2},
+        {"key": "a", "input": "hit", "answer": "shed", "live": 2},
+        {"key": "b", "input": "end", "answer": "delivered", "started": false, "ended": true, "count": 2, "live": 1},
+        {"key": "a", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 2}
+      ]
+    },
+    {
+      "name": "an_instance_that_ends_in_its_first_run_is_never_kept",
+      "key": "client",
+      "max_key_bytes": 4,
+      "max_live": 1,
+      "lent": 1,
+      "lend": "lent",
+      "steps": [
+        {"key": "a", "input": "end", "answer": "delivered", "started": true, "ended": true, "count": 1, "live": 0},
+        {"key": "b", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1},
+        {"key": "c", "input": "end", "answer": "shed", "live": 1},
+        {"key": "b", "input": "hit", "answer": "delivered", "started": false, "ended": false, "count": 2, "live": 1}
+      ]
+    },
+    {
+      "name": "a_key_past_its_bound_or_empty_reaches_no_instance",
+      "key": "client",
+      "max_key_bytes": 4,
+      "max_live": 2,
+      "lent": 2,
+      "lend": "lent",
+      "steps": [
+        {"key": "", "input": "hit", "answer": "key_refused", "live": 0},
+        {"key": "abcde", "input": "hit", "answer": "key_refused", "live": 0},
+        {"key": "abcd", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1},
+        {"key": "abcde", "input": "hit", "answer": "key_refused", "live": 1},
+        {"key": "abcd", "input": "hit", "answer": "delivered", "started": false, "ended": false, "count": 2, "live": 1}
+      ]
+    },
+    {
+      "name": "a_refused_start_leaves_its_slot_free",
+      "key": "client",
+      "max_key_bytes": 4,
+      "max_live": 1,
+      "lent": 1,
+      "lend": "lent",
+      "refuse_start": ["x"],
+      "steps": [
+        {"key": "x", "input": "hit", "answer": "start_refused", "live": 0},
+        {"key": "a", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1},
+        {"key": "x", "input": "hit", "answer": "shed", "live": 1}
+      ]
+    },
+    {
+      "name": "a_pool_that_keeps_one_instance_reads_no_key",
+      "key": "one",
+      "max_key_bytes": 0,
+      "max_live": 1,
+      "lent": 1,
+      "lend": "lent",
+      "steps": [
+        {"key": "a", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1},
+        {"key": "b", "input": "hit", "answer": "delivered", "started": false, "ended": false, "count": 2, "live": 1},
+        {"key": "", "input": "hit", "answer": "delivered", "started": false, "ended": false, "count": 3, "live": 1},
+        {"key": "a-key-wider-than-any-room", "input": "end", "answer": "delivered", "started": false, "ended": true, "count": 4, "live": 0},
+        {"key": "a", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1}
+      ]
+    },
+    {
+      "name": "each_hands_every_live_instance_its_input_and_removes_those_that_ended",
+      "key": "client",
+      "max_key_bytes": 4,
+      "max_live": 3,
+      "lent": 3,
+      "lend": "lent",
+      "steps": [
+        {"key": "a", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1},
+        {"key": "b", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 2},
+        {"each": "hit", "visited": 2, "removed": 0, "live": 2},
+        {"key": "a", "input": "hit", "answer": "delivered", "started": false, "ended": false, "count": 3, "live": 2},
+        {"each": "end", "visited": 2, "removed": 2, "live": 0},
+        {"each": "hit", "visited": 0, "removed": 0, "live": 0},
+        {"key": "a", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1}
+      ]
+    },
+    {
+      "name": "a_run_shorter_than_max_live_is_the_limit",
+      "key": "client",
+      "max_key_bytes": 4,
+      "max_live": 5,
+      "lent": 1,
+      "lend": "lent",
+      "steps": [
+        {"key": "a", "input": "hit", "answer": "delivered", "started": true, "ended": false, "count": 1, "live": 1},
+        {"key": "b", "input": "hit", "answer": "shed", "live": 1}
+      ]
+    },
+    {
+      "name": "a_run_of_no_slot_is_refused",
+      "key": "client",
+      "max_key_bytes": 4,
+      "max_live": 2,
+      "lent": 0,
+      "lend": "no_slot"
+    },
+    {
+      "name": "a_run_longer_than_max_live_is_refused",
+      "key": "client",
+      "max_key_bytes": 4,
+      "max_live": 2,
+      "lent": 3,
+      "lend": "past_bound"
+    },
+    {
+      "name": "a_key_wider_than_the_room_lent_for_it_is_refused",
+      "key": "client",
+      "max_key_bytes": 16,
+      "max_live": 2,
+      "lent": 2,
+      "lend": "key_room_short"
+    }
+  ]
+}

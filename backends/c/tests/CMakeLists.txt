@@ -6263,6 +6263,27 @@ set_tests_properties(c11_unit_delay_count PROPERTIES
     LABELS "unit;c11"
 )
 
+# ─── Keyed pool unit test ───────────────────────────────────────────
+#
+# docs/adr/0113, D7 as amended on 2026-12-05: the pool of instances of one
+# machine a host keeps in storage it lends, held to
+# tests/mesh/keyed_pool_bounded.json, the table the Rust runtime's pool keeps as
+# well. Header-only code, so the test needs nothing a configuration can leave out.
+add_executable(sce_c_keyed_pool_unit_test unit/keyed_pool_test.c)
+target_link_libraries(sce_c_keyed_pool_unit_test PRIVATE sce_c_runtime sce_c_text)
+target_compile_definitions(sce_c_keyed_pool_unit_test PRIVATE
+    SCE_KEYED_POOL_TABLE="${CMAKE_SOURCE_DIR}/tests/mesh/keyed_pool_bounded.json")
+set_target_properties(sce_c_keyed_pool_unit_test PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+add_test(NAME c11_unit_keyed_pool COMMAND sce_c_keyed_pool_unit_test)
+set_tests_properties(c11_unit_keyed_pool PROPERTIES
+    TIMEOUT 10
+    LABELS "unit;c11"
+)
+
 # ─── Document stem unit test ────────────────────────────────────────
 #
 # The runtime's one reader of the value a hybrid `<invoke srcexpr>` computes,
