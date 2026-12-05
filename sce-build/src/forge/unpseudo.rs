@@ -2027,6 +2027,7 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
             name_spelling: None,
             sce_type: with_page_bound(sce_type, capacity, limit, line.number)?,
             init,
+            type_spelling: None,
             init_spelling: None,
             capacity_spelling: None,
         });

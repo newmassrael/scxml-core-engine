@@ -5975,6 +5975,10 @@ pub enum AlgorithmStmt {
         name_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
         #[serde(rename = "type")]
         sce_type: AlgorithmValueType,
+        /// The `type` attribute as written: what a refusal of the bound the
+        /// type states is placed at, where no legacy `capacity` states it.
+        #[serde(skip)]
+        type_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
         // ⚠ This was an empty string for "no initializer", which gave the
         // absence and a value one type: every reader had to know to branch
         // on `sce_type` first, and one that did not read `""` as an
