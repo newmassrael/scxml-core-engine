@@ -45,14 +45,22 @@
 //! it can need is the whole run, and refused at the first step no such
 //! behaviour reaches past, which a search over the place of the cursor finds.
 //!
-//! A run TLC accepts is asked of Apalache too (docs/adr/0156, D17): the same
-//! module, every execution of at most as many steps as TLC's behaviour that is
-//! the whole run has. Apalache must find one, so the two tools agree that the
-//! run is a behaviour of the model, and the model is read alike by both. Where
-//! the manifest names a run's `symbolic` module and configuration, as a
-//! models manifest's symbolic run does, Apalache reads the trace module over
-//! that module in place of the run's: a document's flat module, whose steps
-//! are the document's module's (it extends it), at the same constants.
+//! A run TLC accepts is asked of Apalache too (docs/adr/0156, D17), as a
+//! violation witness is validated (Beyer, Dangl, Dietsch, Heizmann and
+//! Stahlbauer, FSE 2015): Apalache is given the behaviour TLC printed, every
+//! variable at every state, in a module that holds the trace module to those
+//! states ([`super::witness`]), and decides that each of its steps is a step
+//! of `TraceNext` and that it is the whole run. It chooses no state of its
+//! own: a search of its own must construct each part of every state the run
+//! does not say, and grows exponentially with the steps, where a validation
+//! evaluates the step relation at given states. Apalache refusing the
+//! behaviour, or the behaviour being no witness of the module it reads, is the
+//! two tools disagreeing, never the run accepted. Where the manifest names a
+//! run's `symbolic` module and configuration, as a models manifest's symbolic
+//! run does, Apalache reads the trace module over that module in place of the
+//! run's: a document's flat module, which the document's module extends with
+//! no variable of its own, at the same constants, so each state TLC printed is
+//! a state of the module Apalache reads.
 //!
 //! A trace that says too little is accepted though the run was wrong (D4), so
 //! the format makes every step say every field its kind has, and the manifest
@@ -113,6 +121,7 @@ use super::properties::ARRIVAL_SETTLED;
 use super::snowcat::{self, Snowcat};
 use super::tlc;
 use super::toolchain;
+use super::witness;
 use super::FormalError;
 use crate::observed_run::{Observed, ObservedRun};
 use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Said, Step};
@@ -1692,30 +1701,62 @@ fn tlc_asked<R>(
     ask(&run)
 }
 
-/// The run of Apalache by `checkers` that searches a run (`judging`), under
-/// the configuration whose text is `config_text`, for a violation of
-/// `invariant` in at most `steps` steps ([`symbolic_run`]), handed to `ask`.
+/// What a run of Apalache is asked of the module it checks: the predicate it
+/// starts from, the step it takes, the invariant whose violation it looks
+/// for, and the most steps it takes.
+#[derive(Clone, Copy)]
+struct Asking<'a> {
+    init: &'a str,
+    next: &'a str,
+    invariant: &'a str,
+    steps: usize,
+}
+
+impl<'a> Asking<'a> {
+    /// A search of the trace module, from `TraceInit` by `TraceNext`, for a
+    /// violation of `invariant` in at most `steps` steps.
+    fn search(invariant: &'a str, steps: usize) -> Self {
+        Self {
+            init: "TraceInit",
+            next: "TraceNext",
+            invariant,
+            steps,
+        }
+    }
+
+    /// The validation of the behaviour of `steps` steps a witness module
+    /// holds ([`witness::module`]): from its start by its step, for a
+    /// violation of [`UNFINISHED`], the behaviour being the whole run.
+    fn validation(steps: usize) -> Self {
+        Self {
+            init: witness::INIT,
+            next: witness::NEXT,
+            invariant: UNFINISHED,
+            steps,
+        }
+    }
+}
+
+/// The run of Apalache by `checkers` over `symbolic` that `asking` says,
+/// handed to `ask`.
 fn apalache_asked<R>(
     checkers: Checkers<'_>,
-    judging: Judging<'_>,
-    config_text: &str,
-    steps: usize,
-    invariant: &str,
+    symbolic: &Symbolic,
+    asking: Asking<'_>,
     ask: impl FnOnce(&apalache::Run<'_>) -> R,
 ) -> R {
-    let (module, extra, constants, length) = symbolic_run(judging, config_text, steps);
-    let invariants = [invariant.to_string()];
+    let invariants = [asking.invariant.to_string()];
     let run = apalache::Run {
         tools: checkers.symbolic,
         memory: checkers.resources.memory,
         sources: checkers.dir,
-        extra: &extra,
-        module: &module,
-        constants: &constants,
-        init: "TraceInit",
-        next: "TraceNext",
+        extra: &symbolic.extra,
+        module: &symbolic.module,
+        constants: &symbolic.constants,
+        init: asking.init,
+        next: asking.next,
         invariants: &invariants,
-        length,
+        length: u32::try_from(asking.steps).unwrap_or(u32::MAX),
     };
     ask(&run)
 }
@@ -1740,73 +1781,114 @@ fn judge_assumed(
     Ok((under_arrival(verdict, without), output))
 }
 
-/// The steps of the behaviour TLC printed in `tlc_output` when it found the
-/// whole run (a violation of [`UNFINISHED`]): one fewer than its states.
-fn behaviour_steps(tlc_output: &str) -> Result<usize, String> {
-    let behaviour = super::behaviour::read(tlc_output)?;
-    Ok(behaviour.states.len().saturating_sub(1))
+/// What Apalache reads of a run: the module it checks, the modules written
+/// beside the sources, and the constants of its configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Symbolic {
+    module: String,
+    extra: Vec<(String, String)>,
+    constants: String,
 }
 
-/// What Apalache is asked of a run TLC accepted (`judging`): the trace
-/// module over the module the declaration has Apalache read
+/// What Apalache reads of a run (`judging`): the trace module over the
+/// module the declaration has Apalache read
 /// ([`Judging::read_by_apalache`]), whose configuration's text is
-/// `config_text`, and the modules beside it, its constants, and a search
-/// for a violation of [`UNFINISHED`] over every execution of at most `steps`
-/// steps of `TraceNext` from `TraceInit`, as many as TLC's behaviour that is
-/// the whole run has. Every behaviour of that length is in the search, TLC's
-/// among them, so Apalache must find one (docs/adr/0156, D17).
-fn symbolic_run(
-    judging: Judging<'_>,
-    config_text: &str,
-    steps: usize,
-) -> (String, Vec<(String, String)>, String, u32) {
+/// `config_text`, the modules beside it, and its constants.
+fn symbolic_run(judging: Judging<'_>, config_text: &str) -> Symbolic {
     let (module, config) = judging.read_by_apalache();
     let (carried, extra, config) = trace_run(judging, module, config, config_text);
-    let constants = super::models::constants_config(&config);
-    (
-        carried,
+    Symbolic {
+        module: carried,
         extra,
-        constants,
-        u32::try_from(steps).unwrap_or(u32::MAX),
-    )
+        constants: super::models::constants_config(&config),
+    }
+}
+
+/// `symbolic`, what Apalache reads of a run TLC accepted, with the module
+/// that holds its trace module to the behaviour TLC printed in `tlc_output`
+/// ([`witness::module`]) checked in its place, and the steps of that
+/// behaviour; or why the behaviour is no witness of it. The variables are
+/// the ones the modules written beside the sources declare, and the module
+/// Apalache reads (`read`) and each it extends in `dir`; the aliases of
+/// their types are read there and in the semantics.
+fn witnessed(
+    dir: &Path,
+    read: &str,
+    symbolic: Symbolic,
+    tlc_output: &str,
+) -> Result<(Symbolic, usize), String> {
+    let behaviour = super::behaviour::read(tlc_output)?;
+    let model = super::outside::module_text(dir, read)
+        .ok_or_else(|| format!("{read}.tla cannot be read"))?;
+    let declaring = {
+        let mut texts: Vec<&str> = symbolic
+            .extra
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect();
+        texts.push(&model);
+        texts.join("\n")
+    };
+    let semantics = document_model::SEMANTICS_MODULES
+        .map(|(_, text)| text)
+        .join("\n");
+    let aliases = format!("{declaring}\n{semantics}");
+    let variables = witness::variables(&declaring, &aliases)?;
+    let (module, text) = witness::module(&symbolic.module, &behaviour, &variables)?;
+    let steps = behaviour.states.len() - 1;
+    let mut extra = symbolic.extra;
+    extra.push((format!("{module}.tla"), text));
+    let witnessed = Symbolic {
+        module,
+        extra,
+        constants: symbolic.constants,
+    };
+    Ok((witnessed, steps))
 }
 
 /// Whether Apalache, run as `checkers` say, accepts a run (`judging`) as
-/// TLC did, `tlc_output` what TLC printed when it accepted it. Apalache
-/// reads the configuration the declaration has it read, beside the manifest.
-/// None where it does; otherwise why not and what was printed of it.
+/// TLC did, `tlc_output` what TLC printed when it accepted it: whether the
+/// behaviour TLC printed, which is the whole run, is a behaviour of the module
+/// the declaration has Apalache read, under the configuration it has it read
+/// beside the manifest ([`witnessed`]). None where it is; otherwise why not
+/// and what was printed of it.
 fn apalache_accepts(
     checkers: Checkers<'_>,
     judging: Judging<'_>,
     tlc_output: &str,
 ) -> Result<Option<(String, String)>, FormalError> {
-    let steps = match behaviour_steps(tlc_output) {
-        Ok(steps) => steps,
-        Err(why) => {
-            return Ok(Some((
-                format!("TLC's behaviour that is the whole run cannot be read: {why}"),
-                tlc_output.to_string(),
-            )))
-        }
-    };
     let (read, read_config) = judging.read_by_apalache();
     let config_text = judging.environment(
         &std::fs::read_to_string(beside(checkers.dir, read_config)).unwrap_or_default(),
     );
-    let answer = apalache_asked(checkers, judging, &config_text, steps, UNFINISHED, |run| {
+    let symbolic = symbolic_run(judging, &config_text);
+    let (symbolic, steps) = match witnessed(checkers.dir, read, symbolic, tlc_output) {
+        Ok(witnessed) => witnessed,
+        Err(why) => {
+            return Ok(Some((
+                format!(
+                    "TLC accepts the run, and the behaviour it printed is no witness Apalache \
+                     can be given: {why}"
+                ),
+                tlc_output.to_string(),
+            )))
+        }
+    };
+    let answer = apalache_asked(checkers, &symbolic, Asking::validation(steps), |run| {
         checkers.answers.apalache(run)
     })?;
     Ok(apalache_judged(answer.status, read, steps).map(|why| (why, answer.output)))
 }
 
-/// What is wrong with Apalache's answer to a run TLC accepted in `steps`
-/// steps of `module`, or None where it accepted it too.
+/// What is wrong with Apalache's answer to the behaviour of `steps` steps
+/// TLC printed of a run it accepted, of the module `module`, or None where
+/// Apalache accepted it too: it found the behaviour the whole run.
 fn apalache_judged(status: i32, module: &str, steps: usize) -> Option<String> {
     match status {
         apalache::VIOLATED => None,
         apalache::HOLDS => Some(format!(
-            "TLC accepts the run and Apalache does not: no behaviour of {module} of at most \
-             {steps} steps, as many as TLC's, is the whole run"
+            "TLC accepts the run and Apalache does not: the behaviour of {steps} steps TLC \
+             printed is no behaviour of {module} that is the whole run"
         )),
         other => Some(format!(
             "TLC accepts the run and Apalache did not judge it (status {other})"
@@ -1852,7 +1934,9 @@ fn alone_reaches(
     let written = |module: &str| trace_module_to(module, plan.trace, plan.steps, stop);
     let judging = plan.decl.judging(plan.trace, &written);
     let checkers = plan.checkers;
-    let answer = apalache_asked(checkers, judging, config_text, plan.length, WITHIN, |run| {
+    let symbolic = symbolic_run(judging, config_text);
+    let asking = Asking::search(WITHIN, plan.length);
+    let answer = apalache_asked(checkers, &symbolic, asking, |run| {
         checkers.answers.apalache(run)
     })?;
     let reached = match answer.status {
@@ -3314,31 +3398,39 @@ mod tests {
     }
 
     /// TLC's behaviour that is the whole run, as TLC prints a violation of
-    /// `TraceUnfinished`: its start and two steps.
+    /// `TraceUnfinished`: its start and two steps, of a module with a variable
+    /// of its own, `x`.
     const ACCEPTED: &str = "Error: Invariant TraceUnfinished is violated.\n\
         Error: The behavior up to this point is:\n\
         State 1: <Initial predicate>\n\
         /\\ traceCursor = 1\n\
+        /\\ x = <<0, \"a\">>\n\
         \n\
         State 2: <TraceNext line 60, col 5 to line 62, col 40 of module MTrace>\n\
         /\\ traceCursor = 2\n\
+        /\\ x = <<1, \"b\">>\n\
         \n\
         State 3: <TraceNext line 60, col 5 to line 62, col 40 of module MTrace>\n\
         /\\ traceCursor = 3\n\
+        /\\ x = <<2, \"c\">>\n\
         \n\
         4 states generated, 3 distinct states found, 0 states left on queue.\n";
 
-    /// Apalache is asked of a run TLC accepted for as many steps as TLC's
-    /// behaviour has, from the trace module's start and step, with the
-    /// constants of the run's configuration alone, over the symbolic module
-    /// where the declaration names one. Turns red if the length is not TLC's,
-    /// or the search starts or steps elsewhere, or reads the configuration's
-    /// other sections, or reads the run's module where a symbolic one is
-    /// named.
+    /// The module `M` TLC's behaviour [`ACCEPTED`] is of: one variable, of
+    /// an alias it declares.
+    const TYPED_MODULE: &str = "---- MODULE M ----\n\
+        (*\n  @typeAlias: pair = <<Int, Str>>;\n*)\n\
+        VARIABLE\n    \\* @type: $pair;\n    x\n====\n";
+
+    /// Apalache reads a run's trace module with the constants of the run's
+    /// configuration alone, over the symbolic module where the declaration
+    /// names one, and a search of it starts and steps as the trace module
+    /// does. Turns red if the constants are read from the configuration's
+    /// other sections, the run's module is read where a symbolic one is
+    /// named, or a search starts, steps or looks for a violation elsewhere,
+    /// or goes another length.
     #[test]
-    fn apalache_searches_as_far_as_the_behaviour_tlc_found() {
-        assert_eq!(behaviour_steps(ACCEPTED), Ok(2));
-        assert!(behaviour_steps("Model checking completed. No error has been found.").is_err());
+    fn apalache_reads_the_trace_module_at_the_runs_constants() {
         let trace = RunTrace::from_json(RUN).expect("a run");
         let decl: TraceDecl = serde_json::from_value(json!({
             "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg", "altered": [],
@@ -3346,21 +3438,101 @@ mod tests {
         .expect("a declaration");
         let values = values_of(&trace);
         let written = |module: &str| trace_module(module, &trace, &values);
-        let (module, extra, constants, length) =
-            symbolic_run(decl.judging(&trace, &written), CONFIG, 2);
-        assert_eq!(module, "MTrace");
-        assert_eq!(extra.len(), 1);
-        assert_eq!(length, 2);
-        assert_eq!(constants, "CONSTANTS\nRoot = \"scxml\"\nMaxOutside = 0\n");
+        let symbolic = symbolic_run(decl.judging(&trace, &written), CONFIG);
+        assert_eq!(symbolic.module, "MTrace");
+        assert_eq!(symbolic.extra.len(), 1);
+        assert_eq!(
+            symbolic.constants,
+            "CONSTANTS\nRoot = \"scxml\"\nMaxOutside = 0\n"
+        );
         let over: TraceDecl = serde_json::from_value(json!({
             "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg",
             "symbolic": {"module": "MFlat", "config": "MFlat.cfg"}, "altered": [],
         }))
         .expect("a declaration");
-        let (module, extra, _, _) = symbolic_run(over.judging(&trace, &written), CONFIG, 2);
-        assert_eq!(module, "MFlatTrace");
-        assert_eq!(extra.len(), 1);
-        assert!(extra[0].1.contains("EXTENDS MFlat\n"), "{}", extra[0].1);
+        let symbolic = symbolic_run(over.judging(&trace, &written), CONFIG);
+        assert_eq!(symbolic.module, "MFlatTrace");
+        assert_eq!(symbolic.extra.len(), 1);
+        assert!(
+            symbolic.extra[0].1.contains("EXTENDS MFlat\n"),
+            "{}",
+            symbolic.extra[0].1
+        );
+        let answers = Answers::default();
+        let asking = Asking::search(WITHIN, 6);
+        let key = apalache_asked(named_checkers(&answers), &symbolic, asking, ApalacheKey::of);
+        assert_eq!(
+            (key.module.as_str(), key.init.as_str(), key.next.as_str()),
+            ("MFlatTrace", "TraceInit", "TraceNext")
+        );
+        assert_eq!((key.invariants, key.length), (vec![WITHIN.to_string()], 6));
+    }
+
+    /// Apalache is given the behaviour TLC printed of a run it accepted to
+    /// validate (docs/adr/0156, D17): the run's trace module held to TLC's
+    /// states, each variable of the trace module and of the module Apalache
+    /// reads typed by its annotation, checked from the witness's start by
+    /// its step for a violation of `TraceUnfinished`, as many steps as TLC's
+    /// behaviour has. Turns red if a variable of the module beside the
+    /// manifest or of the trace module is left out of the states, the
+    /// witness is not checked in the trace module's place, the length is not
+    /// TLC's, Apalache searches from the trace module's own start, or a
+    /// behaviour TLC did not print every variable of is given.
+    #[test]
+    fn apalache_is_given_the_behaviour_tlc_printed_to_validate() {
+        let fixture = Fixture::new();
+        fixture.put("M.tla", TYPED_MODULE);
+        let trace = RunTrace::from_json(RUN).expect("a run");
+        let decl: TraceDecl = serde_json::from_value(json!({
+            "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg", "altered": [],
+        }))
+        .expect("a declaration");
+        let values = values_of(&trace);
+        let written = |module: &str| trace_module(module, &trace, &values);
+        let symbolic = symbolic_run(decl.judging(&trace, &written), CONFIG);
+        let dir = fixture.dir.path();
+        let (validated, steps) =
+            witnessed(dir, "M", symbolic.clone(), ACCEPTED).expect("a witness");
+        assert_eq!(steps, 2);
+        assert_eq!(validated.module, "MTraceWitness");
+        assert_eq!(validated.constants, symbolic.constants);
+        assert_eq!(validated.extra.len(), 2);
+        assert_eq!(validated.extra[0], symbolic.extra[0]);
+        let (file, text) = &validated.extra[1];
+        assert_eq!(file, "MTraceWitness.tla");
+        for held in [
+            "\nEXTENDS MTrace\n",
+            "\\* @type: Seq({traceCursor: Int, x: $pair});\n",
+            "    [traceCursor |-> 1, x |-> <<0, \"a\">>],\n    \
+             [traceCursor |-> 2, x |-> <<1, \"b\">>],\n    \
+             [traceCursor |-> 3, x |-> <<2, \"c\">>]\n>>\n",
+        ] {
+            assert!(text.contains(held), "{held}\n{text}");
+        }
+        let answers = Answers::default();
+        let asking = Asking::validation(steps);
+        let key = apalache_asked(
+            named_checkers(&answers),
+            &validated,
+            asking,
+            ApalacheKey::of,
+        );
+        assert_eq!(
+            (key.module.as_str(), key.init.as_str(), key.next.as_str()),
+            ("MTraceWitness", witness::INIT, witness::NEXT)
+        );
+        assert_eq!(
+            (key.invariants, key.length),
+            (vec![UNFINISHED.to_string()], 2)
+        );
+        let partial = ACCEPTED.replace("/\\ x = <<1, \"b\">>\n", "");
+        let why = witnessed(dir, "M", symbolic.clone(), &partial).expect_err("no x at state 2");
+        assert!(
+            why.contains("TLC's state 2 holds the variables traceCursor, and"),
+            "{why}"
+        );
+        let unread = witnessed(dir, "MNone", symbolic, ACCEPTED).expect_err("no module");
+        assert!(unread.contains("MNone.tla cannot be read"), "{unread}");
     }
 
     /// A run may name the module and the configuration Apalache reads it over
@@ -3421,14 +3593,17 @@ mod tests {
         assert!(TOLD_TYPE.ends_with("called: Seq($call)}"), "{TOLD_TYPE}");
     }
 
-    /// Turns red if Apalache's finding no behaviour that is the whole run, or
-    /// a run it did not judge, passes as its accepting the run.
+    /// Turns red if Apalache's refusing the behaviour TLC printed, or a run
+    /// it did not judge, passes as its accepting the run.
     #[test]
-    fn apalache_accepts_a_run_only_by_finding_it() {
+    fn apalache_accepts_a_run_only_by_validating_the_behaviour_tlc_printed() {
         assert_eq!(apalache_judged(apalache::VIOLATED, "M", 2), None);
         let refused = apalache_judged(apalache::HOLDS, "M", 2).expect("refused");
         assert!(refused.contains("Apalache does not"), "{refused}");
-        assert!(refused.contains("at most 2 steps"), "{refused}");
+        assert!(
+            refused.contains("the behaviour of 2 steps TLC printed is no behaviour of M"),
+            "{refused}"
+        );
         let unjudged = apalache_judged(120, "M", 2).expect("no verdict");
         assert!(unjudged.contains("status 120"), "{unjudged}");
     }
@@ -3995,10 +4170,8 @@ mod tests {
                 tlc_asked(checkers, judging, config_text, TlcKey::of),
                 apalache_asked(
                     checkers,
-                    judging,
-                    config_text,
-                    steps,
-                    UNFINISHED,
+                    &symbolic_run(judging, config_text),
+                    Asking::search(UNFINISHED, steps),
                     ApalacheKey::of,
                 ),
             )
