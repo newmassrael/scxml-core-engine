@@ -938,7 +938,8 @@ pub fn check_instance_fixture_name(fixture: &Fixture, unit: &str) -> Result<(), 
             fixture.name
         ));
     }
-    let spellings: [(&str, fn(String) -> String); 2] = [
+    type Spelling = fn(String) -> String;
+    let spellings: [(&str, Spelling); 2] = [
         ("Pascal case", to_pascal_case),
         ("camel case", to_camel_case),
     ];
