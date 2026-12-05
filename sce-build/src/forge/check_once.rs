@@ -2036,7 +2036,9 @@ impl<'p> Generic<'p> {
 
     /// A `<sce:return>` of a parameter declared `$T`, a view, where the
     /// signature returns `$T`: the view stands in a place of `$T` only where
-    /// `fixed` holds (docs/adr/0166, D3).
+    /// `fixed` holds (docs/adr/0166, D3). A conditional returns the value of
+    /// one of its branches and `??` the value of one of its operands, so a
+    /// view either holds is returned as well, and judged alike.
     fn view_returned(
         &self,
         scope: &Scope,
@@ -2044,8 +2046,25 @@ impl<'p> Generic<'p> {
         text: &str,
         tree: &TypedExpr,
     ) -> Result<(), Located<ForgeError>> {
-        let ExprKind::Ident(name) = &tree.kind else {
-            return Ok(());
+        let name = match &tree.kind {
+            ExprKind::Ident(name) => name,
+            ExprKind::Conditional {
+                consequent,
+                alternate,
+                ..
+            } => {
+                self.view_returned(scope, node, text, consequent)?;
+                return self.view_returned(scope, node, text, alternate);
+            }
+            ExprKind::Binary {
+                op: BinOp::Coalesce,
+                left,
+                right,
+            } => {
+                self.view_returned(scope, node, text, left)?;
+                return self.view_returned(scope, node, text, right);
+            }
+            _ => return Ok(()),
         };
         let (Some(viewed), Some(returned)) = (scope.views.get(name), scope.returned.as_ref())
         else {
