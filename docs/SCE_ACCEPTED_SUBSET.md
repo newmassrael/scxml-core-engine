@@ -12315,7 +12315,45 @@ identity in, `keep="<field>"` (ADR 0180, D6).
   is a `keep` that names a field of the codec, `body`, or the field another
   identity is kept in.
 
-## Appendix — `DiagnosticCode` index (655 codes)
+---
+
+### §2.25 The handles a host holds — `<sce:host-handle>` (ADR 0111)
+
+A statechart names, on its `<scxml>` root, each kind of handle its host holds
+of what the machine keeps for it (docs/adr/0111, D3):
+
+```xml
+<sce:host-handle kind="session" capacity="4" released="session.released"/>
+<sce:host-handle kind="subscriber" capacity="64" scope="session"
+                 released="subscriber.released" delivery-ended="subscriber.delivery-ended"/>
+```
+
+- `kind` (required) is an identifier: a letter, then letters, digits or `_`.
+- `capacity` (required) is how many handles of the kind may be held at once, a
+  whole number from 1 to 4294967295; the machine's door keeps a table of that
+  many entries for the kind.
+- `released` (required) is the event a handle's release posts, and
+  `delivery-ended` (optional) the event the end of its delivery posts. Each is
+  posted at most once per handle, with the record
+  `sce:std/host/handle_end.scxml` as its data: `handle`, the handle's index
+  (`sce:std/collection/slot_index.scxml`); `how`, `explicit` or `dropped`;
+  and `scoped`, how many handles taken in this one ended with it.
+- `scope` (optional) names the kind each handle of this kind is taken in. The
+  end of a handle of the scope's kind ends every handle taken in it in the same
+  step, and only its own `released` is posted.
+
+The runtimes keep the table: Rust `sce_rust_runtime::host_handle`, C11
+`sce/host_handle.h`, each over storage its caller may lend, with one atomic
+word per entry.
+
+- **Validation**: a missing attribute is `validation/missing-attribute`; a
+  `kind` that is no identifier or a `capacity` that is no such number is
+  `validation/attribute-rule-violated`; two declarations of one kind are
+  `validation/duplicate-id`; a `scope` that names no declared kind, or scopes
+  that lead back to a kind already on the way, are
+  `validation/host-handle-scope`.
+
+## Appendix — `DiagnosticCode` index (656 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12501,6 +12539,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/migration-type-change` | Validation |
 | `validation/migration-shape-unreadable` | Validation |
 | `validation/migration-chain-broken` | Validation |
+| `validation/host-handle-scope` | Validation |
 | `mesh/event-schema-mismatch` | Validation |
 | `algorithm/local-shadows-param` | Validation |
 | `algorithm/lvalue-unsupported` | Validation |

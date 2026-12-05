@@ -1106,6 +1106,7 @@ references against a real document and drift silently.
 | `validation/feature-selection-without-model` | `validation` | no |  |
 | `validation/feature-undeclared` | `validation` | no |  |
 | `validation/feature-variant-ill-formed` | `validation` | no |  |
+| `validation/host-handle-scope` | `validation` | no | ADR 0111 D3 |
 | `validation/incompatible-attributes` | `validation` | no |  |
 | `validation/input-assigned` | `validation` | no | ADR 0172 D1 |
 | `validation/input-initialized` | `validation` | no | ADR 0172 D1 |

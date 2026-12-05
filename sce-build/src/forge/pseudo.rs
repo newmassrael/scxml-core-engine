@@ -124,6 +124,8 @@
 //! ```text
 //!   machine <name> (datamodel: <d>, initial: <s>[, binding: <b>][, queue: <n>]
 //!                  [, scheduler: <n>])
+//!     host-handle <kind> capacity <n> [scope <k>] released <e>
+//!                 [delivery-ended <e>]
 //!     context <id> [cpp-type <t>] [cpp-include <i>] [kt-type <t>]
 //!     data <id>[: <type>] [sce-type <t>] [capacity <n>] [direction <d>]
 //!          [src <s>] [= <expr>] [content <c>]
@@ -3219,6 +3221,18 @@ fn render_statechart(
         // writing the first document that declares one.
         for d in &m.driver_refs {
             out.line(&format!("driver {}", text(&d.href)));
+        }
+        // docs/adr/0111, D3: every field of a kind is the author's.
+        for h in &m.host_handles {
+            let mut line = format!("host-handle {} capacity {}", text(&h.kind), h.capacity);
+            if let Some(scope) = &h.scope {
+                let _ = write!(line, " scope {}", text(scope));
+            }
+            let _ = write!(line, " released {}", text(&h.released));
+            if let Some(event) = &h.delivery_ended {
+                let _ = write!(line, " delivery-ended {}", text(event));
+            }
+            out.line(&line);
         }
         // ⚠ `context_objects`, not `context_object_ids`: the parser
         // fills the id set alongside the list from the same elements, so

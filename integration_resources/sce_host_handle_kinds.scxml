@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The kinds of handle a host holds of what a machine keeps for it
+  (docs/adr/0111, D3), written so that every attribute of
+  `<sce:host-handle>` is carried by a document of the checkout and its
+  reader is measured (`a_declared_attribute_must_reach_the_ir`).
+
+  What each row is for:
+
+    * `session`: a kind with no scope and no delivery-ended event, the
+      root of the tree the scopes form;
+    * `subscriber`: a kind taken in a session, whose host may stop taking
+      the machine's outputs for a handle it still holds, so it names
+      `delivery-ended` beside `released`;
+    * `query`: a second kind in the same scope, so the tree has a node
+      with two children rather than a chain.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="ecmascript"
+       name="sce_host_handle_kinds" initial="serving">
+  <sce:host-handle kind="session" capacity="4" released="session.released"/>
+  <sce:host-handle kind="subscriber" capacity="64" scope="session"
+                   released="subscriber.released"
+                   delivery-ended="subscriber.delivery-ended"/>
+  <sce:host-handle kind="query" capacity="16" scope="session"
+                   released="query.released"/>
+
+  <state id="serving">
+    <transition event="session.released" target="serving"/>
+    <transition event="subscriber.released" target="serving"/>
+    <transition event="subscriber.delivery-ended" target="serving"/>
+    <transition event="query.released" target="serving"/>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

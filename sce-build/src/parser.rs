@@ -464,6 +464,59 @@ fn root_capacity(
     }
 }
 
+/// Whether `name` may name a kind of host handle (docs/adr/0111, D3): an
+/// ASCII letter, then ASCII letters, digits or `_`, the one spelling every
+/// backend's identifiers take as written.
+fn is_host_handle_kind_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Why `handle`'s `scope` is refused among the `declared` kinds, if it is
+/// (docs/adr/0111, D3): its scope names no declared kind, or following the
+/// scopes from `handle` comes back to `handle` itself. `None` for a kind
+/// with no scope, or whose scopes end at a kind with none; and `None` where
+/// the walk meets a fault of another kind on the way (a scope further up that
+/// names no declared kind, or a cycle `handle` leads into but is not on),
+/// which is refused at that kind's own declaration, every declaration being
+/// judged.
+fn host_handle_scope_refusal(
+    declared: &[crate::model::HostHandleKind],
+    handle: &crate::model::HostHandleKind,
+) -> Option<String> {
+    let mut passed: Vec<&str> = vec![handle.kind.as_str()];
+    let mut next = handle.scope.as_deref();
+    while let Some(name) = next {
+        if let Some(at) = passed.iter().position(|kind| *kind == name) {
+            if at != 0 {
+                return None;
+            }
+            passed.push(name);
+            return Some(format!(
+                "the scopes {} form a cycle, so no handle of them could be taken first",
+                passed.join(" -> ")
+            ));
+        }
+        let Some(scope) = declared.iter().find(|kind| kind.kind == name) else {
+            if passed.len() > 1 {
+                return None;
+            }
+            return Some(format!(
+                "the scope names no kind this document declares; it declares {}",
+                declared
+                    .iter()
+                    .map(|kind| kind.kind.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        };
+        passed.push(name);
+        next = scope.scope.as_deref();
+    }
+    None
+}
+
 /// Resolve the `datamodel` attribute to the data model SCE will use.
 ///
 /// `None` is an absent attribute, whose value the spec leaves
@@ -3854,6 +3907,10 @@ impl SCXMLParser {
         // outside the v1 vocabulary) and `scxml/duplicate-session-
         // role-declaration` (same kind declared twice on one doc).
         self.parse_sce_session_roles(&root, &mut model, diag_label)?;
+
+        // docs/adr/0111, D3: the kinds of handle the host holds of what the
+        // machine keeps for it, each a table of the machine's door.
+        self.parse_sce_host_handles(&root, &mut model, diag_label)?;
 
         // docs/adr/0109, D11: the steps a state an earlier version of this
         // document saved is carried to this one by, each shape file read from
@@ -7680,6 +7737,108 @@ impl SCXMLParser {
                 return Err(refused(
                     ValidationError::ScxmlDuplicateSessionRoleDeclaration {
                         kind: kind.as_str().to_string(),
+                    },
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every top-level `<sce:host-handle>` on the SCXML root, in document
+    /// order (docs/adr/0111, D3): the kinds of handle the host holds of what
+    /// the machine keeps for it.
+    ///
+    /// Parse-time guarantees:
+    /// - `kind`, `capacity` and `released` are present
+    ///   ([`ValidationError::MissingAttribute`]);
+    /// - `kind` is an identifier, since the door's operations on the kind's
+    ///   table and the datamodel type `handle:<kind>` are spelled with it, and
+    ///   `capacity` is a positive `u32`
+    ///   ([`ValidationError::AttributeRuleViolated`]);
+    /// - no two declarations name one kind ([`ValidationError::DuplicateId`]);
+    /// - each `scope` names a declared kind, and following the scopes from
+    ///   any kind never comes back to a kind already passed, so they form a
+    ///   tree ([`ValidationError::HostHandleScope`]).
+    ///
+    /// As with `<sce:driver>`, a stray under a non-root element is not read.
+    fn parse_sce_host_handles(
+        &self,
+        root: &roxmltree::Node,
+        model: &mut SCXMLModel,
+        source_name: &str,
+    ) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
+        use crate::forge::error::ValidationError;
+        use crate::forge::model::{ForgeKind, SCE_NAMESPACE};
+        use crate::model::HostHandleKind;
+        const ELEMENT: &str = "<sce:host-handle>";
+        let mut elements = Vec::new();
+        for child in root.children().filter(|n| n.is_element()) {
+            let is_sce_host_handle = child.tag_name().namespace() == Some(SCE_NAMESPACE)
+                && child.tag_name().name() == "host-handle";
+            if !is_sce_host_handle {
+                continue;
+            }
+            // Placed where the refusal's `actual` begins (SCE_ERROR_CONTRACT.md §2.2).
+            let refused =
+                |err: ValidationError| crate::forge::parser::located(&child, source_name, err);
+            let required = |attr: &str| {
+                child.attribute(attr).ok_or_else(|| {
+                    refused(ValidationError::MissingAttribute {
+                        element: ELEMENT.to_string(),
+                        attr: attr.to_string(),
+                    })
+                })
+            };
+            let kind = required("kind")?;
+            if !is_host_handle_kind_name(kind) {
+                return Err(refused(ValidationError::AttributeRuleViolated {
+                    element: ELEMENT.to_string(),
+                    attr: "kind".to_string(),
+                    value: kind.to_string(),
+                    rule: "an identifier: a letter, then letters, digits or '_'".to_string(),
+                }));
+            }
+            let raw_capacity = required("capacity")?;
+            let capacity = match raw_capacity.parse::<u32>() {
+                Ok(n) if n > 0 => n,
+                _ => {
+                    return Err(refused(ValidationError::AttributeRuleViolated {
+                        element: ELEMENT.to_string(),
+                        attr: "capacity".to_string(),
+                        value: raw_capacity.to_string(),
+                        rule: "positive u32".to_string(),
+                    }))
+                }
+            };
+            let released = required("released")?;
+            if model.host_handles.iter().any(|h| h.kind == kind) {
+                return Err(refused(ValidationError::DuplicateId {
+                    kind: ForgeKind::Statechart,
+                    what: "host-handle kind".to_string(),
+                    id: kind.to_string(),
+                }));
+            }
+            model.host_handles.push(HostHandleKind {
+                kind: kind.to_string(),
+                capacity,
+                scope: child.attribute("scope").map(str::to_string),
+                released: released.to_string(),
+                delivery_ended: child.attribute("delivery-ended").map(str::to_string),
+            });
+            elements.push(child);
+        }
+        for (handle, element) in model.host_handles.iter().zip(&elements) {
+            let Some(scope) = handle.scope.as_deref() else {
+                continue;
+            };
+            if let Some(detail) = host_handle_scope_refusal(&model.host_handles, handle) {
+                return Err(crate::forge::parser::located(
+                    element,
+                    source_name,
+                    ValidationError::HostHandleScope {
+                        kind: handle.kind.clone(),
+                        scope: scope.to_string(),
+                        detail,
                     },
                 ));
             }

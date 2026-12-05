@@ -3730,6 +3730,41 @@ pub struct DriverRef {
     pub source_location: Option<SourceLocation>,
 }
 
+/// One kind of handle the host holds of what the machine keeps for it, a
+/// top-level `<sce:host-handle>` on the document root (docs/adr/0111, D3).
+///
+/// The machine's door keeps a table of `capacity` entries for the kind. The
+/// host takes an entry before it tells the machine of the object and passes
+/// its index in the event that declares it; the index's type in the datamodel
+/// is `handle:<kind>`. The host ends it by its release, which posts
+/// `released`, and, where the kind names one, by the end of its delivery,
+/// which posts `delivery_ended`; both carry the record
+/// `sce:std/host/handle_end.scxml`.
+#[derive(Debug, Clone, Serialize, Default)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct HostHandleKind {
+    /// `kind`: the kind's name, an identifier, which the datamodel type
+    /// `handle:<kind>` and the door's operations on the kind's table are
+    /// spelled with.
+    pub kind: String,
+    /// `capacity`: how many handles of the kind may be held at once, the
+    /// number of entries of its table (a positive `u32`).
+    pub capacity: u32,
+    /// `scope`: the kind each handle of this kind is taken in, if any. The
+    /// end of a handle of the scope's kind ends every handle taken in it, in
+    /// the same step, by its own `released` event alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// `released`: the event a handle's release posts, once, whichever way
+    /// the release was made.
+    pub released: String,
+    /// `delivery-ended`: the event the end of a handle's delivery posts,
+    /// once, for a kind whose host may stop taking the machine's outputs for
+    /// a handle it still holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_ended: Option<String>,
+}
+
 /// Closed-set vocabulary for the cross-document session-FSM role
 /// that a SCXML document declares via the top-level
 /// `<sce:session-role kind="..."/>` extension.
@@ -5271,6 +5306,15 @@ pub struct SCXMLModel {
     /// quoting the declared-roles list produces a stable string.
     #[serde(skip_serializing_if = "BTreeSet::is_empty", default)]
     pub declared_session_roles: BTreeSet<SessionRoleKind>,
+    /// Every top-level `<sce:host-handle>` on the document root, in document
+    /// order: the kinds of handle the host holds of what the machine keeps for
+    /// it, each a table of its own in the machine's door (docs/adr/0111, D3).
+    /// No two declare one kind, and their scopes form a tree (both refused at
+    /// parse).
+    ///
+    /// Empty when the machine keeps nothing for its host (the common case).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub host_handles: Vec<HostHandleKind>,
     /// Section attribute payload
     /// for the C11 backend's `SCE_SM_FN` macro emission. Set by
     /// [`crate::compile_scxml_lang_typed_with_section`] when

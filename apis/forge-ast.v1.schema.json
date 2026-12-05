@@ -2887,6 +2887,13 @@
               },
               "type": "object"
             },
+            "host_handles": {
+              "description": "Every top-level `<sce:host-handle>` on the document root, in document order: the kinds of handle the host holds of what the machine keeps for it, each a table of its own in the machine's door (docs/adr/0111, D3). No two declare one kind, and their scopes form a tree (both refused at parse).\n\nEmpty when the machine keeps nothing for its host (the common case).",
+              "items": {
+                "$ref": "#/definitions/HostHandleKind"
+              },
+              "type": "array"
+            },
             "host_invoker_types": {
               "default": [],
               "description": "`<invoke type=\"...\">` values this build's host has declared it can run (§scxml-6.4.1 leaves the invokable set to the platform).\n\nA separate list from [`Self::host_processor_types`] because they are separate contracts: delivering an event is not the same capability as running an invoked process with a lifecycle, and one list would make declaring either silently claim both.",
@@ -6238,6 +6245,45 @@
         "untrusted"
       ],
       "type": "string"
+    },
+    "HostHandleKind": {
+      "description": "One kind of handle the host holds of what the machine keeps for it, a top-level `<sce:host-handle>` on the document root (docs/adr/0111, D3).\n\nThe machine's door keeps a table of `capacity` entries for the kind. The host takes an entry before it tells the machine of the object and passes its index in the event that declares it; the index's type in the datamodel is `handle:<kind>`. The host ends it by its release, which posts `released`, and, where the kind names one, by the end of its delivery, which posts `delivery_ended`; both carry the record `sce:std/host/handle_end.scxml`.",
+      "properties": {
+        "capacity": {
+          "description": "`capacity`: how many handles of the kind may be held at once, the number of entries of its table (a positive `u32`).",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "delivery_ended": {
+          "description": "`delivery-ended`: the event the end of a handle's delivery posts, once, for a kind whose host may stop taking the machine's outputs for a handle it still holds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`kind`: the kind's name, an identifier, which the datamodel type `handle:<kind>` and the door's operations on the kind's table are spelled with.",
+          "type": "string"
+        },
+        "released": {
+          "description": "`released`: the event a handle's release posts, once, whichever way the release was made.",
+          "type": "string"
+        },
+        "scope": {
+          "description": "`scope`: the kind each handle of this kind is taken in, if any. The end of a handle of the scope's kind ends every handle taken in it, in the same step, by its own `released` event alone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "capacity",
+        "kind",
+        "released"
+      ],
+      "type": "object"
     },
     "InboxConfig": {
       "description": "`<sce:inbox>` configuration — RFC §synth-5-D + §synth-5-P *Migration*. The inbox is a queue the worker imports (`<sce:import kind=\"queue\">`), named by its alias: the queue document owns the element type, the capacity and the algorithm, so the worker states none of them. The imported queue must declare `consumers` `one` (`worker/inbox-queue-not-single-consumer`); a worker is the one context that pops its inbox.\n\nThe inline `depth` and `ordering` attributes this replaced are refused with `worker/inbox-inline-removed`, whose fix names the queue document that is exactly what the old ring held.",
