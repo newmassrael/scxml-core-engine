@@ -276,8 +276,16 @@ fn a_buffer_and_its_return_are_one_bound_only_where_their_forms_are_equal() {
             line_of(&text, r#"<sce:var name="out""#)
         )
     );
+    // Placed at the `type` that states the buffer's bound, whose text is the
+    // record's `actual` (SCE_ERROR_CONTRACT.md section 3.1.1); the message
+    // names the two normal forms.
     let diagnostic = &err.error.to_diagnostics()[0];
-    assert_eq!(diagnostic.actual.as_deref(), Some("(2 * $N) / 2"));
+    assert_eq!(diagnostic.actual.as_deref(), Some("bytes[(2 * $N) / 2]"));
+    assert!(
+        diagnostic.message.contains("(2 * $N) / 2"),
+        "{}",
+        diagnostic.message
+    );
     // Two parameters, neither of which the build orders against the other.
     let text = byte_builder(
         r#"  <sce:bound-param name="N"/>

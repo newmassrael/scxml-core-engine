@@ -1965,6 +1965,7 @@ mod tests {
             name_spelling: None,
             sce_type: ty,
             init: Some(init.into()),
+            type_spelling: None,
             init_spelling: None,
             capacity_spelling: None,
         }
@@ -2559,6 +2560,7 @@ mod tests {
             name_spelling: None,
             sce_type: list,
             init: None,
+            type_spelling: None,
             init_spelling: None,
             capacity_spelling: None,
         };
