@@ -18567,9 +18567,11 @@ topology:
     /// test). Required-element absence (`<sce:section>` etc.) is enforced
     /// only by the parser because the XSD does not constrain
     /// foreign-namespace `<scxml>` body composition for buffer-pool kinds.
+    /// `<sce:sharing>` is a string in the schema, as a queue's words are, so
+    /// the parser refuses an unknown word and names the two it takes.
     #[test]
     fn buffer_pool_parser_negative_coverage() {
-        use crate::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
+        use crate::forge::diagnostic::{DiagnosticCode, Fix, ToDiagnostics};
         // Missing <sce:section> — parser-only check (XSD does not
         // enforce required children of foreign-namespace `<scxml>`).
         let no_section = r##"<?xml version="1.0" encoding="UTF-8"?>
@@ -18619,9 +18621,9 @@ topology:
             diags[0].code,
         );
 
-        // Bogus <sce:sharing> (docs/adr/0111 D4) — XSD-pre-empted via the
-        // poolSharingType enumeration, as the cache policy is; the parser's
-        // own `InvalidAttribute` is the schema-skipped fallback.
+        // Bogus <sce:sharing> (docs/adr/0111 D4): the schema holds it as a
+        // string, as a queue's words are (docs/adr/0157, D2), so the parser
+        // refuses it and names the two words it takes as the fix.
         let bad_sharing = r##"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -18638,9 +18640,18 @@ topology:
             .expect("buffer-pool with an unknown sharing must reject");
         let diags = err.to_diagnostics();
         assert!(
-            matches!(diags[0].code, DiagnosticCode::XmlSchemaValidation),
-            "must be XmlSchemaValidation for an unknown sharing (XSD-pre-empted); got {:?}",
+            matches!(diags[0].code, DiagnosticCode::ValidationInvalidAttribute),
+            "must be ValidationInvalidAttribute for an unknown sharing; got {:?}",
             diags[0].code,
+        );
+        assert!(
+            matches!(
+                &diags[0].fix,
+                Some(Fix::ReplaceOneOf { candidates })
+                    if candidates == &["owner".to_string(), "shared".to_string()]
+            ),
+            "an unknown sharing names the two words as its fix; got {:?}",
+            diags[0].fix,
         );
 
         // Zero-valued slot-size — XSD-pre-empted via xs:positiveInteger
