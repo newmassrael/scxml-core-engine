@@ -96,8 +96,8 @@ macro_rules! pool_runner {
             /// A handle a register holds: one the CPU may write, or one
             /// holding a received frame.
             enum Held {
-                Mut(Slot<CpuMut, u32>),
-                Ref(Slot<CpuRef, u32>),
+                Mut(Slot<CpuMut, u64>),
+                Ref(Slot<CpuRef, u64>),
             }
 
             fn lend_outcome(refused: LendRefused) -> &'static str {
@@ -318,7 +318,7 @@ macro_rules! pool_runner {
                             }
                         }
                         "generation" => assert_eq!(
-                            Some(u64::from(index_at(&indices).generation)),
+                            Some(index_at(&indices).generation),
                             expect.as_u64(),
                             "{context}"
                         ),
@@ -476,7 +476,7 @@ fn a_handle_of_the_pool_over_its_own_storage_carries_no_generation() {
         core::mem::size_of::<usize>()
     );
     assert!(
-        core::mem::size_of::<Slot<CpuMut, u32>>() > core::mem::size_of::<Slot<CpuMut>>(),
+        core::mem::size_of::<Slot<CpuMut, u64>>() > core::mem::size_of::<Slot<CpuMut>>(),
         "the generation is the lending type's handle's alone"
     );
 }
