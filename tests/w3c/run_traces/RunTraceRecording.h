@@ -25,20 +25,14 @@
 
 #pragma once
 
+#include "RecordedRun.h"
 #include "core/TracePort.h"
 #include "scripting/ScriptEngineProvider.h"
 
-#include <cstdlib>
-#include <fstream>
 #include <gtest/gtest.h>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
-
-#ifndef SCE_FORMAL_TRACES_DIR
-#error "SCE_FORMAL_TRACES_DIR names docs/formal/traces; the build defines it"
-#endif
 
 namespace SCE::Tests::RunTraceRecording {
 
@@ -73,21 +67,7 @@ template <typename SM> void holdTheRunToTheRecordedRunOf(const std::string &mode
     ASSERT_NE(stop.outcome, nullptr) << model << ": the stop names no outcome";
     EXPECT_EQ(std::string(stop.outcome), "pass") << model << ": the stop names another outcome than `pass`";
 
-    const std::string text = trace.toJson();
-    const std::string path = std::string(SCE_FORMAL_TRACES_DIR) + "/" + model + ".cpp.json";
-    if (std::getenv("UPDATE_EXPECT") != nullptr) {
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        out << text;
-        out.close();
-        ASSERT_TRUE(out.good()) << path << " was not written whole";
-        return;
-    }
-    std::ifstream in(path, std::ios::binary);
-    ASSERT_TRUE(in.is_open()) << path
-                              << " cannot be read: record it with 'UPDATE_EXPECT=1 ctest -R cpp_a_run_of_test_'";
-    const std::string recorded((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    EXPECT_EQ(recorded, text) << "the run of " << model
-                              << " is not the recorded one that 'sce-codegen formal traces' judges";
+    holdsToTheRecordedRun(model, trace, "cpp_a_run_of_test_");
 }
 
 }  // namespace SCE::Tests::RunTraceRecording
