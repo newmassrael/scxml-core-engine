@@ -1465,6 +1465,9 @@ struct GenerateReport {
     /// named — see `Manifest::rejected_documents`. Empty on a run of one
     /// document, which says it in [`Self::rejected`].
     rejected_documents: Vec<crate::manifest::RejectedMember>,
+    /// The instances of generic documents this run generated, each once —
+    /// see `Manifest::instances`.
+    instances: Vec<crate::forge::instance::InstanceRecord>,
     /// What the machines this run writes need linked beside them, as their
     /// backend decided while rendering them (`GeneratedOutput::requires`):
     /// the document's machine, every child it carries in line, and every
@@ -1552,6 +1555,8 @@ impl GenerateReport {
             }
         }
         self.sourcemaps.extend(member.sourcemaps);
+        once_each(&mut self.instances, member.instances);
+        self.instances.sort_by(|a, b| a.unit.cmp(&b.unit));
     }
 }
 
@@ -1705,6 +1710,7 @@ fn build_manifest<'a>(
             name: rd.name.clone(),
         }),
         rejected_documents: &report.rejected_documents,
+        instances: &report.instances,
         deploy: DeployInfo::from_facts(report.deploy_facts.as_ref()),
         formatter: report.formatter.clone(),
         languages,
@@ -5677,6 +5683,7 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
     let profile = load_profile(profile_path.as_deref());
     let include_dirs: Vec<PathBuf> = include_dir.iter().map(PathBuf::from).collect();
     file_documents(document, &mut scxml, &mut forge, error_format);
+    let _identifiers = identifiers_of(deploy.as_deref());
     // The set grown by what it reaches before anything judges it, so every
     // judgement, the compile, the AST emit and the depfile below take each
     // reached document as a member.
@@ -5770,6 +5777,8 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
         // set written against a feature model.
         features: selected_features(features),
         source_hash: Some(drift_ctx.header.source_hex()),
+        // docs/adr/0166, D6: each instance the set imports, a unit of its own.
+        set_instances: reach.instances(),
         ..Default::default()
     };
 
@@ -5837,6 +5846,7 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
         host_invoker_types: options.host_invoker_types.clone(),
         target_language: Some(lang),
         profile: profile_facts,
+        instances: reach.instance_records(),
         ..GenerateReport::default()
     };
     accumulate_host_requirements(&mut report, &scxml_path_bufs, &forge_path_bufs);
@@ -6459,6 +6469,21 @@ fn load_deploy_config(path: &str, error_format: ErrorFormat) -> crate::mesh::dep
     }
 }
 
+/// The names the generator makes up for a run given the deployment at
+/// `deploy`, held to C11's 63 significant characters where a machine of it
+/// asks for strict identifiers (docs/adr/0166, D6,
+/// [`crate::mesh::deploy::DeployConfig::holds_strict_identifiers`]), for as
+/// long as the scope is held. A deployment that cannot be read or parsed asks
+/// for nothing here: the reader that takes it for what it says refuses it, in
+/// its own words and at its own place in the run.
+fn identifiers_of(deploy: Option<&str>) -> crate::forge::symbol_mangling::IdentifierScope {
+    let strict = deploy
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|content| crate::mesh::deploy::parse_deploy_str(&content).ok())
+        .is_some_and(|config| config.holds_strict_identifiers());
+    crate::forge::symbol_mangling::identifier_scope(strict)
+}
+
 /// Report every expression the ECMAScript frontend refused, and let
 /// `--lint` decide whether they end the run.
 ///
@@ -7015,6 +7040,7 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
     // same point, so every judgement below takes the members that run takes.
     // No `--input-root` here: the walk looks for a candidate beside its
     // statechart, as `orchestrate` does when it is given none.
+    let _identifiers = identifiers_of(deploy.as_deref());
     let reach = if with_imports {
         let include_dirs: Vec<PathBuf> = include_dir.iter().map(PathBuf::from).collect();
         SetReach::grow(
@@ -7109,6 +7135,8 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
         // compile, so each statechart is judged as the variant it generates.
         features: selected_features(features),
         source_hash,
+        // docs/adr/0166, D6: the instances `orchestrate` generates of the set.
+        set_instances: reach.instances(),
         ..Default::default()
     };
 
@@ -7357,8 +7385,10 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                     platform_class,
                     ..Default::default()
                 };
-                let outcome = crate::compile_forge_from_parsed(
+                // Held to D6 as `generate` holds the root (docs/adr/0166).
+                let outcome = crate::compile_forge_root(
                     &parsed,
+                    &positions.expanded,
                     doc_label,
                     *lang,
                     base_dir,
@@ -7678,6 +7708,7 @@ fn parse_platform_class(text: &str) -> Result<crate::mesh::deploy::PlatformClass
 }
 
 fn run_generate(args: GenerateArgs, error_format: ErrorFormat) {
+    let _identifiers = identifiers_of(args.deploy.as_deref());
     if args.with_imports {
         if args.children {
             cli_exit(CliError::Usage {
@@ -8108,6 +8139,12 @@ impl SetReach {
         let mut reached_scxml = Vec::new();
         let mut reached_forge = Vec::new();
         for unit in &units {
+            // docs/adr/0166, D6: an instance is no file of the set; the set
+            // generates it as its generic given its arguments
+            // ([`Self::instances`]).
+            if unit.instance.is_some() {
+                continue;
+            }
             let filed_as_forge = match unit.role {
                 crate::import_closure::Role::Named => !scxml.contains(&unit.document),
                 _ => unit.kind == crate::import_closure::UnitKind::Forge,
@@ -8136,6 +8173,36 @@ impl SetReach {
             })
             .map(|unit| PathBuf::from(&unit.document))
             .collect()
+    }
+
+    /// The instances the set generates as units of their own (docs/adr/0166,
+    /// D6), each once, as the compile of a set takes them.
+    fn instances(&self) -> Vec<crate::SetInstance> {
+        self.units
+            .iter()
+            .filter_map(|unit| {
+                unit.instance.as_ref().map(|instance| crate::SetInstance {
+                    generic: PathBuf::from(&unit.document),
+                    arguments: instance.arguments.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The instances the set generates, as its manifest names them, in the
+    /// order of their units' names.
+    fn instance_records(&self) -> Vec<crate::forge::instance::InstanceRecord> {
+        let mut records: Vec<crate::forge::instance::InstanceRecord> = self
+            .units
+            .iter()
+            .filter_map(|unit| {
+                unit.instance
+                    .as_ref()
+                    .map(|instance| instance.record.clone())
+            })
+            .collect();
+        records.sort_by(|a, b| a.unit.cmp(&b.unit));
+        records
     }
 
     /// The references that brought into the set the document a refusal
@@ -8255,6 +8322,12 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
         one.features = selection;
         one.output_dir = directory.display().to_string();
         set_reached_from(unit.reached_from.clone());
+        // docs/adr/0166, D6: an instance is generated as its generic given the
+        // arguments that make it, as a root is given the command line's.
+        let _instance_arguments = unit
+            .instance
+            .as_ref()
+            .map(|instance| crate::forge::type_param::scope(&instance.arguments));
         let report = cmd_generate(one, error_format, &body_reads);
         for artifact in &report.artifacts {
             if let Some(first) = writers.insert(tree_key(artifact), unit.document.clone()) {
@@ -8379,8 +8452,14 @@ fn unit_args(args: &GenerateArgs, unit: &crate::import_closure::Unit) -> Generat
 fn run_drift_context(args: &GenerateArgs) -> DriftContext {
     let scxml_path: &str = args.scxml.first().map(String::as_str).unwrap_or_default();
     let include_dirs: Vec<PathBuf> = args.include_dir.iter().map(PathBuf::from).collect();
+    // docs/adr/0166, D6: an instance is generated from its generic and from
+    // each document its arguments name, wherever that lies.
+    let named = crate::forge::type_param::root_arguments().named_documents();
+    let documents: Vec<&Path> = std::iter::once(Path::new(scxml_path))
+        .chain(named.iter().map(PathBuf::as_path))
+        .collect();
     DriftContext::of_documents(
-        &[Path::new(scxml_path)],
+        &documents,
         drift::ClosureOptions {
             include_dirs: &include_dirs,
             input_root: args.input_root.as_deref().map(Path::new),
@@ -8720,17 +8799,43 @@ fn cmd_generate(
                 }
             }
 
+            // docs/adr/0166, D6: a generic generates nothing of its own. The
+            // document generated is the instance the run's arguments make of
+            // it, a unit named for them, read where the generic was written.
             let compiling = crate::timings::phase("emit");
-            let compiled =
-                crate::compile_forge_from_parsed(&parsed, doc_label, lang, base_dir, &forge_opts);
+            let compiled = crate::compile_forge_root(
+                &parsed,
+                &positions.expanded,
+                doc_label,
+                lang,
+                base_dir,
+                &forge_opts,
+            );
             drop(compiling);
             match compiled {
-                Ok(output) => {
+                Ok((output, instance)) => {
+                    let generated = instance
+                        .as_ref()
+                        .map_or(&parsed, |instance| &instance.parsed);
                     // Whether the host drives this document through a holder
                     // is decided by the call the generator made while
                     // rendering it, not re-derived here.
-                    if let crate::forge::model::ForgeDocument::Transform(m) = &parsed.document {
+                    if let crate::forge::model::ForgeDocument::Transform(m) = &generated.document {
                         report.holder = crate::forge::generator::transform_holder(m, lang);
+                    }
+                    // An instance is named in the manifest, and its body in the
+                    // sidecar, by its generic, its arguments and its unit.
+                    if let Some(instance) = &instance {
+                        let record = instance.record();
+                        report.sourcemaps.push(SourcemapShare {
+                            directory: Path::new(output_dir).to_path_buf(),
+                            symbols: crate::forge::symbol_mangling::instance_symbols(
+                                &instance.parsed.document,
+                                &record,
+                            ),
+                            source_hash: drift_ctx.header.source_hex(),
+                        });
+                        report.instances.push(record);
                     }
                     // Preprocessor inputs ahead of the import closure.
                     // Both are files this compile read, and a template
