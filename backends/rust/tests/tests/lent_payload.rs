@@ -181,8 +181,10 @@ fn a_byte_string_is_read_alike_queued_or_lent() {
 fn a_lent_event_says_its_data_in_its_run_trace_as_a_queued_one_does() {
     use sce_rust_runtime::trace_port::{StepKind, TraceStep};
     use std::sync::{Arc, Mutex};
+    // Each step the trace port was told of: its kind and the data it says.
+    type Told = Arc<Mutex<Vec<(StepKind, Option<String>)>>>;
     let traced = || {
-        let told: Arc<Mutex<Vec<(StepKind, Option<String>)>>> = Arc::default();
+        let told: Told = Arc::default();
         let sink = Arc::clone(&told);
         let mut engine = Engine::new(StatechartLentPayloadPolicy::new());
         engine.set_trace_port(move |step: &TraceStep| {
@@ -193,7 +195,7 @@ fn a_lent_event_says_its_data_in_its_run_trace_as_a_queued_one_does() {
         let Ok(()) = engine.initialize();
         (engine, told)
     };
-    let external = |told: &Arc<Mutex<Vec<(StepKind, Option<String>)>>>| {
+    let external = |told: &Told| {
         told.lock()
             .expect("the trace is not poisoned")
             .iter()
