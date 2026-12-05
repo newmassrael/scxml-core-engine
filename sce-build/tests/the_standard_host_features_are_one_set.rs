@@ -93,6 +93,12 @@ fn kv_get(capacity: &str, request: &str, result: &str, param: &str) -> String {
     )
 }
 
+/// The records of the door's host handles (docs/adr/0111, D3), which no
+/// invoke type names: the data of every handle's `released` and
+/// `delivery-ended` events and the enum it imports. The door reads them, so
+/// they are read here beside the table's.
+const HANDLE_RECORDS: [&str; 2] = ["handle_end", "handle_end_how"];
+
 const REQUEST: &str = "sce:std/host/kv_get_request.scxml";
 const RESULT: &str = "sce:std/host/kv_get_result.scxml";
 
@@ -160,11 +166,15 @@ fn the_table_and_the_library_name_each_other() {
         enums.contains("key_use"),
         "the enum key_generate_request imports was not read: {enums:?}"
     );
-    let read: BTreeSet<String> = named.union(&enums).cloned().collect();
+    let read: BTreeSet<String> = named
+        .union(&enums)
+        .cloned()
+        .chain(HANDLE_RECORDS.iter().map(|name| name.to_string()))
+        .collect();
     assert_eq!(
         read, held,
-        "a document of the library no type names and no record imports, or a type naming a \
-         record the library lacks"
+        "a document of the library no type names, no record imports and no host handle reads, \
+         or a type naming a record the library lacks"
     );
     let embedded: BTreeSet<String> = sce_build::forge::stdlib::documents()
         .map(|(name, _)| name)
