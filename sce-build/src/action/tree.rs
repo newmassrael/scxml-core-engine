@@ -214,6 +214,14 @@ pub struct Each {
     /// generates, since a file is a generic and no instance.
     #[serde(default)]
     pub instances: bool,
+    /// Of the documents a pattern or a catalog yields, only those holding
+    /// neither this text nor any of these texts: a generic standard document,
+    /// which generates nothing of its own and is generated as each instance an
+    /// import or the command line names (docs/adr/0166, D6), is left out of a
+    /// set of the documents a generation takes as they are written by the
+    /// declaration of its parameter.
+    #[serde(default)]
+    pub excluding: Option<Containing>,
     /// Members left out: a rule of their own generates them.
     #[serde(default)]
     pub except: Vec<String>,
@@ -262,7 +270,7 @@ impl Each {
     /// for a list, less those `except` names.
     fn members(&self, root: &Path) -> Result<Vec<Member>, String> {
         let name = &self.r#as;
-        if self.containing.is_some()
+        if (self.containing.is_some() || self.excluding.is_some())
             && self.files.is_none()
             && self.paths.is_none()
             && self.catalog.is_none()
@@ -355,24 +363,32 @@ impl Each {
     }
 
     /// Of `documents`, each named (`document`) relative to `base` or by its
-    /// library name, those holding the text `containing` asks for; all of them
-    /// when it asks for none.
+    /// library name, those holding the text `containing` asks for and none of
+    /// the texts `excluding` names; all of them when neither names any.
     fn holding<T>(
         &self,
         base: &Path,
         documents: Vec<T>,
         document: impl Fn(&T) -> &str,
     ) -> Result<Vec<T>, String> {
-        let Some(containing) = &self.containing else {
+        if self.containing.is_none() && self.excluding.is_none() {
             return Ok(documents);
-        };
+        }
         let mut kept = Vec::new();
         for member in documents {
             let named = document(&member);
             let path = crate::forge::stdlib::resolve(base, named);
             let content =
                 crate::conformance::read_document(&path).map_err(|e| format!("{named}: {e}"))?;
-            if containing.holds(&content) {
+            let held = self
+                .containing
+                .as_ref()
+                .is_none_or(|containing| containing.holds(&content));
+            let excluded = self
+                .excluding
+                .as_ref()
+                .is_some_and(|excluding| excluding.holds(&content));
+            if held && !excluded {
                 kept.push(member);
             }
         }
@@ -1081,6 +1097,46 @@ mod tests {
         assert_eq!(documents, ["sce:std/a/one.scxml", "sce:std/b/three.scxml"]);
     }
 
+    /// `excluding` leaves out a document that holds any text it names, as a
+    /// generic is left out of the standard documents a generation takes as
+    /// written: it generates nothing of its own (docs/adr/0166, D6).
+    #[test]
+    fn a_document_that_holds_an_excluded_text_is_no_member() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("lib/a")).unwrap();
+        fs::write(tmp.path().join("lib/a/one.scxml"), "kind=\"algorithm\"").unwrap();
+        fs::write(
+            tmp.path().join("lib/a/two.scxml"),
+            "kind=\"algorithm\" <sce:bound-param name=\"N\"/>",
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("lib/a/three.scxml"),
+            "kind=\"algorithm\" <sce:type-param name=\"E\"/>",
+        )
+        .unwrap();
+        let manifest: TreeManifest = toml::from_str(
+            r#"
+            [tree]
+            name = "t"
+            roots = ["out"]
+
+            [[generation]]
+            each = { paths = "*/*.scxml", under = "lib", containing = "kind=\"algorithm\"", excluding = ["<sce:bound-param", "<sce:type-param"], as = "doc" }
+            arguments = ["generate", "sce:std/{doc}", "-o", "{out}"]
+            place = "out"
+            "#,
+        )
+        .unwrap();
+        let tree = manifest.expand(tmp.path()).unwrap();
+        let documents: Vec<&str> = tree
+            .generations
+            .iter()
+            .map(|g| g.generation.arguments[1].as_str())
+            .collect();
+        assert_eq!(documents, ["sce:std/a/one.scxml"]);
+    }
+
     /// A set is one generation that is handed every document of a pattern,
     /// each after its flag, in byte order; a set that matches nothing is
     /// refused, as an empty `each` is.
@@ -1132,6 +1188,7 @@ mod tests {
             under: None,
             containing: None,
             instances: false,
+            excluding: None,
             except: Vec::new(),
             r#as: "doc".to_string(),
         };
@@ -1267,6 +1324,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         for each in [
             r#"{ list = ["a"], containing = "x", as = "m" }"#,
+            r#"{ list = ["a"], excluding = "x", as = "m" }"#,
             r#"{ list = ["a"], under = "lib", as = "m" }"#,
             r#"{ list = ["a"], files = "*.scxml", as = "m" }"#,
         ] {
