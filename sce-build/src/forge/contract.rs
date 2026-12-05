@@ -259,17 +259,18 @@ fn refuse_constants(node: &TypedExpr) -> Result<(), Refusal> {
     }
 }
 
-/// Refuse the reading of one byte of a byte string in a seam's contract.
+/// Refuse the reading of one byte of a byte string, or of one character of a
+/// text, in a seam's contract.
 fn refuse_byte_reads(node: &TypedExpr) -> Result<(), Refusal> {
     match first(
         node,
-        &|n: &TypedExpr| matches!(&n.kind, ExprKind::Index { object, .. } if matches!(object.ty, InferredType::Bytes)),
+        &|n: &TypedExpr| matches!(&n.kind, ExprKind::Index { object, .. } if matches!(object.ty, InferredType::Bytes | InferredType::Str)),
     ) {
         Some(read) => Err(refuse(
             read,
-            "the reading of one byte of a byte string in a seam's contract: a contract only \
-             copies, slices and compares a byte string (docs/adr/0170, the amendment of order \
-             step 2, item 3)",
+            "the reading of one byte of a byte string or of a text in a seam's contract: a \
+             contract only copies, slices and compares one (docs/adr/0170, the amendment of \
+             order step 2, item 3)",
         )),
         None => Ok(()),
     }

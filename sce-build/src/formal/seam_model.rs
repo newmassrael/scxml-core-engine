@@ -15,7 +15,10 @@
 //! the contract of an operation says what the world answers it.
 //!
 //! A byte string is explored over `ByteValues` and lengths up to
-//! `MaxBytesLength`, and an integer over `IntValues` within its type's range,
+//! `MaxBytesLength`, a text as the byte string of its UTF-8 bytes, which a
+//! contract copies, measures, slices and compares and never reads one of, so
+//! the values of a byte stand for the values of every byte (Wolper's data
+//! independence), and an integer over `IntValues` within its type's range,
 //! constants of the configuration the run is given (Wolper, POPL 1986; Jackson,
 //! "Software Abstractions", 2006, the small scope hypothesis). A run holds
 //! within those bounds, and the bounds are the run's to raise.
@@ -368,7 +371,7 @@ impl<'m> Writer<'m> {
                 self.scalars.insert(name.clone(), definition);
                 Ok(name)
             }
-            TypeOf::Bytes { max } => {
+            TypeOf::Bytes { max } | TypeOf::Text { max } => {
                 self.byte_strings.insert(max.max);
                 Ok(format!("Bytes{}", max.max))
             }
@@ -436,7 +439,7 @@ impl<'m> Writer<'m> {
                 written
             }
             SeamLiteral::Variant(variant) => tla_string(variant),
-            SeamLiteral::EmptyBytes => "<<>>".to_string(),
+            SeamLiteral::EmptyBytes | SeamLiteral::EmptyText => "<<>>".to_string(),
             SeamLiteral::Array(items) => {
                 let mut written = Vec::with_capacity(items.len());
                 for item in items {
@@ -1481,8 +1484,9 @@ pub(crate) struct CallPlaces<'p> {
 /// the states it starts in and each operation's contract, translated by this
 /// module's one translation of a contract, each operator the translation
 /// defines named after a prefix of the seam's own. A seam whose state or world
-/// holds a seam below, a byte string or a fixed array is refused: a call of a
-/// statechart carries none (item 3 of the amendment of order step 6).
+/// holds a seam below, a byte string, a text or a fixed array is refused: the
+/// model of a statechart's call holds a value of none (the amendment for a call
+/// that carries a byte string and a text).
 pub(crate) struct CallReader<'m> {
     writer: Writer<'m>,
     /// The definitions of the initial values, `<prefix>StateInitial` and
@@ -1503,7 +1507,8 @@ impl<'m> CallReader<'m> {
         writer.prefix = prefix.to_string();
         if let Some(below) = seam.below.first() {
             return Err(writer.refused(format!(
-                "holds the seam `{}` below it, whose state a call of the seam does not carry",
+                "holds the seam `{}` below it, whose state the model of a call of the seam \
+                 does not hold",
                 below.alias
             )));
         }
@@ -1511,8 +1516,8 @@ impl<'m> CallReader<'m> {
             writer.hold_field(&field.name)?;
             if !matches!(field.sce_type, TypeOf::Scalar(_)) {
                 return Err(writer.refused(format!(
-                    "holds the field `{}` of the type `{}`, which a call of the seam does not \
-                     carry",
+                    "holds the field `{}` of the type `{}`, which the model of a call of the \
+                     seam does not hold",
                     field.name, field.sce_type
                 )));
             }
@@ -1571,7 +1576,7 @@ impl<'m> CallReader<'m> {
             TypeOf::Scalar(SceType::Enum(_)) => Ok("Str".to_string()),
             TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Ok("Int".to_string()),
             other => Err(self.writer.refused(format!(
-                "has no domain of the type `{other}` a call of the seam carries"
+                "has no domain of the type `{other}` the model of a call of the seam holds"
             ))),
         }
     }
@@ -1675,8 +1680,8 @@ impl<'m> CallReader<'m> {
                 for param in &init.params {
                     if !matches!(param.sce_type.value(), Some(TypeOf::Scalar(_))) {
                         return Err(self.writer.refused(format!(
-                            "has an init whose parameter `{}` is of the type `{}`, which a \
-                             call of the seam does not carry",
+                            "has an init whose parameter `{}` is of the type `{}`, which the \
+                             model of a call of the seam does not hold",
                             param.name, param.sce_type
                         )));
                     }
@@ -1745,8 +1750,8 @@ impl<'m> CallReader<'m> {
         for ty in op.params.iter().map(|p| &p.sce_type).chain([result]) {
             if !matches!(ty.value(), Some(TypeOf::Scalar(_))) {
                 return Err(self.writer.refused(format!(
-                    "has the operation `{operation}` over the type `{ty}`, which a call of the \
-                     seam does not carry"
+                    "has the operation `{operation}` over the type `{ty}`, which the model of a \
+                     call of the seam does not hold"
                 )));
             }
         }

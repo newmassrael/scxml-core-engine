@@ -11,9 +11,10 @@
 //!
 //! A contract is translated into Rust here, each name read where its place
 //! puts it: an integer as `i128`, wide enough for every bounded integer and so
-//! free of the overflow of its own type, a byte string as its bytes, `old(e)`
-//! as the snapshot taken before the call. A form the translation does not know
-//! is refused by name (`generate/unsupported-feature`).
+//! free of the overflow of its own type, a byte string and a text as their
+//! bytes, `old(e)` as the snapshot taken before the call. A form the
+//! translation does not know is refused by name
+//! (`generate/unsupported-feature`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,6 +36,7 @@ pub(super) enum Shape {
     Int,
     Enum,
     Bytes,
+    Text,
     List(Box<Shape>),
     Handle,
 }
@@ -46,6 +48,7 @@ impl Shape {
             TypeOf::Scalar(SceType::Enum(_)) => Shape::Enum,
             TypeOf::Scalar(_) => Shape::Int,
             TypeOf::Bytes { .. } => Shape::Bytes,
+            TypeOf::Text { .. } => Shape::Text,
             TypeOf::List { elem, .. } => Shape::List(Box::new(Shape::of_value(elem))),
             other => unreachable!(
                 "a seam takes no `{other}`: its reader admits the bounded types alone \
@@ -61,11 +64,14 @@ impl Shape {
         }
     }
 
-    /// The place `place` read as a value of this shape.
+    /// The place `place` read as a value of this shape: a text as its UTF-8
+    /// bytes, so that it is measured, sliced and compared as the contract
+    /// module explores it, a byte string of them.
     fn read(&self, place: String) -> String {
         match self {
             Shape::Int => format!("({place} as i128)"),
             Shape::Bytes => format!("{place}.as_slice()"),
+            Shape::Text => format!("{place}.as_bytes()"),
             Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle => place,
         }
     }

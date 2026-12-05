@@ -205,7 +205,7 @@ fn c_doc(paragraphs: &[Vec<String>]) -> Vec<String> {
 /// before the first operation.
 fn field_line(field: &SeamField) -> String {
     let initially = match &field.initial {
-        SeamLiteral::EmptyBytes => "initially empty".to_string(),
+        SeamLiteral::EmptyBytes | SeamLiteral::EmptyText => "initially empty".to_string(),
         literal => format!("initially `{}`", written(literal)),
     };
     format!("`{}`, `{}`, {initially}.", field.name, field.sce_type)
@@ -217,7 +217,7 @@ fn written(literal: &SeamLiteral) -> String {
         SeamLiteral::Bool(value) => value.to_string(),
         SeamLiteral::Int(value) => value.to_string(),
         SeamLiteral::Variant(variant) => variant.clone(),
-        SeamLiteral::EmptyBytes => String::new(),
+        SeamLiteral::EmptyBytes | SeamLiteral::EmptyText => String::new(),
         SeamLiteral::Array(items) => items.iter().map(written).collect::<Vec<_>>().join(", "),
     }
 }
@@ -245,10 +245,10 @@ fn enumeration_lines(m: &SeamModel, imports: &[ImportContext]) -> Vec<String> {
         .collect()
 }
 
-/// The bound of a byte string as a seam's units name its type
+/// The bound of a byte string or a text as a seam's units name its type
 /// (docs/adr/0170, the amendment for the first seam written above another,
-/// item 4): the number the build holds it at, and the limit that moves it,
-/// where the document names one (`bytes[frame_max=64]`).
+/// item 4): the number of bytes the build holds it at, and the limit that
+/// moves it, where the document names one (`bytes[frame_max=64]`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ByteBound {
     pub(super) max: u32,
@@ -277,13 +277,32 @@ impl ByteBound {
 /// The bound of every byte string the seam's types write, each once, in
 /// ascending order of its number.
 pub(super) fn byte_bounds(m: &SeamModel) -> Vec<ByteBound> {
+    bounds_of(m, |ty| match ty {
+        TypeOf::Bytes { max } => Some(max),
+        _ => None,
+    })
+}
+
+/// The bound of every text the seam's types write, each once, in ascending
+/// order of its number (the amendment for a call that carries a byte string
+/// and a text).
+pub(super) fn text_bounds(m: &SeamModel) -> Vec<ByteBound> {
+    bounds_of(m, |ty| match ty {
+        TypeOf::Text { max } => Some(max),
+        _ => None,
+    })
+}
+
+/// The bound `pick` reads of each type the seam writes, each once, in
+/// ascending order of its number.
+fn bounds_of(
+    m: &SeamModel,
+    pick: impl Fn(&ValueType) -> Option<&crate::forge::value_type::Bound>,
+) -> Vec<ByteBound> {
     let mut bounds: Vec<ByteBound> = m
         .types()
         .iter()
-        .filter_map(|ty| match ty.value() {
-            Some(TypeOf::Bytes { max }) => Some(ByteBound::of(max)),
-            _ => None,
-        })
+        .filter_map(|ty| ty.value().and_then(&pick).map(ByteBound::of))
         .collect();
     bounds.sort_unstable();
     bounds.dedup();
@@ -389,14 +408,28 @@ impl RustNames {
     /// deployment gives the limit (docs/adr/0170, the amendment for the first
     /// seam written above another, item 4).
     pub(super) fn bytes(&self, bound: &ByteBound) -> String {
+        self.held_in_place("Bytes", bound)
+    }
+
+    /// The alias of a text of `bound`, held in place, named as a byte string's
+    /// is ([`Self::bytes`]): `<Seam>Text<N>`, or `<Seam>Text<Limit>` for a
+    /// bound the document names (the amendment for a call that carries a byte
+    /// string and a text).
+    pub(super) fn text(&self, bound: &ByteBound) -> String {
+        self.held_in_place("Text", bound)
+    }
+
+    /// The alias of a value of `bound` held in place, `<Seam><stem><N>` or
+    /// `<Seam><stem><Limit>`.
+    fn held_in_place(&self, stem: &str, bound: &ByteBound) -> String {
         match &bound.limit {
             Some(limit) => format!(
-                "{}{}Bytes{}",
+                "{}{}{stem}{}",
                 self.unit,
                 self.pascal,
                 filters::to_pascal_case(limit.clone())
             ),
-            None => format!("{}{}Bytes{}", self.unit, self.pascal, bound.max),
+            None => format!("{}{}{stem}{}", self.unit, self.pascal, bound.max),
         }
     }
 
@@ -405,6 +438,7 @@ impl RustNames {
         match ty {
             TypeOf::Scalar(scalar) => l.type_name(scalar).into_owned(),
             TypeOf::Bytes { max } => self.bytes(&ByteBound::of(max)),
+            TypeOf::Text { max } => self.text(&ByteBound::of(max)),
             TypeOf::List { elem, max } => format!("[{}; {}]", self.value(l, elem), max.max),
             other => unreachable!(
                 "a seam takes no `{other}`: its reader admits the bounded types alone \
@@ -425,11 +459,11 @@ impl RustNames {
         }
     }
 
-    /// A parameter of `ty`: a byte string by reference, every other value
-    /// as it is.
+    /// A parameter of `ty`: a byte string and a text by reference, every
+    /// other value as it is.
     pub(super) fn param(&self, l: &LangCtx, ty: &SeamType) -> String {
         match ty.value() {
-            Some(TypeOf::Bytes { .. }) => format!("&{}", self.slot(l, ty)),
+            Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => format!("&{}", self.slot(l, ty)),
             _ => self.slot(l, ty),
         }
     }
@@ -444,6 +478,9 @@ impl RustNames {
             }
             (SeamLiteral::EmptyBytes, TypeOf::Bytes { max }) => {
                 format!("{}::new()", self.bytes(&ByteBound::of(max)))
+            }
+            (SeamLiteral::EmptyText, TypeOf::Text { max }) => {
+                format!("{}::new()", self.text(&ByteBound::of(max)))
             }
             (SeamLiteral::Array(items), TypeOf::List { elem, .. }) => format!(
                 "[{}]",
@@ -510,6 +547,8 @@ pub struct SeamRustNames {
     pub handles: Vec<String>,
     /// The aliases of the seam's byte strings, `<Seam>Bytes<N>`.
     pub byte_strings: Vec<String>,
+    /// The aliases of the seam's texts, `<Seam>Text<N>`.
+    pub texts: Vec<String>,
     /// The types of the seam's enumerations, each by its last segment.
     pub enumerations: Vec<String>,
     /// The seams below the seam, each by the accessor of its checked caller
@@ -558,6 +597,7 @@ pub(crate) fn seam_rust_names(
             .map(|h| names.handle(&h.name))
             .collect(),
         byte_strings: byte_bounds(m).iter().map(|b| names.bytes(b)).collect(),
+        texts: text_bounds(m).iter().map(|b| names.text(b)).collect(),
         enumerations: m
             .enum_aliases()
             .into_iter()
@@ -685,7 +725,8 @@ fn item(doc: Vec<String>, decl: String) -> serde_json::Value {
 /// as `fn init(world: &mut W, ..) -> Result<Self, <Outcome>>`; the abstract
 /// state's struct `<Seam>State` and its `initial()`; and the trait
 /// `<Seam>Abstraction` of `abs` and `inv` (D3). A byte string is a
-/// `<Seam>Bytes<N>`, the portable bounded bytes held in place, and a fixed
+/// `<Seam>Bytes<N>`, the portable bounded bytes held in place, a text a
+/// `<Seam>Text<N>`, the portable bounded text held in place, and a fixed
 /// array `[T; N]`; an enumeration is its unit's type, through the
 /// `use super::<snake>;` line of its import.
 pub(super) fn render_seam_rust(
@@ -725,6 +766,18 @@ pub(super) fn render_seam_rust(
         let written = bound.written();
         module.take(&ident, format!("the type of a `bytes[{written}]`"))?;
         byte_strings.push(serde_json::json!({
+            "ident": ident,
+            "bound": bound.max,
+            "written": written,
+            "limit": bound.limit,
+        }));
+    }
+    let mut texts = Vec::new();
+    for bound in &text_bounds(m) {
+        let ident = names.text(bound);
+        let written = bound.written();
+        module.take(&ident, format!("the type of a `string[{written}]`"))?;
+        texts.push(serde_json::json!({
             "ident": ident,
             "bound": bound.max,
             "written": written,
@@ -892,6 +945,7 @@ pub(super) fn render_seam_rust(
         serde_json::json!(enumeration_lines(m, imports)),
     );
     ctx.insert("byte_strings".into(), serde_json::json!(byte_strings));
+    ctx.insert("texts".into(), serde_json::json!(texts));
     ctx.insert("world_trait".into(), world_trait.into());
     ctx.insert(
         "world_state".into(),
@@ -967,12 +1021,36 @@ impl CNames {
                     crate::forge::static_lowering::c_bytes_storage_type(bound.max)
                 }
             }
+            TypeOf::Text { max } => {
+                let bound = ByteBound::of(max);
+                if bound.limit.is_some() {
+                    self.text(&bound)
+                } else {
+                    crate::forge::static_lowering::c_string_storage_type(bound.max)
+                }
+            }
             TypeOf::List { elem, max } => self.array(elem, max.max),
             other => unreachable!(
                 "a seam takes no `{other}`: its reader admits the bounded types alone \
                  (forge::seam::admits)"
             ),
         }
+    }
+
+    /// The type of a text whose bound the document names,
+    /// `<seam>_string_<limit>_t`, as a byte string's is ([`Self::bytes`]); a
+    /// bound written as a number is the buffer every unit shares,
+    /// `sce_static_string_<N>_t`.
+    fn text(&self, bound: &ByteBound) -> String {
+        let limit = bound.limit.as_deref().unwrap_or_default();
+        format!("{}_string_{}_t", self.prefix, snake(limit))
+    }
+
+    /// The function that fills the type [`Self::text`] names from a text that
+    /// fits it, `<seam>_string_<limit>_of`.
+    fn text_of(&self, bound: &ByteBound) -> String {
+        let limit = bound.limit.as_deref().unwrap_or_default();
+        format!("{}_string_{}_of", self.prefix, snake(limit))
     }
 
     /// The type of a byte string whose bound the document names,
@@ -1010,11 +1088,11 @@ impl CNames {
         }
     }
 
-    /// A parameter of `ty` named `ident`: a byte string and a fixed array by
-    /// a pointer to the caller's, every other value as it is.
+    /// A parameter of `ty` named `ident`: a byte string, a text and a fixed
+    /// array by a pointer to the caller's, every other value as it is.
     fn param(&self, l: &LangCtx, ty: &SeamType, ident: &str) -> String {
         match ty.value() {
-            Some(TypeOf::Bytes { .. } | TypeOf::List { .. }) => {
+            Some(TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::List { .. }) => {
                 format!("const {} *{ident}", self.slot(l, ty))
             }
             _ => format!("{} {ident}", self.slot(l, ty)),
@@ -1030,6 +1108,7 @@ impl CNames {
                 variant(l, &reference.alias, name)
             }
             (SeamLiteral::EmptyBytes, TypeOf::Bytes { .. }) => "{ { 0 }, 0 }".to_string(),
+            (SeamLiteral::EmptyText, TypeOf::Text { .. }) => "{ { 0 } }".to_string(),
             (SeamLiteral::Array(items), TypeOf::List { elem, .. }) => format!(
                 "{{ {{ {} }} }}",
                 items
@@ -1087,9 +1166,10 @@ fn c_integer(value: i128, scalar: &SceType) -> String {
 /// deployment completes, with the prototypes `<seam>_init` and
 /// `<seam>_<operation>`; the abstract state's `struct`, its initial value
 /// `<seam>_initial_state`, and the abstraction's prototypes `<seam>_abstract`
-/// and `<seam>_invariant` (D3). A byte string is the buffer of its bound a
-/// `sce-static` machine holds one in, and a fixed array a `struct` of it;
-/// each is passed by a pointer to the caller's and returned as a value.
+/// and `<seam>_invariant` (D3). A byte string and a text are the buffer of
+/// their bound a `sce-static` machine holds one in, and a fixed array a
+/// `struct` of it; each is passed by a pointer to the caller's and returned
+/// as a value.
 pub(super) fn render_seam_c11(
     env: &minijinja::Environment,
     m: &SeamModel,
@@ -1146,6 +1226,24 @@ pub(super) fn render_seam_c11(
                 "written": ty.to_string(),
             }));
         }
+    }
+
+    // The texts whose bound the document names, likewise.
+    let mut named_texts: Vec<serde_json::Value> = Vec::new();
+    for bound in text_bounds(m).iter().filter(|b| b.limit.is_some()) {
+        let ident = names.text(bound);
+        let of = names.text_of(bound);
+        let written = bound.written();
+        global.take(&ident, format!("the type of a `string[{written}]`"))?;
+        global.take(&of, format!("the fill function of a `string[{written}]`"))?;
+        named_texts.push(serde_json::json!({
+            "ident": ident,
+            "of": of,
+            "written": written,
+            "limit": bound.limit,
+            "storage": crate::forge::static_lowering::c_string_storage_type(bound.max),
+            "storage_of": crate::forge::static_lowering::c_string_storage_of(bound.max),
+        }));
     }
 
     // The byte strings whose bound the document names, each a type of its own
@@ -1279,6 +1377,8 @@ pub(super) fn render_seam_c11(
     // same number share.
     let mut storages: Vec<u32> = byte_bounds(m).iter().map(|b| b.max).collect();
     storages.dedup();
+    let mut text_storages: Vec<u32> = text_bounds(m).iter().map(|b| b.max).collect();
+    text_storages.dedup();
     let mut ctx = l.base_context(&m.name);
     ctx.insert("seam_name".into(), m.name.clone().into());
     ctx.insert("prefix".into(), p.clone().into());
@@ -1295,6 +1395,14 @@ pub(super) fn render_seam_c11(
             .collect::<Vec<_>>()),
     );
     ctx.insert("named_bytes".into(), serde_json::json!(named_bytes));
+    ctx.insert(
+        "string_defs".into(),
+        serde_json::json!(text_storages
+            .iter()
+            .map(|bound| crate::forge::static_lowering::c_string_storage_def(*bound))
+            .collect::<Vec<_>>()),
+    );
+    ctx.insert("named_texts".into(), serde_json::json!(named_texts));
     ctx.insert("arrays".into(), serde_json::json!(arrays));
     ctx.insert("world_type".into(), world_type.into());
     ctx.insert(

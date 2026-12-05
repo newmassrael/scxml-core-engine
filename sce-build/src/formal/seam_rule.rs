@@ -19,8 +19,9 @@
 //!    and constants, read through `let` bindings and patterns; a branch whose
 //!    every other arm panics is no decision;
 //! 4. a call but a world call, an operation, a constructor, `new` and
-//!    `from_slice` of the seam's byte strings, `core::mem::{replace, swap,
-//!    take}`, a panic of the core library and the methods of a closed list;
+//!    `from_slice` of the seam's byte strings, `new` and `from_text` of its
+//!    texts, `core::mem::{replace, swap, take}`, a panic of the core library
+//!    and the methods of a closed list;
 //!    a closure; a macro left after expansion but `format_args!` in a
 //!    panic's message;
 //! 5. `unsafe impl Sync` or `Send` for the type.
@@ -45,7 +46,7 @@ use crate::forge::generator::{BodyFields, SeamBelowNames, SeamRustNames};
 /// The version of this rule and of the reader of its text, a part of the key
 /// a discharge is kept under (the amendment of order step 3, item 10): what
 /// the rule admits changes with it.
-pub const RULE_VERSION: u32 = 1;
+pub const RULE_VERSION: u32 = 2;
 
 /// The methods clause 4 admits: each copies, measures, compares or moves a
 /// value, allocates nothing, and fails only by a panic.
@@ -585,6 +586,7 @@ fn field_type(ty: &Type, params: &BTreeSet<String>, names: &SeamRustNames) -> bo
                 syn::PathArguments::None => {
                     (p.path.segments.len() == 1 && SCALARS.contains(&name.as_str()))
                         || names.byte_strings.contains(&name)
+                        || names.texts.contains(&name)
                         || names.enumerations.contains(&name)
                 }
                 syn::PathArguments::AngleBracketed(args) => {
@@ -1131,6 +1133,8 @@ impl<'ast> Visit<'ast> for MethodReader<'_, 'ast> {
                             (module == "mem" && MEM.contains(&function.as_str()))
                                 || (self.names.byte_strings.contains(module)
                                     && (function == "new" || function == "from_slice"))
+                                || (self.names.texts.contains(module)
+                                    && (function == "new" || function == "from_text"))
                         }
                         [] => false,
                     }
@@ -1353,6 +1357,7 @@ mod tests {
             world_calls: vec!["transmit".into()],
             handles: vec!["FrameBuffer".into()],
             byte_strings: vec!["LinkTxBytesFrameMax".into()],
+            texts: Vec::new(),
             enumerations: vec!["TxResult".into(), "InitOutcome".into()],
             below: Vec::new(),
         }

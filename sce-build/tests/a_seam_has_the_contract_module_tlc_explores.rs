@@ -237,6 +237,38 @@ fn an_element_of_an_array_is_read_at_its_index_plus_one() {
     }
 }
 
+/// A text is explored as the byte string of its UTF-8 bytes (the amendment of
+/// docs/adr/0170 for a call that carries a byte string and a text): its domain
+/// is the byte strings up to its bound, it starts as the empty sequence, and
+/// `len` measures it as `Len`. Red if `Writer::domain` refuses a text, or
+/// gives it a domain of its own.
+#[test]
+fn a_text_is_explored_as_the_byte_string_of_its_bytes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = probe(
+        dir.path(),
+        r#"  <sce:state>
+    <sce:field name="note" type="string[4]" initial=""/>
+  </sce:state>
+  <sce:operation name="name" result="string[4]">
+    <sce:param name="given" type="string[4]"/>
+    <sce:require cond="len(given) &gt; 0"/>
+    <sce:ensure cond="result === given &amp;&amp; note === given"/>
+  </sce:operation>"#,
+    );
+    let (text, _) = module_of(&path);
+    holds_lines(
+        &text,
+        &[
+            "CONSTANTS ByteValues, MaxBytesLength",
+            "Bytes4 == BytesUpTo(4)",
+            "StateInitial == [note |-> <<>>]",
+            "\\E given \\in Bytes4 :",
+        ],
+    );
+    assert!(text.contains("Len(given) > 0"), "{text}");
+}
+
 /// The expression language's quotient and remainder are truncated toward
 /// zero, and TLA+'s `\\div` floors: each is written through the operator
 /// the module defines, defined only where it is used.

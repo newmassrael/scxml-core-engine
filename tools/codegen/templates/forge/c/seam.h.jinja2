@@ -42,6 +42,20 @@ static inline {{ b.ident }} {{ b.of }}(sce_forge_bytes_view_t bytes) {
     return {{ b.storage_of }}(bytes);
 }
 {% endfor %}
+{% for def in string_defs %}
+
+{{ def }}
+{% endfor %}
+{% for t in named_texts %}
+
+/* A `string[{{ t.written }}]`, named by the limit `{{ t.limit }}`, not by its number, so code
+ * that names it compiles unchanged at every number a deployment gives the limit. */
+typedef {{ t.storage }} {{ t.ident }};
+
+static inline {{ t.ident }} {{ t.of }}(const char *text) {
+    return {{ t.storage_of }}(text);
+}
+{% endfor %}
 {% for a in arrays %}
 
 /* A `{{ a.written }}`: its {{ a.bound }} elements held in a struct, so it is passed and returned as one value. */

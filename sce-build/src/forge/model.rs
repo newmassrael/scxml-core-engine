@@ -9219,10 +9219,11 @@ pub struct SeamField {
 
 /// A literal of a bounded type, as an `initial` writes it (docs/adr/0170,
 /// amendment of order step 2, item 3): a truth value, an integer in its type's
-/// range, the name of a variant of its enumeration, the empty byte string, or
-/// the literals of a fixed array's elements. A byte string names no other
-/// constant: a contract only copies, slices and compares one, which is what
-/// lets a checker explore it over a small domain (Wolper, POPL 1986).
+/// range, the name of a variant of its enumeration, the empty byte string, the
+/// empty text, or the literals of a fixed array's elements. A byte string and
+/// a text name no other constant: a contract only copies, slices and compares
+/// one, which is what lets a checker explore it over a small domain (Wolper,
+/// POPL 1986).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -9231,15 +9232,17 @@ pub enum SeamLiteral {
     Int(i128),
     Variant(String),
     EmptyBytes,
+    EmptyText,
     Array(Vec<SeamLiteral>),
 }
 
 /// The type of a seam's field, parameter or result (docs/adr/0170, D1 and its
 /// amendment of order step 2, item 2): a bounded value type — `bool`, a
-/// fixed-width integer, `enum:<alias>`, `bytes[N]`, or `list<T>[N..N]` of
-/// the first three — or, in a world call's parameters and result alone, a
-/// handle the world gives and takes back. Serialized as the value type is, and
-/// a handle as `{"handle": name}` or `{"optional_handle": name}`.
+/// fixed-width integer, `enum:<alias>`, `bytes[N]`, `string[N]`, or
+/// `list<T>[N..N]` of the first three — or, in a world call's parameters and
+/// result alone, a handle the world gives and takes back. Serialized as the
+/// value type is, and a handle as `{"handle": name}` or
+/// `{"optional_handle": name}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(untagged)]

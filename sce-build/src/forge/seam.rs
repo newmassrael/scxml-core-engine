@@ -54,7 +54,8 @@ pub const VALUE_TYPES: &[&str] = &[
     "int64",
     "enum:<alias>",
     "bytes[N]",
-    "list<T>[N..N] of one of those but bytes[N]",
+    "string[N]",
+    "list<T>[N..N] of one of those but bytes[N] and string[N]",
 ];
 
 /// The handle types a world call's parameter and result also take.
@@ -106,18 +107,21 @@ pub fn document_ungenerated(m: &SeamModel) -> GenerateError {
 
 /// Whether a seam takes a value of `ty` (docs/adr/0170, the amendment of order
 /// step 2, item 2): `bool`, a fixed-width integer, `enum:<alias>`,
-/// `bytes[N]`, and `list<T>[N..N]` of the first three, so the interface and
-/// the contract module are one per seam and the limits it is built with.
+/// `bytes[N]`, `string[N]`, and `list<T>[N..N]` of the first three, so the
+/// interface and the contract module are one per seam and the limits it is
+/// built with. A text is held as a byte string is, its bound counting its
+/// UTF-8 bytes, and every byte string it holds is UTF-8 (the amendment for a
+/// call that carries a byte string and a text).
 ///
-/// A byte string's bound may be named (`bytes[frame_max=64]`), read at the
-/// number the deployment gives the name (the amendment for the first seam
-/// written above another, item 4): `ty` is the type as read, its bound
-/// resolved. A list's count is written as a number: its lower count is a
+/// A byte string's and a text's bound may be named (`bytes[frame_max=64]`),
+/// read at the number the deployment gives the name (the amendment for the
+/// first seam written above another, item 4): `ty` is the type as read, its
+/// bound resolved. A list's count is written as a number: its lower count is a
 /// literal a name does not move, so a named bound would leave `[N..N]` at
 /// every number but the written one.
 pub fn admits(ty: &ValueType) -> bool {
     match ty {
-        TypeOf::Bytes { max } => max.param.is_none(),
+        TypeOf::Bytes { max } | TypeOf::Text { max } => max.param.is_none(),
         TypeOf::List { elem, max } => {
             written(max) && max.min == max.max && max.max > 0 && admits_scalar(elem)
         }

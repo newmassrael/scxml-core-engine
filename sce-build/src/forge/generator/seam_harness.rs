@@ -32,7 +32,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::seam_contract::{param_shapes, quoted, Named, Reading, Shape, Translator};
-use super::seam_interface::{byte_bounds, refused, snake, variant, RustNames, Scope};
+use super::seam_interface::{byte_bounds, refused, snake, text_bounds, variant, RustNames, Scope};
 use super::*;
 use crate::forge::contract::{path_named, OLD, RESULT};
 use crate::forge::seam::{successes, Below, Enumeration, WORLD};
@@ -149,13 +149,13 @@ fn enumeration_path(interface: &str, module: &str) -> String {
     }
 }
 
-/// The arguments of a call after its world: a byte string by reference, every
-/// other value as it is.
+/// The arguments of a call after its world: a byte string and a text by
+/// reference, every other value as it is.
 fn arguments(params: &[SeamParam]) -> String {
     params
         .iter()
         .map(|p| match p.sce_type.value() {
-            Some(TypeOf::Bytes { .. }) => format!(", &{}", snake(&p.name)),
+            Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => format!(", &{}", snake(&p.name)),
             _ => format!(", {}", snake(&p.name)),
         })
         .collect()
@@ -712,6 +712,12 @@ pub(super) fn render_seam_harness_rust(
             format!("the type of a `bytes[{}]`", bound.written()),
         )?;
     }
+    for bound in text_bounds(m) {
+        module.take(
+            &names.text(&bound),
+            format!("the type of a `string[{}]`", bound.written()),
+        )?;
+    }
     for (name, what) in MODULE_NAMES {
         module.take(name, what.to_string())?;
     }
@@ -1117,11 +1123,12 @@ fn frame(
         .collect()
 }
 
-/// The bounds of the byte strings and the lengths of the fixed arrays a value
-/// of `ty` holds: each a loop of that length in what copies or compares it.
+/// The bounds of the byte strings and the texts and the lengths of the fixed
+/// arrays a value of `ty` holds: each a loop of that length in what copies or
+/// compares it.
 fn lengths(ty: &ValueType) -> Vec<u32> {
     match ty {
-        TypeOf::Bytes { max } => vec![max.max],
+        TypeOf::Bytes { max } | TypeOf::Text { max } => vec![max.max],
         TypeOf::List { elem, max } => {
             let mut all = lengths(elem);
             all.push(max.max);

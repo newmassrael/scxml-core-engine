@@ -111,11 +111,19 @@ const CASES: &[Case] = &[
         exit: 3,
     },
     Case {
-        name: "text_field",
+        name: "unbounded_text_field",
         body: r#"  <sce:state>
-    <sce:field name="label" type="string[8]" initial=""/>
+    <sce:field name="label" type="string" initial=""/>
   </sce:state>
   <sce:operation name="tx"/>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "list_of_texts",
+        body: r#"  <sce:operation name="tx">
+    <sce:param name="labels" type="list&lt;string[8]&gt;[2..2]"/>
+  </sce:operation>"#,
         code: "validation/seam-type-unbounded",
         exit: 3,
     },
@@ -500,6 +508,7 @@ const EVERY_FORM: &str = r#"  <sce:world>
     <sce:field name="count" type="int16" initial="-3"/>
     <sce:field name="last" type="enum:tx_result" initial="dropped"/>
     <sce:field name="marks" type="list&lt;uint8&gt;[3..3]" initial="1,2,3"/>
+    <sce:field name="label" type="string[8]" initial=""/>
   </sce:state>
   <sce:init result="enum:init_outcome">
     <sce:param name="budget" type="uint32"/>
@@ -680,6 +689,7 @@ fn a_seam_is_read_into_its_model() {
             ("count".to_string(), "int16".to_string()),
             ("last".to_string(), "enum:tx_result".to_string()),
             ("marks".to_string(), "list<uint8>[3..3]".to_string()),
+            ("label".to_string(), "string[8]".to_string()),
         ]
     );
     use sce_build::forge::model::SeamLiteral;
@@ -694,6 +704,7 @@ fn a_seam_is_read_into_its_model() {
             SeamLiteral::Int(3)
         ])
     );
+    assert_eq!(m.state[4].initial, SeamLiteral::EmptyText);
     assert_eq!(m.world.state[0].initial, SeamLiteral::EmptyBytes);
     let init = m.init.as_ref().expect("the init is read");
     assert_eq!(init.result.to_string(), "enum:init_outcome");
