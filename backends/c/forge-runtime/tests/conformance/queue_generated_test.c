@@ -23,6 +23,14 @@
  *   queue_c_irq_one    one, one                            no atomics
  *   queue_c_irq_many   many, many                          no atomics
  *
+ * and the rings of ADR 0157 D3, which a queue that evicts, drops or closes, or
+ * that one context runs, selects on any target:
+ *
+ *   queue_c_locked                  many, one, evicts, closes    64-bit atomics
+ *   queue_c_locked_irq              many, one, evicts, closes    no atomics
+ *   queue_c_sequential              owner, drops                 64-bit atomics
+ *   queue_c_sequential_no_atomics   owner, drops                 no atomics
+ *
  * built by CMakeLists.txt from the documents every other backend compiles, with
  * the progress they declare lowered to `blocking` where the target gives no more.
  */
@@ -32,16 +40,21 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "host_critical.h"
 #include "host_irq.h"
 
 #include "queue_c_intrusive.h"
 #include "queue_c_intrusive_irq.h"
 #include "queue_c_irq_many.h"
 #include "queue_c_irq_one.h"
+#include "queue_c_locked.h"
+#include "queue_c_locked_irq.h"
 #include "queue_c_scq32.h"
 #include "queue_c_scq64.h"
 #include "queue_c_segmented.h"
 #include "queue_c_segmented_many.h"
+#include "queue_c_sequential.h"
+#include "queue_c_sequential_no_atomics.h"
 #include "queue_c_spsc.h"
 
 static unsigned g_failures = 0;
@@ -458,6 +471,118 @@ static void a_many_side_has_the_documents_participants_as_its_places(void) {
           "the interrupt-masked ring has the documents participants as places");
 }
 
+/* ADR 0157 D3: the locked ring of a queue that evicts and closes, under either
+ * lock. A `static` of it is an empty open queue before any init; a push past the
+ * capacity hands the oldest event back; a closed queue refuses the push, keeps
+ * the event with its caller and still delivers what it held; the form over lent
+ * slots takes its capacity at run time, within the document's. */
+#define EXERCISE_LOCKED(PREFIX, UPPER)                                                                                 \
+    static void exercise_##PREFIX(void) {                                                                              \
+        static PREFIX##_t q;                                                                                           \
+        PREFIX##_over_t lent_queue;                                                                                    \
+        queue_conformance_event_t lent[2];                                                                             \
+        queue_conformance_event_t got;                                                                                 \
+        queue_conformance_event_t evicted = make_event(0u, 0u);                                                        \
+        unsigned i;                                                                                                    \
+        CHECK(UPPER##_ON_FULL == SCE_QUEUE_ON_FULL_EVICT_OLDEST && UPPER##_CLOSABLE == 1,                              \
+              #PREFIX ": the document's policy and close");                                                            \
+        CHECK(strcmp(UPPER##_PUSH_PROGRESS, "blocking") == 0 && strcmp(UPPER##_ALGORITHM, "locked ring") == 0,         \
+              #PREFIX ": the locked ring, blocking");                                                                  \
+        CHECK(PREFIX##_try_pop(&q, &got) == UPPER##_POP_EMPTY, #PREFIX ": a static of zero bytes is empty and open");  \
+        CHECK(PREFIX##_init(&q), #PREFIX ": init");                                                                    \
+        for (i = 0; i < UPPER##_CAPACITY; i++) {                                                                       \
+            const queue_conformance_event_t e = make_event(1u, i);                                                     \
+            CHECK(PREFIX##_try_push(&q, &e, &evicted) == UPPER##_PUSH_PUSHED, #PREFIX ": push %u fits", i);            \
+        }                                                                                                              \
+        {                                                                                                              \
+            const queue_conformance_event_t e = make_event(1u, 50u);                                                   \
+            CHECK(PREFIX##_try_push(&q, &e, &evicted) == UPPER##_PUSH_EVICTED && evicted.sensor_id == 1u &&            \
+                      evicted.value == 0u,                                                                             \
+                  #PREFIX ": a full queue hands the oldest event back");                                               \
+        }                                                                                                              \
+        CHECK(PREFIX##_lost(&q) == 1u, #PREFIX ": the eviction is counted");                                           \
+        PREFIX##_close(&q);                                                                                            \
+        {                                                                                                              \
+            const queue_conformance_event_t e = make_event(9u, 99u);                                                   \
+            CHECK(PREFIX##_try_push(&q, &e, &evicted) == UPPER##_PUSH_CLOSED && evicted.value == 0u,                   \
+                  #PREFIX ": a closed queue refuses the push and evicts nothing");                                     \
+        }                                                                                                              \
+        for (i = 1; i < UPPER##_CAPACITY; i++) {                                                                       \
+            CHECK(PREFIX##_try_pop(&q, &got) == UPPER##_POP_POPPED && got.value == i, #PREFIX ": pop %u in order", i); \
+        }                                                                                                              \
+        CHECK(PREFIX##_try_pop(&q, &got) == UPPER##_POP_POPPED && got.value == 50u, #PREFIX ": the newest last");      \
+        CHECK(PREFIX##_try_pop(&q, &got) == UPPER##_POP_CLOSED, #PREFIX ": closed once it holds nothing");             \
+        CHECK(!PREFIX##_drain(&q, &got), #PREFIX ": nothing is left to drain");                                        \
+        CHECK(PREFIX##_slots_for(2u) == 2u, #PREFIX ": one lent slot per element");                                    \
+        CHECK(!PREFIX##_init_over(&lent_queue, lent, 1u, 2u), #PREFIX ": fewer slots than the capacity");              \
+        CHECK(!PREFIX##_init_over(&lent_queue, lent, 2u, UPPER##_CAPACITY + 1u),                                       \
+              #PREFIX ": a capacity past the document's");                                                             \
+        CHECK(PREFIX##_init_over(&lent_queue, lent, 2u, 2u), #PREFIX ": two lent slots for two events");               \
+        for (i = 0; i < 3u; i++) {                                                                                     \
+            const queue_conformance_event_t e = make_event(2u, i);                                                     \
+            (void)PREFIX##_over_try_push(&lent_queue, &e, &evicted);                                                   \
+        }                                                                                                              \
+        CHECK(evicted.sensor_id == 2u && evicted.value == 0u, #PREFIX ": the lent queue evicts at its own capacity");  \
+        CHECK(PREFIX##_over_lost(&lent_queue) == 1u, #PREFIX ": and counts it");                                       \
+        CHECK(PREFIX##_over_drain(&lent_queue, &got) && got.value == 1u, #PREFIX ": the drain hands back the oldest"); \
+        CHECK(PREFIX##_over_drain(&lent_queue, &got) && got.value == 2u, #PREFIX ": then the newest");                 \
+        CHECK(!PREFIX##_over_drain(&lent_queue, &got), #PREFIX ": then nothing");                                      \
+    }
+
+EXERCISE_LOCKED(queue_c_locked, QUEUE_C_LOCKED)
+EXERCISE_LOCKED(queue_c_locked_irq, QUEUE_C_LOCKED_IRQ)
+
+/* The lock each locked ring takes: the deployment's section where the target has
+ * atomics, and not where it has none, whose ring masks interrupts instead. */
+static void each_locked_ring_takes_the_lock_its_target_has(void) {
+    static queue_c_locked_t critical;
+    static queue_c_locked_irq_t masked;
+    queue_conformance_event_t evicted;
+    const queue_conformance_event_t e = make_event(3u, 3u);
+    uint64_t before = sce_critical_host_entries();
+    (void)queue_c_locked_try_push(&critical, &e, &evicted);
+    (void)queue_c_locked_lost(&critical);
+    CHECK(sce_critical_host_entries() == before + 2u, "a push and a read of the loss count take the section");
+    before = sce_critical_host_entries();
+    (void)queue_c_locked_irq_try_push(&masked, &e, &evicted);
+    (void)queue_c_locked_irq_lost(&masked);
+    CHECK(sce_critical_host_entries() == before, "the ring of the target with no atomics masks interrupts instead");
+}
+
+/* ADR 0157 D3: the sequential ring of an `owner` queue that drops: no lock and no
+ * atomic access, so it stays wait-free on the target with no atomics, takes no
+ * section, and a push past the capacity leaves the event with its caller. */
+#define EXERCISE_SEQUENTIAL(PREFIX, UPPER)                                                                             \
+    static void exercise_##PREFIX(void) {                                                                              \
+        static PREFIX##_t q;                                                                                           \
+        queue_conformance_event_t got;                                                                                 \
+        const uint64_t sections = sce_critical_host_entries();                                                         \
+        unsigned i;                                                                                                    \
+        CHECK(UPPER##_ON_FULL == SCE_QUEUE_ON_FULL_DROP_NEWEST && UPPER##_CLOSABLE == 0,                               \
+              #PREFIX ": the document's policy and no close");                                                         \
+        CHECK(strcmp(UPPER##_PUSH_PROGRESS, "wait-free") == 0 && strcmp(UPPER##_POP_PROGRESS, "wait-free") == 0 &&     \
+                  strcmp(UPPER##_ALGORITHM, "sequential ring") == 0,                                                   \
+              #PREFIX ": the sequential ring, wait-free");                                                             \
+        CHECK(PREFIX##_init(&q), #PREFIX ": init");                                                                    \
+        for (i = 0; i < UPPER##_CAPACITY; i++) {                                                                       \
+            const queue_conformance_event_t e = make_event(4u, i);                                                     \
+            CHECK(PREFIX##_try_push(&q, &e) == UPPER##_PUSH_PUSHED, #PREFIX ": push %u fits", i);                      \
+        }                                                                                                              \
+        {                                                                                                              \
+            const queue_conformance_event_t e = make_event(9u, 99u);                                                   \
+            CHECK(PREFIX##_try_push(&q, &e) == UPPER##_PUSH_DROPPED, #PREFIX ": a full queue drops the new event");    \
+        }                                                                                                              \
+        CHECK(PREFIX##_lost(&q) == 1u, #PREFIX ": the drop is counted");                                               \
+        for (i = 0; i < UPPER##_CAPACITY; i++) {                                                                       \
+            CHECK(PREFIX##_try_pop(&q, &got) && got.value == i, #PREFIX ": pop %u in order", i);                       \
+        }                                                                                                              \
+        CHECK(!PREFIX##_try_pop(&q, &got), #PREFIX ": the dropped event was never taken");                             \
+        CHECK(sce_critical_host_entries() == sections, #PREFIX ": one context takes no section");                      \
+    }
+
+EXERCISE_SEQUENTIAL(queue_c_sequential, QUEUE_C_SEQUENTIAL)
+EXERCISE_SEQUENTIAL(queue_c_sequential_no_atomics, QUEUE_C_SEQUENTIAL_NO_ATOMICS)
+
 int main(void) {
     exercise_queue_c_spsc();
     exercise_queue_c_scq64();
@@ -476,6 +601,11 @@ int main(void) {
     an_allocator_that_gives_less_than_the_document_declared_is_refused();
     each_header_states_what_the_document_required_and_what_it_gives();
     a_many_side_has_the_documents_participants_as_its_places();
+    exercise_queue_c_locked();
+    exercise_queue_c_locked_irq();
+    each_locked_ring_takes_the_lock_its_target_has();
+    exercise_queue_c_sequential();
+    exercise_queue_c_sequential_no_atomics();
     (void)printf("generated queues (C11): %u check(s), %u failure(s)\n", g_checks, g_failures);
     return g_failures == 0u ? 0 : 1;
 }

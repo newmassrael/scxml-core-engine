@@ -34909,6 +34909,11 @@ struct QueueRenderInputs {
     /// The wrap bound of a C11 SCQ row in operations, 2^(entry_bits - 2).
     /// `None` elsewhere, whose templates state their own constant.
     wrap_bound_ops: Option<u64>,
+    /// Whether every operation runs in an interrupt-masked critical section
+    /// (`sce_irq_save` / `sce_irq_restore`): a C11 queue on a target with no
+    /// read-modify-write atomic, whose row an interrupt handler may use. The C11
+    /// locked ring reads it to choose its lock.
+    interrupt_masked: bool,
     algorithm: &'static str,
     producers: &'static str,
     consumers: &'static str,
@@ -35257,8 +35262,14 @@ fn resolve_queue_render_inputs(
     // parsed; here it is judged against the platform. A target that cannot
     // build a non-blocking queue refuses a document that asks for one, for the
     // reason `queue/progress-unreachable` gives.
-    let (ceiling, because) =
-        crate::forge::codegen_matrix::queue_progress_ceiling(language, atomic_rmw_width);
+    // The sequential ring of an `owner` queue (ADR 0157 D3) takes no lock and makes
+    // no atomic access, so a target that has neither takes nothing from it: it
+    // gives `wait-free` on every backend.
+    let (ceiling, because) = if matches!(selection.algorithm, QueueAlgorithm::SequentialRing) {
+        (QueueProgress::WaitFree, "")
+    } else {
+        crate::forge::codegen_matrix::queue_progress_ceiling(language, atomic_rmw_width)
+    };
     if m.progress > ceiling {
         let word = |p: QueueProgress| match p {
             QueueProgress::WaitFree => "wait-free",
@@ -35280,8 +35291,15 @@ fn resolve_queue_render_inputs(
     // How the backend builds this row. The selection table's algorithm is the
     // default; Python's lock and a C11 target with no read-modify-write
     // atomics build one ring under mutual exclusion for every row, which has no
-    // index rings and gives `blocking` whatever the table would give.
-    let single_ring = language == crate::generator::Language::Python || atomic_rmw_width == Some(0);
+    // index rings and gives `blocking` whatever the table would give. The rings
+    // of ADR 0157 D3 are rows of their own on every target: the sequential ring
+    // takes no lock, and the locked ring's lock is the backend's (Python's lock,
+    // the masked section of a C11 target with no read-modify-write atomic).
+    let single_ring = !matches!(
+        selection.algorithm,
+        QueueAlgorithm::SequentialRing | QueueAlgorithm::LockedRing
+    ) && (language == crate::generator::Language::Python
+        || atomic_rmw_width == Some(0));
     // The ring of an SCQ row is a power of two of slots, at least the
     // capacity and at least the participants: its empty test is justified
     // only for as many enqueuers or dequeuers as it has slots. The parser has
@@ -35487,7 +35505,13 @@ fn resolve_queue_render_inputs(
     // steps, and with the handler the only thing running it can only be the
     // handler's. The one blocking queue an ISR may use is the interrupt-masked
     // ring of a single-core target without atomics, which no handler can preempt.
-    let interrupt_masked = is_c11 && single_ring;
+    // The locked ring of a C11 target with no read-modify-write atomic masks
+    // interrupts as its lock (ADR 0157 D3, "A core without compare-and-swap"), so
+    // it is that queue too.
+    let interrupt_masked = is_c11
+        && (single_ring
+            || (matches!(selection.algorithm, QueueAlgorithm::LockedRing)
+                && atomic_rmw_width == Some(0)));
     for (in_isr, side, operation, given) in [
         (producer_in_isr, "producer", "push", push_given),
         (consumer_in_isr, "consumer", "pop", pop_given),
@@ -35520,6 +35544,7 @@ fn resolve_queue_render_inputs(
         hazard_slots,
         entry_bits: c11_entry_bits,
         wrap_bound_ops,
+        interrupt_masked,
         algorithm,
         producers: cardinality(m.producers),
         consumers: cardinality(m.consumers),
@@ -36088,7 +36113,10 @@ fn render_bounded_collection_swift(
 /// (`platform.atomic_rmw_width`, see [`resolve_queue_render_inputs`]): the
 /// Lamport ring for one producer and one consumer, SCQ over 64-bit or 32-bit
 /// entries for any other cardinality, and one ring under an interrupt-masked
-/// critical section where the target has no read-modify-write atomic.
+/// critical section where the target has no read-modify-write atomic. A queue
+/// that drops, evicts or closes, or that one context runs, wraps the rings of
+/// ADR 0157 D3 instead (`sce/forge/queue_ring.h`), over its own slots and over
+/// slots its caller lends.
 fn render_queue_c(
     env: &minijinja::Environment<'_>,
     m: &crate::forge::model::QueueModel,
@@ -36102,6 +36130,18 @@ fn render_queue_c(
         )))
     })?;
     let snake = filters::to_snake_case(m.name.clone());
+    // A ring of ADR 0157 D3 is the table of `sce/forge/queue_ring.h`, called as
+    // it is by the sequential ring and inside its lock by the locked ring: the
+    // deployment's critical section (`sce/forge/queue_locked.h`), or the
+    // interrupt-masked section of a target with no read-modify-write atomic
+    // (`sce/forge/queue_irq.h`).
+    let ring_lock = match inputs.runtime_type {
+        "sequential" => Some("none"),
+        "locked" if inputs.interrupt_masked => Some("irq"),
+        "locked" => Some("critical"),
+        _ => None,
+    };
+    let refuses = m.on_full.is_refuse();
     let ctx = minijinja::context! {
         name => &m.name,
         snake => &snake,
@@ -36137,7 +36177,38 @@ fn render_queue_c(
         declared_progress => inputs.declared_progress,
         push_progress => inputs.push_progress,
         pop_progress => inputs.pop_progress,
-        runtime_dep => if inputs.segment.is_some() { "sce/forge/queue_segmented.h" } else { "sce/forge/queue.h" },
+        // The ring's functions, by its lock, and what its policy and close give a
+        // push and a pop: a queue that refuses and does not close answers the
+        // bounded queue's own push status and pop, every other one a type of its
+        // own with exactly the arms it can produce (ADR 0157 D1).
+        ring_row => ring_lock.is_some(),
+        ring_lock => ring_lock,
+        ring_functions => ring_lock.map(|lock| match lock {
+            "irq" => "sce_queue_locked_irq",
+            "critical" => "sce_queue_locked",
+            _ => "sce_queue_ring",
+        }),
+        on_full => m.on_full.word(),
+        on_full_enumerator => match m.on_full {
+            crate::forge::model::QueueOnFull::Refuse => "SCE_QUEUE_ON_FULL_REFUSE",
+            crate::forge::model::QueueOnFull::DropNewest => "SCE_QUEUE_ON_FULL_DROP_NEWEST",
+            crate::forge::model::QueueOnFull::EvictOldest => "SCE_QUEUE_ON_FULL_EVICT_OLDEST",
+        },
+        refuses => refuses,
+        evicts => matches!(m.on_full, crate::forge::model::QueueOnFull::EvictOldest),
+        closable => m.closable,
+        push_type => if refuses && !m.closable {
+            "sce_queue_push_status_t".to_string()
+        } else {
+            format!("{snake}_push_t")
+        },
+        runtime_dep => match (ring_lock, inputs.segment) {
+            (Some("critical"), _) => "sce/forge/queue_locked.h",
+            (Some("irq"), _) => "sce/forge/queue_irq.h",
+            (Some(_), _) => "sce/forge/queue_ring.h",
+            (None, Some(_)) => "sce/forge/queue_segmented.h",
+            (None, None) => "sce/forge/queue.h",
+        },
     };
     tmpl.render(ctx).map_err(|e| {
         ForgeError::from(GenerateError::TemplateRender(format!(

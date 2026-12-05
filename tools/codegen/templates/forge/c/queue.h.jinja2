@@ -70,6 +70,47 @@
  *   {{ snake }}_try_pop(q{% if hazard_slots %}, hazard{% endif %}, &out)        nonzero when it took an element
  *   {{ snake }}_destroy(q)              gives every segment back
  */
+{% elif ring_row %}
+ * The queue is `{{ snake }}_t`: the state of a ring and the storage of its
+ * {{ capacity }} slot(s), in the object, so nothing allocates. An object that is all zero
+ * bytes, a `static` one for instance, is an empty open queue that holds up to
+ * {{ upper_name }}_CAPACITY, and `{{ snake }}_init` makes one. `{{ snake }}_over_t` is the
+ * same queue over slots its caller lends: `{{ snake }}_init_over` takes
+ * `{{ snake }}_slots_for(c)` of them for a capacity `c` up to {{ upper_name }}_CAPACITY,
+ * and the caller keeps them until the drain.
+ *
+{% if ring_lock == "irq" %}
+ * The deploy says the target has no read-modify-write atomic
+ * (`platform.atomic_rmw_width` 0), so every operation but the drain runs in an
+ * `sce_irq_save` / `sce_irq_restore` critical section, for one core, and an
+ * interrupt handler may be either side. `irq_state_t` is `uint32_t` unless the
+ * platform declares its own and defines SCE_IRQ_STATE_T_DEFINED before this
+ * header is included.
+{% elif ring_lock == "critical" %}
+ * Every operation but the drain runs inside the deployment's critical section,
+ * `_sce_critical_enter` and `_sce_critical_exit`, which the deployment defines (a
+ * mutex on a hosted deployment, interrupts masked on a single core). A holder
+ * stopped inside it stops the others, so no side may be an interrupt handler.
+{% else %}
+ * One context runs every operation (`<sce:sharing>owner</sce:sharing>`), so
+ * nothing is excluded and nothing is atomic.
+{% endif %}
+ *
+ * A push that meets the queue full {% if refuses %}is refused{% elif evicts %}evicts the oldest element into `*evicted`{% else %}drops the new element{% endif %} (`{{ on_full }}`){% if closable %}, and a closed queue refuses every push and still delivers what it held{% endif %}.
+ * Whatever the queue does not take or deliver is handed back to the caller; it
+ * runs no element code.
+ *
+ * Operations (each also on `{{ snake }}_over_t`, as `{{ snake }}_over_*`):
+ *   {{ snake }}_try_push(q, &element{% if evicts %}, &evicted{% endif %})
+ *   {{ snake }}_try_pop(q, &out)
+{% if closable %}
+ *   {{ snake }}_close(q)
+{% endif %}
+{% if not refuses %}
+ *   {{ snake }}_lost(q)                how many elements it has lost ({% if evicts %}evicted{% else %}dropped{% endif %})
+{% endif %}
+ *   {{ snake }}_drain(q, &out)         the teardown: nonzero while it hands back an element
+ */
 {% else %}
  * The queue is `{{ snake }}_t`: its control block, the storage of its slots and (for
  * an SCQ row) the entries of its two index rings, all static in the object, so
@@ -100,8 +141,13 @@
 {% if segmented %}
 #include <sce/forge/queue_segmented.h>
 {% endif %}
-{% if runtime_type == "irq" or runtime_type == "intrusive_irq" %}
+{% if runtime_type == "irq" or runtime_type == "intrusive_irq" or ring_lock == "irq" %}
 #include <sce/forge/queue_irq.h>
+{% endif %}
+{% if ring_lock == "critical" %}
+#include <sce/forge/queue_locked.h>
+{% elif ring_row %}
+#include <sce/forge/queue_ring.h>
 {% endif %}
 
 #include "{{ element_snake }}.h"
@@ -349,6 +395,143 @@ static inline void {{ snake }}_destroy({{ snake }}_t *q)
     sce_queue_linked_destroy(&q->core);
 }
 {% endif %}
+{% elif ring_row %}
+/* The most elements the queue holds (`<sce:bounded>`): its own storage holds
+ * exactly this many, and a queue over lent slots holds at most this many. */
+#define {{ upper_name }}_CAPACITY ((uint32_t){{ capacity }})
+
+/* What the document requires of push and pop (`<sce:progress>`), what the
+ * selected ring gives each, and the ring. */
+#define {{ upper_name }}_DECLARED_PROGRESS "{{ declared_progress }}"
+#define {{ upper_name }}_PUSH_PROGRESS "{{ push_progress }}"
+#define {{ upper_name }}_POP_PROGRESS "{{ pop_progress }}"
+#define {{ upper_name }}_ALGORITHM "{{ algorithm }}"
+
+/* What a push that meets the queue full does (`<sce:on-full>`), and whether the
+ * queue declares a close (`<sce:closable/>`). */
+#define {{ upper_name }}_ON_FULL {{ on_full_enumerator }}
+#define {{ upper_name }}_ON_FULL_WORD "{{ on_full }}"
+#define {{ upper_name }}_CLOSABLE {{ "1" if closable else "0" }}
+{% if push_type != "sce_queue_push_status_t" %}
+
+/* What a push answers: exactly the arms this queue's policy and close can
+ * produce (ADR 0157 D1). Only PUSHED{% if evicts %} and EVICTED{% endif %} take the element; every other
+ * answer leaves it with the caller. */
+typedef enum {{ snake }}_push {
+    {{ upper_name }}_PUSH_PUSHED = SCE_QUEUE_RING_PUSH_PUSHED,
+{% if refuses %}
+    {{ upper_name }}_PUSH_FULL = SCE_QUEUE_RING_PUSH_FULL,
+{% elif evicts %}
+    {{ upper_name }}_PUSH_EVICTED = SCE_QUEUE_RING_PUSH_EVICTED,
+{% else %}
+    {{ upper_name }}_PUSH_DROPPED = SCE_QUEUE_RING_PUSH_DROPPED,
+{% endif %}
+{% if closable %}
+    {{ upper_name }}_PUSH_CLOSED = SCE_QUEUE_RING_PUSH_CLOSED,
+{% endif %}
+} {{ snake }}_push_t;
+{% endif %}
+{% if closable %}
+
+/* What a pop answers. CLOSED comes only once the queue is closed and holds
+ * nothing, and from then on it is the only answer. */
+typedef enum {{ snake }}_pop {
+    {{ upper_name }}_POP_POPPED = SCE_QUEUE_RING_POP_POPPED,
+    {{ upper_name }}_POP_EMPTY = SCE_QUEUE_RING_POP_EMPTY,
+    {{ upper_name }}_POP_CLOSED = SCE_QUEUE_RING_POP_CLOSED,
+} {{ snake }}_pop_t;
+{% endif %}
+
+/* The queue over its own slots. All zero bytes is an empty open queue. */
+typedef struct {{ snake }} {
+    sce_queue_ring_t ring;
+    {{ element_snake }}_t slots[{{ upper_name }}_CAPACITY];
+} {{ snake }}_t;
+
+/* The queue over slots its caller lends, sized at run time. */
+typedef struct {{ snake }}_over {
+    sce_queue_ring_t ring;
+    {{ element_snake }}_t *slots;
+    uint32_t slot_count;
+} {{ snake }}_over_t;
+
+/* Builds an empty queue over its own slots. Always nonzero: the shape is
+ * checked when the header is generated. Not safe against a concurrent user:
+ * hand the queue to the other participants after it returns. */
+static inline int {{ snake }}_init({{ snake }}_t *q)
+{
+    return sce_queue_ring_init(&q->ring, {{ upper_name }}_CAPACITY, {{ upper_name }}_CAPACITY);
+}
+
+/* How many slots a queue of `capacity` elements is lent: one per element. */
+static inline uint32_t {{ snake }}_slots_for(uint32_t capacity)
+{
+    return capacity;
+}
+
+/* Builds an empty queue that holds at most `capacity` elements over the
+ * `slot_count` slots at `slots`, which the caller keeps until the drain.
+ * Returns zero, and builds nothing, for no slots, a capacity below one or above
+ * {{ upper_name }}_CAPACITY, or fewer slots than `{{ snake }}_slots_for(capacity)`. Not
+ * safe against a concurrent user. */
+static inline int {{ snake }}_init_over({{ snake }}_over_t *q, {{ element_snake }}_t *slots, uint32_t slot_count, uint32_t capacity)
+{
+    if (slots == NULL || capacity > {{ upper_name }}_CAPACITY || slot_count < {{ snake }}_slots_for(capacity) ||
+        !sce_queue_ring_init(&q->ring, slot_count, capacity)) {
+        return 0;
+    }
+    q->slots = slots;
+    q->slot_count = slot_count;
+    return 1;
+}
+{% for form in [{"type": snake ~ "_t", "prefix": snake, "count": upper_name ~ "_CAPACITY"}, {"type": snake ~ "_over_t", "prefix": snake ~ "_over", "count": "q->slot_count"}] %}
+
+/* Takes a copy of `*element`{% if refuses %}, or answers full{% elif evicts %}; a full queue hands its oldest element back in `*evicted`{% else %}; a full queue drops it and counts it lost{% endif %}. */
+static inline {{ push_type }} {{ form.prefix }}_try_push({{ form.type }} *q, const {{ element_snake }}_t *element{% if evicts %}, {{ element_snake }}_t *evicted{% endif %})
+{
+    return ({{ push_type }}){{ ring_functions }}_push(&q->ring, (unsigned char *)q->slots, {{ form.count }}, sizeof(q->slots[0]),
+                                    {{ upper_name }}_ON_FULL, element, {{ "evicted" if evicts else "NULL" }});
+}
+
+{% if closable %}
+/* Takes the oldest element into `*out`, or answers empty, or closed once the
+ * queue is closed and holds nothing. */
+static inline {{ snake }}_pop_t {{ form.prefix }}_try_pop({{ form.type }} *q, {{ element_snake }}_t *out)
+{
+    return ({{ snake }}_pop_t){{ ring_functions }}_pop(&q->ring, (unsigned char *)q->slots, {{ form.count }}, sizeof(q->slots[0]), out);
+}
+
+/* Closes the queue: every later push is refused, and what it holds is still
+ * delivered. A second close changes nothing. */
+static inline void {{ form.prefix }}_close({{ form.type }} *q)
+{
+    {{ ring_functions }}_close(&q->ring);
+}
+{% else %}
+/* Takes the oldest element into `*out`, or returns zero when the queue is empty. */
+static inline int {{ form.prefix }}_try_pop({{ form.type }} *q, {{ element_snake }}_t *out)
+{
+    return {{ ring_functions }}_pop(&q->ring, (unsigned char *)q->slots, {{ form.count }}, sizeof(q->slots[0]), out) ==
+           SCE_QUEUE_RING_POP_POPPED;
+}
+{% endif %}
+{% if not refuses %}
+
+/* How many elements the queue has {% if evicts %}evicted{% else %}dropped{% endif %}, read as an operation of the queue. */
+static inline uint64_t {{ form.prefix }}_lost({{ form.type }} *q)
+{
+    return {{ ring_functions }}_lost(&q->ring);
+}
+{% endif %}
+
+/* The teardown: the oldest element still held into `*out`, or zero once there
+ * is none. Under no lock: no other participant may reach the queue once the
+ * first call is made. */
+static inline int {{ form.prefix }}_drain({{ form.type }} *q, {{ element_snake }}_t *out)
+{
+    return sce_queue_ring_drain(&q->ring, (unsigned char *)q->slots, {{ form.count }}, sizeof(q->slots[0]), out);
+}
+{% endfor %}
 {% else %}
 /* The most elements the queue holds (`<sce:bounded>`). */
 #define {{ upper_name }}_CAPACITY ((uint32_t){{ capacity }})
