@@ -14,12 +14,16 @@
 # names), `an_algorithm_builds_working_lists_beside_its_output` (three buffers of
 # three bounds, on every such backend), `a_swift_algorithm_builds_a_list` (the
 # causal cut on Swift) and `an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it`
-# (a loop that appends to the buffer it walks, a return of a working list). The
+# (a loop that appends to the buffer it walks, a return of a working list, a
+# list returned where the body builds none, a parameter returned beside the
+# output). The
 # mutants take one decision away each:
 #
 #   a second buffer is refused, as v1 refused it;
 #   a loop that appends to the buffer it walks is let through;
 #   a return of a working list is let through;
+#   a list returned where the body builds none is let through;
+#   a return of a parameter beside the output is let through;
 #   every buffer is the caller's destination on Rust and C11;
 #   a loop over a list buffer of numbers is refused as not iterable;
 #   C11 walks a buffer through a view's `data`;
@@ -116,4 +120,19 @@ mutation_case "a C11 working list is given another bound than its own" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      "{t} items[{cap}];",
      "{t} items[64];")
+PY
+
+# A body that declares no buffer returns its list whole: the parameter goes
+# back through a return Rust and C11 have no destination to write it into.
+mutation_case "a list returned where the body builds none is let through" <<'PY'
+edit("sce-build/src/forge/parser.rs",
+     "            refuse_returns_besides_the_output(body, sig, None, doc_name)?;\n",
+     "")
+PY
+
+# The output is returned from one branch and a parameter from the other.
+mutation_case "a return of a parameter beside the output is let through" <<'PY'
+edit("sce-build/src/forge/parser.rs",
+     "                if Some(written) == output {\n",
+     "                if Some(written) == output || output.is_some() {\n")
 PY
