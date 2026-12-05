@@ -86,6 +86,7 @@
         "validation/native-action-placement",
         "validation/typed-invoke-schema",
         "validation/typed-invoke-request",
+        "validation/secret-request-field-unmarked",
         "validation/lift-location",
         "validation/lift-text",
         "validation/lift-path-bound",

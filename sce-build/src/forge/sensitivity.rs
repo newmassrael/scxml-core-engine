@@ -171,6 +171,53 @@ fn indices_read(node: &crate::forge::expr::TypedExpr, out: &mut Vec<String>) {
     }
 }
 
+/// The mark of the field `expr` reads last, when `expr` is the read of one
+/// place, in the places `ctx` types, whose last step is a field of a record
+/// (`_event.data.f`, `v.f`, `v.r.f`, `v.list[i].f`): the mark the schema of
+/// that record gives the field. `None` for an expression that is no read of
+/// one place (a literal, a call, a conditional, a join), for a place read whole
+/// or through an element, for a place whose step its type does not have, and
+/// for a field no schema marks.
+///
+/// What a secret request field of a standard host operation is held to
+/// (docs/adr/0193, D6): a value carried out of a marked field into a place of
+/// no mark is no longer marked, and only a read of a marked field is a marked
+/// value. A read of a record that holds a marked field is not one: the value
+/// handed is the record, whose other fields no mark covers.
+pub fn read_field_mark(expr: &str, ctx: &TypeCtx<'_>, marks: &Marks) -> Option<Sensitivity> {
+    if marks.is_empty() {
+        return None;
+    }
+    let path = crate::forge::expr::written_place(expr)?;
+    let (root, at) = place_root(&path, ctx)?;
+    let steps = crate::forge::value_path::steps(&path[at..])?;
+    let (last, before) = steps.split_last()?;
+    let crate::forge::value_path::Step::Field(name) = last else {
+        return None;
+    };
+    let base = ctx.value_scope;
+    let record = crate::forge::value_path::walk(base, root, before)?;
+    // The field is one the record's type has: a read the type does not hold
+    // names no field, whatever a schema of another record marks.
+    crate::forge::value_path::walk(base, &record, std::slice::from_ref(last))?;
+    field_mark(base, &record, name, marks)
+}
+
+/// The place the longest name at the start of `path` holds, and where that
+/// name ends: `_event.data` before `_event`, as
+/// `crate::forge::value_path::resolve` finds it. `None` for a path no name of
+/// `ctx` starts.
+fn place_root<'c>(path: &str, ctx: &'c TypeCtx<'_>) -> Option<(&'c Place, usize)> {
+    let ends: Vec<usize> = path
+        .match_indices(['.', '['])
+        .map(|(at, _)| at)
+        .chain(std::iter::once(path.len()))
+        .collect();
+    ends.into_iter()
+        .rev()
+        .find_map(|at| ctx.values.get(&path[..at]).map(|root| (root, at)))
+}
+
 /// The strongest mark the read of the place `path` meets: each field it steps
 /// through, and every field of the value it reads whole. A path whose step the
 /// value's type does not have (a method of a map, `m.has`) reads the value
@@ -178,17 +225,7 @@ fn indices_read(node: &crate::forge::expr::TypedExpr, out: &mut Vec<String>) {
 fn place_mark(path: &str, ctx: &TypeCtx<'_>, marks: &Marks) -> Option<Sensitivity> {
     let base = ctx.value_scope;
     let path = path.trim();
-    // The longest name at its start that holds a value: `_event.data` before
-    // `_event`, as `crate::forge::value_path::resolve` finds it.
-    let ends: Vec<usize> = path
-        .match_indices(['.', '['])
-        .map(|(at, _)| at)
-        .chain(std::iter::once(path.len()))
-        .collect();
-    let (root, at) = ends
-        .into_iter()
-        .rev()
-        .find_map(|at| ctx.values.get(&path[..at]).map(|root| (root, at)))?;
+    let (root, at) = place_root(path, ctx)?;
     let Some(steps) = crate::forge::value_path::steps(&path[at..]) else {
         return held_mark(base, root, marks);
     };
@@ -467,6 +504,20 @@ mod tests {
     }
 
     fn read(expr: &str) -> Option<Sensitivity> {
+        judged(expr, mark_read)
+    }
+
+    /// What [`read_field_mark`] says of `expr` in the places [`read`] reads.
+    fn read_last(expr: &str) -> Option<Sensitivity> {
+        judged(expr, read_field_mark)
+    }
+
+    /// The type of [`mark_read`] and [`read_field_mark`].
+    type Judgement = fn(&str, &TypeCtx<'_>, &Marks) -> Option<Sensitivity>;
+
+    /// `judge` of `expr` where `attempt` and the payload are `SignIn`
+    /// records, `batch` a `Batch` and `count` an integer.
+    fn judged(expr: &str, judge: Judgement) -> Option<Sensitivity> {
         let (scope, marks) = scope_and_marks();
         let mut ctx = TypeCtx::new();
         ctx.value_scope = Some(&scope);
@@ -477,7 +528,41 @@ mod tests {
             "count",
             Place::of(ValueType::Scalar(crate::forge::model::SceType::Uint32)),
         );
-        mark_read(expr, &ctx, &marks)
+        judge(expr, &ctx, &marks)
+    }
+
+    /// docs/adr/0193, D6: a read of one place whose last step is a marked
+    /// field, at any depth, is a marked value of that mark.
+    #[test]
+    fn a_read_whose_last_step_is_a_marked_field_is_marked() {
+        assert_eq!(read_last("attempt.password"), Some(Sensitivity::Secret));
+        assert_eq!(read_last("_event.data.password"), Some(Sensitivity::Secret));
+        assert_eq!(
+            read_last("batch.attempts[0].password"),
+            Some(Sensitivity::Secret)
+        );
+        assert_eq!(read_last("attempt.account"), Some(Sensitivity::Personal));
+    }
+
+    /// Anything but such a read is no marked value at the boundary, whatever
+    /// it reads: a record read whole, a value computed from a marked field, a
+    /// conditional of two marked places, a literal, an unmarked field.
+    #[test]
+    fn a_value_that_is_no_read_of_a_marked_field_is_not_marked() {
+        for expr in [
+            "attempt",
+            "_event.data",
+            "len(attempt.password)",
+            "attempt.password + attempt.password",
+            "count > 0 ? attempt.password : _event.data.password",
+            "'hunter2'",
+            "attempt.result",
+            "batch.count",
+            "count",
+            "attempt.passwords",
+        ] {
+            assert_eq!(read_last(expr), None, "{expr}");
+        }
     }
 
     #[test]

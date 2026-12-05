@@ -12289,7 +12289,7 @@ identity in, `keep="<field>"` (ADR 0180, D6).
   is a `keep` that names a field of the codec, `body`, or the field another
   identity is kept in.
 
-## Appendix — `DiagnosticCode` index (655 codes)
+## Appendix — `DiagnosticCode` index (656 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12370,6 +12370,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/native-action-placement` | Validation |
 | `validation/typed-invoke-schema` | Validation |
 | `validation/typed-invoke-request` | Validation |
+| `validation/secret-request-field-unmarked` | Validation |
 | `validation/lift-location` | Validation |
 | `validation/lift-text` | Validation |
 | `validation/lift-path-bound` | Validation |
