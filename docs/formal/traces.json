@@ -279,6 +279,7 @@
       "module": "StaticOverflow",
       "config": "StaticOverflow.cfg",
       "outside": ["up", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
@@ -293,6 +294,7 @@
       "module": "StaticWrappingCounter",
       "config": "StaticWrappingCounter.cfg",
       "outside": ["tick", "burn", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
@@ -307,6 +309,7 @@
       "module": "StaticHostCall",
       "config": "StaticHostCall.cfg",
       "outside": ["retry", "plan", "escalate", "unplan"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
@@ -321,6 +324,7 @@
       "module": "StaticOverflow",
       "config": "StaticOverflow_without_addition_checked.cfg",
       "outside": ["up", "probe"],
+      "arrival": "settled",
       "without": "AdditionChecked",
       "refused_at": 2
     },
@@ -329,6 +333,7 @@
       "module": "StaticOverflow",
       "config": "StaticOverflow.cfg",
       "outside": ["up", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
@@ -343,6 +348,7 @@
       "module": "StaticWrappingCounter",
       "config": "StaticWrappingCounter.cfg",
       "outside": ["tick", "burn", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
@@ -357,6 +363,7 @@
       "module": "StaticHostCall",
       "config": "StaticHostCall.cfg",
       "outside": ["retry", "plan", "escalate", "unplan"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
@@ -371,6 +378,7 @@
       "module": "StaticOverflow",
       "config": "StaticOverflow.cfg",
       "outside": ["up", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
@@ -385,6 +393,7 @@
       "module": "StaticWrappingCounter",
       "config": "StaticWrappingCounter.cfg",
       "outside": ["tick", "burn", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
@@ -399,6 +408,7 @@
       "module": "StaticHostCall",
       "config": "StaticHostCall.cfg",
       "outside": ["retry", "plan", "escalate", "unplan"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
@@ -413,6 +423,7 @@
       "module": "StaticOverflow",
       "config": "StaticOverflow.cfg",
       "outside": ["up", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
@@ -427,6 +438,7 @@
       "module": "StaticWrappingCounter",
       "config": "StaticWrappingCounter.cfg",
       "outside": ["tick", "burn", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
@@ -441,6 +453,7 @@
       "module": "StaticHostCall",
       "config": "StaticHostCall.cfg",
       "outside": ["retry", "plan", "escalate", "unplan"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
@@ -455,6 +468,7 @@
       "module": "StaticOverflow",
       "config": "StaticOverflow.cfg",
       "outside": ["up", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
@@ -469,6 +483,7 @@
       "module": "StaticWrappingCounter",
       "config": "StaticWrappingCounter.cfg",
       "outside": ["tick", "burn", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
@@ -483,6 +498,7 @@
       "module": "StaticHostCall",
       "config": "StaticHostCall.cfg",
       "outside": ["retry", "plan", "escalate", "unplan"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
@@ -497,6 +513,7 @@
       "module": "StaticOverflow",
       "config": "StaticOverflow.cfg",
       "outside": ["up", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
@@ -511,6 +528,7 @@
       "module": "StaticWrappingCounter",
       "config": "StaticWrappingCounter.cfg",
       "outside": ["tick", "burn", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
@@ -525,6 +543,7 @@
       "module": "StaticHostCall",
       "config": "StaticHostCall.cfg",
       "outside": ["retry", "plan", "escalate", "unplan"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
@@ -539,6 +558,7 @@
       "module": "StaticOverflow",
       "config": "StaticOverflow.cfg",
       "outside": ["up", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticOverflowFlat", "config": "StaticOverflowFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"level": 251, "refusals": 0}},
@@ -553,6 +573,7 @@
       "module": "StaticWrappingCounter",
       "config": "StaticWrappingCounter.cfg",
       "outside": ["tick", "burn", "probe"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticWrappingCounterFlat", "config": "StaticWrappingCounterFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "datamodel", "value": {"ticks": 255, "fuel": 2, "refusals": 0}},
@@ -567,6 +588,7 @@
       "module": "StaticHostCall",
       "config": "StaticHostCall.cfg",
       "outside": ["retry", "plan", "escalate", "unplan"],
+      "arrival": "settled",
       "symbolic": {"module": "StaticHostCallFlat", "config": "StaticHostCallFlat.cfg"},
       "altered": [
         {"step": 0, "kind": "start", "field": "called", "value": [{"name": "showAttempts", "arguments": {"count": 1, "exhausted": false}}]},
