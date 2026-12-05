@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0157, D4): an append that declares what it
+  does when its list is full, the limit it is full at, and the variable it
+  writes what it did to.
+
+  `held` holds at most four, and `heldMax`, the limit `evict`, `force` and
+  `settle` read, starts at four. `keep` refuses a full list and writes `full`;
+  `force` refuses one and names no outcome, so it raises error.execution and
+  ends its block before `afterAppend` counts it. `drop` drops the value of a
+  full list and `evict` removes the oldest to make room for it, each writing
+  what it did, which the document counts in `lost`; `settle` evicts and names
+  no outcome, which raises nothing. `shrink` lowers the limit to two, past
+  what the list holds, and `zero` to nothing, a limit outside one to four,
+  which appends nothing and raises error.execution whatever the outcome.
+
+  No generated lane lowers such an append yet, and each refuses it by name;
+  the Interpreter's lowering is the reference for what it does.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="holding" datamodel="sce-static" name="append_policy">
+  <sce:import kind="enum" src="sce:std/collection/append_outcome.scxml" as="AppendOutcome"/>
+  <datamodel>
+    <data id="held" sce:type="list&lt;uint16&gt;[4]" sce:direction="out"/>
+    <data id="next" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="heldMax" sce:type="uint8" expr="4" sce:direction="out"/>
+    <data id="appendResult" sce:type="enum:AppendOutcome" expr="AppendOutcome.appended" sce:direction="out"/>
+    <data id="lost" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="afterAppend" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="errors" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="holding">
+    <transition event="keep" type="internal">
+      <assign location="next" expr="next + 1"/>
+      <sce:append target="held" expr="next" on-full="refuse" outcome="appendResult"/>
+    </transition>
+    <transition event="force" type="internal">
+      <assign location="next" expr="next + 1"/>
+      <sce:append target="held" expr="next" limit="heldMax"/>
+      <assign location="afterAppend" expr="afterAppend + 1"/>
+    </transition>
+    <transition event="drop" type="internal">
+      <assign location="next" expr="next + 1"/>
+      <sce:append target="held" expr="next" on-full="drop-newest" outcome="appendResult"/>
+      <if cond="appendResult === AppendOutcome.dropped">
+        <assign location="lost" expr="lost + 1"/>
+      </if>
+    </transition>
+    <transition event="evict" type="internal">
+      <assign location="next" expr="next + 1"/>
+      <sce:append target="held" expr="next" on-full="evict-oldest" limit="heldMax" outcome="appendResult"/>
+      <if cond="appendResult === AppendOutcome.evicted">
+        <assign location="lost" expr="lost + 1"/>
+      </if>
+    </transition>
+    <transition event="settle" type="internal">
+      <assign location="next" expr="next + 1"/>
+      <sce:append target="held" expr="next" on-full="evict-oldest" limit="heldMax"/>
+      <assign location="afterAppend" expr="afterAppend + 1"/>
+    </transition>
+    <transition event="shrink" type="internal">
+      <assign location="heldMax" expr="2"/>
+    </transition>
+    <transition event="zero" type="internal">
+      <assign location="heldMax" expr="0"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="errors + 1"/>
+    </transition>
+  </state>
+</scxml>

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/collection/append_outcome.scxml — what an <sce:append> to a list did
+  (docs/adr/0157, D4), written to the variable its `outcome` names:
+
+  - `appended`: the list held fewer elements than its limit, and the value is
+    its last element;
+  - `full`: the list was full and its on-full is `refuse`, so the list is
+    left as it was;
+  - `dropped`: the list was full and its on-full is `drop-newest`, so the
+    value is not appended and the list is left as it was;
+  - `evicted`: the list was full and its on-full is `evict-oldest`, so the
+    oldest elements are removed until the list holds one fewer than its limit,
+    and the value is its last element.
+
+  The list is full when it holds as many elements as its limit, the append's
+  `limit` where it names one and its bound where it does not. An append that
+  names no outcome and finds its list full under `refuse` raises
+  error.execution and ends its block; under `drop-newest` and `evict-oldest`
+  it raises nothing, since the document asked for the loss.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="append_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="appended" value="0"/>
+      <sce:variant name="full" value="1"/>
+      <sce:variant name="dropped" value="2"/>
+      <sce:variant name="evicted" value="3"/>
+    </data>
+  </datamodel>
+</scxml>
