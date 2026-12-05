@@ -4,6 +4,9 @@
   foundations, cost ignored; decided rather than asked). The requester fixed the scope the same day (section "What the
   requester fixed"). Nothing of it is built; "Order of work" lists the steps, each with the test that holds it.
 - Date: 2026-12-03
+- Amended by: ADR 0193 (2026-12-05, accepted, not yet built): D8's mark is held at the request: `password` and `hash`
+  take a value only from a place an event schema marks secret, or the empty literal (an unknown person's `hash`, D5);
+  any other value is refused where it is written (`validation/secret-request-field-unmarked`).
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. The person aggregate of its server holds a
   password (set, changed, reset, checked at login), and its parity list waits on a password hashing host feature: a
   seam is thin (ADR 0156; ADR 0170 D5), so who may set a password, when an account locks and when a hash is made
