@@ -194,6 +194,18 @@ pub enum RustDeriveCategory {
     /// its postcondition admits (D3), so it is compared exactly (`Eq`) and
     /// cloned; not `Copy`, since a `bytes[N]` field holds its buffer.
     SeamAbstractState,
+    /// `view.rs.jinja2` — `pub struct <View>Value`, the value of a view
+    /// (docs/adr/0151, D2): its first rows, each an event-schema payload, and
+    /// the count of all of them. The wire-typed payload trio, the set the rows
+    /// it holds derive, so a value is compared and cloned as they are; not
+    /// `Copy`, since its list holds a buffer.
+    ViewValue,
+    /// `view.rs.jinja2` — `pub struct <View>`, the circuit that maintains a
+    /// view (docs/adr/0151, D4). `Clone` lets a host keep a circuit beside the
+    /// one it drives; not `PartialEq`, since two circuits of one value may hold
+    /// their state apart (a cut's rows past the bound, a group's values in
+    /// another order of change), and a value is what is compared.
+    ViewCircuit,
 }
 
 impl RustDeriveCategory {
@@ -243,6 +255,8 @@ impl RustDeriveCategory {
             Self::TransformHolder | Self::TransformOutputs => &["Debug", "Clone", "PartialEq"],
             Self::UnionSum => &["Debug", "Clone", "PartialEq"],
             Self::SeamAbstractState => &["Debug", "Clone", "PartialEq", "Eq"],
+            Self::ViewValue => &["Debug", "Clone", "PartialEq"],
+            Self::ViewCircuit => &["Debug", "Clone"],
         }
     }
 
@@ -343,6 +357,21 @@ mod tests {
     }
 
     #[test]
+    fn a_view_value_derives_what_its_rows_do_and_its_circuit_is_not_compared() {
+        // The value holds event-schema payloads, so it derives their set; a
+        // circuit is cloned but not compared, since its state is not its value.
+        assert_eq!(
+            RustDeriveCategory::ViewValue.derives(),
+            RustDeriveCategory::EventSchemaPayload.derives()
+        );
+        assert_eq!(
+            RustDeriveCategory::ViewCircuit.derives(),
+            &["Debug", "Clone"]
+        );
+        assert!(!RustDeriveCategory::ViewValue.is_copy());
+    }
+
+    #[test]
     fn codec_struct_includes_debug() {
         // Consumer signal (2026-05-28): downstream crates wrap
         // codec types in `#[derive(Debug)]` enums, so
@@ -416,6 +445,8 @@ mod tests {
             RustDeriveCategory::TransformOutputs,
             RustDeriveCategory::UnionSum,
             RustDeriveCategory::SeamAbstractState,
+            RustDeriveCategory::ViewValue,
+            RustDeriveCategory::ViewCircuit,
         ] {
             assert!(
                 cat.derives().contains(&"Debug"),

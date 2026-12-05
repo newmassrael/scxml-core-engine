@@ -21,12 +21,13 @@
 //! and whose rule, proved by Verus with T1 (D7), [`plan::ViewPlan::verify`]
 //! holds every plan to.
 //!
-//! No backend lowers a view yet: Rust is its lane (D11), from this plan, once
-//! the operators of its forge runtime land, and every other backend and the
-//! Interpreter refuse it by name ([`backend_unsupported`]).
+//! [`mod@rust`] prints a view's maintenance circuit for the Rust lane (D4,
+//! D11) from the plan and what [`typed_plan()`] types its rows by; every other
+//! backend and the Interpreter refuse a view by name ([`backend_unsupported`]).
 
 pub mod plan;
 pub mod reference;
+pub(crate) mod rust;
 
 mod build;
 mod relations;
@@ -43,6 +44,49 @@ use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
 use crate::generator::Language;
 use plan::{PlanBody, PlanColumn, ReadView, ViewPlan};
 
+/// The plan of a view document, with what the lane that prints its circuit
+/// types its rows by ([`Typing`]).
+#[derive(Debug, Clone)]
+pub struct TypedPlan {
+    pub plan: ViewPlan,
+    pub typing: Typing,
+}
+
+/// What the rows of a plan are, as the document's imports type them: the plan
+/// is plain data a reference evaluator reads with no type of a document, and a
+/// lane that holds a row in a type of its language reads this beside it.
+#[derive(Debug, Clone)]
+pub struct Typing {
+    /// The records and enums the document imports, by alias.
+    pub types: TypeScope,
+    /// The key and the row of each table, in the order the document declares
+    /// them.
+    pub tables: Vec<TableTyping>,
+    /// The record a row of the result is; `None` for a document of relations.
+    pub result: Option<ScopedRecord>,
+    /// The same of each view the document reads, by the alias it imports it
+    /// under, in the order of [`ViewPlan::reads`].
+    pub reads: Vec<(String, Typing)>,
+}
+
+/// The key and the row of a table: a map's key and value, a set's key, and a
+/// record of another view's result, read in that view's own scope (D3).
+#[derive(Debug, Clone)]
+pub struct TableTyping {
+    pub name: String,
+    pub key: Option<ValueType>,
+    pub row: Option<TableRow>,
+}
+
+/// What a row of a table is.
+#[derive(Debug, Clone)]
+pub enum TableRow {
+    /// A value of a type of the document.
+    Value(ValueType),
+    /// A record of the result of another view, in that view's scope.
+    Record(ScopedRecord),
+}
+
 /// The plan of `parsed`, read from `base_dir` under the label `document`, and of
 /// every view it imports; `None` for a document of another kind.
 ///
@@ -54,6 +98,16 @@ pub fn plan(
     base_dir: &Path,
     document: &str,
 ) -> Result<Option<ViewPlan>, Located<ForgeError>> {
+    typed_plan(parsed, base_dir, document).map(|typed| typed.map(|typed| typed.plan))
+}
+
+/// [`plan()`], with what its rows are typed by: what the Rust lane prints the
+/// circuit of the view from (D11).
+pub fn typed_plan(
+    parsed: &ParsedForge,
+    base_dir: &Path,
+    document: &str,
+) -> Result<Option<TypedPlan>, Located<ForgeError>> {
     let ForgeDocument::View(view) = &parsed.document else {
         return Ok(None);
     };
@@ -62,18 +116,12 @@ pub fn plan(
     };
     planner
         .plan(view, &parsed.imports, base_dir, document)
-        .map(|planned| Some(planned.plan))
-}
-
-/// Refuse a view document whose plan the build cannot make; a document of
-/// any other kind passes. Judged once, before any backend is asked, so the
-/// verdict does not depend on the language.
-pub fn check(
-    parsed: &ParsedForge,
-    base_dir: &Path,
-    document: &str,
-) -> Result<(), Located<ForgeError>> {
-    plan(parsed, base_dir, document).map(|_| ())
+        .map(|planned| {
+            Some(TypedPlan {
+                plan: planned.plan,
+                typing: planned.typing,
+            })
+        })
 }
 
 /// The refusal of a view document on `language` (docs/adr/0151, D11):
@@ -95,6 +143,7 @@ struct Read {
     result: Option<ScopedRecord>,
     /// The type of a tuple's object, where it is a document of relations.
     tuple_object: Option<ValueType>,
+    typing: Typing,
 }
 
 /// One view planned, and what a view that reads it needs of it.
@@ -102,6 +151,7 @@ struct Planned {
     plan: ViewPlan,
     result: Option<ScopedRecord>,
     tuple_object: Option<ValueType>,
+    typing: Typing,
 }
 
 /// The views being planned, each by the path it was read from, from the one
@@ -163,6 +213,7 @@ impl Planner {
                 plan: planned.plan,
                 result: planned.result,
                 tuple_object: planned.tuple_object,
+                typing: planned.typing,
             });
         }
 
@@ -184,6 +235,45 @@ impl Planner {
                     tuple_object_type(view, &types),
                 )
             }
+        };
+        let tables = view
+            .tables
+            .iter()
+            .map(|table| {
+                let (key, row) = match &table.source {
+                    ViewTableSource::Type(ValueType::Map { key, value, .. }) => (
+                        Some((**key).clone()),
+                        Some(TableRow::Value((**value).clone())),
+                    ),
+                    ViewTableSource::Type(ValueType::Set { key, .. }) => {
+                        (Some((**key).clone()), None)
+                    }
+                    ViewTableSource::Type(_) => (None, None),
+                    ViewTableSource::View(alias) => (
+                        None,
+                        reads
+                            .iter()
+                            .find(|read| read.alias == *alias)
+                            .and_then(|read| read.result.clone())
+                            .map(TableRow::Record),
+                    ),
+                };
+                TableTyping {
+                    name: table.name.clone(),
+                    key,
+                    row,
+                }
+            })
+            .collect();
+        let read_typings: Vec<(String, Typing)> = reads
+            .iter()
+            .map(|read| (read.alias.clone(), read.typing.clone()))
+            .collect();
+        let typing = Typing {
+            types: types.clone(),
+            tables,
+            result: result.clone(),
+            reads: read_typings,
         };
         let plan = ViewPlan {
             view: view.name.clone(),
@@ -219,6 +309,7 @@ impl Planner {
             plan,
             result,
             tuple_object,
+            typing,
         })
     }
 }

@@ -5393,6 +5393,15 @@ pub struct ForgeCompileOptions {
     /// may give it; `None` (the default) writes no digest, and an importer
     /// that names the unit by its path then does not compile against it.
     pub document_digest: Option<u64>,
+    /// The plan of the view document compiled, with what its rows are typed by
+    /// (docs/adr/0151, D11; [`forge::view::typed_plan`]): what the Rust lane
+    /// prints the view's maintenance circuit from.
+    ///
+    /// [`compile_forge_from_parsed`] sets it for a view document, from the
+    /// document and every view it imports, whatever a caller gave; `None` for
+    /// a document of any other kind. A route that reads one document and no
+    /// file it imports has none, and the Rust lane refuses a view there by name.
+    pub view_plan: Option<forge::view::TypedPlan>,
     /// Where the unit of each document named lives already, in the language
     /// generated, by document name (docs/adr/0174, D1): `generate --extern
     /// <document>=<path>`, and a tree's `[extern]` table.
@@ -6067,7 +6076,7 @@ pub fn compile_forge_from_parsed(
     // (`view/cycle`, docs/adr/0151, D3), and every refusal of D12 the
     // document's plan gives is given here, once, before any backend is asked,
     // so the verdict does not depend on the language.
-    forge::view::check(parsed, base_dir, label.diagnostic_label)?;
+    let view_plan = forge::view::typed_plan(parsed, base_dir, label.diagnostic_label)?;
 
     // The import graph: a cycle below this document is refused, and the
     // transitive `<sce:import>` closure this compile read is returned —
@@ -6485,15 +6494,17 @@ pub fn compile_forge_from_parsed(
     } else {
         None
     };
-    let options = match digest {
-        Some(digest) => {
-            digested = ForgeCompileOptions {
-                document_digest: Some(digest),
-                ..options.clone()
-            };
-            &digested
-        }
-        None => options,
+    // A view's plan rides with the options to the lane that prints its
+    // circuit, as the digest does to the unit that carries it.
+    let options = if digest.is_some() || view_plan.is_some() {
+        digested = ForgeCompileOptions {
+            document_digest: digest.or(options.document_digest),
+            view_plan,
+            ..options.clone()
+        };
+        &digested
+    } else {
+        options
     };
 
     let output = match language {

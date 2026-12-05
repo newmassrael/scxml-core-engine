@@ -445,13 +445,13 @@ pub const INDUCTIVE_BACKENDS: &[Language] = &[];
 pub const SEAM_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
 /// The backends that lower a view (docs/adr/0151, D11): Rust, native and on
-/// `wasm32-unknown-unknown`, is the lane, and joins this list in the change
-/// that gives it the operators of its forge runtime (`sce_forge_runtime::view`),
-/// the template of the circuit and the dispatch arm that renders it, and in no
-/// other change, for the reason [`BROADCAST_LOG_BACKENDS`] gives. No other
-/// backend joins it: each, and the Interpreter, refuses a view by name
-/// (`view/backend-unsupported`, [`crate::forge::view::backend_unsupported`]).
-pub const VIEW_BACKENDS: &[Language] = &[];
+/// `wasm32-unknown-unknown`, is the lane, with the operators of its forge
+/// runtime (`sce_forge_runtime::view_maintenance`), the template of the circuit
+/// (`forge/rust/view.rs.jinja2`) and the dispatch arm that renders it
+/// (`crate::forge::view::rust`). No other backend joins it: each, and the
+/// Interpreter, refuses a view by name (`view/backend-unsupported`,
+/// [`crate::forge::view::backend_unsupported`]).
+pub const VIEW_BACKENDS: &[Language] = &[Language::Rust];
 
 /// The backends that generate a union (docs/adr/0092, section 7): the unit of a
 /// union document, its sum type, and a field of an event schema's unit that
@@ -1646,10 +1646,10 @@ mod tests {
     }
 
     /// docs/adr/0151, D11: a view is read and checked on every backend and
-    /// lowered by none until its lane lands, so every backend lets it through
-    /// the matrix to the dispatch that refuses it by name, and none emits it.
+    /// lowered by Rust alone, so Rust emits it and every other backend lets it
+    /// through the matrix to the dispatch that refuses it by name.
     #[test]
-    fn a_view_is_refused_by_name_on_every_backend_until_its_lane_lands() {
+    fn a_view_is_lowered_by_rust_alone_and_refused_by_name_elsewhere() {
         assert_eq!(kind_class(ForgeKind::View), KindClass::Generic);
         for &lang in Language::ALL {
             let landed = VIEW_BACKENDS.contains(&lang);
@@ -1665,8 +1665,9 @@ mod tests {
             assert!(check(ForgeKind::View, lang).is_ok(), "{lang:?}");
             assert!(!ships_in_part(ForgeKind::View, lang), "{lang:?}");
         }
-        assert!(
-            VIEW_BACKENDS.iter().all(|lang| *lang == Language::Rust),
+        assert_eq!(
+            VIEW_BACKENDS,
+            &[Language::Rust],
             "a view is lowered by the Rust lane alone (docs/adr/0151, D11)"
         );
     }
