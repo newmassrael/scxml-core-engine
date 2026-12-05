@@ -145,6 +145,15 @@ pub struct MacKey {
 }
 
 impl MacKey {
+    /// A MAC key held outside the ring, as an embedding configures one: HMAC-SHA-256, the
+    /// algorithm of every MAC key a document did not import (ADR 0193, D3).
+    pub fn hmac_sha256(material: Zeroizing<Vec<u8>>) -> Self {
+        Self {
+            algorithm: MacAlgorithm::HmacSha256,
+            material,
+        }
+    }
+
     /// The algorithm the key tags under, fixed for its life.
     pub fn algorithm(&self) -> MacAlgorithm {
         self.algorithm
