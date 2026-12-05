@@ -2622,7 +2622,8 @@ VERUS_JUDGE = "formal proofs --manifest"
 # (docs/adr/0146, D3), which one table installs as it installs Verus's release.
 KANI_MANIFEST = VERUS_MANIFEST
 # The judge that runs Kani (docs/adr/0170, D6), which a gate body names to need
-# that nightly.
+# that nightly, and Verus's release beside it for the body of a pure seam
+# (docs/adr/0170, the amendment in order step 7).
 KANI_JUDGE = "formal seams --manifest"
 # The one other place a release is linked: the directory of the run account's
 # rustup home where rustup's proxy finds the release rust-toolchain.toml pins,
@@ -3600,20 +3601,23 @@ def rust_toolchain_failures(repo_root: Path) -> list[str]:
 
     # The units each table must be named by: the plan's unit for every gate,
     # and the gates whose scripts ask for a toolchain beyond the release.
-    def asks(slug: str) -> str:
+    def asks(slug: str) -> set[str]:
         script = gate_script(repo_root, slug)
         if not script.is_file():
-            return ""
+            return set()
         code = script_code(script)
         if "sce_rust_msrv_release" in code:
-            return "msrv"
+            return {"msrv"}
         if VERUS_JUDGE in code:
-            return "verus"
+            return {"verus"}
         if KANI_JUDGE in code:
-            return "kani"
+            # The judge of seams runs Kani on every body and Verus on each
+            # body of a pure seam (docs/adr/0170, the amendment in order
+            # step 7), so it needs the release of each.
+            return {"kani", "verus"}
         if "sce_gate_require_rust " in code or "sce_gate_configure_wasm_tree" in code:
-            return "nightly"
-        return ""
+            return {"nightly"}
+        return set()
 
     kind = {slug: asks(slug) for slug in GATES}
     lines = {}
@@ -3633,6 +3637,8 @@ def rust_toolchain_failures(repo_root: Path) -> list[str]:
         elif name == nightly:
             want_kind = "nightly"
         elif name == verus:
+            # A gate whose script runs the judge of proofs (`VERUS_JUDGE`) or
+            # of seams (`KANI_JUDGE`) needs the release Verus runs on.
             want_kind = "verus"
         elif name == kani:
             # A gate whose script runs the judge of seams (`KANI_JUDGE`)
@@ -3642,7 +3648,7 @@ def rust_toolchain_failures(repo_root: Path) -> list[str]:
             want_kind = "msrv"
         for slug in sorted(GATES):
             closure = {slug} | transitive_deps(slug)
-            needs = want_kind is None or any(kind[s] == want_kind for s in closure)
+            needs = want_kind is None or any(want_kind in kind[s] for s in closure)
             if needs and not named(name, lines[slug]):
                 failures.append(
                     f"the unit `{lines[slug]}` needs [platform.linux.tools.{name}] "
