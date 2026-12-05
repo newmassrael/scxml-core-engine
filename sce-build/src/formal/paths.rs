@@ -42,7 +42,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::models::Report;
+use super::models::{semantics_extend_apalache, Report};
 use super::properties::{self, Check, Documents, Met, Spec, QUIET};
 use super::replay::{self, SCENARIO_SUFFIX};
 use super::verdicts::{self, Runner, Verdict};
@@ -492,10 +492,9 @@ pub fn choose(
             why: vec![NO_ROW.to_string()],
         });
     }
-    let pins = toolchain::pinned();
-    let jar = toolchain::admitted_tlc(&pins.tlc)?;
-    // TLC runs on the pinned Java runtime, never the machine's.
-    let java = toolchain::java_program(&toolchain::admitted_java(&pins.java)?);
+    // The model of the machine reads the semantics, whose values are the
+    // pinned Apalache's (docs/adr/0156, D17), as the properties judge's does.
+    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
     let stage = WorkDir::new("paths")?;
     verdicts::stage_modules(stage.path(), &written)?;
     let module = format!("{}Paths", written.machine.module);
@@ -509,11 +508,7 @@ pub fn choose(
         detail: format!("cannot write {}: {e}", staged.display()),
     })?;
     let runner = Runner {
-        tools: tlc::Tools {
-            java: &java,
-            jar: &jar,
-            library: None,
-        },
+        tools: admitted.tools(),
         sources: stage.path(),
         written: &written,
         resources: tlc::Resources {

@@ -100,7 +100,7 @@ use super::models::{constants_of, files_with, listed, unknown_keys, Report};
 use super::observed::{self, Snowcat};
 use super::properties::ARRIVAL_SETTLED;
 use super::tlc;
-use super::toolchain::{self, TlcPin};
+use super::toolchain;
 use super::FormalError;
 use crate::observed_run::{Observed, ObservedRun};
 use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Said, Step};
@@ -2265,29 +2265,16 @@ pub fn check(
         });
     }
     let pins = toolchain::pinned();
-    let pin: TlcPin = pins.tlc.clone();
-    let jar = toolchain::admitted_tlc(&pin)?;
-    // TLC and Apalache run on the pinned Java runtime, never the machine's.
-    let java_home = toolchain::admitted_java(&pins.java)?;
-    let java = toolchain::java_program(&java_home);
     // A model beside the traces that extends Apalache is read with the pinned
     // Apalache's module, as the models judge reads it.
-    let library = if super::models::modules_extend_apalache(dir) {
-        Some(toolchain::admitted_apalache_modules(&pins.apalache)?)
-    } else {
-        None
-    };
+    let admitted = tlc::Admitted::pinned(&pins, super::models::modules_extend_apalache(dir))?;
     // Every run TLC accepts is asked of Apalache too, at the same length.
     let apalache_tool = toolchain::admitted_apalache(&pins.apalache)?;
     let checkers = Checkers {
-        tools: tlc::Tools {
-            java: &java,
-            jar: &jar,
-            library: library.as_deref(),
-        },
+        tools: admitted.tools(),
         symbolic: apalache::Tools {
             tool: &apalache_tool,
-            java_home: &java_home,
+            java_home: admitted.java_home(),
         },
         dir,
         resources,
