@@ -59,8 +59,7 @@ public struct CodecChainAdmitEntry: Equatable, Sendable, CodecChainAdmitEntrySou
     }
 
     /// Decodes the frame at the cursor and moves the cursor past it. A cursor with fewer than
-    /// `frameLength` bytes left answers `needMoreBytes` and is left where it was (RFC §synth-5-B
-    /// L494-519).
+    /// `frameLength` bytes left answers `needMoreBytes` and is left where it was (RFC §synth-5-B).
     public static func decode(_ cursor: inout SceCursor) throws(CodecError) -> CodecChainAdmitEntry {
         _ = try cursor.peekSlice(frameLength)
         let frame = CodecChainAdmitEntry(

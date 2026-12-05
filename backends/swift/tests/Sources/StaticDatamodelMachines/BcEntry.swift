@@ -1,8 +1,9 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 51025232556d40a9204e9e328e485a6afb255f606ba05c82dea619475127f819
+// source-hash: cdb47187c4a9ef9450b0627f76d06e01e6f899c7aeae932ec5fbb68d41773609
 // source: bc_entry.scxml
 // source: bc_indexed_table.scxml
 // source: bc_recent_table.scxml
+// source: bc_sorted_table.scxml
 // source: bc_window_table.scxml
 // SCE-MAP: bc_entry.scxml:5 :: _forge_body
 
@@ -38,8 +39,7 @@ public struct BcEntry: Equatable, Sendable, BcEntrySource {
     }
 
     /// Decodes the frame at the cursor and moves the cursor past it. A cursor with fewer than
-    /// `frameLength` bytes left answers `needMoreBytes` and is left where it was (RFC §synth-5-B
-    /// L494-519).
+    /// `frameLength` bytes left answers `needMoreBytes` and is left where it was (RFC §synth-5-B).
     public static func decode(_ cursor: inout SceCursor) throws(CodecError) -> BcEntry {
         _ = try cursor.peekSlice(frameLength)
         let frame = BcEntry(

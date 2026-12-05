@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6930b48ed2a60b1dcc57165a9534a95e286d94826febe8a6e5b2f05b9f7ea5c2
+// source-hash: fd9f63212d0f5b015006e67de650a5244ce4ba9f105f84c2d1da5af6245ca36d
 // source: algorithm_bc_iter_minimal.scxml
 // source: local_sub_table.scxml
 // source: subscription_entry.scxml
@@ -37,8 +37,7 @@ public struct SubscriptionEntry: Equatable, Sendable, SubscriptionEntrySource {
     }
 
     /// Decodes the frame at the cursor and moves the cursor past it. A cursor with fewer than
-    /// `frameLength` bytes left answers `needMoreBytes` and is left where it was (RFC §synth-5-B
-    /// L494-519).
+    /// `frameLength` bytes left answers `needMoreBytes` and is left where it was (RFC §synth-5-B).
     public static func decode(_ cursor: inout SceCursor) throws(CodecError) -> SubscriptionEntry {
         _ = try cursor.peekSlice(frameLength)
         let frame = SubscriptionEntry(
