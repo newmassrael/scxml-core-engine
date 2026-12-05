@@ -10678,6 +10678,28 @@ pub fn resolve_queue_deploy_limits(
     let device = cfg.device_for_machine(machine_name);
     let machine = device.and_then(|device| device.machines.get(machine_name));
     let platform = machine.and_then(|machine| machine.platform.as_ref());
+    let placement = machine
+        .and_then(|machine| machine.queues.get(&queue.name))
+        .and_then(|queue| queue.placement.clone());
+    // ADR 0157 D2: an owner queue is the sequential ring, which no lock
+    // guards, so the deploy places it in one context.
+    if queue.sharing == forge::model::QueueSharing::Owner {
+        if let Some(second) = placement.as_ref().and_then(queue_placement_second_context) {
+            return Err(Located::new(
+                ValidationError::QueueOwnerQueueInTwoContexts {
+                    queue_name: queue.name.clone(),
+                    contexts: format!(
+                        "the placement machines.{machine_name}.queues.{}.placement, with {second},",
+                        queue.name
+                    ),
+                }
+                .into(),
+                diagnostic_label,
+                queue.sharing_line,
+                None,
+            ));
+        }
+    }
     Ok(QueueResolution {
         capacity,
         participants,
@@ -10690,10 +10712,40 @@ pub fn resolve_queue_deploy_limits(
             .and_then(|machine| machine.queues.get(&queue.name))
             .and_then(|queue| queue.min_wrap_ops),
         platform_class: platform.map(|platform| platform.class),
-        placement: machine
-            .and_then(|machine| machine.queues.get(&queue.name))
-            .and_then(|queue| queue.placement.clone()),
+        placement,
         element_swift_unlowered: None,
+    })
+}
+
+/// What in a queue's deploy placement names a second context, or `None` when
+/// it names one (ADR 0157 D2): at most one producer and one consumer, in the
+/// same kind of context on the same cores. A placement names no thread, so two
+/// participants that agree on both are read as the one context an `owner`
+/// queue declares; any that differ are two, an interrupt handler beside a
+/// thread among them.
+fn queue_placement_second_context(placement: &mesh::deploy::QueuePlacement) -> Option<String> {
+    for (side, listed) in [
+        ("producers", &placement.producers),
+        ("consumers", &placement.consumers),
+    ] {
+        if listed.len() > 1 {
+            return Some(format!("{} {side} listed", listed.len()));
+        }
+    }
+    let word = |context: mesh::deploy::ExecutionContext| match context {
+        mesh::deploy::ExecutionContext::Thread => "a thread",
+        mesh::deploy::ExecutionContext::Isr => "an interrupt handler",
+    };
+    let mut participants = placement.producers.iter().chain(&placement.consumers);
+    let first = participants.next()?;
+    participants.find(|other| *other != first).map(|other| {
+        format!(
+            "{} on cores {:?} beside {} on cores {:?}",
+            word(first.context),
+            first.cores,
+            word(other.context),
+            other.cores
+        )
     })
 }
 

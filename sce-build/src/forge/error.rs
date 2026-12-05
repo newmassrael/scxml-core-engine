@@ -4611,7 +4611,7 @@ pub enum ValidationError {
     #[error(
         "queue '{queue_name}': <sce:progress>{declared}</sce:progress> cannot be met: the {algorithm} that {storage} storage selects (producers {producers}, consumers {consumers}) gives {reachable}. \
          SCE Protocol-Synthesis RFC §5.P: progress is declared, checked, and never silently weakened. \
-         Repair: declare {reachable}, or change the cardinality or the storage mode to one whose algorithm gives {declared}."
+         Repair: declare {reachable}, or {otherwise}."
     )]
     QueueProgressUnreachable {
         /// Queue name from `<scxml sce:kind="queue" name="...">`.
@@ -4628,6 +4628,11 @@ pub enum ValidationError {
         producers: String,
         /// `one` or `many`.
         consumers: String,
+        /// The other repair, after "declare {reachable}, or": a row whose
+        /// algorithm gives the declaration. Another cardinality or storage mode
+        /// for the published rows; owner sharing, or a queue those rows serve,
+        /// for the locked ring (ADR 0157 D2).
+        otherwise: String,
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-P (`queue/participants-unresolved`)
@@ -4651,6 +4656,65 @@ pub enum ValidationError {
         producers: String,
         /// `one` or `many`.
         consumers: String,
+    },
+
+    /// ADR 0157 D2 (`queue/full-policy-not-for-storage`) — a full policy other
+    /// than `refuse`, or a fullness, written for a storage mode no row of which
+    /// serves it: any of them on `<sce:intrusive>`, whose push never meets a
+    /// full queue; `evict-oldest` and `drop-newest` on `<sce:segmented>`; and an
+    /// exact fullness there for several producers or consumers. Refused rather
+    /// than lowered to a queue that refuses where the document said otherwise.
+    #[error(
+        "queue '{queue_name}': {written} is not served by {storage} storage: {reason}. \
+         ADR 0157 D2: a queue is given only a row that keeps the full policy and the fullness it declares, and no {storage} row keeps this one. \
+         Repair: remove it, so that a full queue refuses the push and the push keeps its element, or use <sce:bounded> storage, whose locked and sequential rings serve every policy at an exact fullness."
+    )]
+    QueueFullPolicyNotForStorage {
+        /// Queue name from `<scxml sce:kind="queue" name="...">`.
+        queue_name: String,
+        /// What the document writes that no row serves, as it writes it:
+        /// `<sce:on-full>evict-oldest</sce:on-full>` or `fullness="exact"`.
+        written: String,
+        /// The storage mode (`intrusive` or `segmented`).
+        storage: String,
+        /// Why no row of that storage mode serves it.
+        reason: String,
+    },
+
+    /// ADR 0157 D2 (`queue/close-not-for-storage`) — `<sce:closable/>` on a
+    /// storage mode no row of which holds a close: `<sce:intrusive>`, whose
+    /// push is an exchange that cannot fail, and `<sce:segmented>` until a
+    /// candidate that closes is promoted.
+    #[error(
+        "queue '{queue_name}': <sce:closable/> is not served by {storage} storage: {reason}. \
+         ADR 0157 D2: a queue that can be closed is a type of its own, whose push and pop answer that it is closed, and no {storage} row holds a close. \
+         Repair: remove <sce:closable/>, or use <sce:bounded> storage, whose locked and sequential rings hold one."
+    )]
+    QueueCloseNotForStorage {
+        /// Queue name from `<scxml sce:kind="queue" name="...">`.
+        queue_name: String,
+        /// The storage mode (`intrusive` or `segmented`).
+        storage: String,
+        /// Why no row of that storage mode holds a close.
+        reason: String,
+    },
+
+    /// ADR 0157 D2 (`queue/owner-queue-in-two-contexts`) — `<sce:sharing>owner</sce:sharing>`
+    /// on a queue that names more than one context: a side the document
+    /// declares `many`, or a deploy placement whose participants are not one
+    /// context. The sequential ring an owner queue selects takes no lock and
+    /// makes no atomic access, so a second context would race it.
+    #[error(
+        "queue '{queue_name}': <sce:sharing>owner</sce:sharing> says one context runs every producer and every consumer, and {contexts} names more than one. \
+         ADR 0157 D2: an owner queue is served with no lock and no atomic access, so a second context would race it, and an interrupt handler is a context of its own. \
+         Repair: declare <sce:sharing>shared</sce:sharing>, or run every producer and every consumer in the one context."
+    )]
+    QueueOwnerQueueInTwoContexts {
+        /// Queue name from `<scxml sce:kind="queue" name="...">`.
+        queue_name: String,
+        /// What names the second context: a side declared `many`, or the
+        /// deploy placement and what it lists.
+        contexts: String,
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-P (`queue/deploy-limit-unresolved`)

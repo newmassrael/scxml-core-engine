@@ -33,8 +33,8 @@ use sce_build::forge::diagnostic::{DiagnosticCode, Fix, Stage, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use sce_build::forge::generator::{QUEUE_SCQ_GO_ARCHITECTURES, QUEUE_SCQ_JVM_ARCHITECTURES};
 use sce_build::forge::model::{
-    CapacitySource, ForgeDocument, QueueAlgorithm, QueueCardinality, QueueModel, QueueProgress,
-    QueueStorage,
+    CapacitySource, ForgeDocument, QueueAlgorithm, QueueCardinality, QueueFullness, QueueModel,
+    QueueOnFull, QueueProgress, QueueSharing, QueueStorage,
 };
 use sce_build::forge::parser::parse_forge;
 use sce_build::generator::Language;
@@ -109,7 +109,7 @@ fn bounded_one_one_fixture_parses_and_selects_the_lamport_ring() {
     ));
     assert!(q.participants.is_none());
 
-    let s = q.selection();
+    let s = q.selection().expect("the table has a row");
     assert_eq!(s.algorithm, QueueAlgorithm::LamportRing);
     assert_eq!(
         (s.push, s.pop),
@@ -131,7 +131,7 @@ fn segmented_fixture_parses_and_selects_lscq_bounded_by_its_allocator() {
             allocator_progress: QueueProgress::LockFree,
         }
     );
-    let s = q.selection();
+    let s = q.selection().expect("the table has a row");
     assert_eq!(s.algorithm, QueueAlgorithm::Lscq);
     assert_eq!(
         (s.push, s.pop),
@@ -147,7 +147,7 @@ fn intrusive_fixture_parses_and_selects_the_vyukov_mpsc_list() {
     )
     .expect("intrusive queue parses");
     assert_eq!(q.storage, QueueStorage::Intrusive);
-    let s = q.selection();
+    let s = q.selection().expect("the table has a row");
     assert_eq!(s.algorithm, QueueAlgorithm::VyukovMpsc);
     assert_eq!(
         (s.push, s.pop),
@@ -169,7 +169,7 @@ fn bounded_other_cardinalities_select_scq_and_need_participants() {
         );
         let q =
             parse(&xml, "q").unwrap_or_else(|e| panic!("{producers}/{consumers}: {:?}", e.error));
-        let s = q.selection();
+        let s = q.selection().expect("the table has a row");
         assert_eq!(s.algorithm, QueueAlgorithm::Scq, "{producers}/{consumers}");
         assert_eq!(
             (s.push, s.pop),
@@ -192,7 +192,7 @@ fn a_segmented_push_is_no_stronger_than_its_allocator() {
         r#"<sce:segmented segment="16" allocator-progress="blocking"/>"#,
     );
     let q = parse(&xml, "q").expect("segmented one/one parses");
-    let s = q.selection();
+    let s = q.selection().expect("the table has a row");
     assert_eq!(s.algorithm, QueueAlgorithm::LinkedLamportRings);
     assert_eq!(s.push, QueueProgress::Blocking);
     assert_eq!(s.pop, QueueProgress::WaitFree);
@@ -432,6 +432,396 @@ fn an_unknown_cardinality_word_is_refused() {
     );
     let (error, _) = validation(parse(&xml, "rx_events").expect_err("unknown word"));
     assert!(matches!(error, ValidationError::InvalidAttribute { .. }));
+}
+
+// ─── ADR 0157 D2: the full policy, the fullness, the close and the sharing ───
+
+/// The row of a `bounded` queue for each policy, close, fullness and sharing:
+/// the published rows keep a queue that refuses and does not close, and every
+/// other `shared` one takes the locked ring whatever its cardinality.
+#[test]
+fn a_bounded_queue_that_drops_evicts_or_closes_takes_the_locked_ring() {
+    for (producers, consumers, extra, algorithm) in [
+        ("one", "one", "", QueueAlgorithm::LamportRing),
+        (
+            "one",
+            "one",
+            "<sce:on-full>drop-newest</sce:on-full>",
+            QueueAlgorithm::LockedRing,
+        ),
+        (
+            "one",
+            "one",
+            "<sce:on-full>evict-oldest</sce:on-full>",
+            QueueAlgorithm::LockedRing,
+        ),
+        ("one", "one", "<sce:closable/>", QueueAlgorithm::LockedRing),
+        (
+            "many",
+            "many",
+            "<sce:on-full>evict-oldest</sce:on-full>",
+            QueueAlgorithm::LockedRing,
+        ),
+        ("many", "one", "<sce:closable/>", QueueAlgorithm::LockedRing),
+        // An explicit `refuse` is the default, and changes nothing.
+        (
+            "one",
+            "one",
+            "<sce:on-full>refuse</sce:on-full>",
+            QueueAlgorithm::LamportRing,
+        ),
+    ] {
+        let xml = queue_doc(
+            "q",
+            producers,
+            consumers,
+            "blocking",
+            &format!(r#"<sce:bounded capacity="8"/><sce:participants const="3"/>{extra}"#),
+        );
+        let q = parse(&xml, "q").unwrap_or_else(|e| panic!("{extra}: {:?}", e.error));
+        let s = q.selection().expect("the table has a row");
+        assert_eq!(s.algorithm, algorithm, "{producers}/{consumers} {extra}");
+        if algorithm == QueueAlgorithm::LockedRing {
+            assert_eq!(
+                (s.push, s.pop),
+                (QueueProgress::Blocking, QueueProgress::Blocking),
+                "{extra}"
+            );
+        }
+    }
+}
+
+/// The words are read into the model, and the defaults are what an absent
+/// element means.
+#[test]
+fn the_policy_the_fullness_the_close_and_the_sharing_are_read() {
+    let xml = queue_doc(
+        "q",
+        "one",
+        "one",
+        "wait-free",
+        r#"<sce:bounded capacity="4"/><sce:on-full fullness="exact">evict-oldest</sce:on-full><sce:closable/><sce:sharing>owner</sce:sharing>"#,
+    );
+    let q = parse(&xml, "q").expect("parses");
+    assert_eq!(q.on_full, QueueOnFull::EvictOldest);
+    assert_eq!(q.fullness, Some(QueueFullness::Exact));
+    assert!(q.closable);
+    assert_eq!(q.sharing, QueueSharing::Owner);
+    assert_eq!(q.on_full_line, Some(9));
+
+    let plain = parse(
+        &queue_doc(
+            "q",
+            "one",
+            "one",
+            "wait-free",
+            r#"<sce:bounded capacity="4"/>"#,
+        ),
+        "q",
+    )
+    .expect("parses");
+    assert_eq!(plain.on_full, QueueOnFull::Refuse);
+    assert_eq!(plain.fullness, None);
+    assert!(!plain.closable);
+    assert_eq!(plain.sharing, QueueSharing::Shared);
+}
+
+/// An `owner` queue of one producer and one consumer is the sequential ring,
+/// whatever its policy and close, and gives `wait-free` on both sides.
+#[test]
+fn an_owner_queue_takes_the_sequential_ring() {
+    for extra in [
+        "",
+        "<sce:on-full>evict-oldest</sce:on-full><sce:closable/>",
+        "<sce:on-full fullness=\"exact\">drop-newest</sce:on-full>",
+    ] {
+        let xml = queue_doc(
+            "q",
+            "one",
+            "one",
+            "wait-free",
+            &format!(r#"<sce:bounded capacity="8"/><sce:sharing>owner</sce:sharing>{extra}"#),
+        );
+        let q = parse(&xml, "q").unwrap_or_else(|e| panic!("{extra}: {:?}", e.error));
+        let s = q.selection().expect("the table has a row");
+        assert_eq!(s.algorithm, QueueAlgorithm::SequentialRing, "{extra}");
+        assert_eq!(
+            (s.push, s.pop),
+            (QueueProgress::WaitFree, QueueProgress::WaitFree)
+        );
+    }
+}
+
+/// SCQ refuses while other participants hold slots, so an exact fullness for
+/// several producers takes the locked ring, and a `lock-free` declaration of
+/// it is refused with the two repairs that keep the declaration.
+#[test]
+fn an_exact_fullness_for_several_producers_is_not_scq() {
+    let body = r#"<sce:bounded capacity="8"/><sce:participants const="3"/><sce:on-full fullness="exact">refuse</sce:on-full>"#;
+    let q = parse(&queue_doc("q", "many", "one", "blocking", body), "q").expect("parses");
+    assert_eq!(
+        q.selection().expect("the table has a row").algorithm,
+        QueueAlgorithm::LockedRing
+    );
+    let (error, codes) = validation(
+        parse(&queue_doc("q", "many", "one", "lock-free", body), "q")
+            .expect_err("the locked ring blocks"),
+    );
+    match error {
+        ValidationError::QueueProgressUnreachable {
+            reachable,
+            algorithm,
+            otherwise,
+            ..
+        } => {
+            assert_eq!(reachable, "blocking");
+            assert_eq!(algorithm, "locked ring");
+            assert!(
+                otherwise.contains("<sce:sharing>owner</sce:sharing>"),
+                "{otherwise}"
+            );
+            assert!(otherwise.contains("fullness=\"exact\""), "{otherwise}");
+        }
+        other => panic!("expected QueueProgressUnreachable, got {other:?}"),
+    }
+    assert!(matches!(
+        codes.as_slice(),
+        [DiagnosticCode::QueueProgressUnreachable]
+    ));
+}
+
+/// A queue that evicts and declares `lock-free` is refused: until a candidate
+/// is promoted the locked ring is the row that evicts, and the repair names
+/// owner sharing and a queue that refuses with no close.
+#[test]
+fn an_evicting_queue_declared_lock_free_is_refused_until_a_candidate_is_promoted() {
+    let xml = queue_doc(
+        "rx_events",
+        "one",
+        "one",
+        "lock-free",
+        r#"<sce:bounded capacity="8"/><sce:on-full>evict-oldest</sce:on-full>"#,
+    );
+    let (error, _) = validation(parse(&xml, "rx_events").expect_err("the locked ring blocks"));
+    match error {
+        ValidationError::QueueProgressUnreachable { otherwise, .. } => {
+            assert!(
+                otherwise.contains("<sce:sharing>owner</sce:sharing>"),
+                "{otherwise}"
+            );
+            assert!(otherwise.contains("refuse with no close"), "{otherwise}");
+        }
+        other => panic!("expected QueueProgressUnreachable, got {other:?}"),
+    }
+}
+
+/// Every refusal by name of ADR 0157 D2, each placed on the element that asks
+/// for what no row serves (row 9, where the document's body is), and each
+/// naming what the document wrote that no row serves.
+#[test]
+fn what_no_row_serves_is_refused_by_name_on_the_element_that_asks_for_it() {
+    // (producers, consumers, body, code, what the refusal names)
+    for (producers, consumers, body, code, names) in [
+        (
+            "many",
+            "one",
+            r#"<sce:intrusive/><sce:on-full>drop-newest</sce:on-full>"#,
+            DiagnosticCode::QueueFullPolicyNotForStorage,
+            "<sce:on-full>drop-newest</sce:on-full>",
+        ),
+        (
+            "many",
+            "one",
+            r#"<sce:intrusive/><sce:on-full fullness="exact">refuse</sce:on-full>"#,
+            DiagnosticCode::QueueFullPolicyNotForStorage,
+            "fullness=\"exact\"",
+        ),
+        (
+            "one",
+            "one",
+            r#"<sce:segmented segment="8" allocator-progress="blocking"/><sce:on-full>evict-oldest</sce:on-full>"#,
+            DiagnosticCode::QueueFullPolicyNotForStorage,
+            "<sce:on-full>evict-oldest</sce:on-full>",
+        ),
+        (
+            "one",
+            "one",
+            r#"<sce:segmented segment="8" allocator-progress="blocking"/><sce:on-full>drop-newest</sce:on-full>"#,
+            DiagnosticCode::QueueFullPolicyNotForStorage,
+            "<sce:on-full>drop-newest</sce:on-full>",
+        ),
+        (
+            "many",
+            "many",
+            r#"<sce:segmented segment="8" allocator-progress="blocking"/><sce:participants const="2"/><sce:on-full fullness="exact">refuse</sce:on-full>"#,
+            DiagnosticCode::QueueFullPolicyNotForStorage,
+            "fullness=\"exact\"",
+        ),
+        (
+            "many",
+            "one",
+            r#"<sce:intrusive/><sce:closable/>"#,
+            DiagnosticCode::QueueCloseNotForStorage,
+            "intrusive",
+        ),
+        (
+            "one",
+            "one",
+            r#"<sce:segmented segment="8" allocator-progress="blocking"/><sce:closable/>"#,
+            DiagnosticCode::QueueCloseNotForStorage,
+            "segmented",
+        ),
+        (
+            "many",
+            "one",
+            r#"<sce:bounded capacity="8"/><sce:participants const="2"/><sce:sharing>owner</sce:sharing>"#,
+            DiagnosticCode::QueueOwnerQueueInTwoContexts,
+            "<sce:producers>many</sce:producers>",
+        ),
+        (
+            "one",
+            "many",
+            r#"<sce:bounded capacity="8"/><sce:participants const="2"/><sce:sharing>owner</sce:sharing>"#,
+            DiagnosticCode::QueueOwnerQueueInTwoContexts,
+            "<sce:consumers>many</sce:consumers>",
+        ),
+    ] {
+        let located = parse(
+            &queue_doc("rx_events", producers, consumers, "blocking", body),
+            "rx_events",
+        )
+        .expect_err(body);
+        assert_eq!(located.location.line, Some(9), "{body}");
+        let (error, codes) = validation(located);
+        assert_eq!(codes.as_slice(), [code], "{body}: {error:?}");
+        let named = match error {
+            ValidationError::QueueFullPolicyNotForStorage { written, .. } => written,
+            ValidationError::QueueCloseNotForStorage { storage, .. } => storage,
+            ValidationError::QueueOwnerQueueInTwoContexts { contexts, .. } => contexts,
+            other => panic!("{body}: {other:?}"),
+        };
+        assert_eq!(named, names, "{body}");
+    }
+}
+
+/// An `owner` queue of another storage mode takes that mode's row: no
+/// sequential row of it exists, and a row correct for several contexts is
+/// correct for one.
+#[test]
+fn an_owner_queue_of_segments_takes_the_segmented_row() {
+    let xml = queue_doc(
+        "q",
+        "one",
+        "one",
+        "blocking",
+        r#"<sce:segmented segment="8" allocator-progress="blocking"/><sce:sharing>owner</sce:sharing>"#,
+    );
+    let q = parse(&xml, "q").expect("parses");
+    assert_eq!(
+        q.selection().expect("the table has a row").algorithm,
+        QueueAlgorithm::LinkedLamportRings
+    );
+}
+
+/// A word outside each closed set is refused and the set is named.
+#[test]
+fn an_unknown_policy_fullness_or_sharing_word_is_refused_with_the_words_there_are() {
+    for (body, attr, value) in [
+        (
+            r#"<sce:on-full>overwrite</sce:on-full>"#,
+            "body text",
+            "overwrite",
+        ),
+        (
+            r#"<sce:on-full fullness="loose">refuse</sce:on-full>"#,
+            "fullness",
+            "loose",
+        ),
+        (
+            r#"<sce:sharing>private</sce:sharing>"#,
+            "body text",
+            "private",
+        ),
+    ] {
+        let xml = queue_doc(
+            "q",
+            "one",
+            "one",
+            "blocking",
+            &format!(r#"<sce:bounded capacity="8"/>{body}"#),
+        );
+        let (error, _) = validation(parse(&xml, "q").expect_err(body));
+        match error {
+            ValidationError::InvalidAttribute {
+                attr: got_attr,
+                value: got_value,
+                allowed,
+                ..
+            } => {
+                assert_eq!((got_attr.as_str(), got_value.as_str()), (attr, value));
+                assert!(allowed.len() >= 2, "{allowed:?}");
+            }
+            other => panic!("{body}: expected InvalidAttribute, got {other:?}"),
+        }
+    }
+}
+
+/// A language whose runtime does not have the rings refuses a queue that
+/// selects one by name, and one that has them lowers it.
+#[test]
+fn a_ring_row_is_lowered_where_the_runtime_has_it_and_refused_by_name_elsewhere() {
+    let xml = queue_doc(
+        "frame_queue",
+        "one",
+        "one",
+        "blocking",
+        r#"<sce:bounded capacity="8"/><sce:on-full>evict-oldest</sce:on-full>"#,
+    );
+    for &language in Language::ALL {
+        let result = compile_files(language, &go_options(), &xml, "frame_queue.scxml");
+        if sce_build::forge::codegen_matrix::queue_ring_rows_in_runtime(language) {
+            result.unwrap_or_else(|e| panic!("{language:?}: {:?}", e.error));
+        } else {
+            match generate_error(result.expect_err("refused by name")) {
+                GenerateError::QueueStorageRuntimeMissing { status, .. } => {
+                    assert!(status.contains("locked ring"), "{language:?}: {status}");
+                }
+                other => panic!("{language:?}: expected QueueStorageRuntimeMissing, got {other:?}"),
+            }
+        }
+    }
+}
+
+/// The page of a queue names its policy, fullness, close and sharing only where
+/// the document departs from the default, so a page of a queue that refuses
+/// reads as it did.
+#[test]
+fn the_page_of_a_queue_names_what_departs_from_the_default() {
+    let render = |body: &str| {
+        let xml = queue_doc("q", "one", "one", "wait-free", body);
+        let doc = parse_forge(&xml, label("q"))
+            .expect("parses")
+            .expect("a forge document");
+        sce_build::forge::pseudo::render(&doc).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let plain = render(r#"<sce:bounded capacity="4"/>"#);
+    assert!(
+        plain.contains("queue q of rx_event producers one consumers one progress wait-free bounded capacity const 4\n")
+            || plain.trim_end().ends_with("bounded capacity const 4"),
+        "{plain}"
+    );
+    for word in ["on-full", "fullness", "closable", "sharing"] {
+        assert!(!plain.contains(word), "{word}: {plain}");
+    }
+    let page = render(
+        r#"<sce:bounded capacity="4"/><sce:on-full fullness="exact">evict-oldest</sce:on-full><sce:closable/><sce:sharing>owner</sce:sharing>"#,
+    );
+    assert!(
+        page.contains(
+            "bounded capacity const 4 on-full evict-oldest fullness exact closable sharing owner"
+        ),
+        "{page}"
+    );
 }
 
 // ─── Rust emit ───

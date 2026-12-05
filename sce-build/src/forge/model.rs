@@ -7548,6 +7548,84 @@ pub enum QueueProgress {
     WaitFree,
 }
 
+/// What a push into a full queue does — `<sce:on-full>`, ADR 0157 D2. The
+/// policy is the document's, so a loss is always something a document wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum QueueOnFull {
+    /// `refuse`, the default: the push is refused and keeps its element.
+    #[default]
+    Refuse,
+    /// `drop-newest`: the push's own element is handed back and counted as lost.
+    DropNewest,
+    /// `evict-oldest`: the oldest element is handed back and counted as lost, and the push
+    /// takes its place.
+    EvictOldest,
+}
+
+impl QueueOnFull {
+    /// Whether the policy is the default, which the wire leaves out.
+    pub fn is_refuse(&self) -> bool {
+        matches!(self, Self::Refuse)
+    }
+
+    /// The policy as a document spells it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Refuse => "refuse",
+            Self::DropNewest => "drop-newest",
+            Self::EvictOldest => "evict-oldest",
+        }
+    }
+}
+
+/// When a [`QueueModel`] is full for a push that is refused or dropped — the
+/// `fullness` of `<sce:on-full>`, ADR 0157 D2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum QueueFullness {
+    /// `exact`: only when it holds its capacity, so no row whose refusal is excused by slots
+    /// other participants hold serves it.
+    Exact,
+    /// `at-rest`, what an absent fullness means: the capacity is exact when nothing is running,
+    /// and a row may also refuse while other participants hold slots.
+    AtRest,
+}
+
+impl QueueFullness {
+    /// The fullness as a document spells it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Exact => "exact",
+            Self::AtRest => "at-rest",
+        }
+    }
+}
+
+/// Whether one context runs every producer and every consumer of a
+/// [`QueueModel`] — `<sce:sharing>`, ADR 0157 D2, the word ADR 0111 D4 gives a
+/// pool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum QueueSharing {
+    /// `shared`, the default: the producers and consumers may run in different contexts.
+    #[default]
+    Shared,
+    /// `owner`: one context, a thread or whoever holds the drive, runs every producer and every
+    /// consumer.
+    Owner,
+}
+
+impl QueueSharing {
+    /// Whether the sharing is the default, which the wire leaves out.
+    pub fn is_shared(&self) -> bool {
+        matches!(self, Self::Shared)
+    }
+}
+
 /// Where a [`QueueModel`] keeps its elements — exactly one of
 /// `<sce:bounded>`, `<sce:segmented>`, `<sce:intrusive>`, RFC §synth-5-P.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -7594,6 +7672,21 @@ pub struct QueueModel {
     /// reclamation domain; same forms as a capacity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub participants: Option<CapacitySource>,
+    /// `<sce:on-full>` — what a push into a full queue does (ADR 0157 D2). Absent means `refuse`.
+    #[serde(default, skip_serializing_if = "QueueOnFull::is_refuse")]
+    pub on_full: QueueOnFull,
+    /// `<sce:on-full fullness>` — when the queue is full for a push it refuses or drops (ADR
+    /// 0157 D2). Absent means `at-rest`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fullness: Option<QueueFullness>,
+    /// `<sce:closable/>` — the queue has a close, and its push and pop answer that it is closed
+    /// (ADR 0157 D2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closable: bool,
+    /// `<sce:sharing>` — whether one context runs every producer and every consumer (ADR 0157
+    /// D2). Absent means `shared`.
+    #[serde(default, skip_serializing_if = "QueueSharing::is_shared")]
+    pub sharing: QueueSharing,
     /// Post-preprocessor source position of the `<scxml sce:kind="queue">`
     /// root element (RFC §synth-5-O), for the SCE-MAP marker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7612,6 +7705,18 @@ pub struct QueueModel {
     /// progress it declares. Skipped from serialization for the same reason.
     #[serde(skip)]
     pub progress_line: Option<u32>,
+    /// Row of `<sce:on-full>`, for the refusals of a policy or a fullness no row
+    /// serves. Skipped from serialization for the same reason.
+    #[serde(skip)]
+    pub on_full_line: Option<u32>,
+    /// Row of `<sce:closable/>`, for the refusal of a close no row holds.
+    /// Skipped from serialization for the same reason.
+    #[serde(skip)]
+    pub closable_line: Option<u32>,
+    /// Row of `<sce:sharing>`, for the refusal of an owner queue that names a
+    /// second context. Skipped from serialization for the same reason.
+    #[serde(skip)]
+    pub sharing_line: Option<u32>,
 }
 
 /// Feature-model document — ADR 0057 §2: the features of a product line and
@@ -7688,6 +7793,14 @@ pub enum QueueAlgorithm {
     /// Vyukov intrusive list, consumers serialised by a test-and-set flag.
     /// `intrusive`, any producers, many consumers.
     VyukovListWithConsumerFlag,
+    /// ADR 0157 D1's table run as written over a ring, with no atomic access:
+    /// a start, a length, the loss count and the close as plain fields.
+    /// `bounded`, `owner` sharing, one producer and one consumer in one context.
+    SequentialRing,
+    /// The same ring under one lock (ADR 0157 D3): `bounded` and `shared`, any
+    /// producers and consumers, a queue that drops, evicts or closes, or one
+    /// that declares an exact fullness for several producers or consumers.
+    LockedRing,
 }
 
 impl QueueAlgorithm {
@@ -7702,6 +7815,8 @@ impl QueueAlgorithm {
             Self::VyukovListWithConsumerFlag => {
                 "Vyukov intrusive list with a consumer test-and-set flag"
             }
+            Self::SequentialRing => "sequential ring",
+            Self::LockedRing => "locked ring",
         }
     }
 
@@ -7729,17 +7844,73 @@ impl QueueSelection {
     }
 }
 
+/// Why the selection table has no row for a queue (ADR 0157 D2). Each is
+/// refused by name, and none is lowered to a row that gives other outcomes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueNoRow {
+    /// A full policy other than `refuse`, or a fullness, that no row of the
+    /// storage mode serves: any of them on `intrusive`, a policy other than
+    /// `refuse` on `segmented`, and an exact fullness on `segmented` for
+    /// several producers or consumers.
+    FullPolicyNotForStorage,
+    /// `<sce:closable/>` on a storage mode no row of which holds a close:
+    /// `intrusive` and `segmented`.
+    CloseNotForStorage,
+    /// `owner` sharing with `many` on a side: one context cannot be several.
+    OwnerQueueInTwoContexts,
+}
+
 impl QueueModel {
-    /// The RFC §synth-5-P selection table: the first row that matches the
-    /// storage mode and the cardinalities. A segmented queue's push is no
+    /// The RFC §synth-5-P selection table as ADR 0157 D2 gives it: the first
+    /// row that matches the storage mode, the sharing, the cardinalities, the
+    /// full policy, the close and the fullness. A segmented queue's push is no
     /// stronger than the allocator it is injected with.
-    pub fn selection(&self) -> QueueSelection {
+    ///
+    /// The published rows (the Lamport ring, SCQ, the linked rings, LSCQ, the
+    /// Vyukov list) serve a queue that refuses and does not close, as they are
+    /// published; a `bounded` queue that drops, evicts or closes, or that
+    /// declares an exact fullness the SCQ row cannot keep, takes the locked
+    /// ring, and an `owner` one the sequential ring. An `owner` queue of
+    /// another storage mode takes that mode's row: a row correct for several
+    /// contexts is correct for one, and no sequential row of it exists.
+    pub fn selection(&self) -> Result<QueueSelection, QueueNoRow> {
         use QueueAlgorithm as A;
         use QueueCardinality::{Many, One};
         use QueueProgress::{Blocking, LockFree, WaitFree};
+        let one_to_one = self.producers == One && self.consumers == One;
+        let changes_full = !self.on_full.is_refuse();
+        let exact = self.fullness == Some(QueueFullness::Exact);
+        match &self.storage {
+            QueueStorage::Intrusive if changes_full || self.fullness.is_some() => {
+                return Err(QueueNoRow::FullPolicyNotForStorage)
+            }
+            QueueStorage::Segmented { .. } if changes_full || (exact && !one_to_one) => {
+                return Err(QueueNoRow::FullPolicyNotForStorage)
+            }
+            QueueStorage::Intrusive | QueueStorage::Segmented { .. } if self.closable => {
+                return Err(QueueNoRow::CloseNotForStorage)
+            }
+            _ => {}
+        }
+        if self.sharing == QueueSharing::Owner && !one_to_one {
+            return Err(QueueNoRow::OwnerQueueInTwoContexts);
+        }
+        // What the published rows serve: a queue that refuses and does not close.
+        let published = !changes_full && !self.closable;
+        let owner = self.sharing == QueueSharing::Owner;
         let (algorithm, push, pop) = match (&self.storage, self.producers, self.consumers) {
-            (QueueStorage::Bounded { .. }, One, One) => (A::LamportRing, WaitFree, WaitFree),
-            (QueueStorage::Bounded { .. }, _, _) => (A::Scq, LockFree, LockFree),
+            (QueueStorage::Bounded { .. }, One, One) if owner => {
+                (A::SequentialRing, WaitFree, WaitFree)
+            }
+            (QueueStorage::Bounded { .. }, One, One) if published => {
+                (A::LamportRing, WaitFree, WaitFree)
+            }
+            // SCQ refuses while other participants hold slots, so it keeps a
+            // fullness at rest and not an exact one.
+            (QueueStorage::Bounded { .. }, _, _) if published && !exact => {
+                (A::Scq, LockFree, LockFree)
+            }
+            (QueueStorage::Bounded { .. }, _, _) => (A::LockedRing, Blocking, Blocking),
             (
                 QueueStorage::Segmented {
                     allocator_progress, ..
@@ -7766,11 +7937,11 @@ impl QueueModel {
                 (A::VyukovListWithConsumerFlag, WaitFree, Blocking)
             }
         };
-        QueueSelection {
+        Ok(QueueSelection {
             algorithm,
             push,
             pop,
-        }
+        })
     }
 }
 

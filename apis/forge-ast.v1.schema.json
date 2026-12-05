@@ -4414,12 +4414,27 @@
         {
           "description": "FIFO handed between execution contexts. See [`QueueModel`].",
           "properties": {
+            "closable": {
+              "description": "`<sce:closable/>` — the queue has a close, and its push and pop answer that it is closed (ADR 0157 D2).",
+              "type": "boolean"
+            },
             "consumers": {
               "$ref": "#/definitions/QueueCardinality"
             },
             "element_type": {
               "description": "`<sce:element-type>` body text — references another forge kind by name. Opaque `String` at parse time; resolved cross-doc as for a bounded collection.",
               "type": "string"
+            },
+            "fullness": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/QueueFullness"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`<sce:on-full fullness>` — when the queue is full for a push it refuses or drops (ADR 0157 D2). Absent means `at-rest`."
             },
             "kind": {
               "enum": [
@@ -4429,6 +4444,14 @@
             },
             "name": {
               "type": "string"
+            },
+            "on_full": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/QueueOnFull"
+                }
+              ],
+              "description": "`<sce:on-full>` — what a push into a full queue does (ADR 0157 D2). Absent means `refuse`."
             },
             "participants": {
               "anyOf": [
@@ -4446,6 +4469,14 @@
             },
             "progress": {
               "$ref": "#/definitions/QueueProgress"
+            },
+            "sharing": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/QueueSharing"
+                }
+              ],
+              "description": "`<sce:sharing>` — whether one context runs every producer and every consumer (ADR 0157 D2). Absent means `shared`."
             },
             "source_location": {
               "anyOf": [
@@ -8402,6 +8433,51 @@
         }
       ]
     },
+    "QueueFullness": {
+      "description": "When a [`QueueModel`] is full for a push that is refused or dropped — the `fullness` of `<sce:on-full>`, ADR 0157 D2.",
+      "oneOf": [
+        {
+          "description": "`exact`: only when it holds its capacity, so no row whose refusal is excused by slots other participants hold serves it.",
+          "enum": [
+            "exact"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`at-rest`, what an absent fullness means: the capacity is exact when nothing is running, and a row may also refuse while other participants hold slots.",
+          "enum": [
+            "at-rest"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "QueueOnFull": {
+      "description": "What a push into a full queue does — `<sce:on-full>`, ADR 0157 D2. The policy is the document's, so a loss is always something a document wrote.",
+      "oneOf": [
+        {
+          "description": "`refuse`, the default: the push is refused and keeps its element.",
+          "enum": [
+            "refuse"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`drop-newest`: the push's own element is handed back and counted as lost.",
+          "enum": [
+            "drop-newest"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`evict-oldest`: the oldest element is handed back and counted as lost, and the push takes its place.",
+          "enum": [
+            "evict-oldest"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "QueueProgress": {
       "description": "The progress guarantee a [`QueueModel`] requires of its push and pop — `<sce:progress>`, RFC §synth-5-P. Declared, checked against the selection table, and never silently weakened: a declaration the selected algorithm cannot meet on the selected backend is refused.",
       "oneOf": [
@@ -8423,6 +8499,25 @@
           "description": "Every operation completes in a bounded number of steps. The strongest guarantee; declaring it asks the most of the algorithm.",
           "enum": [
             "wait-free"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "QueueSharing": {
+      "description": "Whether one context runs every producer and every consumer of a [`QueueModel`] — `<sce:sharing>`, ADR 0157 D2, the word ADR 0111 D4 gives a pool.",
+      "oneOf": [
+        {
+          "description": "`shared`, the default: the producers and consumers may run in different contexts.",
+          "enum": [
+            "shared"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`owner`: one context, a thread or whoever holds the drive, runs every producer and every consumer.",
+          "enum": [
+            "owner"
           ],
           "type": "string"
         }

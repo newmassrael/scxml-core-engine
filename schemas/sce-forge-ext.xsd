@@ -4081,6 +4081,27 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- Queue kind, ADR 0157 D2: what a push into a full queue does, a word in
+       the element's text (`refuse`, `drop-newest` or `evict-oldest`), and when
+       the queue is full for it (`fullness`: `exact` or `at-rest`). Strings for
+       the reason `producers` above is. The queue's sharing is `<sce:sharing>`,
+       the pool's element, whose two words a queue takes too. -->
+  <xs:element name="on-full">
+    <xs:complexType>
+      <xs:simpleContent>
+        <xs:extension base="xs:string">
+          <xs:attribute name="fullness" type="xs:string"/>
+        </xs:extension>
+      </xs:simpleContent>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- `<sce:closable/>` is written empty: the queue has a close, and its push
+       and pop answer that it is closed (ADR 0157 D2). -->
+  <xs:element name="closable">
+    <xs:complexType/>
+  </xs:element>
+
   <!-- Broadcast-log kind (RFC §synth-5-S, ADR 0062). `element-type`, `producers` and
        `progress` are the elements above; the retention is the number of
        latest entries a reader may rely on, written the two ways a capacity
