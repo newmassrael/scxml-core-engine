@@ -33760,6 +33760,7 @@ fn render_queue_cpp(
     options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     let inputs = resolve_queue_render_inputs(m, options, crate::generator::Language::Cpp)?;
+    let ring_row = matches!(inputs.runtime_type, "SequentialRing" | "LockedRing");
     let tmpl = env.get_template("queue.h.jinja2").map_err(|e| {
         ForgeError::from(GenerateError::TemplateLoad(format!(
             "queue.h.jinja2 (cpp): {e}"
@@ -33789,13 +33790,30 @@ fn render_queue_cpp(
             _ => "WaitFree",
         }),
         hazard_slots => inputs.hazard_slots,
+        // A ring of ADR 0157 D3 is the runtime's `SequentialRing` or `LockedRing`
+        // (sce/forge/queue_rings.h), whose policy and close are template
+        // arguments, so the queue offers only what its document declared.
+        ring_row => ring_row,
+        on_full => m.on_full.word(),
+        on_full_enumerator => match m.on_full {
+            crate::forge::model::QueueOnFull::Refuse => "Refuse",
+            crate::forge::model::QueueOnFull::DropNewest => "DropNewest",
+            crate::forge::model::QueueOnFull::EvictOldest => "EvictOldest",
+        },
+        closable => m.closable,
         algorithm => inputs.algorithm,
         producers => inputs.producers,
         consumers => inputs.consumers,
         declared_progress => inputs.declared_progress,
         push_progress => inputs.push_progress,
         pop_progress => inputs.pop_progress,
-        runtime_dep => if inputs.segment.is_some() { "sce/forge/queue_segmented.h" } else { "sce/forge/queue.h" },
+        runtime_dep => if inputs.segment.is_some() {
+            "sce/forge/queue_segmented.h"
+        } else if ring_row {
+            "sce/forge/queue_rings.h"
+        } else {
+            "sce/forge/queue.h"
+        },
     };
     tmpl.render(ctx).map_err(|e| {
         ForgeError::from(GenerateError::TemplateRender(format!(
@@ -35068,10 +35086,9 @@ fn resolve_queue_render_inputs(
             .at_line(m.storage_line)
     })?;
     // The rings ADR 0157 D3 adds for a queue that drops, evicts or closes, or
-    // that one context runs, land language by language (ADR 0157, Order of
-    // work). Until a language's runtime has them the document is valid and
-    // refused by name, rather than lowered to a published row whose outcomes
-    // differ.
+    // that one context runs. A language whose runtime does not have them
+    // refuses the document by name, rather than lowering it to a published row
+    // whose outcomes differ.
     if matches!(
         selection.algorithm,
         QueueAlgorithm::SequentialRing | QueueAlgorithm::LockedRing

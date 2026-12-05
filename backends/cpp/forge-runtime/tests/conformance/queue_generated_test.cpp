@@ -20,9 +20,11 @@
 #include "queue_conformance_event.h"
 #include "queue_conformance_intrusive.h"
 #include "queue_conformance_intrusive_many.h"
+#include "queue_conformance_locked.h"
 #include "queue_conformance_scq.h"
 #include "queue_conformance_segmented.h"
 #include "queue_conformance_segmented_many.h"
+#include "queue_conformance_sequential.h"
 #include "queue_conformance_spsc.h"
 
 #include <algorithm>
@@ -59,6 +61,8 @@ namespace intrusive = ::SCE::Generated::QueueConformanceIntrusive;
 namespace intrusive_many = ::SCE::Generated::QueueConformanceIntrusiveMany;
 namespace segmented = ::SCE::Generated::QueueConformanceSegmented;
 namespace segmented_many = ::SCE::Generated::QueueConformanceSegmentedMany;
+namespace locked = ::SCE::Generated::QueueConformanceLocked;
+namespace sequential = ::SCE::Generated::QueueConformanceSequential;
 
 using Event = element_ns::QueueConformanceEvent;
 
@@ -76,6 +80,14 @@ static_assert(spsc::STORAGE_BYTES >= spsc::CAPACITY * sizeof(Event), "the Lampor
 static_assert((scq::RING_SLOTS & (scq::RING_SLOTS - 1)) == 0, "an SCQ ring is a power of two of slots");
 static_assert(scq::RING_SLOTS >= scq::CAPACITY && scq::RING_SLOTS >= scq::PARTICIPANTS,
               "the ring is at least as large as the capacity and the participants");
+static_assert(std::is_same_v<locked::QueueConformanceLocked,
+                             queue::LockedRing<Event, locked::CAPACITY, queue::OnFull::EvictOldest, true>>,
+              "the locked ring module's queue is the runtime's ring with the document's policy and close");
+static_assert(std::is_same_v<sequential::QueueConformanceSequential,
+                             queue::SequentialRing<Event, sequential::CAPACITY, queue::OnFull::DropNewest, false>>,
+              "the sequential ring module's queue is the runtime's ring with the document's policy and close");
+static_assert(locked::STORAGE_BYTES >= locked::CAPACITY * sizeof(Event),
+              "the locked ring holds its capacity of elements");
 
 // ─── The contract the module states ───
 
@@ -477,6 +489,62 @@ void a_spent_arena_refuses_the_segment_and_the_event_stays_with_its_owner() {
     CHECK(refused_many.sensor_id() == 9 && refused_many.value() == 99, "the refused event comes back whole");
 }
 
+// ─── The rings of ADR 0157 D3 ───
+
+void the_ring_modules_state_the_documents_policy_and_close() {
+    CHECK(locked::CAPACITY == 4, "capacity is the document's");
+    CHECK(locked::ON_FULL_WORD == "evict-oldest", "the policy is the document's");
+    CHECK(locked::CLOSABLE, "the document declares a close");
+    CHECK(locked::DECLARED_PROGRESS == "blocking", "declared progress");
+    CHECK(locked::PUSH_PROGRESS == "blocking", "push progress");
+    CHECK(locked::POP_PROGRESS == "blocking", "pop progress");
+    CHECK(sequential::CAPACITY == 3, "capacity is the document's");
+    CHECK(sequential::ON_FULL == queue::OnFull::DropNewest, "the policy is the document's");
+    CHECK(sequential::ON_FULL_WORD == "drop-newest", "the policy's word is the document's");
+    CHECK(!sequential::CLOSABLE, "the document declares no close");
+    CHECK(sequential::DECLARED_PROGRESS == "wait-free", "declared progress");
+    CHECK(sequential::PUSH_PROGRESS == "wait-free", "push progress");
+    CHECK(sequential::POP_PROGRESS == "wait-free", "pop progress");
+}
+
+void the_locked_ring_module_evicts_the_oldest_and_closes() {
+    locked::QueueConformanceLocked q;
+    for (std::uint16_t i = 0; i < locked::CAPACITY; ++i) {
+        Event pushed = event(1, i);
+        CHECK(q.try_push(std::move(pushed)) == queue::RingPush::Pushed, "the queue holds its capacity");
+    }
+    Event newest = event(1, 4);
+    CHECK(q.try_push(std::move(newest)) == queue::RingPush::Evicted, "a full queue evicts its oldest");
+    CHECK(newest.sensor_id() == 1 && newest.value() == 0, "the oldest comes back in the push's argument");
+    CHECK(q.lost() == 1, "the evicted event is counted lost");
+    q.close();
+    Event late = event(9, 99);
+    CHECK(q.try_push(std::move(late)) == queue::RingPush::Closed, "a closed queue takes no push");
+    CHECK(late.sensor_id() == 9 && late.value() == 99, "the closed-out event comes back whole");
+    for (std::uint16_t i = 1; i <= 4; ++i) {
+        const auto got = q.try_pop();
+        CHECK(got.status == queue::RingPop::Popped && got.value.has_value() && got.value->value() == i,
+              "what the queue held comes out in order after the close");
+    }
+    CHECK(q.try_pop().status == queue::RingPop::Closed, "a closed queue that holds nothing answers closed");
+}
+
+void the_sequential_ring_module_drops_the_newest_and_drains_the_rest() {
+    sequential::QueueConformanceSequential q;
+    for (std::uint16_t i = 0; i < sequential::CAPACITY; ++i) {
+        Event pushed = event(2, i);
+        CHECK(q.try_push(std::move(pushed)) == queue::RingPush::Pushed, "the queue holds its capacity");
+    }
+    Event extra = event(9, 99);
+    CHECK(q.try_push(std::move(extra)) == queue::RingPush::Dropped, "a full queue drops the newest");
+    CHECK(extra.sensor_id() == 9 && extra.value() == 99, "the dropped event comes back whole");
+    CHECK(q.lost() == 1, "the dropped event is counted lost");
+    std::vector<std::uint16_t> drained;
+    q.drain([&drained](Event held) { drained.push_back(held.value()); });
+    CHECK((drained == std::vector<std::uint16_t>{0, 1, 2}), "the drain hands back what was held, oldest first");
+    CHECK(q.try_pop().status == queue::RingPop::Empty, "a drained open queue is empty");
+}
+
 }  // namespace
 
 int main() {
@@ -497,6 +565,9 @@ int main() {
     the_linked_lamport_queue_hands_events_over_in_order_across_segments();
     the_lscq_queue_hands_events_over_in_order_across_segments();
     a_spent_arena_refuses_the_segment_and_the_event_stays_with_its_owner();
+    the_ring_modules_state_the_documents_policy_and_close();
+    the_locked_ring_module_evicts_the_oldest_and_closes();
+    the_sequential_ring_module_drops_the_newest_and_drains_the_rest();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

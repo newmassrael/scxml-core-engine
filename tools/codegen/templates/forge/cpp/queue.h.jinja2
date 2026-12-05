@@ -43,6 +43,43 @@
 //   producer() / consumer()          a handle, or std::nullopt when every place is taken
 //   try_push(T&&) -> PushStatus      OutOfMemory leaves the argument as it was
 //   try_pop() -> std::optional<T>
+{% elif ring_row %}
+{% if runtime_type == "LockedRing" %}
+// The queue runs the table of ADR 0157 D1 under one lock (`std::mutex`), so any
+// number of execution contexts may push and pop.
+{% else %}
+// The queue runs the table of ADR 0157 D1 in the one execution context that owns
+// it (`<sce:sharing>owner</sce:sharing>`), with no lock and no atomic access.
+{% endif %}
+{% if on_full == "refuse" %}
+// A push into the full queue answers Full and leaves its argument as it was.
+{% elif on_full == "drop-newest" %}
+// A push into the full queue answers Dropped, leaves its argument as it was and
+// counts the element lost.
+{% else %}
+// A push into the full queue takes its element, answers Evicted with the oldest
+// element left in its argument, and counts that one lost.
+{% endif %}
+{% if closable %}
+// A closed queue answers every push Closed, leaving the argument as it was, and
+// delivers what it held before a pop answers Closed.
+{% else %}
+// The queue has no close: no push and no pop answers Closed.
+{% endif %}
+// Nothing the queue does not deliver is destroyed by it: it goes back to the push.
+//
+// Operations (from `SCE::Forge::Queue::{{ runtime_type }}`):
+//   try_push(T&&) -> RingPush        the element not taken is left in the argument
+//   try_pop() -> RingPopAnswer<T>    Popped with the element, or Empty{% if closable %}, or Closed{% endif %}
+
+{% if closable %}
+//   close()
+{% endif %}
+{% if on_full != "refuse" %}
+//   lost()                           how many elements the queue has lost
+{% endif %}
+//   drain(into)                      every element still held, oldest first
+//   capacity()                       a compile-time constant
 {% else %}
 // Operations (from `SCE::Forge::Queue`):
 //   producer() / consumer()      a handle, or std::nullopt when every place of
@@ -68,6 +105,9 @@
 #include "sce/forge/queue.h"
 {% if segmented %}
 #include "sce/forge/queue_segmented.h"
+{% endif %}
+{% if ring_row %}
+#include "sce/forge/queue_rings.h"
 {% endif %}
 #include "{{ element_snake }}.h"
 
@@ -161,6 +201,34 @@ using {{ pascal }}Domain = ::SCE::Forge::Queue::HazardDomain<HAZARD_SLOTS>;
 template <typename A>
 using {{ pascal }} = ::SCE::Forge::Queue::{{ runtime_type }}<{{ element_pascal }}Type, SEGMENT, A, ALLOCATOR_PROGRESS>;
 {% endif %}
+{% elif ring_row %}
+
+/// The most elements the queue holds (`<sce:bounded>`).
+inline constexpr std::size_t CAPACITY = {{ capacity }};
+
+/// What a push into the full queue does (`<sce:on-full>`).
+inline constexpr ::SCE::Forge::Queue::OnFull ON_FULL = ::SCE::Forge::Queue::OnFull::{{ on_full_enumerator }};
+/// The same, as the document spells it.
+inline constexpr std::string_view ON_FULL_WORD = "{{ on_full }}";
+/// Whether the queue has a close (`<sce:closable/>`).
+inline constexpr bool CLOSABLE = {{ "true" if closable else "false" }};
+
+/// What the document requires of push and pop (`<sce:progress>`).
+inline constexpr std::string_view DECLARED_PROGRESS = "{{ declared_progress }}";
+/// What the selected algorithm gives push.
+inline constexpr std::string_view PUSH_PROGRESS = "{{ push_progress }}";
+/// What the selected algorithm gives pop.
+inline constexpr std::string_view POP_PROGRESS = "{{ pop_progress }}";
+/// The algorithm the selection table gave this contract.
+inline constexpr std::string_view ALGORITHM = "{{ algorithm }}";
+
+/// The queue. It holds its `CAPACITY` slots itself and allocates nothing, so
+/// it may be a static; elements still in it when it is destroyed are destroyed
+/// with it.
+using {{ pascal }} = ::SCE::Forge::Queue::{{ runtime_type }}<{{ element_pascal }}Type, CAPACITY, ON_FULL, CLOSABLE>;
+
+/// The bytes of storage the queue occupies, for a target that budgets them.
+inline constexpr std::size_t STORAGE_BYTES = sizeof({{ pascal }});
 {% else %}
 
 /// The most elements the queue holds (`<sce:bounded>`).

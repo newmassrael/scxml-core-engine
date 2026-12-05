@@ -1297,18 +1297,20 @@ pub const fn rust_runtime_row_atomics(algorithm: QueueAlgorithm) -> (u32, &'stat
 
 /// Whether a language's forge runtime has the two rings ADR 0157 D3 adds, the
 /// sequential ring and the locked ring, with the full policies, the close, the
-/// loss count, the drain and the lent storage they carry. They land language
-/// by language (ADR 0157, Order of work); a language without them refuses a
-/// queue that selects one by name (`queue/storage-runtime-missing`).
+/// loss count, the drain and the lent storage they carry. They landed language
+/// by language (ADR 0157, Order of work), and every runtime has them now; the
+/// match names each language, so one added later answers for itself, and a
+/// language without them refuses a queue that selects one by name
+/// (`queue/storage-runtime-missing`).
 pub const fn queue_ring_rows_in_runtime(lang: Language) -> bool {
     match lang {
         Language::Rust
         | Language::C11
+        | Language::Cpp
         | Language::Go
         | Language::Kotlin
         | Language::Python
         | Language::Swift => true,
-        Language::Cpp => false,
     }
 }
 
