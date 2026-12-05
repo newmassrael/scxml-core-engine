@@ -1156,6 +1156,53 @@
     return index;
   }
 
+  /* <sce:append> with a full policy, a limit or an outcome (docs/adr/0157,
+     D4): {list, outcome}, the outcome a name of
+     sce:std/collection/append_outcome. The limit, null for none, is the most
+     elements the list holds after the append, a whole number from one to
+     capacity, and one outside that fails out-of-range before anything is
+     written. While the list holds fewer, the value is put last, appended. A
+     full list is answered as it was under refuse, full, and under
+     drop-newest, dropped; under evict-oldest it is answered without its
+     oldest elements, as many as leave it one fewer than the limit, and with
+     the value last, evicted. The value is a function, called only where the
+     value is put in the list, so a value that cannot be computed fails only
+     an append that would have taken it. */
+  function appendUnder(list, capacity, limit, policy, value) {
+    if (!Array.isArray(list)) {
+      fail('expected a list, read ' + String(list));
+    }
+    var bound = capacity;
+    if (limit !== null) {
+      var whole = null;
+      if (typeof limit === 'bigint') {
+        whole = limit;
+      } else if (typeof limit === 'number' && Number.isInteger(limit)) {
+        whole = BigInt(limit);
+      }
+      if (whole === null) {
+        fail('expected a whole number as the limit, read ' + String(limit));
+      }
+      if (whole < ONE || whole > BigInt(capacity)) {
+        fail('the limit ' + String(limit) + ' is outside one to the capacity of ' + String(capacity), 'out-of-range');
+      }
+      bound = Number(whole);
+    }
+    if (list.length < bound) {
+      return { list: list.concat([value()]), outcome: 'appended' };
+    }
+    if (policy === 'evict-oldest') {
+      return { list: list.slice(list.length - bound + 1).concat([value()]), outcome: 'evicted' };
+    }
+    if (policy === 'drop-newest') {
+      return { list: list, outcome: 'dropped' };
+    }
+    if (policy === 'refuse') {
+      return { list: list, outcome: 'full' };
+    }
+    return fail('expected a full policy, read ' + String(policy));
+  }
+
   /* <sce:put> (docs/adr/0108, D2 and D4): {map, outcome}, the map with value
      at key and what the put did, a name of sce:std/collection/put_outcome.
      A key that is present keeps its place and takes the value, replaced (a
@@ -1303,6 +1350,20 @@
         fail('the list already holds its capacity of ' + String(capacity), 'capacity-exceeded');
       }
       return list.concat([value]);
+    },
+    /* An append that declares what it does when its list is full
+       (docs/adr/0157, D4): appendUnder answers {list, outcome}, the outcome a
+       name of sce:std/collection/append_outcome.scxml, and appendUnderOrFail,
+       an append that names no outcome, answers the list and fails
+       capacity-exceeded where appendUnder answers full, as a plain append to a
+       full list does. */
+    appendUnder: appendUnder,
+    appendUnderOrFail: function (list, capacity, limit, policy, value) {
+      var appended = appendUnder(list, capacity, limit, policy, value);
+      if (appended.outcome === 'full') {
+        fail('the list already holds its limit of ' + String(limit === null ? capacity : limit), 'capacity-exceeded');
+      }
+      return appended.list;
     },
     /* A map or a set a statechart holds (docs/adr/0108, D3 and D4), read and
        written through the text of each key (keyText()). mapGet fails
