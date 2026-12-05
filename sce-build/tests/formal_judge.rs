@@ -1258,3 +1258,76 @@ fn a_manifest_whose_limits_are_not_its_interface_s_is_refused_with_exit_1() {
         "{record}"
     );
 }
+
+/// The header a C11 body compiles against is its seam generated at the limits
+/// its implementation names, as a Rust unit is (docs/adr/0170, the amendment
+/// of order step 4): `generate -l c11 --limit frame_max=2048` writes it, a
+/// manifest of a C11 body that names those limits is declared whole, and one
+/// that names none is refused for the header. Turns red if the C11 header is
+/// headed with another digest than the one the judge holds it to, or the
+/// judge reads a C11 implementation by a Rust body's keys.
+#[test]
+fn a_c11_manifest_whose_limits_are_not_its_header_s_is_refused() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path();
+    let put = |name: &str, text: &str| {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("made");
+        std::fs::write(path, text).expect("written");
+    };
+    put("seams/framed.scxml", FRAMED_SEAM);
+    put("cbody/framed.c", "static int framed_sent;\n");
+    let generated = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "-l", "c11", "--limit", "frame_max=2048", "-o"])
+        .arg(root.join("cbody/generated"))
+        .arg(root.join("seams/framed.scxml"))
+        .output()
+        .expect("sce-codegen runs");
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let headers: Vec<String> = std::fs::read_dir(root.join("cbody/generated"))
+        .expect("the generated directory")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("framed") && name.ends_with(".h"))
+        .collect();
+    assert_eq!(headers.len(), 1, "one header of the seam: {headers:?}");
+    let manifest = |limits: Option<serde_json::Value>| {
+        let mut implementation = serde_json::json!({
+            "seam": "seams/framed.scxml",
+            "lane": "c11",
+            "prefix": "framed",
+            "file": "cbody/framed.c",
+            "interface": format!("cbody/generated/{}", headers[0]),
+            "include": ["cbody/generated"],
+            "mutants": [{
+                "breaks": "the body is another",
+                "from": "framed_sent",
+                "to": "framed_unsent"
+            }]
+        });
+        if let Some(limits) = limits {
+            implementation["limits"] = limits;
+        }
+        let parsed = sce_build::formal::seams::parse(
+            &serde_json::json!({"v": 1, "implementations": [implementation]}).to_string(),
+        )
+        .expect("a manifest");
+        sce_build::formal::seams::declared(&parsed, root)
+    };
+    assert_eq!(
+        manifest(Some(serde_json::json!({"frame_max": 2048}))),
+        Vec::<String>::new(),
+        "the header generated at frame_max=2048 is the one a manifest of those limits declares"
+    );
+    let refused = manifest(None);
+    assert!(
+        refused.len() == 1 && refused[0].contains("seams/framed.scxml generated with no limit"),
+        "{refused:?}"
+    );
+}

@@ -84,7 +84,10 @@ pub const TIMEOUT_EVENT: &str = "error.seam.timeout";
 pub const RESULT_FIELD: &str = "result";
 
 /// The lanes whose machine calls a seam (item 11): Rust's, whose bodies Kani
-/// proves. C11, and C++ over a C11 body, join with order step 4.
+/// proves. A C11 body is proved by CBMC from order step 4 on, and C11, and C++
+/// over a C11 body, join once a C11 machine has what the Rust lane's has: a
+/// checked caller, the site that starts a call, and the delivery of its
+/// completion (docs/adr/0170, the amendment of order step 4).
 pub const SEAM_CALL_LANES: &[HostLane] = &[HostLane::Generated(Language::Rust)];
 
 /// A seam a statechart imports, by its alias, as the build read it.
@@ -1308,10 +1311,12 @@ pub fn refuse_unserved(model: &SCXMLModel, lane: HostLane) -> Result<(), Generat
 fn why_not(lane: HostLane) -> &'static str {
     match lane {
         HostLane::Generated(Language::C11) => {
-            "until the checker that proves a C11 body, CBMC, judges one (order step 4)"
+            "as no checked caller, site that starts a call or delivery of its completion is \
+             generated for a C11 machine yet, though CBMC proves a C11 body (the amendment of \
+             order step 4)"
         }
         HostLane::Generated(Language::Cpp) => {
-            "until it calls a C11 body, which the checker of order step 4 proves"
+            "until a C11 machine calls a seam, whose body it would call"
         }
         HostLane::Generated(Language::Rust) => "",
         HostLane::Generated(_) => "as it generates no seam",

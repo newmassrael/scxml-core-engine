@@ -58,8 +58,8 @@ const UNSET: &[&str] = &[
 
 /// What a run of Kani, or of the compiler it starts, prints when it ran out of
 /// the memory it was given: CBMC's and the C++ runtime's, the C library's and
-/// the Rust runtime's.
-const OUT_OF_MEMORY: [&str; 4] = [
+/// the Rust runtime's. CBMC run alone prints the same (`super::cbmc`).
+pub(super) const OUT_OF_MEMORY: [&str; 4] = [
     "Out of memory",
     "std::bad_alloc",
     "Cannot allocate memory",

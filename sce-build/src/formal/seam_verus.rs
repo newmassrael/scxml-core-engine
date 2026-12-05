@@ -196,11 +196,14 @@ pub fn verify(verus: &Verus, specification: &str) -> Result<(i32, String), Forma
 
 /// The key of a discharge of `implementation` by Verus: the pinned Verus and
 /// the Rust release it runs on, this reader, the implementation as declared,
-/// the limits it is built with where it names any, the seam's documents, and
-/// the specification, which holds every block it verifies.
+/// a Rust body of the crate at `krate` implemented by `ty`, the limits it is
+/// built with where it names any, the seam's documents, and the
+/// specification, which holds every block it verifies.
 pub fn key_of(
     pin: &VerusPin,
     implementation: &Implementation,
+    krate: &str,
+    ty: &str,
     reading: &crate::SeamReading,
     specification: &str,
 ) -> Key {
@@ -209,9 +212,9 @@ pub fn key_of(
         .field("tool.sha256", pin.sha256.as_bytes())
         .field("tool.toolchain", pin.toolchain.as_bytes())
         .field("reader", READER.as_bytes())
-        .field("lane", implementation.lane.as_bytes())
-        .field("crate", implementation.krate.as_bytes())
-        .field("type", implementation.ty.as_bytes())
+        .field("lane", implementation.lane.name().as_bytes())
+        .field("crate", krate.as_bytes())
+        .field("type", ty.as_bytes())
         .field("file", implementation.file.as_bytes())
         .field("interface", implementation.interface.as_bytes())
         .field("specification", specification.as_bytes());
@@ -252,12 +255,17 @@ pub fn record_of(
     )
 }
 
-/// Where the `run`th specification of `implementation` and Verus's output of
-/// it are kept under `logs` (0 for the body as it stands, `n` for its `n`th
-/// mutant): `<file>.<type>[-n].rs` and `.log`.
-pub fn kept_paths(logs: &Path, implementation: &Implementation, run: usize) -> (PathBuf, PathBuf) {
-    let name: String = implementation
-        .ty
+/// Where the `run`th specification of `implementation`, a Rust body
+/// implemented by `ty`, and Verus's output of it are kept under `logs` (0 for
+/// the body as it stands, `n` for its `n`th mutant): `<file>.<type>[-n].rs`
+/// and `.log`.
+pub fn kept_paths(
+    logs: &Path,
+    implementation: &Implementation,
+    ty: &str,
+    run: usize,
+) -> (PathBuf, PathBuf) {
+    let name: String = ty
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
@@ -273,6 +281,7 @@ pub fn kept_paths(logs: &Path, implementation: &Implementation, run: usize) -> (
 
 #[cfg(test)]
 mod tests {
+    use super::super::seams::Lane;
     use super::*;
 
     fn names() -> SeamRustNames {
@@ -382,9 +391,10 @@ mod tests {
         };
         let implementation = Implementation {
             seam: "documents/measure.scxml".to_string(),
-            lane: "rust".to_string(),
-            krate: "bodies".to_string(),
-            ty: "Ruler".to_string(),
+            lane: Lane::Rust {
+                krate: "bodies".to_string(),
+                ty: "Ruler".to_string(),
+            },
             file: "bodies/src/measure_bodies.rs".to_string(),
             interface: "crate::generated::measure".to_string(),
             mutants: Vec::new(),
@@ -399,7 +409,14 @@ mod tests {
             )],
         };
         let key = |pin: &VerusPin, specification: &str| {
-            key_of(pin, &implementation, &reading, specification)
+            key_of(
+                pin,
+                &implementation,
+                "bodies",
+                "Ruler",
+                &reading,
+                specification,
+            )
         };
         assert_eq!(key(&pin, "a"), key(&pin, "a"));
         assert_ne!(key(&pin, "a"), key(&pin, "b"), "the specification is input");

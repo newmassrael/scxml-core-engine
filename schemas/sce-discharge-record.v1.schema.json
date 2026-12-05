@@ -41,13 +41,14 @@
       "enum": [
         "tlaps",
         "kani",
-        "verus"
+        "verus",
+        "cbmc"
       ]
     },
     "subject": {
       "type": "string",
       "minLength": 1,
-      "description": "What was discharged, for a person reading the store: for TLAPS, a module's name; for Kani and for Verus, the implementing type and the seam."
+      "description": "What was discharged, for a person reading the store: for TLAPS, a module's name; for Kani and for Verus, the implementing type and the seam; for CBMC, the body's file and the seam."
     },
     "tool": {
       "type": "object",
