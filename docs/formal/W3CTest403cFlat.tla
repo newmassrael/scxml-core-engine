@@ -511,14 +511,18 @@ Microstep(sel, m) ==
         ms_c2 == IF sel.pick[2] = 5 THEN RunBlock("states.p0s2.transitions[0]", ms_left) ELSE ms_left
         ms_c4 == IF sel.pick[4] = 8 THEN RunBlock("states.p0s4.transitions[0]", ms_c2) ELSE ms_c2
         ms_fired == ms_c4
-        ms_fp1 == ((sel.pick[2] = 5) /\ EnterAncestors)
+        ms_fp0 == ((sel.pick[2] = 5) /\ EnterAncestors /\ EntryUpToActive /\ ~ms_fired.conf.s_s0)
+        ms_fp1 == (((sel.pick[2] = 5) /\ EnterAncestors /\ EntryUpToActive /\ ~ms_fired.conf.s_p0) \/ ((sel.pick[2] = 5) /\ EnterAncestors /\ ~EntryUpToActive))
         ms_fr8 == ((sel.pick[1] = 1) \/ (sel.pick[1] = 2) \/ (sel.pick[2] = 1) \/ (sel.pick[2] = 2) \/ (sel.pick[3] = 1) \/ (sel.pick[3] = 2) \/ (sel.pick[3] = 6) \/ (sel.pick[4] = 1) \/ (sel.pick[4] = 2) \/ (sel.pick[5] = 10))
         ms_in2 == ((sel.pick[2] = 5) \/ (FillParallel /\ ms_fp1 /\ ~(sel.pick[2] = 5)))
         ms_in3 == (FillParallel /\ ms_fp1)
         ms_in4 == (FillParallel /\ ms_fp1)
         ms_in5 == (FillParallel /\ ms_fp1)
-        ms_nd2a == [ms_fired EXCEPT !.conf.s_p0 = TRUE]
-        ms_nd2 == IF ms_fp1 THEN ms_nd2a ELSE ms_fired
+        ms_nd1a == [ms_fired EXCEPT !.conf.s_s0 = TRUE]
+        ms_nd1b == RunBlock("onentry s0", ms_nd1a)
+        ms_nd1 == IF ms_fp0 THEN ms_nd1b ELSE ms_fired
+        ms_nd2a == [ms_nd1 EXCEPT !.conf.s_p0 = TRUE]
+        ms_nd2 == IF ms_fp1 THEN ms_nd2a ELSE ms_nd1
         ms_nd3a == [ms_nd2 EXCEPT !.conf.s_p0s1 = TRUE]
         ms_nd3 == IF ms_in2 THEN ms_nd3a ELSE ms_nd2
         ms_nd4a == [ms_nd3 EXCEPT !.conf.s_p0s2 = TRUE]
@@ -553,9 +557,12 @@ Microstep(sel, m) ==
         ms_nr7 == IF ms_in2 THEN ms_nr7a ELSE ms_nr6
         ms_nr8a == [ms_nr7 EXCEPT !.conf.s_p0 = TRUE]
         ms_nr8 == IF ms_fp1 THEN ms_nr8a ELSE ms_nr7
-        ms_entered == IF EntryOrder THEN ms_nd9 ELSE ms_nr8
+        ms_nr9a == [ms_nr8 EXCEPT !.conf.s_s0 = TRUE]
+        ms_nr9b == RunBlock("onentry s0", ms_nr9a)
+        ms_nr9 == IF ms_fp0 THEN ms_nr9b ELSE ms_nr8
+        ms_entered == IF EntryOrder THEN ms_nd9 ELSE ms_nr9
         \* @type: Seq(Str);
-        ms_entrySeq == IF EntryOrder THEN (IF ms_fp1 THEN <<"p0">> ELSE <<>>) \o (IF ms_in2 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_in3 THEN <<"p0s2">> ELSE <<>>) \o (IF ms_in4 THEN <<"p0s3">> ELSE <<>>) \o (IF ms_in5 THEN <<"p0s4">> ELSE <<>>) \o (IF (sel.pick[3] = 7) THEN <<"s1">> ELSE <<>>) \o (IF (sel.pick[5] = 9) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr8 THEN <<"fail">> ELSE <<>>) ELSE (IF ms_fr8 THEN <<"fail">> ELSE <<>>) \o (IF (sel.pick[5] = 9) THEN <<"pass">> ELSE <<>>) \o (IF (sel.pick[3] = 7) THEN <<"s1">> ELSE <<>>) \o (IF ms_in5 THEN <<"p0s4">> ELSE <<>>) \o (IF ms_in4 THEN <<"p0s3">> ELSE <<>>) \o (IF ms_in3 THEN <<"p0s2">> ELSE <<>>) \o (IF ms_in2 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_fp1 THEN <<"p0">> ELSE <<>>)
+        ms_entrySeq == IF EntryOrder THEN (IF ms_fp0 THEN <<"s0">> ELSE <<>>) \o (IF ms_fp1 THEN <<"p0">> ELSE <<>>) \o (IF ms_in2 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_in3 THEN <<"p0s2">> ELSE <<>>) \o (IF ms_in4 THEN <<"p0s3">> ELSE <<>>) \o (IF ms_in5 THEN <<"p0s4">> ELSE <<>>) \o (IF (sel.pick[3] = 7) THEN <<"s1">> ELSE <<>>) \o (IF (sel.pick[5] = 9) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr8 THEN <<"fail">> ELSE <<>>) ELSE (IF ms_fr8 THEN <<"fail">> ELSE <<>>) \o (IF (sel.pick[5] = 9) THEN <<"pass">> ELSE <<>>) \o (IF (sel.pick[3] = 7) THEN <<"s1">> ELSE <<>>) \o (IF ms_in5 THEN <<"p0s4">> ELSE <<>>) \o (IF ms_in4 THEN <<"p0s3">> ELSE <<>>) \o (IF ms_in3 THEN <<"p0s2">> ELSE <<>>) \o (IF ms_in2 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_fp1 THEN <<"p0">> ELSE <<>>) \o (IF ms_fp0 THEN <<"s0">> ELSE <<>>)
     IN  [m |-> ms_entered,
         told |-> [exited |-> ms_exitSeq, fired |-> Fired(sel), entered |-> ms_entrySeq,
                   called |-> ms_entered.calls]]
@@ -929,6 +936,13 @@ ChildrenExitFirst ==
 ParentsEnterFirst ==
     \A i, j \in DOMAIN told.entered :
         i < j => <<told.entered[i], told.entered[j]>> \notin DescendantPairs
+
+\* AppendixD.tla's EnterOnlyInactive.
+\* @type: Bool;
+EnterOnlyInactive ==
+    [][\A i \in DOMAIN told'.entered :
+           told'.entered[i] \in configuration =>
+               \E j \in DOMAIN told'.exited : told'.exited[j] = told'.entered[i]]_vars
 
 \* The type invariant of the flat module (docs/adr/0156, D4): each variable
 \* holds a value of its type, as the tables give the values of each, and
