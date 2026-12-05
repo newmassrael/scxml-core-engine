@@ -1,8 +1,8 @@
 # ADR 0193 — A document imports a MAC key into its host's key ring under the algorithm it names, from a field it marks secret, and SHA-1 serves only as the hash of HMAC
 
 - Status: Accepted (2026-12-05), under the owner's standing order to decide: the most long-term correct, textbook
-  structure, cost ignored, decided rather than asked. Nothing of it is built; "Order of work" lists the steps, each
-  with the test that holds it.
+  structure, cost ignored, decided rather than asked. Built in the steps "Order of work" lists, each with the test
+  that holds it (2026-12-05); "Decided while building" records each fork the record left open.
 - Date: 2026-12-05
 - Requested by: a downstream consumer, routed by the owner. A person's second factor is a time-based one-time password
   (RFC 6238 over RFC 4226), whose rules (the counter, the dynamic truncation, the window, the refusal of a step
@@ -424,3 +424,12 @@ Step 6, the fixture (2026-12-05).
     in `backends/rust/scenarios/tests/host_features.rs`), not a scenario of `tests/host_features/scenarios`, which
     every lane replays: the import is Rust's alone (D7). The codes of the appendix's six times are its own; the
     codes of the steps beside them were computed apart from SCE, as HMAC-SHA-1 under the appendix's seed.
+
+Step 7, the documents (2026-12-05).
+
+19. **Section 10 of `docs/SCE_HOST_FEATURES.md` moves too**, by one sentence: no configured key's id begins
+    `imported:`, as none begins `generated:` or `derived:`, which D5 states and the host's `ReservedKeyId`
+    refuses. Section 7 states the boundary rule of D6 beside the other rules a build holds a request to.
+20. **ADR 0109's and ADR 0183's amendment lines say the record is built**, in place of "not yet built"; the other
+    documents each step moved (`docs/SCE_HOST_FEATURES.md`, `docs/SCE_ACCEPTED_SUBSET.md`) carry their own line.
+    `SCE_ERROR_CONTRACT.md` keeps no amendment lines; its catalog row names this record.

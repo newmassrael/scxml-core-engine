@@ -3634,6 +3634,10 @@ driven on the six AOT channels.
   bounds (`cose_payload`, `cose_signed`, `cose_plaintext`, `cose_sealed`),
   which `--limit` moves, and a build whose bounds break a relation of the
   table of standard types is refused; `codegen/standard-host-bound-relation`.
+- Amended by: ADR 0193 (D6): a `<param>` of a request field the library marks
+  `secret` is a read of a field an event schema marks `secret`, or the empty
+  literal; `validation/secret-request-field-unmarked`
+  (`docs/adr/0193-a-document-imports-a-mac-key-into-its-hosts-key-ring-under-the-algorithm-it-names-from-a-field-it-marks-secret-and-sha-1-serves-only-as-the-hash-of-hmac.md`).
 
 A host-run invoke may name the records its request and its completion
 carry, each an alias of an imported event schema:
@@ -3736,6 +3740,24 @@ Every other lane, the Interpreter included, refuses the machine by name where it
 is written for that lane: `generate/unsupported-feature`, naming the invoke, the
 field and the lanes that read one. A `sce:result` schema still holds no enum
 field: the completion's record is read by a payload lift that reads none.
+
+**A field a request marks secret** (docs/adr/0193, D6). Under
+`datamodel="sce-static"`, the `<param>` that supplies a field a `sce:request`
+schema marks `sce:sensitivity="secret"` is a read whose last step is a field an
+event schema marks `secret`: `_event.data.f`, or `v.f` and `v.r.f` at any depth
+of a record variable, the mark read from the record the step before reaches. The
+empty literal, which holds nothing, is the one other value taken (a derivation
+from a key leaves `secret` empty). Anything else is refused where it is written
+as `validation/secret-request-field-unmarked`, naming the field, the expression
+and the repair, before the request's fields are typed: a literal, a plain
+variable, a whole record, a field of no mark inside a record a marked field
+holds, and a value computed from marked places (a conditional, a concatenation),
+since the rule follows no mark through an expression. The rule is the build's,
+so it holds on every lane. The standard library marks an import's `material`, a
+derivation's `secret`, a password and a stored hash
+(docs/SCE_HOST_FEATURES.md, sections 7 and 13).
+`sce-build/tests/a_secret_reaches_its_host_only_from_a_marked_place.rs` holds
+it.
 
 Refused at parse, on the row that shows the problem:
 
