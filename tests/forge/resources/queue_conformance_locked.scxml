@@ -3,8 +3,9 @@
   ADR 0157 D2 and D3: a queue that two contexts or more push into and one pops
   from, which evicts its oldest element when it is full and can be closed. The
   selection table gives no published row a queue that evicts or closes, so this
-  is the locked ring, blocking on both sides. The Rust conformance crate
-  compiles what the generator emits for it and runs the queue.
+  is the locked ring, blocking on both sides. The Rust conformance crate and
+  the C11 conformance suite compile what the generator emits for it and run the
+  queue.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"

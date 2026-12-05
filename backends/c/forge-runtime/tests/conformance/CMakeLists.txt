@@ -607,6 +607,14 @@ sce_queue_variant(queue_conformance_intrusive_many queue_c_intrusive_irq "")
 # LSCQ, each over an allocator the caller injects.
 sce_queue_variant(queue_conformance_segmented queue_c_segmented "")
 sce_queue_variant(queue_conformance_segmented_many queue_c_segmented_many "")
+# The rings of ADR 0157 D3: the locked ring that evicts and closes, under the
+# deployment's critical section and, on the target with no atomics, under the
+# interrupt-masked one; the sequential ring that drops, which stays wait-free on
+# that target too.
+sce_queue_variant(queue_conformance_locked queue_c_locked "")
+sce_queue_variant(queue_conformance_locked queue_c_locked_irq "")
+sce_queue_variant(queue_conformance_sequential queue_c_sequential "")
+sce_queue_variant(queue_conformance_sequential queue_c_sequential_no_atomics "")
 
 # The element every queue holds, then each queue for the machine whose atomics it
 # is built for. The intrusive queues hold the same element, in the node their
@@ -624,7 +632,9 @@ foreach(_pair
         "queue_c_spsc:mcu64" "queue_c_scq64:mcu64" "queue_c_scq32:mcu32"
         "queue_c_irq_one:mcu0" "queue_c_irq_many:mcu0"
         "queue_c_intrusive:mcu64" "queue_c_intrusive_irq:mcu0"
-        "queue_c_segmented:ap64" "queue_c_segmented_many:ap64")
+        "queue_c_segmented:ap64" "queue_c_segmented_many:ap64"
+        "queue_c_locked:mcu64" "queue_c_locked_irq:mcu0"
+        "queue_c_sequential:mcu64" "queue_c_sequential_no_atomics:mcu0")
     string(REPLACE ":" ";" _parts "${_pair}")
     list(GET _parts 0 _queue)
     list(GET _parts 1 _machine)
