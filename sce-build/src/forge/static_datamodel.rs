@@ -1778,7 +1778,7 @@ impl<'a> Receivers<'a> {
 /// A value a `<send>` carries, as a field that reads it holds it to: a value of an
 /// enum, by the enum the sender holds it in, or a value of another type, with the
 /// most bytes a text or a byte string can hold where a declaration states it
-/// ([`Judge::text_bound`]).
+/// ([`declared_text_bound`]).
 enum SentValue<'m> {
     Enum {
         alias: String,
@@ -3949,7 +3949,7 @@ impl<'a> Judge<'a> {
                 )));
             }
         }
-        if self.text_bound(text).is_none() {
+        if declared_text_bound(ctx, text).is_none() {
             return Err(lift_text(
                 "names a text with no bound, and a lift reads a text of string[N]".to_string(),
             ));
@@ -3958,7 +3958,7 @@ impl<'a> Judge<'a> {
         // A text codec's scanners hold Reps's tables of a size that grows with
         // the text, so the bound of the text read is what check 4 of
         // docs/adr/0163, D2 is judged at.
-        if let (Some(imported), Some(text_bound)) = (text_codec, self.text_bound(text)) {
+        if let (Some(imported), Some(text_bound)) = (text_codec, declared_text_bound(ctx, text)) {
             let bits = imported.plan.scan_table_bits(u64::from(text_bound));
             let most = crate::forge::grammar::scan_table_bound();
             if bits > most {
@@ -6437,7 +6437,7 @@ impl<'a> Judge<'a> {
                             spelling,
                         ));
                     }
-                    match self.text_bound(&set.expr) {
+                    match declared_text_bound(ctx, &set.expr) {
                         Some(given_bound) if given_bound <= max.max => {}
                         Some(given_bound) => {
                             return Err(holes(
@@ -6533,140 +6533,6 @@ impl<'a> Judge<'a> {
             ));
         }
         Ok(())
-    }
-
-    /// The most bytes the text or byte string `written` can hold, where a declaration
-    /// states it: a literal's own length; a string or byte-string variable's
-    /// `sce:capacity`; a field of a record variable, of the element a list of records
-    /// is indexed at, of a `<foreach>`'s record item or of the payload, by the
-    /// `sce:max-size` its schema declares; the larger of a conditional's two values;
-    /// and the sum of a join's two. `None` for any other value (a call, a value whose
-    /// length nothing declares), which a field holds to its bound where it arrives.
-    fn text_bound(&self, written: &str) -> Option<u32> {
-        let ast = crate::forge::expr::parse_to_ast(written).ok()?;
-        self.node_text_bound(&ast)
-    }
-
-    /// [`Self::text_bound`] of one node of a parsed value.
-    fn node_text_bound(&self, node: &crate::forge::expr::TypedExpr) -> Option<u32> {
-        use crate::forge::expr::{BinOp, ExprKind};
-        use crate::forge::model::SceType;
-        let schema_field = |alias: &str, field: &str| -> Option<u32> {
-            self.schemas
-                .get(alias)?
-                .fields
-                .iter()
-                .find(|f| f.id == field)?
-                .max_size
-        };
-        let variable = |name: &str| self.scope.variables.iter().find(|v| v.id == name);
-        match &node.kind {
-            ExprKind::StringLit { value, .. } => u32::try_from(value.len()).ok(),
-            ExprKind::Ident(name) => {
-                let var = variable(name)?;
-                // An optional text is bounded as its present value is
-                // (docs/adr/0055).
-                let value_type = var.value_type.as_ref()?;
-                let present = value_type
-                    .scalar()
-                    .or_else(|| value_type.optional_elem().and_then(|elem| elem.scalar()));
-                match present? {
-                    SceType::String | SceType::Bytes => var.capacity(),
-                    _ => None,
-                }
-            }
-            ExprKind::Member { object, property } => {
-                if let Some(path) = crate::forge::expr::dotted_path(node) {
-                    if let Some(field) = path.strip_prefix("_event.data.") {
-                        // The present value of an optional text of the payload is
-                        // bounded as the field is (docs/adr/0055).
-                        let field = field
-                            .strip_suffix(&format!(".{}", crate::forge::expr::OPTIONAL_VALUE))
-                            .unwrap_or(field);
-                        if field.contains('.') {
-                            return None;
-                        }
-                        let payload = self.payload_schema.borrow();
-                        return payload
-                            .as_ref()?
-                            .fields
-                            .iter()
-                            .find(|f| f.id == field)?
-                            .max_size;
-                    }
-                }
-                match &object.kind {
-                    // The present value of an optional text variable, `note.value`,
-                    // is bounded as the variable is (docs/adr/0055).
-                    ExprKind::Ident(holder) if property == crate::forge::expr::OPTIONAL_VALUE => {
-                        let var = variable(holder)?;
-                        match var.value_type.as_ref()?.optional_elem()?.scalar()? {
-                            SceType::String | SceType::Bytes => var.capacity(),
-                            _ => None,
-                        }
-                    }
-                    ExprKind::Ident(holder) => {
-                        if let Some(alias) = variable(holder)
-                            .and_then(|v| v.value_type.as_ref())
-                            .and_then(|t| t.record_alias())
-                        {
-                            return schema_field(alias, property);
-                        }
-                        let alias = self
-                            .loop_records
-                            .borrow()
-                            .iter()
-                            .find(|(item, _)| item == holder)
-                            .map(|(_, alias)| alias.clone())?;
-                        schema_field(&alias, property)
-                    }
-                    // A field of the present value of an optional record,
-                    // `pick.value.title`, is bounded by its schema as a record
-                    // variable's field is (docs/adr/0055, step 9).
-                    ExprKind::Member {
-                        object: record,
-                        property: value,
-                    } if value == crate::forge::expr::OPTIONAL_VALUE => {
-                        let ExprKind::Ident(holder) = &record.kind else {
-                            return None;
-                        };
-                        let alias = variable(holder)
-                            .and_then(|v| v.value_type.as_ref())
-                            .and_then(|t| t.optional_elem())
-                            .and_then(|elem| elem.record_alias())?;
-                        schema_field(alias, property)
-                    }
-                    ExprKind::Index { object: list, .. } => {
-                        let ExprKind::Ident(list) = &list.kind else {
-                            return None;
-                        };
-                        let alias = variable(list)?
-                            .value_type
-                            .as_ref()?
-                            .list_elem()?
-                            .record_alias()?;
-                        schema_field(alias, property)
-                    }
-                    _ => None,
-                }
-            }
-            ExprKind::Conditional {
-                consequent,
-                alternate,
-                ..
-            } => Some(
-                self.node_text_bound(consequent)?
-                    .max(self.node_text_bound(alternate)?),
-            ),
-            ExprKind::Binary {
-                op: BinOp::Add,
-                left,
-                right,
-            } => self
-                .node_text_bound(left)?
-                .checked_add(self.node_text_bound(right)?),
-            _ => None,
-        }
     }
 
     /// A `<param>` of a `<send>` that gives a field of a composed type, a list,
@@ -6896,7 +6762,7 @@ impl<'a> Judge<'a> {
                     ty.unwrap_optional(),
                     InferredType::Str | InferredType::Bytes
                 ) {
-                    self.text_bound(written)
+                    declared_text_bound(ctx, written)
                 } else {
                     None
                 };
@@ -8696,6 +8562,49 @@ impl<'a> Judge<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// The most bytes the text or byte string `written` can hold, where a declaration
+/// states it: a literal's own length; the bound of the `string[B]` or `bytes[B]` a
+/// place holds, or of the present value of an `optional<…>` one; the larger of a
+/// conditional's two values; and the sum of a join's two. A place is typed by the one
+/// walk of its value type in `ctx` ([`TypeCtx::value_of`]), whatever it is read
+/// through: a variable, a field of a record variable at any depth, an element of a
+/// list, the present value of an optional record, the item of a `<foreach>` or the
+/// payload of the event the transition is on. A field of a record that holds a list,
+/// a record or a union is bounded by its declaration as any other field is. `None`
+/// for any other value (a call, a value whose length nothing declares), which a field
+/// holds to its bound where it arrives.
+fn declared_text_bound(ctx: &TypeCtx<'_>, written: &str) -> Option<u32> {
+    let ast = crate::forge::expr::parse_to_ast(written).ok()?;
+    node_text_bound(ctx, &ast)
+}
+
+/// [`declared_text_bound`] of one node of a parsed value.
+fn node_text_bound(ctx: &TypeCtx<'_>, node: &crate::forge::expr::TypedExpr) -> Option<u32> {
+    use crate::forge::expr::{BinOp, ExprKind};
+    match &node.kind {
+        ExprKind::StringLit { value, .. } => u32::try_from(value.len()).ok(),
+        // A text or a byte string a place holds, or the present value of an
+        // optional one (docs/adr/0055), is bounded as its type states; any other
+        // place holds no text.
+        ExprKind::Ident(_) | ExprKind::Member { .. } | ExprKind::Index { .. } => {
+            let place = ctx.value_of(&crate::forge::expr::place_path(node)?)?;
+            let (_, bound) = place.ty.entry().ok()?;
+            bound.map(|bound| bound.max)
+        }
+        ExprKind::Conditional {
+            consequent,
+            alternate,
+            ..
+        } => Some(node_text_bound(ctx, consequent)?.max(node_text_bound(ctx, alternate)?)),
+        ExprKind::Binary {
+            op: BinOp::Add,
+            left,
+            right,
+        } => node_text_bound(ctx, left)?.checked_add(node_text_bound(ctx, right)?),
+        _ => None,
     }
 }
 
