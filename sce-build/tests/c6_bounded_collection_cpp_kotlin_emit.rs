@@ -219,10 +219,10 @@ fn cpp_overflow_reject_emits_err_return() {
         code.contains("LocalSubTableInsertResult{") && code.contains("false,"),
         "reject policy must emit InsertResult{{ false, ..., OverflowError{{}} }}; got:\n{code}"
     );
-    // No eviction helper for reject.
+    // No insertion order and no eviction for reject.
     assert!(
-        !code.contains("oldest_occupied_slot"),
-        "reject policy must NOT emit `oldest_occupied_slot`"
+        !code.contains("order_head_") && !code.contains("link_newest"),
+        "reject policy must NOT keep an insertion order (oldest-wins only)"
     );
 }
 
@@ -243,14 +243,23 @@ fn cpp_overflow_oldest_wins_evicts() {
         "local_sub_table.scxml",
     );
 
+    // The entries' insertion order is an intrusive doubly linked list over
+    // the slots: an insert links at the tail, a vacate unlinks, and an
+    // overflow evicts the head (docs/adr/0154, item 7 of its amendment).
     assert!(
-        code.contains("std::size_t oldest_occupied_slot() const"),
-        "oldest-wins must emit `oldest_occupied_slot` helper"
+        code.contains("void link_newest(std::size_t slot)")
+            && code.contains("void unlink(std::size_t slot)"),
+        "oldest-wins must emit the insertion-order helpers; got:\n{code}"
     );
     assert!(
-        code.contains("const std::size_t oldest = oldest_occupied_slot();")
-            && code.contains("vacate(oldest);"),
-        "oldest-wins must evict the oldest entry, moving its slot's generation on"
+        code.contains("        link_newest(slot);\n") && code.contains("        unlink(slot);\n"),
+        "insert must link its slot and vacate unlink it; got:\n{code}"
+    );
+    assert!(
+        code.contains(
+            "while (slot == CAPACITY && order_head_ != ORDER_NONE) {\n            vacate(order_head_);"
+        ),
+        "oldest-wins must evict the head of the insertion order; got:\n{code}"
     );
 }
 
@@ -454,8 +463,8 @@ fn kotlin_overflow_reject_emits_err_return() {
         "reject policy must return InsertResult.Err; got:\n{code}"
     );
     assert!(
-        !code.contains("oldestOccupiedSlot"),
-        "reject policy must NOT emit `oldestOccupiedSlot`"
+        !code.contains("orderHead") && !code.contains("linkNewest"),
+        "reject policy must NOT keep an insertion order (oldest-wins only)"
     );
 }
 
@@ -476,13 +485,23 @@ fn kotlin_overflow_oldest_wins_evicts() {
         "local_sub_table.scxml",
     );
 
+    // The entries' insertion order is an intrusive doubly linked list over
+    // the slots (docs/adr/0154, item 7 of its amendment).
     assert!(
-        code.contains("private fun oldestOccupiedSlot(): Int"),
-        "oldest-wins must emit `oldestOccupiedSlot` helper"
+        code.contains("private fun linkNewest(slotIdx: Int)")
+            && code.contains("private fun unlink(slotIdx: Int)"),
+        "oldest-wins must emit the insertion-order helpers; got:\n{code}"
     );
     assert!(
-        code.contains("val oldest = oldestOccupiedSlot()") && code.contains("vacate(oldest)"),
-        "oldest-wins must evict the oldest entry, moving its slot's generation on"
+        code.contains("        linkNewest(freeSlot)\n")
+            && code.contains("        unlink(slotIdx)\n"),
+        "insert must link its slot and vacate unlink it; got:\n{code}"
+    );
+    assert!(
+        code.contains(
+            "while (freeSlot < 0 && orderHead != NO_SLOT) {\n            vacate(orderHead)"
+        ),
+        "oldest-wins must evict the head of the insertion order; got:\n{code}"
     );
 }
 

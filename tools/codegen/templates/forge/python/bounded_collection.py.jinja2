@@ -40,6 +40,17 @@
 # (slot, 0); reuse after remove yields (slot, 1), etc. A slot whose
 # generation would reach _GENERATION_RETIRED is retired instead: it is
 # never taken again and counts as taken toward the capacity.
+{% if overflow_is_oldest_wins %}
+#
+# Insertion order (docs/adr/0154 item 7 of its amendment): the entries'
+# order is an intrusive doubly linked list over the slots, each slot
+# holding the slot filled just before and just after it, the head the
+# oldest and the tail the newest. An insert links its slot at the tail, a
+# remove or an eviction unlinks its slot in O(1), and an overflow evicts
+# the head. No count orders the slots, so nothing can wrap, and a retired
+# slot is never filled, so it is never linked. The same rule as the Rust
+# runtime's `InsertionOrder` and the C11 runtime's `sce/insertion_order.h`.
+{% endif %}
 
 from __future__ import annotations
 
@@ -67,6 +78,11 @@ assert CAPACITY < 0xFFFF_FFFF, (
 # The generation of a retired slot, which no entry ever has: a slot freed
 # at the generation before it is retired, never taken again.
 _GENERATION_RETIRED: int = 0xFFFF_FFFF_FFFF_FFFF
+{% if overflow_is_oldest_wins %}
+
+# The link that names no slot in the insertion order.
+_NO_SLOT: int = -1
+{% endif %}
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -91,13 +107,35 @@ class {{ pascal }}:
     ordering ``{{ ordering }}``, concurrency ``{{ concurrency }}``.
     """
 
+{% if overflow_is_oldest_wins %}
+    __slots__ = (
+        "_slots",
+        "_generation",
+        "_occupied",
+        "_count",
+        "_order_prev",
+        "_order_next",
+        "_order_head",
+        "_order_tail",
+    )
+{% else %}
     __slots__ = ("_slots", "_generation", "_occupied", "_count")
+{% endif %}
 
     def __init__(self) -> None:
         self._slots: list[Optional[{{ element_pascal }}]] = [None] * CAPACITY
         self._generation: list[int] = [0] * CAPACITY
         self._occupied: bytearray = bytearray(CAPACITY)
         self._count: int = 0
+{% if overflow_is_oldest_wins %}
+        # For each slot, the slot filled just before and just after it, or
+        # _NO_SLOT; the head is the oldest linked slot and the tail the
+        # newest.
+        self._order_prev: list[int] = [_NO_SLOT] * CAPACITY
+        self._order_next: list[int] = [_NO_SLOT] * CAPACITY
+        self._order_head: int = _NO_SLOT
+        self._order_tail: int = _NO_SLOT
+{% endif %}
 
     def _first_free_slot(self) -> Optional[int]:
         """The lowest slot that holds nothing and is not retired.
@@ -122,18 +160,35 @@ class {{ pascal }}:
             self._generation[slot] += 1
         self._count -= 1
 {% if overflow_is_oldest_wins %}
+        self._unlink(slot)
 
-    def _oldest_occupied_slot(self) -> Optional[int]:
-        """The lowest occupied slot, or ``None`` when none is.
+    def _link_newest(self, slot: int) -> None:
+        """Link ``slot``, just filled, at the tail of the insertion order."""
+        self._order_prev[slot] = self._order_tail
+        self._order_next[slot] = _NO_SLOT
+        if self._order_tail == _NO_SLOT:
+            self._order_head = slot
+        else:
+            self._order_next[self._order_tail] = slot
+        self._order_tail = slot
 
-        Under ``ordering="insertion"`` (pinned by the parse-time
-        ``collection/overflow-policy-oldest-wins-requires-ordering-insertion``
-        validator) it holds the oldest entry. A retired slot holds nothing.
+    def _unlink(self, slot: int) -> None:
+        """Unlink ``slot``, just emptied, wherever it is in the insertion order.
+
+        Its neighbours become each other's.
         """
-        for slot in range(CAPACITY):
-            if self._occupied[slot]:
-                return slot
-        return None
+        before = self._order_prev[slot]
+        after = self._order_next[slot]
+        if before == _NO_SLOT:
+            self._order_head = after
+        else:
+            self._order_next[before] = after
+        if after == _NO_SLOT:
+            self._order_tail = before
+        else:
+            self._order_prev[after] = before
+        self._order_prev[slot] = _NO_SLOT
+        self._order_next[slot] = _NO_SLOT
 {% endif %}
 
     @staticmethod
@@ -153,19 +208,17 @@ class {{ pascal }}:
         the slot's current generation. When no slot is free (each holds
         an entry or is retired) returns ``None`` under ``reject`` /
         ``diagnostic-event``. Under ``oldest-wins`` evicts the oldest
-        entry and takes its slot, evicting the next oldest when an
-        eviction retires the slot, and returns ``None`` only when every
-        slot is retired.
+        entry (the one inserted longest ago and still held) and takes its
+        slot, evicting the next oldest when an eviction retires the slot,
+        and returns ``None`` only when every slot is retired.
         """
         slot = self._first_free_slot()
 {% if overflow_is_oldest_wins %}
         # <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts
-        # one entry, so the loop ends within CAPACITY turns.
-        while slot is None:
-            oldest = self._oldest_occupied_slot()
-            if oldest is None:
-                break
-            self._vacate(oldest)
+        # the head of the insertion order, so the loop ends within CAPACITY
+        # turns.
+        while slot is None and self._order_head != _NO_SLOT:
+            self._vacate(self._order_head)
             slot = self._first_free_slot()
 {% endif %}
         if slot is None:
@@ -175,6 +228,9 @@ class {{ pascal }}:
         self._slots[slot] = elem
         self._occupied[slot] = 1
         self._count += 1
+{% if overflow_is_oldest_wins %}
+        self._link_newest(slot)
+{% endif %}
         return {{ pascal }}Handle(slot, self._generation[slot])
 
     def remove(self, handle: {{ pascal }}Handle) -> bool:

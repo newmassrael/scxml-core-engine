@@ -34,6 +34,16 @@
  * again and counts as taken toward the capacity, so no slot is named
  * twice by one generation and a stale handle never reads what took
  * its slot after it.
+{% if overflow_is_oldest_wins %}
+ *
+ * Insertion order: `sce_insertion_order_t` (`sce/insertion_order.h`,
+ * docs/adr/0154, item 7 of its amendment), an intrusive doubly linked
+ * list over the slots whose links `order_link` holds, the head the
+ * oldest entry and the tail the newest. An insert links its slot at the
+ * tail, a remove or an eviction unlinks its slot in O(1), and an
+ * overflow evicts the head. No count orders the slots, so nothing can
+ * wrap, and a retired slot is never filled, so it is never linked.
+{% endif %}
  *
  * Iteration (locked 2026-05-13): exposed as
  * `<snake>_foreach(self, fn, user)` callback iteration. `fn` fires
@@ -60,6 +70,9 @@
  * the whole header into a parse error on one of them. */
 #include <sce/portability.h>
 #include <sce/slot_index.h>
+{% if overflow_is_oldest_wins %}
+#include <sce/insertion_order.h>
+{% endif %}
 
 #include "{{ element_snake }}.h"
 {% for statement in index_imports %}
@@ -91,12 +104,17 @@ SCE_STATIC_ASSERT({{ capacity }}u < UINT32_MAX,
  * put in it (`.generation`). Built with `sce_slot_index`. */
 typedef sce_slot_index_t {{ snake }}_handle_t;
 
-/* Storage shape per spec lines 2590-2592, the generation 64 bits wide. */
+/* Storage shape per spec lines 2590-2592, the generation 64 bits wide{% if overflow_is_oldest_wins %},
+ * and the order the entries were inserted in, which an overflow evicts by{% endif %}. */
 typedef struct {
     {{ element_snake }}_t slots[{{ upper_name }}_CAPACITY];
     uint64_t generation[{{ upper_name }}_CAPACITY];
     uint32_t bitmap[{{ upper_name }}_BITMAP_WORDS];
     uint32_t count;
+{% if overflow_is_oldest_wins %}
+    sce_insertion_link_t order_link[{{ upper_name }}_CAPACITY];
+    sce_insertion_order_t order;
+{% endif %}
 } {{ snake }}_t;
 
 /* Insert result (spec line 2629 `Result<Handle, OverflowError>`
@@ -153,6 +171,9 @@ static inline {{ snake }}_handle_t {{ snake }}_take_(
     self->slots[slot] = *elem;
     {{ snake }}_bitmap_set_(self, slot);
     self->count += 1u;
+{% if overflow_is_oldest_wins %}
+    sce_insertion_order_push_newest(&self->order, self->order_link, slot);
+{% endif %}
     return sce_slot_index(slot, self->generation[slot]);
 }
 
@@ -165,25 +186,10 @@ static inline void {{ snake }}_vacate_(
     {{ snake }}_bitmap_clear_(self, slot);
     self->generation[slot] = sce_slot_generation_next(self->generation[slot]);
     self->count -= 1u;
-}
 {% if overflow_is_oldest_wins %}
-
-/* The lowest occupied slot, or the capacity when none is: under
- * `ordering="insertion"` (pinned by the parse-time
- * `collection/overflow-policy-oldest-wins-requires-ordering-insertion`
- * validator) the lowest occupied slot holds the oldest entry. A retired
- * slot holds nothing and is never the oldest. */
-static inline uint32_t {{ snake }}_oldest_occupied_slot_(
-    const {{ snake }}_t *self)
-{
-    for (uint32_t slot = 0u; slot < {{ upper_name }}_CAPACITY; ++slot) {
-        if ({{ snake }}_bitmap_get_(self, slot)) {
-            return slot;
-        }
-    }
-    return {{ upper_name }}_CAPACITY;
-}
+    sce_insertion_order_unlink(&self->order, self->order_link, slot);
 {% endif %}
+}
 
 /* ── Public API (spec lines 2626-2635) ───────────────────────── */
 
@@ -200,6 +206,10 @@ static inline void {{ snake }}_init({{ snake }}_t *self)
     for (uint32_t i = 0u; i < {{ upper_name }}_CAPACITY; ++i) {
         self->generation[i] = 0u;
     }
+{% if overflow_is_oldest_wins %}
+    sce_insertion_order_init(&self->order, self->order_link,
+                             {{ upper_name }}_CAPACITY);
+{% endif %}
 }
 
 /* Insert (spec line 2629). Takes the lowest slot that is free and not
@@ -207,9 +217,10 @@ static inline void {{ snake }}_init({{ snake }}_t *self)
  * carries the slot's current generation (moved on by the prior remove,
  * or 0 if never used). Returns ok=false under `reject` /
  * `diagnostic-event` when no slot is free (each holds an entry or is
- * retired); under `oldest-wins` evicts the oldest entry and takes its
- * slot, evicting the next oldest when an eviction retires the slot, and
- * returns ok=false only when every slot is retired. */
+ * retired); under `oldest-wins` evicts the oldest entry (the one
+ * inserted longest ago and still held) and takes its slot, evicting
+ * the next oldest when an eviction retires the slot, and returns
+ * ok=false only when every slot is retired. */
 static inline {{ snake }}_insert_result_t {{ snake }}_insert(
     {{ snake }}_t *self,
     const {{ element_snake }}_t *elem)
@@ -218,11 +229,12 @@ static inline {{ snake }}_insert_result_t {{ snake }}_insert(
     uint32_t slot = {{ snake }}_first_free_slot_(self);
 {% if overflow_is_oldest_wins %}
     /* <sce:on-overflow>oldest-wins</sce:on-overflow>: each turn evicts
-     * one entry, moving its slot's generation on so a handle to it names
-     * nothing, so the loop ends within the capacity's turns. */
+     * the head of the insertion order, moving its slot's generation on so
+     * a handle to it names nothing, so the loop ends within the
+     * capacity's turns. */
     while (slot == {{ upper_name }}_CAPACITY) {
-        uint32_t oldest = {{ snake }}_oldest_occupied_slot_(self);
-        if (oldest == {{ upper_name }}_CAPACITY) {
+        uint32_t oldest = sce_insertion_order_oldest(&self->order);
+        if (oldest == SCE_INSERTION_ORDER_NONE) {
             break;
         }
         {{ snake }}_vacate_(self, oldest);

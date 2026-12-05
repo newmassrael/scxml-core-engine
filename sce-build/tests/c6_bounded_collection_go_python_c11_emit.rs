@@ -242,8 +242,8 @@ fn c11_overflow_reject_emits_err_return() {
         "reject policy must name no slot and set ok=false; got:\n{code}"
     );
     assert!(
-        !code.contains("local_sub_table_oldest_occupied_slot_"),
-        "reject policy must NOT emit the eviction helper (oldest-wins only)"
+        !code.contains("sce_insertion_order"),
+        "reject policy must NOT keep an insertion order (oldest-wins only)"
     );
     // No eviction code path.
     assert!(
@@ -269,11 +269,24 @@ fn c11_overflow_oldest_wins_evicts() {
         "local_sub_table.scxml",
     );
 
-    // Eviction body lives in insert(): the oldest entry is evicted, its
-    // slot's generation moved on, and the slot it frees taken.
+    // The entries' insertion order is the C11 runtime's
+    // `sce/insertion_order.h` over links the table holds: an insert links
+    // at the tail, a vacate unlinks, and an overflow evicts the head
+    // (docs/adr/0154, item 7 of its amendment).
     assert!(
-        code.contains("uint32_t oldest = local_sub_table_oldest_occupied_slot_(self);"),
-        "oldest-wins must find the oldest entry; got:\n{code}"
+        code.contains("#include <sce/insertion_order.h>")
+            && code.contains("sce_insertion_link_t order_link[LOCAL_SUB_TABLE_CAPACITY];")
+            && code.contains("sce_insertion_order_init(&self->order, self->order_link,"),
+        "oldest-wins must hold and initialise an insertion order; got:\n{code}"
+    );
+    assert!(
+        code.contains("sce_insertion_order_push_newest(&self->order, self->order_link, slot);")
+            && code.contains("sce_insertion_order_unlink(&self->order, self->order_link, slot);"),
+        "take must link its slot and vacate unlink it; got:\n{code}"
+    );
+    assert!(
+        code.contains("uint32_t oldest = sce_insertion_order_oldest(&self->order);"),
+        "oldest-wins must evict the head of the insertion order; got:\n{code}"
     );
     assert!(
         code.contains("local_sub_table_vacate_(self, oldest);"),
@@ -448,8 +461,14 @@ fn go_overflow_oldest_wins_evicts() {
     );
 
     assert!(
-        code.contains("oldest := t.oldestOccupiedSlot()") && code.contains("t.vacate(oldest)"),
-        "oldest-wins must evict the oldest entry, moving its slot's generation on; got:\n{code}"
+        code.contains("oldest := t.oldestSlot()") && code.contains("t.vacate(oldest)"),
+        "oldest-wins must evict the head of the insertion order; got:\n{code}"
+    );
+    // The entries' insertion order is an intrusive doubly linked list over
+    // the slots (docs/adr/0154, item 7 of its amendment).
+    assert!(
+        code.contains("\tt.linkNewest(slot)\n") && code.contains("\tt.unlink(slot)\n"),
+        "Insert must link its slot and vacate unlink it; got:\n{code}"
     );
     // The slot an eviction frees is taken, with a nil error.
     assert!(
@@ -627,8 +646,8 @@ fn python_overflow_reject_returns_none() {
     );
     // No eviction under reject.
     assert!(
-        !code.contains("_oldest_occupied_slot"),
-        "reject policy must NOT emit the eviction helper (oldest-wins only)"
+        !code.contains("_order_head") && !code.contains("_link_newest"),
+        "reject policy must NOT keep an insertion order (oldest-wins only)"
     );
 }
 
@@ -649,10 +668,18 @@ fn python_overflow_oldest_wins_evicts() {
         "local_sub_table.scxml",
     );
 
+    // The entries' insertion order is an intrusive doubly linked list over
+    // the slots (docs/adr/0154, item 7 of its amendment).
     assert!(
-        code.contains("oldest = self._oldest_occupied_slot()")
-            && code.contains("self._vacate(oldest)"),
-        "oldest-wins must evict the oldest entry, moving its slot's generation on; got:\n{code}"
+        code.contains("        self._link_newest(slot)\n")
+            && code.contains("        self._unlink(slot)\n"),
+        "insert must link its slot and _vacate unlink it; got:\n{code}"
+    );
+    assert!(
+        code.contains(
+            "while slot is None and self._order_head != _NO_SLOT:\n            self._vacate(self._order_head)"
+        ),
+        "oldest-wins must evict the head of the insertion order; got:\n{code}"
     );
 }
 
