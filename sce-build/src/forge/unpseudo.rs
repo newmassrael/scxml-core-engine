@@ -1569,16 +1569,23 @@ fn parse_observer(head: &Line<'_>, body: &[&Line<'_>]) -> Result<ObserverModel, 
 /// The first kind whose body nests arbitrarily deep, so [`group`] is
 /// applied recursively rather than once.
 fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel, ParseError> {
-    let (name, rest) = head.text["algorithm ".len()..]
-        .split_once('(')
-        .ok_or_else(|| ParseError {
+    let (name, rest) =
+        split_outside_types(&head.text["algorithm ".len()..], "(").ok_or_else(|| ParseError {
             line: head.number,
             why: "an algorithm head needs a parameter list".to_string(),
         })?;
-    let (params_text, tail) = rest.rsplit_once(')').ok_or_else(|| ParseError {
-        line: head.number,
-        why: "an algorithm head needs a closing `)`".to_string(),
-    })?;
+    // The list closes at the last parenthesis outside every type's brackets
+    // ([`outside_types`]): a bound written as an expression is spelled with
+    // parentheses of its own, in a parameter's type and in the return's.
+    let close = outside_types(rest)
+        .filter(|&(_, c)| c == ')')
+        .last()
+        .map(|(at, _)| at)
+        .ok_or_else(|| ParseError {
+            line: head.number,
+            why: "an algorithm head needs a closing `)`".to_string(),
+        })?;
+    let (params_text, tail) = (&rest[..close], &rest[close + 1..]);
 
     let mut params = Vec::new();
     for p in split_top_level_commas(params_text)
@@ -1886,12 +1893,14 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
         })?;
         // A bytes buffer is written without `= <expr>` — it starts empty —
         // and every other local with one, the split the parser enforces.
-        let (decl, init) = match after.split_once(" = ") {
+        // The initializer follows the first ` = ` outside the type's brackets
+        // ([`outside_types`]), and the type ends at the first space outside
+        // them ([`split_type_word`]): a map's and a bound expression's are
+        // spelled with spaces.
+        let (decl, init) = match split_outside_types(after, " = ") {
             Some((decl, init)) => (decl, Some(init)),
             None => (after, None),
         };
-        // The type ends at the first space outside its angle brackets
-        // ([`split_type_word`]): a map's is spelled with one.
         let (type_word, clauses) = split_type_word(decl.trim());
         let mut w = clauses.split_whitespace();
         let capacity = match (w.next(), w.next()) {
@@ -3761,16 +3770,40 @@ fn parse_host_handle(w: &[&str], line: usize) -> Result<crate::model::HostHandle
 /// type `map<uint8,` and the page of every map variable could not be read
 /// back.
 fn split_type_word(text: &str) -> (&str, &str) {
+    split_outside_types(text, " ").unwrap_or((text, ""))
+}
+
+/// The characters of `text` that stand outside every type's angle and square
+/// brackets, with their byte offsets: the one scanner every splitter of a line
+/// that holds a type reads. A type is spelled with characters that divide a
+/// line elsewhere, all of them inside its brackets: the space and the comma of
+/// `map<K, T>` (docs/adr/0108, D1) and of a member's bracket, `[512, depth 16]`
+/// (docs/adr/0164, D3), and the spaces and parentheses of a bound written as
+/// an expression of bound parameters, `[(4 * $N + 2) / 3]` (docs/adr/0192,
+/// D1). A bracket's own characters are none of these.
+fn outside_types(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     let mut depth = 0usize;
-    for (i, c) in text.char_indices() {
-        match c {
-            '<' | '[' => depth += 1,
-            '>' | ']' => depth = depth.saturating_sub(1),
-            ' ' if depth == 0 => return (&text[..i], &text[i + 1..]),
-            _ => {}
+    text.char_indices().filter(move |&(_, c)| match c {
+        '<' | '[' => {
+            depth += 1;
+            false
         }
-    }
-    (text, "")
+        '>' | ']' => {
+            depth = depth.saturating_sub(1);
+            false
+        }
+        _ => depth == 0,
+    })
+}
+
+/// `text` split at the first `separator` that begins outside every type's
+/// brackets ([`outside_types`]), the separator dropped; `None` where none
+/// does.
+fn split_outside_types<'a>(text: &'a str, separator: &str) -> Option<(&'a str, &'a str)> {
+    let first = separator.chars().next()?;
+    outside_types(text)
+        .find(|&(at, c)| c == first && text[at..].starts_with(separator))
+        .map(|(at, _)| (&text[..at], &text[at + separator.len()..]))
 }
 
 /// `text` after its first `n` words and the spaces after them: where a type of
@@ -3793,18 +3826,10 @@ fn after_words(text: &str, n: usize) -> &str {
 /// two parameters.
 fn split_top_level_commas(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
-    let mut depth = 0usize;
     let mut start = 0;
-    for (i, c) in text.char_indices() {
-        match c {
-            '<' | '[' => depth += 1,
-            '>' | ']' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                parts.push(&text[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
+    for (at, _) in outside_types(text).filter(|&(_, c)| c == ',') {
+        parts.push(&text[start..at]);
+        start = at + 1;
     }
     parts.push(&text[start..]);
     parts
@@ -5275,5 +5300,32 @@ mod tests {
             "record:Pair[8, depth 1]"
         );
         assert_eq!(after_words("in", 2), "");
+    }
+
+    /// A bound written as an expression of bound parameters is spelled with
+    /// spaces and parentheses inside its bracket (docs/adr/0192, D1), none of
+    /// which divides a line: the scanner every splitter reads passes over
+    /// them.
+    #[test]
+    fn a_bound_expression_divides_no_line() {
+        assert_eq!(
+            split_type_word("bytes[(4 * $N + 2) / 3] may-fail"),
+            ("bytes[(4 * $N + 2) / 3]", "may-fail")
+        );
+        assert_eq!(
+            split_top_level_commas("data: bytes[(2 * $N) / 2], n: uint8"),
+            vec!["data: bytes[(2 * $N) / 2]", " n: uint8"]
+        );
+        assert_eq!(
+            split_outside_types("out: string[2 * $N] = x", " = "),
+            Some(("out: string[2 * $N]", "x"))
+        );
+        let head = "f(data: bytes[(4 * $N + 2) / 3]) -> bytes[(4 * $N + 2) / 3]";
+        let closes: Vec<usize> = outside_types(head)
+            .filter(|&(_, c)| c == ')')
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(closes, vec![head.find(") ->").expect("the list closes")]);
+        assert_eq!(split_outside_types("uint8", " = "), None);
     }
 }
