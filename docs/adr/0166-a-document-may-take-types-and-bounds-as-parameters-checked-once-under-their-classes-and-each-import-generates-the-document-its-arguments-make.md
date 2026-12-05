@@ -1144,7 +1144,7 @@ test of C1, C4 and C5 (D9, items 18 to 27). Each fork was decided by the textboo
     well (SCE_FORGE.md section 4.12). It is written as a view wherever the generic's type writes no outermost bound
     of its own, `$T` and `optional<$T>` alike, as the reader reads a parameter. Found by C1's first full run.
 
-Step 5, generation, on the Rust lane (D6, items 28 to 37). Each fork was decided by the textbook structure above and is
+Step 5, generation, on the Rust lane (D6, items 28 to 39). Each fork was decided by the textbook structure above and is
 recorded here.
 
 28. **An instance is the document of its unit.** Its text names its root the unit (D6): the root's `name` is written as
@@ -1192,6 +1192,21 @@ recorded here.
 37. **Not built in this step.** The conformance harness (its fixture schema, its renderers and the Interpreter's
     runner), the instance fixtures of `tests/forge/conformance/fixtures.json`, and step 5 on C11, C++, Go, Kotlin,
     Python, Swift and the Interpreter, each of which refuses an instance by name until it is held to one.
+38. **A list or a byte string the body does not build.** `tag_union.scxml` returned the union's list straight from
+    the call. The check accepted it, since `validate_byte_buffer_build` judged nothing in a body that declares no
+    buffer, and the generator refused it, saying the validator had. The parser now refuses, on every lane, a return of
+    an algorithm that returns a byte string or a list that does not name its output buffer, and the first return of a
+    body that builds none (SCE_FORGE.md section 4.12). The fixture takes the union's list whole into its output with
+    an `<sce:assign>` and returns that.
+39. **A record of an instance is named by the instance.** The import pass read each import with
+    `ImportSource::read`, which reads the generic, and named the records, unions and enums it holds by their files
+    (`stdlib::identity` of the path), while `type_scope` named them by the instance (item 10). The importer's `Tag`,
+    the entry at `uint64`, and the union's own `Entry`, the same instance, were two records to the generator, and two
+    instances of one generic would have been one. Every reader that names an imported type now names it by
+    `ImportSource::identity` of the source `import_source::imported` reads, and `scoped_record` and `scoped_union`
+    take that source; a union document read as itself (`payload-schema`) keeps its file's identity. C4 at generation
+    is held by a test of a set: one instance under two aliases generates, and the entry at another argument is
+    refused as another document.
 
 ## Sources
 
