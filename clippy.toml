@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# What `cargo clippy` refuses in every crate of the workspace. Clippy reads the
+# first clippy.toml it finds from a crate's directory up, so a crate with one of
+# its own (backends/rust/runtime) repeats each entry here.
+#
+# SHA-1 is the hash of HMAC under a MAC key a document imported for it, and of
+# nothing else (docs/adr/0193, D4): its collision resistance is gone (SHAttered,
+# 2017; the chosen-prefix collision of 2020), and NIST retires it at the end of
+# 2030. `sce_rust_crypto::mac` names it once, under an allow that says why; a
+# name of it anywhere else is refused. A crate whose dependencies hold no `sha1`
+# cannot name it at all, which `allow-invalid` lets pass in silence.
+disallowed-types = [
+    { path = "sha1::Sha1", reason = "SHA-1 is the hash of HMAC under an imported MAC key and nothing else (docs/adr/0193, D4): reach it as sce_rust_crypto::mac::MacAlgorithm::HmacSha1, and hash with SHA-256 otherwise.", allow-invalid = true },
+]
