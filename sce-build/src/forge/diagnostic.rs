@@ -1923,6 +1923,19 @@ pub enum DiagnosticCode {
     /// document writes none.
     #[serde(rename = "queue/participants-unresolved")]
     QueueParticipantsUnresolved,
+    /// A full policy other than `refuse`, or a fullness, written for a
+    /// storage mode no row of which serves it (ADR 0157 D2).
+    #[serde(rename = "queue/full-policy-not-for-storage")]
+    QueueFullPolicyNotForStorage,
+    /// `<sce:closable/>` on a storage mode no row of which holds a close
+    /// (ADR 0157 D2).
+    #[serde(rename = "queue/close-not-for-storage")]
+    QueueCloseNotForStorage,
+    /// `<sce:sharing>owner</sce:sharing>` on a queue that names more than one
+    /// context, by a side declared `many` or by its deploy placement (ADR 0157
+    /// D2).
+    #[serde(rename = "queue/owner-queue-in-two-contexts")]
+    QueueOwnerQueueInTwoContexts,
     /// A `source="deploy"` capacity or participants key names a limit the
     /// deploy file does not declare. Unlike the codes above it carries a
     /// `Fix::ReplaceOneOf` over the limits the machine does declare.
@@ -4862,6 +4875,9 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         QueueAllocatorProgressMissing,
         QueueProgressUnreachable,
         QueueParticipantsUnresolved,
+        QueueFullPolicyNotForStorage,
+        QueueCloseNotForStorage,
+        QueueOwnerQueueInTwoContexts,
         QueueDeployLimitUnresolved,
         QueueElementTypeNotAKind,
         QueueIntrusiveLinkFieldRemoved,
@@ -6002,6 +6018,9 @@ impl DiagnosticCode {
             | QueueAllocatorProgressMissing
             | QueueProgressUnreachable
             | QueueParticipantsUnresolved
+            | QueueFullPolicyNotForStorage
+            | QueueCloseNotForStorage
+            | QueueOwnerQueueInTwoContexts
             | QueueDeployLimitUnresolved
             | QueueElementTypeNotAKind
             | QueueIntrusiveLinkFieldRemoved
@@ -6858,6 +6877,9 @@ impl DiagnosticCode {
             | QueueAllocatorProgressMissing
             | QueueProgressUnreachable
             | QueueParticipantsUnresolved
+            | QueueFullPolicyNotForStorage
+            | QueueCloseNotForStorage
+            | QueueOwnerQueueInTwoContexts
             | QueueDeployLimitUnresolved
             | QueueElementTypeNotAKind
             | QueueIntrusiveLinkFieldRemoved
@@ -7648,6 +7670,9 @@ impl DiagnosticCode {
             QueueAllocatorProgressMissing => "queue/allocator-progress-missing",
             QueueProgressUnreachable => "queue/progress-unreachable",
             QueueParticipantsUnresolved => "queue/participants-unresolved",
+            QueueFullPolicyNotForStorage => "queue/full-policy-not-for-storage",
+            QueueCloseNotForStorage => "queue/close-not-for-storage",
+            QueueOwnerQueueInTwoContexts => "queue/owner-queue-in-two-contexts",
             QueueDeployLimitUnresolved => "queue/deploy-limit-unresolved",
             QueueElementTypeNotAKind => "queue/element-type-not-a-kind",
             QueueIntrusiveLinkFieldRemoved => "queue/intrusive-link-field-removed",
@@ -12730,6 +12755,7 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             storage,
             producers,
             consumers,
+            ..
         } => DiagnosticPayload {
             code: DiagnosticCode::QueueProgressUnreachable,
             stage: Stage::Validation,
@@ -12767,6 +12793,46 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 producers.clone(),
                 consumers.clone(),
             ],
+        },
+        // ADR 0157 D2: the table has no row. What the document wrote is the
+        // token at fault for a policy or a fullness; the repair is the
+        // author's choice among documents the table serves, so none carries a
+        // `Fix`.
+        ValidationError::QueueFullPolicyNotForStorage {
+            queue_name,
+            written,
+            storage,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::QueueFullPolicyNotForStorage,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(written.clone()),
+            fix: None,
+            key_fragments: vec![queue_name.clone(), written.clone(), storage.clone()],
+        },
+        ValidationError::QueueCloseNotForStorage {
+            queue_name,
+            storage,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::QueueCloseNotForStorage,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![queue_name.clone(), storage.clone()],
+        },
+        ValidationError::QueueOwnerQueueInTwoContexts {
+            queue_name,
+            contexts,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::QueueOwnerQueueInTwoContexts,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![queue_name.clone(), contexts.clone()],
         },
         ValidationError::QueueDeployLimitUnresolved {
             queue_name,
@@ -19659,6 +19725,7 @@ mod tests {
                     storage: "bounded".into(),
                     producers: "many".into(),
                     consumers: "one".into(),
+                    otherwise: "change the cardinality or the storage mode to one whose algorithm gives wait-free".into(),
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:f90506624b3244a4","code":"queue/progress-unreachable","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.P","message":"queue 'rx_events': <sce:progress>wait-free</sce:progress> cannot be met: the SCQ data queue that bounded storage selects (producers many, consumers one) gives lock-free. SCE Protocol-Synthesis RFC §5.P: progress is declared, checked, and never silently weakened. Repair: declare lock-free, or change the cardinality or the storage mode to one whose algorithm gives wait-free.","expected":["lock-free"],"actual":"wait-free"}"#,
@@ -19674,6 +19741,36 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:58825f42f565e471","code":"queue/participants-unresolved","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.P","message":"queue 'rx_events': the SCQ data queue that bounded storage selects (producers many, consumers one) needs <sce:participants>, and the document writes none. SCE Protocol-Synthesis RFC §5.P: its ring is correct only for as many contexts per side as it has slots (Nikolaev 2019 §5.1), so the ring is sized from the participants. Repair: add <sce:participants const=\"N\"/> (or source=\"deploy\" key=\"...\"), N being the most contexts that hold a handle on one side at once."}"#,
+            ),
+            (
+                "forge/queue-full-policy-not-for-storage",
+                ValidationError::QueueFullPolicyNotForStorage {
+                    queue_name: "rx_events".into(),
+                    written: "<sce:on-full>evict-oldest</sce:on-full>".into(),
+                    storage: "segmented".into(),
+                    reason: "the oldest element sits in a segment its consumers retire, and claiming it from the producer side is a second algorithm (ADR 0157 D6)".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:84180709e46eb5b5","code":"queue/full-policy-not-for-storage","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.P","message":"queue 'rx_events': <sce:on-full>evict-oldest</sce:on-full> is not served by segmented storage: the oldest element sits in a segment its consumers retire, and claiming it from the producer side is a second algorithm (ADR 0157 D6). ADR 0157 D2: a queue is given only a row that keeps the full policy and the fullness it declares, and no segmented row keeps this one. Repair: remove it, so that a full queue refuses the push and the push keeps its element, or use <sce:bounded> storage, whose locked and sequential rings serve every policy at an exact fullness.","actual":"<sce:on-full>evict-oldest</sce:on-full>"}"#,
+            ),
+            (
+                "forge/queue-close-not-for-storage",
+                ValidationError::QueueCloseNotForStorage {
+                    queue_name: "rx_events".into(),
+                    storage: "intrusive".into(),
+                    reason: "the Vyukov push is an exchange that cannot fail, so it cannot meet a close in the word it writes (ADR 0157 D6)".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:5741f346c9755e53","code":"queue/close-not-for-storage","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.P","message":"queue 'rx_events': <sce:closable/> is not served by intrusive storage: the Vyukov push is an exchange that cannot fail, so it cannot meet a close in the word it writes (ADR 0157 D6). ADR 0157 D2: a queue that can be closed is a type of its own, whose push and pop answer that it is closed, and no intrusive row holds a close. Repair: remove <sce:closable/>, or use <sce:bounded> storage, whose locked and sequential rings hold one."}"#,
+            ),
+            (
+                "forge/queue-owner-queue-in-two-contexts",
+                ValidationError::QueueOwnerQueueInTwoContexts {
+                    queue_name: "rx_events".into(),
+                    contexts: "<sce:producers>many</sce:producers>".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:b212ec7c7b5b79b5","code":"queue/owner-queue-in-two-contexts","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.P","message":"queue 'rx_events': <sce:sharing>owner</sce:sharing> says one context runs every producer and every consumer, and <sce:producers>many</sce:producers> names more than one. ADR 0157 D2: an owner queue is served with no lock and no atomic access, so a second context would race it, and an interrupt handler is a context of its own. Repair: declare <sce:sharing>shared</sce:sharing>, or run every producer and every consumer in the one context."}"#,
             ),
             (
                 "forge/queue-deploy-limit-unresolved",
@@ -24812,6 +24909,9 @@ mod tests {
             | QueueAllocatorProgressMissing
             | QueueAllocInIsr
             | QueueParticipantsUnresolved
+            | QueueFullPolicyNotForStorage
+            | QueueCloseNotForStorage
+            | QueueOwnerQueueInTwoContexts
             // Broadcast-log (ADR 0062) refusals whose repair is the author's
             // choice and which report nothing a candidate list could hold:
             // a producer cardinality, an element that is not of a fixed size,
@@ -25861,6 +25961,9 @@ mod tests {
                 | QueueAllocatorProgressMissing
                 | QueueProgressUnreachable
                 | QueueParticipantsUnresolved
+                | QueueFullPolicyNotForStorage
+                | QueueCloseNotForStorage
+                | QueueOwnerQueueInTwoContexts
                 | QueueDeployLimitUnresolved
                 | QueueElementTypeNotAKind
                 | QueueIntrusiveLinkFieldRemoved
@@ -26168,9 +26271,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            653,
+            656,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 653 distinct variants to match the DiagnosticCode \
+             expected 656 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -27080,6 +27183,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | QueueAllocatorProgressMissing
             | QueueProgressUnreachable
             | QueueParticipantsUnresolved
+            | QueueFullPolicyNotForStorage
+            | QueueCloseNotForStorage
+            | QueueOwnerQueueInTwoContexts
             | QueueDeployLimitUnresolved
             | QueueElementTypeNotAKind
             | QueueIntrusiveLinkFieldRemoved
