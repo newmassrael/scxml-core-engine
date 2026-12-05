@@ -14773,10 +14773,45 @@ struct AppendBuffer<'a> {
     name_spelling: Option<&'a AttributeSpelling>,
     /// The buffer's type, its bound inside it.
     ty: &'a AlgorithmValueType,
-    /// The attribute that states the buffer's bound, where a refusal of that
-    /// bound is placed: the legacy `capacity` where one states it, and else
-    /// the `type` whose bracket does.
-    bound_spelling: Option<&'a AttributeSpelling>,
+    /// The legacy `capacity`, where one states the buffer's bound.
+    capacity_spelling: Option<&'a AttributeSpelling>,
+    /// The `type`, whose bracket states the bound where no `capacity` does.
+    type_spelling: Option<&'a AttributeSpelling>,
+}
+
+impl<'a> AppendBuffer<'a> {
+    /// Where the buffer's bound is written, reporting it as written
+    /// (SCE_ERROR_CONTRACT.md section 3.1.1): its `capacity` where one states
+    /// it, and else the upper part of the outermost bracket of its `type`,
+    /// the token a refusal of the bound is about. The whole `type` where its
+    /// bracket does not read back.
+    fn bound_at(&self) -> WrittenAt<'a> {
+        if self.capacity_spelling.is_some() {
+            return WrittenAt::value(self.capacity_spelling);
+        }
+        let upper = self
+            .type_spelling
+            .and_then(AttributeSpelling::decoded)
+            .and_then(|written| outer_bound_range(written.trim()));
+        match upper {
+            Some(range) => WrittenAt::piece(self.type_spelling, range),
+            None => WrittenAt::value(self.type_spelling),
+        }
+    }
+}
+
+/// The range of `ty`, a type as written and trimmed, that the upper part of
+/// its outermost bound spans: the text inside its last bracket, after a lower
+/// count `J..`, without the whitespace around it. `None` for a type that
+/// ends in no bracket.
+fn outer_bound_range(ty: &str) -> Option<std::ops::Range<usize>> {
+    let close = ty.strip_suffix(']')?.len();
+    let open = ty[..close].rfind('[')? + 1;
+    let start = open + ty[open..close].find("..").map_or(0, |at| at + 2);
+    let upper = &ty[start..close];
+    let from = start + (upper.len() - upper.trim_start().len());
+    let to = close - (upper.len() - upper.trim_end().len());
+    (from < to).then_some(from..to)
 }
 
 /// SCE byte-buffer-build (SCE_FORGE.md §4.12): every `bytes` or `list<T>`
@@ -14798,7 +14833,8 @@ fn collect_append_buffers<'a>(stmts: &'a [AlgorithmStmt], buffers: &mut Vec<Appe
                 name,
                 name_spelling: name_spelling.as_ref(),
                 ty: sce_type,
-                bound_spelling: capacity_spelling.as_ref().or(type_spelling.as_ref()),
+                capacity_spelling: capacity_spelling.as_ref(),
+                type_spelling: type_spelling.as_ref(),
             }),
             AlgorithmStmt::If {
                 then_body,
@@ -14922,7 +14958,7 @@ fn validate_byte_buffer_build(
     if let (Some(returned), Some(held)) = (returned, held) {
         if (returned.expr.is_some() || held.expr.is_some()) && returned.expr != held.expr {
             return Err(place(
-                WrittenAt::value(buffer.bound_spelling),
+                buffer.bound_at(),
                 ValidationError::BoundExprNotComparable {
                     site: format!("<sce:var name=\"{}\" type=\"{buffer_attr}\">", buffer.name),
                     value: held.upper(),
@@ -14941,7 +14977,7 @@ fn validate_byte_buffer_build(
         .expect("a buffer <sce:var> without capacity is refused when it is read");
     if capacity != rms {
         return Err(place(
-            WrittenAt::value(buffer.bound_spelling),
+            buffer.bound_at(),
             ValidationError::InvalidAttribute {
                 element: format!("<sce:var name=\"{}\" type=\"{buffer_attr}\">", buffer.name),
                 attr: "capacity".into(),
