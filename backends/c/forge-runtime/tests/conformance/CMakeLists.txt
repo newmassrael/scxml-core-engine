@@ -432,6 +432,15 @@ target_compile_options(queue_ring_runtime_test_c PRIVATE -Wall -Wextra -Wpedanti
 target_link_libraries(queue_ring_runtime_test_c PRIVATE sce_queue_host_intrinsics)
 add_test(NAME queue_ring_runtime_c COMMAND queue_ring_runtime_test_c)
 
+# The waiting order of ADR 0157 D3 (sce/forge/queue_wait.h) over the locked ring,
+# with the host's park and wake on POSIX threads. A lost wake-up hangs a waiter,
+# which the timeout turns into a failure.
+add_executable(queue_wait_runtime_test_c "${CMAKE_CURRENT_SOURCE_DIR}/queue_wait_runtime_test.c")
+target_compile_options(queue_wait_runtime_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(queue_wait_runtime_test_c PRIVATE sce_queue_host_intrinsics)
+add_test(NAME queue_wait_runtime_c COMMAND queue_wait_runtime_test_c)
+set_tests_properties(queue_wait_runtime_c PROPERTIES TIMEOUT 60)
+
 # Layer 2: the stress runs written as histories, judged by the command every
 # backend's histories are judged by. 4 Lamport capacities recorded 3 times, and 6
 # shapes recorded 25 times on each of the three queues that serve a `many` side;
