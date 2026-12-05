@@ -8082,7 +8082,9 @@ mod tests {
     /// and on no other, by the gate the generator's own list answers, and the
     /// harness of each that schedules it calls it. The C11 harness holds the
     /// map in the type a machine names for a map of the same parts and bound,
-    /// its record key written by the function that type's declaration names.
+    /// its record key written by the function that type's declaration names,
+    /// and again in that type's lent form over a run of slots it lends, and
+    /// lends the algorithm the core of whichever map holds the case.
     #[test]
     fn an_algorithm_that_holds_a_map_reaches_only_the_harnesses_that_lower_it() {
         let manifest = catalog_of(&TAKE_GENERATION_FIXTURES);
@@ -8119,7 +8121,9 @@ mod tests {
                      SchemaMapPeerPayload_t, uint64_t, 4u,",
                     "static inline void SchemaMapPeerPayload_map_key(const void *key, \
                      sce_map_sink_t *sink) {",
-                    "sce_static_map_SchemaMapPeerPayload_uint64_4_t arg0;",
+                    "sce_static_map_SchemaMapPeerPayload_uint64_4_t arg0_held;",
+                    "sce_static_map_SchemaMapPeerPayload_uint64_4_lent_t arg0_held;",
+                    "sce_map_core_t *const arg0 = &arg0_held.core;",
                 ] {
                     assert!(
                         rendered.source.contains(held),
