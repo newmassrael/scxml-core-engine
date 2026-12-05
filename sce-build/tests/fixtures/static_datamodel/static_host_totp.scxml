@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.12, §2.15; the
+  standard host features, docs/SCE_HOST_FEATURES.md, "Keys"; docs/adr/0193,
+  D8): one machine that keeps a time-based one-time password (RFC 6238) of a
+  person. The host holds the key and computes its tags; the counter, the
+  truncation, the window and the refusal of a used step are the machine's.
+
+  `totp.enrol` (schema_totp_enrolment.scxml) hands it the shared secret, held
+  in `enrolment`, a field its schema marks secret as the request's
+  `material` is. The machine imports it into its host's key ring as an
+  HMAC-SHA-1 key, keeps the id the host answers, and clears the secret as it
+  leaves the state that handed it on.
+
+  `totp.attempt` (schema_totp_attempt.scxml) hands it a code. The machine
+  reads its host's clock, takes the step of the time, T = floor(utc_ms /
+  30000), and for T - 1, T and T + 1 in turn asks its host for the tag of the
+  step as 8 bytes (algorithm_totp_counter.scxml) under the key, truncates it
+  (algorithm_hotp_truncate.scxml) and takes the eight digits the appendix of
+  RFC 6238 prints. The first step whose code equals the attempt decides: the
+  code is accepted when the step is past the last one accepted, and used when
+  it is not. A code of no step of the three is rejected.
+
+    outcome    `done` when the host answered every request, the failure code
+               (`unavailable`, `unknown_key`) when an answer is a failure,
+               `refused` when it declined to start one
+    key_id     the id of the imported key
+    verdict    `accepted`, `used` or `rejected`: the last attempt's
+    next_step  the first step whose code the machine still accepts, 0 before
+               it accepted any
+
+  The import is served by the Rust reference host alone (docs/adr/0193, D7),
+  and a build for any other lane refuses this machine on its first
+  `<invoke>`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="static_host_totp">
+  <sce:import kind="event-schema" src="sce:std/host/key_import_request.scxml" as="KeyImportRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/key_import_result.scxml" as="KeyImportResult"/>
+  <sce:import kind="enum" src="sce:std/host/key_algorithm.scxml" as="KeyAlgorithm"/>
+  <sce:import kind="event-schema" src="sce:std/host/clock_now_result.scxml" as="ClockNowResult"/>
+  <sce:import kind="event-schema" src="sce:std/host/mac_request.scxml" as="MacRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/mac_result.scxml" as="MacResult"/>
+  <sce:import kind="event-schema" src="schema_totp_enrolment.scxml" as="Enrolment"/>
+  <sce:import kind="event-schema" src="schema_totp_attempt.scxml" as="Attempt"/>
+  <sce:import kind="algorithm" src="algorithm_totp_counter.scxml" as="TotpCounter"/>
+  <sce:import kind="algorithm" src="algorithm_hotp_truncate.scxml" as="HotpTruncate"/>
+  <datamodel>
+    <!-- The secret to import, until the import has started. -->
+    <data id="enrolment" sce:type="record:Enrolment">
+      <sce:set name="seed" expr="''"/>
+    </data>
+    <data id="key_algorithm" sce:type="enum:KeyAlgorithm" expr="KeyAlgorithm.hmac_sha1"/>
+    <data id="key_label" sce:type="string[64]" expr="'totp'"/>
+    <!-- The attempt being judged: its code, the step of the time it was
+         given at, the step probed, its counter, its tag and its code. -->
+    <data id="attempt_code" sce:type="uint32" expr="0"/>
+    <data id="now_step" sce:type="uint64" expr="0"/>
+    <data id="probe" sce:type="uint64" expr="0"/>
+    <data id="counter" sce:type="bytes[8]" expr="''"/>
+    <data id="tag" sce:type="bytes[32]" expr="''"/>
+    <data id="computed" sce:type="uint32" expr="0"/>
+    <!-- What the machine publishes. -->
+    <data id="outcome" sce:type="string[24]" expr="''" sce:direction="out"/>
+    <data id="key_id" sce:type="string[64]" expr="''" sce:direction="out"/>
+    <data id="verdict" sce:type="string[16]" expr="''" sce:direction="out"/>
+    <data id="next_step" sce:type="uint64" expr="0" sce:direction="out"/>
+  </datamodel>
+
+  <state id="idle">
+    <transition event="totp.enrol" target="importing">
+      <assign location="enrolment" expr="_event.data"/>
+    </transition>
+    <transition event="totp.attempt" target="reading">
+      <assign location="attempt_code" expr="_event.data.code"/>
+      <assign location="verdict" expr="''"/>
+    </transition>
+  </state>
+
+  <state id="importing">
+    <onexit>
+      <assign location="enrolment.seed" expr="''"/>
+    </onexit>
+    <invoke type="sce-host-key-import" id="enrol_key" sce:request="KeyImportRequest" sce:result="KeyImportResult">
+      <param name="algorithm" expr="key_algorithm"/>
+      <param name="material" expr="enrolment.seed"/>
+      <param name="label" expr="key_label"/>
+    </invoke>
+    <transition event="done.invoke.enrol_key" cond="_event.data.error === ''" target="idle">
+      <assign location="key_id" expr="_event.data.key_id"/>
+      <assign location="outcome" expr="'done'"/>
+    </transition>
+    <transition event="done.invoke.enrol_key" target="idle">
+      <assign location="outcome" expr="_event.data.error"/>
+    </transition>
+    <transition event="error.execution" target="idle">
+      <assign location="outcome" expr="'refused'"/>
+    </transition>
+  </state>
+
+  <state id="reading">
+    <invoke type="sce-host-clock-now" id="now" sce:result="ClockNowResult"/>
+    <!-- A time before 1970 is no step: the store of a negative quotient into
+         the unsigned step fails, and error.execution says so. -->
+    <transition event="done.invoke.now" cond="_event.data.error === ''" target="tagging">
+      <assign location="now_step" expr="_event.data.utc_ms / 30000"/>
+      <assign location="probe" expr="now_step &gt; 0 ? now_step - 1 : 0"/>
+    </transition>
+    <transition event="done.invoke.now" target="idle">
+      <assign location="outcome" expr="_event.data.error"/>
+    </transition>
+    <transition event="error.execution" target="idle">
+      <assign location="outcome" expr="'refused'"/>
+    </transition>
+  </state>
+
+  <state id="tagging">
+    <onentry>
+      <assign location="counter" expr="TotpCounter(probe)"/>
+    </onentry>
+    <invoke type="sce-host-mac" id="mac" sce:request="MacRequest" sce:result="MacResult">
+      <param name="key_id" expr="key_id"/>
+      <param name="message" expr="counter"/>
+    </invoke>
+    <transition event="done.invoke.mac" cond="_event.data.error === ''" target="judging">
+      <assign location="tag" expr="_event.data.tag"/>
+      <assign location="computed" expr="HotpTruncate(tag) % 100000000"/>
+    </transition>
+    <transition event="done.invoke.mac" target="idle">
+      <assign location="outcome" expr="_event.data.error"/>
+    </transition>
+    <transition event="error.execution" target="idle">
+      <assign location="outcome" expr="'refused'"/>
+    </transition>
+  </state>
+
+  <state id="judging">
+    <transition cond="computed === attempt_code &amp;&amp; probe &gt;= next_step" target="idle">
+      <assign location="next_step" expr="probe + 1"/>
+      <assign location="verdict" expr="'accepted'"/>
+      <assign location="outcome" expr="'done'"/>
+    </transition>
+    <transition cond="computed === attempt_code" target="idle">
+      <assign location="verdict" expr="'used'"/>
+      <assign location="outcome" expr="'done'"/>
+    </transition>
+    <transition cond="probe &lt;= now_step" target="tagging">
+      <assign location="probe" expr="probe + 1"/>
+    </transition>
+    <transition target="idle">
+      <assign location="verdict" expr="'rejected'"/>
+      <assign location="outcome" expr="'done'"/>
+    </transition>
+  </state>
+</scxml>

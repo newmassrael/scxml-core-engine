@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The message of a time-based code's tag (RFC 6238 section 4; RFC 4226
+  section 5.2): the time step as 8 bytes, the most significant first.
+
+  Every byte is the step shifted right by a multiple of 8 below 64 and held to
+  its low 8 bits, so every shift count is proved at least 0 and every byte
+  proved within a uint8; the document declares no failure of its own.
+
+  Vectors (RFC 6238 Appendix B): step 1 -> 00 00 00 00 00 00 00 01 ·
+  step 37037036 -> 00 00 00 00 02 35 23 EC.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="totp_counter" version="1.0">
+  <sce:signature>
+    <sce:param name="step" type="uint64"/>
+    <sce:return type="bytes[8]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="bytes[8]"/>
+    <sce:var name="k" type="uint32" init="0"/>
+    <sce:while cond="k &lt; 8">
+      <sce:var name="b" type="uint8" init="(step &gt;&gt; (56 - 8 * k)) &amp; 255"/>
+      <sce:append target="out" expr="b"/>
+      <sce:assign target="k" expr="k + 1"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

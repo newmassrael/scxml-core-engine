@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The shared secret `static_host_totp.scxml` imports into its host's key ring
+  (docs/adr/0193, D8 item 1): the event that hands the machine the bytes,
+  marked secret as the request it hands them to is, and bounded as that
+  request's `material`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_totp_enrolment"
+       sce:event-name="totp.enrol">
+  <datamodel>
+    <data id="seed" sce:type="bytes[64]" sce:direction="in" sce:sensitivity="secret"/>
+  </datamodel>
+</scxml>
