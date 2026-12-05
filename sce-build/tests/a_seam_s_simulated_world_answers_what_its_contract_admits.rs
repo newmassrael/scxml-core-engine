@@ -78,9 +78,9 @@ fn probe(body: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 /// Red if the simulated world reads `transmit` otherwise than the harness's
-/// world does: its postcondition is the condition the harness assumes,
-/// translated once (`seam_world`), and its precondition and named fields
-/// are the harness's too.
+/// world does: its postcondition is the conjunction of the conditions the
+/// harness assumes, translated once (`seam_world`), and its precondition and
+/// named fields are the harness's too.
 #[test]
 fn the_simulated_world_of_link_tx_keeps_the_answers_the_harness_assumes() {
     let simulated = sim_world(&link_tx()).expect("link_tx has a simulated world");
@@ -98,19 +98,34 @@ fn the_simulated_world_of_link_tx_keeps_the_answers_the_harness_assumes() {
     .map_err(|e| e.error.to_string())
     .expect("link_tx has a harness")
     .expect("link_tx is a seam");
-    let assumed = harness
+    // The harness's world's `transmit`, up to the end of its body.
+    let transmit = harness
+        .split_once("for HarnessWorld {")
+        .and_then(|(_, world)| world.split_once("    fn transmit("))
+        .and_then(|(_, call)| call.split_once("\n    }\n"))
+        .map(|(body, _)| body)
+        .expect("the harness's world calls transmit");
+    let assumed: Vec<&str> = transmit
         .lines()
-        .find_map(|line| {
+        .filter_map(|line| {
             line.trim()
-                .strip_prefix("kani::assume((if (result == tx_result::TxResult::Sent)")
-                .map(|_| line.trim())
+                .strip_prefix("kani::assume(")
+                .and_then(|rest| rest.strip_suffix(");"))
         })
-        .expect("the harness's world assumes what transmit ensures");
-    let condition = assumed
-        .strip_prefix("kani::assume(")
-        .and_then(|rest| rest.strip_suffix(");"))
-        .expect("an assumption of one condition");
-    let kept = format!("        if ({condition}) {{");
+        .collect();
+    assert_eq!(
+        assumed.len(),
+        2,
+        "the harness's world assumes each clause transmit ensures:\n{transmit}"
+    );
+    let kept = format!(
+        "        if {} {{",
+        assumed
+            .iter()
+            .map(|condition| format!("({condition})"))
+            .collect::<Vec<_>>()
+            .join(" && ")
+    );
     holds(&simulated, &[kept.as_str()]);
     holds(
         &simulated,
@@ -122,19 +137,23 @@ fn the_simulated_world_of_link_tx_keeps_the_answers_the_harness_assumes() {
             "pub const SIM_BYTE_VALUES: [u8; 2] = [0, 1];",
             "pub const SIM_MAX_BYTES_LENGTH: usize = 2;",
             "pub struct LinkTxSimWorldState {",
-            "    pub sent: LinkTxBytes64,",
-            "            sent: LinkTxBytes64::new(),",
+            "    pub sent: LinkTxBytesFrameMax,",
+            "    pub frames: u64,",
+            "            sent: LinkTxBytesFrameMax::new(),",
+            "            frames: 0,",
             "impl<C> LinkTxWorld for LinkTxSimWorld<C>",
             "    type FrameBuffer = FrameBufferHandle;",
-            "    fn transmit(&mut self, bytes: &LinkTxBytes64) -> tx_result::TxResult {",
+            "    fn transmit(&mut self, bytes: &LinkTxBytesFrameMax) -> tx_result::TxResult {",
             "        let old = self.state.clone();",
             "        for result in sim_among::<tx_result::TxResult>(&[]) {",
-            "        for chosen_sent in sim_among::<LinkTxBytes64>(&[bytes.clone(), old.sent.clone()]) {",
+            "        for chosen_sent in sim_among::<LinkTxBytesFrameMax>(&[bytes.clone(), old.sent.clone()]) {",
             "        self.state.sent = chosen_sent;",
             r#"            text.push_str("\"result\": ");"#,
             "            SimAnswer::write(&result, &mut text);",
             r#"            text.push_str(", \"sent\": ");"#,
             "            SimAnswer::write(&self.state.sent, &mut text);",
+            r#"            text.push_str(", \"frames\": ");"#,
+            "            SimAnswer::write(&self.state.frames, &mut text);",
             "            answers.push((text, result.clone(), self.state.clone()));",
             "        let at = (self.choose)(SIM_MODULE, \"transmit\", &offered);",
             "        self.state = answer.2;",
