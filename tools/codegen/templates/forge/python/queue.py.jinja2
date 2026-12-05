@@ -11,6 +11,15 @@
 # SCE Protocol-Synthesis RFC §synth-5-P queue — a first-in first-out queue
 # that hands elements from one thread to another. The document states the
 # contract (element type, {{ producers }} producer(s), {{ consumers }} consumer(s),
+{% if ring_row and runtime_type == "SequentialRing" %}
+# `{{ declared_progress }}`) and names no algorithm; the queue is one thread's
+# (`<sce:sharing>owner</sce:sharing>`), so it is the {{ algorithm }}, which takes
+# no lock (ADR 0157 D3).
+#
+# Push is {{ push_progress }}, pop is {{ pop_progress }}. Keeping the queue in the thread
+# that owns it is the owner's.
+#
+{% else %}
 # `{{ declared_progress }}`) and names no algorithm; Python has no
 # compare-and-swap primitive, so the queue is {{ algorithm }}.
 #
@@ -18,6 +27,7 @@
 # the lock stops the others, which is why a document that declares more is
 # refused for this backend (`queue/progress-unreachable-on-backend`).
 #
+{% endif %}
 {% if segmented %}
 # The queue is segmented (`<sce:segmented segment="{{ segment }}" allocator-progress="{{ allocator_progress }}"/>`):
 # it grows by segments of {{ segment }} element(s) taken from a SegmentAllocator the
@@ -36,6 +46,37 @@
 #                            element stays with the caller
 #   try_pop() -> Optional[T]    None when the queue is empty
 #   segment
+{% elif ring_row %}
+{% if on_full == "refuse" %}
+# A push into the full queue answers RingPush.FULL and hands its element back.
+{% elif on_full == "drop-newest" %}
+# A push into the full queue answers RingPush.DROPPED, hands its element back and
+# counts it lost.
+{% else %}
+# A push into the full queue evicts the oldest element, answers RingPush.EVICTED
+# with it and counts it lost.
+{% endif %}
+{% if closable %}
+# A closed queue answers every push RingPush.CLOSED with its element, and
+# delivers what it held before a pop answers RingPop.CLOSED.
+{% else %}
+# The queue has no close: no push answers RingPush.CLOSED and no pop RingPop.CLOSED.
+{% endif %}
+# Nothing the queue does not deliver is dropped by it: it goes back to the push.
+#
+# Operations (from `{{ runtime_type }}`):
+#   new_{{ snake }}() / new_{{ snake }}_over(slots, c)  the queue, over its own
+#                            CAPACITY slots or over slots the caller lends
+#   try_push(v) -> (RingPush, handed back)
+#   try_pop() -> (RingPop, popped)
+{% if closable %}
+#   close()
+{% endif %}
+{% if on_full != "refuse" %}
+#   lost()                   how many elements the queue has lost
+{% endif %}
+#   drain() -> list          every element still held, oldest first
+#   capacity
 {% else %}
 # Operations (from `Queue`):
 #   producer() / consumer()  a handle, or None when every place of that side
@@ -51,6 +92,10 @@ from __future__ import annotations
 from typing import Final, Optional
 
 from sce_forge_runtime.queue import Progress, SegmentAllocator, {{ runtime_type }}
+{% elif ring_row %}
+from typing import Final, Optional
+
+from sce_forge_runtime.queue import {{ runtime_type }}, OnFull
 {% else %}
 from typing import Final
 
@@ -73,6 +118,15 @@ ALLOCATOR_PROGRESS_WORD: Final[str] = "{{ allocator_progress }}"
 # The most elements the queue holds (`<sce:bounded>`).
 CAPACITY: Final[int] = {{ capacity }}
 {% endif %}
+{% if ring_row %}
+
+# What a push into the full queue does (`<sce:on-full>`).
+ON_FULL: Final[OnFull] = OnFull.{{ on_full_enumerator }}
+# ON_FULL as the document spells it.
+ON_FULL_WORD: Final[str] = "{{ on_full }}"
+# Whether the queue has a close (`<sce:closable/>`).
+CLOSABLE: Final[bool] = {{ "True" if closable else "False" }}
+{% else %}
 {% if participants %}
 
 # The most threads that hold a handle on a side that is `many` at the same time
@@ -83,6 +137,7 @@ PARTICIPANTS: Final[int] = {{ participants }}
 # How many handles of each side may be held at once.
 PRODUCER_PLACES: Final[int] = {{ 1 if producers == "one" else "PARTICIPANTS" }}
 CONSUMER_PLACES: Final[int] = {{ 1 if consumers == "one" else "PARTICIPANTS" }}
+{% endif %}
 
 # What the document requires of push and pop (`<sce:progress>`).
 DECLARED_PROGRESS: Final[str] = "{{ declared_progress }}"
@@ -93,7 +148,22 @@ POP_PROGRESS: Final[str] = "{{ pop_progress }}"
 # The algorithm this backend gave the contract.
 ALGORITHM: Final[str] = "{{ algorithm }}"
 
-{% if segmented %}
+{% if ring_row %}
+# The queue. Its storage is one list, allocated when the queue is built or lent by
+# its caller, and never again; an element that has left it is not referenced by it.
+{{ pascal }} = {{ runtime_type }}[{{ element_pascal }}]
+
+
+def new_{{ snake }}() -> {{ pascal }}:
+    """An empty queue of ``CAPACITY`` elements."""
+    return {{ runtime_type }}(CAPACITY, ON_FULL)
+
+
+def new_{{ snake }}_over(slots: list[Optional[{{ element_pascal }}]], capacity: int) -> {{ pascal }}:
+    """An empty queue over the slots its caller lends, holding up to ``capacity``
+    elements. Raises ``ValueError`` for a capacity outside one to ``len(slots)``."""
+    return {{ runtime_type }}(capacity, ON_FULL, slots=slots)
+{% elif segmented %}
 # The queue. It grows by segments the allocator gives; an element that has left
 # it is not referenced by it, and a segment it has left is the collector's.
 {{ pascal }} = {{ runtime_type }}[{{ element_pascal }}]

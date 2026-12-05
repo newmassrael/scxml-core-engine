@@ -21,11 +21,16 @@ import weakref
 import _sce_codegen
 from sce_forge_runtime.queue import (
     Consumer,
+    LockedRing,
+    OnFull,
     Producer,
     Progress,
     PushStatus,
     Queue,
+    RingPop,
+    RingPush,
     SegmentedQueue,
+    SequentialRing,
 )
 
 CONTRACT = _sce_codegen.REPO_ROOT / "tests" / "forge" / "conformance" / "queue_contract.json"
@@ -425,6 +430,142 @@ class TestThreads(unittest.TestCase):
                 sum(row[p] for row in counts),
                 f"every element of producer {p} arrived exactly once",
             )
+
+
+
+class _RingTables:
+    """Both rings of ADR 0157 D3, so each row of D1's table is checked on both."""
+
+    @staticmethod
+    def each(capacity: int, on_full: OnFull) -> list[object]:
+        return [SequentialRing(capacity, on_full), LockedRing(capacity, on_full)]
+
+
+def _push_all(test: unittest.TestCase, ring: object, *values: int) -> None:
+    for value in values:
+        test.assertEqual((RingPush.PUSHED, None), ring.try_push(value), f"push {value} into a queue with room")  # type: ignore[attr-defined]
+
+
+def _pop_all(ring: object) -> list[int]:
+    popped = []
+    while True:
+        answer, value = ring.try_pop()  # type: ignore[attr-defined]
+        if answer is not RingPop.POPPED:
+            return popped
+        popped.append(value)
+
+
+class TestRings(unittest.TestCase):
+    """The table of ADR 0157 D1 as the two rings of D3 run it."""
+
+    def test_a_refusing_ring_hands_the_value_back_when_full(self) -> None:
+        for ring in _RingTables.each(2, OnFull.REFUSE):
+            with self.subTest(ring=type(ring).__name__):
+                _push_all(self, ring, 1, 2)
+                self.assertEqual((RingPush.FULL, 3), ring.try_push(3))
+                self.assertEqual(0, ring.lost())
+                self.assertEqual([1, 2], _pop_all(ring))
+
+    def test_a_dropping_ring_hands_the_new_value_back_and_counts_it(self) -> None:
+        for ring in _RingTables.each(2, OnFull.DROP_NEWEST):
+            with self.subTest(ring=type(ring).__name__):
+                _push_all(self, ring, 1, 2)
+                self.assertEqual((RingPush.DROPPED, 3), ring.try_push(3))
+                self.assertEqual(1, ring.lost())
+                self.assertEqual([1, 2], _pop_all(ring))
+
+    def test_an_evicting_ring_hands_the_oldest_back_and_counts_it(self) -> None:
+        for ring in _RingTables.each(2, OnFull.EVICT_OLDEST):
+            with self.subTest(ring=type(ring).__name__):
+                _push_all(self, ring, 1, 2)
+                for value in range(3, 12):
+                    self.assertEqual((RingPush.EVICTED, value - 2), ring.try_push(value), f"push {value}")
+                self.assertEqual(9, ring.lost())
+                self.assertEqual([10, 11], _pop_all(ring))
+
+    def test_an_evicting_ring_over_lent_slots_wraps_at_its_capacity(self) -> None:
+        ring: LockedRing[int] = LockedRing(2, OnFull.EVICT_OLDEST, slots=[None] * 4)
+        _push_all(self, ring, 1, 2)
+        for value in range(3, 10):
+            self.assertEqual((RingPush.EVICTED, value - 2), ring.try_push(value), f"push {value}")
+        self.assertEqual([8, 9], _pop_all(ring))
+
+    def test_a_closed_ring_delivers_what_it_held_and_then_answers_closed(self) -> None:
+        for ring in _RingTables.each(3, OnFull.REFUSE):
+            with self.subTest(ring=type(ring).__name__):
+                _push_all(self, ring, 1, 2)
+                ring.close()
+                ring.close()
+                self.assertEqual((RingPush.CLOSED, 3), ring.try_push(3))
+                self.assertEqual((RingPop.POPPED, 1), ring.try_pop())
+                self.assertEqual((RingPop.POPPED, 2), ring.try_pop())
+                self.assertEqual((RingPop.CLOSED, None), ring.try_pop())
+                self.assertEqual((RingPop.CLOSED, None), ring.try_pop())
+
+    def test_an_open_ring_that_holds_nothing_answers_empty(self) -> None:
+        for ring in _RingTables.each(1, OnFull.REFUSE):
+            with self.subTest(ring=type(ring).__name__):
+                self.assertEqual((RingPop.EMPTY, None), ring.try_pop())
+
+    def test_a_drain_hands_back_what_the_ring_held_oldest_first(self) -> None:
+        for ring in _RingTables.each(3, OnFull.EVICT_OLDEST):
+            with self.subTest(ring=type(ring).__name__):
+                _push_all(self, ring, 1, 2, 3)
+                self.assertEqual((RingPush.EVICTED, 1), ring.try_push(4))
+                self.assertEqual([2, 3, 4], ring.drain())
+                self.assertEqual((RingPop.EMPTY, None), ring.try_pop())
+
+    def test_a_capacity_outside_the_slots_is_refused(self) -> None:
+        for capacity in (0, 3):
+            with self.subTest(capacity=capacity):
+                with self.assertRaises(ValueError):
+                    SequentialRing(capacity, OnFull.REFUSE, slots=[None] * 2)
+                with self.assertRaises(ValueError):
+                    LockedRing(capacity, OnFull.REFUSE, slots=[None] * 2)
+        with self.assertRaises(ValueError):
+            LockedRing(0, OnFull.REFUSE)
+
+    def test_the_loss_count_saturates(self) -> None:
+        ring: SequentialRing[int] = SequentialRing(1, OnFull.DROP_NEWEST)
+        ring._table.lost = (1 << 64) - 2
+        for value in range(3):
+            ring.try_push(value)
+        self.assertEqual((1 << 64) - 1, ring.lost())
+
+    def test_the_locked_ring_gives_every_value_one_owner_on_many_threads(self) -> None:
+        producers, per_producer = 3, 2000
+        ring: LockedRing[int] = LockedRing(2, OnFull.EVICT_OLDEST)
+        evicted: list[list[int]] = [[] for _ in range(producers)]
+        popped: list[int] = []
+
+        def produce(who: int) -> None:
+            for k in range(per_producer):
+                answer, back = ring.try_push(who * per_producer + k)
+                if answer is RingPush.EVICTED:
+                    evicted[who].append(back)  # type: ignore[arg-type]
+                elif answer is not RingPush.PUSHED:
+                    raise AssertionError(f"an open evicting queue answered {answer}")
+
+        def consume() -> None:
+            while True:
+                answer, value = ring.try_pop()
+                if answer is RingPop.POPPED:
+                    popped.append(value)  # type: ignore[arg-type]
+                elif answer is RingPop.CLOSED:
+                    return
+
+        pushing = [threading.Thread(target=produce, args=(who,)) for who in range(producers)]
+        consumer = threading.Thread(target=consume)
+        for thread in [*pushing, consumer]:
+            thread.start()
+        for thread in pushing:
+            thread.join(DEADLINE_SECONDS)
+        lost = ring.lost()
+        ring.close()
+        consumer.join(DEADLINE_SECONDS)
+        owners = popped + ring.drain() + [value for mine in evicted for value in mine]
+        self.assertEqual(sum(len(mine) for mine in evicted), lost, "lost counts every eviction")
+        self.assertEqual(list(range(producers * per_producer)), sorted(owners), "every value has one owner")
 
 
 if __name__ == "__main__":

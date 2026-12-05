@@ -11,8 +11,9 @@
 # it defines is used: a rename in the runtime, or a constant the template
 # computes wrongly, fails the import or an assertion.
 #
-# Python gives every queue the progress `blocking` (one ring under one lock), so
-# the documents here declare it. They are derived from the conformance fixtures
+# Python gives every shared queue the progress `blocking` (one ring under one
+# lock), so the documents here declare it; the sequential ring of a queue one
+# thread owns takes no lock and is the exception (TestGeneratedRings). They are derived from the conformance fixtures
 # that every other backend compiles, which declare `wait-free` and `lock-free`;
 # deriving them keeps one set of documents in the tree, and the fixtures
 # themselves are what the refusal test hands the generator unchanged.
@@ -28,12 +29,23 @@ import unittest
 from pathlib import Path
 
 import _sce_codegen
-from sce_forge_runtime.queue import Progress, PushStatus, Queue, SegmentedQueue
+from sce_forge_runtime.queue import (
+    LockedRing,
+    OnFull,
+    Progress,
+    PushStatus,
+    Queue,
+    RingPop,
+    RingPush,
+    SegmentedQueue,
+    SequentialRing,
+)
 from test_queue_runtime import BudgetAllocator
 
 REPO_ROOT = _sce_codegen.REPO_ROOT
 RESOURCE_DIR = REPO_ROOT / "tests" / "forge" / "resources"
 PACKAGE = "_queue_generated"
+RING_PACKAGE = "_queue_generated_rings"
 
 
 def _generate(codegen: Path, document: Path, out_dir: Path) -> subprocess.CompletedProcess[str]:
@@ -193,6 +205,95 @@ class TestGeneratedQueues(unittest.TestCase):
                 self.assertNotEqual(0, done.returncode, "the document is valid, and refused for this backend")
                 self.assertIn("cannot be met on the python backend", done.stderr)
                 self.assertIn(f"<sce:progress>{declared}</sce:progress>", done.stderr)
+
+
+
+class TestGeneratedRings(unittest.TestCase):
+    """The rings of ADR 0157 D3 as generated modules: the locked ring of a queue
+    many threads push into, which evicts its oldest and can be closed
+    (queue_conformance_locked.scxml), and the sequential ring of a queue one
+    thread owns, which drops the newest and is ``wait-free`` here too, since it
+    takes no lock (queue_conformance_sequential.scxml). Both documents are the
+    ones every backend compiles, unchanged."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.codegen = _sce_codegen.require()
+        cls._tmp = tempfile.TemporaryDirectory()
+        out = Path(cls._tmp.name) / "out"
+        out.mkdir()
+        for name in ("queue_conformance_event", "queue_conformance_locked", "queue_conformance_sequential"):
+            done = _generate(cls.codegen, RESOURCE_DIR / f"{name}.scxml", out)
+            assert done.returncode == 0, f"{name}: {done.stderr}"
+        package = types.ModuleType(RING_PACKAGE)
+        package.__path__ = [str(out)]
+        sys.modules[RING_PACKAGE] = package
+        cls.event = _load("queue_conformance_event", out / "queue_conformance_event.py", package)
+        cls.locked = _load("queue_conformance_locked", out / "queue_conformance_locked.py", package)
+        cls.sequential = _load("queue_conformance_sequential", out / "queue_conformance_sequential.py", package)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def _event(self, sensor: int, value: int) -> object:
+        return self.event.QueueConformanceEvent(sensor_id=sensor, value=value)
+
+    def test_the_locked_ring_module_states_what_the_document_required_and_what_it_gives(self) -> None:
+        module = self.locked
+        self.assertEqual(4, module.CAPACITY)
+        self.assertIs(OnFull.EVICT_OLDEST, module.ON_FULL)
+        self.assertEqual("evict-oldest", module.ON_FULL_WORD)
+        self.assertTrue(module.CLOSABLE)
+        self.assertEqual(("blocking", "blocking"), (module.PUSH_PROGRESS, module.POP_PROGRESS))
+        self.assertIn("locked", module.ALGORITHM)
+        queue = module.new_queue_conformance_locked()
+        self.assertIsInstance(queue, LockedRing)
+        self.assertEqual(module.CAPACITY, queue.capacity)
+
+    def test_the_locked_ring_evicts_the_oldest_and_delivers_what_it_held_after_the_close(self) -> None:
+        queue = self.locked.new_queue_conformance_locked()
+        for i in range(self.locked.CAPACITY):
+            self.assertIs(RingPush.PUSHED, queue.try_push(self._event(1, i))[0], f"push {i}")
+        answer, oldest = queue.try_push(self._event(1, 50))
+        self.assertIs(RingPush.EVICTED, answer)
+        self.assertEqual(0, oldest.value, "the oldest is handed back")
+        self.assertEqual(1, queue.lost())
+        queue.close()
+        answer, back = queue.try_push(self._event(9, 99))
+        self.assertEqual((RingPush.CLOSED, 99), (answer, back.value))
+        for want in (1, 2, 3, 50):
+            answer, got = queue.try_pop()
+            self.assertEqual((RingPop.POPPED, want), (answer, got.value))
+        self.assertEqual((RingPop.CLOSED, None), queue.try_pop())
+
+    def test_the_locked_ring_runs_over_slots_its_caller_lends(self) -> None:
+        lent: list[object] = [None] * 2
+        with self.assertRaises(ValueError):
+            self.locked.new_queue_conformance_locked_over(lent, 3)
+        queue = self.locked.new_queue_conformance_locked_over(lent, 2)
+        self.assertEqual(2, queue.capacity)
+        for i in range(3):
+            queue.try_push(self._event(2, i))
+        self.assertEqual([1, 2], [event.value for event in queue.drain()], "the two newest")
+
+    def test_the_sequential_ring_drops_the_newest_and_is_wait_free(self) -> None:
+        module = self.sequential
+        self.assertEqual(3, module.CAPACITY)
+        self.assertIs(OnFull.DROP_NEWEST, module.ON_FULL)
+        self.assertFalse(module.CLOSABLE)
+        self.assertEqual(("wait-free", "wait-free"), (module.PUSH_PROGRESS, module.POP_PROGRESS))
+        queue = module.new_queue_conformance_sequential()
+        self.assertIsInstance(queue, SequentialRing)
+        for i in range(module.CAPACITY):
+            self.assertIs(RingPush.PUSHED, queue.try_push(self._event(3, i))[0], f"push {i}")
+        answer, back = queue.try_push(self._event(3, 77))
+        self.assertEqual((RingPush.DROPPED, 77), (answer, back.value))
+        self.assertEqual(1, queue.lost())
+        for i in range(module.CAPACITY):
+            answer, got = queue.try_pop()
+            self.assertEqual((RingPop.POPPED, i), (answer, got.value))
+        self.assertEqual((RingPop.EMPTY, None), queue.try_pop())
 
 
 if __name__ == "__main__":

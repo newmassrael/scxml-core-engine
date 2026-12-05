@@ -36278,6 +36278,17 @@ fn render_queue_python(
         push_progress => inputs.push_progress,
         pop_progress => inputs.pop_progress,
         algorithm => inputs.algorithm,
+        // A ring of ADR 0157 D3 is the runtime's `SequentialRing` or `LockedRing`,
+        // built with the document's full policy; it has no handles, and its push
+        // and pop answer the runtime's `RingPush` and `RingPop` (ADR 0157 D1).
+        ring_row => matches!(inputs.runtime_type, "SequentialRing" | "LockedRing"),
+        on_full => m.on_full.word(),
+        on_full_enumerator => match m.on_full {
+            crate::forge::model::QueueOnFull::Refuse => "REFUSE",
+            crate::forge::model::QueueOnFull::DropNewest => "DROP_NEWEST",
+            crate::forge::model::QueueOnFull::EvictOldest => "EVICT_OLDEST",
+        },
+        closable => m.closable,
         runtime_dep => "sce_forge_runtime.queue",
     };
     tmpl.render(ctx).map_err(|e| {
