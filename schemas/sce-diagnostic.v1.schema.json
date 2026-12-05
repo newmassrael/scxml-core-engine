@@ -679,7 +679,8 @@
         "validation/migration-not-total",
         "validation/migration-type-change",
         "validation/migration-shape-unreadable",
-        "validation/migration-chain-broken"
+        "validation/migration-chain-broken",
+        "validation/host-handle-scope"
       ]
     },
     "stage": {

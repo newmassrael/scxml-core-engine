@@ -3659,6 +3659,7 @@ fn parse_statechart(
                 });
                 driver_order += 1;
             }
+            Some("host-handle") => m.host_handles.push(parse_host_handle(&w, line.number)?),
             Some("context") => {
                 let mut c = crate::model::ContextObject {
                     id: undo(w.get(1).copied().unwrap_or(""), line.number)?,
@@ -3708,6 +3709,39 @@ fn parse_statechart(
         }
     }
     Ok(m)
+}
+
+/// `host-handle <kind> capacity <n> [scope <k>] released <e>
+/// [delivery-ended <e>]`, one kind of handle the host holds (docs/adr/0111,
+/// D3), its words `w`.
+fn parse_host_handle(w: &[&str], line: usize) -> Result<crate::model::HostHandleKind, ParseError> {
+    let mut h = crate::model::HostHandleKind {
+        kind: undo(w.get(1).copied().unwrap_or(""), line)?,
+        ..Default::default()
+    };
+    let mut i = 2;
+    while i < w.len() {
+        let value = w.get(i + 1).copied().unwrap_or("");
+        match w[i] {
+            "capacity" => {
+                h.capacity = value.parse().map_err(|_| ParseError {
+                    line,
+                    why: format!("`{value}` is not the capacity of a host handle"),
+                })?
+            }
+            "scope" => h.scope = Some(undo(value, line)?),
+            "released" => h.released = undo(value, line)?,
+            "delivery-ended" => h.delivery_ended = Some(undo(value, line)?),
+            other => {
+                return Err(ParseError {
+                    line,
+                    why: format!("`{other}` is not a host-handle clause"),
+                })
+            }
+        }
+        i += 2;
+    }
+    Ok(h)
 }
 
 /// The type that opens `text`, as the one type grammar spells it, and the

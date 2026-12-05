@@ -6419,6 +6419,19 @@ pub enum ValidationError {
     /// document writes it. Wire code: `validation/migration-chain-broken`.
     #[error("<sce:migration>: {detail}")]
     MigrationChainBroken { path: String, detail: String },
+
+    /// A `<sce:host-handle>` whose `scope` names no kind the document
+    /// declares, or whose scopes lead back to a kind already on the way
+    /// (docs/adr/0111, D3): each handle of a kind with a scope is taken in a
+    /// handle of the scope's kind, so the scopes form a tree. `kind` is the
+    /// declaration refused, `scope` its `scope` as written, and `detail`
+    /// which of the two it is. Wire code: `validation/host-handle-scope`.
+    #[error("<sce:host-handle kind=\"{kind}\" scope=\"{scope}\">: {detail}")]
+    HostHandleScope {
+        kind: String,
+        scope: String,
+        detail: String,
+    },
 }
 
 /// [`ValidationError::ReservedCodeIdentifier`]'s message. Names the spelling

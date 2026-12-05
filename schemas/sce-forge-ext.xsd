@@ -3583,6 +3583,38 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- docs/adr/0111, D3: one kind of handle the host holds of what the
+       machine keeps for it, a direct child of the `<scxml>` root. The
+       machine's door keeps a table of `capacity` entries for the kind; the
+       host's release of a handle posts `released`, and the end of its
+       delivery posts `delivery-ended`, each with the record
+       sce:std/host/handle_end.scxml. A kind with a `scope` is taken in a
+       handle of the scope's kind, and the end of that handle ends it in the
+       same step. The parser refuses two declarations of one kind and a
+       `scope` that names no declared kind or closes a cycle
+       (`validation/host-handle-scope`). -->
+  <xs:element name="host-handle">
+    <xs:complexType>
+      <xs:attribute name="kind" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:pattern value="[A-Za-z][A-Za-z0-9_]*"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="capacity" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:positiveInteger">
+            <xs:maxInclusive value="4294967295"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="scope" type="xs:string"/>
+      <xs:attribute name="released" type="xs:string" use="required"/>
+      <xs:attribute name="delivery-ended" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
   <!-- docs/adr/0109, D11: one step a state saved by an earlier version of a
        `datamodel="sce-static"` document is carried to the next by. `from` and
        `to` are shape files (`sce-codegen shape`), relative to the document;
