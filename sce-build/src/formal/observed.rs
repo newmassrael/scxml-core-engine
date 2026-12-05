@@ -494,19 +494,6 @@ fn union(
     }
 }
 
-/// Whether the variants are an optional value, `Absent(UNIT) | Present(t)`:
-/// the type it holds where they are.
-fn optional_of(alternatives: &[(String, Snowcat)]) -> Option<&Snowcat> {
-    let absent = alternatives
-        .iter()
-        .any(|(tag, ty)| tag == "Absent" && *ty == Snowcat::Unit);
-    let present = alternatives
-        .iter()
-        .find(|(tag, _)| tag == "Present")
-        .map(|(_, ty)| ty);
-    present.filter(|_| absent && alternatives.len() == 2)
-}
-
 /// The value of the variant `tag` of the type `ty` that carries `fields`
 /// (`UNIT` where it carries none), or none where the type has no such
 /// variant or the fields are no value of what it carries. A type with no
