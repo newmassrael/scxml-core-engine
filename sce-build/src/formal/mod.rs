@@ -81,6 +81,8 @@
 //! - [`snowcat`]: the types of Apalache's type system as a module's
 //!   annotations write them, by which the judge writes a value as Apalache
 //!   reads it.
+//! - [`witness`]: the behaviour TLC printed of a run it accepts, written as
+//!   the module in which Apalache validates it (ADR 0156, D17).
 //! - [`schedules`]: the judge of a simulation host's schedules, the door of
 //!   each run a behaviour of the promise it is held to (ADR 0178, D7).
 //! - [`outside`]: the events a manifest states may come from outside a
@@ -131,6 +133,7 @@ pub mod tlc;
 pub mod toolchain;
 pub mod traces;
 pub mod verdicts;
+pub mod witness;
 
 pub use error::{FormalError, MemoryLimit};
 
