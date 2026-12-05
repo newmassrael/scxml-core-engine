@@ -639,21 +639,29 @@ impl<'a> Resolved<'a> {
                 self.number(&argument.bound, &argument.name)?,
             );
         }
+        // One import per identity, written in the order the identities are
+        // numbered in, each from the first alias that names it: the text is the
+        // identity's whichever aliases the importer wrote, and in whichever
+        // order.
+        let mut by_identity: BTreeMap<&String, &str> = BTreeMap::new();
+        for (alias, identity) in &identities {
+            by_identity.entry(identity).or_insert(*alias);
+        }
         let mut imports = String::new();
         let mut added = Vec::new();
-        let mut written: BTreeSet<&String> = BTreeSet::new();
-        for (alias, identity) in &identities {
-            if !written.insert(identity) {
-                continue;
-            }
+        for alias in by_identity.into_values() {
             let document = self.document(alias, "an argument")?;
             let alias = name(document)?;
             imports.push_str(&self.import_element(ns, document, &alias, &name)?);
             added.push(alias);
         }
         // An algorithm argument is imported under its parameter's name, so a
-        // call of the parameter is a call of the argument as written.
-        for argument in &self.import.arguments.algorithms {
+        // call of the parameter is a call of the argument as written; the
+        // arguments in the order of their parameters' names, as the identity
+        // holds them.
+        let mut algorithms: Vec<_> = self.import.arguments.algorithms.iter().collect();
+        algorithms.sort_by(|a, b| a.name.cmp(&b.name));
+        for argument in algorithms {
             let document = self.algorithm(&argument.alias, &argument.name)?;
             imports.push_str(&self.import_element(ns, document, &argument.name, &name)?);
             added.push(argument.name.clone());
@@ -686,8 +694,16 @@ impl<'a> Resolved<'a> {
             .as_ref()
             .map(|member| format!(" member=\"{}\"", escape_xml_attribute(member)))
             .unwrap_or_default();
+        // Each sort in the order of its parameters' names, as an identity
+        // holds them, whichever order the importer wrote them in.
+        let mut types: Vec<_> = document.arguments.types.iter().collect();
+        types.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut bounds: Vec<_> = document.arguments.bounds.iter().collect();
+        bounds.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut algorithms: Vec<_> = document.arguments.algorithms.iter().collect();
+        algorithms.sort_by(|a, b| a.name.cmp(&b.name));
         let mut children = String::new();
-        for argument in &document.arguments.types {
+        for argument in types {
             let label = format!("the type argument `{}`", argument.name);
             let ty = self.written(&argument.ty, &label, name)?;
             children.push_str(&format!(
@@ -696,14 +712,14 @@ impl<'a> Resolved<'a> {
                 escape_xml_attribute(&ty.to_string())
             ));
         }
-        for argument in &document.arguments.bounds {
+        for argument in bounds {
             children.push_str(&format!(
                 "<{ns}bound-arg name=\"{}\" bound=\"{}\"/>",
                 argument.name,
                 self.number(&argument.bound, &argument.name)?
             ));
         }
-        for argument in &document.arguments.algorithms {
+        for argument in algorithms {
             let given = self.algorithm(&argument.alias, &argument.name)?;
             children.push_str(&format!(
                 "<{ns}algorithm-arg name=\"{}\" ref=\"{}\"/>",
