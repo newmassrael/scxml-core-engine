@@ -23194,7 +23194,21 @@ mod tests {
                     backend: "cpp".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:f158097a4217dc2e","code":"mesh/codegen-keyed-pool-unsupported","stage":"mesh-codegen","spec":"SCE Mesh §14.4","message":"machine 'rooms' declares `sessions:`, a keyed pool of sessions, which the cpp Mesh core does not serve (SCE_MESH.md §mesh-14.4). Generate this machine with `--lang rust`, whose host core serves it, or remove `sessions:` from deploy.yaml.","actual":"rooms"}"#,
+                r#"{"v":1,"id":"fnv1a:f158097a4217dc2e","code":"mesh/codegen-keyed-pool-unsupported","stage":"mesh-codegen","spec":"SCE Mesh §14.4","message":"machine 'rooms' declares `sessions:`, a keyed pool of sessions, which the cpp Mesh core does not serve (SCE_MESH.md §mesh-14.4). Generate this machine with `--lang rust`, whose host core serves it, with `--lang c11` or `--lang rust --no-std`, which keep it in storage the host lends, or remove `sessions:` from deploy.yaml.","actual":"rooms"}"#,
+            ),
+            (
+                "mesh/codegen-keyed-pool-unsupported",
+                CodegenError::BoundedKeyedPoolUnsupported {
+                    machine: "rooms".into(),
+                    backend: "c11".into(),
+                    part: crate::mesh::error::BoundedPoolGap::KeyFromField {
+                        field: "room".into(),
+                    },
+                }
+                .into(),
+                // Distinct `id` from the arm above: the backend and the part the
+                // pool in lent storage does not serve are in `key_fragments`.
+                r#"{"v":1,"id":"fnv1a:a850bbe6994f778e","code":"mesh/codegen-keyed-pool-unsupported","stage":"mesh-codegen","spec":"SCE Mesh §14.4","message":"machine 'rooms' is served as a keyed pool (`sessions:`) with `key_from: data.room`, which the c11 pool kept in storage its host lends does not serve (SCE_MESH.md §mesh-14.4; docs/adr/0113, D7). Generate this machine with `--lang rust` and without `--no-std`, whose host core serves it, or key the pool with `key_from: client`, the name the host gives each input.","actual":"rooms"}"#,
             ),
             (
                 "mesh/codegen-durable-receipt-unsupported",

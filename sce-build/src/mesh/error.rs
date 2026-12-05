@@ -3988,17 +3988,43 @@ pub enum CodegenError {
     },
 
     /// A machine the deployment serves as a keyed pool of sessions
-    /// (`sessions:`, SCE_MESH.md §mesh-14.4) generated for a backend whose
-    /// Mesh core does not serve one: the generated C++ router, whose pool is
-    /// the `server:` block's declared instances, and the host cores that do
-    /// not carry the pool yet. Refused rather than emitted as one session,
-    /// which would build and serve every key from one state.
+    /// (`sessions:`, SCE_MESH.md §mesh-14.4) generated for a backend that
+    /// serves no form of one: the generated C++ router, whose pool is the
+    /// `server:` block's declared instances, and the host cores that do not
+    /// carry the pool yet. Refused rather than emitted as one session, which
+    /// would build and serve every key from one state. The C11 runtime and the
+    /// Rust one generated `--no-std` serve the pool in storage the host lends,
+    /// and refuse what that form cannot serve under
+    /// [`Self::BoundedKeyedPoolUnsupported`] (docs/adr/0113, D7 as amended on
+    /// 2026-12-05).
     #[error(
         "machine '{machine}' declares `sessions:`, a keyed pool of sessions, which the \
          {backend} Mesh core does not serve (SCE_MESH.md §mesh-14.4). Generate this machine \
-         with `--lang rust`, whose host core serves it, or remove `sessions:` from deploy.yaml."
+         with `--lang rust`, whose host core serves it, with `--lang c11` or `--lang rust \
+         --no-std`, which keep it in storage the host lends, or remove `sessions:` from \
+         deploy.yaml."
     )]
     KeyedPoolUnsupported { machine: String, backend: String },
+
+    /// A machine the deployment serves as a keyed pool of sessions, generated
+    /// for a backend that keeps the pool in storage its host lends (the C11
+    /// runtime, and the Rust one generated `--no-std`; docs/adr/0113, D7 as
+    /// amended on 2026-12-05), with a part of its deployment that form does
+    /// not serve: it has no data wire, no session store and no Mesh core.
+    /// Refused by what the author wrote rather than emitted as a pool that
+    /// leaves it out.
+    #[error(
+        "machine '{machine}' is served as a keyed pool (`sessions:`) with {part}, which the \
+         {backend} pool kept in storage its host lends does not serve (SCE_MESH.md \
+         §mesh-14.4; docs/adr/0113, D7). Generate this machine with `--lang rust` and \
+         without `--no-std`, whose host core serves it, or {}.",
+        .part.repair()
+    )]
+    BoundedKeyedPoolUnsupported {
+        machine: String,
+        backend: String,
+        part: BoundedPoolGap,
+    },
 
     /// A machine the deployment checkpoints, or one with a binding under `receipt: durable`
     /// (SCE_MESH.md section 10.11; docs/adr/0109, D10), generated for a backend whose Mesh core
@@ -4283,6 +4309,82 @@ impl HostCoreGap {
                  (SCE_MESH.md §mesh-19). Generate this machine with `--lang cpp`, or \
                  remove it from deploy.yaml."
                 .to_string(),
+        }
+    }
+}
+
+/// What a [`CodegenError::BoundedKeyedPoolUnsupported`] refused: a part of a
+/// machine's deployment that its keyed pool cannot serve when the pool is kept
+/// in storage its host lends (docs/adr/0113, D7 as amended on 2026-12-05). Each
+/// is its own arm so the message names what the author wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoundedPoolGap {
+    /// `key_from: data.<field>`: a key read from a request's data, which a
+    /// host with no data wire does not carry. The host names the key with
+    /// each input under `key_from: client`.
+    KeyFromField { field: String },
+    /// `follows:` or `sessions.position_from:` (docs/adr/0114, D4;
+    /// docs/adr/0116, D5): journals the pool takes in, which a host with no
+    /// store does not keep.
+    Journal,
+    /// `persistence: checkpoint` or a binding under `receipt: durable`
+    /// (docs/adr/0109, D10): what the deployment promised to keep, which a
+    /// host with no store cannot.
+    Durable,
+    /// An open machine of the deployment (`instances: open`, docs/adr/0113,
+    /// D1), whose instances only a Mesh core tells apart.
+    OpenMachine { machine: String },
+    /// A part of the deployment that wires the machine to a Mesh transport
+    /// (a binding to a peer, a `server:` block, a subscription, a device
+    /// listen endpoint, `partitions:` routes or a remote
+    /// `<invoke type="scxml">`): the pool's host hands it every input itself,
+    /// and there is no Mesh core to route one.
+    Transport { by: &'static str },
+}
+
+impl std::fmt::Display for BoundedPoolGap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::KeyFromField { field } => write!(f, "`key_from: data.{field}`"),
+            Self::Journal => write!(f, "`follows:` or `position_from:`"),
+            Self::Durable => {
+                write!(
+                    f,
+                    "`persistence: checkpoint` or a binding with `receipt: durable`"
+                )
+            }
+            Self::OpenMachine { machine } => {
+                write!(f, "the open machine '{machine}' in its deployment")
+            }
+            Self::Transport { by } => write!(f, "{by}"),
+        }
+    }
+}
+
+impl BoundedPoolGap {
+    /// Stable short tag for `key_fragments`, so the shapes keep distinct
+    /// diagnostic ids. Never rendered to users.
+    fn tag(&self) -> &'static str {
+        match self {
+            Self::KeyFromField { .. } => "key-from-field",
+            Self::Journal => "journal",
+            Self::Durable => "durable",
+            Self::OpenMachine { .. } => "open-machine",
+            Self::Transport { .. } => "transport",
+        }
+    }
+
+    /// The repair that keeps the machine in storage its host lends: the tail
+    /// of the [`CodegenError::BoundedKeyedPoolUnsupported`] message.
+    fn repair(&self) -> &'static str {
+        match self {
+            Self::KeyFromField { .. } => {
+                "key the pool with `key_from: client`, the name the host gives each input"
+            }
+            Self::Journal => "remove `follows:` and `position_from:` from deploy.yaml",
+            Self::Durable => "remove `persistence:` and every `receipt: durable` from deploy.yaml",
+            Self::OpenMachine { .. } => "deploy it with no open machine beside it",
+            Self::Transport { .. } => "bind it to no Mesh transport: its host hands it every input",
         }
     }
 }
@@ -6695,6 +6797,20 @@ fn codegen_fields(e: &CodegenError) -> DiagnosticPayload {
             expected: None,
             fix: None,
             key_fragments: vec![machine.clone(), backend.clone()],
+        },
+        CodegenError::BoundedKeyedPoolUnsupported {
+            machine,
+            backend,
+            part,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshCodegenKeyedPoolUnsupported,
+            stage: Stage::MeshCodegen,
+            actual: Some(machine.clone()),
+            // Two repairs, as for KeyedPoolUnsupported: the host core's pool, or
+            // a deployment without the part. Neither is offered as the fix.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), backend.clone(), part.tag().to_string()],
         },
         CodegenError::DurableReceiptUnsupported { machine, backend } => DiagnosticPayload {
             code: DiagnosticCode::MeshCodegenDurableReceiptUnsupported,

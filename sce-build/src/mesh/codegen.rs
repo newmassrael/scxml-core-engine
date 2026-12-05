@@ -1262,6 +1262,11 @@ pub struct MeshCodegenInputs<'a> {
     /// name (deploy.yaml `members:`, docs/adr/0113, D4 and D6): what this
     /// machine holds the instances of an open machine it is bound to to.
     pub open_members: &'a BTreeMap<String, super::deploy::MembersConfig>,
+    /// The machine is generated for a Rust host with no allocator and no
+    /// `std` (`sce-codegen generate --no-std`), where the host core and its
+    /// session store are not there: its keyed pool is kept in storage the host
+    /// lends ([`super::bounded_pool`]). False for every other backend.
+    pub no_std: bool,
 }
 
 /// The backends whose router runs as an instance of an open machine
@@ -1315,9 +1320,10 @@ fn keeps_durable_receipt(language: Language) -> bool {
 
 /// The backends whose Mesh core serves a keyed pool of sessions
 /// (`sessions:`, SCE_MESH.md section 14.4): the Rust host core, whose `pool`
-/// module it is.
-/// Every other backend refuses one ([`CodegenError::KeyedPoolUnsupported`])
-/// rather than emit the machine as one session.
+/// module it is. A backend that keeps the pool in storage its host lends is
+/// asked first ([`super::bounded_pool::serves`]); every other backend
+/// refuses one ([`CodegenError::KeyedPoolUnsupported`]) rather than emit the
+/// machine as one session.
 fn serves_keyed_pool(language: Language) -> bool {
     match language {
         Language::Rust => true,
@@ -1334,11 +1340,20 @@ pub fn generate_mesh(
     inputs: MeshCodegenInputs<'_>,
     language: Language,
 ) -> Result<GeneratedOutput, CodegenError> {
-    if inputs.sessions.is_some() && !serves_keyed_pool(language) {
-        return Err(CodegenError::KeyedPoolUnsupported {
-            machine: inputs.deploy_machine_name.to_string(),
-            backend: language.canonical_name().to_string(),
-        });
+    // docs/adr/0113, D7 as amended on 2026-12-05: a pool in storage its host
+    // lends is the whole of what such a backend emits for the machine, and it
+    // refuses by name every part of the deployment it does not serve, before
+    // the refusals below, which a host core's pool would answer otherwise.
+    if let Some(pool) = inputs.sessions {
+        if super::bounded_pool::serves(language, inputs.no_std) {
+            return super::bounded_pool::generate(inputs, pool, language);
+        }
+        if !serves_keyed_pool(language) {
+            return Err(CodegenError::KeyedPoolUnsupported {
+                machine: inputs.deploy_machine_name.to_string(),
+                backend: language.canonical_name().to_string(),
+            });
+        }
     }
     // docs/adr/0109, D0 and D10: refused by name, before anything else of the
     // machine, rather than emitted as one that loses what the deployment
@@ -1697,6 +1712,8 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
         open_machine: _,
         open,
         open_members: _,
+        // A Rust flag: the C++ router is generated with `std` always.
+        no_std: _,
     } = inputs;
     // Validate: every target's transport must be in the registry AND
     // carried by the C++ template. Three failure modes, one refusal:
@@ -2874,31 +2891,7 @@ fn generate_host_mesh(
 
     let template_name = host_peer_table_template(language)
         .expect("mesh_backend names only host-core languages here");
-    let template_path = template_base.join(template_name);
-    let template_content = crate::run_time_files::read_template(&template_path).map_err(|e| {
-        CodegenError::TemplateRead {
-            path: template_path.display().to_string(),
-            source: e,
-        }
-    })?;
-    // The same SCE-MAP marker macro the C++ transport header imports, so the
-    // table carries the traceability marker every emitted file owes.
-    let macro_template_name = "_macros/sce_map_marker.jinja2";
-    let macro_template_path = template_base.join(macro_template_name);
-    let macro_template_content = crate::run_time_files::read_template(&macro_template_path)
-        .map_err(|e| CodegenError::TemplateRead {
-            path: macro_template_path.display().to_string(),
-            source: e,
-        })?;
-    let mut env = minijinja::Environment::new();
-    crate::generator::register_symbol_artifact_global(&mut env);
-    for (name, content) in [
-        (macro_template_name, &*macro_template_content),
-        (template_name, &*template_content),
-    ] {
-        crate::generator::register_template(&mut env, name.to_string(), content, language)
-            .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
-    }
+    let env = host_template_env(template_base, template_name, language)?;
     let tmpl = env
         .get_template(template_name)
         .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
@@ -2925,6 +2918,39 @@ fn generate_host_mesh(
         files: vec![(host_peer_table_file(machine_name, language), code)],
         ..Default::default()
     })
+}
+
+/// An environment that renders `template_name` of the tree at `template_base`
+/// for `language`: what a host builds from the machine's deployment, a host
+/// core's peer table or a keyed pool's plan, is rendered in it. It carries the
+/// same SCE-MAP marker macro the C++ transport header imports, and the global
+/// the macro reads, so each file carries the traceability marker every emitted
+/// file owes.
+pub(super) fn host_template_env(
+    template_base: &Path,
+    template_name: &str,
+    language: Language,
+) -> Result<minijinja::Environment<'static>, CodegenError> {
+    let read = |name: &str| {
+        let path = template_base.join(name);
+        crate::run_time_files::read_template(&path).map_err(|e| CodegenError::TemplateRead {
+            path: path.display().to_string(),
+            source: e,
+        })
+    };
+    let macro_template_name = "_macros/sce_map_marker.jinja2";
+    let macro_template_content = read(macro_template_name)?;
+    let template_content = read(template_name)?;
+    let mut env = minijinja::Environment::new();
+    crate::generator::register_symbol_artifact_global(&mut env);
+    for (name, content) in [
+        (macro_template_name, &*macro_template_content),
+        (template_name, &*template_content),
+    ] {
+        crate::generator::register_template(&mut env, name.to_string(), content, language)
+            .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
+    }
+    Ok(env)
 }
 
 /// The registry's `'static` spelling of a target's transport name.

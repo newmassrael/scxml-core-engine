@@ -13460,18 +13460,54 @@ pub fn populate_event_queue_capacity_from_deploy(
     Ok(())
 }
 
+/// What a machine's transport is generated for: its backend, and whether a
+/// Rust machine is generated `--no-std`, for a host with no allocator, where
+/// the host core is not there and a machine its deployment serves as a keyed
+/// pool is written as the plan of a pool in storage the host lends
+/// (docs/adr/0113, D7 as amended on 2026-12-05).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeshTarget {
+    /// The backend.
+    pub language: generator::Language,
+    /// Only ever true for Rust ([`Self::of`]).
+    pub no_std: bool,
+}
+
+impl MeshTarget {
+    /// The target of a generation for `language` run with `--no-std` or
+    /// without: the flag is Rust's, and every other backend is generated as it
+    /// always is.
+    pub fn of(language: generator::Language, no_std: bool) -> Self {
+        Self {
+            language,
+            no_std: no_std && language == generator::Language::Rust,
+        }
+    }
+}
+
+impl From<generator::Language> for MeshTarget {
+    fn from(language: generator::Language) -> Self {
+        Self::of(language, false)
+    }
+}
+
 /// Returns `Ok(MeshResult)` with generated files and all warnings,
 /// or `Err(MeshError)` on hard failure.
 ///
 /// `reading` is how the run reads the document of another machine of the
 /// deployment, which the checks of this machine's transport read: as it reads
 /// its own ([`DocumentReading`]).
+///
+/// `target` is the backend the machine is generated for: a
+/// [`generator::Language`], or a [`MeshTarget`] that also says whether a Rust
+/// machine is generated for a host with no `std`.
 pub fn compile_mesh_transport(
     model: &mut SCXMLModel,
     deploy_path: &Path,
-    language: generator::Language,
+    target: impl Into<MeshTarget>,
     reading: &DocumentReading<'_>,
 ) -> Result<MeshResult, mesh::error::MeshError> {
+    let MeshTarget { language, no_std } = target.into();
     // SCE_MESH.md §mesh-7.2 build tool analysis. The section's step list is
     // this function's stage sequence: step 3 (apply deployment map) is stage
     // 1, step 2 (build topology map) is stage 2, step 4 (boundary analysis)
@@ -14044,6 +14080,7 @@ pub fn compile_mesh_transport(
             open_machine,
             open: machine_entry.is_some_and(mesh::deploy::MachineConfig::is_open),
             open_members: &open_members,
+            no_std,
         },
         language,
     )?;

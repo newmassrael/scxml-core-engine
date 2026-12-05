@@ -9679,8 +9679,15 @@ fn cmd_generate(
     // share the same entry point. Server-response injection ran above (pre-SM)
     // and is idempotent, so the re-run inside compile_mesh_transport is a no-op.
     if let Some(deploy_file) = deploy_path {
-        match crate::compile_mesh_transport(&mut model, Path::new(deploy_file), lang, &peer_reading)
-        {
+        // A Rust machine generated `--no-std` has no host core to serve its
+        // keyed pool, which is then kept in storage its host lends
+        // (docs/adr/0113, D7 as amended on 2026-12-05).
+        match crate::compile_mesh_transport(
+            &mut model,
+            Path::new(deploy_file),
+            crate::MeshTarget::of(lang, no_std),
+            &peer_reading,
+        ) {
             Ok(result) => {
                 // What the build says of the transport and does not refuse,
                 // printed as every producer of a deployed machine prints it

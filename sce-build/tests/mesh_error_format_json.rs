@@ -81,6 +81,18 @@ fn run_with_deploy_for(
     deploy: &std::path::Path,
     out_dir: &std::path::Path,
 ) -> std::process::Output {
+    run_with_deploy_and(language, &[], scxml, deploy, out_dir)
+}
+
+/// [`run_with_deploy_for`] with the generation's further arguments `extra`
+/// (`--no-std`).
+fn run_with_deploy_and(
+    language: &str,
+    extra: &[&str],
+    scxml: &std::path::Path,
+    deploy: &std::path::Path,
+    out_dir: &std::path::Path,
+) -> std::process::Output {
     Command::new(sce_codegen_bin())
         .args([
             "--error-format",
@@ -94,6 +106,7 @@ fn run_with_deploy_for(
             "--deploy",
             deploy.to_str().unwrap(),
         ])
+        .args(extra)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -1279,6 +1292,120 @@ fn a_keyed_pool_reaches_the_rust_peer_table_and_no_other_core() {
             "record: {rec}"
         );
     }
+}
+
+/// A machine a host serves as a keyed pool with no Mesh transport: one instance
+/// per row the host names, each of which ends at its own `close`.
+const ROW_SCXML: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="row" initial="open" datamodel="ecmascript">
+  <state id="open">
+    <transition event="hit" target="open"/>
+    <transition event="close" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>
+"##;
+
+/// Generate [`ROW_SCXML`] for `language` with the arguments `extra`, served by
+/// its deployment as a pool of `sessions` and bound to no peer.
+fn generate_rows(
+    label: &str,
+    language: &str,
+    extra: &[&str],
+    sessions: &str,
+) -> (std::process::Output, ScratchDir) {
+    let dir = ScratchDir::new(label);
+    let scxml = dir.write("row.scxml", ROW_SCXML);
+    let deploy = dir.write(
+        "deploy.yaml",
+        &format!(
+            r##"
+version: "1.0"
+topology:
+  board:
+    machines:
+      row:
+        source: row.scxml
+        sessions: {sessions}
+"##
+        ),
+    );
+    let out = run_with_deploy_and(language, extra, &scxml, &deploy, dir.path());
+    (out, dir)
+}
+
+#[test]
+fn a_keyed_pool_in_storage_its_host_lends_is_written_as_its_plan() {
+    // docs/adr/0113, D7 as amended on 2026-12-05: a host with no allocator, a
+    // C11 one or a Rust one generated `--no-std`, keeps the pool in storage it
+    // lends, and the build writes the pool's plan beside the machine and no
+    // peer table. Red if either backend refuses the pool again, or writes it
+    // as a host core's table.
+    let (out, dir) = generate_rows(
+        "mesh-keyed-pool-c11",
+        "c11",
+        &[],
+        "{ key_from: client, idle_ms: 30000, max_live: 8 }",
+    );
+    assert!(
+        out.status.success(),
+        "C11 keeps a keyed pool in lent storage; stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let plan = generated_file_under(dir.path(), "row_keyed_pool.h");
+    for expected in [
+        "#include <sce/keyed_pool.h>",
+        "ROW_KEYED_POOL_KEY_BYTES 256u",
+        "ROW_KEYED_POOL_MAX_LIVE 8u",
+        "row_keyed_pool_plan(void)",
+        "SCE_KEYED_POOL_KEY_CLIENT",
+    ] {
+        assert!(plan.contains(expected), "missing `{expected}`:\n{plan}");
+    }
+
+    let (out, dir) = generate_rows(
+        "mesh-keyed-pool-c11-one",
+        "c11",
+        &[],
+        "{ key_from: none, idle_ms: 30000 }",
+    );
+    assert!(
+        out.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let plan = generated_file_under(dir.path(), "row_keyed_pool.h");
+    assert!(
+        plan.contains("ROW_KEYED_POOL_KEY_BYTES 0u")
+            && plan.contains("ROW_KEYED_POOL_MAX_LIVE 100000u")
+            && plan.contains("SCE_KEYED_POOL_KEY_ONE"),
+        "{plan}"
+    );
+
+    let (out, dir) = generate_rows(
+        "mesh-keyed-pool-no-std",
+        "rust",
+        &["--no-std"],
+        "{ key_from: client, idle_ms: 30000, max_live: 8 }",
+    );
+    assert!(
+        out.status.success(),
+        "Rust without std keeps a keyed pool in lent storage; stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let plan = generated_file_under(dir.path(), "row_keyed_pool.rs");
+    for expected in [
+        "pub const KEY_BYTES: usize = 256;",
+        "key: PoolKey::Client,",
+        "max_live: 8,",
+    ] {
+        assert!(plan.contains(expected), "missing `{expected}`:\n{plan}");
+    }
+    assert!(
+        !dir.path().join("row_mesh_peers.rs").exists(),
+        "a host with no std has no host core to read a peer table"
+    );
 }
 
 #[test]

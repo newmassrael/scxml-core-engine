@@ -1,0 +1,42 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{#- docs/adr/0113, D7 as amended on 2026-12-05: the plan of a machine served as
+    a keyed pool (deploy.yaml `sessions:`, SCE_MESH.md section 14.4) by a Rust
+    host with no allocator (`--no-std`), which keeps the pool in storage it
+    lends. Data only: the rule is `sce_rust_runtime::keyed_pool`'s, and every
+    value here is `topology::resolve_keyed_pool`'s, the resolution the host
+    core's peer table is written from (`mesh_peers.rs.jinja2`).
+
+    `key` is `client` or `one` (`key_from: none`); `max_key_bytes` the widest
+    key, 0 for the empty key of a pool that keeps one instance; `max_live` the
+    deployment's `sessions.max_live`. `idle_ms`, `max_inbox` and
+    `commit_delay_us` are a store's and a Mesh core's, and nothing a document
+    sees, so the plan has no place for them. A host includes the file as a
+    module (`#[path = "..."] mod ...;`), which is what lets the marker below be
+    an inner attribute. -#}
+{{ sce_map.source_marker(source_location, "rust", module_level=true, symbol_artifact=sce_artifact.machine) }}
+// {{ machine }}'s keyed pool, as deploy.yaml declares it (SCE_MESH.md section 14.4),
+// generated from {{ document }}.
+//
+// GENERATED, DO NOT EDIT. `sce-codegen generate --deploy <deploy.yaml> --lang rust --no-std`.
+// A host lends a run of `Slot`s, at most `PLAN.max_live` of them, which may be a
+// `static`, and builds the pool with `KeyedPool::over(PLAN, &mut slots)`; every
+// rule about the pool lives in `sce_rust_runtime::keyed_pool`.
+
+use sce_rust_runtime::keyed_pool::{PoolKey, PoolPlan, PoolSlot};
+
+/// The bytes of key each slot of {{ machine }}'s pool has room for: the widest
+/// key the pool reads.
+pub const KEY_BYTES: usize = {{ max_key_bytes }};
+
+/// {{ machine }}'s pool as its deployment declares it.
+pub const PLAN: PoolPlan = PoolPlan {
+    key: PoolKey::{% if key == "client" %}Client{% else %}One{% endif %},
+    max_key_bytes: KEY_BYTES,
+    max_live: {{ max_live }},
+};
+
+/// One slot of the storage a host lends {{ machine }}'s pool, holding an
+/// instance `I` of the machine and its key.
+pub type Slot<I> = PoolSlot<I, KEY_BYTES>;

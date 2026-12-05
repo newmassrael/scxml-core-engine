@@ -1,0 +1,52 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{#- docs/adr/0113, D7 as amended on 2026-12-05: the plan of a machine served as
+    a keyed pool (deploy.yaml `sessions:`, SCE_MESH.md section 14.4) by a C11
+    host, which keeps the pool in storage it lends. Data only: the rule is the
+    runtime's `sce/keyed_pool.h`, and every value here is
+    `topology::resolve_keyed_pool`'s, the resolution the host core's peer table
+    is written from (`mesh_router/rust/mesh_peers.rs.jinja2`).
+
+    `key` is `client` or `one` (`key_from: none`); `max_key_bytes` the widest
+    key, 0 for the empty key of a pool that keeps one instance; `max_live` the
+    deployment's `sessions.max_live`. `idle_ms`, `max_inbox` and
+    `commit_delay_us` are a store's and a Mesh core's, and nothing a document
+    sees, so the plan has no place for them. The plan is a function and not a
+    `static const`, which a translation unit that includes the header and never
+    reads it would be warned of. The module-level marker is a comment, as the
+    machine's own header's is: `#line` in a header would renumber every
+    including translation unit. -#}
+{{ sce_map.source_marker(source_location, "c", module_level=true, symbol_artifact=sce_artifact.machine) }}
+/* {{ machine }}'s keyed pool, as deploy.yaml declares it (SCE_MESH.md section 14.4),
+   generated from {{ document }}.
+
+   GENERATED, DO NOT EDIT. `sce-codegen generate --deploy <deploy.yaml> --lang c11`.
+   A host lends the pool a run of at most {{ document | upper }}_KEYED_POOL_MAX_LIVE
+   slots and {{ document | upper }}_KEYED_POOL_KEY_BYTES bytes of key for each (none, and
+   NULL, when that is 0), keeps an instance of the machine for each slot, and
+   builds the pool with `sce_keyed_pool_over(&pool, {{ document }}_keyed_pool_plan(), ...)`;
+   every rule about the pool lives in sce/keyed_pool.h. */
+
+#ifndef SCE_GENERATED_{{ document | upper }}_KEYED_POOL_H
+#define SCE_GENERATED_{{ document | upper }}_KEYED_POOL_H
+
+#include <sce/keyed_pool.h>
+
+/* The bytes of key each slot of the pool has room for: the widest key it reads. */
+#define {{ document | upper }}_KEYED_POOL_KEY_BYTES {{ max_key_bytes }}u
+
+/* deploy.yaml's `sessions.max_live`: the most instances live at once, and so the
+   most slots a host may lend the pool. */
+#define {{ document | upper }}_KEYED_POOL_MAX_LIVE {{ max_live }}u
+
+/* {{ machine }}'s pool as its deployment declares it. */
+static inline sce_keyed_pool_plan_t {{ document }}_keyed_pool_plan(void) {
+    sce_keyed_pool_plan_t plan;
+    plan.key = SCE_KEYED_POOL_KEY_{% if key == "client" %}CLIENT{% else %}ONE{% endif %};
+    plan.max_key_bytes = {{ document | upper }}_KEYED_POOL_KEY_BYTES;
+    plan.max_live = {{ document | upper }}_KEYED_POOL_MAX_LIVE;
+    return plan;
+}
+
+#endif /* SCE_GENERATED_{{ document | upper }}_KEYED_POOL_H */

@@ -11,6 +11,7 @@
 //   Topology → stage 2 (SCXML <send> target collection + binding resolution)
 //   Codegen  → stage 3 (transport template selection + rendering)
 
+pub mod bounded_pool;
 pub mod codegen;
 pub mod deploy;
 pub mod deploy_config;
