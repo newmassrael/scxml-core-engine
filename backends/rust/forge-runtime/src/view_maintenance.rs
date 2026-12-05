@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The operators a view is maintained by (docs/adr/0151, D4): each change of a
+//! table the view reads is a delta, each operator holds the state it looks a
+//! delta up in, and the view's value is the cut of its total order, kept as
+//! the tables move. A view's generated code is the circuit that connects
+//! these operators, printed from the view's plan; they are written once, here.
+//!
+//! - [`Atom`]: a value as an operator holds it, a row and a key alike, ordered
+//!   by the one comparison of every value (D2); a generated unit converts a
+//!   table's rows into atoms and the value's rows out of them.
+//! - [`Update`] and [`Changes`]: a delta. Every relation of a plan is keyed
+//!   (the build proves each operator's key), so a change is a key with its row
+//!   before and after, DBSP's weights -1 and +1 of one key; [`Changes`] nets
+//!   the changes of one step by key, so a row that leaves and comes back is no
+//!   change.
+//! - [`map`]: a where and a select, each a function of one row.
+//! - [`Join`]: an inner or a left join, each side indexed by the values its
+//!   condition equates, each left row counting the right rows it meets.
+//! - [`Group`]: a group, one running value per group for a count and a sum
+//!   (a floating sum exact, [`sce_portable_bytes::exact_sum`]), the values of a
+//!   group in order for a `min`, a `max` and a field, and the rows of a nest
+//!   in their order.
+//! - [`Cut`]: the order and its cut, the first rows apart from the rest, so a
+//!   change moves at most the one row that crosses the cut.
+//! - [`ViewWork`]: the rows each operator reads from its state and writes to
+//!   its output, which a test holds to the work D4 states.
+//!
+//! The state is derived and never saved: a restore builds it again by giving
+//! the circuit every row of its tables (D4).
+
+mod atom;
+mod cut;
+mod delta;
+pub mod expr;
+mod group;
+mod join;
+mod work;
+
+pub use atom::{bytes_in, compare, count, list_in, text_in, unproven, Atom};
+pub use cut::{Cut, SortKey, Term};
+pub use delta::{map, Changes, Update};
+pub use group::{Aggregate, Group};
+pub use join::{Join, JoinRule};
+pub use sce_portable_bytes::exact_sum::Format;
+pub use work::ViewWork;

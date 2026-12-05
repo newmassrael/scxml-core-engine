@@ -107,6 +107,11 @@ pub mod union_case;
 // mirror of the build's one value type (docs/adr/0086, section 1).
 pub mod value_type;
 pub mod view;
+// The operators a document of the view kind is maintained by (docs/adr/0151,
+// D4), and the work they do: their state grows with the tables a view reads, up
+// to their bounds, so it is the allocator's.
+#[cfg(feature = "alloc")]
+pub mod view_maintenance;
 // The generated views, compiled from where they are committed and run against the
 // eager codecs (`view_generated`). They spell this crate as `sce_forge_runtime`, as
 // every consumer does, so the crate says that name for itself in a test build.
