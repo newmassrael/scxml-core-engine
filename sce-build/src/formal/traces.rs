@@ -1586,13 +1586,17 @@ fn judge_run(
     Ok((judged(&answer), answer.output))
 }
 
+/// A judge of one run, given the text of its configuration: what TLC said of
+/// it, and the output it printed.
+type RunJudge<'a> = dyn FnMut(&str) -> Result<(Judged, String), FormalError> + 'a;
+
 /// Judge a run by `judge`, given the text of its configuration, and, where
 /// `config_text` gives the environment that waits and the run is refused,
 /// again with events arriving at any moment, to tell the assumption broken
 /// from a run the model does not have ([`under_arrival`]).
 fn judge_assumed(
     config_text: &str,
-    judge: &mut dyn FnMut(&str) -> Result<(Judged, String), FormalError>,
+    judge: &mut RunJudge<'_>,
 ) -> Result<(Judged, String), FormalError> {
     let (verdict, output) = judge(config_text)?;
     if !matches!(verdict, Judged::RefusedAt(_)) || !arrives_settled(config_text) {
