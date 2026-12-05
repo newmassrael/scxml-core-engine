@@ -14080,6 +14080,7 @@ pub fn compile_mesh_transport(
             open_machine,
             open: machine_entry.is_some_and(mesh::deploy::MachineConfig::is_open),
             open_members: &open_members,
+            journal: machine_entry.is_some_and(|m| m.journal),
             no_std,
         },
         language,

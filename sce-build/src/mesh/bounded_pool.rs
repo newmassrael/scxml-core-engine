@@ -18,8 +18,8 @@
 //!
 //! What that form cannot serve is refused by name
 //! ([`CodegenError::BoundedKeyedPoolUnsupported`]) rather than left out of a pool
-//! that would still build: a key read from a request's data, the journals a pool
-//! follows, what the deployment promised to keep, an open machine, and every part
+//! that would still build: a key read from a request's data, a journal the pool
+//! keeps or follows, what the deployment promised to keep, an open machine, and every part
 //! of the deployment that wires the machine to a Mesh transport.
 
 use super::codegen::{host_template_env, MeshCodegenInputs};
@@ -91,7 +91,7 @@ fn transport_of(inputs: &MeshCodegenInputs<'_>) -> Option<&'static str> {
 /// What of the machine's deployment, beside its key, a pool in storage its
 /// host lends does not serve, the first of it; `None` when it serves all of it.
 fn gap(inputs: &MeshCodegenInputs<'_>, pool: &KeyedPool) -> Option<BoundedPoolGap> {
-    if !pool.follows.is_empty() || pool.position_field.is_some() {
+    if inputs.journal || !pool.follows.is_empty() || pool.position_field.is_some() {
         return Some(BoundedPoolGap::Journal);
     }
     if inputs.durable {
@@ -216,6 +216,7 @@ mod tests {
                 open_machine: None,
                 open: false,
                 open_members: &self.members,
+                journal: false,
                 no_std,
             }
         }
@@ -355,6 +356,15 @@ mod tests {
                     &following,
                     language
                 )),
+                BoundedPoolGap::Journal,
+                "{language:?}"
+            );
+            let keeping = MeshCodegenInputs {
+                journal: true,
+                ..deployment.inputs(&client, no_std)
+            };
+            assert_eq!(
+                refused(generate(keeping, &client, language)),
                 BoundedPoolGap::Journal,
                 "{language:?}"
             );

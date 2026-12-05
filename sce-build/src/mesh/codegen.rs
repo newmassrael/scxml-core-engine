@@ -1262,6 +1262,11 @@ pub struct MeshCodegenInputs<'a> {
     /// name (deploy.yaml `members:`, docs/adr/0113, D4 and D6): what this
     /// machine holds the instances of an open machine it is bound to to.
     pub open_members: &'a BTreeMap<String, super::deploy::MembersConfig>,
+    /// The machine keeps a journal of the facts its sessions say
+    /// (`journal: true`, docs/adr/0114, D1), which the Rust host core's write
+    /// appends with each checkpoint; no pool in storage its host lends keeps
+    /// one ([`super::bounded_pool`]).
+    pub journal: bool,
     /// The machine is generated for a Rust host with no allocator and no
     /// `std` (`sce-codegen generate --no-std`), where the host core and its
     /// session store are not there: its keyed pool is kept in storage the host
@@ -1712,6 +1717,8 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
         open_machine: _,
         open,
         open_members: _,
+        // `generate_mesh` refused a keyed pool, which alone keeps a journal.
+        journal: _,
         // A Rust flag: the C++ router is generated with `std` always.
         no_std: _,
     } = inputs;

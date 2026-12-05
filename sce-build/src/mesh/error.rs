@@ -4323,9 +4323,9 @@ pub enum BoundedPoolGap {
     /// host with no data wire does not carry. The host names the key with
     /// each input under `key_from: client`.
     KeyFromField { field: String },
-    /// `follows:` or `sessions.position_from:` (docs/adr/0114, D4;
-    /// docs/adr/0116, D5): journals the pool takes in, which a host with no
-    /// store does not keep.
+    /// `journal: true`, `follows:` or `sessions.position_from:`
+    /// (docs/adr/0114, D1 and D4; docs/adr/0116, D5): a journal the pool keeps
+    /// or takes in, which a host with no store does not keep.
     Journal,
     /// `persistence: checkpoint` or a binding under `receipt: durable`
     /// (docs/adr/0109, D10): what the deployment promised to keep, which a
@@ -4346,7 +4346,7 @@ impl std::fmt::Display for BoundedPoolGap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::KeyFromField { field } => write!(f, "`key_from: data.{field}`"),
-            Self::Journal => write!(f, "`follows:` or `position_from:`"),
+            Self::Journal => write!(f, "`journal: true`, `follows:` or `position_from:`"),
             Self::Durable => {
                 write!(
                     f,
@@ -4381,7 +4381,7 @@ impl BoundedPoolGap {
             Self::KeyFromField { .. } => {
                 "key the pool with `key_from: client`, the name the host gives each input"
             }
-            Self::Journal => "remove `follows:` and `position_from:` from deploy.yaml",
+            Self::Journal => "remove `journal:`, `follows:` and `position_from:` from deploy.yaml",
             Self::Durable => "remove `persistence:` and every `receipt: durable` from deploy.yaml",
             Self::OpenMachine { .. } => "deploy it with no open machine beside it",
             Self::Transport { .. } => "bind it to no Mesh transport: its host hands it every input",
