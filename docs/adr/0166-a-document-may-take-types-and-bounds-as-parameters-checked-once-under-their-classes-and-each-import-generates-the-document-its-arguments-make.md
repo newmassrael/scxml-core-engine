@@ -985,12 +985,28 @@ recorded here.
    reachable through the imports, each generic summarised once by its path: a reachability, so imports that reach each
    other end with no fixed point to iterate. The witness is the first operation met depth first, in the order the
    imports are written.
-7. **A literal is no operation of the walk.** The walk follows the values of a parameter, and a literal is not one: a
-   literal lands in a value of a numeric parameter (a local's `init`, a return, an operand of `===`) where the typing
-   of the body would see it, which the check once does at each member and not with the parameter abstract. So a
-   constant of a numeric parameter's type is read as the operation it stands in: `x === 0` compares. Whether a
-   constant of the type moves the threshold is a reading of the theorem (Lazic 1999), which ADR 0156 D5 makes before
-   any verdict reads the condition, and the walk reads a literal where that reading needs it.
+7. **A literal of `$T` is refused by the check once.** A literal written where a value of a type parameter stands
+   constructs a value of the type: a local's `init`, an `<sce:assign>`, a return, an operand compared with a value of
+   `$T` (or after `??` beside an `optional<$T>`), an element appended to a list of `$T`, a key or a value put into a
+   map of it, an argument for a parameter of `$T` of an algorithm parameter or of an imported algorithm, and a field of
+   `$T` of an imported record or union an `<sce:set>` writes. D2 grants literals to `integer` and `float` alone, so
+   at a parameter of no numeric class the check once refuses one as `type-param/class-not-held`, its rule "a literal
+   of `$T`" and its fix a numeric class; a numeric parameter's literal stays judged at each member (step 3, item 4).
+   Without the refusal C1 would not hold: an instance at a text would hold `0` in a text. The typing is the walk's
+   own (`check_once::Scope::type_of`), with the parameters abstract and only as far as telling which places are
+   values of `$T`: a name's declared type, a list's element and a map's key and value, an algorithm parameter's
+   parameters and return, the signature's return. A place an import types is not known where the generic is read,
+   since the reader holds no import: the walk keeps each operation reached there with the parameters
+   (`Parameters::residual`, no field of the forge-AST), and `check_imports` judges it where the imports are read,
+   the imported document read as the generic it names with each of its parameters written as its argument. A field
+   read of an imported record or union, and a call of an imported algorithm, is a value of `$T` where its import
+   says so, so every operation on it is held to the classes there, not only a literal.
+8. **A literal of `$T` meets neither condition.** A literal that stands as a value of `$T` is a constant of the
+   data type, and Wolper's condition admits no constant of the data type, nor do its extensions (Jonsson and Parrow
+   1993; Lazic 1999; Lazic and Nowak 2000): `x === 0` at a numeric parameter meets neither, its witness the literal,
+   though `===` alone compares. The places are item 7's, read by the same walk, and a value at a place an import
+   types is a value of the parameter its import writes there, so a field of a record imported at `$T` compared with
+   `x` compares.
 
 ## Sources
 

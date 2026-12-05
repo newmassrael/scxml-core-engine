@@ -638,7 +638,7 @@ pub fn parse_forge_with_imports_and_plugin(
     // docs/adr/0166, D1: the parameters a generic declares, read for every
     // kind so a kind that takes none refuses a declaration by name, and every
     // use held to them before a kind's reader meets a `$`.
-    let parameters = crate::forge::type_param::read_parameters(&root, kind, diag)?;
+    let mut parameters = crate::forge::type_param::read_parameters(&root, kind, diag)?;
     crate::forge::type_param::hold_uses(
         &root,
         &parameters,
@@ -713,8 +713,11 @@ pub fn parse_forge_with_imports_and_plugin(
     // docs/adr/0166, D4: a generic is checked once, here where it is read,
     // with its parameters abstract and at each member of a numeric class.
     // After the read ledger has closed, since the judgement at a member reads
-    // the document again, with a ledger of its own.
-    crate::forge::check_once::check(&root, content, label, kind, &parameters)?;
+    // the document again, with a ledger of its own. What it reached through a
+    // place an import types is kept with the parameters, judged where the
+    // imports are read.
+    let residual = crate::forge::check_once::check(&root, content, label, kind, &parameters)?;
+    parameters.residual = residual;
 
     Ok(Some(ParsedForge {
         document,

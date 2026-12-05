@@ -7,7 +7,8 @@
 //! operations on a value of the parameter, the calls of an algorithm
 //! parameter whose signature names it, the CBOR codecs imported at it, and,
 //! through each import of another generic at it, that generic's operations on
-//! the parameter the argument is given to. A parameter only moved meets
+//! the parameter the argument is given to. A literal written as a value of
+//! the parameter is a constant of its type. A parameter only moved meets
 //! Wolper's condition (`Moved`), one only moved and compared for equality its
 //! extension (`MovedAndCompared`), and one any other operation reaches meets
 //! neither, named by the first such operation.
@@ -182,7 +183,69 @@ fn a_numeric_parameter_computed_on_meets_neither() {
     assert!(witness.sentence.contains("`&`"), "{}", witness.sentence);
 }
 
+#[test]
+fn a_literal_of_a_parameters_type_is_a_constant_and_meets_neither() {
+    // Equality is all the comparison does; the literal is a constant of the
+    // data type, which neither condition admits.
+    let text = algorithm(
+        r#"  <sce:type-param name="W" of="unsigned"/>"#,
+        r#"    <sce:param name="x" type="$W"/>
+    <sce:return type="bool"/>"#,
+        r#"    <sce:return expr="x === 0"/>"#,
+    );
+    let witness = neither(condition_of(&text, "W"));
+    assert!(
+        witness.sentence.contains("a literal"),
+        "{}",
+        witness.sentence
+    );
+    assert_eq!(witness.location.line, Some(line_holding(&text, "x === 0")));
+}
+
 // ── Through an import ───────────────────────────────────────────────────────
+
+/// A generic algorithm of `$T` of `key entry` that imports the record
+/// `Entry` at `$T`, holds `x` in a local of it, and returns `returned`.
+fn record_holder(returned: &str) -> String {
+    algorithm(
+        r#"  <sce:type-param name="T" of="key entry"/>
+  <sce:import kind="event-schema" src="entry.scxml" as="Entry">
+    <sce:type-arg name="E" type="$T"/>
+  </sce:import>"#,
+        r#"    <sce:param name="x" type="$T"/>
+    <sce:return type="bool"/>"#,
+        &format!(
+            r#"    <sce:var name="r" type="record:Entry">
+      <sce:set name="element" expr="x"/>
+    </sce:var>
+    <sce:return expr="{returned}"/>"#
+        ),
+    )
+}
+
+#[test]
+fn a_field_an_import_gives_the_parameter_is_a_value_of_it() {
+    let dir = tempdir().expect("tempdir");
+    write_record_and_codec(dir.path(), "entry", "cbor");
+    // The field of the record, compared with a value of $T.
+    let compared = record_holder("r.element === x");
+    assert_eq!(
+        conditions_of(&compared, dir.path()).get("T"),
+        Some(&Condition::MovedAndCompared)
+    );
+    // The same field compared with a literal, a constant of $T.
+    let constant = record_holder("r.element === 0");
+    let witness = neither(
+        conditions_of(&constant, dir.path())
+            .remove("T")
+            .expect("the parameter T has a condition"),
+    );
+    assert!(
+        witness.sentence.contains("a literal"),
+        "{}",
+        witness.sentence
+    );
+}
 
 /// A generic algorithm `holder` of `$T` of `classes`, whose root holds
 /// `imports` and whose body returns `returned`.

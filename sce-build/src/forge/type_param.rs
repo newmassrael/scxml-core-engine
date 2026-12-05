@@ -184,6 +184,12 @@ pub struct Parameters {
     pub bounds: Vec<BoundParameter>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub algorithms: Vec<AlgorithmParameter>,
+    /// The operations of an algorithm's body the check once reached through a
+    /// place an import types, judged where the document's imports are read
+    /// ([`crate::forge::check_once::check_imports`]).
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub(crate) residual: Vec<crate::forge::check_once::Residual>,
 }
 
 impl Parameters {
