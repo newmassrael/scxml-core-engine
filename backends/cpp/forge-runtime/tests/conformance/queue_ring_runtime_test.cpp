@@ -206,6 +206,33 @@ void a_ring_in_static_storage_is_usable() {
     static_assert(decltype(static_locked)::kCapacity == 4, "the capacity is a compile-time constant");
 }
 
+/// A ring over lent slots holding fewer than it was lent wraps at the end of
+/// the slots, not at its capacity: each eviction puts the new element after the
+/// newest, and the order stays first in, first out.
+template <typename Over> void a_ring_over_lent_slots_evicts_in_order_below_its_slot_count(const char *ring) {
+    queue::RingSlot<int> slots[5];
+    {
+        auto q = Over::over(slots, 5, 3);
+        CHECK(q.has_value(), ring);
+        CHECK(q->capacity() == 3, ring);
+        for (int value = 1; value <= 3; ++value) {
+            int pushed = value;
+            CHECK(q->try_push(std::move(pushed)) == RingPush::Pushed, ring);
+        }
+        for (int value = 4; value <= 12; ++value) {
+            int pushed = value;
+            CHECK(q->try_push(std::move(pushed)) == RingPush::Evicted, ring);
+            CHECK(pushed == value - 3, ring);
+        }
+        CHECK(q->lost() == 9, ring);
+        CHECK((pop_all(*q) == std::vector<int>{10, 11, 12}), ring);
+    }
+    for (std::size_t capacity : {std::size_t{0}, std::size_t{6}}) {
+        CHECK(!Over::over(slots, 5, capacity).has_value(), ring);
+    }
+    CHECK(!Over::over(nullptr, 5, 3).has_value(), ring);
+}
+
 void the_locked_ring_gives_every_value_one_owner_on_many_threads() {
     constexpr int kProducers = 3;
     constexpr int kPerProducer = 2000;
@@ -279,6 +306,10 @@ int main() {
     a_ring_destroys_each_element_once_by_its_last_owner<SequentialTracked>("sequential");
     a_ring_destroys_each_element_once_by_its_last_owner<LockedTracked>("locked");
     a_ring_in_static_storage_is_usable();
+    a_ring_over_lent_slots_evicts_in_order_below_its_slot_count<
+        queue::SequentialRingOver<int, OnFull::EvictOldest, false>>("sequential");
+    a_ring_over_lent_slots_evicts_in_order_below_its_slot_count<queue::LockedRingOver<int, OnFull::EvictOldest, false>>(
+        "locked");
     the_locked_ring_gives_every_value_one_owner_on_many_threads();
 
     if (failures != 0) {
