@@ -4349,9 +4349,20 @@ pub fn compile_forge_from_string(
             None,
         )
     })?;
-    // docs/adr/0166, D6: a generic generates nothing of its own.
-    forge::type_param::hold_root(&parsed, label.diagnostic_label)?;
-    let doc = parsed.document;
+    // docs/adr/0166, D6: the root held to the arguments the command line
+    // gives it; a generic is generated as the instance they make.
+    let doc = match forge::type_param::hold_root(
+        &parsed,
+        content,
+        label.diagnostic_label,
+        Path::new(label.diagnostic_label)
+            .parent()
+            .unwrap_or_else(|| Path::new(".")),
+        forge::standard_host::HostLane::Generated(language),
+    )? {
+        Some(instance) => instance.parsed.document,
+        None => parsed.document,
+    };
 
     // SCE Protocol-Synthesis RFC §synth-5-O — forge IR provenance pre-emit
     // guard. Mirrors the SCXML-side `validate_emission_provenance`
@@ -4456,8 +4467,20 @@ pub fn compile_forge_with_deploy(
                     None,
                 )
             })?;
-    // docs/adr/0166, D6: a generic generates nothing of its own.
-    forge::type_param::hold_root(&parsed, label.diagnostic_label)?;
+    // docs/adr/0166, D6: the root held to the arguments the command line
+    // gives it; a generic is generated as the instance they make.
+    let parsed = match forge::type_param::hold_root(
+        &parsed,
+        content,
+        label.diagnostic_label,
+        Path::new(label.diagnostic_label)
+            .parent()
+            .unwrap_or_else(|| Path::new(".")),
+        forge::standard_host::HostLane::Generated(language),
+    )? {
+        Some(instance) => instance.parsed,
+        None => parsed,
+    };
     let extern_decls = parsed.externs.clone();
     let mut doc = parsed.document;
 
@@ -5580,6 +5603,22 @@ pub struct ForgeCompileOptions {
     /// (no orchestrator pass ran, so no bounded-collection can resolve an
     /// element either).
     pub element_type_owned_mirrors: Option<std::collections::HashMap<String, bool>>,
+
+    /// The instances a document set generates as units of their own
+    /// (docs/adr/0166, D6): each instance an import of a document of the set
+    /// names, once, as the walk of the set found it
+    /// ([`import_closure::Unit::instance`]). Empty for a single document, and
+    /// for a set whose imports pass no arguments.
+    pub set_instances: Vec<SetInstance>,
+}
+
+/// An instance a document set generates as a unit of its own (docs/adr/0166,
+/// D6): the file of its generic, and the arguments that make it, each document
+/// they name named by its identity, given to the generic as a root's are.
+#[derive(Debug, Clone)]
+pub struct SetInstance {
+    pub generic: PathBuf,
+    pub arguments: forge::type_param::Arguments,
 }
 
 /// RFC §synth-5-E C5 cache-maintenance codegen-relevant platform invariants.
@@ -5880,7 +5919,54 @@ pub fn compile_forge_with_imports(
             None,
         )
     })?;
-    compile_forge_from_parsed(&parsed, label, language, base_dir, options)
+    compile_forge_root(&parsed, content, label, language, base_dir, options)
+        .map(|(output, _instance)| output)
+}
+
+/// What [`compile_forge_root`] generates of a root document: the output, and
+/// the instance it was generated as when the root is a generic.
+pub type CompiledRoot = (
+    generator::GeneratedOutput,
+    Option<forge::instance::Instance>,
+);
+
+/// Compile the root document of a run, `parsed` read from `content`, held to
+/// the arguments the command line gives it or a set gives the instance it
+/// generates (docs/adr/0166, D6, [`forge::type_param::hold_root`]). A written
+/// document is compiled as it is. A generic is compiled as the instance its
+/// arguments make, under its unit's name, its refusals still naming the file
+/// its author wrote; one given no argument for a parameter generates nothing.
+/// The one way `generate`, `check` and a set reach a root, so they cannot
+/// disagree about what a generic generates.
+pub fn compile_forge_root(
+    parsed: &forge::model::ParsedForge,
+    content: &str,
+    label: DocumentLabel<'_>,
+    language: generator::Language,
+    base_dir: &Path,
+    options: &ForgeCompileOptions,
+) -> Result<CompiledRoot, forge::error::Located<forge::error::ForgeError>> {
+    let instance = forge::type_param::hold_root(
+        parsed,
+        content,
+        label.diagnostic_label,
+        base_dir,
+        forge::standard_host::HostLane::Generated(language),
+    )?;
+    let output = match &instance {
+        Some(instance) => compile_forge_from_parsed(
+            &instance.parsed,
+            DocumentLabel {
+                identifier: instance.parsed.document.name(),
+                diagnostic_label: label.diagnostic_label,
+            },
+            language,
+            base_dir,
+            options,
+        )?,
+        None => compile_forge_from_parsed(parsed, label, language, base_dir, options)?,
+    };
+    Ok((output, instance))
 }
 
 /// The file of a Rust deployment (docs/adr/0077 §7): a storage profile that
@@ -5943,10 +6029,11 @@ pub fn compile_forge_from_parsed(
     // the generic's parameters before any import is read as an instance.
     forge::check_once::check_imports(parsed, base_dir, label.diagnostic_label)?;
 
-    // docs/adr/0166, D6: the root document held to the arguments the command
-    // line gives it. A generic generates nothing of its own, each instance
-    // being the document its arguments make, so none reaches a generator.
-    forge::type_param::hold_root(parsed, label.diagnostic_label)?;
+    // docs/adr/0166, D6: a generic generates nothing of its own. One the
+    // command line or a set names an instance of reaches here as that
+    // instance ([`forge::type_param::hold_root`]), and one written alone is
+    // refused.
+    forge::type_param::hold_written(parsed, label.diagnostic_label)?;
 
     // What the deployment says this codec's storing forms hold is read before
     // anything sizes one (docs/adr/0077 §7). The parsed document stays the
@@ -7781,6 +7868,26 @@ fn compile_document_set(
         )?;
         outputs.add(basename, path_str, out)?;
     }
+    // docs/adr/0166, D6: each instance a document of the set imports, once,
+    // generated as its generic given the arguments that make it, as a root is
+    // given the command line's, under its unit's name.
+    for instance in &options.set_instances {
+        let generic_text = instance.generic.to_string_lossy();
+        let generic: &str = &generic_text;
+        let loaded = load_forge_source(&instance.generic, &options.include_dirs)?;
+        let base_dir = instance.generic.parent().unwrap_or_else(|| Path::new("."));
+        let effective_options = bc_options_override.as_ref().unwrap_or(options);
+        let _arguments = forge::type_param::scope(&instance.arguments);
+        let out = compile_forge_with_imports(
+            loaded.text(),
+            DocumentLabel::for_input_path(generic),
+            language,
+            base_dir,
+            effective_options,
+        )
+        .map_err(|error| loaded.positions.authored(error))?;
+        outputs.add(generic, generic, out)?;
+    }
 
     // SCE Protocol-Synthesis RFC §5.2 — codegen-entry checks
     // that depend on `deploy.yaml`. (i) Non-MCU backend reject of
@@ -9015,12 +9122,13 @@ fn validate_and_enrich_imports(
             failure.located(|e| Located::new(e.into(), importing_doc, imp.line, None))
         })?;
         // docs/adr/0166, D5 and D6: an import that passes a generic its
-        // arguments has its instance read and judged above, and the importer
-        // generated here would call the instance's unit, which step 5 of the
-        // record generates.
-        if !imp.arguments.is_empty() {
+        // arguments has its instance read and judged above, named for its
+        // unit, which the importer generated here calls by that name. A lane
+        // that does not generate an instance's unit refuses the import.
+        let lane = forge::standard_host::HostLane::Generated(*language);
+        if imported.source.instance.is_some() && !forge::instance::generates_instances(lane) {
             return Err(Located::new(
-                forge::instance::unit_not_generated(&imp.src).into(),
+                forge::instance::unit_not_generated(&imp.src, lane).into(),
                 importing_doc,
                 imp.line,
                 None,

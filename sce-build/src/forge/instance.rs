@@ -43,6 +43,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use crate::forge::check_once::{self, BodyTyping, Slot};
 use crate::forge::diagnostic::{DiagnosticCode, SingleDiagnostic};
 use crate::forge::error::{
@@ -51,10 +53,15 @@ use crate::forge::error::{
 use crate::forge::expr::{parse_to_ast, ExprKind, TypedExpr};
 use crate::forge::import_source::{imported_src, label_of};
 use crate::forge::model::{EnumRef, ForgeDocument, ForgeKind, ParsedForge, SceType, SCE_NAMESPACE};
-use crate::forge::symbol_mangling::{encode_arguments, instance_unit_name};
-use crate::forge::type_param::{is_declaration, type_aliases, ArgumentDocument, Arguments};
+use crate::forge::standard_host::HostLane;
+use crate::forge::symbol_mangling::{
+    encode_arguments, instance_unit_name, strict_identifiers, unit_name_within_limit,
+};
+use crate::forge::type_param::{is_declaration, type_aliases, ArgumentDocument, Arguments, Sort};
 use crate::forge::value_type::{Bound, TypeOf, WrittenType};
+use crate::generator::Language;
 use crate::parser::escape_xml_attribute;
+use crate::DocumentLabel;
 
 /// The kind of the fact [`read`] is (docs/adr/0189, D3), as `crate::query`
 /// keeps it and `--timings` counts it: one instance per identity and generic
@@ -132,10 +139,66 @@ impl InstanceIdentity {
     }
 
     /// The name of the instance's unit (D6), `generic_name` being the name
-    /// its generic declares ([`instance_unit_name`]).
+    /// its generic declares ([`instance_unit_name`]), held to the limit the
+    /// run's identifiers are held to ([`unit_name_within_limit`]).
     pub fn unit_name(&self, generic_name: &str) -> String {
-        instance_unit_name(generic_name, &self.arguments)
+        unit_name_within_limit(
+            &instance_unit_name(generic_name, &self.arguments),
+            strict_identifiers(),
+        )
     }
+
+    /// The instance as the manifest and the sourcemap name it (D6), its unit
+    /// named `unit`.
+    pub fn record(&self, unit: &str) -> InstanceRecord {
+        InstanceRecord {
+            generic: self.generic.clone(),
+            arguments: self
+                .arguments
+                .iter()
+                .map(|argument| match argument {
+                    CanonicalArgument::Type { name, ty } => ArgumentRecord {
+                        name: name.clone(),
+                        sort: Sort::Type,
+                        value: ty.to_string(),
+                    },
+                    CanonicalArgument::Bound { name, value } => ArgumentRecord {
+                        name: name.clone(),
+                        sort: Sort::Bound,
+                        value: value.to_string(),
+                    },
+                    CanonicalArgument::Algorithm { name, identity } => ArgumentRecord {
+                        name: name.clone(),
+                        sort: Sort::Algorithm,
+                        value: identity.clone(),
+                    },
+                })
+                .collect(),
+            unit: unit.to_string(),
+        }
+    }
+}
+
+/// An instance as a generated tree's manifest and sourcemap name it (D6):
+/// its generic's identity, its canonical arguments in the identity's order
+/// (D3), and the name of its unit, shortened where the run's identifiers are
+/// held to C11's limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceRecord {
+    pub generic: String,
+    pub arguments: Vec<ArgumentRecord>,
+    pub unit: String,
+}
+
+/// One canonical argument of an [`InstanceRecord`]: the parameter it is
+/// given to, its sort, and its value as the identity holds it, a type with
+/// each document it names by that document's identity, a bound by its
+/// number in this build, an algorithm by its document's identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArgumentRecord {
+    pub name: String,
+    pub sort: Sort,
+    pub value: String,
 }
 
 /// A generic document an instance is made of: the path it was read from,
@@ -169,15 +232,24 @@ pub struct Instance {
     pub added: Vec<String>,
 }
 
+impl Instance {
+    /// The instance as the manifest and the sourcemap name it (D6): its
+    /// unit is the document it reads as, named for it.
+    pub fn record(&self) -> InstanceRecord {
+        self.identity.record(self.parsed.document.name())
+    }
+}
+
 /// What makes an imported document an instance
 /// ([`crate::forge::import_source::ImportSource::instance`]): its identity as
-/// one text, and the aliases of the imports it adds for the documents its
+/// one text, the aliases of the imports it adds for the documents its
 /// arguments name, which a walk of its imports follows below the import that
-/// made it.
+/// made it, and the instance as a manifest names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceOf {
     pub identity: String,
     pub added: Vec<String>,
+    pub record: InstanceRecord,
 }
 
 /// The identity of the instance `import` names of `generic` (D3).
@@ -206,7 +278,8 @@ pub fn elaborate(
     import: InstanceImport<'_>,
 ) -> Result<(InstanceIdentity, String), Located<ForgeError>> {
     let identity = identify(generic, import)?;
-    let (text, _) = write(generic, import)?;
+    let unit = identity.unit_name(generic.parsed.document.name());
+    let (text, _) = write(generic, import, &unit)?;
     Ok((identity, text))
 }
 
@@ -217,6 +290,10 @@ pub fn elaborate(
 /// holds is [`ValidationError::InstanceBreaksItsGeneric`]. Each stands on the
 /// generic's line with a `reached-from` site at the import and at each
 /// argument it passes.
+///
+/// The instance is named for its unit (D6): its root's `name` is the unit's
+/// name and it parses under that name, so every kind reads it as the
+/// document it is and an importer's generated code names the unit by it.
 pub fn read(
     generic: GenericDocument<'_>,
     import: InstanceImport<'_>,
@@ -224,8 +301,12 @@ pub fn read(
     let identity = identify(generic, import)?;
     let key = (identity.text(), generic.text.to_string());
     crate::query::get(INSTANCES, key, || {
-        let (text, added) = write(generic, import)?;
-        let label = label_of(generic.path);
+        let unit = identity.unit_name(generic.parsed.document.name());
+        let (text, added) = write(generic, import, &unit)?;
+        let label = DocumentLabel {
+            identifier: &unit,
+            diagnostic_label: label_of(generic.path).diagnostic_label,
+        };
         let parsed = crate::forge::parser::parse_forge_with_imports(&text, label)
             .map_err(|refused| reached(judged(refused, generic.parsed, import.arguments), import))?
             .ok_or_else(|| {
@@ -248,15 +329,24 @@ pub fn read(
     })
 }
 
-/// The refusal of the unit of an instance where it would be generated: an
-/// instance is read and judged where its import is read (D5), and its unit is
-/// generated by step 5 of docs/adr/0166, which this build does not hold.
-pub fn unit_not_generated(document: &str) -> GenerateError {
+/// Whether `lane` generates the unit of an instance (D6): Rust, through the
+/// templates of the instance's kind, since the instance is a written
+/// document. Every other lane refuses the unit by name
+/// ([`unit_not_generated`]) until step 5 of docs/adr/0166 is built on it.
+pub fn generates_instances(lane: HostLane) -> bool {
+    lane == HostLane::Generated(Language::Rust)
+}
+
+/// The refusal of the unit of an instance of `document` on `lane`, which
+/// does not generate one ([`generates_instances`]): the instance is read
+/// and judged where it is named (D5), and the lane is refused where its unit
+/// would be generated, naming the lane.
+pub fn unit_not_generated(document: &str, lane: HostLane) -> GenerateError {
     GenerateError::unsupported(format!(
-        "`{document}` is generic (docs/adr/0166, D1), and here it would be generated at the \
-         arguments given it: its instance is read and judged where it is imported (D5), and \
-         the unit of an instance is generated by step 5 of docs/adr/0166, which is no part of \
-         this build"
+        "`{document}` is generic (docs/adr/0166, D1), and the unit of its instance is \
+         generated on the lane `{}` by step 5 of docs/adr/0166, which this build holds on the \
+         lane `rust` alone",
+        lane.wire_name()
     ))
 }
 
@@ -758,12 +848,12 @@ struct At {
 
 impl At {
     /// The instance's text: `generic`, whose root is `root`, with each
-    /// declaration blanked, the imports added in the place of the first, and
-    /// each attribute that writes a parameter written at its argument, each
-    /// on the row it was written on.
-    fn text(&self, generic: GenericDocument<'_>, root: &roxmltree::Node) -> String {
+    /// declaration blanked, the imports added in the place of the first, each
+    /// attribute that writes a parameter written at its argument, each on the
+    /// row it was written on, and the root named `unit` (D6).
+    fn text(&self, generic: GenericDocument<'_>, root: &roxmltree::Node, unit: &str) -> String {
         let content = generic.text;
-        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+        let mut edits: Vec<(Range<usize>, String)> = vec![naming(content, root, unit)];
         for (number, node) in root.children().filter(is_declaration).enumerate() {
             let range = node.range();
             let blank = check_once::blanked(&content[range.clone()]);
@@ -789,6 +879,9 @@ impl At {
                 continue;
             }
             for attr in node.attributes() {
+                if node == *root && is_name(&attr) {
+                    continue;
+                }
                 let Some(written) = self
                     .attribute(kind, &node, &attr, typing.as_ref())
                     .filter(|written| written != attr.value())
@@ -999,11 +1092,38 @@ fn fresh_prefix(text: &str) -> String {
     }
 }
 
+/// Whether `attr` is a root's `name`, the attribute an algorithm names
+/// itself by.
+fn is_name(attr: &roxmltree::Attribute) -> bool {
+    attr.name() == "name" && attr.namespace().is_none()
+}
+
+/// The edit of `content` that names the document whose root is `root`
+/// `name` (D6), on the root's own row: its `name` written as `name`, or a
+/// `name` added after the root's tag where it writes none.
+fn naming(content: &str, root: &roxmltree::Node, name: &str) -> (Range<usize>, String) {
+    let written = escape_xml_attribute(name);
+    match root.attributes().find(is_name) {
+        Some(attr) => {
+            let range = attr.range_value();
+            (range.start - 1..range.end + 1, format!("\"{written}\""))
+        }
+        None => {
+            let start = root.range().start;
+            let tag = content[start..]
+                .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                .map_or(start, |end| start + end);
+            (tag..tag, format!(" name=\"{written}\""))
+        }
+    }
+}
+
 /// The text and the added imports of the instance `import` names of
-/// `generic` ([`At::text`]).
+/// `generic`, named `unit` ([`At::text`]).
 fn write(
     generic: GenericDocument<'_>,
     import: InstanceImport<'_>,
+    unit: &str,
 ) -> Result<(String, Vec<String>), Located<ForgeError>> {
     let resolved = Resolved::of(import);
     let label = label_of(generic.path);
@@ -1022,7 +1142,7 @@ fn write(
     let at = resolved
         .made(generic, &ns)
         .map_err(|refused| resolved.at(refused))?;
-    let text = at.text(generic, &root);
+    let text = at.text(generic, &root, unit);
     Ok((text, at.added))
 }
 

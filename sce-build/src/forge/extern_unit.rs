@@ -868,6 +868,7 @@ mod tests {
             reads: Vec::new(),
             imported,
             callable: false,
+            instance: None,
         }
     }
 
