@@ -161,6 +161,10 @@
         # `the_hosted_ownership_seam_reports_the_violation_and_aborts` links
         # the ownership boundary with and reads the line and the abort of.
         "backends/c/runtime/posix/ownership.c",
+        # The C11 bodies of the seams and the headers they compile against,
+        # which `this_repositorys_seams_manifest_validates_and_is_declared`
+        # reads through the declaration of docs/formal/seams.json.
+        "backends/c/runtime/seams/**",
         # The runtime's text unit, the real seams' definitions, which the
         # same test links a machine with (docs/adr/0110, D2).
         "backends/c/runtime/text/real_text.c",
