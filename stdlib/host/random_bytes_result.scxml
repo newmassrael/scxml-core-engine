@@ -6,6 +6,11 @@
   `sce-host-random-bytes` (docs/SCE_HOST_FEATURES.md, "Random bytes"):
   `bytes` holds as many bytes as the request's `length`, drawn from the host's
   random source. Its bound is the named bound `random_bytes`.
+
+  `bytes` is marked secret: a draw does not know what its bytes are for, and
+  the most sensitive use, a key's material, needs them held as the key is. A
+  `<log>` of them writes `sce-secret`. A document that draws a nonce, a salt
+  or an id assigns the bytes to a place of no mark, which is where it says so.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -15,6 +20,6 @@
        sce:event-name="host.random.bytes.result">
   <datamodel>
     <data id="error" sce:type="string[24]" sce:direction="in"/>
-    <data id="bytes" sce:type="bytes[random_bytes=256]" sce:direction="in"/>
+    <data id="bytes" sce:type="bytes[random_bytes=256]" sce:direction="in" sce:sensitivity="secret"/>
   </datamodel>
 </scxml>
