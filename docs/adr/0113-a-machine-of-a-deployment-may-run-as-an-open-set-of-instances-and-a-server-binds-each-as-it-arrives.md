@@ -6,6 +6,8 @@
   (D4, ADR 0116). Amended 2026-11-27: a `sce-static` document's route over the instances of an open machine (D2).
   Steps 3 to 6 of the order of work landed (2026-11-22 to 2026-11-28); one refusal of step 3 stays open, stated there.
   An instance's restore from a checkpoint of its own, left open by step 5, was decided on 2026-11-28 and is told there.
+  Amended 2026-12-05, in D7: a machine a deployment serves as a keyed pool (`sessions:`) is kept, by a C11 host and a
+  Rust one generated `--no-std`, in storage the host lends; each decision is dated in "D7, amended 2026-12-05".
 - Amended by: ADR 0116 (D1, D6 and D7): who an incarnation acts for, the "for whom" D1 left to a record of its own, is
   a delegation the membership holds from the confirmation that bound it to the incarnation's end, ended by D5's
   condition of the write and the fence as every incarnation is; a fact a session says and an audit entry a run appends
@@ -229,6 +231,83 @@ cryptography of an authenticator. Its messages are the parties' own: on a link a
 what §22.9 signs (D4), and each of the four parts signed is taken out in a run of its own. A crash of an instance is one
 with or without a checkpoint of its own: `CCrash` is also the restore step 5 decided, and covers it unchanged.
 
+### D7, amended 2026-12-05: a keyed pool in storage its host lends
+
+D7 refused `sessions:` on every backend but the Rust host core, whose pool (`sce_rust_mesh::pool`, SCE_MESH.md section
+14.4) stands on a session store, a data wire and a Mesh core. A consumer that runs one statechart instance per transport
+row, with no heap, and a reassembly and a multicast peer router that do the same, need the pool where none of the
+three is: a C11 host and a Rust host with no allocator. The decisions below were taken on 2026-12-05, each for that
+form alone; the Rust host core's pool and every refusal of D7 not named here are unchanged.
+
+#### D7.1 (2026-12-05). The bound is the storage the host lends
+
+The host lends the pool a run of slots, each holding one instance of the machine and the bytes of its key, and the run's
+length is the pool's limit: at least one slot, and at most the deployment's `max_live`. A run of none, one longer than
+`max_live`, or slots whose room for a key is narrower than the plan's widest key is refused when the pool is made, and
+nothing is allocated after it. The limit is not `max_live` itself: its default, 100000, is a bound on memory a store
+backs, and no fixed storage sized by it serves a host with none. A Rust host lends `[Slot<I>; N]`, which may be a
+`static`; a C11 host lends a run of `sce_keyed_pool_slot_t` and the bytes of the keys, and keeps the instances in
+storage of its own, one machine per slot.
+
+#### D7.2 (2026-12-05). What a document sees is the host core's rule
+
+An input for a key no instance holds starts the machine from its initial configuration in the lowest free slot and is
+then delivered to it; the inputs of one key reach one instance, in the order delivered, each run to completion before
+the call returns; an instance whose run reaches a top-level final state is removed and its slot freed, and the next
+input for its key starts a new one, so one that ends in the run that started it is never kept; a start the machine
+refuses leaves its slot free. This is the host core's pool as a document sees it (SCE_MESH.md section 14.4,
+"Saving and idling", "What a pool holds in memory is bounded").
+
+#### D7.3 (2026-12-05). At the limit a new key is shed, and no live instance is put out
+
+The host core makes room at its bound by saving the longest idle session to its store and dropping it, which a document
+does not see, and sheds only when no session can be. With no store, putting an instance out is losing what it holds, as
+evicting a live member is in "Alternatives rejected"; so a full pool sheds the input for a new key, which reaches no
+instance, and the host tells its sender as its transport does. An idle instance stays in its slot. `idle_ms`,
+`max_inbox` and `commit_delay_us` are taken and change nothing a document sees: each is a store's or a Mesh core's.
+
+#### D7.4 (2026-12-05). The key is the host's to name, or there is none
+
+`key_from: client` reads the name the host gives each input, the link, the row or the stream it arrived on, never
+empty and at most 256 bytes, the bound the host core gives a client's name; `key_from: none` reads no key, and the pool
+keeps one instance, whose key is the empty key and which every input is for (ADR 0114, D4). An input with an empty key,
+or one past its bound, under `client` reaches no instance. `key_from: data.<field>` is refused: it reads the key from
+a request's data, which a host with no data wire does not carry.
+
+#### D7.5 (2026-12-05). What needs a store or a Mesh core is refused by name
+
+Under D7's code (`mesh/codegen-keyed-pool-unsupported`), naming what the author wrote
+(`CodegenError::BoundedKeyedPoolUnsupported`, `BoundedPoolGap`): `key_from: data.<field>`; `journal:`, `follows:`
+and `position_from:` (ADR 0114, ADR 0116), which a store keeps; `persistence: checkpoint` and `receipt: durable`
+(ADR 0109, D10); an open machine in the deployment, whose instances only a Mesh core tells apart; and every part of the
+deployment that wires the machine to a Mesh transport (a binding, a `server:` block, a subscription, a device listen
+endpoint, `partitions:` routes, a remote `<invoke type="scxml">`), since the pool's host hands it every input and no
+core routes one. The refusal is taken before D7's other refusals, so that what is named is the part, and not the
+backend. A Rust machine generated with `std` is the host core's, as before, and the C++ router and the Kotlin, Swift,
+Go and Python backends refuse `sessions:` as D7 says.
+
+#### D7.6 (2026-12-05). One rule, written once per runtime, held to one table
+
+The rule is the runtime's, not the generated code's, since it is the same for every machine:
+`sce_rust_runtime::keyed_pool` (generic over an instance that says whether its run has ended, implemented for every
+generated `Engine`, with `start_engine` for a start that leaves the slot empty when the machine refuses it) and the C11
+runtime's header-only, freestanding `sce/keyed_pool.h` (the host's operations start, ask and end the machine in a
+slot). The two are held to one table, `tests/mesh/keyed_pool_bounded.json`, by `sce-rust-runtime`'s
+`keyed_pool::the_shared_table` and the C11 lane's `c11_unit_keyed_pool`, so the second spelling of the rule is a
+check of the first and not a copy that may drift. A typed C11 glue per machine was rejected: it would need the name of
+the machine's header, which the deployment's stage of the build does not read, and a host builds its machine as it
+already does.
+
+#### D7.7 (2026-12-05). The build writes the plan, from the resolution the peer table is written from
+
+`sce-codegen generate --deploy` writes, for a machine its deployment serves as a pool, the plan alone:
+`<machine>_keyed_pool.h` for C11 (`<MACHINE>_KEYED_POOL_KEY_BYTES`, `<MACHINE>_KEYED_POOL_MAX_LIVE`,
+`<machine>_keyed_pool_plan()`) and `<machine>_keyed_pool.rs` for Rust `--no-std` (`KEY_BYTES`, `PLAN`, `Slot`),
+from templates under `tools/codegen/templates/mesh_router/`, read from `topology::resolve_keyed_pool`, the resolution
+the host core's peer table is written from, so the two forms cannot read one deployment two ways. `--no-std` reaches
+the deployment's stage of the build (`MeshTarget`), since it alone tells a Rust host that has the core from one that
+has not.
+
 ### Not in scope
 
 Subscriptions to an open set (a record of its own, over the durable mailbox), a person or group behind an instance,
@@ -269,6 +348,9 @@ Each step lands with a test that fails without it.
    with every task on it and started again on its store, in the test's process; the suite's campaigns that kill a
    server process with `SIGKILL` serve listed clients.
 6. (2026-11-28) The documents named in "Amends".
+7. (2026-12-05) "D7, amended 2026-12-05": the runtimes' pools and their shared table, each lane's test of it, the
+   plans the build writes, the refusals by name, and `SCE_MESH.md` section 14.4, `docs/SCE_SERVER_DEPLOY.md` and
+   `docs/SCE_ACCEPTED_SUBSET.md` section 2.8 moved with them.
 
 What step 5 decided while it landed, each by the record's sources:
 

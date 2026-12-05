@@ -1837,7 +1837,9 @@ opens; a stream whose name is not a letter followed by letters, digits, `_` or
 `-`, or is a machine's, and one that names no schema, one twice, or one by an
 empty or absolute path. A machine that keeps or follows a journal is a keyed
 pool, which only the Rust host core serves
-(`mesh/codegen-keyed-pool-unsupported`). Where the machine is generated with its
+(`mesh/codegen-keyed-pool-unsupported`; a pool a C11 host or a Rust one
+generated `--no-std` keeps in storage it lends keeps and follows no journal,
+docs/adr/0113, D7 as amended on 2026-12-05). Where the machine is generated with its
 deployment, the documents are read: a document that says facts on a machine that
 declares no `journal: true`, `journal: true` on one whose document says none, and
 a value held to the journal's facts written on an event that is no entry the

@@ -295,8 +295,10 @@ is the empty key, and every input it takes is that session's, a request a client
 and observed stream it follows alike, so a read model of the whole deployment needs no field shared by the entries it
 follows (docs/adr/0114, D4, amended 2026-11-28). The block stands beside no `server:` block, no binding with `ordering:
 required`, no binding with `delivery: causal`, and no binding under `receipt: durable` but an `https` binding the
-pool accepts, whose outbox the store numbers whatever session wrote to it (`mesh/deploy-invalid-sessions`). Only the Rust host core serves it;
-every other backend refuses it (`mesh/codegen-keyed-pool-unsupported`).
+pool accepts, whose outbox the store numbers whatever session wrote to it (`mesh/deploy-invalid-sessions`). Only the Rust host core serves it
+as this document describes; a C11 host and a Rust one generated `--no-std` keep a pool keyed by `client` or `none` in storage they
+lend, with no store and no transport of the deployment (ADR 0113, D7, amended 2026-12-05; `SCE_MESH.md` section 14.4), and every
+other backend refuses it (`mesh/codegen-keyed-pool-unsupported`).
 
 `position_from` (ADR 0116, D5) is for a machine that follows journals (`follows:`): it names the field of a request's
 data that carries a position of them, which an earlier answer told the client, a `uint64` or an `optional<uint64>` in
