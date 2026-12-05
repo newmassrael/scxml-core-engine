@@ -13573,12 +13573,27 @@ pub(crate) fn parse_algorithm_signature(
                     type_str,
                     AlgorithmSlot::Parameter,
                 )?;
-                // The rule of a parameter: it is a view of its argument, of any
-                // bound, and holds the argument's (SCE_FORGE.md §4.12), so its
-                // outermost type states none, and one written there would be read
-                // by nothing (docs/adr/0086, section 1.2). Every bound inside it
-                // is stated, as in every type.
-                if let Some(bound) = bound {
+                // A parameter is a view of its argument (SCE_FORGE.md §4.12):
+                // its type is passed with no outermost bound. A bound written
+                // there is the most the argument may hold, which each call is
+                // held to and the body reads `len` of the parameter as at most
+                // (docs/adr/0192, D3); one written nowhere takes an argument of
+                // any bound. Every bound inside the type is stated, as in every
+                // type.
+                let sce_type = match bound {
+                    Some(_) => sce_type.without_outer_bound(),
+                    None => sce_type,
+                };
+                // A call holds a text or a byte string to the bound its
+                // parameter states; a list, a map, a set or an optional value
+                // is handed by the place that holds it, whose bound no call
+                // reads, so a bound stated there would be read by nothing.
+                if bound.is_some()
+                    && !matches!(
+                        sce_type,
+                        AlgorithmValueType::Text { .. } | AlgorithmValueType::Bytes { .. }
+                    )
+                {
                     return Err(located(
                         &child,
                         doc_name,
@@ -13587,8 +13602,11 @@ pub(crate) fn parse_algorithm_signature(
                             attr: "type".into(),
                             value: type_as_written(&child, "type", type_str),
                             rule: format!(
-                                "no bound — a parameter is a view of its argument and holds the \
-                                 argument's, so the {bound} written here would be read by nothing"
+                                "no outermost bound on a parameter of {} — a parameter states \
+                                 the bound of a string or a bytes it takes, which each call is \
+                                 held to (docs/adr/0192, D3), and a list, a map, a set or an \
+                                 optional value is handed by the place that holds it",
+                                sce_type.as_attr()
                             ),
                         },
                     ));
@@ -13623,6 +13641,7 @@ pub(crate) fn parse_algorithm_signature(
                     type_spelling: AttributeSpelling::of(&child, None, "type"),
                     inout,
                     inout_spelling: AttributeSpelling::of(&child, None, "inout"),
+                    bound,
                 });
             }
             "return" => {
@@ -14906,7 +14925,27 @@ fn validate_byte_buffer_build(
 
     // Capacity and returns-max-size describe the same buffer from two angles
     // (the `<sce:var>` bound and the function contract); the Rust `SceBytes<N>`
-    // type and the C11 result struct's `bytes[N]` array must agree.
+    // type and the C11 result struct's `bytes[N]` array must agree. In a
+    // generic either may be an expression of its bound parameters, whose
+    // number is its instance's: the two are one bound where their normal forms
+    // are equal, and nothing else is decided of them (docs/adr/0192, D2).
+    let returned = sig
+        .return_type
+        .as_ref()
+        .and_then(AlgorithmValueType::stated_outer_bound);
+    let held = buffer.ty.stated_outer_bound();
+    if let (Some(returned), Some(held)) = (returned, held) {
+        if (returned.expr.is_some() || held.expr.is_some()) && returned.expr != held.expr {
+            return Err(place(
+                WrittenAt::value(buffer.capacity_spelling),
+                ValidationError::BoundExprNotComparable {
+                    site: format!("<sce:var name=\"{}\" type=\"{buffer_attr}\">", buffer.name),
+                    value: held.upper(),
+                    place: returned.upper(),
+                },
+            ));
+        }
+    }
     let rms = sig
         .returns_max_size()
         .expect("a buffer return without returns-max-size is refused when it is read");
@@ -19189,7 +19228,7 @@ fn fold_legacy_bound(
         max: legacy.max,
         limit: legacy.limit.clone(),
         min: 0,
-        param: None,
+        expr: None,
     };
     match written.clone().with_outer_bound(bound) {
         Ok(folded) => Ok((resolve(folded), None)),
@@ -19389,9 +19428,9 @@ pub(crate) fn read_static_variable_type(
 /// Which of an algorithm's slots a type is read for (docs/adr/0086, section 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AlgorithmSlot {
-    /// A parameter: a view of its argument, which holds the argument's bound and
-    /// so states none of its own at the outermost type; every bound inside it is
-    /// stated.
+    /// A parameter: a view of its argument, which holds the argument's bound.
+    /// Its outermost type may state the most the argument holds
+    /// (docs/adr/0192, D3) or none; every bound inside it is stated.
     Parameter,
     /// A return or a local, which holds its value: every text, byte string and
     /// list states its bound, the outermost in its bracket or in `legacy`, the

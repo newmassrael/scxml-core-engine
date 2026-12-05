@@ -1097,6 +1097,7 @@ fn resolve_names(ast: &mut TypedExpr, ctx: &TypeCtx<'_>, source: &str) -> Result
     reject_ill_typed_total_operations(ast, source)?;
     reject_union_arguments(ast, ctx, source)?;
     reject_list_arguments(ast, ctx, source)?;
+    reject_arguments_past_bounds(ast, ctx, source)?;
     reject_composed_operands(ast, ctx, source, ReadThrough::Whole)?;
     lower_bytes_eq(ast, ctx);
     Ok(())
@@ -1576,6 +1577,103 @@ fn judge_list_argument(
         observed: Some(observed),
     }
     .at(arg.span.clone()))
+}
+
+/// Refuse every argument handed to a parameter that states the bound of the
+/// text or byte string it takes which may be longer than that bound
+/// ([`judge_bounded_argument`]), at any depth of `expr` (docs/adr/0192, D3).
+fn reject_arguments_past_bounds(
+    expr: &TypedExpr,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+) -> Result<(), Refusal> {
+    if let ExprKind::Call { callee, args, .. } = &expr.kind {
+        if let ExprKind::Ident(name) = &callee.kind {
+            if let Some(signature) = ctx.lookup_func(name) {
+                for (index, arg) in args.iter().enumerate() {
+                    let Some(bound) = signature.bounds.get(index).and_then(Option::as_ref) else {
+                        continue;
+                    };
+                    let param = signature.params.get(index).copied();
+                    judge_bounded_argument(arg, name, param, bound, ctx, source)?;
+                }
+            }
+        }
+    }
+    expr.children()
+        .into_iter()
+        .try_for_each(|child| reject_arguments_past_bounds(child, ctx, source))
+}
+
+/// The argument `arg` of a call of `callee` held to `bound`, the bound its
+/// parameter, of type `param`, states of the value it takes (docs/adr/0192,
+/// D3), as a value is held to a place: a text or a byte string stands there
+/// where its own bound ([`crate::forge::text_bound`]) fits the parameter's,
+/// and is refused where it may be longer or where nothing states its bound. A
+/// value of any other type is the type check's to judge. Wherever a body is
+/// typed its bounds are numbers, since a generic's body is judged in each of
+/// its instances (docs/adr/0166, D5).
+fn judge_bounded_argument(
+    arg: &TypedExpr,
+    callee: &str,
+    param: Option<InferredType>,
+    bound: &crate::forge::value_type::Bound,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+) -> Result<(), Refusal> {
+    use crate::forge::value_type::{bound_order, Bound, BoundOrder};
+    let (spelled, held) = match arg.ty {
+        InferredType::Str => ("string", crate::forge::text_bound::text_bound(arg, ctx)),
+        InferredType::Bytes => (
+            "bytes",
+            crate::forge::text_bound::byte_string_bound(arg, ctx),
+        ),
+        _ => return Ok(()),
+    };
+    let fits = held
+        .bounded()
+        .and_then(|bytes| u32::try_from(bytes).ok())
+        .is_some_and(|bytes| bound_order(&Bound::of(bytes), bound, &|_| 1) == BoundOrder::Fits);
+    if fits {
+        return Ok(());
+    }
+    let place = match param {
+        Some(InferredType::Bytes) => "bytes",
+        _ => "string",
+    };
+    let observed = arg
+        .span
+        .clone()
+        .and_then(|span| source.get(span))
+        .unwrap_or(source)
+        .trim()
+        .to_string();
+    Err(ExprError::TypeMismatch {
+        expected: format!("{place}{bound}, the most the parameter of `{callee}` takes,"),
+        got: match held.bounded() {
+            Some(bytes) => format!("`{observed}`, a {spelled}[{bytes}],"),
+            None => format!("`{observed}`, a {spelled} of no bound the build knows,"),
+        },
+        observed: Some(observed),
+    }
+    .at(arg.span.clone()))
+}
+
+/// [`judge_bounded_argument`] of the argument written `written`, as a
+/// `<sce:call args>` lists it, where `ctx` holds: what the judge of an
+/// algorithm's body holds each argument of a `<sce:call>` to whose parameter
+/// states the bound of what it takes, before any backend.
+pub(crate) fn judge_bounded_argument_written(
+    written: &str,
+    callee: &str,
+    param: Option<InferredType>,
+    bound: &crate::forge::value_type::Bound,
+    ctx: &TypeCtx<'_>,
+) -> Result<(), Refusal> {
+    let written = written.trim();
+    let mut ast = parse_to_ast(written)?;
+    infer_types(&mut ast, ctx);
+    judge_bounded_argument(&ast, callee, param, bound, ctx, written)
 }
 
 /// What a refusal of `observed`, no list the caller holds, handed to the

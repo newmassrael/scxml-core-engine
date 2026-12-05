@@ -736,8 +736,9 @@ pub fn after_algorithm_statement(before: &Facts, statement: &AlgorithmStmt) -> F
 /// its facts at the start of each turn. `imports` are the algorithm's own,
 /// enriched. Judged once, before any backend renders the body, so the verdict
 /// does not depend on the backend; a body that holds no optional value, returns
-/// none, holds no union and imports no algorithm that takes one has nothing to
-/// judge here.
+/// none, holds no union, imports no algorithm that takes one and calls no
+/// parameter that states the bound of what it takes (docs/adr/0192, D3) has
+/// nothing to judge here.
 ///
 /// A body that holds a union is held, besides, to the rules of a union
 /// (docs/adr/0092, section 6.1 and Landing order step 5): a case's field is
@@ -767,7 +768,17 @@ pub(crate) fn check_algorithm(
             .as_ref()
             .is_some_and(|slots| slots.params.iter().any(|slot| slot.union().is_some()))
     });
-    if !types.holds_optional() && !returns_optional && !m.holds_union() && !calls_a_union_parameter
+    // An algorithm whose parameter states the bound of the text or byte string
+    // it takes holds each argument a `<sce:call>` hands it to that bound
+    // (docs/adr/0192, D3), which no lowering of the argument alone reads.
+    let calls_a_bounded_parameter = imports
+        .iter()
+        .any(|import| import.param_bounds.iter().any(Option::is_some));
+    if !types.holds_optional()
+        && !returns_optional
+        && !m.holds_union()
+        && !calls_a_union_parameter
+        && !calls_a_bounded_parameter
     {
         return Ok(());
     }
@@ -1235,6 +1246,24 @@ impl AlgorithmWalk<'_, '_> {
                             ExpressionSite::new(&arg.expr, arg.spelling.as_ref()).place(refusal)
                         })?;
                         continue;
+                    }
+                    // A text or a byte string is held to the bound its parameter
+                    // states of what it takes (docs/adr/0192, D3), and judged as
+                    // any value besides.
+                    let bound = signature
+                        .and_then(|signature| signature.bounds.get(index))
+                        .and_then(Option::as_ref);
+                    if let Some(bound) = bound {
+                        let ctx = self.ctx.proving(proven.clone());
+                        let param = signature
+                            .and_then(|signature| signature.params.get(index))
+                            .copied();
+                        crate::forge::expr::judge_bounded_argument_written(
+                            &arg.expr, target, param, bound, &ctx,
+                        )
+                        .map_err(|refusal| {
+                            ExpressionSite::new(&arg.expr, arg.spelling.as_ref()).place(refusal)
+                        })?;
                     }
                     match unions.get(index).and_then(Option::as_ref) {
                         Some(param) => {

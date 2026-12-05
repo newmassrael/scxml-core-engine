@@ -2272,6 +2272,71 @@ pub enum ValidationError {
         refusal: String,
     },
 
+    /// docs/adr/0192, D1: a bound written as an expression in a document that
+    /// declares no bound parameter. An expression is of a generic's bound
+    /// parameters, and a written document's bound is a number or `name=N`.
+    /// `place` is the attribute that writes it, `written` the expression in
+    /// its normal form (the record's `actual`).
+    ///
+    /// Wire code: `bound-expr/no-parameter`.
+    #[error(
+        "{place}: the bound `{written}` is written as an expression, and an expression is of \
+         the bound parameters of a generic document, which this document does not declare: \
+         its bound is a number or `name=N` (docs/adr/0192, D1)"
+    )]
+    BoundExprNoParameter { place: String, written: String },
+
+    /// docs/adr/0192, D1: a bound expression of a generic that names no bound
+    /// parameter, its normal form a number, which is written as one. `place`
+    /// is the attribute that writes it, `value` the number (the record's
+    /// `actual`).
+    ///
+    /// Wire code: `bound-expr/constant`.
+    #[error(
+        "{place}: a bound written as an expression names no bound parameter, so it is the \
+         number {value} and is written as one (docs/adr/0192, D1)"
+    )]
+    BoundExprConstant { place: String, value: u64 },
+
+    /// docs/adr/0192, D2: a value held to a place, in a generic checked once,
+    /// whose two bounds the normal forms decide neither way: they are not
+    /// equal, the place's is not the value's plus a natural, and the value is
+    /// no number at most the place's least value. `site` is where the value
+    /// is held to the place, `value` its bound (the record's `actual`) and
+    /// `place` the place's (its `expected`).
+    ///
+    /// Wire code: `bound-expr/not-comparable`.
+    #[error(
+        "{site}: a value of the bound `{value}` is held to the bound `{place}`, and the check \
+         of a generic decides two bounds only where their normal forms are equal, where the \
+         place's is the value's plus a number, or where the value's is a number at most the \
+         place's least value: write one expression where both stand (docs/adr/0192, D2)"
+    )]
+    BoundExprNotComparable {
+        site: String,
+        value: String,
+        place: String,
+    },
+
+    /// docs/adr/0192, D4: an instance at whose arguments a bound expression of
+    /// its generic is 0 or past 2^32 - 1, the largest bound a type holds: the
+    /// instance is refused as a number (docs/adr/0166, D5). `place` is the
+    /// attribute of the generic that writes the expression, `expression` its
+    /// normal form, `arguments` the import's, and `value` the expression's
+    /// value there (the record's `actual`).
+    ///
+    /// Wire code: `bound-expr/value-out-of-range`.
+    #[error(
+        "{place}: the bound `{expression}` is {value} at {arguments}, and a bound is a whole \
+         number from 1 to 2^32 - 1, so the instance has no such type (docs/adr/0192, D4)"
+    )]
+    BoundExprValueOutOfRange {
+        place: String,
+        expression: String,
+        arguments: String,
+        value: String,
+    },
+
     /// docs/adr/0101, section 4.4: the largest encoding of a value of `ty` at
     /// `place` is past 2^64 - 1 bytes, so the build has no number to size an
     /// encode, a buffer or a slot by. Raised where `C` of a CBOR codec's entry

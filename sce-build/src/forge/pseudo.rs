@@ -1107,7 +1107,9 @@ fn render_algorithm(m: &AlgorithmModel) -> Vec<Node> {
             // A map or a set written in place is marked as such
             // (docs/adr/0108, D6).
             let inout = if p.inout { "inout " } else { "" };
-            format!("{inout}{}: {}", text(&p.name), p.sce_type.as_attr())
+            // A stated bound is written in the type, as the document writes it
+            // (docs/adr/0192, D3).
+            format!("{inout}{}: {}", text(&p.name), p.written_type().as_attr())
         })
         .collect();
     // ⚠ The signature stays ONE text part. Its parentheses and commas

@@ -443,6 +443,13 @@ pub struct ImportContext {
     #[serde(skip)]
     pub param_types: Vec<SceType>,
 
+    /// For an imported algorithm: the bound each parameter states of the text
+    /// or byte string it takes, by position, `None` at one that states none
+    /// (docs/adr/0192, D3), which each argument of a call is held to. Empty for
+    /// every other import. Not template context.
+    #[serde(skip)]
+    pub param_bounds: Vec<Option<crate::forge::value_type::Bound>>,
+
     /// For stateless kinds: return type of the imported function. Transform →
     /// first output type (or `None` for multi-output); Condition → `Bool`;
     /// Lookup → output type. `None` for stateful kinds or unresolved imports.
@@ -2064,6 +2071,7 @@ fn resolve_single_import(
         extern_check: String::new(),
         qualified_call: String::new(),
         param_types: Vec::new(),
+        param_bounds: Vec::new(),
         ret_type: None,
         host_only: None,
         record_slots: None,
@@ -53998,6 +54006,17 @@ impl<'a> AlgorithmTypes<'a> {
                 );
             }
         }
+        // A parameter that states the bound of the text or byte string it takes
+        // holds at most it (docs/adr/0192, D3): what a value read from it is
+        // bounded by. A bound of bound parameters has no number before its
+        // instance, whose body is the one judged.
+        for param in &m.signature.params {
+            if let Some(bound) = param.bound.as_ref().filter(|bound| bound.expr.is_none()) {
+                type_ctx
+                    .stated_lengths
+                    .insert(param.name.as_str(), u64::from(bound.max));
+            }
+        }
         // What `_x.limits.<name>` reads (docs/adr/0050).
         for (name, value) in &self.limits {
             type_ctx.limits.insert(name.as_str(), *value);
@@ -54086,6 +54105,7 @@ impl<'a> AlgorithmTypes<'a> {
                         imp.alias.as_str(),
                         FuncSig {
                             may_fail: imp.may_fail,
+                            bounds: imp.param_bounds.clone(),
                             unions: slots
                                 .params
                                 .iter()
@@ -54129,6 +54149,7 @@ impl<'a> AlgorithmTypes<'a> {
                     imp.alias.as_str(),
                     FuncSig {
                         may_fail: imp.may_fail,
+                        bounds: imp.param_bounds.clone(),
                         ..FuncSig::new(params, ret)
                     },
                 );
@@ -57496,6 +57517,7 @@ mod tests {
             extern_check: String::new(),
             qualified_call: String::new(),
             param_types: Vec::new(),
+            param_bounds: Vec::new(),
             ret_type: None,
             host_only: None,
             record_slots: None,
@@ -58455,6 +58477,7 @@ mod tests {
                 extern_check: String::new(),
                 qualified_call: String::new(),
                 param_types: Vec::new(),
+                param_bounds: Vec::new(),
                 ret_type: None,
                 host_only: None,
                 record_slots: None,
@@ -58543,6 +58566,7 @@ mod tests {
                 extern_check: String::new(),
                 qualified_call: String::new(),
                 param_types: Vec::new(),
+                param_bounds: Vec::new(),
                 ret_type: None,
                 host_only: None,
                 record_slots: None,

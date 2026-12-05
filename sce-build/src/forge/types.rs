@@ -1440,6 +1440,13 @@ pub struct FuncSig {
     /// is lowered ([`crate::forge::expr`]). Empty for a function that takes no
     /// list.
     pub lists: Vec<Option<ListParam>>,
+    /// The bound each parameter states of the text or byte string it takes, by
+    /// position, `None` at a parameter that states none: an imported
+    /// algorithm's `<sce:param type="bytes[N]">` (docs/adr/0192, D3). Each
+    /// argument of a call is held to it where the call is judged
+    /// ([`crate::forge::expr`]). Empty for a function none of whose
+    /// parameters states one.
+    pub bounds: Vec<Option<crate::forge::value_type::Bound>>,
 }
 
 /// How the value of a call is read from what the called function answers, where
@@ -1480,6 +1487,7 @@ impl FuncSig {
             ret_bound: None,
             unions: Vec::new(),
             lists: Vec::new(),
+            bounds: Vec::new(),
         }
     }
 
@@ -1692,6 +1700,11 @@ pub struct TypeCtx<'a> {
     /// keeps every other context's string concatenation exactly what it was: a
     /// name with no bound here has a size nothing declares.
     pub string_capacities: HashMap<&'a str, usize>,
+    /// The most bytes each parameter of an algorithm holds where it states the
+    /// bound of the text or byte string it takes (docs/adr/0192, D3): what the
+    /// bound of a value read from it is ([`crate::forge::text_bound`]). Empty
+    /// everywhere but such an algorithm's body.
+    pub stated_lengths: HashMap<&'a str, u64>,
     /// Whether a join of strings may be written into a buffer sized from the
     /// bounds of its operands ([`TypeCtx::string_capacities`]) — true where the
     /// text is read at the place it is computed, as a `sce-static` statechart's
@@ -2038,6 +2051,7 @@ impl<'a> TypeCtx<'a> {
             previous_cells: HashMap::new(),
             output_calls: HashMap::new(),
             string_capacities: HashMap::new(),
+            stated_lengths: HashMap::new(),
             joins_into_buffers: false,
             texts_stand_as_bytes: false,
             rounds_to_single: true,
