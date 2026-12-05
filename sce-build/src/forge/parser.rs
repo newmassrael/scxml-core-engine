@@ -14835,7 +14835,14 @@ fn validate_byte_buffer_build(
 ) -> Result<(), Located<ForgeError>> {
     let mut buffers = Vec::new();
     collect_append_buffers(body, &mut buffers);
+    let returns_buffer = sig
+        .return_type
+        .as_ref()
+        .is_some_and(AlgorithmValueType::is_append_buffer);
     if buffers.is_empty() {
+        if returns_buffer {
+            refuse_returns_besides_the_output(body, sig, None, doc_name)?;
+        }
         return Ok(());
     }
     let place = |at: WrittenAt<'_>, refusal: ValidationError| {
@@ -14923,6 +14930,9 @@ fn validate_byte_buffer_build(
 
     let names: Vec<&str> = buffers.iter().map(|b| b.name).collect();
     judge_buffer_uses(body, buffer.name, &names, &[], doc_name)?;
+    if returns_buffer {
+        refuse_returns_besides_the_output(body, sig, Some(buffer.name), doc_name)?;
+    }
     let texts: Vec<&str> = buffers
         .iter()
         .filter(|b| matches!(b.ty, AlgorithmValueType::Text { .. }))
@@ -14996,6 +15006,91 @@ fn refuse_text_buffer_writes(
             | AlgorithmStmt::Remove { .. }
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Return { .. }
+            | AlgorithmStmt::Call { .. }
+            | AlgorithmStmt::Require { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+/// SCE byte-buffer-build v2 (SCE_FORGE.md §4.12): an algorithm that returns a
+/// byte string or a list returns its output buffer, by name, from every
+/// `<sce:return>` at any depth of `stmts`. Rust and C11 write the returned
+/// value into a destination the caller holds, which is the output buffer, so
+/// a return of any other value (a parameter, a call, a literal) has nothing
+/// it is written into. A list another algorithm returns is taken whole by an
+/// `<sce:assign>` to the output, which is then returned. `output` is the
+/// body's output buffer, `None` for a body that declares no buffer, whose
+/// first return is refused.
+fn refuse_returns_besides_the_output(
+    stmts: &[AlgorithmStmt],
+    sig: &AlgorithmSignature,
+    output: Option<&str>,
+    doc_name: &str,
+) -> Result<(), Located<ForgeError>> {
+    for s in stmts {
+        match s {
+            AlgorithmStmt::Return {
+                expr: Some(expr),
+                expr_spelling,
+            } => {
+                let written = expr.trim();
+                if Some(written) == output {
+                    continue;
+                }
+                let returned = sig
+                    .return_type
+                    .as_ref()
+                    .map(AlgorithmValueType::as_attr)
+                    .unwrap_or_default();
+                let detail = match output {
+                    Some(output) => format!(
+                        "returns `{written}`, but the body's output buffer is '{output}'; \
+                         byte-buffer-build v2 returns the output buffer, by name, from every \
+                         return — SCE_FORGE.md §4.12"
+                    ),
+                    None => format!(
+                        "returns `{written}`, but the signature returns `{returned}`, which \
+                         byte-buffer-build v2 returns only as a buffer the body declares and \
+                         builds: declare `<sce:var name=\"out\" type=\"{returned}\"/>`, fill \
+                         it (a list another algorithm returns is taken whole by \
+                         `<sce:assign target=\"out\" expr=\"f(...)\"/>`) and return it — \
+                         SCE_FORGE.md §4.12"
+                    ),
+                };
+                let refusal = ValidationError::IncompatibleAttributes {
+                    element: "<sce:return>".into(),
+                    detail,
+                };
+                return Err(Located::in_file(
+                    WrittenAt::attribute(expr_spelling.as_ref()).place_reporting(refusal.into()),
+                    doc_name,
+                ));
+            }
+            AlgorithmStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                refuse_returns_besides_the_output(then_body, sig, output, doc_name)?;
+                if let Some(eb) = else_body {
+                    refuse_returns_besides_the_output(eb, sig, output, doc_name)?;
+                }
+            }
+            AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
+                refuse_returns_besides_the_output(body, sig, output, doc_name)?;
+            }
+            AlgorithmStmt::Var { .. }
+            | AlgorithmStmt::RecordVar { .. }
+            | AlgorithmStmt::RecordFromCall { .. }
+            | AlgorithmStmt::UnionVar { .. }
+            | AlgorithmStmt::UnionCopied { .. }
+            | AlgorithmStmt::Assign { .. }
+            | AlgorithmStmt::Append { .. }
+            | AlgorithmStmt::Put { .. }
+            | AlgorithmStmt::Remove { .. }
+            | AlgorithmStmt::Clear { .. }
+            | AlgorithmStmt::Return { expr: None, .. }
             | AlgorithmStmt::Call { .. }
             | AlgorithmStmt::Require { .. } => {}
         }

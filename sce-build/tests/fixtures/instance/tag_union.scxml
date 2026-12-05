@@ -3,7 +3,9 @@
      and 1024, and the generic entry at uint64 as the record it passes it
      (docs/adr/0166, D3): each import is read as the instance its arguments
      make (D5), the union's node for node sce:std/merge/orset_union.scxml and
-     the entry's node for node sce:std/merge/orset_entry.scxml. -->
+     the entry's node for node sce:std/merge/orset_entry.scxml. The list the
+     union returns is taken whole into the output the body returns
+     (SCE_FORGE.md §4.12). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="algorithm" name="tag_union">
@@ -20,6 +22,8 @@
     <sce:return type="list&lt;record:Tag&gt;[1024]" may-fail="true"/>
   </sce:signature>
   <sce:body>
-    <sce:return expr="orset_union(a, b)"/>
+    <sce:var name="out" type="list&lt;record:Tag&gt;[1024]"/>
+    <sce:assign target="out" expr="orset_union(a, b)"/>
+    <sce:return expr="out"/>
   </sce:body>
 </scxml>
