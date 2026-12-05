@@ -19,6 +19,10 @@
 //!   every field its postcondition does not name unchanged, `old` read before
 //!   the call, a slice and a length, and the integers the configuration
 //!   explores beside the ones the initial values write.
+//! - No configuration a seam of the tree writes holds a negative integer,
+//!   which TLC's configuration cannot read: each bound the run explores at is
+//!   a definition of the module, and the configuration binds its constant to
+//!   it by name.
 //! - An element of a fixed array is read at its index plus one, and the
 //!   expression language's quotient and remainder, truncated toward zero, are
 //!   the operators the module defines for them.
@@ -124,6 +128,9 @@ fn every_form_writes_each_form_of_the_module() {
         &[
             "EXTENDS Integers, Sequences",
             "CONSTANTS ByteValues, MaxBytesLength, IntValues",
+            "ExploredByteValues == {0, 1}",
+            "ExploredMaxBytesLength == 2",
+            "ExploredIntValues == {-3, -1, 0, 1, 2, 3}",
             "VARIABLES state, world",
             "vars == <<state, world>>",
             "TxResultValues == {\"sent\", \"dropped\"}",
@@ -167,11 +174,82 @@ fn every_form_writes_each_form_of_the_module() {
             "SPECIFICATION Spec",
             "CHECK_DEADLOCK FALSE",
             "CONSTANTS",
-            "ByteValues = {0, 1}",
-            "MaxBytesLength = 2",
-            "IntValues = {-3, -1, 0, 1, 2, 3}",
+            "ByteValues <- ExploredByteValues",
+            "MaxBytesLength <- ExploredMaxBytesLength",
+            "IntValues <- ExploredIntValues",
         ],
     );
+}
+
+/// Every seam document of the tree: the standard library's, the fixtures'
+/// and the seam conformance crate's.
+fn seam_documents() -> Vec<PathBuf> {
+    let root = repo_root();
+    let mut dirs = vec![
+        root.join("stdlib"),
+        root.join("sce-build/tests/fixtures/seam"),
+        root.join("backends/rust/seam-conformance/documents"),
+    ];
+    let mut found = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        for entry in entries {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "scxml") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A configuration of TLC names constants and values of its own grammar,
+/// which holds no negative integer: TLC refuses `IntValues = {-1, 0, 1}`
+/// ("expecting }") before it explores anything. Every configuration a seam of
+/// the tree writes binds each bound to the definition of its module by name,
+/// which the module defines. Turns red if the configuration writes a bound's
+/// value again (`config.push` of `IntValues = {..}` in
+/// `seam_model::Writer::module`), or binds a name the module does not define.
+#[test]
+fn no_configuration_a_seam_writes_holds_a_negative_integer() {
+    let mut modules = Vec::new();
+    for path in seam_documents() {
+        let Ok(Some(written)) =
+            seam_contract_module_file(&path, &[], &ForgeCompileOptions::default())
+        else {
+            continue;
+        };
+        for line in written.config.lines().map(str::trim) {
+            if line.starts_with("\\*") {
+                continue;
+            }
+            assert!(
+                !line.replace("<-", "").contains('-'),
+                "{}: the configuration writes `{line}`:\n{}",
+                path.display(),
+                written.config
+            );
+            if let Some((_, name)) = line.split_once("<-") {
+                let defined = format!("\n{} == ", name.trim());
+                assert!(
+                    written.text.contains(&defined),
+                    "{}: the configuration binds `{line}` to no definition of the module:\n{}",
+                    path.display(),
+                    written.text
+                );
+            }
+        }
+        modules.push(written.module);
+    }
+    for expected in ["LinkTx", "EveryForm", "Transport"] {
+        assert!(
+            modules.iter().any(|module| module == expected),
+            "no configuration of {expected} was read: {modules:?}"
+        );
+    }
 }
 
 /// A seam named `probe` whose root holds `body`, importing the two standard
