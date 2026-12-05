@@ -174,7 +174,7 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodyIn<S> {
     /// Decode the next frame from `cursor`. On success the cursor advances
     /// past the consumed bytes; on a refusal it does not move, so a caller that
     /// receives `NeedMoreBytes` reads the frame again from the same place once
-    /// more bytes have arrived (RFC §synth-5-B L494-519, docs/adr/0128).
+    /// more bytes have arrived (RFC §synth-5-B, docs/adr/0128).
     pub fn decode<'f>(cursor: &mut SceCursor<'f>, s: u8, a: u8) -> Result<Self, CodecError> where S: CodecZenohInitBodyFrom<'f> {
         let mut _out = Self::default();
         Self::decode_into(cursor, &mut _out, s, a)?;

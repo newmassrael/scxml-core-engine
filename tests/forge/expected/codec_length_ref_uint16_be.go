@@ -72,7 +72,7 @@ func EncodeSource(src CodecLengthRefUint16BeSource, w codec.SceSink) error {
 // DecodeCodecLengthRefUint16Be decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns
 // `codec.ErrNeedMoreBytes` (without advancing) when the cursor's tail
-// is shorter than the declared minimum frame (RFC §synth-5-B L494-519).
+// is shorter than the declared minimum frame (RFC §synth-5-B).
 // VLE codecs may also return `codec.ErrVLEWidthOverflow`.
 func DecodeCodecLengthRefUint16Be(cursor *codec.SceCursor) (*CodecLengthRefUint16Be, error) {
 	frameLen := cursor.Remaining()

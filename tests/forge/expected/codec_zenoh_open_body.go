@@ -113,7 +113,7 @@ func CodecZenohOpenBodyInputA(src CodecZenohOpenBodySource) byte {
 // DecodeCodecZenohOpenBody decodes the next frame from cursor.
 // On success the cursor advances past the consumed bytes; returns
 // `codec.ErrNeedMoreBytes` (without advancing) when the cursor's tail
-// is shorter than the declared minimum frame (RFC §synth-5-B L494-519).
+// is shorter than the declared minimum frame (RFC §synth-5-B).
 // VLE codecs may also return `codec.ErrVLEWidthOverflow`.
 func DecodeCodecZenohOpenBody(cursor *codec.SceCursor, A byte) (*CodecZenohOpenBody, error) {
 	// Streaming cursor decode (SSOT selection: `needs_streaming`).

@@ -149,7 +149,7 @@ data class CodecChainFlagEntry(
         /// a refused frame is `Decoded.Refused` with the kind that refused
         /// it (docs/adr/0099, amendment of 2026-11-16): `NeedMoreBytes` when
         /// the cursor's tail is shorter than the frame (RFC
-        /// §synth-5-B L494-519), which the caller resumes after appending
+        /// §synth-5-B), which the caller resumes after appending
         /// bytes, and another kind for a frame no more bytes make whole.
         @Suppress("UNUSED_PARAMETER")
         fun decode(cursor: SceCursor, wide: UByte): Decoded<CodecChainFlagEntry> {
