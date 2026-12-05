@@ -12989,6 +12989,8 @@ Codes that the author can avoid by writing a better SCXML /
 | `type-param/instance-as-event` | Validation |
 | `type-param/argument-cycle` | Import |
 | `type-param/instance-breaks-its-generic` | Validation |
+| `type-param/uninstantiated` | Cli |
+| `type-param/instance-name-collision` | Generate |
 
 ### Diagnostic-only
 

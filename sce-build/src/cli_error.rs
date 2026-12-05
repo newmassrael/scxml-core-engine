@@ -442,6 +442,24 @@ pub enum CliError {
          arguments (docs/adr/0166, D6)"
     )]
     ArgumentFlagInASet { flag: String, route: String },
+
+    /// `generate` or `lower-algorithm` of a generic document with a
+    /// parameter the command line gives no argument (docs/adr/0166, D6): a
+    /// generic generates nothing of its own, and its unit is an instance's,
+    /// which `--type-arg`, `--bound-arg` and `--algorithm-arg` name.
+    /// `document` is the generic's name, `sort` and `parameter` the first
+    /// parameter left without an argument, on whose declaration the record
+    /// stands.
+    #[error(
+        "`{document}` is generic, and its {sort} parameter `{parameter}` has no argument: a \
+         generic generates nothing of its own, and the instance generated is named by \
+         --type-arg, --bound-arg and --algorithm-arg (docs/adr/0166, D6)"
+    )]
+    Uninstantiated {
+        document: String,
+        sort: String,
+        parameter: String,
+    },
 }
 
 impl CliError {
@@ -796,6 +814,19 @@ impl SingleDiagnostic for CliError {
                 DiagnosticCode::TypeParamArgumentFlagInASet,
                 vec![flag.clone(), route.clone()],
                 Some(flag.clone()),
+                None,
+            ),
+            // The generic and its parameter key the record; the parameter is
+            // `actual`, written on the declaration the record stands on, and
+            // its argument is the caller's to give, so no fix.
+            CliError::Uninstantiated {
+                document,
+                parameter,
+                ..
+            } => (
+                DiagnosticCode::TypeParamUninstantiated,
+                vec![document.clone(), parameter.clone()],
+                Some(parameter.clone()),
                 None,
             ),
         };
