@@ -214,21 +214,6 @@ pub(crate) fn refuses(params: &Params) -> bool {
     past("password", PASSWORD_MAX) || past("hash", HASH_MAX)
 }
 
-/// `params` as the host records a start of `operation` (`ReferenceHost::take_starts`):
-/// a password operation's `password` and `hash` as `sce-secret`, so the host
-/// keeps neither past the start (docs/adr/0183, D8); any other operation's as given.
-pub(crate) fn recorded(operation: &str, params: &Params) -> Params {
-    let mut recorded = params.clone();
-    if OPERATIONS.contains(&operation) {
-        for name in ["password", "hash"] {
-            if let Some(value) = recorded.get_mut(name) {
-                *value = crate::audit::SECRET_MARKER.to_string();
-            }
-        }
-    }
-    recorded
-}
-
 /// Begin `operation`, a password operation whose request [`refuses`]
 /// accepted, under the host's lock: `busy` past the policy's bound, the
 /// failure `unavailable` when a hash's salt could not be drawn, and otherwise

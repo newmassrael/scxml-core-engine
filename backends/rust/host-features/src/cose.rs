@@ -13,14 +13,14 @@
 //! names, and what a statechart is answered.
 //!
 //! A key is one the embedding configured ([`CoseKeys`]) or one of the host's
-//! key ring (docs/SCE_HOST_FEATURES.md section 13): a key the host generated or
-//! derived, whose id begins `generated:` or `derived:` and which the key ring
-//! keeps under its use and its state.
+//! key ring (docs/SCE_HOST_FEATURES.md section 13): a key the host generated,
+//! derived or imported, whose id begins `generated:`, `derived:` or
+//! `imported:` and which the key ring keeps under its use and its state.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-use sce_rust_crypto::keyring::{is_key_ring_id, DerivationInput, KeyError, Purpose};
+use sce_rust_crypto::keyring::{is_key_ring_id, DerivationInput, KeyError, MacKey, Purpose};
 use sce_rust_crypto::random::{RandomSource, SystemRandom};
 use serde_json::json;
 use zeroize::{Zeroize, Zeroizing};
@@ -29,7 +29,7 @@ pub use sce_rust_crypto::cose::{
     cose_key_ed25519, decrypt0, derive_key, encrypt0, public_key_of, sign1, verify1, TrustedKey,
     IV_BYTES, KEY_BYTES,
 };
-pub use sce_rust_crypto::keyring::{DERIVED_PREFIX, GENERATED_PREFIX};
+pub use sce_rust_crypto::keyring::{DERIVED_PREFIX, GENERATED_PREFIX, IMPORTED_PREFIX};
 
 use crate::{
     failure, record, NamedBounds, Outcome, Params, ReferenceHost, Transport, INVALID_ARGUMENT,
@@ -79,7 +79,8 @@ pub struct CoseKeys {
     /// ChaCha20/Poly1305 key.
     pub symmetric: BTreeMap<String, [u8; KEY_BYTES]>,
     /// The keys `sce-host-mac` tags and `sce-host-mac-verify` verifies with, by
-    /// id: each an HMAC-SHA-256 key of any length.
+    /// id: each an HMAC-SHA-256 key of any length (a key of HMAC-SHA-1 is one a
+    /// document imported, which the key ring keeps).
     pub mac: BTreeMap<String, Vec<u8>>,
     /// The trust sets `sce-host-cose-verify1` verifies under, by name: the
     /// signers a statechart accepts, in the order they are tried.
@@ -111,7 +112,7 @@ impl NonceSource for SystemNonces {
 }
 
 /// A key the embedding gave under an id of the key ring's own namespace
-/// (`generated:` or `derived:`), which would name two keys.
+/// (`generated:`, `derived:` or `imported:`), which would name two keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReservedKeyId(pub String);
 
@@ -119,8 +120,8 @@ impl fmt::Display for ReservedKeyId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "the key id `{}` begins with `{GENERATED_PREFIX}` or `{DERIVED_PREFIX}`, which name \
-             the keys the host generates and derives",
+            "the key id `{}` begins with `{GENERATED_PREFIX}`, `{DERIVED_PREFIX}` or \
+             `{IMPORTED_PREFIX}`, which name the keys the host generates, derives and imports",
             self.0
         )
     }
@@ -216,19 +217,21 @@ pub(crate) fn symmetric_key<T: Transport>(
         .ok_or(KeyError::Unknown)
 }
 
-/// The MAC key `id` names, for `purpose` (a tag or its verification).
+/// The MAC key `id` names, for `purpose` (a tag or its verification), with the
+/// algorithm it tags under: a key of the ring's own (docs/adr/0193, D3), and
+/// HMAC-SHA-256 for a configured one.
 pub(crate) fn mac_key<T: Transport>(
     host: &ReferenceHost<T>,
     id: &str,
     purpose: Purpose,
-) -> Result<Zeroizing<Vec<u8>>, KeyError> {
+) -> Result<MacKey, KeyError> {
     if is_key_ring_id(id) {
-        return host.keyring.material(id, purpose);
+        return host.keyring.mac_key(id, purpose);
     }
     host.cose
         .mac
         .get(id)
-        .map(|key| Zeroizing::new(key.to_vec()))
+        .map(|key| MacKey::hmac_sha256(Zeroizing::new(key.to_vec())))
         .ok_or(KeyError::Unknown)
 }
 
