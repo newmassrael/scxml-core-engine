@@ -157,7 +157,7 @@ where
 {
 }
 
-#[allow(clippy::nonminimal_bool)]
+#[allow(clippy::nonminimal_bool, clippy::needless_as_bytes)]
 impl<T, W, C> LabelCalls for LabelCaller<T, W, C>
 where
     W: LabelWorld,

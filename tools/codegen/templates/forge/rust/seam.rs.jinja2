@@ -207,7 +207,9 @@ where
 
 {# A clause is checked as the negation of its translation, which a comparison
    or a negation of its own makes a boolean expression clippy would write
-   otherwise; it is the document's clause as written, so it stays as written. #}#[allow(clippy::nonminimal_bool)]
+   otherwise; it is the document's clause as written, so it stays as written.
+   A text the clause reads is read as its UTF-8 bytes, the byte string the
+   contract module explores, also where only its length is taken. #}#[allow(clippy::nonminimal_bool, clippy::needless_as_bytes)]
 impl<T, W, C> {{ calls_trait }} for {{ caller_type }}<T, W, C>
 where
     W: {{ world_trait }},
