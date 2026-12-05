@@ -8,7 +8,7 @@
 # a value of a parameter only where one of its classes grants it, a rule of the
 # language at a parameter only where its classes entail the rule's condition,
 # which one table states, and a parameter of a numeric class at each member of
-# its class. Each mutant takes one of the three away:
+# its class. Each mutant takes one decision of the three away:
 #
 #   `===` is granted to a parameter of no class;
 #   a numeric class is judged at its widest member alone, where a literal
@@ -16,7 +16,9 @@
 #   the rule of a list's element leaves the table, so a list an algorithm holds
 #   of a parameter that is a key and may be a text is admitted;
 #   the rule of an optional's value leaves the table, so `optional<$T>` needs
-#   no class and a generic of it is accepted at no class.
+#   no class and a generic of it is accepted at no class;
+#   a view returned through a branch of a conditional is not judged, so a
+#   generic of `wire` returns a list parameter whole.
 #
 # The last is also the case of C1 (D9): beside the test of step 3, which
 # names the rule, the property test of step 4 finds it with no knowledge of
@@ -66,4 +68,14 @@ edit("sce-build/src/forge/check_once.rs",
      "        basis: \"docs/adr/0086: no optional holds an optional\",\n"
      "    },\n",
      "")
+PY
+
+# A view returned through a branch of a conditional stands in the return as a
+# view returned by name does, and needs `fixed`: without the walk into the
+# branches, a generic of `wire` returns a list parameter whole, which the
+# instance at a list refuses.
+mutation_case "a view returned through a conditional is not judged" <<'PY'
+edit("sce-build/src/forge/check_once.rs",
+     "                self.view_returned(scope, node, text, consequent)?;\n                return self.view_returned(scope, node, text, alternate);\n",
+     "                let _ = (consequent, alternate);\n                return Ok(());\n")
 PY
