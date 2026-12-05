@@ -27,6 +27,10 @@
 - Amended 2026-12-04 by the main session under the owner's standing rule (the most long-term correct structure,
   textbook in its foundations, cost ignored), in building order step 4: D4 as built, its assumptions module, its
   per-action `Next` and its type invariant ("Amended: D4 as built (2026-12-04)").
+- Amended 2026-12-06 by the main session under the owner's standing rule (the most long-term correct structure, textbook
+  in its foundations, cost ignored), in building order step 2a: Apalache validates the behaviour TLC printed of a
+  recorded run TLC accepts, in place of searching for a behaviour of its own ("Decided in order step 2a (D17)", item
+  16).
 - Amended (2026-11-29), and accepted the same day: the `sce-static` data model is translated (D17, and order steps 2a
   to 2c). Four independent reviews found that ADR 0151 D7 (a model per document, `<sce:noninterference>`), ADR 0162
   (a decimal), ADR 0164 (recursive types), ADR 0165 (graphs) and ADR 0167 (a value as an internal event's data, an
@@ -1043,7 +1047,8 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
    1999; Kroening and Strichman, VMCAI 2003). A run with no recorded count is a failure, never a guessed length. A
    recorded run TLC accepts as a behaviour is searched by Apalache to the length of the behaviour TLC printed, and is
    accepted only where Apalache too finds a behaviour that finishes it. Item 14 bounds the search of a run that holds
-   by the depth of TLC's search in place of its count of states.
+   by the depth of TLC's search in place of its count of states. Item 16 has Apalache validate the behaviour TLC
+   printed of a recorded run in place of searching for one.
 8. **No recursion.** Each recursion of the recommendation is a fold of `Apalache.tla` over a sequence the tables fix.
    What the tables fix alone (each state's ancestors, the rows it writes, its initial and default row) is folded
    once, by `StructureOf` in `DocumentTables.tla`, in a document's own module, and given to `AppendixD` as
@@ -1186,6 +1191,39 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     run, each with a ceiling of 200 minutes; a lane apart also runs only on a change to what a symbolic run reads. A symbolic run judged alone reads the depth its run records in the
     manifest, since that judgement searches no run of TLC, and a run that records none is refused as before;
     `--record` with `--units symbolic` is a usage error, since a record is of TLC's searches.
+16. **Apalache validates the behaviour TLC printed of a recorded run.** Amends item 7 where it searches a recorded run
+    TLC accepts. Measured 2026-12-06 on build machines (Apalache 0.63.0, JRE 21): the lane Formal Traces
+    (`formal-traces.yml`) had not ended green since 39e4524c809 (2026-12-03), since the first run it judges,
+    `W3CTest388` of the Rust lane, never ended: Apalache on `W3CTest388FlatTrace` (`--cinit=ConstInit
+    --inv=TraceUnfinished --length=7 --discard-disabled=false --no-deadlock`) ran four hours on one core, z3 holding 18
+    GB. Each query whose answer is unsatisfiable (an invariant that holds at a state) took about 5 seconds; the
+    satisfiable query that must produce the behaviour grew exponentially with the steps: with `TraceWithin` at
+    `TraceStop` 1, the first step alone, in 0.1 second; at 2 in 4 minutes; at 3 past 10 minutes; at 6 and 7 never in 20
+    to 25 minutes. The cause was none of the environment's disjunct of `TraceNext` (taken out, the search still ran past
+    600 seconds at 7), the SMT encoding (arrays and funArrays stalled alike, arrays worse) or `--discard-disabled=true`
+    (each query of enabledness slower, step 5 alone 8 minutes). A recorded run fixes only what a lane's trace port tells
+    (`told`, `configuration`, `currentEvent`, `outcome`, the data where stated), so the solver must construct every
+    other part of each state (the queues, the histories, the delayed sends, the rest of `told`) at every step, and the
+    choices compound with each step the search adds. So Apalache no longer searches for a behaviour of its own: it
+    validates the one TLC found, as a violation witness is validated (Beyer, Dangl, Dietsch, Heizmann and Stahlbauer,
+    FSE 2015; Beyer et al., "Verification witnesses", TOSEM 2022): one checker produces the behaviour, and another,
+    independent of it, decides that it is one. The judge reads the behaviour TLC printed, every variable at every state,
+    and writes a module (`sce-build/src/formal/witness.rs`) that extends the run's trace module, declares the place it
+    is at, and holds every variable to the state TLC printed there: its start is TLC's first state and `TraceInit`, and
+    its step TLC's next state, the place advancing by one, and `TraceNext`. Each value is written as Apalache reads a
+    value of the type the variable's annotation gives it: a variant as `Variant(tag, value)`, a function as `SetAsFun`
+    of its pairs, and an empty set, sequence or function typed by the record of the states that holds it. Apalache looks
+    for a violation of `TraceUnfinished` in exactly as many steps as the behaviour has, so every query evaluates the
+    step relation at two given states and the cost is linear in the run's length. Which run decides what: TLC searches
+    the trace module over the document's module, and its finding the run finished is the run accepted, D12's first
+    checker; the document's module extends the flat module and declares no variable of its own, so each state TLC
+    printed is a state of the flat module Apalache reads at the run's constants, held to it with no refinement mapping;
+    Apalache decides, under its own semantics of that one text, that each step TLC took is a step of `TraceNext` and
+    that the last finishes the run, which keeps it the second checker D12 asks for. A behaviour whose variables are not
+    those the module Apalache reads declares, a value of no type its variable has, a behaviour that ends in a cycle, and
+    Apalache finding the invariant holding are each the two checkers disagreeing, reported as such and never as an
+    acceptance. A run that holds an integer TLC cannot hold has no behaviour of TLC's, and Apalache alone still searches
+    it by the place of the cursor, as before.
 
 ## Amended for delayed sends and their cancellation (2026-12-04)
 
@@ -1284,6 +1322,7 @@ for this record, and to be checked before a step relies on them:** Necula, PLDI 
 optimising compiler); Wolper 1986 (data independence); Lazić, Newcomb and Roscoe 2003 (its thresholds); Ip and Dill
 1996 (symmetry); Emerson and Kahlon 2000 (cutoffs); Flanagan and Leino 2001 (Houdini); Clarke, Kroening and Lerda 2004
 (CBMC); Knuth, "Semantics of context-free languages", Mathematical Systems Theory 2, 1968; Futamura, "Partial evaluation of computation process", 1971, and Jones, Gomard and Sestoft, *Partial Evaluation and Automatic Program Generation*, 1993 (the flat module); Biere, Cimatti, Clarke and
-Zhu, TACAS 1999, and Kroening and Strichman, VMCAI 2003 (the completeness threshold of a bounded search); the Kani
-documentation; what FoundationDB and TigerBeetle publish of their deterministic simulation
+Zhu, TACAS 1999, and Kroening and Strichman, VMCAI 2003 (the completeness threshold of a bounded search); Beyer,
+Dangl, Dietsch, Heizmann and Stahlbauer, FSE 2015, and Beyer et al., "Verification witnesses", TOSEM 2022 (the
+validation of a violation witness); the Kani documentation; what FoundationDB and TigerBeetle publish of their deterministic simulation
 testing; DO-178C, DO-330, ISO 26262-8 and IEC 61508-3, which were not read for this record.
