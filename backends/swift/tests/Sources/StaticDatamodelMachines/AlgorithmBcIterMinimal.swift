@@ -1,8 +1,6 @@
 // SCE-GENERATED — DO NOT EDIT
 // source-hash: fd9f63212d0f5b015006e67de650a5244ce4ba9f105f84c2d1da5af6245ca36d
 // source: algorithm_bc_iter_minimal.scxml
-// source: local_sub_table.scxml
-// source: subscription_entry.scxml
 // SCE-MAP: algorithm_bc_iter_minimal.scxml:27 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")

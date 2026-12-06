@@ -1,7 +1,6 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ee6dc8a8311259cc746ef6014f59f29c1765ebca541134463c70d1f787755a9f
+// source-hash: 95a0b705b5e506b273dbbba6245488a500adbf02ff82f192f2a603e0ea757ccc
 // source: broadcast_log_swift_frame.scxml
-// source: broadcast_log_swift_ring.scxml
 // SCE-MAP: broadcast_log_swift_frame.scxml:9 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")

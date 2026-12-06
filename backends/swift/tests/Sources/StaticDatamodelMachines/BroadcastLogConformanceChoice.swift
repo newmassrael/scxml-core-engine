@@ -1,11 +1,6 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6d95af6fbc211ea1c5b1e249d16b701ebad41657a9f4b213349f1c668ce4ccbb
+// source-hash: 7c44bce0f251d780657b9fbf19e1ed23e612fa85689cf900f69b62858d426879
 // source: broadcast_log_conformance_choice.scxml
-// source: broadcast_log_conformance_choice_large.scxml
-// source: broadcast_log_conformance_choice_small.scxml
-// source: broadcast_log_conformance_chosen.scxml
-// source: broadcast_log_conformance_flagged.scxml
-// source: broadcast_log_conformance_flagged_event.scxml
 // SCE-MAP: broadcast_log_conformance_choice.scxml:11 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")

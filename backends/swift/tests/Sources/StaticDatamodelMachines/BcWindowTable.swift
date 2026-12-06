@@ -1,9 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: cdb47187c4a9ef9450b0627f76d06e01e6f899c7aeae932ec5fbb68d41773609
-// source: bc_entry.scxml
-// source: bc_indexed_table.scxml
-// source: bc_recent_table.scxml
-// source: bc_sorted_table.scxml
+// source-hash: 2244edbd3b8759967a444fc47f0dbdb3c4c3759a4970b89e183973093a439acc
 // source: bc_window_table.scxml
 // SCE-MAP: bc_window_table.scxml:6 :: _forge_body
 

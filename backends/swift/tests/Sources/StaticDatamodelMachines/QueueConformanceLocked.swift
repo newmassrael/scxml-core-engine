@@ -1,12 +1,6 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: bd9d349a8455b3a06798085c2d7aa0028701708eb33d93ed535c20ccb13dfbd9
-// source: queue_conformance_event.scxml
+// source-hash: 1fbb1ec446848a466664055a14f1263ef21065aff74df2ea804ef54ba89fdc37
 // source: queue_conformance_locked.scxml
-// source: queue_conformance_scq.scxml
-// source: queue_conformance_segmented.scxml
-// source: queue_conformance_segmented_many.scxml
-// source: queue_conformance_sequential.scxml
-// source: queue_conformance_spsc.scxml
 // SCE-MAP: queue_conformance_locked.scxml:10 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="queue")

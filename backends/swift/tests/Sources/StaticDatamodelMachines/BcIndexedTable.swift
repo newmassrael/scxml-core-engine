@@ -1,10 +1,6 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: cdb47187c4a9ef9450b0627f76d06e01e6f899c7aeae932ec5fbb68d41773609
-// source: bc_entry.scxml
+// source-hash: a471b6c76adbe7aa031f5dd4e4ce8f35b19943a4ddd659c41337dde601e9946c
 // source: bc_indexed_table.scxml
-// source: bc_recent_table.scxml
-// source: bc_sorted_table.scxml
-// source: bc_window_table.scxml
 // SCE-MAP: bc_indexed_table.scxml:7 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="bounded-collection")
