@@ -551,6 +551,84 @@ fn the_timed_module_of_a_document_is_written_with_timed() {
     assert!(both.is_empty(), "{both}");
 }
 
+/// `sce-codegen model --houdini` writes the Houdini entry of the document's
+/// flat module as JSON (docs/adr/0156, D9): candidates the flat module
+/// defines, the actions of its Next, and the operator that types every
+/// variable; the verdict among the candidates only with `--w3c-verdict`, of
+/// a document of the W3C corpus, which has the finals it judges. It
+/// is one text of the model, so it is refused beside `--flat`. Turns red if
+/// the entry names another module or configuration than the flat module's, a
+/// candidate the flat module does not define, or the verdict unasked.
+#[test]
+fn the_houdini_entry_of_a_flat_module_is_written_with_houdini() {
+    let door = properties_fixture("door.scxml");
+    let (status, written, record) = model(&[shown(&door), "--features=alarm", "--houdini"]);
+    assert_eq!(status, Some(0), "{record:?}");
+    let entry: sce_build::formal::houdini::Houdini =
+        serde_json::from_str(&written).expect("an entry");
+    let module = entry.module.clone().expect("the flat module");
+    assert!(module.ends_with("Flat"), "{written}");
+    assert_eq!(entry.config, format!("{module}.cfg"));
+    assert_eq!(entry.types.as_deref(), Some("AnyState"));
+    let actions: Vec<&str> = entry.actions.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(
+        actions,
+        [
+            "Start",
+            "Macrostep",
+            "External",
+            "Stop",
+            "Call",
+            "Due",
+            "Arrive"
+        ]
+    );
+    assert!(
+        !entry.candidates.iter().any(|c| c == "NeverFails"),
+        "{written}"
+    );
+    assert!(
+        entry.subset.is_none() && entry.needed.is_empty(),
+        "{written}"
+    );
+    let (status, flat, record) = model(&[shown(&door), "--features=alarm", "--flat"]);
+    assert_eq!(status, Some(0), "{record:?}");
+    assert!(
+        flat.contains(&format!("---- MODULE {module} ----")),
+        "{flat}"
+    );
+    for candidate in &entry.candidates {
+        assert!(flat.contains(&format!("\n{candidate} ==")), "{candidate}");
+    }
+    // The verdict is of a document of the W3C corpus, whose top-level finals
+    // are `pass` and `fail`: the one docs/formal models as W3CTest388.
+    let w3c = repo_root().join("resources/388/test388.scxml");
+    let (status, verdict, record) = model(&[
+        shown(&w3c),
+        "--module",
+        "W3CTest388",
+        "--houdini",
+        "--w3c-verdict",
+    ]);
+    assert_eq!(status, Some(0), "{record:?}");
+    let judged: sce_build::formal::houdini::Houdini =
+        serde_json::from_str(&verdict).expect("an entry");
+    assert_eq!(
+        judged.module.as_deref(),
+        Some("W3CTest388Flat"),
+        "{verdict}"
+    );
+    assert_eq!(judged.config, "W3CTest388Flat.cfg", "{verdict}");
+    assert_eq!(
+        judged.candidates.last().map(String::as_str),
+        Some("NeverFails"),
+        "{verdict}"
+    );
+    let (status, both, _) = model(&[shown(&door), "--features=alarm", "--houdini", "--flat"]);
+    assert_ne!(status, Some(0), "{both}");
+    assert!(both.is_empty(), "{both}");
+}
+
 /// The properties judge refuses an exploration that names no variant of a
 /// machine written against a feature model before it admits any tool
 /// (docs/adr/0115, D15), naming the features the machine's conditions name.

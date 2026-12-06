@@ -313,6 +313,17 @@ impl DocumentModel {
     pub fn assumptions_module(&self) -> String {
         format!("{}{ASSUMPTIONS_SUFFIX}", self.module)
     }
+
+    /// The Houdini entry of the flat module (docs/adr/0156, D9): the
+    /// candidate invariants it defines, the actions of its `Next`, the
+    /// operator that types every variable and its configuration, the verdict
+    /// among the candidates where the model was written with it
+    /// (`w3c_verdict`). A models manifest declares it, names a run with a
+    /// candidate taken out, and records the subset `formal models --record`
+    /// finds.
+    pub fn houdini_entry(&self, w3c_verdict: bool) -> super::houdini::Houdini {
+        document_flat::houdini_entry(&self.flat_module(), w3c_verdict)
+    }
 }
 
 /// A construct with no translation into the model, by kind. The list is
@@ -913,6 +924,28 @@ fn record_type(fields: &[(String, Held)]) -> String {
 }
 
 impl Held {
+    /// The most code points a text this kind holds may hold, 0 where it holds
+    /// no text: how long a sequence a value of the kind's type must be given
+    /// to reach every value of the kind (`document_flat`'s `AnyState`).
+    pub(super) fn longest_text(&self) -> u32 {
+        match self {
+            Held::Integer(_) | Held::Boolean | Held::Enum { .. } => 0,
+            Held::Record { fields, .. } => fields
+                .iter()
+                .map(|(_, held)| held.longest_text())
+                .max()
+                .unwrap_or(0),
+            Held::Union { cases, .. } => cases
+                .iter()
+                .flat_map(|case| case.fields.iter().flatten())
+                .map(|(_, held)| held.longest_text())
+                .max()
+                .unwrap_or(0),
+            Held::Optional(inner) => inner.longest_text(),
+            Held::Text { bound } => *bound,
+        }
+    }
+
     /// The type of a value of this kind, as Snowcat writes it.
     pub fn snowcat(&self) -> String {
         match self {

@@ -56,7 +56,9 @@ use super::document_model::{
     done_event, event_tag, event_tokens, event_value, state_field, tla_string, wrapped, Capacities,
     ModelTables, QueueBound, DOCUMENT_PREFIX, EXTENDED, PARTS, SEAMS_KEEP_CONTRACTS,
 };
+use super::houdini::Houdini;
 use super::seam_model::INT_VALUES;
+use super::theorems::{Action, Param};
 
 /// The flat module's variable that holds the configuration, as the record of
 /// one flag a state a configuration may hold: what a state of a document's
@@ -87,6 +89,141 @@ pub(crate) const QUEUE_CAPACITY: &str = "QueueCapacity";
 
 /// The constant a run gives the capacity of the delayed sends in.
 pub(crate) const DELAYED_CAPACITY: &str = "DelayedCapacity";
+
+/// The parts of the flat module's `VariablesTyped`, in its order: one a
+/// variable, and one a sequence of what a step tells, each a definition of
+/// its own, so Houdini may drop one alone (docs/adr/0156, D9).
+pub(crate) const TYPED_PARTS: [&str; 16] = [
+    "TypedActive",
+    "TypedRecorded",
+    "TypedData",
+    "TypedInternalQueue",
+    "TypedExternalQueue",
+    "TypedDelayed",
+    "TypedCurrentEvent",
+    "TypedPhase",
+    "TypedExited",
+    "TypedFired",
+    "TypedEntered",
+    "TypedCalled",
+    "TypedArrived",
+    "TypedOutcome",
+    "TypedInvoking",
+    "TypedServices",
+];
+
+/// The bounds of the flat module's `TypeOK`, and that no queue was ever given
+/// more events than its capacity.
+const BOUNDS: [&str; 3] = ["QueueBound", "DelayedBound", NO_OVERFLOW];
+
+/// The parts of the flat module's `LegalConfiguration`.
+const CONFIGURATION_PARTS: [&str; 5] = [
+    "OneChildOfScxml",
+    "OneChildOfCompound",
+    "EveryChildOfParallel",
+    "AncestorsClosed",
+    "NoPseudoState",
+];
+
+/// The orders of what a step tells, AppendixD.tla's `ChildrenExitFirst` and
+/// `ParentsEnterFirst`.
+const ORDER_PROPERTIES: [&str; 2] = ["ChildrenExitFirst", "ParentsEnterFirst"];
+
+/// The flat module's invariant of the W3C corpus's verdict, written where the
+/// module is asked for it.
+const VERDICT: &str = "NeverFails";
+
+/// The flat module's variables, in the order of `vars`.
+pub(crate) const FLAT_VARIABLE_NAMES: [&str; 13] = [
+    "active",
+    "recorded",
+    "datamodel",
+    "internalQueue",
+    "externalQueue",
+    "delayed",
+    "currentEvent",
+    "phase",
+    "told",
+    "arrived",
+    "outcome",
+    "invoking",
+    "services",
+];
+
+/// Each action of the flat module's `Next`, in its order, with the sets
+/// `Next` quantifies its parameters over: one obligation each of a round of
+/// Houdini (docs/adr/0156, D9).
+pub(crate) const NEXT_ACTIONS: [(&str, &[(&str, &str)]); 7] = [
+    ("Start", &[]),
+    ("Macrostep", &[]),
+    ("External", &[]),
+    ("Stop", &[]),
+    ("Call", &[]),
+    ("Due", &[("i", "1..DelayedCapacity")]),
+    ("Arrive", &[("e", "Outside")]),
+];
+
+/// The operator of the flat module that gives each variable any value of its
+/// type, which a step of Houdini starts from.
+pub(crate) const ANY_STATE: &str = "AnyState";
+
+/// The candidate invariants of a document's flat module Houdini judges
+/// (docs/adr/0156, D9): each part of the types, each bound, each part of
+/// `LegalConfiguration`, the orders of what a step tells, and the verdict
+/// where the module is written with it.
+fn candidates(w3c_verdict: bool) -> Vec<String> {
+    TYPED_PARTS
+        .iter()
+        .chain(&BOUNDS)
+        .chain(&CONFIGURATION_PARTS)
+        .chain(&ORDER_PROPERTIES)
+        .chain(w3c_verdict.then_some(&VERDICT))
+        .map(|name| (*name).to_string())
+        .collect()
+}
+
+/// The candidates a holding run of a document's model checks by name, each
+/// told as holding for every length where it stays in the subset: the
+/// bounds, the orders and the verdict.
+fn properties(w3c_verdict: bool) -> Vec<String> {
+    BOUNDS
+        .iter()
+        .chain(&ORDER_PROPERTIES)
+        .chain(w3c_verdict.then_some(&VERDICT))
+        .map(|name| (*name).to_string())
+        .collect()
+}
+
+/// The Houdini entry of the flat module `flat_module`, at the configuration
+/// of its name, as `sce-codegen model --houdini` prints it: what the manifest
+/// declares before `formal models --record` writes the subset, and before a
+/// run with a candidate taken out is named.
+pub(super) fn houdini_entry(flat_module: &str, w3c_verdict: bool) -> Houdini {
+    let actions = NEXT_ACTIONS
+        .iter()
+        .map(|(name, params)| Action {
+            name: (*name).to_string(),
+            params: params
+                .iter()
+                .map(|(param, set)| Param {
+                    name: (*param).to_string(),
+                    set: (*set).to_string(),
+                })
+                .collect(),
+        })
+        .collect();
+    Houdini {
+        module: Some(flat_module.to_string()),
+        config: format!("{flat_module}.cfg"),
+        types: Some(ANY_STATE.to_string()),
+        actions,
+        candidates: candidates(w3c_verdict),
+        properties: properties(w3c_verdict),
+        subset: None,
+        needed: Vec::new(),
+        other: BTreeMap::new(),
+    }
+}
 
 /// The type of a send pending, a slot of the delayed sends (Effects.tla's
 /// `$pending`): its event, its id or none, and its mark.
@@ -1903,26 +2040,42 @@ impl<'a> Flat<'a> {
             delayed.alias,
             slots(&delayed, "PendingTyped"),
         ));
+        let parts: [String; 16] = [
+            "active \\in FlatConfigurations".to_string(),
+            "recorded \\in FlatHistoryValues".to_string(),
+            format!("{DOCUMENT_PREFIX}DataOK(datamodel)"),
+            "QueueTyped(internalQueue)".to_string(),
+            "QueueTyped(externalQueue)".to_string(),
+            "DelayedTyped(delayed)".to_string(),
+            format!("{DOCUMENT_PREFIX}EventOK(currentEvent)"),
+            "phase \\in {\"start\", \"loop\", \"exit\", \"end\"}".to_string(),
+            "\\A i \\in DOMAIN told.exited : told.exited[i] \\in FlatStates".to_string(),
+            format!(
+                "\\A i \\in DOMAIN told.fired : told.fired[i] \\in 1..Len({DOCUMENT_PREFIX}Transitions)"
+            ),
+            "\\A i \\in DOMAIN told.entered : told.entered[i] \\in FlatStates".to_string(),
+            format!("\\A i \\in DOMAIN told.called : {DOCUMENT_PREFIX}CallOK(told.called[i])"),
+            "arrived \\in 0..MaxOutside".to_string(),
+            format!("outcome \\in {{{}}}", outcomes.join(", ")),
+            format!("invoking \\subseteq {DOCUMENT_PREFIX}Invokers"),
+            format!("services \\in {DOCUMENT_PREFIX}Services"),
+        ];
+        text.push_str(
+            "\\* Each variable holds a value of its type: a part a variable, and one a\n\
+             \\* sequence of what a step tells, each a candidate invariant Houdini may\n\
+             \\* drop alone (docs/adr/0156, D9).\n",
+        );
+        for (name, part) in TYPED_PARTS.iter().zip(&parts) {
+            text.push_str(&format!("\\* @type: Bool;\n{name} == {part}\n\n"));
+        }
+        let conjuncts: String = TYPED_PARTS
+            .iter()
+            .map(|name| format!("\n    /\\ {name}"))
+            .collect();
         text.push_str(&format!(
             "\\* Every variable holds a value of its type.\n\
              \\* @type: Bool;\n\
-             VariablesTyped ==\n    \
-             /\\ active \\in FlatConfigurations\n    \
-             /\\ recorded \\in FlatHistoryValues\n    \
-             /\\ {DOCUMENT_PREFIX}DataOK(datamodel)\n    \
-             /\\ QueueTyped(internalQueue)\n    \
-             /\\ QueueTyped(externalQueue)\n    \
-             /\\ DelayedTyped(delayed)\n    \
-             /\\ {DOCUMENT_PREFIX}EventOK(currentEvent)\n    \
-             /\\ phase \\in {{\"start\", \"loop\", \"exit\", \"end\"}}\n    \
-             /\\ \\A i \\in DOMAIN told.exited : told.exited[i] \\in FlatStates\n    \
-             /\\ \\A i \\in DOMAIN told.fired : told.fired[i] \\in 1..Len({DOCUMENT_PREFIX}Transitions)\n    \
-             /\\ \\A i \\in DOMAIN told.entered : told.entered[i] \\in FlatStates\n    \
-             /\\ \\A i \\in DOMAIN told.called : {DOCUMENT_PREFIX}CallOK(told.called[i])\n    \
-             /\\ arrived \\in 0..MaxOutside\n    \
-             /\\ outcome \\in {{{}}}\n    \
-             /\\ invoking \\subseteq {DOCUMENT_PREFIX}Invokers\n    \
-             /\\ services \\in {DOCUMENT_PREFIX}Services\n\n\
+             VariablesTyped =={conjuncts}\n\n\
              \\* No queue of events holds more than its capacity.\n\
              \\* @type: Bool;\n\
              QueueBound == internalQueue.len <= {QUEUE_CAPACITY} /\\ externalQueue.len <= {QUEUE_CAPACITY}\n\n\
@@ -1931,10 +2084,51 @@ impl<'a> Flat<'a> {
              DelayedBound == delayed.len <= {DELAYED_CAPACITY}\n\n\
              \\* The type invariant: every variable typed, and every bound held.\n\
              \\* @type: Bool;\n\
-             TypeOK == VariablesTyped /\\ QueueBound /\\ DelayedBound\n\n",
-            outcomes.join(", ")
+             TypeOK == VariablesTyped /\\ QueueBound /\\ DelayedBound\n\n"
         ));
         text
+    }
+
+    /// The length every sequence and set [`ANY_STATE`] generates is bounded
+    /// by: the longest text a value of the data, of an event's data or of a
+    /// call's arguments may hold, and the states that invoke, at least 1.
+    fn longest(&self) -> usize {
+        let tables = self.doc.tables;
+        let text = tables
+            .typed
+            .iter()
+            .flatten()
+            .chain(tables.payloads.values().flatten())
+            .chain(tables.call_arguments.values().flatten().flatten())
+            .map(|(_, held)| held.longest_text())
+            .max()
+            .unwrap_or(0);
+        usize::try_from(text)
+            .unwrap_or(usize::MAX)
+            .max(tables.invokers.len())
+            .max(1)
+    }
+
+    /// The state a step of Houdini starts from before the candidates assumed
+    /// (docs/adr/0156, D9): each variable any value of its type, as
+    /// Apalache's `Gen` gives it.
+    fn any_state(&self) -> String {
+        let longest = self.longest();
+        let each: String = FLAT_VARIABLE_NAMES
+            .iter()
+            .map(|variable| format!("\n    /\\ {variable} = Gen({longest})"))
+            .collect();
+        format!(
+            "\\* Each variable any value of its type, for Apalache to start a step of\n\
+             \\* Houdini from (docs/adr/0156, D9), conjoined with the candidates\n\
+             \\* assumed. It narrows nothing the types do not: Gen gives every value of\n\
+             \\* a type whose sequences and sets are no longer than {longest}, the longest\n\
+             \\* text of the data, of an event's data and of a call's arguments, and the\n\
+             \\* states that invoke; a value past that is one the type invariant's parts\n\
+             \\* exclude. A step reads no sequence of told, which it writes anew.\n\
+             \\* @type: Bool;\n\
+             {ANY_STATE} =={each}\n\n"
+        )
     }
 
     /// The module.
@@ -2197,6 +2391,7 @@ impl<'a> Flat<'a> {
         ));
         text.push_str(ORDERS);
         text.push_str(&self.types(&finals));
+        text.push_str(&self.any_state());
         if head.w3c_verdict {
             text.push_str(
                 "\\* The test's verdict: the session never ends in fail, and it ends in pass.\n\
@@ -3608,6 +3803,133 @@ mod tests {
         );
     }
 
+    /// Houdini checks one obligation per action of Next (docs/adr/0156, D9),
+    /// so the actions it is given are Next's disjuncts, in Next's order, with
+    /// the sets Next quantifies their parameters over. Turns red if Next gains,
+    /// loses or reorders a disjunct, or quantifies a parameter otherwise, and
+    /// the actions the entry declares do not follow.
+    #[test]
+    fn next_is_the_disjunction_of_the_actions_houdini_checks() {
+        let flat = written(PARALLEL).flat;
+        let disjuncts: String = NEXT_ACTIONS
+            .iter()
+            .map(|(action, params)| {
+                let mut step = if params.is_empty() {
+                    (*action).to_string()
+                } else {
+                    let names: Vec<&str> = params.iter().map(|(name, _)| *name).collect();
+                    format!("{action}({})", names.join(", "))
+                };
+                for (name, set) in params.iter().rev() {
+                    step = format!("\\E {name} \\in {set} : {step}");
+                }
+                format!("\n    \\/ {step}")
+            })
+            .collect();
+        assert_eq!(definition(&flat, "Next"), format!("Next =={disjuncts}"));
+        let entry = houdini_entry("DocFlat", false);
+        let declared: Vec<&str> = entry.actions.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(
+            declared,
+            [
+                "Start",
+                "Macrostep",
+                "External",
+                "Stop",
+                "Call",
+                "Due",
+                "Arrive"
+            ]
+        );
+    }
+
+    /// The state a step of Houdini starts from gives every variable of vars a
+    /// value, and each candidate the entry names is a definition of the
+    /// module, the verdict only where the module is written with it. Turns red
+    /// if a variable is added to vars and not to AnyState, or a candidate is
+    /// renamed in the module and not in the entry.
+    #[test]
+    fn the_houdini_entry_names_what_the_flat_module_defines() {
+        let flat = written(DECLARED).flat;
+        let vars = definition(&flat, "vars");
+        let listed: Vec<&str> = vars
+            [vars.find("<<").expect("a tuple") + 2..vars.find(">>").expect("a tuple")]
+            .split(',')
+            .map(str::trim)
+            .collect();
+        assert_eq!(listed, FLAT_VARIABLE_NAMES);
+        let any: String = FLAT_VARIABLE_NAMES
+            .iter()
+            .map(|variable| format!("\n    /\\ {variable} = Gen(1)"))
+            .collect();
+        assert_eq!(definition(&flat, ANY_STATE), format!("AnyState =={any}"));
+        let entry = houdini_entry("DocFlat", false);
+        assert_eq!(entry.config, "DocFlat.cfg");
+        assert_eq!(entry.types.as_deref(), Some(ANY_STATE));
+        assert!(!entry.candidates.iter().any(|c| c == VERDICT));
+        for candidate in &entry.candidates {
+            assert!(
+                flat.contains(&format!("\n{candidate} ==")),
+                "{candidate} undefined in\n{flat}"
+            );
+        }
+        for property in &entry.properties {
+            assert!(entry.candidates.contains(property), "{property}");
+        }
+        let verdict = document_model::write(
+            &model_of(DECLARED),
+            "doc.scxml",
+            Options {
+                w3c_verdict: true,
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        let judged = verdict.houdini_entry(true);
+        assert_eq!(judged.module.as_deref(), Some("docFlat"));
+        assert_eq!(judged.candidates.last().map(String::as_str), Some(VERDICT));
+        assert!(verdict.flat.contains("\nNeverFails =="), "{}", verdict.flat);
+    }
+
+    /// The longest text a kind holds is what AnyState bounds the sequences it
+    /// generates by. Turns red if a text inside a record, a union's case or an
+    /// optional value is not reached.
+    #[test]
+    fn the_longest_text_is_found_in_every_kind_that_holds_one() {
+        use super::super::document_model::{Held, HeldCase};
+        let held = Held::Union {
+            alias: "U".to_string(),
+            tag: "kind".to_string(),
+            tag_enum: "K".to_string(),
+            cases: vec![
+                HeldCase {
+                    variant: "A".to_string(),
+                    value: 0,
+                    fields: None,
+                },
+                HeldCase {
+                    variant: "B".to_string(),
+                    value: 1,
+                    fields: Some(vec![(
+                        "r".to_string(),
+                        Held::Record {
+                            alias: "R".to_string(),
+                            fields: vec![
+                                ("short".to_string(), Held::Text { bound: 3 }),
+                                (
+                                    "long".to_string(),
+                                    Held::Optional(Box::new(Held::Text { bound: 9 })),
+                                ),
+                            ],
+                        },
+                    )]),
+                },
+            ],
+        };
+        assert_eq!(held.longest_text(), 9);
+        assert_eq!(Held::Boolean.longest_text(), 0);
+    }
+
     /// The type invariant types every variable of the flat module and bounds
     /// each structure that has a bound (docs/adr/0156, D4): the
     /// configuration and each history's value are records of a flag a state,
@@ -3619,27 +3941,40 @@ mod tests {
     #[test]
     fn the_type_invariant_types_every_variable_and_bounds_each_structure() {
         let flat = written(DECLARED).flat;
-        let typed = definition(&flat, "VariablesTyped");
+        let conjuncts: String = TYPED_PARTS
+            .iter()
+            .map(|part| format!("\n    /\\ {part}"))
+            .collect();
         assert_eq!(
-            typed,
-            "VariablesTyped ==\n    \
-             /\\ active \\in FlatConfigurations\n    \
-             /\\ recorded \\in FlatHistoryValues\n    \
-             /\\ DocDataOK(datamodel)\n    \
-             /\\ QueueTyped(internalQueue)\n    \
-             /\\ QueueTyped(externalQueue)\n    \
-             /\\ DelayedTyped(delayed)\n    \
-             /\\ DocEventOK(currentEvent)\n    \
-             /\\ phase \\in {\"start\", \"loop\", \"exit\", \"end\"}\n    \
-             /\\ \\A i \\in DOMAIN told.exited : told.exited[i] \\in FlatStates\n    \
-             /\\ \\A i \\in DOMAIN told.fired : told.fired[i] \\in 1..Len(DocTransitions)\n    \
-             /\\ \\A i \\in DOMAIN told.entered : told.entered[i] \\in FlatStates\n    \
-             /\\ \\A i \\in DOMAIN told.called : DocCallOK(told.called[i])\n    \
-             /\\ arrived \\in 0..MaxOutside\n    \
-             /\\ outcome \\in {None, \"pass\", \"fail\"}\n    \
-             /\\ invoking \\subseteq DocInvokers\n    \
-             /\\ services \\in DocServices"
+            definition(&flat, "VariablesTyped"),
+            format!("VariablesTyped =={conjuncts}")
         );
+        let parts: Vec<&str> = TYPED_PARTS
+            .iter()
+            .map(|part| definition(&flat, part))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                "TypedActive == active \\in FlatConfigurations",
+                "TypedRecorded == recorded \\in FlatHistoryValues",
+                "TypedData == DocDataOK(datamodel)",
+                "TypedInternalQueue == QueueTyped(internalQueue)",
+                "TypedExternalQueue == QueueTyped(externalQueue)",
+                "TypedDelayed == DelayedTyped(delayed)",
+                "TypedCurrentEvent == DocEventOK(currentEvent)",
+                "TypedPhase == phase \\in {\"start\", \"loop\", \"exit\", \"end\"}",
+                "TypedExited == \\A i \\in DOMAIN told.exited : told.exited[i] \\in FlatStates",
+                "TypedFired == \\A i \\in DOMAIN told.fired : told.fired[i] \\in 1..Len(DocTransitions)",
+                "TypedEntered == \\A i \\in DOMAIN told.entered : told.entered[i] \\in FlatStates",
+                "TypedCalled == \\A i \\in DOMAIN told.called : DocCallOK(told.called[i])",
+                "TypedArrived == arrived \\in 0..MaxOutside",
+                "TypedOutcome == outcome \\in {None, \"pass\", \"fail\"}",
+                "TypedInvoking == invoking \\subseteq DocInvokers",
+                "TypedServices == services \\in DocServices",
+            ]
+        );
+        let typed = parts.join("\n");
         let vars = definition(&flat, "vars");
         let listed =
             &vars[vars.find("<<").expect("a tuple") + 2..vars.find(">>").expect("a tuple")];

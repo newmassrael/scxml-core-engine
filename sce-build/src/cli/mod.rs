@@ -4376,6 +4376,13 @@ enum Commands {
     /// with no translation into that domain is refused by name, every one of
     /// the document at once, with `formal/no-translation` (exit 7), and no
     /// module is written: never a model of part of the document.
+    ///
+    /// With `--houdini` it writes, in place of a module, the Houdini entry of
+    /// the flat module as JSON (docs/adr/0156, D9): the candidate invariants
+    /// the flat module defines, the actions of its `Next`, the operator that
+    /// gives every variable a value of its type, and the configuration of the
+    /// flat module's name. A models manifest declares it; `formal models
+    /// --record` writes the largest inductive subset Houdini finds.
     Model {
         /// SCXML file path
         scxml: String,
@@ -4408,6 +4415,11 @@ enum Commands {
         /// the range of the capacities (docs/adr/0156, D4).
         #[arg(long, conflicts_with_all = ["jani", "flat", "timed"])]
         assumptions: bool,
+        /// Write the Houdini entry of the document's flat module instead, as
+        /// JSON (docs/adr/0156, D9): with `--w3c-verdict` the verdict is a
+        /// candidate too.
+        #[arg(long, conflicts_with_all = ["jani", "flat", "timed", "assumptions"])]
+        houdini: bool,
         /// An event that may come from outside, one flag per event: the
         /// module's table of names holds it, so a manifest's `outside` may
         /// name it (docs/adr/0156, D17), and with `--jani` the configuration's
@@ -5307,6 +5319,7 @@ pub fn main() {
             flat,
             timed,
             assumptions,
+            houdini,
             outside,
             max_outside,
             features,
@@ -5325,6 +5338,7 @@ pub fn main() {
                 None if flat => ModelText::Flat,
                 None if timed => ModelText::Timed,
                 None if assumptions => ModelText::Assumptions,
+                None if houdini => ModelText::Houdini,
                 None => ModelText::Module,
             };
             cmd_model(
@@ -17342,7 +17356,10 @@ enum FormalCommand {
     /// a symbolic run names, searched by one worker, the depth it records; a
     /// run that takes a part out must find the violation it names; a promise,
     /// a progress and what must stay possible are each judged with a run that
-    /// shows they can fail.
+    /// shows they can fail. The candidate invariants a model names are judged
+    /// by Houdini with the pinned Apalache: the largest inductive subset of
+    /// them must be the one the manifest records, and each run with a
+    /// candidate taken out must take another with it (docs/adr/0156, D9).
     Models {
         /// The models manifest (`schemas/sce-formal-models.v1.schema.json`).
         #[arg(long)]
@@ -17354,8 +17371,8 @@ enum FormalCommand {
         /// recorded weight (ADR 0120, D3), of the units `--units` takes.
         #[arg(long, value_parser = crate::formal::shards::spec)]
         shard: Option<(usize, usize)>,
-        /// Which units to check: `all`; `runs`, the runs TLC searches and the
-        /// inductive runs; or `symbolic`, the symbolic runs alone, each
+        /// Which units to check: `all`; `runs`, the runs TLC searches, the
+        /// inductive runs and the Houdini entries; or `symbolic`, the symbolic runs alone, each
         /// bounded by the depth its run records (docs/adr/0156, D17). A
         /// symbolic run costs what the solver takes at its bound, not what
         /// its run's count of states says, so a lane checks it apart.
@@ -17372,9 +17389,11 @@ enum FormalCommand {
         /// time.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
         memory: crate::formal::tlc::Memory,
-        /// Write the counts of distinct states TLC found into the manifest, and
-        /// the depth of the search of each run a symbolic run names, after a
-        /// change that moves one on purpose; read the diff.
+        /// Write the counts of distinct states TLC found into the manifest, the
+        /// depth of the search of each run a symbolic run names, and the
+        /// largest inductive subset Houdini finds of each entry and of each of
+        /// its runs without a candidate, after a change that moves one on
+        /// purpose; read the diff.
         #[arg(long)]
         record: bool,
     },
@@ -18239,12 +18258,15 @@ enum ModelText<'a> {
     /// The module of the assumptions the flat module extends
     /// (`--assumptions`).
     Assumptions,
+    /// The Houdini entry of the flat module, as JSON (`--houdini`).
+    Houdini,
     /// The second encoding, in the environment given (`--jani`).
     Jani(&'a crate::formal::document_jani::Environment),
 }
 
 /// Write a document's model over Appendix D, its flat module, its timed
-/// module, its assumptions module, or its second encoding, as `text` asks.
+/// module, its assumptions module, the Houdini entry of its flat module, or
+/// its second encoding, as `text` asks.
 /// See `Commands::Model`.
 fn cmd_model(
     scxml: &str,
@@ -18269,6 +18291,15 @@ fn cmd_model(
                 .map(|written| written.timed),
             ModelText::Assumptions => crate::formal::document_model::write(&model, scxml, options)
                 .map(|written| written.assumptions),
+            ModelText::Houdini => {
+                crate::formal::document_model::write(&model, scxml, options).map(|written| {
+                    let entry = written.houdini_entry(options.w3c_verdict);
+                    let mut json = serde_json::to_string_pretty(&entry)
+                        .expect("an entry of names and lists is JSON");
+                    json.push('\n');
+                    json
+                })
+            }
             ModelText::Module => crate::formal::document_model::write(&model, scxml, options)
                 .map(|written| written.text),
         };
