@@ -6427,7 +6427,8 @@ mod tests {
             "DocInvokers == {\"asking\", \"again\"}",
             "DocServicesStart == [gate: DocSeamGateStarts]",
             "DocServices == [gate: DocSeamGateStates]",
-            "/\\ invoking \\subseteq DocInvokers\n    /\\ services \\in DocServices\n",
+            "TypedInvoking == invoking \\subseteq DocInvokers",
+            "TypedServices == services \\in DocServices",
             "DocInvoke(state, data, event, conf, sv) == \
              DocInvokeAfter(state, {NoAnswer(sv)}, data, event, conf)",
             "DocInvoke1After(acc, data, event, conf) == DocInvoke1Called(acc, [first |-> ",
