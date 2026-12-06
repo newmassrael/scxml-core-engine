@@ -385,11 +385,12 @@ TakeOrder == ~broken
 \* A frame limit only falls.
 LimitNeverRises == ~rose
 
-\* An instance's closed record is its last event, and an instance is closed
-\* exactly when its record was posted.
+\* An instance's handle event is its first event and its closed record its
+\* last, and an instance is closed exactly when its record was posted.
 EndIsLast == \A i \in Instances :
                /\ \A k \in 1..Len(posted[i]) :
-                    posted[i][k].kind = "closed" => k = Len(posted[i])
+                    /\ posted[i][k].kind = "closed" => k = Len(posted[i])
+                    /\ posted[i][k].kind \in {"done", "opened"} <=> k = 1
                /\ (inst[i] = "closed") = (\E k \in 1..Len(posted[i]) : posted[i][k].kind = "closed")
 
 \* Under HostEndsExplicitly no instance ends dropped.
