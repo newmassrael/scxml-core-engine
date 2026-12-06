@@ -215,13 +215,7 @@ pub fn configs(model: &Model) -> impl Iterator<Item = &str> {
 pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
     let mut problems = Vec::new();
     let name = &model.module;
-    let checked: BTreeSet<String> = model
-        .runs
-        .iter()
-        .filter(|run| run.expect == "holds")
-        .filter(|run| formal.join(&run.config).is_file())
-        .flat_map(|run| models::invariants_of(&models::read(&formal.join(&run.config))))
-        .collect();
+    let checked = models::checked_by_holding_runs(model, formal);
     let mut seen = BTreeSet::new();
     for stated in &model.inductive {
         let invariant = &stated.invariant;

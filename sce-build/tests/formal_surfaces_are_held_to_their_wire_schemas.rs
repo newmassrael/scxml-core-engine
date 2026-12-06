@@ -211,6 +211,56 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
         unnamed["module"] = serde_json::json!("M Flat");
         v["models"][0]["symbolic"] = serde_json::json!([unnamed]);
     });
+    let houdini = serde_json::json!([{
+        "module": "MFlat",
+        "config": "MFlat.cfg",
+        "types": "AnyState",
+        "actions": [{"name": "Step"}, {"name": "Arrive", "params": [{"name": "e", "set": "Outside"}]}],
+        "candidates": ["Typed", "Bound", "Safe"],
+        "properties": ["Safe"],
+        "subset": ["Typed", "Safe"],
+        "needed": [{"without": "Typed", "subset": []}]
+    }]);
+    let mut found_subset = whole.clone();
+    found_subset["models"][0]["houdini"] = houdini.clone();
+    let found = errors(&schema, &found_subset);
+    assert!(
+        found.is_empty(),
+        "the schema refuses a Houdini entry the judge reads:\n{}",
+        found.join("\n")
+    );
+    refused("a Houdini entry of no candidate", &|v| {
+        v["models"][0]["houdini"] = houdini.clone();
+        v["models"][0]["houdini"][0]["candidates"] = serde_json::json!([]);
+    });
+    refused("a Houdini entry of no action", &|v| {
+        v["models"][0]["houdini"] = houdini.clone();
+        v["models"][0]["houdini"][0]["actions"] = serde_json::json!([]);
+    });
+    refused("a Houdini entry naming a candidate twice", &|v| {
+        v["models"][0]["houdini"] = houdini.clone();
+        v["models"][0]["houdini"][0]["candidates"] = serde_json::json!(["Safe", "Safe"]);
+    });
+    refused("a Houdini entry with no run without a candidate", &|v| {
+        v["models"][0]["houdini"] = houdini.clone();
+        v["models"][0]["houdini"][0]["needed"] = serde_json::json!([]);
+    });
+    refused("a Houdini entry of no configuration", &|v| {
+        v["models"][0]["houdini"] = houdini.clone();
+        v["models"][0]["houdini"][0]["config"] = serde_json::json!("MFlat");
+    });
+    refused("an unknown key of a Houdini entry", &|v| {
+        v["models"][0]["houdini"] = houdini.clone();
+        v["models"][0]["houdini"][0]["owner"] = serde_json::json!("x");
+    });
+    refused("an unknown key of a run without a candidate", &|v| {
+        v["models"][0]["houdini"] = houdini.clone();
+        v["models"][0]["houdini"][0]["needed"][0]["note"] = serde_json::json!("x");
+    });
+    refused("a subset that names no candidate", &|v| {
+        v["models"][0]["houdini"] = houdini.clone();
+        v["models"][0]["houdini"][0]["subset"] = serde_json::json!(["Safe, Typed"]);
+    });
 }
 
 /// The seams manifest's schema (docs/adr/0170, the amendment of order step 3,

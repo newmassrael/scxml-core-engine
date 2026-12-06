@@ -14,6 +14,8 @@
 //! - [`models`]: the judge of a models manifest (ADR 0115, D5 and D9).
 //! - [`inductive`]: the inductive invariants a models manifest declares, and
 //!   their judgement for every length of execution (ADR 0115, D3).
+//! - [`houdini`]: the largest inductive subset of a model's candidate
+//!   invariants, found by Houdini and recorded in the manifest (ADR 0156, D9).
 //! - [`theorems`]: the theorems a models manifest declares, each proved by
 //!   TLAPS for every size, and what the judge refuses of them before tlapm
 //!   runs (ADR 0179, D3 and D4).
@@ -102,6 +104,7 @@ mod document_index;
 pub mod document_jani;
 pub mod document_model;
 pub mod error;
+pub mod houdini;
 pub mod inductive;
 pub mod isolation;
 pub mod kani;

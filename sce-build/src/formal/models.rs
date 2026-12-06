@@ -37,6 +37,11 @@
 //!   size on a skeleton the judge generates ([`theorems`], ADR 0179). This
 //!   judge holds their declaration to the modules beside the manifest; the
 //!   judge of theorems (`sce-codegen formal theorems`) runs tlapm.
+//! - A module may name CANDIDATE invariants, of which Houdini finds the largest
+//!   inductive subset at a configuration's parameters, which the manifest
+//!   records and the judge holds the record to; each entry names a run with a
+//!   candidate taken out that takes another with it ([`houdini`],
+//!   docs/adr/0156, D9). Apalache decides each obligation.
 //!
 //! The manifest is complete in both directions: every configuration and module
 //! beside it is declared, every PART of a model (a constant whose value switches
@@ -61,6 +66,7 @@ use serde_json::Value;
 
 use super::apalache;
 use super::document_model::SEMANTICS_MODULES;
+use super::houdini;
 use super::inductive::{self, Inductive};
 use super::shards;
 use super::symbolic;
@@ -88,6 +94,7 @@ const MODULE_KEYS: &[&str] = &[
     "inductive",
     "theorems",
     "symbolic",
+    "houdini",
 ];
 const RUN_KEYS: &[&str] = &[
     "config",
@@ -154,6 +161,11 @@ pub struct Model {
     /// named in its place (docs/adr/0156, D17; [`symbolic`]).
     #[serde(default)]
     pub symbolic: Vec<symbolic::Symbolic>,
+    /// The candidate invariants of the model, of which Houdini finds the
+    /// largest inductive subset, recorded here, which holds for every length
+    /// at the size its configuration names (docs/adr/0156, D9; [`houdini`]).
+    #[serde(default)]
+    pub houdini: Vec<houdini::Houdini>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -301,6 +313,18 @@ pub fn properties_of(text: &str) -> BTreeSet<String> {
 /// The names listed under a configuration's INVARIANTS.
 pub fn invariants_of(text: &str) -> BTreeSet<String> {
     listed_under(text, &INVARIANTS_HEAD)
+}
+
+/// The invariants the holding runs of `model` check, each configuration
+/// read beside the manifest in `formal`.
+pub(crate) fn checked_by_holding_runs(model: &Model, formal: &Path) -> BTreeSet<String> {
+    model
+        .runs
+        .iter()
+        .filter(|run| run.holds())
+        .filter(|run| formal.join(&run.config).is_file())
+        .flat_map(|run| invariants_of(&read(&formal.join(&run.config))))
+        .collect()
 }
 
 /// The sections of a configuration that take states away from what TLC explores.
@@ -618,7 +642,10 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
             {
                 problems.push(format!("{name}: an abstract module nothing refines"));
             }
-            if !model.inductive.is_empty() || !model.theorems.is_empty() {
+            if !model.inductive.is_empty()
+                || !model.theorems.is_empty()
+                || !model.houdini.is_empty()
+            {
                 problems.push(format!(
                     "{name}: an abstract module has no step to prove an invariant of; what refines it has"
                 ));
@@ -631,6 +658,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
         let module_text = super::outside::module_text(formal, name);
         named_configs.extend(inductive::configs(model).map(str::to_string));
         named_configs.extend(symbolic::configs(model).map(str::to_string));
+        named_configs.extend(houdini::configs(model).map(str::to_string));
         if model.promise.is_some() != model.refines.is_some() {
             problems.push(format!(
                 "{name}: a promise and what it refines are declared together"
@@ -880,6 +908,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
         })
         .collect();
     problems.extend(theorems::declared(manifest, formal));
+    problems.extend(houdini::declared(manifest, formal));
     let declared_modules: BTreeSet<&str> = modules.iter().copied().collect();
     // The assumptions and the lemmas of a theorem are declared by the theorem
     // that names them; a module of its skeleton is generated, never beside the
@@ -1120,6 +1149,11 @@ fn units_of(manifest: &Manifest, units: Units) -> Vec<(u64, String, UnitName)> {
                     taken.push((weight, key, (model.module.clone(), unit)));
                 }
             }
+            for entry in &model.houdini {
+                let unit = houdini::unit_name(entry.module_of(model), &entry.config);
+                let key = format!("{}/{}", model.module, unit);
+                taken.push((entry.weight(), key, (model.module.clone(), unit)));
+            }
         }
         if units.takes_symbolic() {
             for symbolic_run in &model.symbolic {
@@ -1166,6 +1200,9 @@ fn taken_units(
 /// its time is the solver's and follows no count the manifest records, and no
 /// run has yet measured it against TLC's. A symbolic run (docs/adr/0156, D17)
 /// is a unit named [`symbolic::unit_name`] and weighs one, for the same reason;
+/// a Houdini entry (docs/adr/0156, D9) is a unit named [`houdini::unit_name`]
+/// and weighs one per obligation of a round of every candidate, for itself and
+/// for each run without a candidate ([`houdini::Houdini::weight`]);
 /// the plan of the symbolic runs alone (`Units::Symbolic`) is then one part per
 /// run where there are as many parts as runs.
 ///
@@ -1249,6 +1286,10 @@ pub struct Options<'a> {
     /// given them all, and each run of Apalache the memory, one run after
     /// another, so no more are ever busy at once.
     pub resources: tlc::Resources,
+    /// Write what the judgement measured into the manifest: the distinct
+    /// states and the depth of each holding run's search, and the largest
+    /// inductive subset of each Houdini entry and of each of its runs without
+    /// a candidate ([`houdini::record_subsets`]).
     pub record: bool,
 }
 
@@ -1393,7 +1434,8 @@ pub fn check(
     let mut failures = Vec::new();
     let mut judged_runs = 0usize;
     let mut recorded: Vec<(String, Measured)> = Vec::new();
-    for model in &manifest.models {
+    let mut recorded_subsets: Vec<houdini::Recorded> = Vec::new();
+    for (model_at, model) in manifest.models.iter().enumerate() {
         if options.only.is_some_and(|only| only != model.module) {
             continue;
         }
@@ -1503,6 +1545,49 @@ pub fn check(
                 }
             }
         }
+        for (entry_at, entry) in model.houdini.iter().enumerate() {
+            let module = entry.module_of(model);
+            let unit = houdini::unit_name(module, &entry.config);
+            if !mine.contains(&(model.module.clone(), unit.clone())) {
+                continue;
+            }
+            judged_runs += 1;
+            let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
+            let mut checker = houdini::ApalacheChecker {
+                tools: apalache::Tools {
+                    tool: &tool,
+                    java_home: admitted.java_home(),
+                },
+                memory: options.resources.memory,
+                formal,
+                module,
+                types: entry.types.as_deref(),
+                actions: &entry.actions,
+                constants: constants_config(&read(&formal.join(&entry.config))),
+            };
+            let found = houdini::run(entry, &mut checker)?;
+            if options.record {
+                recorded_subsets.push(houdini::Recorded::of(model_at, entry_at, &found));
+            }
+            let wrong = houdini::judged(entry, &found, options.record);
+            if wrong.is_empty() {
+                (report.out)(&format!("ok   {unit}: {}", houdini::summary(entry, &found)));
+                for (line, counterexample) in houdini::properties_told(entry, &found) {
+                    (report.out)(&line);
+                    if let Some(counterexample) = counterexample {
+                        (report.detail)(&apalache_reported(&counterexample, 25));
+                    }
+                }
+            } else {
+                for why in &wrong {
+                    (report.out)(&format!("FAIL {unit}: {why}"));
+                    failures.push(format!("{unit}: {why}"));
+                }
+                if let Some(output) = houdini::unjudged_output(&found) {
+                    (report.detail)(&apalache_reported(output, 25));
+                }
+            }
+        }
         for symbolic_run in &model.symbolic {
             let unit = symbolic_run.unit();
             if !mine.contains(&(model.module.clone(), unit.clone())) {
@@ -1549,8 +1634,9 @@ pub fn check(
         }
     }
     if options.record {
-        let written =
-            record_counts(&text, &recorded).map_err(|problem| FormalError::Declaration {
+        let written = record_counts(&text, &recorded)
+            .and_then(|counted| houdini::record_subsets(&counted, &recorded_subsets))
+            .map_err(|problem| FormalError::Declaration {
                 manifest: shown.clone(),
                 problems: vec![problem],
             })?;

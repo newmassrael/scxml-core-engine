@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::document_model::SEMANTICS_MODULES;
@@ -103,17 +103,17 @@ pub struct Invariant {
 
 /// An action of `Next` and the sets its parameters range over, as `Next`
 /// quantifies them.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
     pub name: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
 }
 
 /// A parameter of an action: its name, and the set, an expression of the
 /// model, it ranges over.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Param {
     pub name: String,
@@ -353,7 +353,11 @@ impl Library {
     }
 
     /// The definition of `name` in the first of `modules` that defines it.
-    fn definition(&self, modules: &[String], name: &str) -> Option<&tla_lex::Definition> {
+    pub(crate) fn definition(
+        &self,
+        modules: &[String],
+        name: &str,
+    ) -> Option<&tla_lex::Definition> {
         modules
             .iter()
             .filter_map(|module| self.read.get(module))

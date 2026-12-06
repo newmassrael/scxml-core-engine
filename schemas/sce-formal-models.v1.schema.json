@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-models.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal models manifest (wire schema v1)",
-  "description": "What a repository declares of its TLA+ models, judged by `sce-codegen formal models --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D5 and D9). Written by the repository beside its modules and configurations, which are read relative to this file's directory; never emitted by SCE. Every module and configuration in that directory is declared, every part of a model has a run that takes it out, and everything a holding run checks has a run that shows it can fail; an inductive invariant a model states is checked by Apalache for every length of execution at a configuration's parameters, and has a run that shows it can fail (docs/adr/0115, D3). No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/models.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a repository declares of its TLA+ models, judged by `sce-codegen formal models --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D5 and D9). Written by the repository beside its modules and configurations, which are read relative to this file's directory; never emitted by SCE. Every module and configuration in that directory is declared, every part of a model has a run that takes it out, and everything a holding run checks has a run that shows it can fail; an inductive invariant a model states is checked by Apalache for every length of execution at a configuration's parameters, and has a run that shows it can fail (docs/adr/0115, D3); the candidate invariants a model names are judged by Houdini, whose largest inductive subset the manifest records (docs/adr/0156, D9). No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/models.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v",
@@ -105,6 +105,134 @@
             "$ref": "#/definitions/symbolic"
           },
           "description": "The holding runs, each by its configuration, whose invariants Apalache checks too at the same parameters, over every execution of at most as many steps as the depth of the run's search, less one, which reaches every state TLC reached (docs/adr/0156, D17)."
+        },
+        "houdini": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/houdini"
+          },
+          "description": "Candidate invariants of the model, of each entry of which Houdini (Flanagan and Leino 2001) finds the largest inductive subset at a configuration's parameters, Apalache deciding each obligation, one per action of Next; the subset is recorded, and holds for every length at that size (docs/adr/0156, D9)."
+        }
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/name"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "set"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/name"
+              },
+              "set": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The set the parameter ranges over, an expression of the model."
+              }
+            }
+          }
+        }
+      },
+      "description": "An action of Next, and the sets its parameters range over as Next quantifies them."
+    },
+    "houdini": {
+      "type": "object",
+      "required": [
+        "config",
+        "actions",
+        "candidates",
+        "needed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "module": {
+          "$ref": "#/definitions/name",
+          "description": "The module the candidates are definitions of, the model's module or one it reads (a document's flat module); the model's module where absent."
+        },
+        "config": {
+          "type": "string",
+          "pattern": "\\.cfg$",
+          "description": "The configuration whose CONSTANTS fix the parameters; it takes no part out."
+        },
+        "types": {
+          "$ref": "#/definitions/name",
+          "description": "The operator that gives every variable a value of its type (Apalache's Gen), conjoined with the candidates assumed where a step starts; never a candidate."
+        },
+        "actions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/action"
+          },
+          "description": "The actions whose disjunction Next is, in its order, one obligation each a round; the subset reached is checked against Next itself once more."
+        },
+        "candidates": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/name"
+          },
+          "description": "The candidate invariants, each an operator of no argument, in the order the subset is written in."
+        },
+        "properties": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/name"
+          },
+          "description": "Candidates a holding run of the model checks, each reported as holding for every length where it is in the subset, and as not judged, with the counterexample to induction that dropped it, where it is not."
+        },
+        "subset": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/name"
+          },
+          "description": "The largest inductive subset of the candidates, in their order, as `formal models --record` wrote it; a subset that is no longer the fixed point is refused."
+        },
+        "needed": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/houdini_needed"
+          },
+          "description": "Runs with one candidate of the subset taken out, each of which must take another with it, so the one taken out is needed (docs/adr/0115, D5)."
+        }
+      }
+    },
+    "houdini_needed": {
+      "type": "object",
+      "required": [
+        "without"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "without": {
+          "$ref": "#/definitions/name",
+          "description": "The candidate of the subset taken out."
+        },
+        "subset": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/name"
+          },
+          "description": "The largest inductive subset of the other candidates, as `formal models --record` wrote it: a strict part of the entry's subset without the one taken out."
         }
       }
     },
@@ -400,37 +528,7 @@
           "type": "array",
           "minItems": 1,
           "items": {
-            "type": "object",
-            "required": [
-              "name"
-            ],
-            "additionalProperties": false,
-            "properties": {
-              "name": {
-                "$ref": "#/definitions/name"
-              },
-              "params": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "name",
-                    "set"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "name": {
-                      "$ref": "#/definitions/name"
-                    },
-                    "set": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "The set the parameter ranges over, an expression of the model."
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/definitions/action"
           },
           "description": "The actions whose disjunction Next is, in its order, with the sets Next quantifies their parameters over."
         },
