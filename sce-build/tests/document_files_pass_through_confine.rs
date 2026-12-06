@@ -310,18 +310,19 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // (`formal schedules`).
     ("src/formal/schedules.rs", Why::Operator, &[("check", 2)]),
     // The seams manifest the operator names (docs/adr/0170, D6), and what it declares in the
-    // operator's work tree: the statecharts and seam documents it names, each implementation's
-    // crate and the file of its body.
+    // operator's work tree: the statecharts and seam documents it names.
     (
         "src/formal/seams.rs",
         Why::Operator,
-        &[("read_manifest", 1), ("declared", 4), ("implementation", 1)],
+        &[("read_manifest", 1), ("declared", 2)],
     ),
     // The work tree a seams manifest is read in: the seam documents among the files git tracks
     // (`--list`), the entries linked into the copy an implementation is judged in, the files
     // cargo says a crate is built from with the work tree's lock, hashed into the key its
     // discharge is kept under, and the generated interface a body compiles against, whose
-    // header is held to the seam it was generated from.
+    // header is held to the seam it was generated from. A body is read there too, of either
+    // lane: its file, and for a C11 body the header of the seam, the other C files compiled with
+    // it and the files under the directories its headers are searched in.
     (
         "src/formal/seams.rs",
         Why::Repository,
@@ -331,11 +332,18 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("link", 1),
             ("built_from", 2),
             ("interface_file", 1),
-            ("interface_problem", 1),
+            ("header_problem", 1),
+            ("rust", 2),
+            ("c11", 3),
+            ("files_under", 3),
+            ("discharge_key", 1),
+            ("inputs", 1),
         ],
     ),
     // The `cargo-kani` beside the pinned Kani the toolchain admitted.
     ("src/formal/kani.rs", Why::Installation, &[("admitted", 1)]),
+    // The programs beside the pinned CBMC the toolchain admitted.
+    ("src/formal/cbmc.rs", Why::Installation, &[("admitted", 1)]),
     // The state space Storm exported into the judge's own scratch (ADR 0119, D4.1).
     ("src/formal/storm.rs", Why::Operator, &[("build", 1)]),
     // The recorded runs of each lane beside the scenarios the operator names (D15).
