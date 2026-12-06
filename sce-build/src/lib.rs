@@ -787,9 +787,10 @@ pub struct DocumentReading<'a> {
     pub held: &'a [(PathBuf, SCXMLModel)],
     /// Where every document handed out ([`Self::held`], [`Self::parse`]) is
     /// recorded, for a run that heads an output by what its compile read: a
-    /// document set records, for each statechart, the documents of the other
-    /// machines its deployment's mutations and its transport read (ADR 0094
-    /// section 4, [`output_reads`]). `None` records nothing.
+    /// document set for each statechart, and `generate --deploy` for its one
+    /// machine, record the documents of the other machines its deployment's
+    /// mutations and its transport read (ADR 0094 section 4,
+    /// [`output_reads`]). `None` records nothing.
     pub reads: Option<&'a output_reads::DocumentReads>,
 }
 

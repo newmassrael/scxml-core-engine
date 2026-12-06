@@ -541,16 +541,23 @@ an edit to any machine re-stamped about 500 files, and `verify` could not name t
   `--limit` values a run is given enter no closure, as before, so they move no header on either route. A run's
   depfile is still one rule, its prerequisites the union of the closures its headers name. `verify`,
   `parse_embedded_header` and `strip_header` read the same header shape.
-- **What a deployment still costs.** Each machine's mutations scan every other machine of the deployment for its
-  inbound peers, so in a deployed set a machine's files name every other machine's document; the narrowing reaches
-  the forge units of a deployed set, which read no machine, and the statecharts of a set without a deployment.
-  `generate --deploy` reads the same peer documents and still heads its files by its own document alone, which is
-  unsound as it was before this amendment and is left open here.
+- **A deployed machine names every other machine of its deployment, and is right to.** Its mutations read every
+  other machine's document to learn which of them send to it (its inbound peers), so an edit that makes another
+  machine start or stop sending to it changes its output: a dependency found by running the generation, which a
+  sound build records as it is found (Erdweg, Lichter and Weiel). The narrowing reaches the forge units of a
+  deployed set, which read no machine, and the statecharts of a set without a deployment.
+- **`generate --deploy` heads a machine as `orchestrate --deploy` does.** It reads the other machines' documents
+  through the same `DocumentReading` (the receivers of its sends, the journals it follows, the machines its invokes
+  reach, its inbound peers), records them in a `DocumentReads`, and writes the machine, its children and its
+  transport once the transport has been made, headed by the closure of its document and of those reads
+  (`run_drift_context_of`, on the same `output_reads::generated_from`). One machine under one deployment
+  carries one header from either producer. Before this, it headed its files by its own document alone.
 
 Held by `b9_drift_detection.rs::orchestrate_heads_each_file_by_its_own_documents` (two members that read nothing
 of each other each name themselves alone, an edit to one moves no file of the other, and `verify` names a file of
 the edited one), `generate_with_imports.rs::orchestrate_heads_each_unit_as_generate_with_imports_heads_it`,
-`a_deployed_set_places_each_machine_as_generate_places_one.rs::each_output_of_a_deployed_set_names_what_its_compile_read`
+`a_deployed_set_places_each_machine_as_generate_places_one.rs::each_output_of_a_deployed_set_names_what_its_compile_read`,
+`a_deployed_set_places_each_machine_as_generate_places_one.rs::a_deployed_machine_is_headed_alike_by_generate_and_orchestrate`
 and the unit tests of `sce-build/src/output_reads.rs`.
 
 ## Consequences

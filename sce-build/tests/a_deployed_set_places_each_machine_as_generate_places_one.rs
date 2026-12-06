@@ -31,7 +31,10 @@
 //     the set holds it;
 //   - each output of a deployed set is headed by its own document and the
 //     documents its compile read: the follower's files name the journal's
-//     document, and the schema both machines import names its own alone.
+//     document, and the schema both machines import names its own alone;
+//   - `generate --deploy` heads a machine and its transport as
+//     `orchestrate --deploy` heads them, by the documents of the other
+//     machines it read.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -357,6 +360,95 @@ fn each_output_of_a_deployed_set_names_what_its_compile_read() {
         sources(&set, "room_booked.rs"),
         ["room_booked.scxml"],
         "the schema both machines import names its own document alone"
+    );
+}
+
+/// The provenance lines of the file `file` of the tree `dir`: each
+/// `// source: ` line and the `// source-hash: ` line, as written.
+fn provenance(dir: &Path, file: &str) -> Vec<String> {
+    let text = fs::read_to_string(dir.join(file))
+        .unwrap_or_else(|e| panic!("{} was not written: {e}", dir.join(file).display()));
+    text.lines()
+        .filter(|line| line.starts_with("// source: ") || line.starts_with("// source-hash: "))
+        .map(str::to_string)
+        .collect()
+}
+
+/// ADR 0094 section 4: one machine under one deployment carries one header
+/// whichever producer writes it. `generate --deploy` records the documents of
+/// the other machines its deployment's mutations and its transport read, as
+/// `orchestrate --deploy` does for each machine of its set, and heads the
+/// machine and its peer table by them: the follower names the journal's
+/// document, and each file's `source:` lines and `source-hash` are the set's.
+/// Red if `generate --deploy` heads its files by its own document alone.
+#[test]
+fn a_deployed_machine_is_headed_alike_by_generate_and_orchestrate() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let src = tmp.path().join("src");
+    fs::create_dir_all(&src).expect("create the source directory");
+    let settings_doc = statechart("settings", SAYS);
+    let company_doc = statechart("company", "");
+    for (file, text) in [
+        ("room_booked.scxml", BOOKED),
+        ("settings.scxml", settings_doc.as_str()),
+        ("company.scxml", company_doc.as_str()),
+        ("deploy.yaml", JOURNAL_DEPLOY),
+    ] {
+        fs::write(src.join(file), text).expect("write an input");
+    }
+    let deploy = src.join("deploy.yaml");
+    let set = tmp.path().join("set");
+    let run = sce_codegen(&[
+        "orchestrate",
+        "--scxml",
+        utf8(&src.join("settings.scxml")),
+        "--scxml",
+        utf8(&src.join("company.scxml")),
+        "--deploy",
+        utf8(&deploy),
+        "--language",
+        "rust",
+        "--output-dir",
+        utf8(&set),
+    ]);
+    succeeded(&run, "orchestrate --deploy");
+
+    for machine in ["settings", "company"] {
+        let alone = tmp.path().join(format!("alone_{machine}"));
+        let run = sce_codegen(&[
+            "generate",
+            utf8(&src.join(format!("{machine}.scxml"))),
+            "--deploy",
+            utf8(&deploy),
+            "--language",
+            "rust",
+            "--output-dir",
+            utf8(&alone),
+        ]);
+        succeeded(&run, &format!("generate --deploy {machine}"));
+        for file in [
+            format!("{machine}_sm.rs"),
+            format!("{machine}_mesh_peers.rs"),
+        ] {
+            let by_generate = provenance(&alone, &file);
+            assert!(
+                by_generate
+                    .iter()
+                    .any(|line| line.starts_with("// source-hash: ")),
+                "{file} carries a source-hash: {by_generate:?}"
+            );
+            assert_eq!(
+                provenance(&set, &file),
+                by_generate,
+                "{file}: the set and the machine's own run head it apart"
+            );
+        }
+    }
+    assert!(
+        provenance(&tmp.path().join("alone_company"), "company_sm.rs")
+            .iter()
+            .any(|line| line == "// source: settings.scxml"),
+        "the follower's own run names the document of the journal it follows"
     );
 }
 

@@ -8512,6 +8512,15 @@ fn unit_args(args: &GenerateArgs, unit: &crate::import_closure::Unit) -> Generat
 /// generated from. A staged copy hashes as the document under `--input-root`
 /// it stands for.
 fn run_drift_context(args: &GenerateArgs) -> DriftContext {
+    run_drift_context_of(args, Vec::new())
+}
+
+/// The drift context of the files of the one document `args` generates whose
+/// generation also read `read`, documents of other machines of its
+/// deployment: the closure of the document's own seeds and of each of those
+/// the seeds' closure does not hold (`crate::output_reads::generated_from`),
+/// as `orchestrate` heads the output of the same document.
+fn run_drift_context_of(args: &GenerateArgs, read: Vec<PathBuf>) -> DriftContext {
     let scxml_path: &str = args.scxml.first().map(String::as_str).unwrap_or_default();
     let include_dirs: Vec<PathBuf> = args.include_dir.iter().map(PathBuf::from).collect();
     // docs/adr/0166, D6: an instance is generated from its generic and from
@@ -8521,6 +8530,12 @@ fn run_drift_context(args: &GenerateArgs) -> DriftContext {
         Path::new(scxml_path),
         &crate::forge::type_param::root_arguments(),
     );
+    // A run that read nothing beyond its own documents walks no closure twice.
+    let seeds = if read.is_empty() {
+        seeds
+    } else {
+        crate::output_reads::generated_from(seeds, read, &include_dirs)
+    };
     let documents: Vec<&Path> = seeds.iter().map(PathBuf::as_path).collect();
     DriftContext::of_documents(
         &documents,
@@ -9071,11 +9086,15 @@ fn cmd_generate(
     // The document of another machine of the deployment is read as this run
     // reads its own: through its include directories and in the variant its
     // selection of features denotes.
+    // Every such document is recorded, and the machine's files are headed by
+    // it beside the document's own closure (ADR 0094 section 4), as
+    // `orchestrate --deploy` heads the same machine.
+    let peer_reads = crate::output_reads::DocumentReads::default();
     let peer_reading = crate::DocumentReading {
         include_dirs: &document_include_dirs,
         features: features.as_deref(),
         held: &[],
-        reads: None,
+        reads: Some(&peer_reads),
     };
     let preparation = StatechartPreparation {
         scxml_path,
@@ -9576,6 +9595,14 @@ fn cmd_generate(
     // (before the deploy was applied) — the dir already exists here.
     let mut output_paths: Vec<PathBuf> = Vec::new();
     let mut artifact_deps = parser.preprocessor_deps().to_vec();
+    // The files of the machine, its children and its transport, each with the
+    // path it is written to. They are written once the transport has been
+    // made: what the deployment's mutations and the transport read of the
+    // other machines heads every one of them, and the transport reads last.
+    let mut pending: Vec<(PathBuf, String)> = Vec::new();
+    // The sidecar of the machines written into `out_path`, whose `source_hash`
+    // is their header's.
+    let mut sourcemap_symbols: Option<SymbolAccumulator> = None;
 
     if !transport_only {
         // One set of emit options, for the document and every child it
@@ -9688,14 +9715,11 @@ fn cmd_generate(
         let formatting = crate::timings::phase("format");
         let files = maybe_format_files(output.files, &cpp_formatter);
         drop(formatting);
-        let writing = crate::timings::phase("write");
-        for (filename, code) in &files {
-            let file_path = out_path.join(filename);
-            write_drift_aware(&file_path, code, &drift_ctx);
-            report.artifacts.push(file_path.clone());
-            output_paths.push(file_path);
-        }
-        drop(writing);
+        pending.extend(
+            files
+                .into_iter()
+                .map(|(filename, code)| (out_path.join(filename), code)),
+        );
 
         // SCE Protocol-Synthesis RFC §synth-5-O — sourcemap JSON sidecar
         // alongside the per-language SM output. Cross-backend
@@ -9740,12 +9764,11 @@ fn cmd_generate(
             artifact_deps.extend(output.deps);
             report.runtime_requires.extend(output.requires);
             let child_files = maybe_format_files(output.files, &cpp_formatter);
-            for (filename, code) in &child_files {
-                let file_path = out_path.join(filename);
-                write_drift_aware(&file_path, code, &drift_ctx);
-                report.artifacts.push(file_path.clone());
-                output_paths.push(file_path);
-            }
+            pending.extend(
+                child_files
+                    .into_iter()
+                    .map(|(filename, code)| (out_path.join(filename), code)),
+            );
             collect_sourcemap_symbols(&child.model, &mut sourcemap_acc);
         }
 
@@ -9753,12 +9776,8 @@ fn cmd_generate(
         // in the table, so the sidecar covers the whole directory
         // rather than whichever machine was written last. Held for the
         // run's caller, which writes it with every other document's of the
-        // same run (`write_sourcemaps`).
-        report.sourcemaps.push(SourcemapShare {
-            directory: out_path.to_path_buf(),
-            symbols: sourcemap_acc,
-            source_hash: drift_ctx.header.source_hex(),
-        });
+        // same run (`write_sourcemaps`), once the header is known.
+        sourcemap_symbols = Some(sourcemap_acc);
 
         report.needs_script_engine = Some(model.needs_script_engine);
         report.needs_event_scheduler = Some(model.needs_event_scheduler_driving());
@@ -9869,12 +9888,11 @@ fn cmd_generate(
                 artifact_deps.extend(result.output.deps);
                 report.runtime_requires.extend(result.output.requires);
                 let mesh_files = maybe_format_files(result.output.files, &cpp_formatter);
-                for (filename, code) in &mesh_files {
-                    let file_path = out_path.join(filename);
-                    write_drift_aware(&file_path, code, &drift_ctx);
-                    report.artifacts.push(file_path.clone());
-                    output_paths.push(file_path);
-                }
+                pending.extend(
+                    mesh_files
+                        .into_iter()
+                        .map(|(filename, code)| (out_path.join(filename), code)),
+                );
             }
             // A refusal of the deployment is placed in it, at the key it names
             // (docs/adr/0106 #76), and a refusal of a statement of the document
@@ -9886,6 +9904,35 @@ fn cmd_generate(
                 Err(unplaced) => error_format.emit_and_exit(&unplaced, "Mesh error: "),
             },
         }
+    }
+
+    // The header of every file of the machine (ADR 0094 section 4): the
+    // closure of the document and of each document of another machine the
+    // deployment's mutations and the transport read, the documents
+    // `orchestrate --deploy` heads the same machine by. What the machine binds
+    // (a declared table or function, a payload schema) stays the digest of the
+    // document's own closure, bound before the deployment was applied.
+    let read = peer_reads.documents();
+    let read_heads;
+    let heads: &DriftContext = if read.is_empty() {
+        &drift_ctx
+    } else {
+        read_heads = run_drift_context_of(&run, read);
+        &read_heads
+    };
+    let writing = crate::timings::phase("write");
+    for (file_path, code) in pending {
+        write_drift_aware(&file_path, &code, heads);
+        report.artifacts.push(file_path.clone());
+        output_paths.push(file_path);
+    }
+    drop(writing);
+    if let Some(symbols) = sourcemap_symbols {
+        report.sourcemaps.push(SourcemapShare {
+            directory: out_path.to_path_buf(),
+            symbols,
+            source_hash: heads.header.source_hex(),
+        });
     }
 
     // Write DEPFILE for CMake incremental builds. Preprocessor deps
@@ -9904,7 +9951,7 @@ fn cmd_generate(
             lang,
             scxml_input: Path::new(scxml_path),
             preprocessor_deps: &artifact_deps,
-            source_set: &drift_ctx.sources,
+            source_set: &heads.sources,
             self_written: &self_written,
         }));
     }
