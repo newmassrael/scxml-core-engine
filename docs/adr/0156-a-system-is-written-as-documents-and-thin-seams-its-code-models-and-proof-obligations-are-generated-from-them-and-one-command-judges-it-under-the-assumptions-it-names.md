@@ -35,6 +35,9 @@
   in its foundations, cost ignored): the recorded runs are judged in parts, a part every run of one model under one of
   its configurations, so it holds every lane's run of its document and validates it once ("Decided in order step 2a
   (D17)", item 17).
+- Amended 2026-12-06 by the main session under the owner's standing rule (the most long-term correct structure, textbook
+  in its foundations, cost ignored), in building order step 8: D9's Houdini, a model's candidates pruned to their
+  largest inductive subset, which the manifest records ("Amended: D9 as built (2026-12-06)").
 - Amended (2026-11-29), and accepted the same day: the `sce-static` data model is translated (D17, and order steps 2a
   to 2c). Four independent reviews found that ADR 0151 D7 (a model per document, `<sce:noninterference>`), ADR 0162
   (a decimal), ADR 0164 (recursive types), ADR 0165 (graphs) and ADR 0167 (a value as an internal event's data, an
@@ -309,7 +312,8 @@ the first reference case.
 
 - **Status.** Apalache is approved and pinned and judges three hand-written invariants for every length at fixed
   sizes. TLAPS is not a dependency; `docs/formal/README.md` decides per theorem and names the follower of ADR 0114 as
-  the first worth proving.
+  the first worth proving. Houdini is built: the judge prunes a model's candidates to their largest inductive subset
+  and holds the manifest to it ("Amended: D9 as built (2026-12-06)").
 - **Decision.** D4's obligations and a property itself are the candidates. The judge computes their largest inductive
   subset by repeated Apalache step checks (Houdini) and reports a property it implies as holding for every length at
   the size named, and a property it does not as not judged, with the counterexample to induction. A person
@@ -1346,6 +1350,57 @@ foundations, cost ignored), in building order step 4 for the generated models of
    `NoOverflow`, facts of the reachable states. Strengthening the candidates to the largest inductive subset is D9's
    Houdini; its runs then take each action of item 1 as one obligation. `ExitMomentFlat.tla`, written by hand as the
    generator writes a flat module, holds none of these until it is generated.
+
+## Amended: D9 as built (2026-12-06)
+
+Decided by the main session under the owner's standing rule (the most long-term correct structure, textbook in its
+foundations, cost ignored), in building order step 8: D9's Houdini half. Its TLAPS half is ADR 0179's.
+
+1. **Houdini, as Flanagan and Leino give it.** A model's `houdini` entry names candidates, each an operator of no
+   argument of its module, and the actions whose disjunction `Next` is. The judge drops each candidate an initial
+   state violates, then, round by round, each candidate a step of some action breaks from a state that satisfies every
+   candidate left at the start of the round, until a round drops none. A candidate refuted relative to a set is in no
+   inductive subset of it, and the union of inductive subsets is inductive, so what is reached is the largest inductive
+   subset, whatever the order of the candidates or of the checks (`sce-build/src/formal/houdini.rs` gives the argument).
+   A check asks first whether the candidates hold together, and each alone only where they do not.
+2. **One obligation per action, and `Next` once more.** Each round checks each action of item 1 of "Amended: D4 as
+   built" apart, and the subset reached is checked against `Next` itself once, so an action list that is not
+   `Next`'s is refused where it would change the answer, never read as a fixed point.
+3. **Apalache decides each obligation, and an answer that judged nothing is no refutation.** Each check is one run at
+   the CONSTANTS of the entry's configuration, which takes no part out, of a module the judge writes beside the model
+   (`<Module>Houdini`: `HoudiniStart`, the entry's `types` and the candidates assumed; `HoudiniChecked`, the
+   candidates checked; one `HoudiniStep<A>` per action, its parameters quantified as `Next` quantifies them): the
+   base from `Init` in no step, a step from `HoudiniStart` in one. An answer other than holds or violated leaves the
+   entry unjudged and refused: read as a refutation it would shrink the subset in silence.
+4. **The manifest records the subset, and the judge holds it to the fixed point.** `formal models` refuses an entry
+   whose recorded subset is not the fixed point it reaches, with `formal/verdict`, and `formal models --record`
+   writes it, moving nothing else of the manifest. An entry is a unit of its own for the shards
+   (`<config> [Houdini of <module>]`), weighed by its obligations. No diagnostic code is added: what is wrong with
+   the declaration is `formal/declaration`, a stale record or an obligation judged nothing of `formal/verdict`.
+5. **Each candidate taken out shows what it holds up (ADR 0115, D5).** An entry names runs with one candidate of its
+   subset taken out; each records the fixed point of the others, which must lack another candidate of the subset,
+   or the candidate is needed by none and the run is refused. The fixture `sce-build/tests/fixtures/formal_houdini`
+   is a counter whose `YAtMostThree` is inductive only beside `Same` (y equals x, which the guard bounds); its
+   other three candidates fall in the base, the first round and, once the first is gone, the second.
+6. **A property is told as D9 says.** A candidate a holding run of the model checks, named among the entry's
+   `properties`, is reported as holding for every length at the size its configuration names where it stays in the
+   subset, and as not judged, with the counterexample to induction Apalache printed, where it is dropped. A person
+   strengthens the candidates, and the new one is checked as any is.
+7. **A generated flat module carries its candidates.** `VariablesTyped` is the conjunction of sixteen definitions,
+   one a variable and one a sequence of what a step tells (`TypedActive` ... `TypedServices`), so one can be dropped
+   alone. The candidates are those, `QueueBound`, `DelayedBound`, `NoOverflow`, the five parts of
+   `LegalConfiguration`, `ChildrenExitFirst`, `ParentsEnterFirst` and, with the W3C verdict, `NeverFails`; the
+   bounds, the orders and the verdict are the properties. `AnyState` gives each variable any value of its type by
+   Apalache's `Gen`, bounded by the longest text the data, an event's data or a call's arguments may hold and by the
+   states that invoke; a step reads no sequence of `told`, which it writes anew. `sce-codegen model --houdini` prints
+   the entry of a document's flat module.
+8. **What is not yet recorded.** The W3C models of `docs/formal/models.json` gain their entries once their flat
+   modules are generated again: an entry is recorded by a run, and its run without a candidate is chosen from what
+   that run finds. Item 5 of "Amended: D4 as built" is then met, and ADR 0179's step 5 reads the subset.
+9. **Limits.** A subset is inductive at the sizes its configuration fixes, as D3's inductive runs are; every size is
+   ADR 0179's. `AnyState` generates no sequence longer than its bound: a state past it holds a text past its bound,
+   which `TypedData` excludes, so where `TypedData` is dropped the subset is inductive over the states whose texts
+   are within their bounds.
 
 ## Sources
 

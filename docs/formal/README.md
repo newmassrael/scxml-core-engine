@@ -321,6 +321,20 @@ each step of the flat module is the reference's (`Agrees`; translation validatio
 so a fault of the generator is a red run of the document (`every_instance_of_appendix_d_substitutes_every_table`). A
 configuration gives no table.
 
+A model may name **candidate invariants** instead of writing the inductive one (ADR 0156, D9): its `houdini` entry in
+the manifest names them, the actions of `Next` and an operator that gives every variable a value of its type (Apalache's
+`Gen`). The judge finds their largest inductive subset by Houdini (Flanagan and Leino 2001): it drops each candidate an
+initial state violates, then, round by round, each candidate a step of one action breaks from a state that satisfies
+every candidate left, until a round drops none, and checks what is left against `Next` itself once more. Apalache
+decides each obligation at the configuration's constants. The manifest records the subset (`formal models --record`
+writes it), and a recorded subset that is no longer the fixed point is refused. A candidate a holding run checks holds
+for every length at that size where it is in the subset, and is reported as not judged, with its counterexample to
+induction, where it is not; a person adds the candidate that keeps it. Each entry names a run with one candidate of its
+subset taken out, which must take another with it, as every part shows what it stands on (D5). A generated flat module
+carries its candidates (each part of `VariablesTyped`, the bounds, `NoOverflow`, the parts of `LegalConfiguration`,
+the orders and the verdict) and the operator `AnyState`, and `sce-codegen model --houdini` prints its entry. The
+fixture `sce-build/tests/fixtures/formal_houdini` is a counter whose bound on `y` is inductive only beside `x = y`.
+
 A statechart that calls a seam (ADR 0170, the amendment of order step 8) is composed with the seam's contract as its
 environment: each call is a step of the semantics, `Call`, that takes any answer `Invoke` allows from the state the
 seam is in (`services`), the contract read by the one translation the contract module writes it in
@@ -401,7 +415,10 @@ A configuration of its own is not enough: `models.json` must declare it, and the
 - a key it does not know, a tool named in the manifest (the judge pins its tools), and a manifest of another `v`;
 - an inductive invariant that implies no property a holding run checks, that no run holds or no run shows to fail, a
   run that holds with a part out, and a violation that does not name the obligation it fails (base, step or implies),
-  or fails an earlier one.
+  or fails an earlier one;
+- a Houdini entry whose candidates, actions or types its module does not define, whose configuration takes a part out,
+  that records no subset or one that is not the fixed point (`formal/verdict`), whose obligation Apalache judged
+  nothing of, or that names no run with a candidate taken out, or one whose candidate the others do not need.
 
 The theorems a model's entry declares (`theorems`, docs/adr/0179) are judged by `sce-codegen formal theorems
 --manifest docs/formal/models.json` (`--only <module>` for one model's or one theorem's, `--jobs`, `--memory`,
