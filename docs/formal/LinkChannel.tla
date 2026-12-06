@@ -21,6 +21,21 @@
 (* returned unsent, as the instance's last event. A host value dropped     *)
 (* without its end ends the instance too, marked dropped (HostDrop).       *)
 (*                                                                         *)
+(* An instance enters the machine's link table in one of two ways (D1):    *)
+(* the host opens it on its own and posts its opened record (HostOpen), or *)
+(* a dial the machine started completes (CompleteDial). A dial is a        *)
+(* host-run invocation: the machine starts it, and it ends once, completed *)
+(* by the host with an instance, failed with a dial_failed record (a table *)
+(* that has no room is one: resources), taken by its deadline, or          *)
+(* cancelled by the machine leaving its state. The completion is the one   *)
+(* step that adds an instance for a dial, its done.invoke the instance's   *)
+(* first event; a completion the token check refuses (after the dial       *)
+(* ended, or a second one) adds nothing, so it is no step here. A handle   *)
+(* event no transition takes (Unclaim) closes its instance as unclaimed.   *)
+(* A restore (the restart fault of docs/adr/0115, D4) closes every open    *)
+(* instance as restored, its pool a new one, and a dial running at the     *)
+(* save goes on running, restarted.                                        *)
+(*                                                                         *)
 (* Taken as given:                                                         *)
 (*   HostEndsExplicitly: the host ends every instance by an explicit       *)
 (*     close; a value of SCE's dropped without one is the host's           *)
@@ -40,17 +55,27 @@ CONSTANTS N,                  \* the instances, 1..N
           OnlyLower,          \* <sce:link-limit> only lowers
           ReturnOnClose,      \* an end gives back every slot the instance lent
           QuietAfterEnd,      \* nothing of an instance follows its closed
+          D,                  \* the dials the machine starts, 1..D
+          R,                  \* the restores a behaviour holds
+          TokenCheck,         \* a completion is taken only while its dial runs
+          UnclaimedCloses,    \* a handle event no transition takes closes it
+          RestoreCloses,      \* a restore closes every instance open at the save
           HostEndsExplicitly  \* the host's assumption, above
 
 Instances == 1..N
 Stages == 0..(S - 1)
+Dials == 1..D
+DialEnds == {"done", "failed", "expired", "cancelled"}
 Causes == {"peer", "host"}
 Asks == {"asked", "discarded"}
 
 Closed(r, u) == [kind |-> "closed", reason |-> r, unsent |-> u]
 Room == [kind |-> "tx-room", reason |-> "none", unsent |-> 0]
+\* The event that makes an instance's handle known: done (a dial's
+\* done.invoke) or opened (the host's own open).
+Handle(k) == [kind |-> k, reason |-> "none", unsent |-> 0]
 
-VARIABLES inst,    \* each instance open or closed
+VARIABLES inst,    \* each instance none (not in the table yet), open or closed
           asked,   \* the close the machine asked of it: none, asked, discarded
           lim,     \* its frame limit
           bid,     \* the batch open on each stage, 0 for none
@@ -64,10 +89,16 @@ VARIABLES inst,    \* each instance open or closed
           room,    \* an operation answered pool-exhausted since a slot returned
           posted,  \* the events posted for it, in order
           rose,    \* a frame limit rose
-          broken   \* a take broke the order of stages or of arming
+          broken,  \* a take broke the order of stages or of arming
+          dial,    \* each dial idle, running or how it ended
+          held,    \* each instance's handle: none, pending, claimed, unclaimed
+          by,      \* the dial whose completion added each instance, 0 for none
+          born,    \* the restores before each instance entered the table
+          restores \* the restores so far
 
+dialVars == <<dial, held, by, born, restores>>
 vars == <<inst, asked, lim, bid, blen, armed, made, busy, free, unsent, last, room,
-          posted, rose, broken>>
+          posted, rose, broken, dial, held, by, born, restores>>
 
 RECURSIVE SumOver(_, _)
 SumOver(f, D) == IF D = {} THEN 0
@@ -80,7 +111,7 @@ Held(i) == Lent(i) + Armed(i) + busy[i]
 NoBatch == [s \in Stages |-> 0]
 NoneArmed == [s \in Stages |-> <<>>]
 
-Init == /\ inst = [i \in Instances |-> "open"]
+Init == /\ inst = [i \in Instances |-> "none"]
         /\ asked = [i \in Instances |-> "none"]
         /\ lim = [i \in Instances |-> L]
         /\ bid = [i \in Instances |-> NoBatch]
@@ -95,6 +126,11 @@ Init == /\ inst = [i \in Instances |-> "open"]
         /\ posted = [i \in Instances |-> <<>>]
         /\ rose = FALSE
         /\ broken = FALSE
+        /\ dial = [d \in Dials |-> "idle"]
+        /\ held = [i \in Instances |-> "none"]
+        /\ by = [i \in Instances |-> 0]
+        /\ born = [i \in Instances |-> 0]
+        /\ restores = 0
 
 \* The instances told of a slot's return: each that asked for room, and, while
 \* nothing follows an end, is open, but the one that returns it by its end.
@@ -105,8 +141,9 @@ TellRoom(but) == /\ posted' = [j \in Instances |->
                                  IF j \in Told(but) THEN Append(posted[j], Room) ELSE posted[j]]
                  /\ room' = [j \in Instances |-> IF j \in Told(but) THEN FALSE ELSE room[j]]
 
-\* The machine may use an instance that is open and that it has not asked to close.
-Usable(i) == inst[i] = "open" /\ asked[i] = "none"
+\* The machine may use an instance that is open, whose handle it took, and that
+\* it has not asked to close.
+Usable(i) == inst[i] = "open" /\ held[i] = "claimed" /\ asked[i] = "none"
 
 \* <sce:link-open>: a free slot lent to stage s, its envelope encoded; with no
 \* free slot, pool-exhausted, which asks for tx-room.
@@ -121,6 +158,7 @@ Open(i, s) ==
        ELSE /\ room' = [room EXCEPT ![i] = TRUE]
             /\ UNCHANGED <<free, made, bid, blen>>
     /\ UNCHANGED <<inst, asked, lim, armed, busy, unsent, last, posted, rose, broken>>
+    /\ UNCHANGED dialVars
 
 \* <sce:link-append>: one message more, within the frame limit; slot-full and
 \* past-limit change nothing.
@@ -129,6 +167,7 @@ AppendMessage(i, s) ==
     /\ blen' = [blen EXCEPT ![i][s] = @ + 1]
     /\ UNCHANGED <<inst, asked, lim, bid, armed, made, busy, free, unsent, last, room,
                    posted, rose, broken>>
+    /\ UNCHANGED dialVars
 
 \* <sce:link-arm>: the open batch queued for the driver behind what its stage armed.
 Arm(i, s) ==
@@ -137,6 +176,7 @@ Arm(i, s) ==
     /\ bid' = [bid EXCEPT ![i][s] = 0]
     /\ blen' = [blen EXCEPT ![i][s] = 0]
     /\ UNCHANGED <<inst, asked, lim, made, busy, free, unsent, last, room, posted, rose, broken>>
+    /\ UNCHANGED dialVars
 
 \* <sce:link-limit>: the frame limit lowered to n, no open batch longer than n.
 LowerLimit(i, n) ==
@@ -147,6 +187,7 @@ LowerLimit(i, n) ==
     /\ rose' = (rose \/ n > lim[i])
     /\ UNCHANGED <<inst, asked, bid, blen, armed, made, busy, free, unsent, last, room,
                    posted, broken>>
+    /\ UNCHANGED dialVars
 
 \* <sce:link-close>: the open batches are returned; discarded, what is armed too,
 \* counted unsent, and no take follows.
@@ -165,6 +206,7 @@ MachineClose(i, how) ==
        THEN TellRoom(i)
        ELSE UNCHANGED <<posted, room>>
     /\ UNCHANGED <<inst, lim, made, busy, last, rose, broken>>
+    /\ UNCHANGED dialVars
 
 \* The driver takes the head of a stage's armed batches: with StrictTake, of the
 \* lowest stage that has one.
@@ -179,6 +221,7 @@ Take(i) ==
           /\ broken' = (broken \/ Head(armed[i][s]) <= last[i][s]
                                \/ \E t \in Stages : t < s /\ armed[i][t] # <<>>)
     /\ UNCHANGED <<inst, asked, lim, bid, blen, made, free, unsent, room, posted, rose>>
+    /\ UNCHANGED dialVars
 
 \* The medium is done with a slot the driver took: it returns to the pool.
 Complete(i) ==
@@ -187,6 +230,7 @@ Complete(i) ==
     /\ free' = free + 1
     /\ TellRoom(0)
     /\ UNCHANGED <<inst, asked, lim, bid, blen, armed, made, unsent, last, rose, broken>>
+    /\ UNCHANGED dialVars
 
 \* An end of instance i with reason r: what it lent is returned, what it armed
 \* counted unsent, and its closed record posted.
@@ -204,18 +248,20 @@ EndWith(i, r) ==
     /\ room' = [j \in Instances |->
                   IF j = i THEN (IF QuietAfterEnd THEN FALSE ELSE room[i])
                   ELSE IF j \in Told(i) /\ Lent(i) + Armed(i) > 0 THEN FALSE ELSE room[j]]
-    /\ UNCHANGED <<asked, lim, made, busy, last, rose, broken>>
+    /\ UNCHANGED <<asked, lim, made, busy, last, rose, broken, dial, by, born, restores>>
 
 \* The host ends instance i (docs/adr/0111, D3): its peer's loss or its own
 \* decision, or the completion of the close the machine asked, whose reason it is.
 HostClose(i, c) ==
     /\ inst[i] = "open" /\ c \in Causes
     /\ EndWith(i, IF asked[i] # "none" THEN asked[i] ELSE c)
+    /\ UNCHANGED held
 
 \* The host value dropped without its end: the end is made and marked dropped.
 HostDrop(i) ==
     /\ ~HostEndsExplicitly /\ inst[i] = "open"
     /\ EndWith(i, "dropped")
+    /\ UNCHANGED held
 
 \* What the host owes a close the machine asked: once what it armed is taken,
 \* or at once when it was discarded.
@@ -224,7 +270,97 @@ CompleteAsk(i) ==
     /\ asked[i] = "discarded" \/ Armed(i) = 0
     /\ \E c \in Causes : HostClose(i, c)
 
-Next == \E i \in Instances :
+txVars == <<asked, lim, bid, blen, armed, made, busy, free, unsent, last, room, rose, broken>>
+
+\* An instance enters the table, its handle event k its first event, posted
+\* before any other of it.
+Enter(i, k, d) ==
+    /\ inst[i] = "none"
+    /\ inst' = [inst EXCEPT ![i] = "open"]
+    /\ posted' = [posted EXCEPT ![i] = <<Handle(k)>>]
+    /\ held' = [held EXCEPT ![i] = "pending"]
+    /\ by' = [by EXCEPT ![i] = d]
+    /\ born' = [born EXCEPT ![i] = restores]
+
+\* The machine starts a dial: its invocation's start (docs/adr/0111, D1).
+StartDial(d) ==
+    /\ dial[d] = "idle"
+    /\ dial' = [dial EXCEPT ![d] = "running"]
+    /\ UNCHANGED <<inst, posted, held, by, born, restores>>
+    /\ UNCHANGED txVars
+
+\* The host completes dial d with instance i. With TokenCheck only a running
+\* dial takes it; a completion after the dial ended is handed back and is no
+\* step. Without it, a late or a second completion adds an instance too.
+CompleteDial(d, i) ==
+    /\ dial[d] = "running" \/ (~TokenCheck /\ dial[d] \in DialEnds)
+    /\ Enter(i, "done", d)
+    /\ dial' = [dial EXCEPT ![d] = IF @ = "running" THEN "done" ELSE @]
+    /\ UNCHANGED restores
+    /\ UNCHANGED txVars
+
+\* A dial ends with no instance: failed by the host with its dial_failed record
+\* (a table with no room among the failures), taken by its deadline, or
+\* cancelled by the machine leaving the invoking state.
+EndDial(d, how) ==
+    /\ dial[d] = "running" /\ how \in {"failed", "expired", "cancelled"}
+    /\ dial' = [dial EXCEPT ![d] = how]
+    /\ UNCHANGED <<inst, posted, held, by, born, restores>>
+    /\ UNCHANGED txVars
+
+\* The host opens instance i on its own and posts its opened record.
+HostOpen(i) ==
+    /\ Enter(i, "opened", 0)
+    /\ UNCHANGED <<dial, restores>>
+    /\ UNCHANGED txVars
+
+\* A macrostep takes the handle event of instance i.
+Claim(i) ==
+    /\ held[i] = "pending"
+    /\ held' = [held EXCEPT ![i] = "claimed"]
+    /\ UNCHANGED <<inst, posted, dial, by, born, restores>>
+    /\ UNCHANGED txVars
+
+\* No transition takes the handle event of instance i: the only copy of its
+\* handle is discarded, and the instance closed as unclaimed, as a discarding
+\* close would (it has armed nothing).
+Unclaim(i) ==
+    /\ held[i] = "pending" /\ inst[i] = "open"
+    /\ held' = [held EXCEPT ![i] = "unclaimed"]
+    /\ IF UnclaimedCloses
+       THEN EndWith(i, "unclaimed")
+       ELSE UNCHANGED <<inst, posted, dial, by, born, restores>> /\ UNCHANGED txVars
+
+\* A restore of a saved state (the restart fault of docs/adr/0115, D4): no
+\* instance survives its process, so each open at the save is closed as
+\* restored, behind what the saved queue holds, and the pool is a new one; a
+\* dial running at the save starts again, restarted, so it runs on.
+Restore ==
+    /\ restores < R
+    /\ restores' = restores + 1
+    /\ IF RestoreCloses
+       THEN /\ inst' = [i \in Instances |-> IF inst[i] = "open" THEN "closed" ELSE inst[i]]
+            /\ posted' = [i \in Instances |->
+                            IF inst[i] = "open"
+                            THEN Append(posted[i], Closed("restored", unsent[i] + Armed(i)))
+                            ELSE posted[i]]
+            /\ bid' = [i \in Instances |-> NoBatch]
+            /\ blen' = [i \in Instances |-> NoBatch]
+            /\ armed' = [i \in Instances |-> NoneArmed]
+            /\ busy' = [i \in Instances |-> 0]
+            /\ unsent' = [i \in Instances |-> 0]
+            /\ room' = [i \in Instances |-> FALSE]
+            /\ free' = C
+       ELSE UNCHANGED <<inst, posted, bid, blen, armed, busy, unsent, room, free>>
+    /\ UNCHANGED <<asked, lim, made, last, rose, broken, dial, held, by, born>>
+
+Next == \/ Restore
+        \/ \E d \in Dials :
+              \/ StartDial(d)
+              \/ \E how \in {"failed", "expired", "cancelled"} : EndDial(d, how)
+              \/ \E i \in Instances : CompleteDial(d, i)
+        \/ \E i \in Instances : HostOpen(i) \/ Claim(i) \/ Unclaim(i)
+        \/ \E i \in Instances :
           \/ \E s \in Stages : Open(i, s) \/ AppendMessage(i, s) \/ Arm(i, s)
           \/ \E n \in 1..L : LowerLimit(i, n)
           \/ \E how \in Asks : MachineClose(i, how)
@@ -249,15 +385,29 @@ TakeOrder == ~broken
 \* A frame limit only falls.
 LimitNeverRises == ~rose
 
-\* An instance's closed record is its last event, and an instance is closed
-\* exactly when its record was posted.
+\* An instance's handle event is its first event and its closed record its
+\* last, and an instance is closed exactly when its record was posted.
 EndIsLast == \A i \in Instances :
                /\ \A k \in 1..Len(posted[i]) :
-                    posted[i][k].kind = "closed" => k = Len(posted[i])
+                    /\ posted[i][k].kind = "closed" => k = Len(posted[i])
+                    /\ posted[i][k].kind \in {"done", "opened"} <=> k = 1
                /\ (inst[i] = "closed") = (\E k \in 1..Len(posted[i]) : posted[i][k].kind = "closed")
 
 \* Under HostEndsExplicitly no instance ends dropped.
 NoDroppedEnd == \A i \in Instances : \A k \in 1..Len(posted[i]) : posted[i][k].reason # "dropped"
+
+\* An instance enters for a dial only by the dial's one accepted completion:
+\* none for a dial that failed, passed its deadline or was cancelled, and one
+\* for a dial that completed.
+DialAddsOnce == \A i \in Instances :
+                  by[i] # 0 => /\ dial[by[i]] = "done"
+                               /\ \A j \in Instances : j # i => by[j] # by[i]
+
+\* An open instance's handle is held: in its handle event, or by the machine.
+OpenIsHeld == \A i \in Instances : inst[i] = "open" => held[i] \in {"pending", "claimed"}
+
+\* No instance open at a save is open after the restore.
+RestoreLeavesNoneOpen == \A i \in Instances : inst[i] = "open" => born[i] = restores
 
 \* What an instance armed leaves it: the driver takes it, or its end returns it.
 ArmedLeaves == \A i \in Instances : Armed(i) > 0 ~> Armed(i) = 0
