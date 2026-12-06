@@ -997,6 +997,14 @@ impl Memory {
         self.total_mb
     }
 
+    /// The total divided among `parts` virtual machines run at once, each
+    /// part split as [`Memory::of_total`] splits a total, and never under
+    /// [`MEMORY_FLOOR_MB`].
+    pub fn divided(self, parts: NonZeroUsize) -> Self {
+        let parts = u64::try_from(parts.get()).unwrap_or(u64::MAX);
+        Self::of_total((self.total_mb / parts).max(MEMORY_FLOOR_MB))
+    }
+
     /// The heap, in megabytes.
     pub fn heap_mb(self) -> u64 {
         self.heap_mb.get()
@@ -2511,6 +2519,23 @@ Finished in 00s at (2026-12-05 02:30:00)";
         assert_eq!(beside.total_mb(), 24576);
         let floor = Memory::of_total(MEMORY_FLOOR_MB).solver_first();
         assert_eq!((floor.heap_mb(), floor.direct_mb()), (85, 171));
+    }
+
+    /// Turns red if a total divided among virtual machines run at once gives
+    /// any of them more than its part, is not split again as one total is,
+    /// or gives one less than the floor.
+    #[test]
+    fn a_total_divided_among_machines_at_once_is_split_for_each() {
+        let parts = |count: usize| NonZeroUsize::new(count).expect("at least one");
+        let total = Memory::of_total(8192);
+        assert_eq!(total.divided(parts(1)), total);
+        assert_eq!(total.divided(parts(2)), Memory::of_total(4096));
+        assert_eq!(total.divided(parts(3)), Memory::of_total(2730));
+        assert_eq!(
+            total.divided(parts(64)),
+            Memory::of_total(MEMORY_FLOOR_MB),
+            "never under the floor"
+        );
     }
 
     const MEMINFO: &str = "MemTotal:       32768000 kB\n\

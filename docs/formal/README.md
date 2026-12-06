@@ -745,7 +745,10 @@ the manifest names them, the actions of `Next` and an operator that gives every 
 `Gen`). The judge finds their largest inductive subset by Houdini (Flanagan and Leino 2001): it drops each candidate an
 initial state violates, then, round by round, each candidate a step of one action breaks from a state that satisfies
 every candidate left, until a round drops none, and checks what is left against `Next` itself once more. Apalache
-decides each obligation at the configuration's constants. The manifest records the subset (`formal models --record`
+decides each obligation at the configuration's constants. Every action of a round is asked of the whole set the round
+starts from, so the checks of a round are made at once, `--jobs` of them (`auto`: as many as `--workers` gives
+processors, and memory for each), with `--memory` divided among them; what is reached, and what dropped each candidate,
+is the same however they are scheduled. The manifest records the subset (`formal models --record`
 writes it), and a recorded subset that is no longer the fixed point is refused. A candidate a holding run checks holds
 for every length at that size where it is in the subset, and is reported as not judged, with its counterexample to
 induction, where it is not; a person adds the candidate that keeps it. Each entry names a run with one candidate of its

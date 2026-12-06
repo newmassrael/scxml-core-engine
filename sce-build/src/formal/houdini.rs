@@ -32,7 +32,12 @@
 //! that is not `Next`'s is found where it would change the answer. A check
 //! asks first whether every candidate it checks holds together, and only
 //! where they do not, each alone: a state violates a conjunction exactly
-//! when it violates one of its conjuncts, so the answer is the same.
+//! when it violates one of its conjuncts, so the answer is the same. Each
+//! action of a round is asked of the whole set the round starts from, so no
+//! check of a round waits on another: they are made at once, as many as the
+//! judge's `--jobs` allows ([`Budget`]), and what is reached, and what
+//! dropped each candidate, is the same however they are scheduled
+//! ([`fixed_point`]).
 //!
 //! The checker is Apalache ([`ApalacheChecker`]), which decides an
 //! obligation symbolically over every state the predicate it starts from
@@ -47,7 +52,10 @@
 //! take another with it: the candidate is needed.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -57,6 +65,7 @@ use super::inductive::is_name;
 use super::models::{self, Manifest, Model, Records};
 use super::theorems::{Action, Library};
 use super::tla_lex;
+use super::tlaps::Jobs;
 use super::tlc;
 use super::FormalError;
 
@@ -213,15 +222,45 @@ pub enum Answer {
     Undecided { why: String, output: String },
 }
 
-/// What decides an obligation of Houdini.
-pub trait Checker {
+/// What decides an obligation of Houdini. The checks of a round are made at
+/// once, each on a thread of its own, so one checker is shared among them.
+pub trait Checker: Sync {
     /// Whether every candidate of `checked` holds of every state
     /// `obligation` reaches.
-    fn check(
-        &mut self,
-        obligation: Obligation<'_>,
-        checked: &[String],
-    ) -> Result<Answer, FormalError>;
+    fn check(&self, obligation: Obligation<'_>, checked: &[String]) -> Result<Answer, FormalError>;
+}
+
+/// The megabytes `auto` sets aside for each run of Apalache a round of
+/// Houdini makes at once.
+pub const AUTO_MB_PER_RUN: u64 = 4096;
+
+/// The checks a round of Houdini makes at once, and the memory each run of
+/// Apalache is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    pub jobs: NonZeroUsize,
+    pub memory: tlc::Memory,
+}
+
+impl Budget {
+    /// The budget of `jobs` within what the judge was `given`: `auto` makes
+    /// as many checks at once as it was given processors and
+    /// [`AUTO_MB_PER_RUN`] of memory for, at least one; the memory is divided
+    /// among them ([`tlc::Memory::divided`]).
+    pub fn within(jobs: Jobs, given: tlc::Resources) -> Self {
+        let jobs = match jobs {
+            Jobs::Count(count) => count,
+            Jobs::Auto => {
+                let by_memory = usize::try_from(given.memory.total_mb() / AUTO_MB_PER_RUN)
+                    .unwrap_or(usize::MAX);
+                NonZeroUsize::new(given.workers.get().min(by_memory)).unwrap_or(NonZeroUsize::MIN)
+            }
+        };
+        Self {
+            jobs,
+            memory: given.memory.divided(jobs),
+        }
+    }
 }
 
 /// A candidate dropped, and what dropped it.
@@ -268,112 +307,198 @@ impl FixedPoint {
     }
 }
 
-/// What one obligation found of the candidates it checked.
-enum Checked {
-    /// Each candidate refuted, with what the checker printed of it; none
-    /// where every one holds.
-    Refuted(Vec<(String, String)>),
-    /// The checker judged nothing.
-    Unjudged(FixedPoint),
+/// What one obligation refuted of the candidates it checked: each candidate,
+/// with what the checker printed of the state that refutes it.
+type Refuted = Vec<(String, String)>;
+
+/// The first check, in the order asked, that judged nothing: its place among
+/// the checks, why, and what the checker printed.
+struct Undecided {
+    at: usize,
+    why: String,
+    output: String,
 }
 
-/// The candidates of `checked` `obligation` refutes: all of them asked
-/// together, and each alone only where they do not hold together.
-fn refuted_by(
-    checker: &mut dyn Checker,
-    obligation: Obligation<'_>,
-    checked: &[String],
-) -> Result<Checked, FormalError> {
-    let unjudged = |why: String, output: String| {
-        Checked::Unjudged(FixedPoint::Unjudged {
-            obligation: obligation.name(),
-            why,
-            output,
-        })
-    };
-    if checked.is_empty() {
-        return Ok(Checked::Refuted(Vec::new()));
-    }
-    let together = match checker.check(obligation, checked)? {
-        Answer::Holds => return Ok(Checked::Refuted(Vec::new())),
-        Answer::Refuted(output) => output,
-        Answer::Undecided { why, output } => return Ok(unjudged(why, output)),
-    };
-    if let [only] = checked {
-        return Ok(Checked::Refuted(vec![(only.clone(), together)]));
-    }
-    let mut refuted = Vec::new();
-    for candidate in checked {
-        match checker.check(obligation, std::slice::from_ref(candidate))? {
-            Answer::Holds => {}
-            Answer::Refuted(output) => refuted.push((candidate.clone(), output)),
-            Answer::Undecided { why, output } => return Ok(unjudged(why, output)),
+/// What `checker` answers of each check of `asked` (an obligation and the
+/// candidates it checks), at most `jobs` made at once: for each, none where
+/// every candidate checked holds, else what the checker printed of the state
+/// that refutes one. The checks are begun in the order asked and their
+/// answers read in that order, whatever order they end in, so the first that
+/// judged nothing, or failed, is the one returned however they were
+/// scheduled. None is begun after one that judged nothing: every check before
+/// that one was begun before it, so it is still the first.
+fn decided(
+    checker: &dyn Checker,
+    jobs: NonZeroUsize,
+    asked: &[(Obligation<'_>, &[String])],
+) -> Result<Result<Vec<Option<String>>, Undecided>, FormalError> {
+    let next = AtomicUsize::new(0);
+    let stop = AtomicUsize::new(usize::MAX);
+    let answers: Mutex<BTreeMap<usize, Result<Answer, FormalError>>> = Mutex::new(BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.get().min(asked.len()) {
+            scope.spawn(|| loop {
+                let at = next.fetch_add(1, Ordering::SeqCst);
+                let Some(&(obligation, checked)) = asked.get(at) else {
+                    break;
+                };
+                if at > stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let answer = checker.check(obligation, checked);
+                if !matches!(answer, Ok(Answer::Holds | Answer::Refuted(_))) {
+                    stop.fetch_min(at, Ordering::SeqCst);
+                }
+                answers
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(at, answer);
+            });
+        }
+    });
+    let mut broken = Vec::with_capacity(asked.len());
+    for (at, answer) in answers.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        match answer? {
+            Answer::Holds => broken.push(None),
+            Answer::Refuted(output) => broken.push(Some(output)),
+            Answer::Undecided { why, output } => return Ok(Err(Undecided { at, why, output })),
         }
     }
-    if refuted.is_empty() {
-        return Ok(unjudged(
-            "the checker refuted the candidates together and none of them alone, which no \
-             checker of one formula answers"
-                .to_string(),
-            together,
-        ));
+    Ok(Ok(broken))
+}
+
+/// The fixed point left unjudged at `obligation`: why, and what the checker
+/// printed.
+fn unjudged(obligation: Obligation<'_>, why: String, output: String) -> FixedPoint {
+    FixedPoint::Unjudged {
+        obligation: obligation.name(),
+        why,
+        output,
     }
-    Ok(Checked::Refuted(refuted))
+}
+
+/// What each of `obligations` refutes of `checked`: all of them asked
+/// together, and each alone only where they do not hold together, since a
+/// state violates a conjunction exactly when it violates one of its
+/// conjuncts. The checks together of every obligation are made at once, then
+/// the checks alone. The first of them, in that order, that judged nothing,
+/// or an obligation refuted together and by no candidate alone, leaves the
+/// fixed point unjudged.
+fn refuted_by_each(
+    checker: &dyn Checker,
+    jobs: NonZeroUsize,
+    obligations: &[Obligation<'_>],
+    checked: &[String],
+) -> Result<Result<Vec<Refuted>, FixedPoint>, FormalError> {
+    let mut refuted: Vec<Refuted> = vec![Vec::new(); obligations.len()];
+    if checked.is_empty() {
+        return Ok(Ok(refuted));
+    }
+    let together: Vec<(Obligation<'_>, &[String])> = obligations
+        .iter()
+        .map(|&obligation| (obligation, checked))
+        .collect();
+    let broken = match decided(checker, jobs, &together)? {
+        Ok(broken) => broken,
+        Err(Undecided { at, why, output }) => {
+            return Ok(Err(unjudged(obligations[at], why, output)))
+        }
+    };
+    let mut alone: Vec<(usize, &String)> = Vec::new();
+    for (at, output) in broken.iter().enumerate() {
+        match (output, checked) {
+            (None, _) => {}
+            (Some(output), [only]) => refuted[at].push((only.clone(), output.clone())),
+            (Some(_), _) => alone.extend(checked.iter().map(|candidate| (at, candidate))),
+        }
+    }
+    let asked: Vec<(Obligation<'_>, &[String])> = alone
+        .iter()
+        .map(|&(at, candidate)| (obligations[at], std::slice::from_ref(candidate)))
+        .collect();
+    let each = match decided(checker, jobs, &asked)? {
+        Ok(each) => each,
+        Err(Undecided { at, why, output }) => {
+            return Ok(Err(unjudged(obligations[alone[at].0], why, output)))
+        }
+    };
+    for (&(at, candidate), output) in alone.iter().zip(each) {
+        if let Some(output) = output {
+            refuted[at].push((candidate.clone(), output));
+        }
+    }
+    for (at, output) in broken.into_iter().enumerate() {
+        if let (Some(together), true) = (output, refuted[at].is_empty()) {
+            return Ok(Err(unjudged(
+                obligations[at],
+                "the checker refuted the candidates together and none of them alone, which no \
+                 checker of one formula answers"
+                    .to_string(),
+                together,
+            )));
+        }
+    }
+    Ok(Ok(refuted))
 }
 
 /// The largest inductive subset of `candidates` for a `Next` that is the
-/// disjunction of `actions`, as `checker` decides each obligation: Houdini's
-/// greatest fixed point, or the obligation it could not decide.
+/// disjunction of `actions`, as `checker` decides each obligation, at most
+/// `jobs` checks at once: Houdini's greatest fixed point, or the obligation
+/// it could not decide.
+///
+/// Every action of a round is asked of the whole set the round starts from,
+/// so no check of a round waits on another, and they are made at once. What
+/// a round drops is what any action refutes, which no order of the checks
+/// moves, and a candidate more than one action refutes is dropped by the
+/// first of them in the actions' order. So the subset, the rounds and what
+/// dropped each candidate are the same at any number of checks at once.
 pub fn fixed_point(
     candidates: &[String],
     actions: &[Action],
-    checker: &mut dyn Checker,
+    checker: &dyn Checker,
+    jobs: NonZeroUsize,
 ) -> Result<FixedPoint, FormalError> {
     let mut subset = candidates.to_vec();
     let mut refuted: Vec<Refutation> = Vec::new();
-    match refuted_by(checker, Obligation::Base, &subset)? {
-        Checked::Unjudged(unjudged) => return Ok(unjudged),
-        Checked::Refuted(found) => {
-            subset.retain(|candidate| !found.iter().any(|(out, _)| out == candidate));
-            refuted.extend(
-                found
-                    .into_iter()
-                    .map(|(candidate, counterexample)| Refutation {
-                        candidate,
-                        round: 0,
-                        obligation: Obligation::Base.name(),
-                        counterexample,
-                    }),
-            );
-        }
-    }
+    let base: Refuted = match refuted_by_each(checker, jobs, &[Obligation::Base], &subset)? {
+        Ok(each) => each.into_iter().flatten().collect(),
+        Err(unjudged) => return Ok(unjudged),
+    };
+    subset.retain(|candidate| !base.iter().any(|(out, _)| out == candidate));
+    refuted.extend(
+        base.into_iter()
+            .map(|(candidate, counterexample)| Refutation {
+                candidate,
+                round: 0,
+                obligation: Obligation::Base.name(),
+                counterexample,
+            }),
+    );
     let mut rounds = 0;
     loop {
         rounds += 1;
         let assumed = subset.clone();
-        let mut found: Vec<Refutation> = Vec::new();
-        for action in actions {
-            let left: Vec<String> = assumed
-                .iter()
-                .filter(|candidate| !found.iter().any(|out| &out.candidate == *candidate))
-                .cloned()
-                .collect();
-            let obligation = Obligation::Step {
+        let obligations: Vec<Obligation<'_>> = actions
+            .iter()
+            .map(|action| Obligation::Step {
                 action,
                 assumed: &assumed,
-            };
-            match refuted_by(checker, obligation, &left)? {
-                Checked::Unjudged(unjudged) => return Ok(unjudged),
-                Checked::Refuted(by) => {
-                    found.extend(
-                        by.into_iter()
-                            .map(|(candidate, counterexample)| Refutation {
-                                candidate,
-                                round: rounds,
-                                obligation: obligation.name(),
-                                counterexample,
-                            }),
-                    );
+            })
+            .collect();
+        let each = match refuted_by_each(checker, jobs, &obligations, &assumed)? {
+            Ok(each) => each,
+            Err(unjudged) => return Ok(unjudged),
+        };
+        let mut found: Vec<Refutation> = Vec::new();
+        for (obligation, by) in obligations.iter().zip(each) {
+            for (candidate, counterexample) in by {
+                if !found.iter().any(|out| out.candidate == candidate) {
+                    found.push(Refutation {
+                        candidate,
+                        round: rounds,
+                        obligation: obligation.name(),
+                        counterexample,
+                    });
                 }
             }
         }
@@ -425,13 +550,18 @@ pub struct Found {
     pub needed: Vec<FixedPoint>,
 }
 
-/// Run Houdini for `entry` and for each of its runs without a candidate.
-pub fn run(entry: &Houdini, checker: &mut dyn Checker) -> Result<Found, FormalError> {
-    let whole = fixed_point(&entry.candidates, &entry.actions, checker)?;
+/// Run Houdini for `entry` and for each of its runs without a candidate, at
+/// most `jobs` checks at once.
+pub fn run(
+    entry: &Houdini,
+    checker: &dyn Checker,
+    jobs: NonZeroUsize,
+) -> Result<Found, FormalError> {
+    let whole = fixed_point(&entry.candidates, &entry.actions, checker, jobs)?;
     let mut needed = Vec::with_capacity(entry.needed.len());
     for run in &entry.needed {
         let rest = entry.candidates_without(&run.without);
-        needed.push(fixed_point(&rest, &entry.actions, checker)?);
+        needed.push(fixed_point(&rest, &entry.actions, checker, jobs)?);
     }
     Ok(Found { whole, needed })
 }
@@ -1027,11 +1157,7 @@ impl ApalacheChecker<'_> {
 }
 
 impl Checker for ApalacheChecker<'_> {
-    fn check(
-        &mut self,
-        obligation: Obligation<'_>,
-        checked: &[String],
-    ) -> Result<Answer, FormalError> {
+    fn check(&self, obligation: Obligation<'_>, checked: &[String]) -> Result<Answer, FormalError> {
         let answer = self.ask(obligation, checked)?;
         Ok(match answer.status {
             apalache::HOLDS => Answer::Holds,
@@ -1370,6 +1496,8 @@ mod tests {
     use super::*;
     use crate::formal::WorkDir;
     use serde_json::json;
+    use std::sync::Condvar;
+    use std::time::Duration;
 
     type State = (i64, i64);
 
@@ -1400,15 +1528,16 @@ mod tests {
     }
 
     /// A checker that decides each obligation by visiting every state of a
-    /// box: \`Next\` is the actions declared and \`hidden\`; \`undecided\` names an
-    /// action it judges nothing of; an inconsistent one refutes every pair of
-    /// candidates and holds each alone.
+    /// box: `Next` is the actions declared and `hidden`; `undecided` names the
+    /// actions it judges nothing of, saying which; an inconsistent one refutes
+    /// every pair of candidates and holds each alone. It counts the checks it
+    /// is asked, from every thread.
     #[derive(Default)]
     struct Fake {
         hidden: Vec<&'static str>,
-        undecided: Option<&'static str>,
+        undecided: Vec<&'static str>,
         inconsistent: bool,
-        calls: usize,
+        calls: AtomicUsize,
     }
 
     impl Fake {
@@ -1435,11 +1564,11 @@ mod tests {
 
     impl Checker for Fake {
         fn check(
-            &mut self,
+            &self,
             obligation: Obligation<'_>,
             checked: &[String],
         ) -> Result<Answer, FormalError> {
-            self.calls += 1;
+            self.calls.fetch_add(1, Ordering::SeqCst);
             if self.inconsistent {
                 return Ok(if checked.len() > 1 {
                     Answer::Refuted("together".to_string())
@@ -1453,10 +1582,10 @@ mod tests {
                     None => Answer::Holds,
                 },
                 Obligation::Step { action, assumed } => {
-                    if self.undecided == Some(action.name.as_str()) {
+                    if self.undecided.contains(&action.name.as_str()) {
                         Answer::Undecided {
                             why: "Apalache answered 255, which judged nothing".to_string(),
-                            output: "a type error".to_string(),
+                            output: format!("a type error of {}", action.name),
                         }
                     } else {
                         self.broken(&[action.name.as_str()], assumed, checked)
@@ -1475,12 +1604,25 @@ mod tests {
         list.iter().map(|name| (*name).to_string()).collect()
     }
 
-    fn actions() -> Vec<Action> {
-        serde_json::from_value(json!([{"name": "Up"}, {"name": "Reset"}])).expect("actions")
+    fn actions_named(named: &[&str]) -> Vec<Action> {
+        named
+            .iter()
+            .map(|name| serde_json::from_value(json!({ "name": name })).expect("an action"))
+            .collect()
     }
 
-    fn reached(candidates: &[&str], checker: &mut Fake) -> FixedPoint {
-        fixed_point(&names(candidates), &actions(), checker).expect("a fixed point")
+    fn actions() -> Vec<Action> {
+        actions_named(&["Up", "Reset"])
+    }
+
+    fn jobs(count: usize) -> NonZeroUsize {
+        NonZeroUsize::new(count).expect("at least one")
+    }
+
+    /// The fixed point of `candidates` over `Up` and `Reset`, four checks at
+    /// once.
+    fn reached(candidates: &[&str], checker: &Fake) -> FixedPoint {
+        fixed_point(&names(candidates), &actions(), checker, jobs(4)).expect("a fixed point")
     }
 
     /// Turns red if a set that is inductive loses a candidate, takes more
@@ -1488,8 +1630,8 @@ mod tests {
     /// candidate alone where they hold together.
     #[test]
     fn an_inductive_set_is_its_own_fixed_point_in_one_round() {
-        let mut checker = Fake::default();
-        let point = reached(&["Same", "XAtLeastZero", "XAtMostThree"], &mut checker);
+        let checker = Fake::default();
+        let point = reached(&["Same", "XAtLeastZero", "XAtMostThree"], &checker);
         assert_eq!(
             point,
             FixedPoint::Reached {
@@ -1498,7 +1640,11 @@ mod tests {
                 rounds: 1,
             }
         );
-        assert_eq!(checker.calls, 4, "the base, Up, Reset and Next, once each");
+        assert_eq!(
+            checker.calls.load(Ordering::SeqCst),
+            4,
+            "the base, Up, Reset and Next, once each"
+        );
     }
 
     /// Turns red if a candidate a step breaks is kept, or is said to be
@@ -1507,7 +1653,7 @@ mod tests {
     fn one_candidate_a_step_breaks_is_dropped_and_the_rest_kept() {
         let point = reached(
             &["Same", "XAtLeastZero", "XAtMostThree", "NotTwo"],
-            &mut Fake::default(),
+            &Fake::default(),
         );
         let FixedPoint::Reached {
             subset,
@@ -1539,7 +1685,7 @@ mod tests {
             "NotTwo",
             "NotThree",
         ];
-        let point = reached(&candidates, &mut Fake::default());
+        let point = reached(&candidates, &Fake::default());
         let FixedPoint::Reached {
             subset,
             refuted,
@@ -1560,7 +1706,7 @@ mod tests {
         assert_eq!(dropped, [("NotTwo", 1), ("NotThree", 2)]);
         let mut reversed = candidates;
         reversed.reverse();
-        let backwards = reached(&reversed, &mut Fake::default());
+        let backwards = reached(&reversed, &Fake::default());
         let mut subset_backwards = backwards.subset().expect("a fixed point").to_vec();
         subset_backwards.reverse();
         assert_eq!(&subset_backwards, subset, "the order of the candidates");
@@ -1570,8 +1716,8 @@ mod tests {
     /// or an empty set is checked against a step.
     #[test]
     fn a_set_none_of_which_holds_ends_empty() {
-        let mut checker = Fake::default();
-        let point = reached(&["YIsOne", "XIsZero"], &mut checker);
+        let checker = Fake::default();
+        let point = reached(&["YIsOne", "XIsZero"], &checker);
         let FixedPoint::Reached {
             subset, refuted, ..
         } = &point
@@ -1588,20 +1734,21 @@ mod tests {
             [("YIsOne", 0, "the base"), ("XIsZero", 1, "a step of Up")]
         );
         assert_eq!(
-            checker.calls,
-            3 + 1,
-            "the base together and each alone, then Up; nothing of an empty set"
+            checker.calls.load(Ordering::SeqCst),
+            3 + 2,
+            "the base together and each alone, then Up and Reset of what the base left; \
+             nothing of an empty set"
         );
     }
 
     /// Turns red if the subset reached is not checked against \`Next\` itself.
     #[test]
     fn a_step_of_next_no_action_declared_takes_is_unjudged() {
-        let mut checker = Fake {
+        let checker = Fake {
             hidden: vec!["Jump"],
             ..Fake::default()
         };
-        let point = reached(&["Same", "XAtLeastZero", "XAtMostThree"], &mut checker);
+        let point = reached(&["Same", "XAtLeastZero", "XAtMostThree"], &checker);
         let FixedPoint::Unjudged {
             obligation, why, ..
         } = &point
@@ -1615,24 +1762,24 @@ mod tests {
     /// Turns red if an answer that judged nothing is read as one that did.
     #[test]
     fn an_obligation_judged_nothing_of_leaves_the_fixed_point_unjudged() {
-        let mut checker = Fake {
-            undecided: Some("Reset"),
+        let checker = Fake {
+            undecided: vec!["Reset"],
             ..Fake::default()
         };
-        let point = reached(&["Same", "XAtLeastZero"], &mut checker);
+        let point = reached(&["Same", "XAtLeastZero"], &checker);
         assert_eq!(
             point,
             FixedPoint::Unjudged {
                 obligation: "a step of Reset".to_string(),
                 why: "Apalache answered 255, which judged nothing".to_string(),
-                output: "a type error".to_string(),
+                output: "a type error of Reset".to_string(),
             }
         );
-        let mut inconsistent = Fake {
+        let inconsistent = Fake {
             inconsistent: true,
             ..Fake::default()
         };
-        let point = reached(&["Same", "XAtLeastZero"], &mut inconsistent);
+        let point = reached(&["Same", "XAtLeastZero"], &inconsistent);
         let FixedPoint::Unjudged {
             obligation, why, ..
         } = &point
@@ -1641,6 +1788,205 @@ mod tests {
         };
         assert_eq!(obligation, "the base");
         assert!(why.contains("none of them alone"), "{why}");
+    }
+
+    /// Turns red if the subset, the rounds, or what dropped each candidate,
+    /// with which counterexample, moves with the checks made at once.
+    #[test]
+    fn the_fixed_point_and_what_dropped_each_candidate_do_not_depend_on_the_jobs() {
+        let sets: [&[&str]; 3] = [
+            &[
+                "Same",
+                "XAtLeastZero",
+                "XAtMostThree",
+                "YAtMostThree",
+                "NotTwo",
+                "NotThree",
+            ],
+            &["YIsOne", "XIsZero"],
+            &["Same", "XAtLeastZero", "NotTwo"],
+        ];
+        for candidates in sets {
+            let one = fixed_point(&names(candidates), &actions(), &Fake::default(), jobs(1))
+                .expect("a fixed point");
+            for count in [2, 3, 8] {
+                for _ in 0..16 {
+                    let many = fixed_point(
+                        &names(candidates),
+                        &actions(),
+                        &Fake::default(),
+                        jobs(count),
+                    )
+                    .expect("a fixed point");
+                    assert_eq!(many, one, "{candidates:?} at {count} checks at once");
+                }
+            }
+        }
+    }
+
+    /// Turns red if a candidate that more than one action refutes is said to
+    /// be dropped by another than the first of them in the actions' order, as
+    /// whichever check ends first would have it.
+    #[test]
+    fn a_candidate_two_actions_refute_is_dropped_by_the_first_declared() {
+        for (declared, by, counterexample) in [
+            (
+                ["Up", "Jump"],
+                "a step of Up",
+                "(1, 1) -> (2, 2) breaks NotTwo",
+            ),
+            (
+                ["Jump", "Up"],
+                "a step of Jump",
+                "(0, 0) -> (2, 2) breaks NotTwo",
+            ),
+        ] {
+            let point = fixed_point(
+                &names(&["Same", "XAtLeastZero", "NotTwo"]),
+                &actions_named(&declared),
+                &Fake::default(),
+                jobs(4),
+            )
+            .expect("a fixed point");
+            let FixedPoint::Reached {
+                subset,
+                refuted,
+                rounds,
+            } = &point
+            else {
+                panic!("a fixed point is reached: {point:?}");
+            };
+            assert_eq!(subset, &names(&["Same", "XAtLeastZero"]));
+            assert_eq!(*rounds, 2);
+            assert_eq!(refuted.len(), 1, "{refuted:?}");
+            assert_eq!(
+                (
+                    refuted[0].obligation.as_str(),
+                    refuted[0].counterexample.as_str()
+                ),
+                (by, counterexample),
+                "{declared:?}"
+            );
+        }
+    }
+
+    /// Turns red if the obligation a fixed point is unjudged at moves with
+    /// the order the checks end in, rather than being the first, in the
+    /// actions' order, of those that judged nothing, or if a check is begun
+    /// after that one.
+    #[test]
+    fn the_obligation_reported_unjudged_is_the_first_in_order() {
+        for count in [1, 2, 4] {
+            for _ in 0..16 {
+                let checker = Fake {
+                    undecided: vec!["Up", "Reset"],
+                    ..Fake::default()
+                };
+                let point = fixed_point(
+                    &names(&["Same", "XAtLeastZero"]),
+                    &actions(),
+                    &checker,
+                    jobs(count),
+                )
+                .expect("judged");
+                assert_eq!(
+                    point,
+                    FixedPoint::Unjudged {
+                        obligation: "a step of Up".to_string(),
+                        why: "Apalache answered 255, which judged nothing".to_string(),
+                        output: "a type error of Up".to_string(),
+                    },
+                    "at {count} checks at once"
+                );
+                if count == 1 {
+                    assert_eq!(
+                        checker.calls.load(Ordering::SeqCst),
+                        2,
+                        "the base and Up: no check is begun after the first that judged nothing"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A checker that holds each check of a step until another check of a
+    /// step has been made beside it, or a while has passed, and keeps the
+    /// most it saw made at once.
+    #[derive(Default)]
+    struct Overlapping {
+        fake: Fake,
+        /// The checks of a step being made, and the most at once.
+        at_once: Mutex<(usize, usize)>,
+        met: Condvar,
+    }
+
+    impl Checker for Overlapping {
+        fn check(
+            &self,
+            obligation: Obligation<'_>,
+            checked: &[String],
+        ) -> Result<Answer, FormalError> {
+            if let Obligation::Step { .. } = obligation {
+                let mut held = self.at_once.lock().unwrap_or_else(PoisonError::into_inner);
+                held.0 += 1;
+                held.1 = held.1.max(held.0);
+                self.met.notify_all();
+                let (mut held, _) = self
+                    .met
+                    .wait_timeout_while(held, Duration::from_secs(5), |held| held.1 < 2)
+                    .unwrap_or_else(PoisonError::into_inner);
+                held.0 -= 1;
+            }
+            self.fake.check(obligation, checked)
+        }
+    }
+
+    /// Turns red if the checks of a round are made one after another, or
+    /// more of them at once than the jobs given.
+    #[test]
+    fn the_checks_of_a_round_are_made_at_once_and_no_more_than_the_jobs() {
+        let checker = Overlapping::default();
+        let point = fixed_point(
+            &names(&["Same", "XAtLeastZero"]),
+            &actions_named(&["Up", "Reset", "Jump"]),
+            &checker,
+            jobs(2),
+        )
+        .expect("a fixed point");
+        assert_eq!(point.subset(), Some(&names(&["Same", "XAtLeastZero"])[..]));
+        let (_, most) = *checker
+            .at_once
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(most, 2, "three steps, two at once");
+    }
+
+    /// Turns red if `auto` makes more checks at once than the judge was
+    /// given processors, or than it was given `AUTO_MB_PER_RUN` of memory
+    /// for, if a count is not taken as given, or if the memory is not divided
+    /// among the checks, never under the floor.
+    #[test]
+    fn the_checks_at_once_are_bounded_by_the_processors_and_the_memory() {
+        let given = |workers: usize, total: u64| tlc::Resources {
+            workers: jobs(workers),
+            memory: tlc::Memory::of_total(total),
+        };
+        let budget = |count: usize, total: u64| Budget {
+            jobs: jobs(count),
+            memory: tlc::Memory::of_total(total),
+        };
+        assert_eq!(Budget::within(Jobs::Auto, given(8, 16384)), budget(4, 4096));
+        assert_eq!(Budget::within(Jobs::Auto, given(2, 16384)), budget(2, 8192));
+        assert_eq!(Budget::within(Jobs::Auto, given(8, 1024)), budget(1, 1024));
+        assert_eq!(
+            Budget::within(Jobs::Count(jobs(3)), given(1, 12288)),
+            budget(3, 4096)
+        );
+        assert_eq!(
+            Budget::within(Jobs::Count(jobs(8)), given(8, 1024)),
+            budget(8, tlc::MEMORY_FLOOR_MB),
+            "never under the floor"
+        );
     }
 
     fn entry(value: Value) -> Houdini {
@@ -1660,7 +2006,7 @@ mod tests {
     }
 
     fn found_of(entry: &Houdini) -> Found {
-        run(entry, &mut Fake::default()).expect("found")
+        run(entry, &Fake::default(), jobs(4)).expect("found")
     }
 
     /// Turns red if a subset recorded as the judge reaches it is refused, or

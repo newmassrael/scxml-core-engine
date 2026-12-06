@@ -146,10 +146,12 @@ const OUT_OF_MEMORY: [&str; 5] = [
     "std::bad_alloc",
 ];
 
-/// The tlapm processes run at once, as `--jobs` gives them.
+/// The processes a judge runs at once, as `--jobs` gives them: tlapm's of
+/// `formal theorems`, and Apalache's of a round of Houdini of `formal models`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Jobs {
-    /// As many as the processors and the memory allow ([`Budget::within`]).
+    /// As many as the processors and the memory allow ([`Budget::within`],
+    /// [`super::houdini::Budget::within`]).
     Auto,
     Count(NonZeroUsize),
 }

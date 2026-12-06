@@ -1480,6 +1480,17 @@ foundations, cost ignored), in building order step 8: D9's Houdini half. Its TLA
    ADR 0179's. `AnyState` generates no sequence longer than its bound: a state past it holds a text past its bound,
    which `TypedData` excludes, so where `TypedData` is dropped the subset is inductive over the states whose texts
    are within their bounds.
+10. **The checks of a round are made at once** (2026-12-06, after `formal models --only W3CTest388 --record` did not
+    finish in 3 h 10 min with one check after another). Every action of a round is asked of the whole set the round
+    starts from, so no check of a round waits on another: the checks of every action of the candidates together are
+    made at once, then the checks of each candidate alone where an action refuted them together, `--jobs` of them at
+    a time (`auto`: as many as `--workers` gives processors and 4096 megabytes of `--memory` are there for, with
+    `--memory` divided among them; `houdini::Budget`). What a round drops is what some action refutes, which no order
+    of the checks moves; a candidate more than one action refutes is dropped by the first of them in the actions'
+    order, and an entry is unjudged at the first check, in the order the checks are begun, that judged nothing, after
+    which none is begun. So the subset, the rounds and what dropped each candidate do not depend on the scheduling,
+    which the unit tests of `houdini.rs` hold at one to eight checks at once. A round asks more checks than one that
+    asks each action only of what the actions before it left: that is the price of their independence.
 
 ## Amended: D17's byte strings, values given and algorithms as built (2026-12-07)
 

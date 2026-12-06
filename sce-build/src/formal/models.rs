@@ -84,6 +84,7 @@ use super::shards;
 use super::symbolic;
 use super::theorems::{self, Theorem};
 use super::tla_lex;
+use super::tlaps::Jobs;
 use super::tlc;
 use super::toolchain;
 use super::units::{self, Place, Sources, Unit, UnitReads};
@@ -1957,8 +1958,12 @@ pub struct Options<'a> {
     pub units: Units,
     /// The processors and memory the judge was given: each run of TLC is
     /// given them all, and each run of Apalache the memory, one run after
-    /// another, so no more are ever busy at once.
+    /// another, so no more are ever busy at once; but for the checks of a
+    /// round of Houdini, `jobs` of which are made at once, each given its
+    /// part of the memory ([`houdini::Budget`]).
     pub resources: tlc::Resources,
+    /// The checks of a round of Houdini made at once.
+    pub jobs: Jobs,
     /// Write what the judgement measured into the manifest: the distinct
     /// states and the depth of each holding run's search, and the largest
     /// inductive subset of each Houdini entry and of each of its runs without
@@ -2650,19 +2655,20 @@ fn judge_units(
                 let module = entry.module_of(model);
                 outcome.runs += 1;
                 let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
-                let mut checker = houdini::ApalacheChecker {
+                let budget = houdini::Budget::within(options.jobs, options.resources);
+                let checker = houdini::ApalacheChecker {
                     tools: apalache::Tools {
                         tool: &tool,
                         java_home: admitted.java_home(),
                     },
-                    memory: options.resources.memory,
+                    memory: budget.memory,
                     formal,
                     module,
                     types: entry.types.as_deref(),
                     actions: &entry.actions,
                     constants: constants_config(&read(&formal.join(&entry.config))),
                 };
-                let found = houdini::run(entry, &mut checker)?;
+                let found = houdini::run(entry, &checker, budget.jobs)?;
                 if options.record {
                     outcome
                         .subsets

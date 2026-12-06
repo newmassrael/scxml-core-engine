@@ -18249,9 +18249,16 @@ enum FormalCommand {
         /// The memory the judge is given, megabytes or `auto` (what this
         /// process may use: its cgroup's limit, else the memory available):
         /// TLC's heap and the store off it, and Apalache's heap, one run at a
-        /// time.
+        /// time, but for the checks of a round of Houdini, among which it is
+        /// divided.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
         memory: crate::formal::tlc::Memory,
+        /// The checks of a round of Houdini made at once, each a run of
+        /// Apalache, a count or `auto` (as many as `--workers` gives
+        /// processors, and the memory for each); `--memory` is divided among
+        /// them.
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlaps::jobs_spec)]
+        jobs: crate::formal::tlaps::Jobs,
         /// Write the counts of distinct states TLC found into the manifest, the
         /// depth of the search of each run a symbolic run names, and the
         /// largest inductive subset Houdini finds of each entry and of each of
@@ -19262,6 +19269,7 @@ fn cmd_formal(judge: FormalCommand) {
             units,
             workers,
             memory,
+            jobs,
             record,
             unit,
             list,
@@ -19324,6 +19332,7 @@ fn cmd_formal(judge: FormalCommand) {
                 named: &unit,
                 units: units.into(),
                 resources: crate::formal::tlc::Resources { workers, memory },
+                jobs,
                 record,
             };
             if let Err(err) = judged(|report| models::check(&manifest, &options, report)) {
