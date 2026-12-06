@@ -11574,6 +11574,13 @@
           "description": "`sce:from=\"deployment\"` under `datamodel=\"sce-static\"` (docs/adr/0109, D12): the deployment supplies the value, which the machine reads when it starts and never writes. It has no initial value of the document's, holds a value of its type from the start on, and is not part of a saved state, so a restore takes the deployment's current value. `false` for every other variable.",
           "type": "boolean"
         },
+        "host_handle": {
+          "description": "`sce:type=\"handle:<kind>\"` under `datamodel=\"sce-static\"` (docs/adr/0111, D3): the kind of host handle whose index the variable holds. Its [`Self::value_type`] is the record `sce:std/collection/slot_index.scxml` under the alias the document imports it by ([`SCXMLModel::host_handle_record`]), and it starts as an index that names no entry ([`HOST_HANDLE_NO_ENTRY`]). Only a handle of this kind is stored in it, and only `<sce:handle-end>` ends the handle it names. `None` for every other variable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },
