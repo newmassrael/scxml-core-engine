@@ -484,11 +484,13 @@ fn a_document_walks_two_locators_of_two_links() {
     );
 }
 
-/// An instance whose handle no transition takes is closed by the engine: its
-/// dialer is told to close it, `link/unclaimed` is reported, the machine is
-/// told it closed as unclaimed, and its handle is stale. Turns red if a
-/// completion no transition takes leaves its instance open, reports nothing
-/// or posts no close.
+/// An instance whose handle no transition takes is closed by the engine once
+/// the macrostep that takes its handle event selects no transition, not
+/// before: its dialer is told to close it, `link/unclaimed` is reported, the
+/// machine is told it closed as unclaimed, and its handle is stale. Turns red
+/// if a completion no transition takes leaves its instance open, reports
+/// nothing or posts no close, or if the engine closes it before the machine
+/// had its handle event.
 #[test]
 fn an_instance_no_transition_takes_is_closed_as_unclaimed() {
     let mut machine = Dialer::started();
@@ -498,15 +500,19 @@ fn an_instance_no_transition_takes_is_closed_as_unclaimed() {
         .engine
         .complete_link_dial::<Dialed>(token, stream())
         .expect("the dial takes its instance");
-    assert_eq!(machine.tally.count(Report::LinkUnclaimed), 1);
-    assert!(machine.was_told(
-        "dialed",
-        &DialerEvent::Close(LinkClose {
-            handle,
-            reason: CloseReason::Unclaimed,
-        })
-    ));
+    let unclaimed = DialerEvent::Close(LinkClose {
+        handle,
+        reason: CloseReason::Unclaimed,
+    });
+    assert_eq!(
+        machine.tally.count(Report::LinkUnclaimed),
+        0,
+        "the handle event is queued, and no macrostep has passed it by yet"
+    );
+    assert!(!machine.was_told("dialed", &unclaimed));
     machine.step();
+    assert_eq!(machine.tally.count(Report::LinkUnclaimed), 1);
+    assert!(machine.was_told("dialed", &unclaimed));
     assert_eq!(
         machine.counted(),
         Counted {
