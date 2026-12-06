@@ -22,6 +22,7 @@ pub mod link_tx;
 pub mod measure;
 pub mod opened;
 pub mod sender;
+pub mod slot_index;
 pub mod stock;
 pub mod tx_outcome;
 pub mod tx_result;

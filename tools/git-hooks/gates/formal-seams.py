@@ -44,6 +44,9 @@
               "tools/codegen/templates/forge/c/seam.h.jinja2",
               "tools/codegen/templates/forge/c/seam_harness.c.jinja2",
               "stdlib/clock/**", "stdlib/link/**", "stdlib/seam/**",
+              # The index a record of stdlib/link holds a handle in, which the
+              # crate's tree generates beside the records that use it.
+              "stdlib/collection/slot_index.scxml",
               "backends/rust/link-runtime/**", "backends/rust/portable-bytes/**",
               "backends/rust/contract-observer/**",
               "backends/rust/seam-conformance/**",
