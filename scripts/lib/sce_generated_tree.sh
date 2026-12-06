@@ -242,7 +242,8 @@ sce_generated_trees() {
             printf '%s\n' backends/rust/link-runtime/src/generated
             ;;
         seam-conformance)
-            printf '%s\n' backends/rust/seam-conformance/src/generated
+            printf '%s\n' backends/rust/seam-conformance/src/generated \
+                backends/rust/seam-conformance/c11/generated
             ;;
         kotlin-tests)
             printf '%s\n' \

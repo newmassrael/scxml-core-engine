@@ -209,3 +209,44 @@ fn the_harness_of_a_seam_that_takes_a_text_reads_it_by_its_terminator() {
     );
     assert_eq!(written.unwind, 18);
 }
+
+/// Turns red if a text of the abstract state or of the world state is
+/// refused a C11 harness, or compared otherwise than by the bytes before
+/// each one's terminator (`sce_seam_proof_same_bytes` of the two views), in a
+/// postcondition, in a world call's postcondition and in the frame alike; if
+/// the abstract state a state of the invariant stands for is not assumed to
+/// hold a text, or the one an operation leaves not asserted to; or if the
+/// loops are unwound short of a `string[8]`'s buffer of 9 bytes.
+#[test]
+fn the_harness_of_a_seam_whose_state_holds_a_text_compares_it_by_its_bytes() {
+    let written = harness(
+        &repo_root().join("backends/rust/seam-conformance/documents/badge.scxml"),
+        &target("badge.h", "badge.c"),
+    )
+    .expect("a seam whose abstract state holds a text has a C11 harness");
+    holds(
+        &written.text,
+        &[
+            "void badge_world_show(badge_world_t *world, const sce_static_string_8_t *text) {",
+            "__CPROVER_assume(sce_seam_proof_text_holds((chosen).data, sizeof ((chosen).data) - 1u));",
+            "__CPROVER_assume(sce_seam_proof_same_bytes(sce_seam_proof_text(((*world).shown).data, sizeof (((*world).shown).data) - 1u), sce_seam_proof_text(((*text)).data, sizeof (((*text)).data) - 1u)));",
+            "__CPROVER_assume(sce_seam_proof_text_holds((world.shown).data, sizeof ((world.shown).data) - 1u));",
+            "__CPROVER_assume(sce_seam_proof_text_holds((before.holder).data, sizeof ((before.holder).data) - 1u));",
+            "__CPROVER_assert(sce_seam_proof_text_holds((after.holder).data, sizeof ((after.holder).data) - 1u), \"the operation `issue` leaves an abstract state of its type\");",
+            "sce_seam_proof_same_bytes(sce_seam_proof_text((after.holder).data, sizeof ((after.holder).data) - 1u), sce_seam_proof_text((name).data, sizeof ((name).data) - 1u))",
+            "sce_seam_proof_same_bytes(sce_seam_proof_text((world.shown).data, sizeof ((world.shown).data) - 1u), sce_seam_proof_text((name).data, sizeof ((name).data) - 1u))",
+            "__CPROVER_assert(sce_seam_proof_same_bytes(sce_seam_proof_text((result).data, sizeof ((result).data) - 1u), sce_seam_proof_text((before.holder).data, sizeof ((before.holder).data) - 1u)), \"the operation `read` ensures `result === old(holder)`\");",
+            "__CPROVER_assert(sce_seam_proof_same_bytes(sce_seam_proof_text((after.holder).data, sizeof ((after.holder).data) - 1u), sce_seam_proof_text((before.holder).data, sizeof ((before.holder).data) - 1u)), \"the operation `read` leaves `holder` as it was\");",
+            "__CPROVER_assert(sce_seam_proof_same_bytes(sce_seam_proof_text((world.shown).data, sizeof ((world.shown).data) - 1u), sce_seam_proof_text((world_before.shown).data, sizeof ((world_before.shown).data) - 1u)), \"the operation `read` leaves `shown` as it was\");",
+            "badge_issue(&body, &world, &name);",
+        ],
+    );
+    assert_eq!(
+        functions(&written),
+        [
+            ("sce_seam_proof_operation_issue", "step issue"),
+            ("sce_seam_proof_operation_read", "step read"),
+        ]
+    );
+    assert_eq!(written.unwind, 10);
+}

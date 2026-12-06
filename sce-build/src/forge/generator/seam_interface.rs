@@ -743,11 +743,10 @@ fn caller_items(
             let reading = Reading::at_the_call(shapes.clone(), result, &no_fields);
             let mut checks = Vec::new();
             for clause in clauses {
-                // A clause that reads the abstract state or the world is the
-                // body's proof's (D4), and is not checked at the call.
-                let (bare, world) =
-                    translator.named(std::slice::from_ref(clause), &state_names, &op.params)?;
-                if !bare.is_empty() || !world.is_empty() {
+                // A clause that reads the abstract state or the world, after
+                // the call or inside `old`, is the body's proof's (D4), and is
+                // not checked at the call.
+                if translator.reads_a_field(clause, &state_names, &op.params)? {
                     continue;
                 }
                 checks.push(serde_json::json!({

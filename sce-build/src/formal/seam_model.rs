@@ -36,7 +36,7 @@ use std::path::Path;
 
 use super::document_model::{is_tla_identifier, tla_string, TAKEN_MODULE_NAMES};
 use crate::filters::to_pascal_case;
-use crate::forge::contract::{fields_named, path_named, OLD, RESULT};
+use crate::forge::contract::{fields_in, path_named, AtOld, OLD, RESULT};
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{
@@ -1049,17 +1049,29 @@ impl<'m> Writer<'m> {
         clauses: &[ContractClause],
         reading: &Reading<'_>,
     ) -> Result<(BTreeSet<String>, BTreeSet<String>), ForgeError> {
+        self.fields(clauses, reading, AtOld::Passed)
+    }
+
+    /// The fields `clauses` name, of the abstract state and of the world,
+    /// inside `old` as `at_old` says ([`fields_in`]).
+    fn fields(
+        &self,
+        clauses: &[ContractClause],
+        reading: &Reading<'_>,
+        at_old: AtOld,
+    ) -> Result<(BTreeSet<String>, BTreeSet<String>), ForgeError> {
         let mut state = BTreeSet::new();
         let mut world = BTreeSet::new();
         for clause in clauses {
             let tree = parse_to_ast(&clause.cond).map_err(|_| {
                 self.refused(format!("cannot read the condition `{}`", clause.cond))
             })?;
-            fields_named(
+            fields_in(
                 &tree,
                 &reading.state,
                 &reading.params,
                 &|alias| self.vocabulary.contains_key(alias),
+                at_old,
                 &mut state,
                 &mut world,
             );
@@ -1851,14 +1863,17 @@ impl<'m> CallReader<'m> {
     }
 
     /// `clause` as a call reads it: its translation, and whether the checked
-    /// caller checks it at the call.
+    /// caller checks it at the call, which it does where the clause reads no
+    /// field of the abstract state or the world, inside `old` or outside it.
     fn read_clause(
         &mut self,
         clause: &ContractClause,
         reading: &Reading<'_>,
         after: bool,
     ) -> Result<CallClause, ForgeError> {
-        let (state, world) = self.writer.named(std::slice::from_ref(clause), reading)?;
+        let (state, world) =
+            self.writer
+                .fields(std::slice::from_ref(clause), reading, AtOld::Entered)?;
         Ok(CallClause {
             text: self.clause(clause, reading, after)?,
             checked: state.is_empty() && world.is_empty(),

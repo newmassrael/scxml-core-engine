@@ -26,6 +26,13 @@
 # step 7), whose body (src/measure_bodies.rs) `formal seams` proves and
 # specifies.
 #
+# And the seam documents/badge.scxml, whose abstract state and world state hold
+# a text (docs/adr/0170, the amendment for a C11 body that holds a text). It
+# has a body in each lane its harnesses prove: src/badge_bodies.rs against its
+# Rust unit, and c11/badge.c against its C11 header, which this tree generates
+# into a second root, backends/rust/seam-conformance/c11/generated, beside the
+# C11 body and apart from the crate's sources.
+#
 # The tree is committed and written by the regeneration step
 # `seam-conformance` (`[actions.regen-seam-conformance]` in bx.toml). No
 # generator is compiled from it, so it is set aside and settled as every other
@@ -33,7 +40,7 @@
 
 [tree]
 name = "seam-conformance"
-roots = ["backends/rust/seam-conformance/src/generated"]
+roots = ["backends/rust/seam-conformance/src/generated", "backends/rust/seam-conformance/c11/generated"]
 
 # The seam a statechart calls. Its types are integers, so it imports no
 # enumeration.
@@ -74,6 +81,19 @@ arguments = ["generate", "backends/rust/seam-conformance/documents/measure.scxml
 place = "backends/rust/seam-conformance/src/generated"
 keep = ["*.rs"]
 
+# The seam whose state holds a text, for Rust. Its types are texts of a
+# written bound, so it imports no enumeration.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/badge.scxml", "--language", "rust", "--output-dir", "{out}"]
+place = "backends/rust/seam-conformance/src/generated"
+keep = ["*.rs"]
+
+# The same seam for C11, the header its C11 body compiles against.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/badge.scxml", "--language", "c", "--output-dir", "{out}"]
+place = "backends/rust/seam-conformance/c11/generated"
+keep = ["*.h"]
+
 # `mod.rs` in the directory, which `lib.rs` declares as `pub mod generated`.
 [[index]]
 directories = "backends/rust/seam-conformance/src/generated"
@@ -82,9 +102,9 @@ header = """// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linki
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The seams `documents/stock.scxml`, `documents/label.scxml`,
-//! `documents/sender.scxml` and `documents/measure.scxml`, and the seam
-//! `sce:std/link/link_tx` below `documents/sender.scxml` with the enumerations
-//! they import, generated.
+//! `documents/sender.scxml`, `documents/measure.scxml` and
+//! `documents/badge.scxml`, and the seam `sce:std/link/link_tx` below
+//! `documents/sender.scxml` with the enumerations they import, generated.
 //!
 //! GENERATED -- DO NOT EDIT (tools/codegen/trees/seam-conformance.toml).
 //! Each module is one document; they name one another as siblings

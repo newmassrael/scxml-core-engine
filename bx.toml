@@ -1453,8 +1453,9 @@ inputs = [
 outputs = ["backends/rust/link-runtime/src/generated/**"]
 
 # The tree of the seam a statechart calls and of a pure seam (tools/codegen/trees/seam-conformance.toml),
-# written under the crate's `src`, beside the bodies `formal seams` proves against them. Its seam
-# documents are the crate's own (`documents`), which no other action reads.
+# written under the crate's `src`, beside the bodies `formal seams` proves against them, and the C11
+# header of the seam whose state holds a text, written under the crate's `c11` beside its C11 body.
+# Its seam documents are the crate's own (`documents`), which no other action reads.
 [actions.regen-seam-conformance]
 run = 'scripts/regen_all_committed_trees.sh seam-conformance'
 inputs = [
@@ -1514,7 +1515,10 @@ inputs = [
     "scripts/lib/**",
     "scripts/regen_all_committed_trees.sh",
 ]
-outputs = ["backends/rust/seam-conformance/src/generated/**"]
+outputs = [
+    "backends/rust/seam-conformance/src/generated/**",
+    "backends/rust/seam-conformance/c11/generated/**",
+]
 
 [actions.regen-kotlin-tests]
 run = 'scripts/regen_all_committed_trees.sh kotlin-tests'

@@ -414,6 +414,54 @@ fn a_call_checks_the_clauses_over_its_parameters_and_result() {
     );
 }
 
+/// A clause that reads the abstract state or the world only inside `old`
+/// reads them still, so the caller leaves it to the body's proof as it leaves
+/// a clause that reads them after the call, and checks the clause beside it
+/// that reads only the result. Red if the caller asks only what a clause names
+/// outside `old`, as the frame does: the unit is then refused, the caller
+/// holding no field to read `old(held)` from. The world call reads the world
+/// state's field by its name, as a world call's contract does; the operation
+/// reads it as `world.sent`.
+#[test]
+fn a_clause_that_reads_a_field_inside_old_is_not_checked_at_the_call() {
+    let operation = r#"  <sce:world>
+    <sce:world-state>
+      <sce:field name="sent" type="uint8" initial="0"/>
+    </sce:world-state>
+    <sce:call name="transmit" result="uint8">
+      <sce:ensure cond="result === sent"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="held" type="uint16" initial="0"/>
+  </sce:state>
+  <sce:operation name="count" result="uint16">
+    <sce:ensure cond="result &lt;= 9"/>
+    <sce:ensure cond="result === old(held)"/>
+    <sce:ensure cond="result &gt;= old(world.sent)"/>
+  </sce:operation>"#;
+    let source = probe(operation, Language::Rust).unwrap_or_else(|why| panic!("{why}"));
+    for expected in [
+        "fn count(&mut self) -> Result<u16, ProbeFault>;",
+        "if !((result as i128) <= 9i128) {",
+        "clause: \"ensures result <= 9\",",
+    ] {
+        assert!(
+            source.contains(expected),
+            "the caller lacks `{expected}`:\n{source}"
+        );
+    }
+    for unchecked in [
+        "clause: \"ensures result === old(held)\",",
+        "clause: \"ensures result >= old(world.sent)\",",
+    ] {
+        assert!(
+            !source.contains(unchecked),
+            "a clause over the abstract state or the world is checked at the call:\n{source}"
+        );
+    }
+}
+
 /// Every operation is a call a machine makes, one of no result among them: an
 /// operation's parameters and result are values, since a handle stands only
 /// in a world call's, and an operation over one is refused where it is read.

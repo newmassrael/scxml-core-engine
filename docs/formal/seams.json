@@ -102,6 +102,21 @@
       ]
     },
     {
+      "seam": "backends/rust/seam-conformance/documents/badge.scxml",
+      "lane": "rust",
+      "crate": "backends/rust/seam-conformance",
+      "type": "IssuedBadge",
+      "file": "backends/rust/seam-conformance/src/badge_bodies.rs",
+      "interface": "crate::generated::badge",
+      "mutants": [
+        {
+          "breaks": "the display is handed the name held before, not the one given",
+          "from": "        self.holder.clone_from(name);\n        world.show(&self.holder);\n",
+          "to": "        world.show(&self.holder);\n        self.holder.clone_from(name);\n"
+        }
+      ]
+    },
+    {
       "seam": "backends/rust/seam-conformance/documents/measure.scxml",
       "lane": "rust",
       "crate": "backends/rust/seam-conformance",
@@ -160,6 +175,25 @@
           "breaks": "the world is handed the frame staged before, not this one",
           "from": "    self->staged = *frame;\n    return link_tx_world_transmit(world, &self->staged);\n",
           "to": "    TxResult_t answer = link_tx_world_transmit(world, &self->staged);\n    self->staged = *frame;\n    return answer;\n"
+        }
+      ]
+    },
+    {
+      "seam": "backends/rust/seam-conformance/documents/badge.scxml",
+      "lane": "c11",
+      "prefix": "badge",
+      "file": "backends/rust/seam-conformance/c11/badge.c",
+      "interface": "backends/rust/seam-conformance/c11/generated/badge.h",
+      "mutants": [
+        {
+          "breaks": "the display is handed the name held before, not the one given",
+          "from": "    self->holder = *name;\n    badge_world_show(world, &self->holder);\n",
+          "to": "    badge_world_show(world, &self->holder);\n    self->holder = *name;\n"
+        },
+        {
+          "breaks": "a name of eight bytes is answered with no terminator within its buffer",
+          "from": "    return self->holder;\n",
+          "to": "    sce_static_string_8_t answer = self->holder;\n    answer.data[8] = 'x';\n    return answer;\n"
         }
       ]
     }

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  badge.scxml - a seam whose abstract state and world state hold a text, of
+  which a body in Rust and a body in C11 are proved against the same
+  contracts (docs/adr/0170, the amendment for a C11 body that holds a text).
+
+  The abstract state is the name of the badge's holder. Below the seam is the
+  world: a display, which shows the text it is handed, so the world state is
+  the text it shows. The operation issue takes a name that is not empty,
+  holds it and has the display show it; read answers the name held and
+  changes nothing. A body that has the display show the name held before the
+  one it was given breaks the postcondition of issue; a C11 body that answers
+  a name with no terminator within its bound answers no text: their proofs
+  refuse both.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="badge">
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="shown" type="string[8]" initial=""/>
+    </sce:world-state>
+    <sce:call name="show">
+      <sce:param name="text" type="string[8]"/>
+      <sce:ensure cond="shown === text"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="holder" type="string[8]" initial=""/>
+  </sce:state>
+  <sce:operation name="issue">
+    <sce:param name="name" type="string[8]"/>
+    <sce:require cond="len(name) &gt; 0"/>
+    <sce:ensure cond="holder === name &amp;&amp; world.shown === name"/>
+  </sce:operation>
+  <sce:operation name="read" result="string[8]">
+    <sce:ensure cond="result === old(holder)"/>
+  </sce:operation>
+</scxml>

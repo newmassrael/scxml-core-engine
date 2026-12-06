@@ -45,7 +45,8 @@
               "backends/rust/seam-conformance/documents/stock.scxml",
               "backends/rust/seam-conformance/documents/sender.scxml",
               "backends/rust/seam-conformance/documents/label.scxml",
-              "backends/rust/seam-conformance/documents/measure.scxml"],
+              "backends/rust/seam-conformance/documents/measure.scxml",
+              "backends/rust/seam-conformance/documents/badge.scxml"],
     # Not timed yet: git reads each commit of the push and its parent's
     # manifests, a second or two for the pushes this repository makes; the
     # generator it runs is `codegen-build`'s cost. Its first run reads it

@@ -42,11 +42,19 @@
 //! `ShelfStock` is, and the statechart `documents/desk.scxml` calls each of
 //! its operations, which sce-rust-tests runs over it as it runs
 //! `documents/shop.scxml`.
+//!
+//! The seam `documents/badge.scxml` holds a text in its abstract state and its
+//! world state (docs/adr/0170, the amendment for a C11 body that holds a
+//! text). It has two bodies proved against its contracts: this crate's,
+//! [`badge_bodies::IssuedBadge`], by Kani, and `c11/badge.c` beside the
+//! crate's sources, by CBMC, against its C11 header, which the tree generates
+//! into `c11/generated`.
 
 #![no_std]
 
 pub mod generated;
 
+pub mod badge_bodies;
 pub mod label_bodies;
 pub mod measure_bodies;
 pub mod sender_bodies;
