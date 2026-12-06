@@ -1394,67 +1394,110 @@ fn header_keys(content: &str) -> Option<Vec<&str>> {
     Some(keys)
 }
 
-/// Every document of a set contributes to the header of every file the set
-/// writes (its compile is joint, ADR 0094 section 4), even when its
-/// directory differs from the first document's, and with no `--input-root`.
+/// Each file a set writes is headed by the documents its own output is
+/// generated from (ADR 0094 section 4, amended 2026-12-06), not by every
+/// document of the set: two documents that read nothing of each other, in
+/// directories of their own and with no `--input-root`, each name themselves
+/// alone. An edit to one leaves every file of the other byte for byte what it
+/// was, and `verify` passes over the tree until the edit and then names a file
+/// of the edited document, while a tree written after it passes.
 #[test]
-fn orchestrate_covers_every_document_of_its_set() {
+fn orchestrate_heads_each_file_by_its_own_documents() {
     let root = TempDir::new().unwrap();
     let inputs = root.path().join("inputs");
     let left = inputs.join("left");
     let right = inputs.join("right");
-    let out = root.path().join("out");
     fs::create_dir_all(&left).unwrap();
     fs::create_dir_all(&right).unwrap();
     let first = left.join("first.scxml");
     let second = right.join("second.scxml");
     fs::write(&first, COVERAGE_FIXTURE.replace("covered", "first")).unwrap();
     fs::write(&second, COVERAGE_FIXTURE.replace("covered", "second")).unwrap();
-    let generated = Command::new(env_bin())
-        .arg("orchestrate")
-        .arg("--scxml")
-        .arg(&first)
-        .arg("--scxml")
-        .arg(&second)
-        .arg("-o")
-        .arg(&out)
-        .args(["-l", "rust", "--error-format=json"])
-        .output()
-        .unwrap();
-    assert!(
-        generated.status.success(),
-        "{}",
-        String::from_utf8_lossy(&generated.stderr)
-    );
-    let headed: Vec<String> = tree(&out)
-        .into_iter()
-        .filter(|(name, text)| name.ends_with(".rs") && text.starts_with("// SCE-GENERATED"))
-        .map(|(_, text)| text)
-        .collect();
-    assert!(
-        !headed.is_empty(),
-        "orchestrate wrote no drift-headed Rust file"
-    );
-    for written in &headed {
+    let orchestrate = |out: &Path| {
+        let generated = Command::new(env_bin())
+            .arg("orchestrate")
+            .arg("--scxml")
+            .arg(&first)
+            .arg("--scxml")
+            .arg(&second)
+            .arg("-o")
+            .arg(out)
+            .args(["-l", "rust", "--error-format=json"])
+            .output()
+            .unwrap();
         assert!(
-            written.contains("// source: left/first.scxml\n// source: right/second.scxml\n"),
-            "each document of the set is named, from the directory that holds both:\n{}",
-            written.lines().take(5).collect::<Vec<_>>().join("\n")
+            generated.status.success(),
+            "{}",
+            String::from_utf8_lossy(&generated.stderr)
         );
+        tree(out)
+    };
+
+    let out = root.path().join("out");
+    let written = orchestrate(&out);
+    for document in ["first", "second"] {
+        let headed: Vec<&String> = written
+            .iter()
+            .filter(|(name, text)| {
+                name.starts_with(document)
+                    && name.ends_with(".rs")
+                    && text.starts_with("// SCE-GENERATED")
+            })
+            .map(|(_, text)| text)
+            .collect();
+        assert!(
+            !headed.is_empty(),
+            "orchestrate wrote no drift-headed Rust file of {document}"
+        );
+        let own = format!("{document}.scxml");
+        for text in headed {
+            let sources: Vec<&str> = text
+                .lines()
+                .filter_map(|line| line.strip_prefix("// source: "))
+                .collect();
+            assert_eq!(
+                sources,
+                [own.as_str()],
+                "a file of {document} names its own document alone:\n{}",
+                text.lines().take(5).collect::<Vec<_>>().join("\n")
+            );
+        }
     }
     let (code, stderr) = run_verify_real_tree(&out, &inputs);
     assert_eq!(code, 0, "{stderr}");
+
     fs::write(
         &second,
         COVERAGE_FIXTURE.replace("covered", "second_changed"),
     )
     .unwrap();
+    let again = orchestrate(&root.path().join("again"));
+    for (name, text) in written.iter().filter(|(name, _)| name.starts_with("first")) {
+        assert_eq!(
+            again.get(name),
+            Some(text),
+            "{name}: an edit to a document the file was not generated from moved it"
+        );
+    }
+
     let (code, stderr) = run_verify_real_tree(&out, &inputs);
     assert_ne!(
         code, 0,
-        "a change outside the first input's directory must invalidate output"
+        "the edit to the second document left its files passing"
     );
-    assert!(stderr.contains("source-hash mismatch"), "{stderr}");
+    let stale = stderr
+        .lines()
+        .find(|line| line.contains("source-hash mismatch"))
+        .unwrap_or_else(|| panic!("verify names no mismatch: {stderr}"));
+    let named = stale.split(": §6.2.6").next().unwrap_or_default();
+    assert!(
+        Path::new(named)
+            .file_name()
+            .is_some_and(|file| file.to_string_lossy().starts_with("second")),
+        "verify names a file of the edited document: {stale}"
+    );
+    let (code, stderr) = run_verify_real_tree(&root.path().join("again"), &inputs);
+    assert_eq!(code, 0, "a tree written after the edit passes: {stderr}");
 }
 
 /// The committed Mesh trees are generated from `stdlib/mesh`, whose

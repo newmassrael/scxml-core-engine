@@ -28,7 +28,10 @@
 //     transport reads (the journal it follows), is read as the run reads its
 //     own: by its path, so its imports resolve from its own directory,
 //     through the run's include directories, and as the set compiled it when
-//     the set holds it.
+//     the set holds it;
+//   - each output of a deployed set is headed by its own document and the
+//     documents its compile read: the follower's files name the journal's
+//     document, and the schema both machines import names its own alone.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -109,9 +112,10 @@ fn artifacts(out: &Output, root: &Path) -> Vec<String> {
 
 /// `text` without its provenance header, the `// source: ` lines naming the
 /// documents it was generated from and the `// source-hash: ` line of their
-/// digest: a document set's files are headed by every document of the set and
-/// one document's run by that document, which is the set's drift contract, and
-/// that header is all the two runs are asked to differ in.
+/// digest: a machine of a deployed set is headed by the documents of the other
+/// machines its compile read beside its own (ADR 0094 section 4), and one
+/// document's run by that document, and that header is all the two runs are
+/// asked to differ in.
 fn without_provenance_header(text: &str) -> String {
     text.lines()
         .filter(|line| !line.starts_with("// source: ") && !line.starts_with("// source-hash: "))
@@ -286,6 +290,74 @@ fn a_deployed_set_with_imports_writes_each_machine_s_transport_as_generate_write
             "{file}: the set wrote another transport than `generate --deploy` writes"
         );
     }
+}
+
+/// The `// source: ` lines of the file `file` of the tree `dir`: the documents
+/// it is headed by.
+fn sources(dir: &Path, file: &str) -> Vec<String> {
+    let text = fs::read_to_string(dir.join(file))
+        .unwrap_or_else(|e| panic!("{file} was not written: {e}"));
+    text.lines()
+        .filter_map(|line| line.strip_prefix("// source: "))
+        .map(str::to_string)
+        .collect()
+}
+
+/// ADR 0094 section 4, amended 2026-12-06: each output of a deployed set is
+/// headed by its own document and the documents its compile read. The machine
+/// that follows the journal reads the document of the machine that keeps it, so
+/// its machine and its peer table name that document beside their own; the
+/// event schema both machines import reads no other member, and names its own
+/// document alone, as `generate --with-imports` names it. Red if every file of
+/// the set is headed by every document of it, or if the follower's read of the
+/// journal's document goes unrecorded.
+#[test]
+fn each_output_of_a_deployed_set_names_what_its_compile_read() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let src = tmp.path().join("src");
+    fs::create_dir_all(&src).expect("create the source directory");
+    let settings_doc = statechart("settings", SAYS);
+    let company_doc = statechart("company", "");
+    for (file, text) in [
+        ("room_booked.scxml", BOOKED),
+        ("settings.scxml", settings_doc.as_str()),
+        ("company.scxml", company_doc.as_str()),
+        ("deploy.yaml", JOURNAL_DEPLOY),
+    ] {
+        fs::write(src.join(file), text).expect("write an input");
+    }
+    let deploy = src.join("deploy.yaml");
+    let set = tmp.path().join("set");
+    let run = sce_codegen(&[
+        "orchestrate",
+        "--scxml",
+        utf8(&src.join("settings.scxml")),
+        "--scxml",
+        utf8(&src.join("company.scxml")),
+        "--with-imports",
+        "--deploy",
+        utf8(&deploy),
+        "--language",
+        "rust",
+        "--output-dir",
+        utf8(&set),
+    ]);
+    succeeded(&run, "orchestrate --deploy --with-imports");
+
+    for file in ["company_sm.rs", "company_mesh_peers.rs"] {
+        let named = sources(&set, file);
+        for document in ["company.scxml", "settings.scxml"] {
+            assert!(
+                named.iter().any(|source| source == document),
+                "{file} is headed by {document}: {named:?}"
+            );
+        }
+    }
+    assert_eq!(
+        sources(&set, "room_booked.rs"),
+        ["room_booked.scxml"],
+        "the schema both machines import names its own document alone"
+    );
 }
 
 /// The enum of the group a setting is kept for, which the document of the

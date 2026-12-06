@@ -4965,8 +4965,9 @@ struct OrchestrateArgs {
     /// Write a Make-format depfile for the set, with the contract of
     /// `generate --write-deps`: its one target the first file the run
     /// writes, its prerequisites every document of the set, what each
-    /// includes, the deploy, the source set the `source-hash` covers, the
-    /// templates and this program, less every file the run writes.
+    /// includes, the deploy, every file the closures behind the run's
+    /// `source-hash` lines read, the templates and this program, less every
+    /// file the run writes.
     ///
     /// Without it a build step that compiles a set's headers named its
     /// documents and the deploy and nothing else, so a template edit left
@@ -5760,18 +5761,17 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
     let deploy_cfg: Option<crate::mesh::deploy::DeployConfig> =
         deploy_path.map(|p| load_deploy_config(p, error_format));
 
-    // SCE Protocol-Synthesis RFC §synth-6.2.6: the inferred root must
-    // describe the entire batch, not just whichever input came first.
-    // Computed before the compile, because a document declaring its
-    // transition table or its transition function carries this digest, and
-    // the compile is where those are generated.
+    // SCE Protocol-Synthesis RFC §synth-6.2.6, ADR 0094 section 4: each output
+    // of the set is headed by the closure of the documents it is generated
+    // from, and each unit binds the digest of its own documents. Those are
+    // taken before the compile, because a document declaring its transition
+    // table or its transition function carries one, and the compile is where
+    // those are generated.
     let all_documents: Vec<&Path> = scxml_refs.iter().chain(&forge_refs).copied().collect();
-    let drift_ctx = document_set_drift_context(
-        input_root.as_deref(),
-        deploy_path,
-        &include_dirs,
-        &all_documents,
-    );
+    // docs/adr/0166, D6: each instance the set imports, a unit of its own.
+    let set_instances = reach.instances();
+    let mut heads = SetHeads::new(input_root.as_deref(), deploy_path, &include_dirs);
+    let unit_digests = heads.unit_digests(&scxml_refs, &forge_refs, &set_instances);
 
     // The two options `check`'s document-set route accepts, since that
     // route names this subcommand as the producer it mirrors: a verdict
@@ -5791,9 +5791,8 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
         // ADR 0057 §6: the set's selection, read by every statechart of the
         // set written against a feature model.
         features: selected_features(features),
-        source_hash: Some(drift_ctx.header.source_hex()),
-        // docs/adr/0166, D6: each instance the set imports, a unit of its own.
-        set_instances: reach.instances(),
+        unit_digests,
+        set_instances,
         // The lints are asked by `--lint`, as `generate` asks them of one
         // document: without the flag the compile holds no statechart to them.
         design_lints: crate::DesignLints::of_flag(lint),
@@ -5875,7 +5874,16 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
     // (`crate::emit_carried_children`), so every file the machines name
     // is written here and listed in the manifest. A file two documents of
     // the set would both write was refused by the compile.
-    for (basename, generated) in &outputs {
+    //
+    // Each output's files are headed by the closure of what that output is
+    // generated from (ADR 0094 section 4): its unit's documents and the
+    // members the compile read for it, so an edit to a member moves the
+    // headers of the outputs that read it and no other.
+    let mut source_set: Vec<PathBuf> = Vec::new();
+    for produced in &outputs {
+        let generated = &produced.output;
+        let drift_ctx = heads.of(&produced.generated_from);
+        source_set.extend(drift_ctx.sources.iter().cloned());
         // What the set's machines link is the union of what each states, as
         // `generate` unions it over a document and its children.
         report
@@ -5883,14 +5891,15 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
             .extend(generated.requires.iter().copied());
         for (file_name, code) in &maybe_format_files(generated.files.clone(), &cpp_formatter) {
             let path = out_root.join(file_name);
-            write_drift_aware(&path, code, &drift_ctx);
+            write_drift_aware(&path, code, drift_ctx);
             // Recorded at the write, not from `outputs` — §10.1 defines
             // `artifacts` as every file written, so a path that never
             // reached the disk must never reach the manifest.
             report.artifacts.push(path);
         }
-        let _ = basename; // basename is the input-doc label; outputs already self-name.
     }
+    source_set.sort();
+    source_set.dedup();
     report.formatter = cpp_formatter.used();
 
     // What the set read, for the depfile it was asked for and the list a
@@ -5904,7 +5913,7 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
             deploy: deploy_path.map(Path::new),
             transport_reads: &compiled.reads,
             lang,
-            source_set: &drift_ctx.sources,
+            source_set: &source_set,
             error_format,
         });
         if let Some(path) = write_deps.as_deref() {
@@ -5946,7 +5955,8 @@ struct DocumentSetReads<'a> {
     /// device's `vsomeip.json`), inputs of the run as the deploy is.
     transport_reads: &'a [PathBuf],
     lang: Language,
-    /// The synth-6.2.6 source set behind the `source-hash` the run wrote.
+    /// Every file the closures behind the `source-hash` lines the run wrote
+    /// read (synth-6.2.6): the union of each output's.
     source_set: &'a [PathBuf],
     error_format: ErrorFormat,
 }
@@ -6925,29 +6935,65 @@ fn refuse_set_transition_functions(scxml_paths: &[PathBuf], error_format: ErrorF
     binds_a_digest
 }
 
-/// The drift-header context of a run over a document set: what
-/// `orchestrate` stamps on every file it writes, and so the digest a
-/// declared transition table or function of the set carries.
+/// The drift-header contexts of a run over a document set (ADR 0094 section
+/// 4): one input closure per list of documents an output is generated from,
+/// each taken once, under the options of the run.
 ///
-/// One computation for the set routes, so the function `check` renders is
-/// rendered from the digest `orchestrate` would bind. The set is compiled
-/// jointly (cross-document references are resolved across it), so every file
-/// of it covers the closure of every document of it (ADR 0094 section 4).
-fn document_set_drift_context(
-    input_root: Option<&str>,
-    deploy_path: Option<&str>,
-    include_dirs: &[PathBuf],
-    documents: &[&Path],
-) -> DriftContext {
-    DriftContext::of_documents(
-        documents,
-        drift::ClosureOptions {
-            include_dirs,
-            input_root: input_root.map(Path::new),
-            deploy_yaml: deploy_path.map(Path::new),
-            platform_class: None,
-        },
-    )
+/// The set is compiled jointly, and the compile records, for each output,
+/// the members it read beside the output's own documents
+/// ([`crate::SetOutput::generated_from`]), so each output is headed by the
+/// closure of exactly those and an edit to a member moves no header of an
+/// output that did not read it. Each unit binds the digest of its own
+/// documents ([`crate::ForgeCompileOptions::unit_digests`]), which is what
+/// `generate` binds for it alone. One computation for the set routes, so the
+/// function `check` renders is rendered from the digest `orchestrate` binds.
+struct SetHeads<'a> {
+    options: drift::ClosureOptions<'a>,
+    taken: BTreeMap<Vec<PathBuf>, DriftContext>,
+}
+
+impl<'a> SetHeads<'a> {
+    fn new(
+        input_root: Option<&'a str>,
+        deploy_path: Option<&'a str>,
+        include_dirs: &'a [PathBuf],
+    ) -> Self {
+        Self {
+            options: drift::ClosureOptions {
+                include_dirs,
+                input_root: input_root.map(Path::new),
+                deploy_yaml: deploy_path.map(Path::new),
+                platform_class: None,
+            },
+            taken: BTreeMap::new(),
+        }
+    }
+
+    /// The context of the files generated from `documents`.
+    fn of(&mut self, documents: &[PathBuf]) -> &DriftContext {
+        let options = self.options;
+        self.taken.entry(documents.to_vec()).or_insert_with(|| {
+            let seeds: Vec<&Path> = documents.iter().map(PathBuf::as_path).collect();
+            DriftContext::of_documents(&seeds, options)
+        })
+    }
+
+    /// The digest each unit of the set binds, by the documents it is
+    /// generated from ([`crate::output_reads::set_unit_seeds`]).
+    fn unit_digests(
+        &mut self,
+        scxml: &[&Path],
+        forge: &[&Path],
+        instances: &[crate::SetInstance],
+    ) -> BTreeMap<Vec<PathBuf>, String> {
+        crate::output_reads::set_unit_seeds(scxml, forge, instances)
+            .into_iter()
+            .map(|seeds| {
+                let digest = self.of(&seeds).header.source_hex();
+                (seeds, digest)
+            })
+            .collect()
+    }
 }
 
 /// `--lint` over a document set: every statechart of it, linted as
@@ -7105,19 +7151,24 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
     if lint {
         lint_set_statecharts(&scxml_paths, error_format);
     }
-    // A declared table or function carries the digest `orchestrate` stamps
-    // on its files, and the compile below refuses a declared function it is
-    // given none for. So the digest is computed as `orchestrate` computes it
-    // without `--input-root` (the value moves no verdict), and only for a set
-    // that declares one: walking the source set is otherwise work this route
-    // never needed.
-    let source_hash = binds_a_digest.then(|| {
-        let documents: Vec<&Path> = scxml_refs.iter().chain(&forge_refs).copied().collect();
-        let include_dirs: Vec<PathBuf> = include_dir.iter().map(PathBuf::from).collect();
-        document_set_drift_context(None, deploy.as_deref(), &include_dirs, &documents)
-            .header
-            .source_hex()
-    });
+    // A declared table or function carries the digest of its document's own
+    // closure, which `orchestrate` binds, and the compile below refuses a
+    // declared function it is given none for. So the digests are taken as
+    // `orchestrate` takes them without `--input-root` (the value moves no
+    // verdict), and only for a set that declares one: walking the closures is
+    // otherwise work this route never needed.
+    let include_dirs: Vec<PathBuf> = include_dir.iter().map(PathBuf::from).collect();
+    // docs/adr/0166, D6: the instances `orchestrate` generates of the set.
+    let set_instances = reach.instances();
+    let unit_digests = if binds_a_digest {
+        SetHeads::new(None, deploy.as_deref(), &include_dirs).unit_digests(
+            &scxml_refs,
+            &forge_refs,
+            &set_instances,
+        )
+    } else {
+        BTreeMap::new()
+    };
 
     let mut report = GenerateReport {
         deploy_facts: deploy_cfg.as_ref().map(|cfg| crate::DeployFacts {
@@ -7137,7 +7188,7 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
     let options = crate::ForgeCompileOptions {
         go_module_prefix,
         const_fold_budget,
-        include_dirs: include_dir.iter().map(PathBuf::from).collect(),
+        include_dirs,
         codec_capacities: deploy_cfg
             .as_ref()
             .map(|cfg| cfg.codec_capacities())
@@ -7156,9 +7207,8 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
         // The selection `orchestrate --features` is given, read by the same
         // compile, so each statechart is judged as the variant it generates.
         features: selected_features(features),
-        source_hash,
-        // docs/adr/0166, D6: the instances `orchestrate` generates of the set.
-        set_instances: reach.instances(),
+        unit_digests,
+        set_instances,
         // The lints `orchestrate` asks under the same flag.
         design_lints: crate::DesignLints::of_flag(lint),
         ..Default::default()
@@ -8465,11 +8515,13 @@ fn run_drift_context(args: &GenerateArgs) -> DriftContext {
     let scxml_path: &str = args.scxml.first().map(String::as_str).unwrap_or_default();
     let include_dirs: Vec<PathBuf> = args.include_dir.iter().map(PathBuf::from).collect();
     // docs/adr/0166, D6: an instance is generated from its generic and from
-    // each document its arguments name, wherever that lies.
-    let named = crate::forge::type_param::root_arguments().named_documents();
-    let documents: Vec<&Path> = std::iter::once(Path::new(scxml_path))
-        .chain(named.iter().map(PathBuf::as_path))
-        .collect();
+    // each document its arguments name, wherever that lies: the documents
+    // `orchestrate` heads the same unit by.
+    let seeds = crate::output_reads::unit_seeds(
+        Path::new(scxml_path),
+        &crate::forge::type_param::root_arguments(),
+    );
+    let documents: Vec<&Path> = seeds.iter().map(PathBuf::as_path).collect();
     DriftContext::of_documents(
         &documents,
         drift::ClosureOptions {
@@ -9023,6 +9075,7 @@ fn cmd_generate(
         include_dirs: &document_include_dirs,
         features: features.as_deref(),
         held: &[],
+        reads: None,
     };
     let preparation = StatechartPreparation {
         scxml_path,

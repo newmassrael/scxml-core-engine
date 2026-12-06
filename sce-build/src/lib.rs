@@ -274,6 +274,10 @@ pub mod observed_run;
 // serve — written once for the acceptance report, the manifest's `open`
 // and the acceptance record.
 pub mod open_matters;
+// What each output of a generation is generated from (ADR 0094 section 4): a
+// unit's own documents, and what a document set's compile read for it of the
+// other members, which its header names.
+pub mod output_reads;
 // The surface a page is written against (docs/adr/0117, D7): a JavaScript
 // module and its TypeScript declaration of the events a statechart takes and
 // the snapshot it publishes, written by `sce-codegen surface`.
@@ -781,6 +785,12 @@ pub struct DocumentReading<'a> {
     /// The statecharts the run has read already, each under the path it read
     /// it from: the members of a set, as the set compiled them.
     pub held: &'a [(PathBuf, SCXMLModel)],
+    /// Where every document handed out ([`Self::held`], [`Self::parse`]) is
+    /// recorded, for a run that heads an output by what its compile read: a
+    /// document set records, for each statechart, the documents of the other
+    /// machines its deployment's mutations and its transport read (ADR 0094
+    /// section 4, [`output_reads`]). `None` records nothing.
+    pub reads: Option<&'a output_reads::DocumentReads>,
 }
 
 impl<'a> DocumentReading<'a> {
@@ -789,11 +799,9 @@ impl<'a> DocumentReading<'a> {
     /// a deployment names a machine's document beside the deploy file, and a
     /// set holds it under the path its caller named.
     pub fn held(&self, path: &Path) -> Option<&'a SCXMLModel> {
-        let wanted = confine::canonicalize(path).ok()?;
-        self.held
-            .iter()
-            .find(|(held, _)| confine::canonicalize(held).is_ok_and(|held| held == wanted))
-            .map(|(_, model)| model)
+        let (_, model) = held_statechart(self.held, path)?;
+        self.record(path);
+        Some(model)
     }
 
     /// Parse `text`, the document at `path`, as the run parses a document of
@@ -801,10 +809,30 @@ impl<'a> DocumentReading<'a> {
     /// variant the run's selection denotes when the document is written
     /// against a feature model.
     pub fn parse(&self, text: &str, path: &Path) -> Result<SCXMLModel, CompileError> {
+        self.record(path);
         let selection = member_selection(path, self.include_dirs, self.features)?;
         statechart_parser(self.include_dirs, selection.as_deref())
             .parse_file_text(text, &path.to_string_lossy())
     }
+
+    /// Record that the run read the document `path` names, where it records.
+    fn record(&self, path: &Path) {
+        if let Some(reads) = self.reads {
+            reads.record(path);
+        }
+    }
+}
+
+/// The entry of `held` that holds the statechart of the document `path`
+/// names: the path it was read from and its model. Two spellings of one
+/// document are one ([`confine::canonicalize`]).
+fn held_statechart<'m>(
+    held: &'m [(PathBuf, SCXMLModel)],
+    path: &Path,
+) -> Option<&'m (PathBuf, SCXMLModel)> {
+    let wanted = confine::canonicalize(path).ok()?;
+    held.iter()
+        .find(|(held, _)| confine::canonicalize(held).is_ok_and(|held| held == wanted))
 }
 
 /// Parse SCXML content string, analyze and validate (no filesystem).
@@ -5601,6 +5629,21 @@ pub struct ForgeCompileOptions {
     /// table or its function is then refused, naming the field, rather than
     /// returned as a machine without the output the document asked for.
     pub source_hash: Option<String>,
+    /// The digest each unit of a document set binds, by the documents the
+    /// unit is generated from ([`output_reads::unit_seeds`]): the digest of
+    /// their input closure, which is what `generate` binds for the unit alone
+    /// (ADR 0094 section 4). A unit binds it into what carries a digest (a
+    /// declared transition table or function, a payload schema's
+    /// `x-sce-source-hash`), whatever else its header names for what the set
+    /// compile read for it, so the value is the one every route gives the
+    /// unit and the one `transition-table --header` and `payload-schema`
+    /// recompute from the unit's documents.
+    ///
+    /// Given by a caller that heads each output of a set by its own closure
+    /// (`orchestrate`, and `check` on a set, which renders what it would); a
+    /// unit whose documents it holds no digest for binds [`Self::source_hash`]
+    /// ([`Self::unit_digest`]). Empty by default.
+    pub unit_digests: std::collections::BTreeMap<Vec<PathBuf>, String>,
     /// The digest the unit of an importable document carries as its
     /// `SCE_DOCUMENT_DIGEST` (docs/adr/0174, D2), from
     /// [`forge::document_digest::of`].
@@ -5802,6 +5845,17 @@ pub struct ForgeCompileOptions {
     /// ([`import_closure::Unit::instance`]). Empty for a single document, and
     /// for a set whose imports pass no arguments.
     pub set_instances: Vec<SetInstance>,
+}
+
+impl ForgeCompileOptions {
+    /// The digest the unit generated from `seeds` binds: its own, where
+    /// [`Self::unit_digests`] holds one, and otherwise [`Self::source_hash`].
+    pub fn unit_digest(&self, seeds: &[PathBuf]) -> Option<&str> {
+        self.unit_digests
+            .get(seeds)
+            .or(self.source_hash.as_ref())
+            .map(String::as_str)
+    }
 }
 
 /// An instance a document set generates as a unit of its own (docs/adr/0166,
@@ -6934,7 +6988,12 @@ pub fn compile_scxml_with_imports(
         options,
         deploy.map_or(DeployScope::Absent, DeployScope::Judged),
     )
-    .map(|set| set.outputs)
+    .map(|set| {
+        set.outputs
+            .into_iter()
+            .map(|produced| (produced.label, produced.output))
+            .collect()
+    })
 }
 
 /// The deployment a document set is generated for, as `orchestrate --deploy`
@@ -6977,13 +7036,30 @@ impl SetDeployment<'_> {
     }
 }
 
+/// One output of a document set's compile ([`CompiledSet::outputs`]).
+pub struct SetOutput {
+    /// What the output is generated for: a document's file name, an
+    /// instance's generic, or a machine of the deployment.
+    pub label: String,
+    pub output: generator::GeneratedOutput,
+    /// The documents the output is generated from, which its files' header
+    /// names (ADR 0094 section 4): its unit's own
+    /// ([`output_reads::unit_seeds`]) and every member the compile read for
+    /// it that their closure does not hold.
+    /// The files the deployment writes for a machine, read from the
+    /// deployment alone, are generated from the machine's statechart when the
+    /// set holds it, and otherwise from every document of the set.
+    pub generated_from: Vec<PathBuf>,
+}
+
 /// What the compile of a document set produced ([`compile_set`]).
 #[derive(Default)]
 pub struct CompiledSet {
-    /// Every document's output, as [`compile_scxml_with_imports`] returns it.
-    /// A statechart's holds, beside its machine, the transport the deployment
+    /// Every document's output, each with the documents it is generated from,
+    /// in the order [`compile_scxml_with_imports`] returns them. A
+    /// statechart's holds, beside its machine, the transport the deployment
     /// gives that machine.
-    pub outputs: Vec<(String, generator::GeneratedOutput)>,
+    pub outputs: Vec<SetOutput>,
     /// What the build says of the deployed machines and does not refuse, one
     /// line each: each machine's, in the order the statecharts were compiled,
     /// as `generate --deploy` prints them for one ([`MeshResult::notices`]),
@@ -7251,6 +7327,10 @@ fn compile_document_set(
         Vec<forge::model::ForgeImport>,
     )> = Vec::new();
     let mut pool_models_for_xref: Vec<(String, forge::model::BufferPoolModel)> = Vec::new();
+    // What only the set holds for its forge members, each fact kept with the
+    // members it was read from, so each member's output records what it read
+    // of the others (ADR 0094 section 4).
+    let mut facts = output_reads::SetFacts::default();
 
     for forge_path in forge_files {
         let path_text = forge_path.to_string_lossy();
@@ -7287,6 +7367,15 @@ fn compile_document_set(
         // force authors to redeclare atomics in every BC doc, which
         // contradicts the §synth-5-I trust-surface design.
         all_externs.extend(parsed.externs.iter().cloned());
+        // What the set's facts about this member are keyed by: its name, and
+        // the element it holds when it holds one.
+        let element = match &parsed.document {
+            forge::model::ForgeDocument::BoundedCollection(bc) => Some(bc.element_type.as_str()),
+            forge::model::ForgeDocument::Queue(queue) => Some(queue.element_type.as_str()),
+            forge::model::ForgeDocument::BroadcastLog(log) => Some(log.element_type.as_str()),
+            _ => None,
+        };
+        facts.member(forge_path, parsed.document.name(), element);
 
         // Capture per-kind for downstream cross-doc validators. The
         // worker-outbox path needs workers; the bounded-collection
@@ -7366,6 +7455,9 @@ fn compile_document_set(
                         &base_dir,
                         &mut visited,
                     );
+                    // Both facts of this element, its mirror and whether the
+                    // backend prints it, are read from this codec.
+                    facts.read_for_element(&filters::to_snake_case(key.clone()), forge_path);
                     element_type_owned_mirrors
                         .insert(filters::to_snake_case(key.clone()), borrowed);
                     // Whether the backend of this compile prints the element
@@ -7651,7 +7743,17 @@ fn compile_document_set(
     // was deleted from this path; `accepting_substate_present`
     // survives solely as the parser migration-helper's data source.
     let listener_links: std::collections::BTreeSet<String> = match deploy {
-        Some(deploy_cfg) => resolve_listener_links(deploy_cfg, &scxml_models),
+        Some(deploy_cfg) => {
+            let roles = listener_link_roles(deploy_cfg, &scxml_models);
+            // A link's role is read from the statecharts of the machines that
+            // declare it a listener, whichever role each one claims.
+            for (link, role) in &roles {
+                for document in &role.read_from {
+                    facts.read_for_name(link, document);
+                }
+            }
+            listeners_of(roles)
+        }
         None => std::collections::BTreeSet::new(),
     };
 
@@ -7891,6 +7993,10 @@ fn compile_document_set(
                     .contains(&filters::to_snake_case(bc.element_type.clone())),
             },
         );
+        // The resolution is read from the element's document.
+        if let Some(element) = facts.document_named(&bc.element_type) {
+            facts.read_for_name(&bc.name, &element);
+        }
     }
     // Thread the orchestrator-resolved listener-link set into
     // the per-doc ForgeCompileOptions so each `render_link_*` template
@@ -7924,6 +8030,10 @@ fn compile_document_set(
     // deploy.
     if language == generator::Language::Swift {
         for (_label, queue) in &queues_for_xref {
+            // The refusal is read from the element's document.
+            if let Some(element) = facts.document_named(&queue.element_type) {
+                facts.read_for_name(&queue.name, &element);
+            }
             let refusal = match element_type_candidates.get(&queue.element_type) {
                 Some(forge::model::ForgeDocument::Codec(codec)) => element_import_sources
                     .get(&queue.element_type)
@@ -7964,52 +8074,31 @@ fn compile_document_set(
             options.target_machine.as_deref(),
         )?)
     };
-    let needs_override = !bc_resolutions.is_empty()
-        || listener_links_override.is_some()
-        || !element_type_cpp_printed.is_empty()
-        || !element_type_swift_printed.is_empty()
-        || !element_type_python_printed.is_empty()
-        || !element_type_c11_printed.is_empty()
-        || !element_type_go_printed.is_empty()
-        || !element_type_owned_mirrors.is_empty()
-        || queue_resolutions_override.is_some()
-        || broadcast_log_resolutions_override.is_some();
-    let bc_options_override = if !needs_override {
-        None
-    } else {
-        let mut overridden = options.clone();
-        if let Some(resolved) = queue_resolutions_override {
-            overridden.queue_resolutions = Some(resolved);
+    // A log's resolution is read from its element's document.
+    for (_label, log) in &broadcast_logs_for_xref {
+        if let Some(element) = facts.document_named(&log.element_type) {
+            facts.read_for_name(&log.name, &element);
         }
-        if let Some(resolved) = broadcast_log_resolutions_override {
-            overridden.broadcast_log_resolutions = Some(resolved);
-        }
-        if !bc_resolutions.is_empty() {
-            overridden.bounded_collection_resolutions = Some(bc_resolutions);
-        }
-        if let Some(ll) = listener_links_override {
-            overridden.listener_links = Some(ll);
-        }
-        if !element_type_cpp_printed.is_empty() {
-            overridden.element_type_cpp_printed = Some(element_type_cpp_printed);
-        }
-        if !element_type_swift_printed.is_empty() {
-            overridden.element_type_swift_printed = Some(element_type_swift_printed);
-        }
-        if !element_type_python_printed.is_empty() {
-            overridden.element_type_python_printed = Some(element_type_python_printed);
-        }
-        if !element_type_c11_printed.is_empty() {
-            overridden.element_type_c11_printed = Some(element_type_c11_printed);
-        }
-        if !element_type_go_printed.is_empty() {
-            overridden.element_type_go_printed = Some(element_type_go_printed);
-        }
-        if !element_type_owned_mirrors.is_empty() {
-            overridden.element_type_owned_mirrors = Some(element_type_owned_mirrors);
-        }
-        Some(overridden)
-    };
+    }
+    // What only the set holds goes to each forge member as the view its own
+    // closure reaches (`output_reads::SetFacts::options_for`): a family the set
+    // resolved nothing of leaves what the caller gave as it was.
+    facts.queue_resolutions = queue_resolutions_override;
+    facts.broadcast_log_resolutions = broadcast_log_resolutions_override;
+    facts.bounded_collection_resolutions = (!bc_resolutions.is_empty()).then_some(bc_resolutions);
+    facts.listener_links = listener_links_override;
+    facts.element_type_cpp_printed =
+        (!element_type_cpp_printed.is_empty()).then_some(element_type_cpp_printed);
+    facts.element_type_swift_printed =
+        (!element_type_swift_printed.is_empty()).then_some(element_type_swift_printed);
+    facts.element_type_python_printed =
+        (!element_type_python_printed.is_empty()).then_some(element_type_python_printed);
+    facts.element_type_c11_printed =
+        (!element_type_c11_printed.is_empty()).then_some(element_type_c11_printed);
+    facts.element_type_go_printed =
+        (!element_type_go_printed.is_empty()).then_some(element_type_go_printed);
+    facts.element_type_owned_mirrors =
+        (!element_type_owned_mirrors.is_empty()).then_some(element_type_owned_mirrors);
 
     // Pass 3: codegen. Forge docs route through `compile_forge_with_imports`
     // (which re-parses + runs forge-internal cross-resolution + emits);
@@ -8020,7 +8109,10 @@ fn compile_document_set(
     let mut outputs = ProducedArtifacts::default();
 
     // Generated from the text pass 1 read and validated — the same bytes,
-    // not a second read of a file that may have changed in between.
+    // not a second read of a file that may have changed in between. Each is
+    // compiled under the view of the set's facts its own closure reaches and
+    // binds its own digest, and its output names the members it read.
+    let written = forge::type_param::Arguments::default();
     for (forge_path, positions) in &sources.docs {
         let path_text = forge_path.to_string_lossy();
         let path_str: &str = &path_text;
@@ -8030,35 +8122,45 @@ fn compile_document_set(
             .unwrap_or(path_str);
         let label = DocumentLabel::for_input_path(path_str);
         let base_dir = forge_path.parent().unwrap_or_else(|| Path::new("."));
-        let effective_options = bc_options_override.as_ref().unwrap_or(options);
+        let seeds = output_reads::unit_seeds(forge_path, &written);
+        let mut read = std::collections::BTreeSet::new();
+        let unit_options = facts.options_for(options, &seeds, &mut read);
         let out = compile_forge_with_imports(
             &positions.expanded,
             label,
             language,
             base_dir,
-            effective_options,
+            &unit_options,
         )?;
-        outputs.add(basename, path_str, out)?;
+        let generated_from = output_reads::generated_from(seeds, read, &options.include_dirs);
+        outputs.add(basename, path_str, out, generated_from)?;
     }
     // docs/adr/0166, D6: each instance a document of the set imports, once,
     // generated as its generic given the arguments that make it, as a root is
-    // given the command line's, under its unit's name.
+    // given the command line's, under its unit's name, and generated from what
+    // `generate` names for it: its generic and the documents its arguments
+    // name.
     for instance in &options.set_instances {
         let generic_text = instance.generic.to_string_lossy();
         let generic: &str = &generic_text;
         let loaded = load_forge_source(&instance.generic, &options.include_dirs)?;
         let base_dir = instance.generic.parent().unwrap_or_else(|| Path::new("."));
-        let effective_options = bc_options_override.as_ref().unwrap_or(options);
-        let _arguments = forge::type_param::scope(&instance.arguments);
-        let out = compile_forge_with_imports(
-            loaded.text(),
-            DocumentLabel::for_input_path(generic),
-            language,
-            base_dir,
-            effective_options,
-        )
-        .map_err(|error| loaded.positions.authored(error))?;
-        outputs.add(generic, generic, out)?;
+        let seeds = output_reads::unit_seeds(&instance.generic, &instance.arguments);
+        let mut read = std::collections::BTreeSet::new();
+        let unit_options = facts.options_for(options, &seeds, &mut read);
+        let out = {
+            let _arguments = forge::type_param::scope(&instance.arguments);
+            compile_forge_with_imports(
+                loaded.text(),
+                DocumentLabel::for_input_path(generic),
+                language,
+                base_dir,
+                &unit_options,
+            )
+            .map_err(|error| loaded.positions.authored(error))?
+        };
+        let generated_from = output_reads::generated_from(seeds, read, &options.include_dirs);
+        outputs.add(generic, generic, out, generated_from)?;
     }
 
     // SCE Protocol-Synthesis RFC §5.2 — codegen-entry checks
@@ -8104,16 +8206,29 @@ fn compile_document_set(
         }
     }
 
-    // How a machine's transport reads the document of another machine of the
-    // deployment: as the set reads its own, and a statechart of the set as the
-    // set compiled it above, in the variant pass 2 read, not parsed again.
-    let peer_reading = DocumentReading {
-        include_dirs: &options.include_dirs,
-        features: options.features.as_deref(),
-        held: &scxml_models,
-    };
     for (scxml_path, selection) in scxml_files.iter().zip(&selections) {
         let path_str = scxml_path.to_str().unwrap_or("");
+        // How the machine's deployment and its transport read the document of
+        // another machine of the deployment: as the set reads its own, and a
+        // statechart of the set as the set compiled it above, in the variant
+        // pass 2 read, not parsed again. Every document read so is recorded
+        // for this statechart's output, which names it (ADR 0094 section 4).
+        let peer_reads = output_reads::DocumentReads::default();
+        let peer_reading = DocumentReading {
+            include_dirs: &options.include_dirs,
+            features: options.features.as_deref(),
+            held: &scxml_models,
+            reads: Some(&peer_reads),
+        };
+        let seeds = output_reads::unit_seeds(scxml_path, &written);
+        // The digest of the document's own closure, which `generate` binds for
+        // it, is the one its machine, each child it carries and each kind
+        // declared inside them bind: all are built from the document before a
+        // deployment mutates it.
+        let statechart_options = ForgeCompileOptions {
+            source_hash: options.unit_digest(&seeds).map(str::to_string),
+            ..options.clone()
+        };
         let basename = scxml_path
             .file_name()
             .and_then(|s| s.to_str())
@@ -8158,13 +8273,12 @@ fn compile_document_set(
                 // machine is compiled with. Given none, a set of statecharts
                 // calling an imported algorithm was refused for want of a
                 // prefix its caller had named.
-                forge: Some(options),
-                // The digest the caller writes these files under is what a
-                // declared table or function carries, the document's and
-                // each child's; without one neither can be generated, and a
-                // document declaring either, or carrying a child that does,
-                // is refused here.
-                digest: match options.source_hash.as_deref() {
+                forge: Some(&statechart_options),
+                // What a declared table or function carries, the document's
+                // and each child's. Without a digest neither can be generated,
+                // and a document declaring either, or carrying a child that
+                // does, is refused here.
+                digest: match statechart_options.source_hash.as_deref() {
                     Some(source_hex) => RunDigest::Of(source_hex),
                     None => RunDigest::Unavailable(
                         "compile_scxml_with_imports, given no ForgeCompileOptions::source_hash,",
@@ -8212,7 +8326,9 @@ fn compile_document_set(
                 Ok(())
             },
         )?;
-        outputs.add(basename, path_str, out)?;
+        let generated_from =
+            output_reads::generated_from(seeds, peer_reads.documents(), &options.include_dirs);
+        outputs.add(basename, path_str, out, generated_from)?;
     }
 
     // SCE_MESH.md section 7.2, step 7, the half that needs every model at once:
@@ -8320,6 +8436,32 @@ fn compile_document_set(
                     // synthesised from `deploy.yaml`, not the SCXML
                     // preprocessor pipeline — they have no
                     // filesystem-anchored fragment deps to forward.
+                    // Read from the deployment alone, which every output
+                    // of the run is generated under, they are generated
+                    // for the machine they describe: from its statechart
+                    // when the set holds it, and otherwise from the set.
+                    let generated_from = machine
+                        .source_path()
+                        .and_then(|source| {
+                            // Beside the file the deployment was read from,
+                            // as its mutations and its transport resolve it.
+                            let deploy_file =
+                                placement.map_or(deploy_cfg.label(), |deployment| deployment.file);
+                            let deploy_dir = Path::new(deploy_file)
+                                .parent()
+                                .unwrap_or_else(|| Path::new(""));
+                            held_statechart(&scxml_models, &deploy_dir.join(source))
+                        })
+                        .map_or_else(
+                            || {
+                                scxml_files
+                                    .iter()
+                                    .chain(forge_files)
+                                    .map(|document| document.to_path_buf())
+                                    .collect()
+                            },
+                            |(document, _)| vec![document.clone()],
+                        );
                     outputs.add(
                         machine_name,
                         deploy_cfg.label(),
@@ -8327,6 +8469,7 @@ fn compile_document_set(
                             files,
                             ..Default::default()
                         },
+                        generated_from,
                     )?;
                 }
             }
@@ -8386,7 +8529,7 @@ impl DocumentNamespace {
 /// directory would keep only the last document's file.
 #[derive(Default)]
 struct ProducedArtifacts {
-    outputs: Vec<(String, generator::GeneratedOutput)>,
+    outputs: Vec<SetOutput>,
     writers: std::collections::HashMap<String, String>,
 }
 
@@ -8396,6 +8539,7 @@ impl ProducedArtifacts {
         basename: &str,
         source: &str,
         output: generator::GeneratedOutput,
+        generated_from: Vec<PathBuf>,
     ) -> Result<(), CompileError> {
         for (file_name, _) in &output.files {
             if let Some(first) = self.writers.get(file_name) {
@@ -8415,11 +8559,15 @@ impl ProducedArtifacts {
         for (file_name, _) in &output.files {
             self.writers.insert(file_name.clone(), source.to_string());
         }
-        self.outputs.push((basename.to_string(), output));
+        self.outputs.push(SetOutput {
+            label: basename.to_string(),
+            output,
+            generated_from,
+        });
         Ok(())
     }
 
-    fn into_outputs(self) -> Vec<(String, generator::GeneratedOutput)> {
+    fn into_outputs(self) -> Vec<SetOutput> {
         self.outputs
     }
 }
@@ -11153,9 +11301,35 @@ pub fn resolve_listener_links(
     deploy_cfg: &mesh::deploy::DeployConfig,
     scxml_models: &[(std::path::PathBuf, SCXMLModel)],
 ) -> std::collections::BTreeSet<String> {
+    listeners_of(listener_link_roles(deploy_cfg, scxml_models))
+}
+
+/// What the statecharts of a set say of one link the deployment declares a
+/// listener ([`listener_link_roles`]).
+#[derive(Default)]
+struct ListenerLinkRole {
+    /// Whether a machine declaring the link a listener runs a statechart that
+    /// declares the accept side: the link joins `listener_links`.
+    listener: bool,
+    /// The statecharts of the set the role was judged by: the document of
+    /// every machine that declares the link a listener, whatever its own
+    /// declaration says, since an edit to any of them can change the answer.
+    read_from: std::collections::BTreeSet<PathBuf>,
+}
+
+/// Every link a machine of the deployment declares a listener whose
+/// machine's statechart the set holds, with the role the set's statecharts
+/// give it and the statecharts that role was read from: what
+/// [`resolve_listener_links`] answers, and what a link's output reads of the
+/// set (ADR 0094 section 4).
+fn listener_link_roles(
+    deploy_cfg: &mesh::deploy::DeployConfig,
+    scxml_models: &[(std::path::PathBuf, SCXMLModel)],
+) -> std::collections::BTreeMap<String, ListenerLinkRole> {
     use crate::model::SessionRoleKind;
     use mesh::deploy::LinkRole;
-    let mut listener_links: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut roles: std::collections::BTreeMap<String, ListenerLinkRole> =
+        std::collections::BTreeMap::new();
     for device in deploy_cfg.topology.values() {
         for machine in device.machines.values() {
             // Resolve `machine.source` against the parsed scxml_models
@@ -11173,7 +11347,7 @@ pub fn resolve_listener_links(
                     .is_some_and(|n| n == machine_source)
                     || path.to_str().is_some_and(|p| p == machine_source)
             });
-            let Some((_, model)) = model else {
+            let Some((document, model)) = model else {
                 // Source not in the build's SCXML set — silent-skip
                 // (deploy declares a machine whose SCXML is not part
                 // of this compile call; the existing reassembly /
@@ -11184,17 +11358,27 @@ pub fn resolve_listener_links(
             let scxml_declares_accept_side = model
                 .declared_session_roles
                 .contains(&SessionRoleKind::AcceptSide);
-            if !scxml_declares_accept_side {
-                continue;
-            }
             for (link_name, link) in machine.links.iter() {
                 if matches!(link.role, Some(LinkRole::Listener)) {
-                    listener_links.insert(link_name.clone());
+                    let role = roles.entry(link_name.clone()).or_default();
+                    role.listener |= scxml_declares_accept_side;
+                    role.read_from.insert(document.clone());
                 }
             }
         }
     }
-    listener_links
+    roles
+}
+
+/// The links [`listener_link_roles`] found a listener for.
+fn listeners_of(
+    roles: std::collections::BTreeMap<String, ListenerLinkRole>,
+) -> std::collections::BTreeSet<String> {
+    roles
+        .into_iter()
+        .filter(|(_, role)| role.listener)
+        .map(|(link, _)| link)
+        .collect()
 }
 
 /// Cross-document validation of explicit listener-role declarations.
