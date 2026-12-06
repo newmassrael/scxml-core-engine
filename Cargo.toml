@@ -24,6 +24,9 @@ members = [
     "backends/rust/lua",
     "backends/rust/tests",
     "sce-build",
+    # The build-script client of the sce-codegen program (docs/adr/0111, D6): a consumer's
+    # build.rs runs the generator's command line through it, and links nothing of sce-build.
+    "sce-codegen-build",
     "sce-build-wasm",
     "backends/rust/forge-runtime",
     "backends/rust/forge-conformance",

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# sce-codegen-build: the build-script side of the generator's command line
+# (docs/adr/0111, D6).
+#
+# A crate outside this repository takes it as a build-dependency and generates
+# its code by running the `sce-codegen` program, the generator's published
+# interface, rather than by linking `sce-build`, whose library API is no
+# interface. It depends on nothing, so a consumer's build script compiles no
+# more than these files, and it holds the workspace's floor, so a consumer on
+# an older Rust than this repository's can still build with it.
+
+[package]
+name = "sce-codegen-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Runs the sce-codegen program from a Cargo build script and tells Cargo what it read"
+
+[dependencies]
+
+[lints]
+workspace = true
