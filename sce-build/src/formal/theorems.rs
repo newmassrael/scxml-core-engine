@@ -711,11 +711,11 @@ pub fn declared_modules(manifest: &Manifest) -> BTreeSet<String> {
         .collect()
 }
 
-/// What Apalache's standard module defines as a stub only Apalache gives
-/// meaning: the values of a type, which a Houdini entry's types are given by
-/// and TLAPS would read as no value (docs/adr/0179, "Amended 2026-12-04", the
-/// open question).
-const APALACHE_GEN: &str = "Gen";
+/// The standard module of Apalache's that tlapm cannot read: the tuple
+/// binders of its definitions stop tlapm before a proof (docs/adr/0179,
+/// "Amended 2026-12-06: the proof side reads core TLA+"). The semantics reads
+/// its folds through `Iteration`, whose text for tlapm reads it not.
+const UNPROVABLE_MODULE: &str = "Apalache";
 
 /// A theorem as the judge proves it: the module it is of, and the theorem
 /// with what rests on a Houdini record read from the record.
@@ -1149,22 +1149,6 @@ fn declared_one(
                     }
                 }
             }
-            let stubs: Vec<&str> = entry
-                .types
-                .iter()
-                .map(String::as_str)
-                .chain([APALACHE_GEN])
-                .collect();
-            for cited in
-                all_hints(&theorem.hints).flat_map(|(facts, defs)| facts.iter().chain(defs))
-            {
-                if stubs.contains(&cited.as_str()) {
-                    say(format!(
-                        "a hint cites {cited}, which gives values by Apalache's {APALACHE_GEN}, a \
-                         stub that TLAPS would read as no value"
-                    ));
-                }
-            }
         }
         None if theorem.invariant.houdini.is_none() => {
             if theorem.invariant.parts.is_empty() {
@@ -1358,6 +1342,21 @@ fn declared_one(
     let mut starts = vec![of.to_string()];
     starts.extend(theorem.written_modules());
     let context = library.reads(&starts);
+    for module in &context {
+        let reads_unprovable = library.read.get(module).is_some_and(|read| {
+            read.extends
+                .iter()
+                .chain(&read.instances)
+                .any(|named| named == UNPROVABLE_MODULE)
+        });
+        if reads_unprovable {
+            say(format!(
+                "{module} reads Apalache's module {UNPROVABLE_MODULE}, which tlapm cannot read: \
+                 a module a theorem reads takes no operator of it, and a fold of the \
+                 semantics is read through Iteration"
+            ));
+        }
+    }
     let mut definitions: Vec<(&str, &str, usize)> = vec![
         ("the specification", spec.name.as_str(), 0),
         ("the initial predicate", spec.init.as_str(), 0),
@@ -1754,6 +1753,34 @@ mod tests {
         absent["assumptions"]["module"] = json!("Absent");
         assert!(problems(&dir, absent)
             .contains(&"MutexProof: Absent: no Absent.tla beside the manifest".to_string()));
+    }
+
+    /// tlapm cannot read Apalache's module Apalache, and the semantics reads
+    /// its folds through Iteration, whose text for tlapm does not read it.
+    /// Turns red if a theorem whose model reads Apalache through a module it
+    /// extends is let through to tlapm, or one whose model reads the folds of
+    /// the semantics is refused for it.
+    #[test]
+    fn a_theorem_whose_model_reads_apalache_is_refused() {
+        let dir = formal(&MUTEX.replacen("EXTENDS Naturals", "EXTENDS Naturals, Typed", 1));
+        std::fs::write(
+            dir.path().join("Typed.tla"),
+            "---- MODULE Typed ----\nLOCAL INSTANCE Apalache\n====\n",
+        )
+        .expect("written");
+        let refused = "MutexProof: Typed reads Apalache's module Apalache, which tlapm cannot \
+                       read: a module a theorem reads takes no operator of it, and a fold of the \
+                       semantics is read through Iteration";
+        let found = problems(&dir, theorem());
+        assert!(found.contains(&refused.to_string()), "{found:#?}");
+        let dir = formal(&MUTEX.replacen("EXTENDS Naturals", "EXTENDS Naturals, Values", 1));
+        let found = problems(&dir, theorem());
+        assert!(
+            !found
+                .iter()
+                .any(|problem| problem.contains("reads Apalache's module")),
+            "{found:#?}"
+        );
     }
 
     /// Turns red if an omission in a lemma, or an assumption outside the
