@@ -27,6 +27,6 @@ Spec == Init /\ [][Next]_vars
 
 \* A text is of string[n] exactly when its bytes are at most n.
 BoundCountsBytes ==
-    IsText(t, n) <=> (ApaFoldSeqLeft(LAMBDA total, c : total + BytesOf(c), 0, t) <= n)
+    IsText(t, n) <=> (FoldSeqLeft(LAMBDA total, c : total + BytesOf(c), 0, t) <= n)
 
 =============================================================================
