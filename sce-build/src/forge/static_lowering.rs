@@ -8550,12 +8550,12 @@ impl StaticTarget for RustTarget {
     fn clear(&self, target: &str) -> String {
         format!("{target}.clear();")
     }
-    // The door's tables are the policy's (`rust/state_machine.rs.jinja2`), each
-    // named by the kind's position, and the index is the runtime's one
+    // The door is the engine's (`Engine::attach_host_handles`), its tables
+    // each named by the kind's position, and the index is the runtime's one
     // generational index, which a `slot_index` record holds field for field.
     fn host_handle_end(&self, kind: usize, slot: &str, generation: &str) -> Option<String> {
         Some(format!(
-            "self.host_handle_end({kind}, ::sce_rust_runtime::portable::SlotIndex::new({slot}, \
+            "engine.host_handle_end({kind}, ::sce_rust_runtime::portable::SlotIndex::new({slot}, \
              {generation}));"
         ))
     }
@@ -13163,6 +13163,18 @@ pub fn lower(
         lower_action(script, &ctx, &renames(&names, None, target), &rewrites)?;
         rewrites.rebuild_views(script)?;
     }
+    // docs/adr/0111, D3: each kind's `released` and `delivery-ended` ride the
+    // typed channel whether or not a transition reads them, since the door
+    // makes their data and the engine reads the end back off it when the
+    // machine takes one.
+    payload_events.extend(
+        model
+            .host_handles
+            .iter()
+            .flat_map(crate::model::HostHandleKind::end_events)
+            .filter(|event| composed_payloads.contains_key(*event))
+            .map(str::to_string),
+    );
     // A payload that is read rides the typed channel, whose struct holds every
     // field its schema declares. An enum field is held there in the machine's
     // own type for the enum document the schema imports, under the name the

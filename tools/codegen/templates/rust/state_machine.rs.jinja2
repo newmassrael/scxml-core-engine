@@ -464,6 +464,124 @@ type SceStorage = {{ machine_name }}Storage;
 {{ event_payload_defs }}
 {{ event_payload_entries }}
 {% endif %}
+{% if host_door %}
+// ── docs/adr/0111, D3: the door of the handles a host holds of what this machine keeps for it ──
+
+/// The entries of the door's table of each kind of handle a host holds of what
+/// this machine keeps for it (docs/adr/0111, D3): `capacity` of each, every one
+/// empty. A deployment declares it in a `static`, which lies in `.bss`, and
+/// makes its `{{ machine_name }}HostHandles` over it.
+pub struct {{ machine_name }}HostHandleStorage {
+{% for k in host_door.kinds %}    {{ k.field }}: [::sce_rust_runtime::host_handle::HandleEntry; {{ k.capacity }}],
+{% endfor %}}
+
+impl {{ machine_name }}HostHandleStorage {
+    /// Every entry empty.
+    pub const fn new() -> Self {
+        Self {
+{% for k in host_door.kinds %}            {{ k.field }}: [::sce_rust_runtime::host_handle::HandleEntry::EMPTY; {{ k.capacity }}],
+{% endfor %}        }
+    }
+}
+
+impl Default for {{ machine_name }}HostHandleStorage {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+{% for k in host_door.kinds %}
+/// The door's table of the kind `{{ k.kind }}`, holding the tables of the
+/// kinds taken in its handles.
+pub type {{ k.table }}<'a, I, O> = ::sce_rust_runtime::host_handle::HandleTable<
+    'a,
+    ::sce_rust_runtime::host_handle::KindSink<I>,
+    O,
+    {{ k.scoped_type }},
+>;
+{% endfor %}
+/// The door of every kind of handle a host holds of what this machine keeps
+/// for it (docs/adr/0111, D3): a table of each kind over the entries of a
+/// `{{ machine_name }}HostHandleStorage`, posting its ends into the inbox `I` as
+/// the kind's events and reporting the host's contract to `O`. Made in a
+/// constant expression, so a deployment declares it in a `static`: the host
+/// takes its handles from its tables, and the engine acts on it once attached
+/// (`Engine::attach_host_handles`).
+pub struct {{ machine_name }}HostHandles<
+    'a,
+    I: ::sce_rust_runtime::host_handle::HandleEndInbox,
+    O: ::sce_rust_runtime::contract::ContractObserver,
+> {
+{% for k in host_door.kinds %}    /// The table of the kind `{{ k.kind }}`.
+    pub {{ k.field }}: {{ k.table }}<'a, I, O>,
+{% endfor %}}
+
+impl<
+        'a,
+        I: ::sce_rust_runtime::host_handle::HandleEndInbox + Copy,
+        O: ::sce_rust_runtime::contract::ContractObserver + Copy,
+    > {{ machine_name }}HostHandles<'a, I, O>
+{
+    /// The door over `storage`, posting into `inbox` and reporting to
+    /// `observer`.
+    pub const fn new(storage: &'a {{ machine_name }}HostHandleStorage, inbox: I, observer: O) -> Self {
+        Self {
+{% for k in host_door.kinds %}            {{ k.field }}: Self::{{ k.maker }}(storage, inbox, observer),
+{% endfor %}        }
+    }
+{% for k in host_door.kinds %}
+    /// The table of the kind `{{ k.kind }}`, with the tables of the kinds
+    /// taken in its handles.
+    const fn {{ k.maker }}(
+        storage: &'a {{ machine_name }}HostHandleStorage,
+        inbox: I,
+        observer: O,
+    ) -> {{ k.table }}<'a, I, O> {
+        ::sce_rust_runtime::host_handle::HandleTable::whole(
+            &storage.{{ k.field }},
+            ::sce_rust_runtime::host_handle::KindShape {
+                delivery_ended: {{ k.delivery_ended }},
+                scoped: {{ k.scoped }},
+            },
+            ::sce_rust_runtime::host_handle::KindSink::new(inbox, {{ k.index }}),
+            observer,
+            {{ k.scoped_value }},
+        )
+    }
+{% endfor %}}
+
+impl<
+        I: ::sce_rust_runtime::host_handle::HandleEndInbox + Copy,
+        O: ::sce_rust_runtime::contract::ContractObserver + Copy,
+    > ::sce_rust_runtime::host_handle::HostHandleDoor for {{ machine_name }}HostHandles<'_, I, O>
+{
+    fn machine_end(
+        &self,
+        kind: usize,
+        handle: ::sce_rust_runtime::portable::SlotIndex,
+    ) -> ::core::result::Result<u32, ::sce_rust_runtime::host_handle::Stale> {
+        match kind {
+{% for k in host_door.kinds %}            {{ k.index }} => self.{{ k.field }}.machine_end(handle),
+{% endfor %}            _ => ::core::result::Result::Err(::sce_rust_runtime::host_handle::Stale),
+        }
+    }
+
+    fn taken(&self, kind: usize, end: &::sce_rust_runtime::host_handle::HandleEnd) {
+{% for k in host_door.kinds %}        if kind == {{ k.index }} {
+            self.{{ k.field }}.taken(end);
+        }
+{% endfor %}    }
+
+    fn flush(&self) -> bool {
+        let mut none_held = true;
+{% for k in host_door.kinds %}        none_held &= self.{{ k.field }}.flush();
+{% endfor %}        none_held
+    }
+
+    fn end_run(&self) {
+{% for k in host_door.kinds %}        self.{{ k.field }}.end_run();
+{% endfor %}    }
+}
+{% endif %}
 {% if static_type_defs %}
 // ── SCE Accepted Subset §2.15: the enum and record types the sce-static variables hold ──
 {{ static_type_defs }}
@@ -2724,6 +2842,38 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // written in the saved form from the data every reader reads, owned by a
     // queue or lent by a host alike.
 {{ event_payload_trace_data }}
+{% endif %}{% if host_door %}
+
+    // docs/adr/0111, D3: the end of a host handle the data of a kind's
+    // `released` or `delivery-ended` is, which the engine tells the door's
+    // table of the kind it took.
+    fn host_handle_end(
+        event_data: Self::EventData<'_>,
+    ) -> ::core::option::Option<(usize, ::sce_rust_runtime::host_handle::HandleEnd)> {
+        let (kind, event, handle, how, scoped) = match event_data {
+{% for k in host_door.kinds %}{% for e in k.ends %}            {{ machine_name }}EventData::{{ e.variant }}(end) => (
+                {{ k.index }},
+                ::sce_rust_runtime::host_handle::EndEvent::{{ e.end }},
+                &end.handle,
+                &end.how,
+                end.scoped,
+            ),
+{% endfor %}{% endfor %}            _ => return ::core::option::Option::None,
+        };
+        let how = match how {
+            {{ host_door.how_enum }}::{{ host_door.how_explicit }} => ::sce_rust_runtime::host_handle::How::Explicit,
+            {{ host_door.how_enum }}::{{ host_door.how_dropped }} => ::sce_rust_runtime::host_handle::How::Dropped,
+        };
+        ::core::option::Option::Some((
+            kind,
+            ::sce_rust_runtime::host_handle::HandleEnd {
+                event,
+                handle: ::sce_rust_runtime::portable::SlotIndex::new(handle.slot, handle.generation),
+                how,
+                scoped,
+            },
+        ))
+    }
 {% endif %}
 {% else %}
     // docs/adr/0124: this document's events carry no typed data.
@@ -3251,6 +3401,36 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     }
 {% endif %}
 }
+{% if host_door %}
+
+// docs/adr/0111, D3: an end of a host handle as the input of this machine's
+// inbox: the kind's `released` or `delivery-ended`, its typed data the record
+// `sce:std/host/handle_end.scxml`.
+impl{{ policy_generics_decl }} ::sce_rust_runtime::host_handle::HostHandleEnds for {{ machine_name }}Policy{{ policy_generics_use }} {
+    fn end_input(
+        kind: usize,
+        end: ::sce_rust_runtime::host_handle::HandleEnd,
+    ) -> ::core::option::Option<::sce_rust_runtime::InboxInputOf<Self>> {
+        let handle = {{ host_door.index_record }} {
+            slot: end.handle.slot,
+            generation: end.handle.generation,
+        };
+        let how = match end.how {
+            ::sce_rust_runtime::host_handle::How::Explicit => {{ host_door.how_enum }}::{{ host_door.how_explicit }},
+            ::sce_rust_runtime::host_handle::How::Dropped => {{ host_door.how_enum }}::{{ host_door.how_dropped }},
+        };
+        let scoped = end.scoped;
+        let (event, payload) = match (kind, end.event) {
+{% for k in host_door.kinds %}{% for e in k.ends %}            ({{ k.index }}, ::sce_rust_runtime::host_handle::EndEvent::{{ e.end }}) => (
+                {{ machine_name }}Event::{{ e.variant }},
+                {{ event_payload_type }}::{{ e.variant }}({{ e.payload }} { handle, how, scoped }),
+            ),
+{% endfor %}{% endfor %}            _ => return ::core::option::Option::None,
+        };
+        ::core::option::Option::Some(::sce_rust_runtime::InboxInput::external_typed(event, payload))
+    }
+}
+{% endif %}
 
 // docs/adr/0175, D8: what entering and exiting each state runs and each
 // transition's content, a function each, which the hooks above call by the

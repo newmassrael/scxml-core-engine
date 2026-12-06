@@ -50,6 +50,20 @@ fn parsed(text: &str) -> SCXMLModel {
         .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error))
 }
 
+/// `text` parsed from a file of its own, as a door's document is read: the
+/// records a handle is typed by, which the text need not import, resolve from
+/// the library the generator embeds. Text parsed with no place on disk
+/// resolves no import ([`SCXMLParser::parse_string`]), so a door generated
+/// from it would name a record it does not hold.
+fn parsed_from_file(text: &str) -> SCXMLModel {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let path = dir.path().join("handles.scxml");
+    std::fs::write(&path, text).expect("write the document");
+    SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error))
+}
+
 fn refusal(text: &str) -> ForgeError {
     SCXMLParser::new()
         .parse_string(text, "handles")
@@ -186,10 +200,7 @@ fn a_lane_whose_machine_keeps_no_table_refuses_a_kind_by_name() {
     use sce_build::forge::error::GenerateError;
     use sce_build::generator::{serves_host_handles, Language};
     let m = subscriptions();
-    let templates = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("sce-build has a parent")
-        .join("tools/codegen/templates");
+    let templates = templates();
     for (lane, refused) in [
         (
             "go",
@@ -366,5 +377,77 @@ fn an_end_event_another_schema_types_is_refused() {
             other => panic!("refused as {other:?}"),
         },
         other => panic!("refused as {other:?}"),
+    }
+}
+
+/// The templates every generator reads.
+fn templates() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .join("tools/codegen/templates")
+}
+
+/// The templates the Rust machine generator reads, its own lane's.
+fn rust_templates() -> PathBuf {
+    sce_build::find_template_dir_for(sce_build::generator::Language::Rust)
+}
+
+/// The Rust machine keeps the door of its handles: the entries of every kind,
+/// a table of each kind holding the tables of the kinds taken in its handles,
+/// each posting as its kind; `<sce:handle-end>` ends through the engine; and
+/// an end is made by the door alone, so no inject seam makes one.
+#[test]
+fn the_rust_machine_keeps_a_table_of_each_kind_over_storage_of_its_own() {
+    let rust = sce_build::generator::generate(&subscriptions(), &rust_templates(), false)
+        .unwrap_or_else(|e| panic!("the machine generates: {e:?}"));
+    for written in [
+        "pub struct SubscriptionsHostHandleStorage {",
+        "session: [::sce_rust_runtime::host_handle::HandleEntry; 4],",
+        "subscriber: [::sce_rust_runtime::host_handle::HandleEntry; 8],",
+        "pub type SubscriptionsSessionTable<'a, I, O>",
+        "(SubscriptionsSubscriberTable<'a, I, O>, ()),",
+        "::sce_rust_runtime::host_handle::KindSink::new(inbox, 1),",
+        "pub struct SubscriptionsHostHandles<",
+        "::sce_rust_runtime::host_handle::HostHandleDoor for SubscriptionsHostHandles<'_, I, O>",
+        "::sce_rust_runtime::host_handle::HostHandleEnds for SubscriptionsPolicy",
+        "fn host_handle_end(",
+        "engine.host_handle_end(1, ::sce_rust_runtime::portable::SlotIndex::new(",
+    ] {
+        assert!(rust.contains(written), "the machine writes {written}");
+    }
+    for end in [
+        "session_released",
+        "subscriber_released",
+        "subscriber_delivery_ended",
+    ] {
+        assert!(
+            !rust.contains(&format!("fn raise_{end}(")),
+            "no inject seam makes {end}"
+        );
+    }
+}
+
+/// A Rust door names each kind's table by the kind in snake case, so two
+/// kinds that are one name there are refused by name.
+#[test]
+fn two_kinds_of_one_name_in_the_rust_door_are_refused() {
+    use sce_build::forge::error::GenerateError;
+    let m = parsed_from_file(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" initial="s0">
+  <sce:host-handle kind="fooBar" capacity="1" released="a.released"/>
+  <sce:host-handle kind="foo_bar" capacity="1" released="b.released"/>
+  <state id="s0"/>
+</scxml>"#,
+    );
+    match sce_build::generator::generate(&m, &rust_templates(), false) {
+        Err(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
+            detail.contains(
+                "<sce:host-handle kind=\"fooBar\"> and <sce:host-handle kind=\"foo_bar\">"
+            ) && detail.contains("`foo_bar`"),
+            "{detail}"
+        ),
+        other => panic!("the two kinds are refused by name, not {other:?}"),
     }
 }

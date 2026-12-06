@@ -4985,6 +4985,11 @@ fn render_rust(
     // site of each call of a seam calls, by the invocation's id; empty for a
     // document that calls no seam.
     let seam_call_sites = crate::forge::seam_call::rust_call_sites(model, &machine_name);
+    // docs/adr/0111, D3: the door of the host handles the document declares, in
+    // the types the typed channel holds their ends' data in; none for a document
+    // that declares no kind.
+    let host_door =
+        crate::forge::host_handle::rust_door(model, &machine_name, &static_lowering.enums)?;
 
     // An `In()` is asked of the engine, which keeps the configuration.
     register_rust_dynamic_filters(env, model, &machine_name);
@@ -5117,6 +5122,7 @@ fn render_rust(
         event_payload_type => &payload.type_name,
         event_data_type => &payload.data_type,
         event_payload_entries => &payload.entries,
+        host_door => minijinja::Value::from_serialize(&host_door),
         event_payload_lift => &payload.lift,
         event_payload_admit => &payload.admit,
         // docs/adr/0156, D17: the data a run trace says of each event the model

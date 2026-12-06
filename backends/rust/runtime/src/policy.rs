@@ -1097,6 +1097,18 @@ pub trait StatePolicy: Sized + 'static {
         None
     }
 
+    /// The end of a host handle `event_data` carries, with the position of its
+    /// kind among the document's `<sce:host-handle>` declarations, when the
+    /// event is a kind's `released` or `delivery-ended` (docs/adr/0111, D3):
+    /// what the engine tells the door's table it took off its queue. None for
+    /// any other event, and for a machine whose document declares no kind,
+    /// which is the default.
+    fn host_handle_end(
+        _event_data: Self::EventData<'_>,
+    ) -> Option<(usize, crate::host_handle::HandleEnd)> {
+        None
+    }
+
     /// The machine's variables as a run trace says them once a step is over
     /// (docs/adr/0156, D17): the JSON object of each `<data>` by its id with
     /// its value in the form a saved state writes it, for a machine whose state

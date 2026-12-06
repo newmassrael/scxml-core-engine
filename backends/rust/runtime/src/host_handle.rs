@@ -42,6 +42,21 @@
 //!   another way (its scope's, the machine's, the run's) is let go of when it
 //!   is dropped, and nothing is reported.
 //!
+//! # The door
+//!
+//! A generated machine whose document declares kinds of handle has the door
+//! of them: `<Machine>HostHandleStorage`, the entries of every kind, and
+//! `<Machine>HostHandles`, a table of each kind over them ([`HandleTable::whole`]),
+//! posting into an inbox of the machine ([`HandleEndInbox`], through each
+//! kind's [`KindSink`]) the input the machine's [`HostHandleEnds`] makes of
+//! an end. Both are made in constant expressions, so a deployment declares
+//! them in `static`s. The host takes its handles from the door, and the
+//! machine's engine acts on the same door ([`HostHandleDoor`]), attached with
+//! `Engine::attach_host_handles`: a `<sce:handle-end>` ends the handle, the
+//! engine tells the table each end it takes off its queue, flushes the ends
+//! held for a full inbox once it has drained it, and ends every handle when
+//! the run ends.
+//!
 //! # The entry
 //!
 //! An entry is one atomic word ([`word`]) that holds its state, its
@@ -62,6 +77,9 @@ use core::mem::ManuallyDrop;
 use portable_atomic::{AtomicU32, AtomicU64, Ordering};
 use sce_contract_observer::{ContractObserver, Report, Unobserved};
 use sce_portable_bytes::SlotIndex;
+
+use crate::inbox::InboxInputOf;
+use crate::policy::StatePolicy;
 
 use self::word::{
     CLOSING, DELIVERY_ENDED, HELD_DELIVERY_ENDED, HELD_DELIVERY_ENDED_DROPPED, HELD_RELEASED,
@@ -238,7 +256,11 @@ pub struct KindShape {
 }
 
 /// The kinds whose handles are taken in handles of a table's kind, which end
-/// with them.
+/// with them, as a table made by [`HandleTable::over`] lists them: tables
+/// whose owner made them first, borrowed. A table made by
+/// [`HandleTable::whole`] holds the tables of those kinds itself, so a door
+/// holds every table of its document in one value (`()` for none, `(A, B)`
+/// for two lists, one after the other).
 pub type ScopedKinds<'a> = &'a [&'a (dyn ScopedKind + Sync)];
 
 /// Why a table was not made.
@@ -312,6 +334,76 @@ pub trait ScopedKind {
     fn scope_released_taken(&self, scope: SlotIndex);
 }
 
+/// No kind is taken in handles of the table's kind.
+impl ScopedKind for () {
+    fn end_scope(&self, _scope: SlotIndex) -> u32 {
+        0
+    }
+
+    fn machine_end_scope(&self, _scope: SlotIndex) -> u32 {
+        0
+    }
+
+    fn scope_released_taken(&self, _scope: SlotIndex) {}
+}
+
+/// Two lists of kinds, the first acted on before the second: a door lists the
+/// tables of the kinds taken in one as `(first, (second, ()))`.
+impl<A: ScopedKind, B: ScopedKind> ScopedKind for (A, B) {
+    fn end_scope(&self, scope: SlotIndex) -> u32 {
+        self.0
+            .end_scope(scope)
+            .saturating_add(self.1.end_scope(scope))
+    }
+
+    fn machine_end_scope(&self, scope: SlotIndex) -> u32 {
+        self.0
+            .machine_end_scope(scope)
+            .saturating_add(self.1.machine_end_scope(scope))
+    }
+
+    fn scope_released_taken(&self, scope: SlotIndex) {
+        self.0.scope_released_taken(scope);
+        self.1.scope_released_taken(scope);
+    }
+}
+
+/// The tables a table made by [`HandleTable::over`] borrows, in order.
+impl ScopedKind for [&(dyn ScopedKind + Sync)] {
+    fn end_scope(&self, scope: SlotIndex) -> u32 {
+        self.iter().fold(0, |ended: u32, kind| {
+            ended.saturating_add(kind.end_scope(scope))
+        })
+    }
+
+    fn machine_end_scope(&self, scope: SlotIndex) -> u32 {
+        self.iter().fold(0, |ended: u32, kind| {
+            ended.saturating_add(kind.machine_end_scope(scope))
+        })
+    }
+
+    fn scope_released_taken(&self, scope: SlotIndex) {
+        for kind in self {
+            kind.scope_released_taken(scope);
+        }
+    }
+}
+
+/// A kind borrowed acts as the kind it borrows.
+impl<T: ScopedKind + ?Sized> ScopedKind for &T {
+    fn end_scope(&self, scope: SlotIndex) -> u32 {
+        (**self).end_scope(scope)
+    }
+
+    fn machine_end_scope(&self, scope: SlotIndex) -> u32 {
+        (**self).machine_end_scope(scope)
+    }
+
+    fn scope_released_taken(&self, scope: SlotIndex) {
+        (**self).scope_released_taken(scope);
+    }
+}
+
 /// One entry of a table: its word, its generation and, for a kind with a
 /// scope, the handle it was taken in.
 #[derive(Debug)]
@@ -347,13 +439,23 @@ impl HandleEntry {
 /// The door's table of one kind of handle, over entries its caller lends.
 ///
 /// `S` is where its ends are posted, `O` the observer the host's contract is
-/// reported to (`Unobserved`, of size zero, by default).
-pub struct HandleTable<'a, S: EndSink, O: ContractObserver = Unobserved> {
+/// reported to (`Unobserved`, of size zero, by default), and `C` the kinds
+/// taken in handles of this one ([`ScopedKinds`] by default).
+///
+/// A table keeps nothing but what it was made over: every state of a handle
+/// is in its entry. So two tables over one span, posting to one inbox, are
+/// one table, and the host's and the engine's may each make their own.
+pub struct HandleTable<
+    'a,
+    S: EndSink,
+    O: ContractObserver = Unobserved,
+    C: ScopedKind = ScopedKinds<'a>,
+> {
     entries: &'a [HandleEntry],
     shape: KindShape,
     sink: S,
     observer: O,
-    scoped: ScopedKinds<'a>,
+    scoped: C,
 }
 
 impl<'a, S: EndSink, O: ContractObserver> HandleTable<'a, S, O> {
@@ -380,6 +482,38 @@ impl<'a, S: EndSink, O: ContractObserver> HandleTable<'a, S, O> {
             scoped,
         })
     }
+}
+
+impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HandleTable<'a, S, O, C> {
+    /// A table over every entry of `entries`, for a kind of `shape`, posting
+    /// its ends to `sink` and reporting to `observer`; `scoped` are the
+    /// tables of the kinds taken in handles of this one, which it holds. Made
+    /// in a constant expression, so a deployment declares its door in a
+    /// `static` beside the entries it is made over.
+    ///
+    /// # Panics
+    ///
+    /// When `entries` is empty or longer than the numbers a slot index holds,
+    /// which a constant expression reports where the table is declared.
+    pub const fn whole(
+        entries: &'a [HandleEntry],
+        shape: KindShape,
+        sink: S,
+        observer: O,
+        scoped: C,
+    ) -> Self {
+        assert!(
+            !entries.is_empty() && entries.len() as u64 <= u32::MAX as u64,
+            "a table holds from one entry to as many as a slot index numbers"
+        );
+        Self {
+            entries,
+            shape,
+            sink,
+            observer,
+            scoped,
+        }
+    }
 
     /// How many entries the table has.
     pub fn count(&self) -> usize {
@@ -393,7 +527,7 @@ impl<'a, S: EndSink, O: ContractObserver> HandleTable<'a, S, O> {
 
     /// Take a free entry for a handle of a kind with no scope, before the
     /// machine is told of its object.
-    pub fn take(&self) -> Result<HostHandle<'_, 'a, S, O>, TakeRefused> {
+    pub fn take(&self) -> Result<HostHandle<'_, 'a, S, O, C>, TakeRefused> {
         if self.shape.scoped {
             return Err(TakeRefused::Scoped);
         }
@@ -415,10 +549,10 @@ impl<'a, S: EndSink, O: ContractObserver> HandleTable<'a, S, O> {
     /// The entry is reserved, its scope written, and the scope then asked
     /// whether it admits it; an end of the scope that runs meanwhile refuses
     /// the take it finds, so no handle is left live in a scope that ended.
-    pub fn take_in<PS: EndSink, PO: ContractObserver>(
+    pub fn take_in<PS: EndSink, PO: ContractObserver, PC: ScopedKind>(
         &self,
-        scope: &HostHandle<'_, '_, PS, PO>,
-    ) -> Result<HostHandle<'_, 'a, S, O>, TakeRefused> {
+        scope: &HostHandle<'_, '_, PS, PO, PC>,
+    ) -> Result<HostHandle<'_, 'a, S, O, C>, TakeRefused> {
         if !self.shape.scoped {
             return Err(TakeRefused::NotScoped);
         }
@@ -478,10 +612,7 @@ impl<'a, S: EndSink, O: ContractObserver> HandleTable<'a, S, O> {
             }
         })
         .ok_or(Stale)?;
-        let mut scoped: u32 = 0;
-        for kind in self.scoped {
-            scoped = scoped.saturating_add(kind.machine_end_scope(handle));
-        }
+        let scoped = self.scoped.machine_end_scope(handle);
         self.settle(handle.slot as usize, next);
         Ok(scoped)
     }
@@ -504,9 +635,7 @@ impl<'a, S: EndSink, O: ContractObserver> HandleTable<'a, S, O> {
         }) else {
             return;
         };
-        for kind in self.scoped {
-            kind.scope_released_taken(end.handle);
-        }
+        self.scoped.scope_released_taken(end.handle);
         self.settle(end.handle.slot as usize, next);
     }
 
@@ -577,7 +706,7 @@ impl<'a, S: EndSink, O: ContractObserver> HandleTable<'a, S, O> {
     }
 
     /// The host value of the entry just taken at `slot`.
-    fn handle_at(&self, slot: usize) -> HostHandle<'_, 'a, S, O> {
+    fn handle_at(&self, slot: usize) -> HostHandle<'_, 'a, S, O, C> {
         HostHandle {
             table: self,
             index: self.index_at(slot),
@@ -662,10 +791,7 @@ impl<'a, S: EndSink, O: ContractObserver> HandleTable<'a, S, O> {
             return EndAnswer::Ended;
         }
         let index = self.index_at(slot);
-        let mut scoped: u32 = 0;
-        for kind in self.scoped {
-            scoped = scoped.saturating_add(kind.end_scope(index));
-        }
+        let scoped = self.scoped.end_scope(index);
         if seen & MACHINE == 0 {
             self.settle(slot, next);
             return EndAnswer::Untold;
@@ -724,7 +850,7 @@ impl<'a, S: EndSink, O: ContractObserver> HandleTable<'a, S, O> {
         &self,
         scope: SlotIndex,
         step: impl Fn(u32) -> u32,
-        deeper: impl Fn(&(dyn ScopedKind + Sync), SlotIndex) -> u32,
+        deeper: impl Fn(&C, SlotIndex) -> u32,
     ) -> u32 {
         let mut ended: u32 = 0;
         for (slot, entry) in self.entries.iter().enumerate() {
@@ -743,17 +869,16 @@ impl<'a, S: EndSink, O: ContractObserver> HandleTable<'a, S, O> {
             if phase(seen) != SETTLED {
                 continue;
             }
-            ended = ended.saturating_add(1);
-            for kind in self.scoped {
-                ended = ended.saturating_add(deeper(*kind, index));
-            }
+            ended = ended
+                .saturating_add(1)
+                .saturating_add(deeper(&self.scoped, index));
             self.settle(slot, next);
         }
         ended
     }
 }
 
-impl<S: EndSink, O: ContractObserver> ScopedKind for HandleTable<'_, S, O> {
+impl<S: EndSink, O: ContractObserver, C: ScopedKind> ScopedKind for HandleTable<'_, S, O, C> {
     fn end_scope(&self, scope: SlotIndex) -> u32 {
         self.end_in_scope(
             scope,
@@ -784,9 +909,7 @@ impl<S: EndSink, O: ContractObserver> ScopedKind for HandleTable<'_, S, O> {
             let Some((_, next)) = moved else {
                 continue;
             };
-            for kind in self.scoped {
-                kind.scope_released_taken(index);
-            }
+            self.scoped.scope_released_taken(index);
             self.settle(slot, next);
         }
     }
@@ -800,12 +923,18 @@ impl<S: EndSink, O: ContractObserver> ScopedKind for HandleTable<'_, S, O> {
 /// one. A value whose end came another way is let go of when it is dropped,
 /// and nothing is reported.
 #[must_use = "a host handle dropped without its release is a violation of the host's contract"]
-pub struct HostHandle<'t, 'a, S: EndSink, O: ContractObserver = Unobserved> {
-    table: &'t HandleTable<'a, S, O>,
+pub struct HostHandle<
+    't,
+    'a,
+    S: EndSink,
+    O: ContractObserver = Unobserved,
+    C: ScopedKind = ScopedKinds<'a>,
+> {
+    table: &'t HandleTable<'a, S, O, C>,
     index: SlotIndex,
 }
 
-impl<'a, S: EndSink, O: ContractObserver> HostHandle<'_, 'a, S, O> {
+impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HostHandle<'_, 'a, S, O, C> {
     /// The handle's index: what the host passes in the event that declares
     /// the object to the machine.
     pub fn index(&self) -> SlotIndex {
@@ -868,7 +997,7 @@ impl<'a, S: EndSink, O: ContractObserver> HostHandle<'_, 'a, S, O> {
     /// ended: the check and the latch are one step. An output whose delivery
     /// has ended is not run and is reported as `handle/after-delivery-end`,
     /// the race of two holders, not a violation.
-    pub fn start_run(&self) -> Result<Run<'_, 'a, S, O>, RunRefused> {
+    pub fn start_run(&self) -> Result<Run<'_, 'a, S, O, C>, RunRefused> {
         let slot = self.index.slot as usize;
         let mut refused = RunRefused::DeliveryEnded;
         let started = update(&self.table.entries[slot].word, |w| {
@@ -897,7 +1026,7 @@ impl<'a, S: EndSink, O: ContractObserver> HostHandle<'_, 'a, S, O> {
     }
 }
 
-impl<S: EndSink, O: ContractObserver> Drop for HostHandle<'_, '_, S, O> {
+impl<S: EndSink, O: ContractObserver, C: ScopedKind> Drop for HostHandle<'_, '_, S, O, C> {
     fn drop(&mut self) {
         let slot = self.index.slot as usize;
         if self.table.host_end(slot, How::Dropped) != EndAnswer::Ended {
@@ -910,12 +1039,18 @@ impl<S: EndSink, O: ContractObserver> Drop for HostHandle<'_, '_, S, O> {
 /// borrows the host's value, so the host cannot release the handle while one
 /// of its runs is in progress.
 #[must_use = "a run ends when it is dropped"]
-pub struct Run<'h, 'a, S: EndSink, O: ContractObserver = Unobserved> {
-    table: &'h HandleTable<'a, S, O>,
+pub struct Run<
+    'h,
+    'a,
+    S: EndSink,
+    O: ContractObserver = Unobserved,
+    C: ScopedKind = ScopedKinds<'a>,
+> {
+    table: &'h HandleTable<'a, S, O, C>,
     slot: usize,
 }
 
-impl<S: EndSink, O: ContractObserver> Drop for Run<'_, '_, S, O> {
+impl<S: EndSink, O: ContractObserver, C: ScopedKind> Drop for Run<'_, '_, S, O, C> {
     fn drop(&mut self) {
         if let Some((_, next)) = update(&self.table.entries[self.slot].word, |w| {
             Some(closed_if_let_go(w - RUN))
@@ -923,6 +1058,101 @@ impl<S: EndSink, O: ContractObserver> Drop for Run<'_, '_, S, O> {
             self.table.settle(self.slot, next);
         }
     }
+}
+
+/// An inbox the ends of a machine's handles are posted to, each as the event
+/// of its kind, the kind named by its position among the document's
+/// `<sce:host-handle>` declarations.
+pub trait HandleEndInbox {
+    /// Post `end`, an end of a handle of the `kind`-th kind, or give it back
+    /// when the inbox has no room for it.
+    fn post_end(&self, kind: usize, end: HandleEnd) -> Result<(), HandleEnd>;
+}
+
+/// An inbox borrowed posts where the inbox it borrows does.
+impl<T: HandleEndInbox + ?Sized> HandleEndInbox for &T {
+    fn post_end(&self, kind: usize, end: HandleEnd) -> Result<(), HandleEnd> {
+        (**self).post_end(kind, end)
+    }
+}
+
+/// The sink of the table of one kind: its ends into `I`, as that kind's.
+#[derive(Debug, Clone, Copy)]
+pub struct KindSink<I> {
+    inbox: I,
+    kind: usize,
+}
+
+impl<I> KindSink<I> {
+    /// The sink of the `kind`-th kind's table, posting to `inbox`.
+    pub const fn new(inbox: I, kind: usize) -> Self {
+        Self { inbox, kind }
+    }
+}
+
+impl<I: HandleEndInbox> EndSink for KindSink<I> {
+    fn post(&self, end: HandleEnd) -> Result<(), HandleEnd> {
+        self.inbox.post_end(self.kind, end)
+    }
+}
+
+/// A machine whose document declares kinds of host handle: an end of one as
+/// the input of its inbox, the kind's `released` or `delivery-ended` with the
+/// record `sce:std/host/handle_end.scxml` as its typed data. Generated with
+/// the machine.
+pub trait HostHandleEnds: StatePolicy {
+    /// `end`, of a handle of the `kind`-th kind, as the inbox's input; none
+    /// for a kind the document does not declare, or a `delivery-ended` of a
+    /// kind that names none, which no table of the machine's door makes.
+    fn end_input(kind: usize, end: HandleEnd) -> Option<InboxInputOf<Self>>;
+}
+
+/// The inbox of a machine's own engine posts an end as the kind's event. It
+/// refuses one only when the engine is gone, which then holds the end in its
+/// entry for good.
+#[cfg(feature = "std")]
+impl<P: HostHandleEnds> HandleEndInbox for crate::inbox::EngineInbox<P>
+where
+    P::Payload: Send,
+{
+    fn post_end(&self, kind: usize, end: HandleEnd) -> Result<(), HandleEnd> {
+        let input = P::end_input(kind, end).ok_or(end)?;
+        self.post(input).map_err(|_| end)
+    }
+}
+
+/// An inbox a deployment declared posts an end as the kind's event, and gives
+/// it back when it is full, so the table holds it until a flush.
+#[cfg(all(
+    feature = "bounded-inbox",
+    target_has_atomic = "32",
+    target_has_atomic = "ptr"
+))]
+impl<P: HostHandleEnds, const N: usize, W: crate::hal::Hal> HandleEndInbox
+    for crate::inbox::BoundedInbox<P, N, W>
+{
+    fn post_end(&self, kind: usize, end: HandleEnd) -> Result<(), HandleEnd> {
+        let input = P::end_input(kind, end).ok_or(end)?;
+        self.post(input).map_err(|_| end)
+    }
+}
+
+/// The door's tables of every kind a document declares, as the machine's
+/// engine acts on them (`Engine::attach_host_handles`), each kind named by its
+/// position in the document. A generated `<Machine>HostHandles` is one.
+pub trait HostHandleDoor {
+    /// The machine ends `handle`, of the `kind`-th kind
+    /// (`<sce:handle-end>`, [`HandleTable::machine_end`]).
+    fn machine_end(&self, kind: usize, handle: SlotIndex) -> Result<u32, Stale>;
+    /// The machine took `end`, of a handle of the `kind`-th kind, off its
+    /// queue ([`HandleTable::taken`]).
+    fn taken(&self, kind: usize, end: &HandleEnd);
+    /// Post the ends every table holds ([`HandleTable::flush`]): whether none
+    /// is held any more.
+    fn flush(&self) -> bool;
+    /// The run ended: every table ends what it holds
+    /// ([`HandleTable::end_run`]).
+    fn end_run(&self);
 }
 
 #[cfg(all(test, feature = "std"))]
@@ -1537,5 +1767,88 @@ mod tests {
         assert_eq!(counting.count(Report::HandleDropped), 0);
         assert!(inbox.ends().is_empty());
         assert!(free(&entries, 0));
+    }
+
+    /// A table made whole holds the tables of the kinds taken in its handles,
+    /// and a scope ends them through it as through a borrowed list.
+    #[test]
+    fn a_table_made_whole_ends_the_tables_it_holds_with_its_scope() {
+        let inbox = Inbox::with_room(4);
+        let subscriber_entries = [HandleEntry::EMPTY, HandleEntry::EMPTY];
+        let session_entries = [HandleEntry::EMPTY];
+        let subscribers = HandleTable::whole(
+            &subscriber_entries,
+            IN_SCOPE,
+            door(&inbox, SUBSCRIBER),
+            Unobserved,
+            (),
+        );
+        let in_session = HandleTable::whole(
+            &subscriber_entries,
+            IN_SCOPE,
+            door(&inbox, SUBSCRIBER),
+            Unobserved,
+            (),
+        );
+        let sessions = HandleTable::whole(
+            &session_entries,
+            PLAIN,
+            door(&inbox, SESSION),
+            Unobserved,
+            (in_session, ()),
+        );
+        let session = sessions.take().unwrap();
+        let first = subscribers.take_in(&session).unwrap();
+        let second = subscribers.take_in(&session).unwrap();
+        let at = session.index();
+        assert_eq!(session.release(), EndAnswer::Posted);
+        assert_eq!(
+            inbox.ends(),
+            vec![(SESSION, released(at, How::Explicit, 2))]
+        );
+        assert_eq!(first.release(), EndAnswer::Ended);
+        let (_, end) = inbox.take_first().unwrap();
+        sessions.taken(&end);
+        assert_eq!(second.release(), EndAnswer::Ended);
+        assert!(inbox.ends().is_empty());
+        assert!(free(&subscriber_entries, 0) && free(&subscriber_entries, 1));
+        assert!(free(&session_entries, 0));
+    }
+
+    /// An inbox that takes every end, for a door declared in a `static`.
+    struct Posted(Mutex<Vec<(usize, HandleEnd)>>);
+
+    impl HandleEndInbox for Posted {
+        fn post_end(&self, kind: usize, end: HandleEnd) -> Result<(), HandleEnd> {
+            self.0.lock().unwrap().push((kind, end));
+            Ok(())
+        }
+    }
+
+    /// A table is made in a constant expression over a `static` span, and its
+    /// sink posts each end as the end of its own kind.
+    #[test]
+    fn a_table_declared_in_a_static_posts_each_end_as_its_kind_s() {
+        static POSTED: Posted = Posted(Mutex::new(Vec::new()));
+        static ENTRIES: [HandleEntry; 1] = [HandleEntry::EMPTY; 1];
+        static TABLE: HandleTable<'static, KindSink<&'static Posted>, Unobserved, ()> =
+            HandleTable::whole(
+                &ENTRIES,
+                DELIVERING,
+                KindSink::new(&POSTED, 3),
+                Unobserved,
+                (),
+            );
+        let handle = TABLE.take().unwrap();
+        let index = handle.index();
+        assert_eq!(handle.end_delivery(), EndAnswer::Posted);
+        assert_eq!(handle.release(), EndAnswer::Posted);
+        assert_eq!(
+            *POSTED.0.lock().unwrap(),
+            vec![
+                (3, delivery_ended(index, How::Explicit)),
+                (3, released(index, How::Explicit, 0)),
+            ]
+        );
     }
 }

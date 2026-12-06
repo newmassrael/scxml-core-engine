@@ -201,6 +201,16 @@ impl<E, D: Default> InboxInput<E, D> {
         InboxInput::ExternalEvent(raised)
     }
 
+    /// The external event `EngineState::raise_external_typed(event, payload)`
+    /// raises, as an input: `payload` its typed data, which every reader reads
+    /// and no lift reads again, and no origin (docs/adr/0090, section 3).
+    pub fn external_typed(event: E, payload: D) -> Self {
+        let mut raised = EventWithMetadata::new(event);
+        raised.metadata = EventMetadata::external("");
+        raised.payload = payload;
+        InboxInput::ExternalEvent(raised)
+    }
+
     /// The external event `EngineState::raise_external_from(event, data, origin)`
     /// raises, as an input: `origin` is the pair the host names for it in its
     /// own terms, `None` for no party (docs/adr/0090, section 2).

@@ -235,6 +235,206 @@ fn statement<'a>(
     }
 }
 
+/// One end of a kind as the Rust door spells it: the event's variant, the
+/// struct of its typed data, and which of the kind's ends it is
+/// (`sce_rust_runtime::host_handle::EndEvent`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RustDoorEnd {
+    pub variant: String,
+    pub payload: String,
+    pub end: &'static str,
+}
+
+/// One kind of handle as the Rust door of its machine spells it
+/// (`rust/state_machine.rs.jinja2`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RustDoorKind {
+    /// The kind as the document names it.
+    pub kind: String,
+    /// Its position among the document's declarations, which the runtime
+    /// names it by.
+    pub index: usize,
+    /// The member of the storage and of the door that holds its entries and
+    /// its table.
+    pub field: String,
+    /// The door's function that makes its table.
+    pub maker: String,
+    /// The type of its table.
+    pub table: String,
+    pub capacity: u32,
+    pub delivery_ended: bool,
+    pub scoped: bool,
+    /// The type of the tables of the kinds taken in its handles, which its
+    /// table holds: `()`, or `(first, (second, ()))`.
+    pub scoped_type: String,
+    /// Those tables as the door makes them.
+    pub scoped_value: String,
+    /// Its `released`, then its `delivery-ended` where it names one.
+    pub ends: Vec<RustDoorEnd>,
+}
+
+/// The Rust door of a machine's host handles (docs/adr/0111, D3): its kinds,
+/// the record a handle's index is held in, and the enum an end's `how` is
+/// held in with its variants for an explicit end and a dropped one.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RustDoor {
+    pub kinds: Vec<RustDoorKind>,
+    pub index_record: String,
+    pub how_enum: String,
+    pub how_explicit: String,
+    pub how_dropped: String,
+}
+
+/// The Rust door of `model`, the machine `machine`, whose static lowering
+/// declared `static_enums`; none for a document that declares no kind.
+///
+/// The types are the ones the typed channel holds an end's data in, read from
+/// the walks over the record `handle_end` that declared them, so the door
+/// builds and reads the very struct each end rides in. A Rust door names each
+/// kind's table by the kind in snake case, so two kinds of one name there are
+/// refused by name.
+pub fn rust_door(
+    model: &SCXMLModel,
+    machine: &str,
+    static_enums: &[crate::forge::static_lowering::StaticEnumType],
+) -> Result<Option<RustDoor>, crate::forge::error::GenerateError> {
+    use crate::forge::composed_lowering::{self as composed, RustCarrier, RustComposed};
+    use crate::forge::error::GenerateError;
+    if model.host_handles.is_empty() {
+        return Ok(None);
+    }
+    let unlowered = |why: String| {
+        GenerateError::unsupported(format!(
+            "the door of the host handles of machine '{}' cannot be written: {why} \
+             (docs/adr/0111, D3)",
+            model.name
+        ))
+    };
+    let end_alias = model
+        .host_handle_record(HOST_HANDLE_END_SRC)
+        .ok_or_else(|| unlowered("the document imports no handle_end record".to_string()))?;
+    let records = composed::StatechartRecords::of(model);
+    let enums: BTreeMap<String, composed::MachineEnum> = static_enums
+        .iter()
+        .map(|e| (e.alias.clone(), e.machine_enum()))
+        .collect();
+    let spelling = RustComposed {
+        machine,
+        carrier: RustCarrier::Json,
+    };
+    let members: BTreeMap<String, String> =
+        composed::record_members(end_alias, &records, &enums, &spelling)
+            .map_err(unlowered)?
+            .into_iter()
+            .collect();
+    let member = |id: &str| {
+        members
+            .get(id)
+            .cloned()
+            .ok_or_else(|| unlowered(format!("the handle_end record holds no `{id}`")))
+    };
+    let index_record = member("handle")?;
+    let how_enum = member("how")?;
+    let how = static_enums
+        .iter()
+        .find(|e| e.ty == how_enum)
+        .ok_or_else(|| unlowered(format!("the machine declares no enum {how_enum}")))?;
+    let variant = |declared: &str| {
+        how.variants
+            .iter()
+            .find(|v| v.declared == declared)
+            .map(|v| v.ident.clone())
+            .ok_or_else(|| unlowered(format!("the enum {how_enum} has no `{declared}`")))
+    };
+    let how_explicit = variant("explicit")?;
+    let how_dropped = variant("dropped")?;
+
+    let snake = |kind: &str| crate::filters::to_snake_case(kind.to_string());
+    let table = |kind: &str| {
+        format!(
+            "{machine}{}Table",
+            crate::filters::to_pascal_case(kind.to_string())
+        )
+    };
+    for (at, kind) in model.host_handles.iter().enumerate() {
+        if let Some(other) = model.host_handles[..at].iter().find(|other| {
+            snake(&other.kind) == snake(&kind.kind) || table(&other.kind) == table(&kind.kind)
+        }) {
+            return Err(GenerateError::unsupported(format!(
+                "<sce:host-handle kind=\"{}\"> and <sce:host-handle kind=\"{}\">: a Rust door \
+                 names each kind's table by the kind, `{}` and {} for both (docs/adr/0111, D3)",
+                other.kind,
+                kind.kind,
+                snake(&kind.kind),
+                table(&kind.kind)
+            )));
+        }
+    }
+    let kinds = model
+        .host_handles
+        .iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            let name = snake(&kind.kind);
+            let field = if crate::filters::RUST_KEYWORDS.contains(&name.as_str()) {
+                format!("r#{name}")
+            } else {
+                name.clone()
+            };
+            // The kinds taken in handles of this one, in document order.
+            let (scoped_type, scoped_value) = model
+                .host_handles
+                .iter()
+                .filter(|k| k.scope.as_deref() == Some(kind.kind.as_str()))
+                .rev()
+                .fold(
+                    ("()".to_string(), "()".to_string()),
+                    |(ty, value), child| {
+                        (
+                            format!("({}<'a, I, O>, {ty})", table(&child.kind)),
+                            format!(
+                                "(Self::{}_table(storage, inbox, observer), {value})",
+                                snake(&child.kind)
+                            ),
+                        )
+                    },
+                );
+            let end = |event: &str, which: &'static str| RustDoorEnd {
+                variant: crate::filters::to_event_variant(event.to_string()),
+                payload: crate::forge::generator::rust_payload_struct(machine, event),
+                end: which,
+            };
+            let ends = std::iter::once(end(&kind.released, "Released"))
+                .chain(
+                    kind.delivery_ended
+                        .as_deref()
+                        .map(|event| end(event, "DeliveryEnded")),
+                )
+                .collect();
+            RustDoorKind {
+                kind: kind.kind.clone(),
+                index,
+                maker: format!("{name}_table"),
+                field,
+                table: table(&kind.kind),
+                capacity: kind.capacity,
+                delivery_ended: kind.delivery_ended.is_some(),
+                scoped: kind.scope.is_some(),
+                scoped_type,
+                scoped_value,
+                ends,
+            }
+        })
+        .collect();
+    Ok(Some(RustDoor {
+        kinds,
+        index_record,
+        how_enum,
+        how_explicit,
+        how_dropped,
+    }))
+}
+
 /// The handle an end event's data names, as an expression of the event's data
 /// reads it.
 const END_HANDLE: &str = "_event.data.handle";

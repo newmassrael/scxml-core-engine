@@ -1350,6 +1350,13 @@ pub struct EngineState<P: StatePolicy> {
     /// with `bounded-inbox`.
     #[cfg(any(feature = "std", feature = "bounded-inbox"))]
     pub(crate) inbox_drain: crate::inbox::drain::Drain,
+    /// The door's tables of the handles a host holds of what this machine
+    /// keeps for it (docs/adr/0111, D3), attached with
+    /// [`attach_host_handles`](Engine::attach_host_handles); `None` until a
+    /// host attaches them. Only in a build that has an inbox, which a table
+    /// posts its ends into.
+    #[cfg(any(feature = "std", feature = "bounded-inbox"))]
+    pub(crate) host_handles: Option<&'static (dyn crate::host_handle::HostHandleDoor + Sync)>,
     /// What [`set_transition_observer`](EngineState::set_transition_observer) set,
     /// told each transition the engine takes (docs/adr/0089); `None` until a
     /// host sets one. Absent from a build without the feature, so such a build
@@ -1424,6 +1431,8 @@ macro_rules! engine_initial_fields {
             tree_inboxes: crate::inbox::TreeInboxes::default(),
             #[cfg(any(feature = "std", feature = "bounded-inbox"))]
             inbox_drain: crate::inbox::drain::Drain::idle(),
+            #[cfg(any(feature = "std", feature = "bounded-inbox"))]
+            host_handles: None,
             #[cfg(feature = "transition-observer")]
             transition_observer: None,
             #[cfg(feature = "trace-port")]
@@ -1810,6 +1819,26 @@ impl<P: StatePolicy> Engine<P> {
         // attached to it before gave count for this one.
         #[cfg(feature = "std")]
         self.state.count_host_invoke_tokens_with_attached_inbox();
+    }
+
+    /// Attach `door`, the door's tables of the handles a host holds of what
+    /// this machine keeps for it (docs/adr/0111, D3): a generated
+    /// `<Machine>HostHandles`, made over the entries the host's door is made
+    /// over and posting into this engine's inbox. From then on a
+    /// `<sce:handle-end>` ends the handle it names, the engine tells the table
+    /// each end of a handle it takes off its external queue, posts the ends a
+    /// table held for a full inbox once it has drained the inbox, and ends
+    /// every handle still held when the run ends. Attaching again replaces the
+    /// door attached.
+    ///
+    /// A machine whose door is not attached holds no handle: an index its
+    /// datamodel holds names no entry, and `<sce:handle-end>` ends nothing.
+    #[cfg(any(feature = "std", feature = "bounded-inbox"))]
+    pub fn attach_host_handles(
+        &mut self,
+        door: &'static (dyn crate::host_handle::HostHandleDoor + Sync),
+    ) {
+        self.state.host_handles = Some(door);
     }
 
     // ════════════════════════════════════════
@@ -4509,6 +4538,22 @@ impl<P: StatePolicy> EngineState<P> {
         Self::enqueue(queue, event, crate::event::NoPrincipal);
     }
 
+    /// The machine ends `handle`, of the `kind`-th kind of handle its
+    /// document declares, from its side: the call a generated
+    /// `<sce:handle-end>` makes (docs/adr/0111, D3). The door's table of the
+    /// kind lets go of it and of every handle taken in it, and posts nothing;
+    /// the host's later release answers that the end had come. An index of an
+    /// entry the machine no longer holds ends nothing, as does any index of an
+    /// engine no door is attached to.
+    #[cfg(any(feature = "std", feature = "bounded-inbox"))]
+    pub fn host_handle_end(&self, kind: usize, handle: sce_portable_bytes::SlotIndex) {
+        if let Some(door) = self.host_handles {
+            // A stale index is the machine's handle that already ended: there
+            // is nothing left of it to end.
+            let _ = door.machine_end(kind, handle);
+        }
+    }
+
     /// Raise `event` for the machine itself with metadata left as
     /// [`EventWithMetadata::new`] leaves it: the call a generated `<raise>`
     /// makes, and a `done.state` event with no data. [`raise_with`](Self::raise_with)
@@ -7188,6 +7233,10 @@ trait MainLoop {
     /// only in a build that has one.
     #[cfg(any(feature = "std", feature = "bounded-inbox"))]
     fn drain_inbox(&mut self);
+    /// The run ended: the door's tables end every handle the machine still
+    /// holds (docs/adr/0111, D3); only in a build that has an inbox.
+    #[cfg(any(feature = "std", feature = "bounded-inbox"))]
+    fn end_host_handles(&mut self);
     /// Tell the transition observer, if one is set, each transition of
     /// `enabled` by its row of the emitted transition table (docs/adr/0089).
     #[cfg(feature = "transition-observer")]
@@ -7247,6 +7296,18 @@ impl<P: StatePolicy> MainLoop for EngineHost<'_, '_, P> {
             (Some(data), Bound::Delivered(_)) => CurrentEventData::Lent(data),
             _ => CurrentEventData::Queued(payload),
         };
+        // docs/adr/0111, D3: the machine took an end of a handle off its
+        // queue, and the door's table of the handle's kind lets go of what
+        // the end lets it.
+        #[cfg(any(feature = "std", feature = "bounded-inbox"))]
+        if let (true, Some(door)) = (
+            external && matches!(bound, Bound::Delivered(_)),
+            self.engine.state.host_handles,
+        ) {
+            if let Some((kind, end)) = P::host_handle_end(P::event_data(&self.current)) {
+                door.taken(kind, &end);
+            }
+        }
         // docs/adr/0156, D17: the event step that takes a delivered event says
         // its data from the typed data every reader reads, the data a host lent
         // included, which no wire carries.
@@ -7300,6 +7361,19 @@ impl<P: StatePolicy> MainLoop for EngineHost<'_, '_, P> {
     #[cfg(any(feature = "std", feature = "bounded-inbox"))]
     fn drain_inbox(&mut self) {
         self.engine.state.drain_inbox();
+        // docs/adr/0111, D3: the drain made room, so the ends the door's
+        // tables held for a full inbox are posted now, each before any later
+        // end of its handle.
+        if let Some(door) = self.engine.state.host_handles {
+            door.flush();
+        }
+    }
+
+    #[cfg(any(feature = "std", feature = "bounded-inbox"))]
+    fn end_host_handles(&mut self) {
+        if let Some(door) = self.engine.state.host_handles {
+            door.end_run();
+        }
     }
 
     #[cfg(feature = "transition-observer")]
@@ -7384,6 +7458,8 @@ fn exit_interpreter(host: &mut dyn MainLoop) {
     #[cfg(feature = "trace-port")]
     host.trace_begin(crate::trace_port::StepKind::Stop, None);
     microstep::exit_interpreter(host.behaviour());
+    #[cfg(any(feature = "std", feature = "bounded-inbox"))]
+    host.end_host_handles();
     let core = host.core();
     core.interpreter_exited = true;
     core.main_loop.is_running = false;

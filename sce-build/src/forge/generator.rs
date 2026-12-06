@@ -6618,7 +6618,11 @@ pub fn build_rust_event_payload(
         // A host-run invocation's completion has a typed payload and no
         // inject seam: the engine takes one only through
         // `complete_host_invoke`, which checks the start is still running.
-        let injectable = !crate::forge::typed_invoke::is_completion_binding(event);
+        // An end of a host handle has none either: the door's table makes it,
+        // once, and a second producer could tell the machine of an end the
+        // table never made (docs/adr/0111, D3).
+        let injectable = !crate::forge::typed_invoke::is_completion_binding(event)
+            && model.host_handle_ended_by(event).is_none();
         let doc = format!(
             "    /// Typed `_event.data` inject for `{event}`.\n    \
 /// Binds the event name and payload variant in one call (name\u{2194}type\n    \
