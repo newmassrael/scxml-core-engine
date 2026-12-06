@@ -19,9 +19,11 @@
   the engine's inbox accepted under the owner's delegation of 2026-11-29. Amended again on 2026-12-03, under the
   owner's standing rule, at a downstream consumer's request: a `<content expr>` that names a record is the event's
   data whole, judged as one value against the event's schema, and crosses as the pairs every reader of a send
-  reads (section 5, item 2).
-- Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28 and 2026-12-03; section 16 accepted
-  2026-11-29
+  reads (section 5, item 2). Amended again on 2026-12-06, under the owner's standing rule: deploy judges the schemas
+  of an event two machines exchange by section 10 over the whole type grammar, each in the scope of its own document
+  (section 10, the amendment after item 4).
+- Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28, 2026-12-03 and 2026-12-06; section 16
+  accepted 2026-11-29
 - Amended by: ADR 0108 D1 and D7 (2026-11-19): section 1's grammar gains `map<K, T>[B]` and `set<K>[B]`, whose
   key is a fixed-width integer, `bool`, an enum, a bounded text or byte string, or a record whose every field is
   a key (`validation/map-key-type`), whose bracket states no lower count, and which no event schema's field holds
@@ -1226,6 +1228,25 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    receiver of a newer delivery, so the symmetric rule refuses it. A limit name (`[name=N]`) moves a bound for the
    whole build.
 
+   **Amended 2026-12-06, under the owner's standing rule: deploy judges the schemas of an event two machines exchange by
+   this section.** Item 12 of section 15 kept deploy from judging any two revisions of a schema whose field holds a
+   list, a record or an optional over either, and parted every such pair at that field, until a build sent such an event
+   between machines. A downstream deployment now does: one machine relays a request whose field holds a record
+   (`<content expr="_event.data"/>`, section 5.2) to another, the sender importing the request's schema alone and the
+   receiver the record's document besides, and deploy refused the pair as two declarations of one record. Deploy now
+   judges the two schemas field by field over the whole type grammar (`schema_revision::scoped_divergence`), each read
+   in the scope of the document that declares it (section 1.8, amended 2026-12-03), never in the scope of the machine
+   that imports it: items 3 and 4 above at any depth, a list by item 12 of section 15, an `optional<T>` by `T` and by
+   ADR 0055 section 6, a union as two revisions of one union, a decimal declared alike. Two records are of one schema
+   when they declare one event, whatever file each is read from, and are judged at their own revisions; a record of
+   another schema, or a revision that drops a field, parts at the field, and the refusal keeps the code
+   `mesh/event-schema-mismatch` and names the path inside the record (`Divergence::Within`). A record met again inside
+   itself is judged once. A map and a set, refused in an event schema's field until they have a wire form (ADR 0108 D7),
+   and a type parameter, which no schema a deployment sends holds (ADR 0166 D6), still part at the field
+   (`composed_parting`). Each statechart keeps the record schemas and the enum documents its imports reach, by document
+   (`SCXMLModel::record_documents`), from the one walk of its imports that resolves its scope. Held by the unit tests of
+   `schema_revision.rs` and by `sce-build/tests/event_schema_kind.rs`.
+
 ### 11. Diagnostics
 
 1. **One new code, for the legacy spelling.** A bound written as an attribute is not a refusal in this landing: it
@@ -1476,9 +1497,9 @@ the spelling's own tests.
     a value an older sender wrote may then be refused, so the two schemas part at the field, as at any other change
     of its type (section 10.4). No marker such as `sce:optional-since` is needed: the revisions' own numbers order
     the two, and nothing reads a value as of an earlier revision's count (a saved state names a list by its element
-    and upper bound). The rule is `schema_revision::list_count_revises`; deploy judges no two revisions of a schema
-    that holds a list yet, and refuses such a pair at the field (`composed_parting`) until a build sends its event
-    between machines (section 5.2).
+    and upper bound). The rule is `schema_revision::list_count_revises`, and deploy judges two revisions of a schema
+    that holds a list by it, at any depth, since a build sends such an event between machines (section 10, amended
+    2026-12-06).
 13. **Diagnostics (section 11).** Two codes, stage `validation`, each anchored to this section:
     - **`validation/lower-count-past-bound`**: the lower count is past the bound, as written or after `--limit`,
       so the type has no value. No fix: swapping the two numbers changes what the type says, and which of them to
