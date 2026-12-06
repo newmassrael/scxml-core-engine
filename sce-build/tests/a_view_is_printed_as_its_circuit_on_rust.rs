@@ -46,14 +46,16 @@ fn assert_holds(unit: &str, wanted: &[&str]) {
     }
 }
 
-/// A select and an order: the table's method takes the change of one key,
-/// its row converted to its atom, and the cut keeps the first three rows.
+/// A select and an order: the unit names the runtime feature its operators
+/// are compiled under, the table's method takes the change of one key, its
+/// row converted to its atom, and the cut keeps the first three rows.
 #[test]
 fn rust_prints_the_circuit_of_a_view_that_selects_and_orders() {
     let unit = rust_unit("top_tasks.scxml");
     assert_holds(
         &unit,
         &[
+            "// Runtime: sce_forge_runtime with its `view-maintenance` feature\n",
             "use ::sce_forge_runtime::view_maintenance as vm;",
             "#[derive(Debug, Clone, PartialEq)]\npub struct TopTasksValue<SceStorage: ::sce_portable_bytes::ListStorage> {",
             "pub rows: ::sce_portable_bytes::BoundedList<super::task_due::TaskDuePayload::<SceStorage>, 3, SceStorage>,",

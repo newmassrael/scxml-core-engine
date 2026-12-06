@@ -5540,7 +5540,7 @@ view document is printed over, is compiled under the runtime's new `view-mainten
   view (`<data sce:view>`), names `view-maintenance` where it named `alloc` for it:
   `sce-forge-runtime = { ..., features = ["view-maintenance"] }`, or `"sce-forge-runtime/view-maintenance"` in the
   feature of its own that turns the heap tier on. Without it the unit's `use ::sce_forge_runtime::view_maintenance`
-  does not resolve.
+  does not resolve. The unit names the feature in its `Runtime:` header line.
 - **A crate that turns on `alloc` and prints no view compiles none of the operators**, and links nothing they
   call, such as the floating remainder of a view's expression (`fmod`, `fmodf` on a target whose `core` takes them
   from the C library). Nothing changes in how it is written.

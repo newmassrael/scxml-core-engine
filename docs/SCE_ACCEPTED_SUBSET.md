@@ -667,9 +667,10 @@ a view that reads itself (`view/cycle`), a relation that depends on its own excl
 docs/adr/0133 (`view/expression-may-fail`), and a count, an integer sum or a nest's
 `total` its field's type may not hold (`view/aggregate-may-overflow`). Rust is the lane
 (D11): it prints a view with no viewer as the circuit that maintains it, over the
-operators of `sce_forge_runtime::view_maintenance`, and refuses a view with a viewer by
-name (`generate/unsupported-feature`) until a person may be one; every other backend and
-the Interpreter refuse a valid view by name (`view/backend-unsupported`).
+operators of `sce_forge_runtime::view_maintenance` (the runtime's `view-maintenance`
+feature, which turns on `alloc`), and refuses a view with a viewer by name
+(`generate/unsupported-feature`) until a person may be one; every other backend and the
+Interpreter refuse a valid view by name (`view/backend-unsupported`).
 
 A view may declare the values a read supplies (docs/adr/0194; amended by its D1 to D5,
 D9 and D11, steps 2 and 3 of its order of work): after its imports and its viewer and
