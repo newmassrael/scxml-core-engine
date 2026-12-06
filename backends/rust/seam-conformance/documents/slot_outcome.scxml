@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  slot_outcome.scxml - what an operation of the seam tx_slot.scxml did with
+  the transmit slot of a network stack's driver (docs/adr/0170, the amendment
+  in order step 5):
+
+  - `done`: the slot was acquired, sent or given back as asked;
+  - `refused`: nothing was done, the refusal a seam whose callers are not
+    generated machines answers when its precondition does not hold.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="slot_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="done" value="0"/>
+      <sce:variant name="refused" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

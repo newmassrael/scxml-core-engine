@@ -173,9 +173,12 @@ step_link_runtime() {
 # statechart that calls it names as its sibling (docs/adr/0170, the amendment
 # of order step 6); beside it the pure seam documents/measure.scxml, whose
 # body `formal seams` proves and specifies (the amendment in order step 7);
-# and documents/badge.scxml, whose state holds a text, generated for Rust there
+# documents/badge.scxml, whose state holds a text, generated for Rust there
 # and for C11 into backends/rust/seam-conformance/c11/generated, the header its
-# C11 body compiles against (the amendment for a C11 body that holds a text).
+# C11 body compiles against (the amendment for a C11 body that holds a text);
+# and documents/tx_slot.scxml, a library seam of a consumer's, with the
+# enumeration documents/slot_outcome.scxml it imports (the amendment in order
+# step 5).
 step_seam_conformance() {
     require_codegen
     stage "Seam conformance tree"

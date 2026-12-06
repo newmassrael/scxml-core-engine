@@ -49,6 +49,14 @@
 //! [`badge_bodies::IssuedBadge`], by Kani, and `c11/badge.c` beside the
 //! crate's sources, by CBMC, against its C11 header, which the tree generates
 //! into `c11/generated`.
+//!
+//! The seam `documents/tx_slot.scxml` is a library seam of a consumer's
+//! (docs/adr/0170, D8 and the amendment in order step 5): the four functions
+//! of a network stack's driver that acquire its transmit slot, measure it,
+//! send it and give it back, with the contracts their one-line statements
+//! give, each answering `refused` where its precondition does not hold. Its
+//! body, [`tx_slot_bodies::LentTxSlot`], holds the slot the pool lent and
+//! no book of its own, and is declared and proved as `ShelfStock` is.
 
 #![no_std]
 
@@ -59,3 +67,4 @@ pub mod label_bodies;
 pub mod measure_bodies;
 pub mod sender_bodies;
 pub mod stock_bodies;
+pub mod tx_slot_bodies;

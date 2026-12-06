@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  tx_slot.scxml - the transmit slot of a network stack's driver, acquired,
+  written, sent or given back: a library seam of a consumer's (docs/adr/0170,
+  D8 and the amendment in order step 5) with the contracts the one-line
+  statements of its four functions give.
+
+  - acquire: the driver is lent the transmit slot, or is refused when the slot
+    is lent already; either way it holds the slot lent.
+  - storage: the room the slot the driver holds has to be written, none when
+    the slot is not lent to it.
+  - send: the stack sends the first length bytes of the slot the driver holds
+    and the slot returns, or nothing is sent when the slot is not the
+    driver's or the length exceeds its room.
+  - abort: the slot the driver holds returns unsent, or nothing changes when
+    it is not the driver's.
+
+  Their callers are not generated machines, so no operation requires: each
+  answers `refused` where its precondition does not hold (D8). The book of
+  which slot is lent is the pool's, below the seam in the world (docs/adr/0111,
+  D4), and not the driver's: a body that decided by a book of its own would
+  decide on its own state, which D5 refuses, so the refusal is the pool's
+  answer and the driver holds the slot it was lent and nothing else.
+
+  Below the seam is the world: the pool, which lends its one transmit slot and
+  takes it back, and the stack, which sends what is written in it. The world
+  state records whether the slot is lent, which slot and its room, the last
+  slot sent, its length and how many were, and how many slots came back
+  unsent: history variables (Abadi and Lamport, 1991) no deployment keeps. A
+  body that sends a slot it does not hold, or answers `done` for a slot the
+  pool kept, breaks a postcondition; its proof refuses it (D4).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="tx_slot">
+  <sce:import kind="enum" src="slot_outcome.scxml" as="slot_outcome"/>
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="lent" type="bool" initial="false"/>
+      <sce:field name="lent_slot" type="uint32" initial="0"/>
+      <sce:field name="lent_size" type="uint16" initial="0"/>
+      <sce:field name="frames" type="uint64" initial="0"/>
+      <sce:field name="sent_slot" type="uint32" initial="0"/>
+      <sce:field name="sent_length" type="uint16" initial="0"/>
+      <sce:field name="returned" type="uint64" initial="0"/>
+    </sce:world-state>
+    <sce:call name="lend" result="bool">
+      <sce:ensure cond="result === !old(lent)"/>
+      <sce:ensure cond="lent"/>
+      <sce:ensure cond="result ? lent_size &gt; 0 : lent_slot === old(lent_slot) &amp;&amp; lent_size === old(lent_size)"/>
+    </sce:call>
+    <sce:call name="which" result="uint32">
+      <sce:ensure cond="result === old(lent_slot)"/>
+    </sce:call>
+    <sce:call name="capacity" result="uint16">
+      <sce:param name="slot" type="uint32"/>
+      <sce:ensure cond="old(lent) &amp;&amp; slot === old(lent_slot) ? result === old(lent_size) : result === 0"/>
+    </sce:call>
+    <sce:call name="transmit" result="bool">
+      <sce:param name="slot" type="uint32"/>
+      <sce:param name="length" type="uint16"/>
+      <sce:ensure cond="result === (old(lent) &amp;&amp; slot === old(lent_slot) &amp;&amp; length &lt;= old(lent_size))"/>
+      <sce:ensure cond="result ? frames === old(frames) + 1 &amp;&amp; sent_slot === slot &amp;&amp; sent_length === length &amp;&amp; !lent : frames === old(frames) &amp;&amp; sent_slot === old(sent_slot) &amp;&amp; sent_length === old(sent_length) &amp;&amp; lent === old(lent)"/>
+    </sce:call>
+    <sce:call name="release" result="bool">
+      <sce:param name="slot" type="uint32"/>
+      <sce:ensure cond="result === (old(lent) &amp;&amp; slot === old(lent_slot))"/>
+      <sce:ensure cond="result ? returned === old(returned) + 1 &amp;&amp; !lent : returned === old(returned) &amp;&amp; lent === old(lent)"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="held" type="uint32" initial="0"/>
+  </sce:state>
+  <sce:operation name="acquire" result="enum:slot_outcome">
+    <sce:ensure cond="result === slot_outcome.done ? !old(world.lent) : old(world.lent)"/>
+    <sce:ensure cond="world.lent &amp;&amp; held === world.lent_slot"/>
+    <sce:ensure cond="result === slot_outcome.done ? world.lent_size &gt; 0 : world.lent_slot === old(world.lent_slot) &amp;&amp; world.lent_size === old(world.lent_size)"/>
+  </sce:operation>
+  <sce:operation name="storage" result="uint16">
+    <sce:ensure cond="old(world.lent) &amp;&amp; old(held) === old(world.lent_slot) ? result === old(world.lent_size) : result === 0"/>
+  </sce:operation>
+  <sce:operation name="send" result="enum:slot_outcome">
+    <sce:param name="length" type="uint16"/>
+    <sce:ensure cond="result === slot_outcome.done ? old(world.lent) &amp;&amp; old(held) === old(world.lent_slot) &amp;&amp; length &lt;= old(world.lent_size) : !(old(world.lent) &amp;&amp; old(held) === old(world.lent_slot) &amp;&amp; length &lt;= old(world.lent_size))"/>
+    <sce:ensure cond="result === slot_outcome.done ? world.frames === old(world.frames) + 1 &amp;&amp; world.sent_slot === old(held) &amp;&amp; world.sent_length === length &amp;&amp; !world.lent : world.frames === old(world.frames) &amp;&amp; world.sent_slot === old(world.sent_slot) &amp;&amp; world.sent_length === old(world.sent_length) &amp;&amp; world.lent === old(world.lent)"/>
+  </sce:operation>
+  <sce:operation name="abort" result="enum:slot_outcome">
+    <sce:ensure cond="result === slot_outcome.done ? old(world.lent) &amp;&amp; old(held) === old(world.lent_slot) : !(old(world.lent) &amp;&amp; old(held) === old(world.lent_slot))"/>
+    <sce:ensure cond="result === slot_outcome.done ? world.returned === old(world.returned) + 1 &amp;&amp; !world.lent : world.returned === old(world.returned) &amp;&amp; world.lent === old(world.lent)"/>
+  </sce:operation>
+</scxml>
