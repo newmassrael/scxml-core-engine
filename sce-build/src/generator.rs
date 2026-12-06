@@ -2421,6 +2421,23 @@ fn reject_links_in_unsupported_lang(
         }
     }
     if serves_links(language) {
+        // A dial is a host-run invocation of the type SCE reserves for it, which
+        // `declare_host_surfaces` marks served wherever a document asks for one.
+        // A model no entry point declared would be written as a machine that
+        // starts no dial and hands its dialer nothing, so it is refused by the
+        // dial's id instead.
+        if let Some((info, _)) = model.link_dials().find(|(info, _)| !info.host_served) {
+            return Err(GenerateError::unsupported_at(
+                format!(
+                    "<invoke type=\"{}\" id=\"{}\"> is a dial no host serves: the model was \
+                     written without `host_processor_analyzer::declare_host_surfaces`, which \
+                     serves every dial a document asks for (docs/adr/0111, D1)",
+                    crate::forge::link_dial::LINK_DIAL_TYPE,
+                    info.base.invoke_id,
+                ),
+                info.base.source_location.clone(),
+            ));
+        }
         return Ok(());
     }
     let Some(first) = model.link_kinds.first() else {
