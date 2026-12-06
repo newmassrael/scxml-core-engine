@@ -1654,8 +1654,60 @@
           ],
           "needed": [
             {
-              "without": "InactiveBeforeAndAfter"
+              "without": "InactiveBeforeAndAfter",
+              "subset": [
+                "TypedActive",
+                "TypedRecorded",
+                "TypedData",
+                "TypedInternalQueue",
+                "TypedExternalQueue",
+                "TypedDelayed",
+                "TypedCurrentEvent",
+                "TypedPhase",
+                "TypedExited",
+                "TypedFired",
+                "TypedEntered",
+                "TypedCalled",
+                "TypedArrived",
+                "TypedOutcome",
+                "TypedInvoking",
+                "TypedServices",
+                "DelayedBound",
+                "OneChildOfCompound",
+                "EveryChildOfParallel",
+                "AncestorsClosed",
+                "NoPseudoState",
+                "ChildrenExitFirst",
+                "ParentsEnterFirst"
+              ]
             }
+          ],
+          "subset": [
+            "TypedActive",
+            "TypedRecorded",
+            "TypedData",
+            "TypedInternalQueue",
+            "TypedExternalQueue",
+            "TypedDelayed",
+            "TypedCurrentEvent",
+            "TypedPhase",
+            "TypedExited",
+            "TypedFired",
+            "TypedEntered",
+            "TypedCalled",
+            "TypedArrived",
+            "TypedOutcome",
+            "TypedInvoking",
+            "TypedServices",
+            "DelayedBound",
+            "InactiveBeforeAndAfter",
+            "OneChildOfScxml",
+            "OneChildOfCompound",
+            "EveryChildOfParallel",
+            "AncestorsClosed",
+            "NoPseudoState",
+            "ChildrenExitFirst",
+            "ParentsEnterFirst"
           ]
         }
       ],
