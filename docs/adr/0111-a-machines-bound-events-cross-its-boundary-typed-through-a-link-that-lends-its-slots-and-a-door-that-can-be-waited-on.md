@@ -1026,3 +1026,49 @@ open. Each decision is recorded here, and D3 and that amendment are read with th
     the model having no closed delivery that is not yet told; and the model has no `end_delivery` of a session's
     kind. Each waits on the model's next change.
   - Then step 3a.
+
+## Amendment, 2026-12-06: a machine dials, and keeps the table of its links
+
+Order step 3a, D1 as amended 2026-11-28, is written in Rust and C11 over the loopback fixtures of
+`tests/forge/conformance/link_events/` (`link_events_dialer`, which imports `link_events_dialed` and
+`link_events_datagram`). Writing it decided what D1 left open. Each decision is recorded here, and D1 is read with
+them. Nothing of step 4 is written.
+
+- **The records are the link library's.** `sce:std/link/opened.scxml` (the instance's handle, its limits, `streamed`
+  and `reliable`), `dial_failed.scxml` and `dial_cause.scxml` (why a dial failed and whether it may be tried
+  again) are added; the link trees generate `slot_index`, which `opened` names as a sibling. A link declares the
+  bound of a machine's table of it, `<sce:instances capacity>`, and the event the host's own open posts,
+  `<sce:opened event>`. A statechart's `<sce:import kind="link">` is a table kind and `link:<alias>` the type of its
+  handle. A lane with no link table (Go, Kotlin, Python, Swift, C++) refuses a dial by name, under
+  `validation/link-dial-invoke`.
+- **An instance enters the table in two ways, and both mint its handle there.** A dial's one accepted completion, or
+  the host's own open of an instance. A completion the token check refuses (after a cancel, a deadline or a restart, or
+  a second one) mints nothing and hands the instance back to the host. A dial's deadline, a failure the dialer
+  reports and a table with no free entry each end the dial with `dial_failed`; a full table is `resources`, which
+  may be tried again, and its instance is handed back. A record's generation crosses as the text of its decimal
+  digits, so a 64-bit generation is never rounded.
+- **A handle is claimed by the token of the event that carries it.** The handle event is the instance's first. If
+  the macrostep that takes it selects no transition, the only copy of the handle is gone: the engine closes the
+  instance (`unclaimed`), tells its dialer to close what it opened, posts the link's `closed` and reports
+  `link/unclaimed` at the slot. A handle event that cannot be queued is unclaimed at once.
+- **A host cannot end a dial as it ends other work.** A dial ends by its completion, its failure, its deadline or its
+  cancel; the host's general ending of a host-run invocation refuses one.
+- **A saved state holds each entry's generation and whether it was open, never an instance.** The member `links`
+  of a format-4 session holds them by the alias of each link, an addition the `pre-release` format took without a
+  format step. A restore closes every entry that was open, its generation advanced so each saved handle that named it
+  is stale, and posts `closed` (`restored`) behind the saved queue. A dial running at the save starts again,
+  restarted, under the identity it had; it is not told it was interrupted, a dial having no effect a second attempt
+  repeats.
+- **The steps are told and judged.** Each step of a table is a `LinkStep` told to the contract observer and written
+  by `Tracing` into the run trace's `handles` (version 3) as an op: `start-dial`, `end-dial`, `complete-dial`,
+  `host-open`, `host-close`, `claim` and `unclaim`. The traces manifest's `links` names a recorded run, the
+  tables `LinkChannel.tla`'s steps are taken of, the invariants and the altered runs; a step of another model is a
+  stutter, so a refusal names its own step. `tests/forge_link_dials.rs` holds its run byte for byte to
+  `LinkChannel.dials.rust.json`; a restored run is a new trace.
+- **In C11 the machine serves dials itself.** `sce:link-dial` is served by the machine while any dialer is
+  registered, not through the registry of host invokers, so installing or restoring the registry cannot replace it.
+  Claims are tracked by token in the machine's struct and settled when its event ends. A host registers its dialers
+  again after a restore, before the first step, the restore making the machine anew. A C11 table tells no steps, and
+  a report goes through the contract seam (`SCE_CONTRACT_LINK_UNCLAIMED`). A machine with no host invokers counts the
+  tokens of its handle events itself, saved as `hostinvoketoken`.
+- **What remains.** Step 4.
