@@ -479,6 +479,17 @@ pub fn declare_host_surfaces(
     {
         served_invoke_types.push(crate::forge::seam_call::SEAM_INVOKE_TYPE.to_string());
     }
+    // docs/adr/0111, D1: a dial is a host-run invocation of a type SCE reserves
+    // and the host serves through a registration of its own per link kind, so a
+    // document that asks for one needs no declaration, and none can name the
+    // type.
+    if model.link_dials().next().is_some()
+        && !served_invoke_types
+            .iter()
+            .any(|served| served == crate::forge::link_dial::LINK_DIAL_TYPE)
+    {
+        served_invoke_types.push(crate::forge::link_dial::LINK_DIAL_TYPE.to_string());
+    }
     let invoke_types = served_invoke_types.as_slice();
     // docs/adr/0170, the amendment of order step 6, items 5, 6 and 8: a call of
     // a seam whose result breaks a clause the call checks, or comes later than

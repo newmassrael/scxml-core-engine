@@ -1202,19 +1202,36 @@ fn enforce_static_datamodel(
             // event. It starts naming no entry, so it takes no initial value of
             // the document's, no other source and no bound, and the host
             // hands it in no input.
-            let handle_type = crate::sce_attr::read(&node, "type")
-                .map(str::trim)
-                .filter(|written| written.starts_with(crate::model::HOST_HANDLE_TYPE_PREFIX));
+            let handle_type =
+                crate::sce_attr::read(&node, "type")
+                    .map(str::trim)
+                    .filter(|written| {
+                        written.starts_with(crate::model::HOST_HANDLE_TYPE_PREFIX)
+                            || written.starts_with(crate::model::LINK_TYPE_PREFIX)
+                    });
             if let Some(handle_type) = handle_type {
                 const HANDLE: &str = "a host handle's variable starts naming no entry and \
                                       holds only an index the host took and told the machine of \
                                       in an event: it takes no expr, no sce:from, no bound, no \
                                       <sce:set> and no in-line content, and is no input \
                                       (docs/adr/0111, D3)";
+                // docs/adr/0111, D1: a variable of a link's handle type holds the
+                // handle the machine's link table minted for an instance and told
+                // the machine of in an event, under the same rules.
+                const LINK: &str = "a link's handle variable starts naming no instance and \
+                                    holds only a handle the machine's link table minted and \
+                                    told it of in an event: it takes no expr, no sce:from, no \
+                                    bound, no <sce:set> and no in-line content, and is no input \
+                                    (docs/adr/0111, D1)";
+                let rule = if handle_type.starts_with(crate::model::LINK_TYPE_PREFIX) {
+                    LINK
+                } else {
+                    HANDLE
+                };
                 if let Some(written) = attribute_as_written(&node, "expr") {
                     return Err(refused(
                         format!("expr=\"{written}\""),
-                        HANDLE,
+                        rule,
                         &node,
                         (!written.is_empty()).then(|| written.to_string()),
                     ));
@@ -1225,7 +1242,7 @@ fn enforce_static_datamodel(
                     {
                         return Err(refused(
                             format!("sce:{attribute}=\"{written}\""),
-                            HANDLE,
+                            rule,
                             &node,
                             (!written.is_empty()).then(|| written.to_string()),
                         ));
@@ -1234,7 +1251,7 @@ fn enforce_static_datamodel(
                 if input {
                     return Err(refused(
                         "sce:direction=\"in\"".to_string(),
-                        HANDLE,
+                        rule,
                         &node,
                         Some("in".to_string()),
                     ));
@@ -1247,7 +1264,7 @@ fn enforce_static_datamodel(
                 if builds || !character_data(&node).trim().is_empty() {
                     return Err(refused(
                         format!("<data id=\"{id}\" sce:type=\"{handle_type}\"> with content"),
-                        HANDLE,
+                        rule,
                         &node,
                         Some(name.to_string()),
                     ));
@@ -4001,6 +4018,10 @@ impl SCXMLParser {
         // machine keeps for it, each a table of the machine's door. Read
         // before the datamodel, whose `handle:<kind>` variables name them.
         self.parse_sce_host_handles(&root, &mut model, diag_label)?;
+        // docs/adr/0111, D1: a document that imports a link imports the records
+        // its table is typed by, whether its text does or not, before the
+        // datamodel, whose `link:<alias>` variables are held in one of them.
+        crate::forge::link_dial::derive_imports(&mut model);
 
         // Parse datamodel
         self.parse_datamodel(&root, &mut model, diag_label)?;
@@ -4205,6 +4226,12 @@ impl SCXMLParser {
             // standard library gives them, under each end event's own name
             // (docs/adr/0111, D3), before anything reads the event map.
             crate::forge::host_handle::type_ends(&mut model, diag_label)?;
+            // The links the document imports, each a table of instances the
+            // machine keeps, and the dials it asks for, judged against them; the
+            // events of each table bound to the records they carry before
+            // anything reads the event map (docs/adr/0111, D1).
+            crate::forge::link_dial::read_kinds(&mut model, dir, diag_label)?;
+            crate::forge::link_dial::resolve(&mut model, diag_label)?;
             // Each record with the scope its own document names types in, so a
             // place inside a record a field holds is typed at any depth
             // (docs/adr/0086, section 6.2). The marks of every record it reaches
@@ -4364,6 +4391,7 @@ impl SCXMLParser {
         // by every route that parses a document, whether its imports resolve
         // or not.
         crate::forge::host_handle::check(&model, diag_label)?;
+        crate::forge::link_dial::check(&model, diag_label)?;
 
         // SCE Accepted Subset §2.15 — under `datamodel="sce-static"` every
         // expression is judged against the typed scope here, after the
@@ -4586,6 +4614,63 @@ impl SCXMLParser {
                 text.strip_prefix(crate::model::HOST_HANDLE_TYPE_PREFIX)
                     .map(|kind| (text, kind))
             });
+        // docs/adr/0111, D1: `link:<alias>` is the handle of an instance of the
+        // link the document imports as `alias`, held in the record a host
+        // handle's index is held in and starting as the same index, which names
+        // no instance.
+        let link = crate::sce_attr::read(data, "type")
+            .filter(|_| model.datamodel == Datamodel::SceStatic)
+            .map(str::trim)
+            .and_then(|text| {
+                text.strip_prefix(crate::model::LINK_TYPE_PREFIX)
+                    .map(|alias| (text, alias))
+            });
+        let link_record = match link {
+            Some((written, alias)) => {
+                let refused = |rule: String| {
+                    crate::forge::parser::located(
+                        data,
+                        source_name,
+                        crate::scxml_semantic::ScxmlSemanticError::StaticDatamodelRule {
+                            construct: element.clone(),
+                            datamodel: model.datamodel.as_str().to_string(),
+                            rule,
+                            state: String::new(),
+                            observed: Some(written.to_string()),
+                        },
+                    )
+                };
+                let imported: Vec<&str> = model
+                    .forge_imports
+                    .iter()
+                    .filter(|import| import.kind == crate::forge::model::ForgeKind::Link)
+                    .map(|import| import.alias.as_str())
+                    .collect();
+                if !imported.contains(&alias) {
+                    return Err(refused(format!(
+                        "the type link:<alias> names a link this document imports, and '{alias}' \
+                         names none; {} (docs/adr/0111, D1)",
+                        if imported.is_empty() {
+                            "it imports none".to_string()
+                        } else {
+                            format!("it imports {}", imported.join(", "))
+                        }
+                    )));
+                }
+                let record = model
+                    .host_handle_record(crate::model::SLOT_INDEX_SRC)
+                    .ok_or_else(|| {
+                        refused(format!(
+                            "the document imports no record {} for the handle to be held in",
+                            crate::model::SLOT_INDEX_SRC
+                        ))
+                    })?;
+                Some(crate::forge::model::AlgorithmValueType::Record {
+                    alias: record.to_string(),
+                })
+            }
+            None => None,
+        };
         let value_type = match host_handle {
             Some((written, kind)) => {
                 let refused = |detail: String| {
@@ -4627,6 +4712,7 @@ impl SCXMLParser {
                     alias: alias.to_string(),
                 })
             }
+            None if link_record.is_some() => link_record,
             None => crate::sce_attr::read(data, "type")
                 .filter(|_| model.datamodel == Datamodel::SceStatic)
                 .map(|text| {
@@ -4665,7 +4751,7 @@ impl SCXMLParser {
                             | crate::forge::model::AlgorithmValueType::Inductive { .. }
                     )
             });
-        let record_fields = if host_handle.is_some() {
+        let record_fields = if host_handle.is_some() || link.is_some() {
             crate::model::HOST_HANDLE_NO_ENTRY
                 .iter()
                 .map(|(name, expr)| crate::forge::model::RecordFieldInit {
@@ -4751,6 +4837,7 @@ impl SCXMLParser {
             from_deployment,
             from_journal,
             host_handle: host_handle.map(|(_, kind)| kind.to_string()),
+            link: link.map(|(_, alias)| alias.to_string()),
             // The analyzer names readers, once it knows which variables
             // have one (`reader_names::assign`).
             reader: None,
@@ -6582,6 +6669,10 @@ impl SCXMLParser {
         // an operation of an imported seam, its shape judged here where it is
         // written; what it names is judged where the imports resolve.
         let seam_call = crate::forge::seam_call::read(elem, &invoke_type, source_name)?;
+        // docs/adr/0111, D1: a dial of an imported link, its shape judged here
+        // where it is written; the link it names is judged where the imports
+        // resolve.
+        let link_dial = crate::forge::link_dial::read(elem, &invoke_type, source_name)?;
 
         // SCE Mesh §9.5: <invoke type="sce:mesh-rpc"> — short-lived RPC
         // layered on W3C invoke lifecycle. Parsed through a dedicated
@@ -7106,6 +7197,7 @@ impl SCXMLParser {
                         })
                     }),
                 seam_call: seam_call.map(Box::new),
+                link_dial: link_dial.map(Box::new),
                 // What lowering fills in, for a document that has it lowered.
                 ..UnsupportedInvokeInfo::default()
             })));

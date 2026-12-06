@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that dials the links it imports (docs/adr/0111, D1, as amended
+  2026-12-06): link_events_dialed, a stream, and link_events_datagram.
+
+    * `dial` asks for one instance of the stream at one locator, within
+      `dial_ms`; its completion keeps the handle in `peer` and counts in
+      `opened`, its failure counts in `failures`, and a failure the locator may
+      recover from also in `retriable`;
+    * `cancel` leaves the dial, which cancels it;
+    * `walk` walks two locators of two kinds, a datagram first, then a stream:
+      a datagram's handle is kept in `spare`, and a failure of the first moves
+      on to the second;
+    * `careless` asks for a dial whose completion no transition takes, so its
+      instance is closed unclaimed;
+    * the host's own open of a stream (`dialed.opened`) is kept in `peer` and
+      counted in `opened`;
+    * a close of either kind is counted in `closes`, and one the engine made
+      for an instance no transition took in `unclaimed`, or for one a restore
+      did not reopen in `restored`.
+
+  Each event of a link's table carries a record of sce:std/link/, which the text
+  does not import; it imports the enum of a close's reason to compare it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_dialer" initial="idle">
+  <sce:import kind="link" src="link_events_dialed.scxml" as="dialed"/>
+  <sce:import kind="link" src="link_events_datagram.scxml" as="datagram"/>
+  <sce:import kind="enum" src="sce:std/link/close_reason.scxml" as="close_reason"/>
+  <datamodel>
+    <data id="peer" sce:type="link:dialed"/>
+    <data id="spare" sce:type="link:datagram"/>
+    <data id="dial_ms" sce:type="uint32" expr="50"/>
+    <data id="opened" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="failures" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="retriable" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="closes" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="unclaimed" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="restored" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="running" initial="idle">
+    <transition event="dialed.opened" type="internal">
+      <assign location="peer" expr="_event.data.link"/>
+      <assign location="opened" expr="opened + 1"/>
+    </transition>
+    <!-- A transition's _event.data is the record of the one event it is on, so
+         each link's closed is taken by transitions of its own. -->
+    <transition event="dialed.closed" cond="_event.data.reason === close_reason.unclaimed" type="internal">
+      <assign location="closes" expr="closes + 1"/>
+      <assign location="unclaimed" expr="unclaimed + 1"/>
+    </transition>
+    <transition event="dialed.closed" cond="_event.data.reason === close_reason.restored" type="internal">
+      <assign location="closes" expr="closes + 1"/>
+      <assign location="restored" expr="restored + 1"/>
+    </transition>
+    <transition event="dialed.closed" type="internal">
+      <assign location="closes" expr="closes + 1"/>
+    </transition>
+    <transition event="datagram.closed" cond="_event.data.reason === close_reason.unclaimed" type="internal">
+      <assign location="closes" expr="closes + 1"/>
+      <assign location="unclaimed" expr="unclaimed + 1"/>
+    </transition>
+    <transition event="datagram.closed" cond="_event.data.reason === close_reason.restored" type="internal">
+      <assign location="closes" expr="closes + 1"/>
+      <assign location="restored" expr="restored + 1"/>
+    </transition>
+    <transition event="datagram.closed" type="internal">
+      <assign location="closes" expr="closes + 1"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+    <state id="idle">
+      <transition event="dial" target="dialing"/>
+      <transition event="walk" target="walk_datagram"/>
+      <transition event="careless" target="careless"/>
+    </state>
+    <state id="dialing">
+      <invoke type="sce:link-dial" id="dial" sce:link="dialed">
+        <param name="locator" expr="'tcp/127.0.0.1:7447'"/>
+        <param name="_sce_deadline_ms" expr="dial_ms"/>
+      </invoke>
+      <transition event="done.invoke.dial" target="idle">
+        <assign location="peer" expr="_event.data.link"/>
+        <assign location="opened" expr="opened + 1"/>
+      </transition>
+      <transition event="error.invoke.dial" cond="_event.data.retriable" target="idle">
+        <assign location="failures" expr="failures + 1"/>
+        <assign location="retriable" expr="retriable + 1"/>
+      </transition>
+      <transition event="error.invoke.dial" target="idle">
+        <assign location="failures" expr="failures + 1"/>
+      </transition>
+      <transition event="cancel" target="idle"/>
+    </state>
+    <state id="walk_datagram">
+      <invoke type="sce:link-dial" id="first" sce:link="datagram">
+        <param name="locator" expr="'udp/127.0.0.1:7447'"/>
+      </invoke>
+      <transition event="done.invoke.first" target="walk_stream">
+        <assign location="spare" expr="_event.data.link"/>
+        <assign location="opened" expr="opened + 1"/>
+      </transition>
+      <transition event="error.invoke.first" target="walk_stream">
+        <assign location="failures" expr="failures + 1"/>
+      </transition>
+    </state>
+    <state id="walk_stream">
+      <invoke type="sce:link-dial" id="second" sce:link="dialed">
+        <param name="locator" expr="'tcp/127.0.0.1:7448'"/>
+      </invoke>
+      <transition event="done.invoke.second" target="idle">
+        <assign location="peer" expr="_event.data.link"/>
+        <assign location="opened" expr="opened + 1"/>
+      </transition>
+      <transition event="error.invoke.second" target="idle">
+        <assign location="failures" expr="failures + 1"/>
+      </transition>
+    </state>
+    <state id="careless">
+      <invoke type="sce:link-dial" id="unheeded" sce:link="dialed">
+        <param name="locator" expr="'tcp/127.0.0.1:7449'"/>
+      </invoke>
+      <transition event="error.invoke.unheeded" target="idle">
+        <assign location="failures" expr="failures + 1"/>
+      </transition>
+      <transition event="back" target="idle"/>
+    </state>
+  </state>
+  <final id="stopped"/>
+</scxml>

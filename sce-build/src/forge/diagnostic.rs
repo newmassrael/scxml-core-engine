@@ -4608,6 +4608,9 @@ pub enum DiagnosticCode {
     /// See [`ValidationError::HostHandleType`].
     #[serde(rename = "validation/host-handle-type")]
     ValidationHostHandleType,
+    /// See [`ValidationError::LinkDialInvoke`].
+    #[serde(rename = "validation/link-dial-invoke")]
+    ValidationLinkDialInvoke,
 }
 
 /// Canonical enumeration of every `DiagnosticCode` variant.
@@ -5463,6 +5466,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // ── docs/adr/0111, D3: the door's host handles ──
         ValidationHostHandleScope,
         ValidationHostHandleType,
+        // ── docs/adr/0111, D1: a dial a machine asks for ──
+        ValidationLinkDialInvoke,
     ]
 };
 
@@ -5737,6 +5742,7 @@ impl DiagnosticCode {
             | ValidationMigrationShapeUnreadable
             | ValidationMigrationChainBroken => Some("ADR 0109 D11"),
             ValidationHostHandleScope | ValidationHostHandleType => Some("ADR 0111 D3"),
+            ValidationLinkDialInvoke => Some("ADR 0111 D1"),
             ValidationMapInWirePosition => Some("ADR 0108 D7"),
 
             // ── A value the deployment supplies (docs/adr/0109, D12) ──
@@ -7388,7 +7394,8 @@ impl DiagnosticCode {
             | ValidationSeamBelowCycle
             | ValidationMigrationChainBroken
             | ValidationHostHandleScope
-            | ValidationHostHandleType => DerivationClass::ProductOnly,
+            | ValidationHostHandleType
+            | ValidationLinkDialInvoke => DerivationClass::ProductOnly,
         }
     }
 
@@ -8227,6 +8234,7 @@ impl DiagnosticCode {
             ValidationMigrationChainBroken => "validation/migration-chain-broken",
             ValidationHostHandleScope => "validation/host-handle-scope",
             ValidationHostHandleType => "validation/host-handle-type",
+            ValidationLinkDialInvoke => "validation/link-dial-invoke",
         }
     }
 }
@@ -13931,6 +13939,21 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(written.clone()),
             fix: None,
             key_fragments: vec![construct.clone(), written.clone()],
+        },
+        // Which link a dial should name, and how its invocation should be
+        // written, are the author's to choose, so no candidate list stands as a
+        // fix.
+        ValidationError::LinkDialInvoke {
+            construct,
+            observed,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationLinkDialInvoke,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(observed.clone()),
+            fix: None,
+            key_fragments: vec![construct.clone(), observed.clone()],
         },
     }
 }
@@ -22144,6 +22167,18 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:368ceacd34110442","code":"validation/host-handle-type","stage":"validation","spec":"ADR 0111 D3","message":"<data id=\"s\">: the type names a kind of handle this document does not declare; it declares session","actual":"handle:sesion"}"#,
             ),
+            (
+                "validation/link-dial-invoke",
+                ValidationError::LinkDialInvoke {
+                    construct: "<invoke type=\"sce:link-dial\" id=\"dial\">".into(),
+                    observed: "tcp_lnk".into(),
+                    detail: "sce:link names a link this document imports, and 'tcp_lnk' names \
+                             none; it imports tcp_link"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:f220d05c6cd0e5f4","code":"validation/link-dial-invoke","stage":"validation","spec":"ADR 0111 D1","message":"<invoke type=\"sce:link-dial\" id=\"dial\">: sce:link names a link this document imports, and 'tcp_lnk' names none; it imports tcp_link; a dial is judged where it is written (docs/adr/0111, D1)","actual":"tcp_lnk"}"#,
+            ),
         ]
     }
 
@@ -25193,6 +25228,9 @@ mod tests {
             // docs/adr/0111, D3: which kind a handle is of, and which variable
             // an end names, are the author's to choose.
             | ValidationHostHandleType
+            // docs/adr/0111, D1: which link a dial names, and how it is
+            // written, are the author's to choose.
+            | ValidationLinkDialInvoke
             | AlgorithmUndeclaredIntegerFailure
             | AlgorithmRequireWithoutMayFail
             | AlgorithmInoutOnMayFail
@@ -26970,6 +27008,7 @@ mod tests {
                 // docs/adr/0111, D3
                 | ValidationHostHandleScope
                 | ValidationHostHandleType
+                | ValidationLinkDialInvoke
                 | ViewResultKeyNotUnique
                 | ViewBoundWithoutOrder
                 | ViewCycle
@@ -27007,9 +27046,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            675,
+            676,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 675 distinct variants to match the DiagnosticCode \
+             expected 676 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -28313,6 +28352,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // document is parsed, as `validation/host-handle-scope` is; no
             // scenario raises one yet.
             ValidationHostHandleType => Registered(NoAnchor::NotYetMeasured),
+            // docs/adr/0111, D1: raised on the `<invoke>` refused while the
+            // document is parsed, as `validation/host-handle-type` is; no
+            // scenario raises one yet.
+            ValidationLinkDialInvoke => Registered(NoAnchor::NotYetMeasured),
 
             // ── Registered(CoordinateNotThreaded, RaisedBeforeAnyResolvingStage) ──
             // Measured, and each here for its OWN reason.

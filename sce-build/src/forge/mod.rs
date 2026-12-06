@@ -72,6 +72,7 @@ pub mod kind_basis;
 pub mod kind_catalog;
 pub mod lift;
 pub mod limits;
+pub mod link_dial;
 pub mod manifest;
 pub(crate) mod map_searches;
 pub mod model;

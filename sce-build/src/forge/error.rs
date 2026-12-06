@@ -6770,6 +6770,21 @@ pub enum ValidationError {
         written: String,
         detail: String,
     },
+
+    /// A dial a statechart asks for that is not written as one
+    /// (docs/adr/0111, D1): an `<invoke type="sce:link-dial">` with no `id`,
+    /// with no `sce:link` or one that names no imported link, with no
+    /// `locator` or with two, or that writes what a dial does not take (a
+    /// `src`, a `typeexpr`, a `namelist`, a `<content>`, ...), and an
+    /// `sce:link` on an invocation of another type. `construct` is the
+    /// invocation as written, `observed` the token the refusal is about, and
+    /// `detail` the rule it breaks. Wire code: `validation/link-dial-invoke`.
+    #[error("{construct}: {detail}; a dial is judged where it is written (docs/adr/0111, D1)")]
+    LinkDialInvoke {
+        construct: String,
+        observed: String,
+        detail: String,
+    },
 }
 
 /// [`ValidationError::ReservedCodeIdentifier`]'s message. Names the spelling

@@ -1171,6 +1171,15 @@ impl StaticTarget for JsTarget {
                 kind.kind
             ));
         }
+        // docs/adr/0111, D1: nor a table of a link's instances, which a dial's
+        // completion mints a handle in.
+        if let Some(kind) = model.link_kinds.first() {
+            return Some(format!(
+                "an <sce:import kind=\"link\" as=\"{}\">, whose table of instances the \
+                 Interpreter keeps none of",
+                kind.alias
+            ));
+        }
         let blocks = model.content_blocks();
         for state in model.states.values() {
             for invoke in &state.invokes {

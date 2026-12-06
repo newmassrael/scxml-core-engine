@@ -12517,7 +12517,81 @@ A variable holds a handle's index by the type `handle:<kind>`:
   to a handle variable of one kind from a handle variable of another, or from
   `_event.data.handle` of another kind's end event.
 
-## Appendix — `DiagnosticCode` index (675 codes)
+### §2.26 The instances of a link a machine keeps — `<sce:import kind="link">` (ADR 0111)
+
+A statechart under `datamodel="sce-static"` that imports a link keeps a table of
+the link's instances, of the size the link declares:
+
+```xml
+<scxml sce:kind="link" name="session_link" ...>
+  ...
+  <sce:instances capacity="4"/>
+  <sce:opened event="session.opened"/>
+  <sce:closed event="session.closed"/>
+</scxml>
+```
+
+`<sce:instances capacity>` is the table's bound, a positive number;
+`<sce:opened event>` is the event the host's own open of an instance posts, and
+`<sce:closed event>` the event an instance's close posts. The document imports
+`sce:std/collection/slot_index.scxml`, `sce:std/link/opened.scxml`,
+`sce:std/link/dial_failed.scxml` and `sce:std/link/closed.scxml` whether its
+text does or not.
+
+A variable holds a handle of an instance by the type `link:<alias>`, and the
+machine asks the host to reach one locator by a dial:
+
+```xml
+<data id="peer" sce:type="link:session_link"/>
+...
+<invoke type="sce:link-dial" id="dial" sce:link="session_link">
+  <param name="locator" expr="next_locator"/>
+  <param name="_sce_deadline_ms" expr="dial_ms"/>
+</invoke>
+<transition event="done.invoke.dial" target="connected">
+  <assign location="peer" expr="_event.data.link"/>
+</transition>
+<transition event="error.invoke.dial" cond="_event.data.retriable" target="backoff"/>
+```
+
+- A handle variable's value is the record `slot_index`, and it starts as the
+  handle no instance has (`slot` 0, `generation` 18446744073709551615): it
+  takes no `expr`, no `sce:from`, no bound, no `<sce:set>` and no in-line
+  content, and is no input. It is written whole, from a handle variable of its
+  link or from the `_event.data.link` of an event that carries a handle of its
+  link, and from nothing else.
+- A dial's `done.invoke.<id>` carries the record `opened`: the instance's
+  handle (`link`), its `slot_length` and `frame_limit`, and whether its
+  transport is `streamed` and `reliable`. Its `error.invoke.<id>` carries the
+  record `dial_failed`: a `cause` of the enum `sce:std/link/dial_cause.scxml`
+  and whether the locator is `retriable`, the deadline's failure among them
+  (`deadline`, retriable). The host's own open posts the link's `opened` with
+  the record `opened`, and a close posts its `closed` with the record
+  `closed`.
+- A dial's completion that no transition takes closes the instance and posts
+  its `closed` with the reason `unclaimed`; a saved state holds each entry's
+  generation and whether it was open, and a restore posts `closed` with the
+  reason `restored` for each entry it held open, behind the saved queue.
+- **Accepted** on the Rust and C11 backends, whose runtime keeps the table.
+  **Refused by name** on every other backend, on a no_std Rust machine and on
+  the Interpreter: `generate/unsupported-feature`. A machine that imports a link
+  is printed over its tables, never as a compiled body.
+
+- **Validation**: a link under any other data model, a `link:<alias>` that
+  names no imported link, a handle variable with a value or a source of the
+  document's, an `<assign>` to a field of a handle variable, an `<assign>` to a
+  handle variable from anything but a handle of its link, and an `<assign>` of
+  a link's `_event.data.link` to a variable of any other type, are
+  `scxml/static-datamodel-rule`. A link that declares no `<sce:instances>` is
+  `validation/missing-element` at the import; an event two kinds post, or a
+  kind and a host handle's end, is `validation/duplicate-id`.
+  `validation/link-dial-invoke` refuses a dial with no `id`, with no `sce:link`
+  or one that names no imported link, with no `locator` or two, or that writes
+  a `src`, a `srcexpr`, a `typeexpr`, an `idlocation`, a `namelist`, an
+  `autoforward`, a `sce:result`, a `<content>` or a `<finalize>`; and a
+  `sce:link` on an invocation of another type.
+
+## Appendix — `DiagnosticCode` index (676 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12706,6 +12780,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/migration-chain-broken` | Validation |
 | `validation/host-handle-scope` | Validation |
 | `validation/host-handle-type` | Validation |
+| `validation/link-dial-invoke` | Validation |
 | `mesh/event-schema-mismatch` | Validation |
 | `algorithm/local-shadows-param` | Validation |
 | `algorithm/lvalue-unsupported` | Validation |

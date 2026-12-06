@@ -6621,8 +6621,11 @@ pub fn build_rust_event_payload(
         // An end of a host handle has none either: the door's table makes it,
         // once, and a second producer could tell the machine of an end the
         // table never made (docs/adr/0111, D3).
+        // An event of a link's table has none either: the table posts it, once,
+        // for an instance it minted or closed (docs/adr/0111, D1).
         let injectable = !crate::forge::typed_invoke::is_completion_binding(event)
-            && model.host_handle_ended_by(event).is_none();
+            && model.host_handle_ended_by(event).is_none()
+            && !model.is_link_table_event(event);
         let doc = format!(
             "    /// Typed `_event.data` inject for `{event}`.\n    \
 /// Binds the event name and payload variant in one call (name\u{2194}type\n    \
@@ -8481,6 +8484,11 @@ SCE_SM_FN static bool {wire_fn}(const {struct_name} *payload, char *out, size_t 
         // second producer could tell the machine of an end the table never
         // made (docs/adr/0111, D3).
         if model.host_handle_ended_by(event).is_some() {
+            continue;
+        }
+        // Nor an event of a link's table, which the table posts, once, for an
+        // instance it minted or closed (docs/adr/0111, D1).
+        if model.is_link_table_event(event) {
             continue;
         }
         // Per-event typed inject entry: binds the event enum, the tag, and

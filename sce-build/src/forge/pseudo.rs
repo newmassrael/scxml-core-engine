@@ -3620,6 +3620,14 @@ fn render_variable_body(v: &crate::model::Variable, out: &mut Out<'_>) {
             " sce-type {}",
             text(&format!("{}{kind}", crate::model::HOST_HANDLE_TYPE_PREFIX))
         );
+    } else if let Some(alias) = &v.link {
+        // A link's handle variable, `link:<alias>` (docs/adr/0111, D1), the
+        // same way.
+        let _ = write!(
+            line,
+            " sce-type {}",
+            text(&format!("{}{alias}", crate::model::LINK_TYPE_PREFIX))
+        );
     } else if let Some(t) = &v.value_type {
         let _ = write!(
             line,
@@ -3659,7 +3667,7 @@ fn render_variable_body(v: &crate::model::Variable, out: &mut Out<'_>) {
     out.line_of(vec![Part::Word(Word::Data), Part::Text(line)]);
     // A record variable is built whole, one nested `<field> = <expr>` line
     // per field — the lines an algorithm's record local nests.
-    if !v.record_fields.is_empty() && v.host_handle.is_none() {
+    if !v.record_fields.is_empty() && v.host_handle.is_none() && v.link.is_none() {
         out.nested(|out| {
             for f in &v.record_fields {
                 out.line(&format!("{} = {}", text(&f.name), text(&f.expr)));

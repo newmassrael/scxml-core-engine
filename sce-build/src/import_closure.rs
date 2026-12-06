@@ -929,6 +929,33 @@ fn statechart_references(text: &str) -> Vec<Reference> {
             });
         }
     }
+    // docs/adr/0111, D1: an import of a link reads the records its table's
+    // handles and events are typed by, imported by the document's parse where
+    // its text does not import them (`crate::forge::link_dial::derive_imports`).
+    if let Some(imported) = document.root_element().children().find(|node| {
+        node.tag_name().name() == "import"
+            && node.tag_name().namespace() == Some(crate::template::SCE_EXT_NS)
+            && node.attribute("kind") == Some("link")
+    }) {
+        let line = Some(document.text_pos_at(imported.range().start).row);
+        for src in [
+            crate::model::SLOT_INDEX_SRC,
+            crate::model::LINK_OPENED_SRC,
+            crate::model::LINK_DIAL_FAILED_SRC,
+            crate::model::LINK_CLOSED_SRC,
+        ] {
+            if found.iter().any(|r| r.by == By::Import && r.src == src) {
+                continue;
+            }
+            found.push(Reference {
+                src: src.to_string(),
+                line,
+                by: By::Import,
+                read: None,
+                arguments: Arguments::default(),
+            });
+        }
+    }
     found
 }
 

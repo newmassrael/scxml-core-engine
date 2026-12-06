@@ -42,30 +42,39 @@ pub fn derive_imports(model: &mut SCXMLModel) {
         return;
     }
     for (src, name) in DERIVED_ALIASES {
-        if model.host_handle_record(src).is_some() {
-            continue;
-        }
-        let taken = |alias: &str| model.forge_imports.iter().any(|i| i.alias == alias);
-        let mut alias = name.to_string();
-        let mut n = 2;
-        while taken(&alias) {
-            alias = format!("{name}_{n}");
-            n += 1;
-        }
-        model.forge_imports.push(ForgeImport {
-            src: src.to_string(),
-            kind: ForgeKind::EventSchema,
-            alias,
-            member: None,
-            // Written by no element of the document, so no line places it.
-            line: None,
-            embed_dispatch: None,
-            flag_binds: Vec::new(),
-            arguments: Default::default(),
-            presence: None,
-            requires: None,
-        });
+        derive_import(model, src, name);
     }
+}
+
+/// Import the standard record `src` into `model` where its text does not: under
+/// `name`, or `name` with the first `_<n>` (from 2) no other import of the
+/// document is aliased by. A document that imports `src` already keeps its own
+/// import. Shared with the records a link's table is typed by
+/// (`crate::forge::link_dial::derive_imports`).
+pub(crate) fn derive_import(model: &mut SCXMLModel, src: &str, name: &str) {
+    if model.host_handle_record(src).is_some() {
+        return;
+    }
+    let taken = |alias: &str| model.forge_imports.iter().any(|i| i.alias == alias);
+    let mut alias = name.to_string();
+    let mut n = 2;
+    while taken(&alias) {
+        alias = format!("{name}_{n}");
+        n += 1;
+    }
+    model.forge_imports.push(ForgeImport {
+        src: src.to_string(),
+        kind: ForgeKind::EventSchema,
+        alias,
+        member: None,
+        // Written by no element of the document, so no line places it.
+        line: None,
+        embed_dispatch: None,
+        flag_binds: Vec::new(),
+        arguments: Default::default(),
+        presence: None,
+        requires: None,
+    });
 }
 
 /// Bind each kind's end events to the record `handle_end`, read with the
