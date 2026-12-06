@@ -8314,8 +8314,8 @@ link. A call is the
 algorithm's own free function, `SCE::Generated::<Name>::<name>(…)`, wrapped in
 `Checked::take(sce_failure_, …)` when the algorithm can fail, so a failed call
 is received as any failed operation is; the machine's header includes the
-algorithm's header, which is generated on its own (`sce_add_algorithm()` in
-CMake) and not by the machine. A list is a bounded
+algorithm's header, which is generated on its own (`sce_add_forge()` or
+`sce_add_algorithm()` in CMake) and not by the machine. A list is a bounded
 `std::vector<T>` the machine alone grows (a host reads it as
 `const std::vector<T>&`); an append checks the room first and computes its value
 into a local, so a full list or a failed value leaves it as it was and ends the

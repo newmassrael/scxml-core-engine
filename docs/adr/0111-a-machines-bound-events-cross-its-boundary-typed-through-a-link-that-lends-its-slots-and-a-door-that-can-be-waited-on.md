@@ -928,3 +928,56 @@ open. Each decision is recorded here, and D3's text above is read with them.
     the next version of the one run trace format, through the versioning D17 2c is giving it now, so there is
     one format, one reader and one judge, not a second trace.
   - Then step 3a.
+
+## Amendment, 2026-12-06: the build entry
+
+Order step 8 is written: the flags, `validate`, `--emit include`, `--check`, the interface version, `sce_add_forge`
+and the `sce-codegen-build` crate, with this repository's build scripts moved onto its steps. Writing them decided
+what D6 left open. Each decision is recorded here, and D6's text above is read with them.
+
+- **A build that watches files asks for `--reads`, not `--write-deps`.** A depfile names one target and the
+  prerequisites a make-style tool compares against it, which is what a CMake command needs. Cargo asks another
+  question: which paths to watch. `--reads <file>` answers it: the files the run read, the paths it looked for and
+  did not find, and the tools outside the program it shaped its output with. `sce-codegen-build` watches each
+  file read, and for each absent path the nearest directory above it that exists (never a root of the file system),
+  so a document put where the run looked starts the build again. A run that could not record what it read writes
+  no list; the crate then watches each document's directory and each include directory.
+- **The include form declares each unit by its path, and leaves the unit as it is.** `--emit include` writes,
+  beside each Rust unit `<unit>.rs`, a file `<unit>.include.rs` that declares it by its absolute path
+  (`#[path = "..."] pub mod <unit>;`), and leaves out the `mod.rs` and each unit's tests (`<unit>_test.rs`). A
+  machine's `<machine>_sm.rs` is declared as the compiled machines declare theirs, and its items are brought up
+  beside the declaration. D6 asked for a form without inner attributes and inner doc comments, so that
+  `include!` could take the unit itself. A unit included by its path keeps them, and with them the lint budget
+  each unit is audited for, so the form is the declaration and not a second spelling of the unit. A declaration
+  is generated code and carries the `SCE-MAP:` marker of the unit it declares, read from the unit, in the item
+  form (an outer `#[doc]` and its `//` line), which `include!` takes. The form is Rust's alone: `--emit include` with another language is a usage error. The crate asks for it by default for Rust.
+- **`--check` is the name a consumer uses for `--assert-unchanged`.** It is an alias of that global flag, and a
+  run that finds a file it would change exits 1 with `forge/generated-output-changed`, as `diff` does
+  (SCE_ERROR_CONTRACT.md §6 row 1); every other refusal keeps its own status. The run's manifest is held until the
+  tree is judged and printed only when nothing differs, so a failing check writes nothing on standard output. The
+  crate reads 0 as unchanged, 1 as changed, with the diagnostics, and anything else as a refusal.
+- **The interface version is the crate's to state.** `sce-codegen --version` prints the revision and then a line
+  `interface <n>`. That line is written by a macro of `sce-codegen-build` (`interface_line!`), which the program
+  is built with, so the program and its client state one number. The crate refuses a program that states no
+  interface, or one not in `KNOWN_INTERFACES`. The interface is 1.
+- **`validate` reads the grammar and nothing past it.** A forge document is expanded and parsed with its imports,
+  and a statechart is parsed with the include directories given. Nothing is generated or written, and a document
+  that parses exits 0. Whether a document can be generated is `check`'s question, which is unchanged.
+- **A deployment's node storage reaches a run through its deploy input.** D6 listed it among the options a
+  consumer sets. It needs no flag of its own: the deployment that declares it is the run's `--deploy`, which the
+  crate's `Generation::deploy` and `sce_codegen_generation`'s `DEPLOY` pass. The views, the owned origin and
+  `no_std` are the flags `--views`, `--owned-origin` and `--no-std`.
+- **`sce_add_forge` declares a set with its imports as one run.** Without `WITH_IMPORTS` each document is a
+  generation of its own. With it, the set is one generation, declared through `sce_codegen_generation(... DOCUMENTS
+  ... WITH_IMPORTS)`, which the module runs as `generate --with-imports`: one command, one depfile, and every
+  file the plan names. `LANGUAGE` is `c11` or `cpp`, the languages a CMake target compiles. `sce_add_algorithm`
+  is a call of it for one document in C++, and declares no command of its own.
+- **`sce_build::action::build_script` takes the crate's steps.** What Cargo is told (`build_variable`,
+  `rerun_if_changed`, `nearest_directory`), the modules a build placed (`modules_in`) and their declarations
+  (`write_module_declarations`, `ModuleDeclaration`) are the crate's, and the script's errors carry the crate's.
+  The crate depends on nothing and holds the workspace's Rust floor, so a consumer's build script compiles it
+  alone.
+- **Two consumers outside the workspace hold the entry.** `tests/install_tree_consumer` gains a probe that
+  generates a standard algorithm and the one it imports through an installed SCE's `sce_add_forge`, and
+  `tests/codegen_build_consumer` is a crate of its own workspace whose build script generates through
+  `sce-codegen-build`. `scripts/gate install-consumer` builds and runs both.
