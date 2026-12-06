@@ -36,9 +36,15 @@ add_library(SCE::forge_runtime_c ALIAS sce_forge_runtime_c)
 # Tier 1 is header-only with no link dependency and no POSIX in its
 # public headers, so naming it here costs a bare-metal consumer an
 # include path and nothing else — the freestanding policy above holds.
+# The third is the C11 runtime's root, which `sce/forge/link_batch.h` reaches
+# the generated seam `seams/generated/link_lend.h` through: the operations of
+# the lending body its pump runs (docs/adr/0170, the amendment in order step
+# 5). A header-only consumer pays an include path and nothing else unless it
+# pumps a batching link, which links a body of the seam.
 target_include_directories(sce_forge_runtime_c INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../runtime/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../runtime>
     $<INSTALL_INTERFACE:include>
 )
 

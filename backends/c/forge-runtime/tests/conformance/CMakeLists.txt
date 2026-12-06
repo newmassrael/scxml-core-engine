@@ -1033,12 +1033,17 @@ sce_codegen_generation(_LINK_EVENTS_C
 add_custom_target(generate_link_events_headers_c)
 target_sources(generate_link_events_headers_c PRIVATE ${_LINK_EVENTS_C_HEADERS})
 
-add_executable(link_events_test_c "${CMAKE_CURRENT_SOURCE_DIR}/link_events_test.c" ${_LINK_EVENTS_C_SOURCES})
+# The pump of the batching link runs the C11 runtime's lending body of the seam
+# sce:std/link/link_lend.scxml (seams/link_lend_loopback.c), whose generated
+# header sce/forge/link_batch.h includes from the runtime's root.
+add_executable(link_events_test_c "${CMAKE_CURRENT_SOURCE_DIR}/link_events_test.c" ${_LINK_EVENTS_C_SOURCES}
+    "${REPO_ROOT}/backends/c/runtime/seams/link_lend_loopback.c")
 add_dependencies(link_events_test_c generate_link_events_headers_c)
 target_include_directories(link_events_test_c PRIVATE
     "${LINK_EVENTS_C_GENERATED_DIR}"
     "${RUNTIME_INCLUDE_DIR}"
-    "${CORE_RUNTIME_INCLUDE_DIR}")
+    "${CORE_RUNTIME_INCLUDE_DIR}"
+    "${REPO_ROOT}/backends/c/runtime")
 target_compile_options(link_events_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME link_events_c COMMAND link_events_test_c)
 

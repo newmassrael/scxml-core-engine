@@ -23,6 +23,10 @@
 #include "link_events_batching_over.h"
 #include "link_events_direct.h"
 #include "link_events_pooled.h"
+#include "seams/link_lend_loopback.h"
+
+/* The seam link_lend's world calls, over the runtime's adapter to a stack. */
+SCE_LINK_LEND_WORLD_CALLS
 
 static int failures = 0;
 
@@ -236,8 +240,8 @@ static void a_send_without_a_pool_encodes_into_a_buffer(void) {
 
 /* ── A batching link (docs/adr/0111, D3 and D4) ───────────────────────── */
 
-/* A lending world: each frame it is lent goes onto its record as it lies in
- * its slot, and the world holds the slot until the test says the medium is
+/* A lending stack: each range it is lent goes onto its record as it lies in
+ * its slot, and the stack holds the slot until the test says the medium is
  * done with it. */
 typedef struct {
     frame_t sent[WIRE_FRAMES];
@@ -248,40 +252,33 @@ typedef struct {
     size_t done_count;
 } lender_t;
 
-static bool lender_ready(void *self) {
+static bool lender_accepts(void *self) {
     (void)self;
     return true;
 }
 
-static sce_link_lending_t lender_lend(void *self, sce_slot_handle_t ticket, sce_forge_link_tx_frame_t frame) {
+static LendOutcome_t lender_send(void *self, sce_slot_handle_t index, sce_forge_link_tx_frame_t range) {
     lender_t *lender = (lender_t *)self;
     frame_t *sent = &lender->sent[lender->sent_count % WIRE_FRAMES];
-    memcpy(sent->bytes, frame.data, frame.len);
-    sent->len = frame.len;
+    memcpy(sent->bytes, range.data, range.len);
+    sent->len = range.len;
     ++lender->sent_count;
-    lender->held[lender->held_count % WIRE_FRAMES] = ticket;
+    lender->held[lender->held_count % WIRE_FRAMES] = index;
     ++lender->held_count;
-    return SCE_LINK_LENDING_HELD;
+    return LEND_OUTCOME_HELD;
 }
 
-static bool lender_completed(void *self, sce_slot_handle_t *ticket) {
+static LendOutcome_t lender_finished(void *self, sce_slot_handle_t index) {
     lender_t *lender = (lender_t *)self;
-    if (lender->done_count == 0u) {
-        return false;
+    for (size_t at = 0; at < lender->done_count; ++at) {
+        if (lender->done[at].idx == index.idx) {
+            return LEND_OUTCOME_DONE;
+        }
     }
-    --lender->done_count;
-    *ticket = lender->done[lender->done_count];
-    return true;
+    return LEND_OUTCOME_HELD;
 }
 
-static const sce_link_lend_ops_t LENDER_OPS = {lender_ready, lender_lend, lender_completed};
-
-static sce_link_lender_t lender_on(lender_t *lender) {
-    sce_link_lender_t world;
-    world.ops = &LENDER_OPS;
-    world.self = lender;
-    return world;
-}
+static const sce_link_stack_ops_t LENDER_OPS = {lender_accepts, lender_send, lender_finished};
 
 /* The medium is done with every frame the world holds. */
 static void lender_finish(lender_t *lender) {
@@ -336,6 +333,8 @@ static void a_batching_instance_sends_its_batches_and_ends_by_the_host_s_close(v
     static const uint8_t higher[] = {5, 0, 1, 2, 0, 9, 4};
     static batching_t batching;
     lender_t lender;
+    link_lend_t lend;
+    link_lend_world_t world;
     link_events_frame_t header;
     link_events_query_t query;
     sce_link_instance_t instance;
@@ -365,13 +364,15 @@ static void a_batching_instance_sends_its_batches_and_ends_by_the_host_s_close(v
     CHECK(sce_link_arm(&batching.channel, instance.key, 0) == SCE_LINK_TX_OK, "the first stage arms");
     CHECK(link_events_tx_pool_over_free_count(&batching.pool) == 0u, "both slots are armed");
 
-    pumped = sce_link_pump(&instance, lender_on(&lender));
+    sce_link_lend_world_init(&world, &LENDER_OPS, &lender);
+    CHECK(link_lend_init(&lend, &world) == INIT_OUTCOME_READY, "the lending body's init is never refused");
+    pumped = sce_link_pump(&instance, &lend, &world);
     CHECK(pumped.taken == 2u && pumped.completed == 0u, "both frames are lent and held");
     CHECK(lent_is(&lender, 0, lower, sizeof lower), "the lower stage first, behind its length");
     CHECK(lent_is(&lender, 1, higher, sizeof higher), "then the higher, behind its length");
     CHECK(link_events_tx_pool_over_free_count(&batching.pool) == 0u, "a held frame keeps its slot");
     lender_finish(&lender);
-    CHECK(sce_link_pump(&instance, lender_on(&lender)).completed == 2u, "the world is done with both");
+    CHECK(sce_link_pump(&instance, &lend, &world).completed == 2u, "the world is done with both");
     CHECK(link_events_tx_pool_over_free_count(&batching.pool) == 2u, "both slots are free again");
 
     CHECK(!sce_link_close_due(&instance), "nothing asked the close yet");
@@ -404,6 +405,8 @@ static void a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_id
     static batching_t batching;
     wire_t wire;
     sce_forge_link_t driver;
+    link_lend_t lend;
+    link_lend_world_t world;
     link_events_frame_t header;
     sce_link_instance_t busy;
     sce_link_instance_t waiting;
@@ -433,7 +436,9 @@ static void a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_id
           "a stage past the link's count opens no batch");
     CHECK(sce_link_arm(&batching.channel, busy.key, 0) == SCE_LINK_TX_OK, "the first stage arms");
 
-    pumped = sce_link_pump(&busy, sce_link_copying_lender(&driver));
+    sce_link_copying_world(&world, &driver);
+    CHECK(link_lend_init(&lend, &world) == INIT_OUTCOME_READY, "the lending body's init is never refused");
+    pumped = sce_link_pump(&busy, &lend, &world);
     CHECK(pumped.taken == 1u && pumped.completed == 1u, "the copying driver is done at once");
     CHECK(sent_is(&wire, 0, lower, sizeof lower), "the frame is on the wire behind its length");
 

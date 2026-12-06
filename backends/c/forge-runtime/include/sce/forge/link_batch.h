@@ -22,10 +22,13 @@
  * at once with what it armed discarded. The host ends an instance by saying
  * so, sce_link_close; C11 has no destructor, so that call is the only end.
  *
- * The pool and the world are reached through tables of operations, the
+ * The pool and the stack are reached through tables of operations, the
  * separate-vtable shape of sce/forge/link.h: a generated link supplies the
  * table over its pool's lending form (<link>_over.h), and the storage of the
- * places, their batches and their armed slots is the caller's.
+ * places, their batches and their armed slots is the caller's. The driver is
+ * a body of the seam sce:std/link/link_lend.scxml, proved against its
+ * contracts (docs/adr/0170, the amendment in order step 5), run over struct
+ * link_lend_world, which hands each range to the deployment's stack.
  *
  * This is the behaviour docs/formal/LinkChannel.tla states.
  */
@@ -41,6 +44,10 @@
 
 #include "sce/forge/codec.h"
 #include "sce/forge/link.h"
+/* The seam sce:std/link/link_lend.scxml, generated into the C11 runtime's
+ * seams (tools/codegen/trees/runtime-c.toml): the operations of the body the
+ * pump runs and the world it runs them over. */
+#include "seams/generated/link_lend.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -157,62 +164,157 @@ typedef struct {
     bool (*complete)(void *pool, sce_slot_handle_t busy);
 } sce_link_pool_ops_t;
 
-/* What a world did with a frame it was lent. */
-typedef enum {
-    /* Sent, or copied, before `tx_lend` returned: the slot returns at once. */
-    SCE_LINK_LENDING_DONE = 0,
-    /* The world reads the frame until `tx_completed` answers its ticket. */
-    SCE_LINK_LENDING_HELD = 1,
-    /* The world did not take the frame; its slot returns to the pool. */
-    SCE_LINK_LENDING_REFUSED = 2
-} sce_link_lending_t;
-
-/* The lending transmit operation of the world below a link (docs/adr/0111,
- * D3), beside the copying `sce_forge_link_ops_t.tx`: the world is lent the
- * bytes of a slot under a ticket, the slot's handle, and says when it is done
- * with them. */
+/* The stack below a lending driver (docs/adr/0111, D3): what reads a range of
+ * a slot in place, named by the slot's handle, and says when it reads it no
+ * more. It is the world of the seam sce:std/link/link_lend.scxml as a
+ * deployment gives it; struct link_lend_world below adapts it to the seam's
+ * world, which the seam's body is proved over. */
 typedef struct {
-    /* The world can take a frame now. */
-    bool (*tx_ready)(void *self);
-    /* Send `frame`, lent under `ticket`; a held frame stays valid and
-     * unwritten until `tx_completed` answers its ticket. */
-    sce_link_lending_t (*tx_lend)(void *self, sce_slot_handle_t ticket, sce_forge_link_tx_frame_t frame);
-    /* The ticket of a held frame the world is done with, into `*ticket`. */
-    bool (*tx_completed)(void *self, sce_slot_handle_t *ticket);
-} sce_link_lend_ops_t;
+    /* The stack takes a range now; while it does not, the armed slots wait. */
+    bool (*accepts)(void *self);
+    /* Send `range`, the bytes of the slot `index` names: HELD while the stack
+     * still reads it, the range valid and unwritten until `finished` answers
+     * otherwise for `index`; DONE when it sent it and reads it no more;
+     * REFUSED when it sent nothing of it and reads it no more. */
+    LendOutcome_t (*send)(void *self, sce_slot_handle_t index, sce_forge_link_tx_frame_t range);
+    /* What the stack did with the range of `index` it answered HELD. */
+    LendOutcome_t (*finished)(void *self, sce_slot_handle_t index);
+} sce_link_stack_ops_t;
 
-/* A lending world: its operations and its state. */
-typedef struct {
-    const sce_link_lend_ops_t *ops;
-    void *self;
-} sce_link_lender_t;
+/* The world of the seam link_lend a batching link's pump runs a body of it
+ * over (docs/adr/0170, the amendment in order step 5): a stack, with the
+ * range the pump took for the body's next take, the last range the stack said
+ * it reads no more, and the slot the body returned, which the pump gives back
+ * to the pool. A range is named to the seam by its slot's index and the
+ * generation 0: this pool's handle counts no generation.
+ *
+ * transmit hands the stack the range the pump took, when the body names that
+ * range; tx_complete returns a slot only when the stack said last it is done
+ * with that range, the call's precondition, so no slot the stack still reads
+ * returns to the pool whatever a body does. A program defines the seam's
+ * world calls over it once, by SCE_LINK_LEND_WORLD_CALLS. */
+struct link_lend_world {
+    const sce_link_stack_ops_t *ops;
+    void *stack;
+    bool staged;
+    size_t staged_slot;
+    sce_forge_link_tx_frame_t staged_range;
+    bool finished;
+    size_t finished_slot;
+    bool returned;
+    size_t returned_slot;
+};
 
-static inline bool sce_link_copying_ready(void *self) {
+/* The world over the stack `stack` of the operations `ops`, holding no
+ * range. */
+static inline void sce_link_lend_world_init(link_lend_world_t *world, const sce_link_stack_ops_t *ops, void *stack) {
+    world->ops = ops;
+    world->stack = stack;
+    world->staged = false;
+    world->staged_slot = 0u;
+    world->staged_range.data = NULL;
+    world->staged_range.len = 0u;
+    world->finished = false;
+    world->finished_slot = 0u;
+    world->returned = false;
+    world->returned_slot = 0u;
+}
+
+/* The handle of a slot the stack was lent. */
+static inline sce_slot_handle_t sce_link_lent_handle(size_t slot) {
+    sce_slot_handle_t handle;
+    handle.state = SCE_SLOT_DMA_BUSY_TX;
+    handle.idx = slot;
+    return handle;
+}
+
+static inline bool sce_link_lend_world_accepts(link_lend_world_t *world) {
+    return world->ops->accepts(world->stack);
+}
+
+static inline LendOutcome_t sce_link_lend_world_transmit(link_lend_world_t *world, uint32_t slot, uint64_t generation,
+                                                         uint32_t length) {
+    LendOutcome_t outcome;
+    bool lent = world->staged && generation == 0u && world->staged_slot == (size_t)slot &&
+                world->staged_range.len == (size_t)length;
+    /* Only the range the pump took for this call is handed on, and only under
+     * its own index and length: a body that names another range is answered
+     * REFUSED, and no slot is returned for it. */
+    world->staged = false;
+    if (!lent) {
+        return LEND_OUTCOME_REFUSED;
+    }
+    outcome = world->ops->send(world->stack, sce_link_lent_handle((size_t)slot), world->staged_range);
+    if (outcome != LEND_OUTCOME_HELD) {
+        world->finished = true;
+        world->finished_slot = (size_t)slot;
+    }
+    return outcome;
+}
+
+static inline LendOutcome_t sce_link_lend_world_finished(link_lend_world_t *world, uint32_t slot, uint64_t generation) {
+    LendOutcome_t outcome;
+    if (generation != 0u) {
+        return LEND_OUTCOME_HELD;
+    }
+    outcome = world->ops->finished(world->stack, sce_link_lent_handle((size_t)slot));
+    if (outcome != LEND_OUTCOME_HELD) {
+        world->finished = true;
+        world->finished_slot = (size_t)slot;
+    }
+    return outcome;
+}
+
+static inline void sce_link_lend_world_tx_complete(link_lend_world_t *world, uint32_t slot, uint64_t generation) {
+    if (world->finished && generation == 0u && world->finished_slot == (size_t)slot) {
+        world->finished = false;
+        world->returned = true;
+        world->returned_slot = (size_t)slot;
+    }
+}
+
+/* The seam's world calls, defined over struct link_lend_world: written once
+ * in the one translation unit of a program that defines them. */
+#define SCE_LINK_LEND_WORLD_CALLS                                                                                      \
+    bool link_lend_world_accepts(link_lend_world_t *world) {                                                           \
+        return sce_link_lend_world_accepts(world);                                                                     \
+    }                                                                                                                  \
+    LendOutcome_t link_lend_world_transmit(link_lend_world_t *world, uint32_t slot, uint64_t generation,               \
+                                           uint32_t length) {                                                          \
+        return sce_link_lend_world_transmit(world, slot, generation, length);                                          \
+    }                                                                                                                  \
+    LendOutcome_t link_lend_world_finished(link_lend_world_t *world, uint32_t slot, uint64_t generation) {             \
+        return sce_link_lend_world_finished(world, slot, generation);                                                  \
+    }                                                                                                                  \
+    void link_lend_world_tx_complete(link_lend_world_t *world, uint32_t slot, uint64_t generation) {                   \
+        sce_link_lend_world_tx_complete(world, slot, generation);                                                      \
+    }
+
+static inline bool sce_link_copying_accepts(void *self) {
     (void)self;
     return true;
 }
 
-static inline sce_link_lending_t sce_link_copying_lend(void *self, sce_slot_handle_t ticket,
-                                                       sce_forge_link_tx_frame_t frame) {
+static inline LendOutcome_t sce_link_copying_send(void *self, sce_slot_handle_t index,
+                                                  sce_forge_link_tx_frame_t range) {
     sce_forge_link_t *driver = (sce_forge_link_t *)self;
-    (void)ticket;
-    return driver->ops->tx(driver->self, frame) == SCE_FORGE_LINK_OK ? SCE_LINK_LENDING_DONE : SCE_LINK_LENDING_REFUSED;
+    (void)index;
+    return driver->ops->tx(driver->self, range) == SCE_FORGE_LINK_OK ? LEND_OUTCOME_DONE : LEND_OUTCOME_REFUSED;
 }
 
-static inline bool sce_link_copying_completed(void *self, sce_slot_handle_t *ticket) {
+static inline LendOutcome_t sce_link_copying_finished(void *self, sce_slot_handle_t index) {
     (void)self;
-    (void)ticket;
-    return false;
+    (void)index;
+    return LEND_OUTCOME_DONE;
 }
 
-/* A copying driver lends as it sends: its `tx` copies what it keeps, so every
- * frame is done when `tx` returns, and one it refuses is refused. */
-static inline sce_link_lender_t sce_link_copying_lender(sce_forge_link_t *driver) {
-    static const sce_link_lend_ops_t ops = {sce_link_copying_ready, sce_link_copying_lend, sce_link_copying_completed};
-    sce_link_lender_t lender;
-    lender.ops = &ops;
-    lender.self = driver;
-    return lender;
+/* A copying driver is a stack that is done with each range when its `tx`
+ * returns: it copies what it keeps, so it holds no range, and one it refuses
+ * is refused. */
+static inline void sce_link_copying_world(link_lend_world_t *world, sce_forge_link_t *driver) {
+    static const sce_link_stack_ops_t ops = {sce_link_copying_accepts, sce_link_copying_send,
+                                             sce_link_copying_finished};
+    sce_link_lend_world_init(world, &ops, driver);
 }
 
 /* What the host states of an instance it opens (docs/adr/0111, D3, "A
@@ -802,32 +904,52 @@ static inline bool sce_link_take_next(sce_link_channel_t *channel, sce_link_key_
     return true;
 }
 
-/* The driver's turn: the slots `lender` is done with returned to the pool,
- * then the instance's armed slots taken while the world can take a frame,
- * the lowest stage first and each stage in arming order, each with its
- * prefix written in front of the frame: a streamed frame's length,
- * little-endian, in the headroom's width, which sce_link_open checked holds
- * it; none for a datagram. */
-static inline sce_link_pumped_t sce_link_pump(const sce_link_instance_t *instance, sce_link_lender_t lender) {
+/* The slot the body returned through `world`'s tx_complete, if any, back in
+ * the pool. */
+static inline void sce_link_give_back_returned(sce_link_channel_t *channel, link_lend_world_t *world) {
+    if (world->returned) {
+        world->returned = false;
+        sce_link_complete(channel, sce_link_lent_handle(world->returned_slot));
+    }
+}
+
+/* The driver's turn, `lend` a body of the seam sce:std/link/link_lend.scxml
+ * over `world`: while the body holds a range, the oldest one is asked about
+ * and its slot returned once the world reads it no more; then, while the body
+ * is ready, the instance's armed slots are taken, the lowest stage first and
+ * each stage in arming order, each with its prefix written in front of the
+ * frame (a streamed frame's length, little-endian, in the headroom's width,
+ * which sce_link_open checked holds it; none for a datagram), and each range
+ * handed to the body, which hands it to the world. */
+static inline sce_link_pumped_t sce_link_pump(const sce_link_instance_t *instance, link_lend_t *lend,
+                                              link_lend_world_t *world) {
     sce_link_pumped_t pumped = {0u, 0u, 0u};
     sce_link_channel_t *channel = instance->channel;
-    sce_slot_handle_t ticket;
     if (channel == NULL) {
         return pumped;
     }
-    while (lender.ops->tx_completed(lender.self, &ticket)) {
-        sce_link_complete(channel, ticket);
-        ++pumped.completed;
+    while (link_lend_holds(lend, world)) {
+        LendCompletionPayload_t completion = link_lend_complete(lend, world);
+        sce_link_give_back_returned(channel, world);
+        if (completion.outcome == LEND_OUTCOME_HELD) {
+            break;
+        }
+        if (completion.outcome == LEND_OUTCOME_DONE) {
+            ++pumped.completed;
+        } else {
+            ++pumped.refused;
+        }
     }
-    while (lender.ops->tx_ready(lender.self)) {
+    while (link_lend_ready(lend, world)) {
         sce_link_place_t *place = sce_link_named(channel, instance->key);
         sce_slot_handle_t armed;
-        sce_forge_link_tx_frame_t frame;
+        sce_slot_handle_t ticket;
         uint8_t prefix[8];
         size_t width;
         size_t length = 0u;
         size_t range_len = 0u;
         const uint8_t *range;
+        LendOutcome_t outcome;
         if (place == NULL || !sce_link_take_next(channel, instance->key, &armed, &length)) {
             break;
         }
@@ -840,23 +962,25 @@ static inline sce_link_pumped_t sce_link_pump(const sce_link_instance_t *instanc
             ++pumped.refused;
             continue;
         }
-        ++pumped.taken;
-        ticket = armed;
-        ticket.state = SCE_SLOT_DMA_BUSY_TX;
-        frame.data = range;
-        frame.len = range_len;
-        switch (lender.ops->tx_lend(lender.self, ticket, frame)) {
-        case SCE_LINK_LENDING_HELD:
-            break;
-        case SCE_LINK_LENDING_DONE:
-            sce_link_complete(channel, ticket);
-            ++pumped.completed;
-            break;
-        case SCE_LINK_LENDING_REFUSED:
-        default:
+        ticket = sce_link_lent_handle(armed.idx);
+        if ((uint64_t)armed.idx > UINT32_MAX || (uint64_t)range_len > UINT32_MAX) {
+            /* A range the seam cannot name is handed to no world. */
             sce_link_complete(channel, ticket);
             ++pumped.refused;
-            break;
+            continue;
+        }
+        ++pumped.taken;
+        world->staged = true;
+        world->staged_slot = armed.idx;
+        world->staged_range.data = range;
+        world->staged_range.len = range_len;
+        outcome = link_lend_take(lend, world, (uint32_t)armed.idx, 0u, (uint32_t)range_len);
+        world->staged = false;
+        sce_link_give_back_returned(channel, world);
+        if (outcome == LEND_OUTCOME_DONE) {
+            ++pumped.completed;
+        } else if (outcome == LEND_OUTCOME_REFUSED) {
+            ++pumped.refused;
         }
     }
     return pumped;
