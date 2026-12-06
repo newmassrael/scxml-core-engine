@@ -2955,7 +2955,10 @@
         "StrictTake": "TRUE",
         "OnlyLower": "TRUE",
         "ReturnOnClose": "TRUE",
-        "QuietAfterEnd": "TRUE"
+        "QuietAfterEnd": "TRUE",
+        "TokenCheck": "TRUE",
+        "UnclaimedCloses": "TRUE",
+        "RestoreCloses": "TRUE"
       },
       "runs": [
         {
@@ -3009,6 +3012,24 @@
           "expect": "violates",
           "invariant": "NoDroppedEnd",
           "against": "the assumption HostEndsExplicitly"
+        },
+        {
+          "config": "LinkChannel_without_token_check.cfg",
+          "expect": "violates",
+          "invariant": "DialAddsOnce",
+          "without": "TokenCheck"
+        },
+        {
+          "config": "LinkChannel_without_unclaimed_closes.cfg",
+          "expect": "violates",
+          "invariant": "OpenIsHeld",
+          "without": "UnclaimedCloses"
+        },
+        {
+          "config": "LinkChannel_without_restore_closes.cfg",
+          "expect": "violates",
+          "invariant": "RestoreLeavesNoneOpen",
+          "without": "RestoreCloses"
         }
       ],
       "progress": [
