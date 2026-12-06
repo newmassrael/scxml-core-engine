@@ -41,6 +41,12 @@
 //!   [`ContractObserver`] as `handle/dropped`. A value whose end had come
 //!   another way (its scope's, the machine's, the run's) is let go of when it
 //!   is dropped, and nothing is reported.
+//! - Each step a table takes is told to the same observer
+//!   ([`ContractObserver::stepped`]) as the action of `HostHandle.tla` it is,
+//!   with the handle's kind and index, so a run's trace holds the door's steps
+//!   and is judged a behaviour of that model (the Rust runtime's
+//!   `trace_port::Tracing`). The run's end is the door's step, told by the
+//!   generated door.
 //!
 //! # The door
 //!
@@ -75,7 +81,9 @@
 use core::mem::ManuallyDrop;
 
 use portable_atomic::{AtomicU32, AtomicU64, Ordering};
-use sce_contract_observer::{ContractObserver, Report, Unobserved};
+use sce_contract_observer::{
+    ContractObserver, DoorStep, EndTold, HandleOp, HandleStep, Report, Unobserved,
+};
 use sce_portable_bytes::SlotIndex;
 
 use crate::inbox::InboxInputOf;
@@ -230,6 +238,17 @@ pub struct HandleEnd {
     pub scoped: u32,
 }
 
+impl HandleEnd {
+    /// The end as a step of the door tells it.
+    pub const fn told(&self) -> EndTold {
+        EndTold {
+            released: matches!(self.event, EndEvent::Released),
+            dropped: matches!(self.how, How::Dropped),
+            scoped: self.scoped,
+        }
+    }
+}
+
 /// Where a table posts the ends it makes: the machine's inbox, through the
 /// door (docs/adr/0084, D2), each end as its kind's event.
 pub trait EndSink {
@@ -248,6 +267,10 @@ impl<T: EndSink + ?Sized> EndSink for &T {
 /// What a document declares of a kind that the table acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct KindShape {
+    /// The kind's name, as the document's `<sce:host-handle kind>` writes
+    /// it: what each step of the table told to its observer names
+    /// ([`HandleStep::kind`]).
+    pub name: &'static str,
     /// The kind names `delivery-ended`.
     pub delivery_ended: bool,
     /// The kind names a `scope`: each of its handles is taken in a handle of
@@ -537,7 +560,9 @@ impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HandleTable<'a, S, O, C
                 .compare_exchange(0, HOST_LIVE | MACHINE, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
             {
-                return Ok(self.handle_at(slot));
+                let handle = self.handle_at(slot);
+                self.stepped(HandleOp::Take { scope: None }, handle.index);
+                return Ok(handle);
             }
         }
         Err(TakeRefused::Full)
@@ -581,7 +606,14 @@ impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HandleTable<'a, S, O, C
                     )
                     .is_ok()
             {
-                return Ok(self.handle_at(slot));
+                let handle = self.handle_at(slot);
+                self.stepped(
+                    HandleOp::Take {
+                        scope: Some((at.slot, at.generation)),
+                    },
+                    handle.index,
+                );
+                return Ok(handle);
             }
             // Never named, so its generation stays.
             entry.word.store(0, Ordering::SeqCst);
@@ -612,6 +644,7 @@ impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HandleTable<'a, S, O, C
             }
         })
         .ok_or(Stale)?;
+        self.stepped(HandleOp::MachineEnd, handle);
         let scoped = self.scoped.machine_end_scope(handle);
         self.settle(handle.slot as usize, next);
         Ok(scoped)
@@ -620,6 +653,7 @@ impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HandleTable<'a, S, O, C
     /// The machine took `end` off its queue: a `released` lets go of its
     /// handle, and of every handle that ended with it.
     pub fn taken(&self, end: &HandleEnd) {
+        self.stepped(HandleOp::TakeEnd(end.told()), end.handle);
         if end.event != EndEvent::Released {
             return;
         }
@@ -678,6 +712,7 @@ impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HandleTable<'a, S, O, C
                 if self.sink.post(end).is_err() {
                     return false;
                 }
+                self.stepped(HandleOp::Flush(end.told()), end.handle);
                 if let Some((_, next)) =
                     update(&entry.word, |w| Some(closed_if_let_go(w & !posted)))
                 {
@@ -703,6 +738,16 @@ impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HandleTable<'a, S, O, C
                 self.settle(slot, next);
             }
         }
+    }
+
+    /// Tell the observer the step `op` of the handle `index`.
+    fn stepped(&self, op: HandleOp, index: SlotIndex) {
+        self.observer.stepped(DoorStep::Handle(HandleStep {
+            op,
+            kind: self.shape.name,
+            slot: index.slot,
+            generation: index.generation,
+        }));
     }
 
     /// The host value of the entry just taken at `slot`.
@@ -786,11 +831,19 @@ impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HandleTable<'a, S, O, C
         }) else {
             return EndAnswer::Ended;
         };
+        let index = self.index_at(slot);
         if host(seen) != HOST_LIVE {
+            self.stepped(HandleOp::LetGo, index);
             self.settle(slot, next);
             return EndAnswer::Ended;
         }
-        let index = self.index_at(slot);
+        self.stepped(
+            match how {
+                How::Explicit => HandleOp::Release,
+                How::Dropped => HandleOp::Drop,
+            },
+            index,
+        );
         let scoped = self.scoped.end_scope(index);
         if seen & MACHINE == 0 {
             self.settle(slot, next);
@@ -962,6 +1015,7 @@ impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HostHandle<'_, 'a, S, O
         }) else {
             return EndAnswer::Ended;
         };
+        table.stepped(HandleOp::EndDelivery, self.index);
         if !table.shape.delivery_ended || seen & MACHINE == 0 {
             return EndAnswer::Untold;
         }
@@ -1012,12 +1066,14 @@ impl<'a, S: EndSink, O: ContractObserver, C: ScopedKind> HostHandle<'_, 'a, S, O
             }
         });
         if started.is_some() {
+            self.table.stepped(HandleOp::StartRun, self.index);
             return Ok(Run {
                 table: self.table,
                 slot,
             });
         }
         if refused == RunRefused::DeliveryEnded {
+            self.table.stepped(HandleOp::RunRefused, self.index);
             self.table
                 .observer
                 .report(Report::HandleAfterDeliveryEnd, slot);
@@ -1052,6 +1108,10 @@ pub struct Run<
 
 impl<S: EndSink, O: ContractObserver, C: ScopedKind> Drop for Run<'_, '_, S, O, C> {
     fn drop(&mut self) {
+        // The host's value the run borrows holds the entry, so its generation
+        // is the handle's until the step below lets it go.
+        self.table
+            .stepped(HandleOp::FinishRun, self.table.index_at(self.slot));
         if let Some((_, next)) = update(&self.table.entries[self.slot].word, |w| {
             Some(closed_if_let_go(w - RUN))
         }) {
@@ -1166,14 +1226,17 @@ mod tests {
     const QUERY: u8 = 2;
 
     const PLAIN: KindShape = KindShape {
+        name: "session",
         delivery_ended: false,
         scoped: false,
     };
     const DELIVERING: KindShape = KindShape {
+        name: "stream",
         delivery_ended: true,
         scoped: false,
     };
     const IN_SCOPE: KindShape = KindShape {
+        name: "subscriber",
         delivery_ended: true,
         scoped: true,
     };
@@ -1813,6 +1876,125 @@ mod tests {
         assert!(inbox.ends().is_empty());
         assert!(free(&subscriber_entries, 0) && free(&subscriber_entries, 1));
         assert!(free(&session_entries, 0));
+    }
+
+    /// An observer that keeps every step of the door it is told, in order.
+    #[derive(Default)]
+    struct Steps(Mutex<Vec<DoorStep>>);
+
+    impl ContractObserver for Steps {
+        fn report(&self, _report: Report, _index: usize) {}
+
+        fn stepped(&self, step: DoorStep) {
+            self.0.lock().unwrap().push(step);
+        }
+    }
+
+    fn step(op: HandleOp, kind: &'static str, at: SlotIndex) -> DoorStep {
+        DoorStep::Handle(HandleStep {
+            op,
+            kind,
+            slot: at.slot,
+            generation: at.generation,
+        })
+    }
+
+    fn end_told(released: bool, dropped: bool, scoped: u32) -> EndTold {
+        EndTold {
+            released,
+            dropped,
+            scoped,
+        }
+    }
+
+    /// docs/formal/HostHandle.tla: each step a table takes is told to its
+    /// observer as the action of the model it is, with its kind and the
+    /// handle's index at the generation the step took it at, once and in the
+    /// order the table took them; a run refused for an ended delivery is told
+    /// too. Turns red if a step is told twice, left untold, told under
+    /// another kind, or told at the generation its end advanced to.
+    #[test]
+    fn each_step_of_a_table_is_told_to_its_observer_as_the_model_names_it() {
+        let steps = Steps::default();
+        let inbox = Inbox::with_room(8);
+        let subscriber_entries = [HandleEntry::EMPTY, HandleEntry::EMPTY];
+        let subscribers = HandleTable::over(
+            &subscriber_entries,
+            2,
+            IN_SCOPE,
+            door(&inbox, SUBSCRIBER),
+            &steps,
+            &[],
+        )
+        .unwrap();
+        let scoped: [&(dyn ScopedKind + Sync); 1] = [&subscribers];
+        let session_entries = [HandleEntry::EMPTY];
+        let sessions = HandleTable::over(
+            &session_entries,
+            1,
+            PLAIN,
+            door(&inbox, SESSION),
+            &steps,
+            &scoped,
+        )
+        .unwrap();
+
+        let session = sessions.take().unwrap();
+        let s = session.index();
+        let sub = subscribers.take_in(&session).unwrap();
+        let b = sub.index();
+        {
+            let _run = sub.start_run().unwrap();
+        }
+        assert_eq!(sub.end_delivery(), EndAnswer::Posted);
+        let (_, end) = inbox.take_first().unwrap();
+        subscribers.taken(&end);
+        assert!(matches!(sub.start_run(), Err(RunRefused::DeliveryEnded)));
+        assert_eq!(sub.release(), EndAnswer::Posted);
+        let (_, end) = inbox.take_first().unwrap();
+        subscribers.taken(&end);
+        inbox.set_room(0);
+        drop(session);
+        inbox.set_room(1);
+        assert!(sessions.flush());
+        let (_, end) = inbox.take_first().unwrap();
+        sessions.taken(&end);
+        let again = sessions.take().unwrap();
+        let a = again.index();
+        assert_eq!(a.generation, SlotIndex::next_generation(s.generation));
+        assert_eq!(sessions.machine_end(a), Ok(0));
+        assert_eq!(again.release(), EndAnswer::Ended);
+
+        assert_eq!(
+            *steps.0.lock().unwrap(),
+            vec![
+                step(HandleOp::Take { scope: None }, "session", s),
+                step(
+                    HandleOp::Take {
+                        scope: Some((s.slot, s.generation)),
+                    },
+                    "subscriber",
+                    b,
+                ),
+                step(HandleOp::StartRun, "subscriber", b),
+                step(HandleOp::FinishRun, "subscriber", b),
+                step(HandleOp::EndDelivery, "subscriber", b),
+                step(
+                    HandleOp::TakeEnd(end_told(false, false, 0)),
+                    "subscriber",
+                    b
+                ),
+                step(HandleOp::RunRefused, "subscriber", b),
+                step(HandleOp::Release, "subscriber", b),
+                step(HandleOp::TakeEnd(end_told(true, false, 0)), "subscriber", b),
+                step(HandleOp::Drop, "session", s),
+                step(HandleOp::Flush(end_told(true, true, 0)), "session", s),
+                step(HandleOp::TakeEnd(end_told(true, true, 0)), "session", s),
+                step(HandleOp::Take { scope: None }, "session", a),
+                step(HandleOp::MachineEnd, "session", a),
+                step(HandleOp::LetGo, "session", a),
+            ]
+        );
     }
 
     /// An inbox that takes every end, for a door declared in a `static`.

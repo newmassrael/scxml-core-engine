@@ -513,7 +513,10 @@ pub struct {{ machine_name }}HostHandles<
 > {
 {% for k in host_door.kinds %}    /// The table of the kind `{{ k.kind }}`.
     pub {{ k.field }}: {{ k.table }}<'a, I, O>,
-{% endfor %}}
+{% endfor %}    /// The observer every table reports to, told the run's end, which is
+    /// the door's step and no one table's.
+    observer: O,
+}
 
 impl<
         'a,
@@ -526,7 +529,8 @@ impl<
     pub const fn new(storage: &'a {{ machine_name }}HostHandleStorage, inbox: I, observer: O) -> Self {
         Self {
 {% for k in host_door.kinds %}            {{ k.field }}: Self::{{ k.maker }}(storage, inbox, observer),
-{% endfor %}        }
+{% endfor %}            observer,
+        }
     }
 {% for k in host_door.kinds %}
     /// The table of the kind `{{ k.kind }}`, with the tables of the kinds
@@ -539,6 +543,7 @@ impl<
         ::sce_rust_runtime::host_handle::HandleTable::whole(
             &storage.{{ k.field }},
             ::sce_rust_runtime::host_handle::KindShape {
+                name: "{{ k.kind }}",
                 delivery_ended: {{ k.delivery_ended }},
                 scoped: {{ k.scoped }},
             },
@@ -578,6 +583,10 @@ impl<
     }
 
     fn end_run(&self) {
+        ::sce_rust_runtime::contract::ContractObserver::stepped(
+            &self.observer,
+            ::sce_rust_runtime::contract::DoorStep::RunEnd,
+        );
 {% for k in host_door.kinds %}        self.{{ k.field }}.end_run();
 {% endfor %}    }
 }
