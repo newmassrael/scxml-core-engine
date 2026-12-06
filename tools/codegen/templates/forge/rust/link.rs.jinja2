@@ -288,7 +288,6 @@ impl<'p, St: {{ pool.rust_module }}::SlotStore> {{ pascal_name }}Lend<'p, St> {
 
 impl<'p, St: {{ pool.rust_module }}::SlotStore> TxLend for {{ pascal_name }}Lend<'p, St> {
     type Lent = <&'p {{ pool.rust_type }}<St> as {{ pool.rust_module }}::TxPool>::Slot;
-    type Index = {{ pool.rust_module }}::SlotIndex;
 
     fn slot_len(&self) -> usize {
         self.0.slot_len()
@@ -307,7 +306,7 @@ impl<'p, St: {{ pool.rust_module }}::SlotStore> TxLend for {{ pascal_name }}Lend
         slot.write(self.0)
     }
 
-    fn arm(&self, slot: Self::Lent, frame: usize) -> Result<Self::Index, Self::Lent> {
+    fn arm(&self, slot: Self::Lent, frame: usize) -> Result<{{ pool.rust_module }}::SlotIndex, Self::Lent> {
         slot.link_arm_tx(self.0, frame)
     }
 
@@ -315,7 +314,7 @@ impl<'p, St: {{ pool.rust_module }}::SlotStore> TxLend for {{ pascal_name }}Lend
         slot.pool_return(self.0);
     }
 
-    fn unarm(&self, index: Self::Index) -> bool {
+    fn unarm(&self, index: {{ pool.rust_module }}::SlotIndex) -> bool {
         // SAFETY: the instance armed the slot and no driver has taken it, so
         // no transfer of it has started.
         match unsafe { self.0.un_arm_tx(index.slot as usize) } {
@@ -327,7 +326,7 @@ impl<'p, St: {{ pool.rust_module }}::SlotStore> TxLend for {{ pascal_name }}Lend
         }
     }
 
-    unsafe fn take(&self, index: Self::Index, prefix: &[u8]) -> Option<&[u8]> {
+    unsafe fn take(&self, index: {{ pool.rust_module }}::SlotIndex, prefix: &[u8]) -> Option<&[u8]> {
         // SAFETY: the caller is the driver, as `take_prefixed` asks.
         let span = unsafe { self.0.take_prefixed(index, prefix) }.ok()?;
         // SAFETY: the span is the slot's, which nothing writes while it is
@@ -335,7 +334,7 @@ impl<'p, St: {{ pool.rust_module }}::SlotStore> TxLend for {{ pascal_name }}Lend
         Some(unsafe { core::slice::from_raw_parts(span.ptr, span.len) })
     }
 
-    unsafe fn complete(&self, index: Self::Index) -> bool {
+    unsafe fn complete(&self, index: {{ pool.rust_module }}::SlotIndex) -> bool {
         // SAFETY: the world is done with the slot, as the caller states.
         unsafe { self.0.tx_complete(index.slot as usize) }
     }

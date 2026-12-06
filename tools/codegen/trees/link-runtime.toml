@@ -7,7 +7,10 @@
 # two enumerations it imports, `tx_result` and `init_outcome`, which it names
 # as its siblings (`super::tx_result`). The bodies the crate gives
 # (src/link_tx_bodies.rs) implement the interface, and `sce-codegen formal
-# seams` proves each of them against it.
+# seams` proves each of them against it. The lending seam
+# `sce:std/link/link_lend.scxml` (the amendment in order step 5) is generated
+# beside it with `lend_outcome` and the record `lend_completion`, and its
+# body (src/link_lend_bodies.rs) is proved the same way.
 #
 # The tree is committed and written by the regeneration step `link-runtime`
 # (`[actions.regen-link-runtime]` in bx.toml). No generator is compiled from
@@ -17,7 +20,7 @@
 name = "link-runtime"
 roots = ["backends/rust/link-runtime/src/generated"]
 
-# The seam and the enumeration of its results, both of stdlib/link.
+# The seams and the documents they import, all of stdlib/link.
 [[generation]]
 each = { files = "stdlib/link/*.scxml", as = "document" }
 arguments = ["generate", "stdlib/link/{document}.scxml", "--language", "rust", "--output-dir", "{out}"]
@@ -44,7 +47,7 @@ file = "mod.rs"
 header = """// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The seam `sce:std/link/link_tx` and the enumerations it imports, generated.
+//! The seams `sce:std/link/link_tx` and `link_lend` and what they import, generated.
 //!
 //! GENERATED -- DO NOT EDIT (tools/codegen/trees/link-runtime.toml).
 //! Each module is one document; they name one another as siblings

@@ -14,7 +14,10 @@
 //! macrostep: it takes armed slots in strict priority of their stage, and in
 //! arming order within a stage, writes the link's prefix into the headroom,
 //! hands prefix and batch to its world as one range, and returns the slot to
-//! the pool when the world is done with it. The machine lowers an instance's
+//! the pool when the world is done with it: the driver is a body of the seam
+//! `sce:std/link/link_lend.scxml`, proved against its contracts
+//! (docs/adr/0170, the amendment in order step 5), run over a [`LendWorld`]
+//! that hands each range to the deployment's [`LendStack`]. The machine lowers an instance's
 //! frame limit and never raises it, and asks its close, after what it armed
 //! has been taken or at once with what it armed discarded. The host ends an
 //! instance by saying so, [`LinkInstance::close`]; an instance dropped
@@ -34,9 +37,12 @@ use crate::contract::{ContractObserver, Report, Unobserved};
 use crate::generated::close_cause::CloseCause;
 use crate::generated::close_reason::CloseReason;
 use crate::generated::closed::ClosedPayload;
+use crate::generated::lend_outcome::LendOutcome;
+use crate::generated::link_lend::{LinkLend, LinkLendWorld};
 use crate::generated::link_tx::{LinkTx, LinkTxWorld};
 use crate::generated::tx_outcome::TxOutcome;
-use crate::{Driver, LinkError};
+use crate::Driver;
+use sce_portable_bytes::SlotIndex;
 
 /// Why a pool lent no slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,15 +56,16 @@ pub enum LendRefusal {
 
 /// A link's transmit pool, as the instances of a batching link lend from it
 /// (docs/adr/0111, D4): a slot lent for a batch, its frame's room, armed for
-/// the driver and named by an index from then on, taken with the link's
+/// the driver and named by its index from then on, taken with the link's
 /// prefix in front, and returned when the world is done with it.
 ///
-/// A generated link implements it over the pool of its `<sce:tx-pool>`.
+/// An armed slot is named by the index `sce:std/collection/slot_index.scxml`
+/// declares, [`SlotIndex`], which is how the seam `link_lend` names the range
+/// the driver is lent (its `slot` and `generation`). A generated link
+/// implements it over the pool of its `<sce:tx-pool>`.
 pub trait TxLend {
     /// A slot lent for a batch, which the instance writes.
     type Lent;
-    /// An armed slot's name, which the driver takes it by.
-    type Index: Copy + PartialEq;
 
     /// The pool's slot length: the most an instance's slot may be.
     fn slot_len(&self) -> usize;
@@ -72,13 +79,13 @@ pub trait TxLend {
 
     /// Arm a lent slot whose first `frame` bytes of room hold the frame;
     /// the slot back when the frame is longer than the room.
-    fn arm(&self, slot: Self::Lent, frame: usize) -> Result<Self::Index, Self::Lent>;
+    fn arm(&self, slot: Self::Lent, frame: usize) -> Result<SlotIndex, Self::Lent>;
 
     /// Return a lent slot to the pool unarmed.
     fn give_back(&self, slot: Self::Lent);
 
     /// Return an armed slot the driver never took to the pool, unsent.
-    fn unarm(&self, index: Self::Index) -> bool;
+    fn unarm(&self, index: SlotIndex) -> bool;
 
     /// Take an armed slot for the world, `prefix` written just in front of
     /// its frame: the bytes of prefix and frame, as one range.
@@ -87,56 +94,140 @@ pub trait TxLend {
     /// The caller is the driver handing the range to its world: nothing may
     /// write the slot, and the range is read only, until [`Self::complete`]
     /// returns it.
-    unsafe fn take(&self, index: Self::Index, prefix: &[u8]) -> Option<&[u8]>;
+    unsafe fn take(&self, index: SlotIndex, prefix: &[u8]) -> Option<&[u8]>;
 
     /// Return a slot the driver took to the pool: the world is done with it.
     ///
     /// # Safety
     /// The world has read the range [`Self::take`] handed out for `index`,
     /// and holds no reference to it.
-    unsafe fn complete(&self, index: Self::Index) -> bool;
+    unsafe fn complete(&self, index: SlotIndex) -> bool;
 }
 
-/// What a driver did with a frame it was lent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lending {
-    /// The frame was sent, or copied, before `tx_lend` returned: its slot may
-    /// return to the pool at once.
-    Done,
-    /// The world holds the frame until `tx_completed` answers its ticket.
-    Held,
+/// The stack below a lending driver (docs/adr/0111, D3): what reads a range
+/// of a slot in place, named by the slot's index, and says when it reads it
+/// no more. It is the world of the seam `sce:std/link/link_lend.scxml` as a
+/// deployment gives it; [`LendWorld`] adapts it to the seam's world, which
+/// the seam's body is proved over.
+pub trait LendStack {
+    /// The stack takes a range now; while it does not, the armed slots wait.
+    fn accepts(&mut self) -> bool;
+
+    /// Send `range`, the bytes of the slot `index` names: `held` while the
+    /// stack still reads it, the range staying valid and unwritten until
+    /// [`Self::finished`] answers otherwise for `index`; `done` when it sent
+    /// it and reads it no more; `refused` when it sent nothing of it and reads
+    /// it no more.
+    fn send(&mut self, index: SlotIndex, range: &[u8]) -> LendOutcome;
+
+    /// What the stack did with the range of `index` it answered `held`:
+    /// `held` while it still reads it, `done` or `refused` once it reads it
+    /// no more.
+    fn finished(&mut self, index: SlotIndex) -> LendOutcome;
 }
 
-/// The lending transmit operation of the world below a link (docs/adr/0111,
-/// D3), beside the copying one: the world is lent the bytes of a slot and
-/// says when it is done with them.
-pub trait LinkLend<T> {
-    /// The world can take a frame now.
-    fn tx_ready(&mut self) -> bool;
-
-    /// Send `frame`, lent under `ticket`. `Done` when the world no longer
-    /// reads it when this returns; `Held` when it reads it until
-    /// [`Self::tx_completed`] answers the ticket, the range staying valid and
-    /// unwritten until then.
-    fn tx_lend(&mut self, ticket: T, frame: &[u8]) -> Result<Lending, LinkError>;
-
-    /// The ticket of a held frame the world is done with, if any.
-    fn tx_completed(&mut self) -> Option<T>;
+/// The world of the seam `link_lend` a batching link's pump runs a body of it
+/// over (docs/adr/0170, the amendment in order step 5): a [`LendStack`], with
+/// the range the pump took for the body's next `take`, the last range the
+/// stack said it reads no more, and the slot the body returned, which the pump
+/// gives back to the pool.
+///
+/// The world's calls keep their contracts as the stack keeps its own:
+/// `transmit` hands the stack the range the pump took, when the body names
+/// that range; `tx_complete` returns a slot only when the stack said last it
+/// is done with that range, the call's precondition, so no slot the stack
+/// still reads returns to the pool whatever a body does.
+#[derive(Debug)]
+pub struct LendWorld<'r, K> {
+    stack: K,
+    staged: Option<(SlotIndex, &'r [u8])>,
+    finished: Option<SlotIndex>,
+    returned: Option<SlotIndex>,
 }
 
-/// The copying driver lends as a copying one sends: its body copies what it
-/// keeps, so every frame is done when [`Driver::tx`] returns.
-impl<T, B: LinkTx<W>, W: LinkTxWorld> LinkLend<T> for Driver<B, W> {
-    fn tx_ready(&mut self) -> bool {
+impl<K: LendStack> LendWorld<'_, K> {
+    /// The world over `stack`, holding no range.
+    pub fn new(stack: K) -> Self {
+        Self {
+            stack,
+            staged: None,
+            finished: None,
+            returned: None,
+        }
+    }
+
+    /// The stack below.
+    pub fn stack(&self) -> &K {
+        &self.stack
+    }
+
+    /// The stack below, to change what the body does not: what a test
+    /// stages for its next answer, say.
+    pub fn stack_mut(&mut self) -> &mut K {
+        &mut self.stack
+    }
+}
+
+impl<K: LendStack> LinkLendWorld for LendWorld<'_, K> {
+    fn accepts(&mut self) -> bool {
+        self.stack.accepts()
+    }
+
+    fn transmit(&mut self, slot: u32, generation: u64, length: u32) -> LendOutcome {
+        let index = SlotIndex::new(slot, generation);
+        // Only the range the pump took for this call is handed on, and only
+        // under its own index and length: a body that names another range
+        // is answered `refused`, and no slot is returned for it.
+        let Some(range) = self
+            .staged
+            .take()
+            .filter(|(staged, range)| *staged == index && range.len() == length as usize)
+            .map(|(_, range)| range)
+        else {
+            return LendOutcome::Refused;
+        };
+        let outcome = self.stack.send(index, range);
+        if outcome != LendOutcome::Held {
+            self.finished = Some(index);
+        }
+        outcome
+    }
+
+    fn finished(&mut self, slot: u32, generation: u64) -> LendOutcome {
+        let index = SlotIndex::new(slot, generation);
+        let outcome = self.stack.finished(index);
+        if outcome != LendOutcome::Held {
+            self.finished = Some(index);
+        }
+        outcome
+    }
+
+    fn tx_complete(&mut self, slot: u32, generation: u64) {
+        let index = SlotIndex::new(slot, generation);
+        if self.finished == Some(index) {
+            self.finished = None;
+            self.returned = Some(index);
+        }
+    }
+}
+
+/// The copying driver is a stack that is done with each range when its
+/// `tx` returns: its body copies what it keeps, so it holds no range, and a
+/// frame its body drops is refused.
+impl<B: LinkTx<W>, W: LinkTxWorld> LendStack for Driver<B, W> {
+    fn accepts(&mut self) -> bool {
         true
     }
 
-    fn tx_lend(&mut self, _ticket: T, frame: &[u8]) -> Result<Lending, LinkError> {
-        self.tx(frame).map(|()| Lending::Done)
+    fn send(&mut self, _index: SlotIndex, range: &[u8]) -> LendOutcome {
+        match self.tx(range) {
+            Ok(()) => LendOutcome::Done,
+            Err(_) => LendOutcome::Refused,
+        }
     }
 
-    fn tx_completed(&mut self) -> Option<T> {
-        None
+    fn finished(&mut self, _index: SlotIndex) -> LendOutcome {
+        LendOutcome::Done
     }
 }
 
@@ -345,7 +436,7 @@ impl<L, I: Copy, const S: usize, const A: usize> Entry<L, I, S, A> {
 
 /// What a channel holds, behind its one borrow.
 struct State<P: TxLend, const N: usize, const S: usize, const A: usize> {
-    entries: [Entry<P::Lent, P::Index, S, A>; N],
+    entries: [Entry<P::Lent, SlotIndex, S, A>; N],
 }
 
 /// The instances of one batching link over the transmit pool they share
@@ -644,16 +735,33 @@ impl<P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObser
         })
     }
 
-    /// The driver's turn for the instance at `key`: the slots its world is
-    /// done with returned, then its armed slots taken while the world can
-    /// take a frame, the lowest stage first and each stage in arming order.
-    fn pump<D: LinkLend<P::Index>>(&self, key: InstanceKey, world: &mut D) -> Pumped {
+    /// The driver's turn for the instance at `key`, a body of the seam
+    /// `link_lend` over `world`: while the body holds a range, the oldest one
+    /// is asked about and its slot returned once the world reads it no more;
+    /// then, while the body is ready, the instance's armed slots are taken,
+    /// the lowest stage first and each stage in arming order, and each range
+    /// handed to the body, which hands it to the world.
+    fn pump<'c, K, B>(
+        &'c self,
+        key: InstanceKey,
+        body: &mut B,
+        world: &mut LendWorld<'c, K>,
+    ) -> Pumped
+    where
+        K: LendStack,
+        B: LinkLend<LendWorld<'c, K>>,
+    {
         let mut pumped = Pumped::default();
-        while let Some(index) = world.tx_completed() {
-            self.complete(index);
-            pumped.completed += 1;
+        while body.holds(world) {
+            let completion = body.complete(world);
+            self.give_back_returned(world);
+            match completion.outcome {
+                LendOutcome::Held => break,
+                LendOutcome::Done => pumped.completed += 1,
+                LendOutcome::Refused => pumped.refused += 1,
+            }
         }
-        while world.tx_ready() {
+        while body.ready(world) {
             let Some((index, prefix)) = self.take_next(key) else {
                 break;
             };
@@ -668,25 +776,37 @@ impl<P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObser
                 pumped.refused += 1;
                 continue;
             };
+            let Ok(length) = u32::try_from(range.len()) else {
+                // A range the seam cannot measure is handed to no world.
+                self.complete(index);
+                pumped.refused += 1;
+                continue;
+            };
             pumped.taken += 1;
-            match world.tx_lend(index, range) {
-                Ok(Lending::Held) => {}
-                Ok(Lending::Done) => {
-                    self.complete(index);
-                    pumped.completed += 1;
-                }
-                Err(_) => {
-                    self.complete(index);
-                    pumped.refused += 1;
-                }
+            world.staged = Some((index, range));
+            let outcome = body.take(world, index.slot, index.generation, length);
+            world.staged = None;
+            self.give_back_returned(world);
+            match outcome {
+                LendOutcome::Held => {}
+                LendOutcome::Done => pumped.completed += 1,
+                LendOutcome::Refused => pumped.refused += 1,
             }
         }
         pumped
     }
 
+    /// The slot the body returned through `world`'s `tx_complete`, if any,
+    /// back in the pool.
+    fn give_back_returned<K>(&self, world: &mut LendWorld<'_, K>) {
+        if let Some(index) = world.returned.take() {
+            self.complete(index);
+        }
+    }
+
     /// The armed slot of the instance at `key` the driver takes next, out of
     /// the instance's armed set, and what its prefix states.
-    fn take_next(&self, key: InstanceKey) -> Option<(P::Index, Prefix)> {
+    fn take_next(&self, key: InstanceKey) -> Option<(SlotIndex, Prefix)> {
         let mut state = self.state.borrow_mut();
         let posts = self.posts;
         let entry = state
@@ -712,8 +832,9 @@ impl<P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObser
 
     /// The world is done with the slot `index` names: it returns to the pool,
     /// and every instance that asked for room is told.
-    fn complete(&self, index: P::Index) {
-        // SAFETY: `index` is a slot the pump took and the world reported done.
+    fn complete(&self, index: SlotIndex) {
+        // SAFETY: `index` is a slot the pump took and the world reported done,
+        // or one it handed no world.
         let returned = unsafe { self.pool.complete(index) };
         if returned {
             let mut state = self.state.borrow_mut();
@@ -798,7 +919,7 @@ fn usable<L, I, const S: usize, const A: usize>(
 /// Every batch open on the entry returned to the pool unarmed; how many.
 fn return_open<P: TxLend, const S: usize, const A: usize>(
     pool: &P,
-    entry: &mut Entry<P::Lent, P::Index, S, A>,
+    entry: &mut Entry<P::Lent, SlotIndex, S, A>,
 ) -> usize {
     let mut returned = 0;
     for open in &mut entry.open {
@@ -814,7 +935,7 @@ fn return_open<P: TxLend, const S: usize, const A: usize>(
 /// pool unsent; how many.
 fn return_armed<P: TxLend, const S: usize, const A: usize>(
     pool: &P,
-    entry: &mut Entry<P::Lent, P::Index, S, A>,
+    entry: &mut Entry<P::Lent, SlotIndex, S, A>,
 ) -> u32 {
     let mut returned: u32 = 0;
     for armed in &mut entry.armed {
@@ -870,19 +991,25 @@ pub struct LinkInstance<
     ended: bool,
 }
 
-impl<P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObserver>
-    LinkInstance<'_, P, N, S, A, O>
+impl<'c, P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObserver>
+    LinkInstance<'c, P, N, S, A, O>
 {
     /// The instance's key, which the machine names it by.
     pub fn key(&self) -> InstanceKey {
         self.key
     }
 
-    /// The driver's turn: the slots `world` is done with returned to the
-    /// pool, then the instance's armed slots taken, its prefix written in
-    /// front of each frame, and lent to `world` while it can take a frame.
-    pub fn pump<D: LinkLend<P::Index>>(&self, world: &mut D) -> Pumped {
-        self.channel.pump(self.key, world)
+    /// The driver's turn, `body` a driver of the seam
+    /// `sce:std/link/link_lend.scxml` over `world`: the slots of the ranges
+    /// the world is done with returned to the pool, oldest first, then the
+    /// instance's armed slots taken, its prefix written in front of each
+    /// frame, and each range lent to the body while it is ready.
+    pub fn pump<K, B>(&self, body: &mut B, world: &mut LendWorld<'c, K>) -> Pumped
+    where
+        K: LendStack,
+        B: LinkLend<LendWorld<'c, K>>,
+    {
+        self.channel.pump(self.key, body, world)
     }
 
     /// The machine asked to close the instance and the host may complete it
@@ -919,6 +1046,9 @@ impl<P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObser
 mod tests {
     use super::*;
     use crate::contract::Counting;
+    use crate::generated::init_outcome::InitOutcome;
+    use crate::generated::lend_completion::LendCompletionPayload;
+    use crate::link_lend_bodies::LoopbackLinkLend;
 
     /// Where a slot of the [`Book`] is.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -961,9 +1091,13 @@ mod tests {
         }
     }
 
+    /// The slot an index of the book names.
+    fn at(index: SlotIndex) -> usize {
+        index.slot as usize
+    }
+
     impl TxLend for Book {
         type Lent = Loan;
-        type Index = usize;
 
         fn slot_len(&self) -> usize {
             self.len
@@ -990,7 +1124,7 @@ mod tests {
             &mut slot.room
         }
 
-        fn arm(&self, slot: Loan, frame: usize) -> Result<usize, Loan> {
+        fn arm(&self, slot: Loan, frame: usize) -> Result<SlotIndex, Loan> {
             if frame > slot.room.len() {
                 return Err(slot);
             }
@@ -1001,14 +1135,15 @@ mod tests {
                 headroom: slot.headroom,
                 frame,
             };
-            Ok(slot.at)
+            Ok(SlotIndex::new(slot.at as u32, 0))
         }
 
         fn give_back(&self, slot: Loan) {
             self.spots.borrow_mut()[slot.at] = Spot::Free;
         }
 
-        fn unarm(&self, index: usize) -> bool {
+        fn unarm(&self, index: SlotIndex) -> bool {
+            let index = at(index);
             let mut spots = self.spots.borrow_mut();
             let armed = matches!(spots[index], Spot::Armed { .. });
             if armed {
@@ -1017,7 +1152,8 @@ mod tests {
             armed
         }
 
-        unsafe fn take(&self, index: usize, prefix: &[u8]) -> Option<&[u8]> {
+        unsafe fn take(&self, index: SlotIndex, prefix: &[u8]) -> Option<&[u8]> {
+            let index = at(index);
             let mut spots = self.spots.borrow_mut();
             let Spot::Armed { headroom, frame } = spots[index] else {
                 return None;
@@ -1036,7 +1172,8 @@ mod tests {
             Some(unsafe { core::slice::from_raw_parts(range.as_ptr(), range.len()) })
         }
 
-        unsafe fn complete(&self, index: usize) -> bool {
+        unsafe fn complete(&self, index: SlotIndex) -> bool {
+            let index = at(index);
             let mut spots = self.spots.borrow_mut();
             let busy = spots[index] == Spot::Busy;
             if busy {
@@ -1046,38 +1183,51 @@ mod tests {
         }
     }
 
-    /// A world that keeps every frame it is lent, done at once or held until
-    /// the test completes it.
+    /// A stack that keeps every range it is lent, done at once or held until
+    /// the test says it is done; that refuses every range; or that takes no
+    /// range at all.
     #[derive(Default)]
     struct Wire {
         sent: Vec<Vec<u8>>,
         hold: bool,
-        held: Vec<usize>,
-        done: Vec<usize>,
+        held: Vec<SlotIndex>,
+        done: Vec<SlotIndex>,
         refuse: bool,
+        closed: bool,
     }
 
-    impl LinkLend<usize> for Wire {
-        fn tx_ready(&mut self) -> bool {
-            true
+    impl LendStack for Wire {
+        fn accepts(&mut self) -> bool {
+            !self.closed
         }
 
-        fn tx_lend(&mut self, ticket: usize, frame: &[u8]) -> Result<Lending, LinkError> {
+        fn send(&mut self, index: SlotIndex, range: &[u8]) -> LendOutcome {
             if self.refuse {
-                return Err(LinkError::Driver);
+                return LendOutcome::Refused;
             }
-            self.sent.push(frame.to_vec());
+            self.sent.push(range.to_vec());
             if self.hold {
-                self.held.push(ticket);
-                Ok(Lending::Held)
+                self.held.push(index);
+                LendOutcome::Held
             } else {
-                Ok(Lending::Done)
+                LendOutcome::Done
             }
         }
 
-        fn tx_completed(&mut self) -> Option<usize> {
-            self.done.pop()
+        fn finished(&mut self, index: SlotIndex) -> LendOutcome {
+            if self.done.contains(&index) {
+                LendOutcome::Done
+            } else {
+                LendOutcome::Held
+            }
         }
+    }
+
+    /// The lending driver this crate gives over a world of `stack`.
+    fn lender<'c, K: LendStack>(stack: K) -> (LoopbackLinkLend, LendWorld<'c, K>) {
+        let mut world = LendWorld::new(stack);
+        let body = LoopbackLinkLend::init(&mut world).expect("the body's init is never refused");
+        (body, world)
     }
 
     const STAGES: usize = 2;
@@ -1146,11 +1296,14 @@ mod tests {
         );
         assert_eq!(channel.arm(key, stage(0)), TxOutcome::Ok);
 
-        let mut wire = Wire::default();
-        let pumped = instance.pump(&mut wire);
+        let (mut body, mut world) = lender(Wire::default());
+        let pumped = instance.pump(&mut body, &mut world);
         assert_eq!(pumped.taken, 2);
         assert_eq!(pumped.completed, 2);
-        assert_eq!(wire.sent, [vec![1, 0, 0xE0], vec![3, 0, 0xE1, 1, 2]]);
+        assert_eq!(
+            world.stack().sent,
+            [vec![1, 0, 0xE0], vec![3, 0, 0xE1, 1, 2]]
+        );
         assert_eq!(channel.pool().free(), 4);
 
         assert!(!instance.close_due());
@@ -1246,9 +1399,9 @@ mod tests {
         assert_eq!(channel.ask_close(key, true), TxOutcome::Ok);
         assert_eq!(channel.pool().free(), 4);
         assert!(instance.close_due());
-        let mut wire = Wire::default();
+        let (mut body, mut world) = lender(Wire::default());
         assert_eq!(
-            instance.pump(&mut wire).taken,
+            instance.pump(&mut body, &mut world).taken,
             0,
             "nothing discarded is taken"
         );
@@ -1278,9 +1431,9 @@ mod tests {
             );
             assert_eq!(channel.arm(key, stage(number)), TxOutcome::Ok);
         }
-        let mut wire = Wire::default();
-        instance.pump(&mut wire);
-        let envelopes: Vec<u8> = wire.sent.iter().map(|frame| frame[2]).collect();
+        let (mut body, mut world) = lender(Wire::default());
+        instance.pump(&mut body, &mut world);
+        let envelopes: Vec<u8> = world.stack().sent.iter().map(|frame| frame[2]).collect();
         assert_eq!(envelopes, [0xC, 0xA, 0xB]);
         instance.close(CloseCause::Host);
     }
@@ -1324,9 +1477,9 @@ mod tests {
             TxOutcome::EncodeRefused
         );
         assert_eq!(channel.arm(key, stage(0)), TxOutcome::Ok);
-        let mut wire = Wire::default();
-        instance.pump(&mut wire);
-        assert_eq!(wire.sent, [vec![4, 0, 0xE, 1, 2, 3]]);
+        let (mut body, mut world) = lender(Wire::default());
+        instance.pump(&mut body, &mut world);
+        assert_eq!(world.stack().sent, [vec![4, 0, 0xE, 1, 2, 3]]);
         instance.close(CloseCause::Host);
     }
 
@@ -1369,8 +1522,8 @@ mod tests {
         );
         assert_eq!(channel.next_event(), None);
         assert_eq!(channel.arm(first.key(), stage(0)), TxOutcome::Ok);
-        let mut wire = Wire::default();
-        first.pump(&mut wire);
+        let (mut body, mut world) = lender(Wire::default());
+        first.pump(&mut body, &mut world);
         assert_eq!(channel.next_event(), Some((second.key(), LinkEvent::Room)));
         assert_eq!(channel.next_event(), None);
         first.close(CloseCause::Host);
@@ -1392,8 +1545,8 @@ mod tests {
             channel.open_batch(key, stage(1), bytes(&[2])),
             TxOutcome::Ok
         );
-        let mut wire = Wire::default();
-        instance.pump(&mut wire);
+        let (mut body, mut world) = lender(Wire::default());
+        instance.pump(&mut body, &mut world);
         assert_eq!(channel.next_event(), Some((key, LinkEvent::Idle)));
         assert_eq!(channel.next_event(), None);
         instance.close(CloseCause::Host);
@@ -1410,15 +1563,16 @@ mod tests {
             TxOutcome::Ok
         );
         assert_eq!(channel.arm(key, stage(0)), TxOutcome::Ok);
-        let mut wire = Wire {
+        let (mut body, mut world) = lender(Wire {
             hold: true,
             ..Wire::default()
-        };
-        let pumped = instance.pump(&mut wire);
+        });
+        let pumped = instance.pump(&mut body, &mut world);
         assert_eq!((pumped.taken, pumped.completed), (1, 0));
         assert_eq!(channel.pool().free(), 3);
+        let wire = world.stack_mut();
         wire.done = core::mem::take(&mut wire.held);
-        assert_eq!(instance.pump(&mut wire).completed, 1);
+        assert_eq!(instance.pump(&mut body, &mut world).completed, 1);
         assert_eq!(channel.pool().free(), 4);
         instance.close(CloseCause::Host);
     }
@@ -1434,12 +1588,183 @@ mod tests {
             TxOutcome::Ok
         );
         assert_eq!(channel.arm(key, stage(0)), TxOutcome::Ok);
-        let mut wire = Wire {
+        let (mut body, mut world) = lender(Wire {
             refuse: true,
             ..Wire::default()
-        };
-        assert_eq!(instance.pump(&mut wire).refused, 1);
+        });
+        assert_eq!(instance.pump(&mut body, &mut world).refused, 1);
         assert_eq!(channel.pool().free(), 4);
+        instance.close(CloseCause::Host);
+    }
+
+    /// The world answers `held` for both ranges and is done with the newer
+    /// first: the body asks about the oldest range alone, so nothing returns
+    /// until the world is done with it, and then both do, oldest first.
+    #[test]
+    fn held_ranges_return_to_the_pool_oldest_first() {
+        let counting = Counting::default();
+        let channel = channel(&counting, 4);
+        let instance = channel.open(streamed(8)).expect("a place");
+        let key = instance.key();
+        for number in 0..2 {
+            assert_eq!(
+                channel.open_batch(key, stage(number), bytes(&[number])),
+                TxOutcome::Ok
+            );
+            assert_eq!(channel.arm(key, stage(number)), TxOutcome::Ok);
+        }
+        let (mut body, mut world) = lender(Wire {
+            hold: true,
+            ..Wire::default()
+        });
+        assert_eq!(instance.pump(&mut body, &mut world).taken, 2);
+        let (older, newer) = (world.stack().held[0], world.stack().held[1]);
+        world.stack_mut().done.push(newer);
+        assert_eq!(
+            instance.pump(&mut body, &mut world).completed,
+            0,
+            "the newer range waits behind the older one"
+        );
+        assert_eq!(channel.pool().free(), 2);
+        world.stack_mut().done.push(older);
+        assert_eq!(instance.pump(&mut body, &mut world).completed, 2);
+        assert_eq!(channel.pool().free(), 4);
+        instance.close(CloseCause::Host);
+    }
+
+    /// A stack that takes no range now is handed none: the armed slot stays
+    /// armed, and is taken once the stack takes one.
+    #[test]
+    fn a_stack_that_takes_no_range_leaves_what_is_armed_armed() {
+        let counting = Counting::default();
+        let channel = channel(&counting, 4);
+        let instance = channel.open(streamed(8)).expect("a place");
+        let key = instance.key();
+        assert_eq!(
+            channel.open_batch(key, stage(0), bytes(&[1])),
+            TxOutcome::Ok
+        );
+        assert_eq!(channel.arm(key, stage(0)), TxOutcome::Ok);
+        let (mut body, mut world) = lender(Wire {
+            closed: true,
+            ..Wire::default()
+        });
+        assert_eq!(instance.pump(&mut body, &mut world), Pumped::default());
+        assert_eq!(channel.pool().free(), 3, "the armed slot waits");
+        world.stack_mut().closed = false;
+        assert_eq!(instance.pump(&mut body, &mut world).taken, 1);
+        assert_eq!(channel.pool().free(), 4);
+        instance.close(CloseCause::Host);
+    }
+
+    /// The body holds at most its ring: with four ranges held, another
+    /// instance's armed slot waits until the oldest range returns.
+    #[test]
+    fn a_full_ring_takes_nothing_more_until_a_range_returns() {
+        let counting = Counting::default();
+        let channel = channel(&counting, 6);
+        let first = channel.open(streamed(8)).expect("a place");
+        let second = channel.open(streamed(8)).expect("a place");
+        for number in 0..4 {
+            let at = stage(number % 2);
+            assert_eq!(
+                channel.open_batch(first.key(), at, bytes(&[number])),
+                TxOutcome::Ok
+            );
+            assert_eq!(channel.arm(first.key(), at), TxOutcome::Ok);
+        }
+        assert_eq!(
+            channel.open_batch(second.key(), stage(0), bytes(&[9])),
+            TxOutcome::Ok
+        );
+        assert_eq!(channel.arm(second.key(), stage(0)), TxOutcome::Ok);
+        let (mut body, mut world) = lender(Wire {
+            hold: true,
+            ..Wire::default()
+        });
+        assert_eq!(first.pump(&mut body, &mut world).taken, 4);
+        assert_eq!(
+            second.pump(&mut body, &mut world).taken,
+            0,
+            "the ring is full"
+        );
+        assert_eq!(channel.pool().free(), 1);
+        let oldest = world.stack().held[0];
+        world.stack_mut().done.push(oldest);
+        let pumped = second.pump(&mut body, &mut world);
+        assert_eq!((pumped.completed, pumped.taken), (1, 1));
+        assert_eq!(world.stack().sent.last(), Some(&vec![1, 0, 9]));
+        first.close(CloseCause::Host);
+        second.close(CloseCause::Host);
+    }
+
+    /// A body that names to the world another range than the one it was
+    /// lent, and returns that one.
+    struct Astray;
+
+    impl<W: LinkLendWorld> LinkLend<W> for Astray {
+        fn init(_world: &mut W) -> Result<Self, InitOutcome> {
+            Ok(Self)
+        }
+
+        fn ready(&mut self, world: &mut W) -> bool {
+            world.accepts()
+        }
+
+        fn holds(&mut self, _world: &mut W) -> bool {
+            false
+        }
+
+        fn take(&mut self, world: &mut W, slot: u32, generation: u64, length: u32) -> LendOutcome {
+            let other = slot ^ 1;
+            let outcome = world.transmit(other, generation, length);
+            world.tx_complete(other, generation);
+            outcome
+        }
+
+        fn complete(&mut self, _world: &mut W) -> LendCompletionPayload {
+            LendCompletionPayload {
+                outcome: LendOutcome::Held,
+                slot: 0,
+                generation: 0,
+            }
+        }
+    }
+
+    /// The world hands the stack only the range the pump lent, and returns
+    /// only a slot the stack said it is done with: a body that names another
+    /// range sends nothing, and the range the stack holds stays out of the
+    /// pool.
+    #[test]
+    fn a_range_the_body_was_not_lent_is_neither_sent_nor_returned() {
+        let counting = Counting::default();
+        let channel = channel(&counting, 4);
+        let instance = channel.open(streamed(8)).expect("a place");
+        let key = instance.key();
+        assert_eq!(
+            channel.open_batch(key, stage(0), bytes(&[1])),
+            TxOutcome::Ok
+        );
+        assert_eq!(channel.arm(key, stage(0)), TxOutcome::Ok);
+        let (mut body, mut world) = lender(Wire {
+            hold: true,
+            ..Wire::default()
+        });
+        assert_eq!(instance.pump(&mut body, &mut world).taken, 1);
+        assert_eq!(
+            channel.open_batch(key, stage(0), bytes(&[2])),
+            TxOutcome::Ok
+        );
+        assert_eq!(channel.arm(key, stage(0)), TxOutcome::Ok);
+        let mut astray = Astray::init(&mut world).expect("ready");
+        let pumped = instance.pump(&mut astray, &mut world);
+        assert_eq!((pumped.taken, pumped.refused), (1, 1));
+        assert_eq!(world.stack().sent.len(), 1, "nothing more was sent");
+        assert_eq!(
+            channel.pool().free(),
+            2,
+            "the range the stack holds is still out of the pool"
+        );
         instance.close(CloseCause::Host);
     }
 

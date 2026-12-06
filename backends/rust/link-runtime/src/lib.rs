@@ -12,7 +12,10 @@
 // order step 3, item 12): its interface is generated into `generated`, the
 // bodies of it this crate gives are `link_tx_bodies`, each proved against the
 // seam's contracts by its Kani harness (`sce-codegen formal seams`), and
-// `Driver` is the one place a body meets the world below it. A downstream
+// `Driver` is the one place a body meets the world below it. The lending
+// transmit side of a batching link is the seam `sce:std/link/link_lend.scxml`
+// (the amendment in order step 5): its body is `link_lend_bodies`, and
+// `batch::LendWorld` is the world the pump runs it over. A downstream
 // crate gives the world (lwIP DMA-aligned slot acquisition, tokio's
 // `tokio_udp` driver, QNX's `dispatch_create()` reactor binding) and picks a
 // body; `StubLink` is the world of ctest. The buffer-pool kind (RFC §5.E)
@@ -109,8 +112,8 @@ pub trait Link {
     fn poll(&mut self, deadline_us: u32);
 }
 
-// The units generated from the seam `sce:std/link/link_tx.scxml` and the two
-// enumerations it imports, committed as the tree `link-runtime`
+// The units generated from the seams `sce:std/link/link_tx.scxml` and
+// `sce:std/link/link_lend.scxml` and the documents they import, committed as the tree `link-runtime`
 // (tools/codegen/trees/link-runtime.toml), which the regeneration step of that
 // name writes.
 pub mod generated;
@@ -119,9 +122,14 @@ pub mod generated;
 // amendment of order step 3, item 13), each proved by its harness.
 pub mod link_tx_bodies;
 
+// The body of the seam `sce:std/link/link_lend.scxml` this crate gives
+// (docs/adr/0170, the amendment in order step 5), proved by its harness: the
+// lending driver a batching link's pump runs.
+pub mod link_lend_bodies;
+
 // A link's batching transmit side (docs/adr/0111, D3): the instances of one
 // link over the transmit pool they share, the machine's operations on their
-// batches, and the lending transmit operation of the world that takes them.
+// batches, and the world a body of the lending seam takes them through.
 pub mod batch;
 
 // The observer of a host's contract, which a link instance the host holds
@@ -134,6 +142,9 @@ pub use generated::close_cause::CloseCause;
 pub use generated::close_reason::CloseReason;
 pub use generated::closed::ClosedPayload;
 pub use generated::init_outcome::InitOutcome;
+pub use generated::lend_completion::LendCompletionPayload;
+pub use generated::lend_outcome::LendOutcome;
+pub use generated::link_lend::{LinkLend, LinkLendWorld};
 pub use generated::link_tx::{LinkTx, LinkTxBytesFrameMax, LinkTxWorld};
 pub use generated::tx_outcome::TxOutcome;
 pub use generated::tx_result::TxResult;

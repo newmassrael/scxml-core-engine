@@ -96,12 +96,13 @@ use machine_modules::link_events_subscribers_sm::{
     LinkEventsSubscribersHostHandleStorage, LinkEventsSubscribersHostHandles,
     LinkEventsSubscribersPolicy,
 };
-use sce_link_runtime::batch::{Lending, LinkEvent, LinkLend, Opened, Stage};
+use sce_link_runtime::batch::{LendStack, LendWorld, LinkEvent, Opened, Stage};
 use sce_link_runtime::contract::{ContractObserver, Counting, DoorStep, Report, REPORTS};
+use sce_link_runtime::link_lend_bodies::LoopbackLinkLend;
 use sce_link_runtime::link_tx_bodies::{BlockingLinkTx, CopyingLinkTx, BLOCKING_TRIES};
 use sce_link_runtime::{
-    CloseCause, CloseReason, ClosedPayload, Driver, Link, LinkError, LinkTxBytesFrameMax,
-    LinkTxWorld, RxFrame, TxOutcome, TxResult,
+    CloseCause, CloseReason, ClosedPayload, Driver, LendOutcome, Link, LinkError, LinkLend,
+    LinkTxBytesFrameMax, LinkTxWorld, RxFrame, TxOutcome, TxResult,
 };
 use sce_rust_runtime::host_handle::{
     EndAnswer, EndSink, HostHandle, HostHandleDoor, RunRefused, ScopedKind,
@@ -353,8 +354,8 @@ impl Arena {
     }
 }
 
-/// A lending world: each frame it is lent goes onto the wire as it lies in
-/// its slot, and the world holds the slot until the test says the medium is
+/// A lending stack: each range it is lent goes onto the wire as it lies in
+/// its slot, and the stack holds the slot until the test says the medium is
 /// done with it.
 #[derive(Default)]
 struct Lender {
@@ -363,20 +364,31 @@ struct Lender {
     done: Vec<SlotIndex>,
 }
 
-impl LinkLend<SlotIndex> for Lender {
-    fn tx_ready(&mut self) -> bool {
+impl LendStack for Lender {
+    fn accepts(&mut self) -> bool {
         true
     }
 
-    fn tx_lend(&mut self, ticket: SlotIndex, frame: &[u8]) -> Result<Lending, LinkError> {
-        self.sent.push(frame.to_vec());
-        self.held.push(ticket);
-        Ok(Lending::Held)
+    fn send(&mut self, index: SlotIndex, range: &[u8]) -> LendOutcome {
+        self.sent.push(range.to_vec());
+        self.held.push(index);
+        LendOutcome::Held
     }
 
-    fn tx_completed(&mut self) -> Option<SlotIndex> {
-        self.done.pop()
+    fn finished(&mut self, index: SlotIndex) -> LendOutcome {
+        if self.done.contains(&index) {
+            LendOutcome::Done
+        } else {
+            LendOutcome::Held
+        }
     }
+}
+
+/// The lending driver the link runtime gives, over a world of `stack`.
+fn lending<'c, K: LendStack>(stack: K) -> (LoopbackLinkLend, LendWorld<'c, K>) {
+    let mut world = LendWorld::new(stack);
+    let body = LoopbackLinkLend::init(&mut world).expect("the body's init is never refused");
+    (body, world)
 }
 
 /// A streamed instance whose frames are at most 32 bytes, in slots of 64.
@@ -436,17 +448,18 @@ fn a_batching_instance_sends_its_batches_and_ends_by_the_host_s_close() {
     assert_eq!(channel.arm(key, first), TxOutcome::Ok);
     assert_eq!(pool.free_count(), 0);
 
-    let mut world = Lender::default();
-    let pumped = instance.pump(&mut world);
+    let (mut body, mut world) = lending(Lender::default());
+    let pumped = instance.pump(&mut body, &mut world);
     assert_eq!((pumped.taken, pumped.completed), (2, 0));
     assert_eq!(
-        world.sent,
+        world.stack().sent,
         [vec![3, 0, 1, 2, 0], vec![5, 0, 1, 2, 0, 9, 4]],
         "the lower stage first, each frame behind its length"
     );
     assert_eq!(pool.free_count(), 0, "a held frame keeps its slot");
-    world.done = std::mem::take(&mut world.held);
-    assert_eq!(instance.pump(&mut world).completed, 2);
+    let lender = world.stack_mut();
+    lender.done = std::mem::take(&mut lender.held);
+    assert_eq!(instance.pump(&mut body, &mut world).completed, 2);
     assert_eq!(pool.free_count(), 2);
 
     assert_eq!(channel.ask_close(key, false), TxOutcome::Ok);
@@ -540,8 +553,8 @@ fn a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_idle() {
     assert_eq!(channel.arm(busy.key(), first), TxOutcome::Ok);
 
     let wire = Rc::new(RefCell::new(Wire::default()));
-    let mut driver = copying(&wire);
-    let pumped = busy.pump(&mut driver);
+    let (mut body, mut world) = lending(copying(&wire));
+    let pumped = busy.pump(&mut body, &mut world);
     assert_eq!((pumped.taken, pumped.completed), (1, 1));
     assert_eq!(wire.borrow().sent, [vec![3, 0, 1, 2, 0]]);
 
