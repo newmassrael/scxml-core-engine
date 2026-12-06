@@ -157,6 +157,12 @@
    nothing otherwise. Included on every machine for that reason: the declaration
    is the deployment's, made at build time, and not the document's. */
 #include "sce/inbox.h"
+{% if host_door %}
+
+/* docs/adr/0111, D3: the door's table of the handles a host holds of what this
+   machine keeps for it, which the machine's door keeps one of per kind. */
+#include "sce/host_handle.h"
+{% endif %}
 
 /* docs/adr/0045: `sce_start_refusal_t`, what `_init_with_session_id` answers,
    and the rule an id a host gives is judged by. Included on every machine:
@@ -532,7 +538,7 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    statechart imports that the machine receives, at its schema's DATA_MAX_LEN
    (docs/adr/0086, section 2.2){% if data_slot.inputs %}:
 {% for input in data_slot.inputs %}
-     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes
+     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes
 {% endfor %}
 {% else %}; it receives none.
 {% endif %}
@@ -1108,6 +1114,30 @@ typedef struct {{ csym_prefix }}{{ model.name }}_inbox_input {
     } as;
 } {{ csym_prefix }}{{ model.name }}_inbox_input_t;
 #endif
+{% if host_door %}
+
+/* ── docs/adr/0111, D3: the door of the host handles ──────────────── */
+/* The door posts each end of a handle into the machine's inbox, as the event
+   the kind names for it, from whichever context made the end; a machine that
+   keeps host handles has an inbox for that reason, whatever else posts to it. */
+#if SCE_MAX_INBOX == 0
+#error "{{ csym_prefix }}{{ model.name }} keeps host handles, whose ends its door posts into its inbox: declare SCE_MAX_INBOX above zero (docs/adr/0111, D3)"
+#endif
+/* For each kind the document declares: its entries, the table over them, and
+   the tables of the kinds taken in its handles, which its table ends with a
+   handle. The machine's own storage, which the tables point into, so a machine
+   is not moved once it is initialised, as its inbox already asks. */
+typedef struct {{ csym_prefix }}{{ model.name }}_host_handles {
+{% for k in host_door.kinds %}
+    /* `{{ k.kind }}`, at most {{ k.capacity }} held at once. */
+    sce_host_handle_entry_t {{ k.ident }}_entries[{{ k.capacity }}];
+    sce_host_handle_table_t {{ k.ident }}_table;
+{% if k.scoped_kinds %}
+    sce_host_handle_table_t *{{ k.ident }}_scoped[{{ k.scoped_kinds | length }}];
+{% endif %}
+{% endfor %}
+} {{ csym_prefix }}{{ model.name }}_host_handles_t;
+{% endif %}
 
 /* ── Policy state (datamodel + transition tracking) ───────────────── */
 {# C++ `{name}Policy` mutable members: the last microstep's source and
@@ -1554,6 +1584,12 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
        initialised. */
     sce_inbox_t inbox;
     {{ csym_prefix }}{{ model.name }}_inbox_input_t inbox_slots[SCE_MAX_INBOX];
+{% if host_door %}
+    /* docs/adr/0111, D3: the door of the host handles, which a host reaches from
+       any context, so it stands in the part a restart keeps. It is built once,
+       with the inboxes (`_build_inboxes`). */
+    {{ csym_prefix }}{{ model.name }}_host_handles_t host_handles;
+{% endif %}
 {% if inbox_endings %}
 {% for target in tree_slots.targets %}
     /* D2 as amended at step 10: the directory's entry for `{{ target.slot }}`, the
@@ -2757,6 +2793,17 @@ uint32_t {{ csym_prefix }}{{ model.name }}_refused_inbox_posts(const {{ csym_pre
    inbox from one start to the next, so a post in flight never meets one being
    built. */
 void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.name }}_t *sm);
+{% if host_door %}
+{% for k in host_door.kinds %}
+
+/* docs/adr/0111, D3: the door's table of the handles of the kind `{{ k.kind }}`,
+   which the host takes{% if k.scoped %} in a handle of its scope{% endif %}, releases and ends the delivery of
+   each handle through (sce/host_handle.h): each end is posted to this machine
+   as {% for e in k.ends %}{% if not loop.first %} or {% endif %}`{{ e.event }}`{% endfor %}. Safe from any context, once the
+   machine is initialised. */
+sce_host_handle_table_t *{{ csym_prefix }}{{ model.name }}_host_handles_{{ k.ident }}({{ csym_prefix }}{{ model.name }}_t *sm);
+{% endfor %}
+{% endif %}
 {% if inbox_endings %}
 
 /* The tree's directory, walked by a parent's `_inbox_post` (ADR 0084, D2 as

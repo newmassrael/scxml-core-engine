@@ -298,56 +298,23 @@ pub fn rust_door(
     machine: &str,
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
 ) -> Result<Option<RustDoor>, crate::forge::error::GenerateError> {
-    use crate::forge::composed_lowering::{self as composed, RustCarrier, RustComposed};
-    use crate::forge::error::GenerateError;
+    use crate::forge::composed_lowering::{RustCarrier, RustComposed};
     if model.host_handles.is_empty() {
         return Ok(None);
     }
-    let unlowered = |why: String| {
-        GenerateError::unsupported(format!(
-            "the door of the host handles of machine '{}' cannot be written: {why} \
-             (docs/adr/0111, D3)",
-            model.name
-        ))
-    };
-    let end_alias = model
-        .host_handle_record(HOST_HANDLE_END_SRC)
-        .ok_or_else(|| unlowered("the document imports no handle_end record".to_string()))?;
-    let records = composed::StatechartRecords::of(model);
-    let enums: BTreeMap<String, composed::MachineEnum> = static_enums
-        .iter()
-        .map(|e| (e.alias.clone(), e.machine_enum()))
-        .collect();
-    let spelling = RustComposed {
-        machine,
-        carrier: RustCarrier::Json,
-    };
-    let members: BTreeMap<String, String> =
-        composed::record_members(end_alias, &records, &enums, &spelling)
-            .map_err(unlowered)?
-            .into_iter()
-            .collect();
-    let member = |id: &str| {
-        members
-            .get(id)
-            .cloned()
-            .ok_or_else(|| unlowered(format!("the handle_end record holds no `{id}`")))
-    };
-    let index_record = member("handle")?;
-    let how_enum = member("how")?;
-    let how = static_enums
-        .iter()
-        .find(|e| e.ty == how_enum)
-        .ok_or_else(|| unlowered(format!("the machine declares no enum {how_enum}")))?;
-    let variant = |declared: &str| {
-        how.variants
-            .iter()
-            .find(|v| v.declared == declared)
-            .map(|v| v.ident.clone())
-            .ok_or_else(|| unlowered(format!("the enum {how_enum} has no `{declared}`")))
-    };
-    let how_explicit = variant("explicit")?;
-    let how_dropped = variant("dropped")?;
+    let EndRecord {
+        index_record,
+        how_enum,
+        how_explicit,
+        how_dropped,
+    } = end_record(
+        model,
+        static_enums,
+        &RustComposed {
+            machine,
+            carrier: RustCarrier::Json,
+        },
+    )?;
 
     let snake = |kind: &str| crate::filters::to_snake_case(kind.to_string());
     let table = |kind: &str| {
@@ -356,20 +323,9 @@ pub fn rust_door(
             crate::filters::to_pascal_case(kind.to_string())
         )
     };
-    for (at, kind) in model.host_handles.iter().enumerate() {
-        if let Some(other) = model.host_handles[..at].iter().find(|other| {
-            snake(&other.kind) == snake(&kind.kind) || table(&other.kind) == table(&kind.kind)
-        }) {
-            return Err(GenerateError::unsupported(format!(
-                "<sce:host-handle kind=\"{}\"> and <sce:host-handle kind=\"{}\">: a Rust door \
-                 names each kind's table by the kind, `{}` and {} for both (docs/adr/0111, D3)",
-                other.kind,
-                kind.kind,
-                snake(&kind.kind),
-                table(&kind.kind)
-            )));
-        }
-    }
+    refuse_kinds_named_alike(model, "Rust", &|kind| {
+        vec![format!("`{}`", snake(kind)), table(kind)]
+    })?;
     let kinds = model
         .host_handles
         .iter()
@@ -433,6 +389,231 @@ pub fn rust_door(
         how_explicit,
         how_dropped,
     }))
+}
+
+/// One end of a kind as the C11 door spells it
+/// (`c/state_machine.c.jinja2`): the event's constant, the struct of its typed
+/// data with its member and tag in the payload union, the writer of the JSON
+/// the door posts that data as, and which of the kind's ends it is
+/// (`sce_host_handle_event_t`, `sce/host_handle.h`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11DoorEnd {
+    pub event: String,
+    pub payload: String,
+    pub member: String,
+    pub tag: String,
+    pub wire: String,
+    pub end: &'static str,
+}
+
+/// One kind of handle as the C11 door of its machine spells it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11DoorKind {
+    /// The kind as the document names it.
+    pub kind: String,
+    /// Its position among the document's declarations, which the machine's
+    /// `<sce:handle-end>` names its table by.
+    pub index: usize,
+    /// The identifier the door's members and functions of the kind are named
+    /// by.
+    pub ident: String,
+    pub capacity: u32,
+    pub delivery_ended: bool,
+    pub scoped: bool,
+    /// The identifiers of the kinds taken in its handles, in document order,
+    /// whose tables its table ends with a handle.
+    pub scoped_kinds: Vec<String>,
+    /// Its `released`, then its `delivery-ended` where it names one.
+    pub ends: Vec<C11DoorEnd>,
+}
+
+/// The C11 door of a machine's host handles (docs/adr/0111, D3): its kinds, and
+/// the constants of the enum an end's `how` is held in for an explicit end and
+/// a dropped one.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11Door {
+    pub kinds: Vec<C11DoorKind>,
+    pub how_explicit: String,
+    pub how_dropped: String,
+}
+
+/// The C11 door of `model`, whose symbols carry the suite prefix
+/// `csym_prefix` and whose static lowering declared `static_enums`; none for
+/// a document that declares no kind.
+///
+/// The names are the ones the typed channel holds an end's data under
+/// ([`crate::forge::generator::build_c11_event_payload`]), so the door writes
+/// and reads the very struct each end rides in. A C11 door names each kind's
+/// members and functions by the kind as a C identifier, so two kinds of one
+/// identifier there are refused by name.
+pub fn c11_door(
+    model: &SCXMLModel,
+    csym_prefix: &str,
+    static_enums: &[crate::forge::static_lowering::StaticEnumType],
+) -> Result<Option<C11Door>, crate::forge::error::GenerateError> {
+    use crate::forge::generator::{
+        c11_event_const, c11_event_token, c11_payload_struct, c11_payload_tag, c11_payload_wire_fn,
+    };
+    if model.host_handles.is_empty() {
+        return Ok(None);
+    }
+    let stem = model.name.as_str();
+    let machine = format!("{csym_prefix}{stem}");
+    let EndRecord {
+        how_explicit,
+        how_dropped,
+        ..
+    } = end_record(
+        model,
+        static_enums,
+        &crate::forge::composed_lowering::C11Composed::new(
+            &machine,
+            static_enums
+                .iter()
+                .map(|e| (e.alias.clone(), e.ty.clone()))
+                .collect(),
+        ),
+    )?;
+    let ident = |kind: &str| crate::filters::to_c11_lower_ident(kind.into());
+    refuse_kinds_named_alike(model, "C11", &|kind| vec![format!("`{}`", ident(kind))])?;
+    let kinds = model
+        .host_handles
+        .iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            let end = |event: &str, which: &'static str| C11DoorEnd {
+                event: c11_event_const(&machine, event),
+                payload: c11_payload_struct(stem, event),
+                member: c11_event_token(event).to_lowercase(),
+                tag: c11_payload_tag(stem, event),
+                wire: c11_payload_wire_fn(&machine, event),
+                end: which,
+            };
+            C11DoorKind {
+                kind: kind.kind.clone(),
+                index,
+                ident: ident(&kind.kind),
+                capacity: kind.capacity,
+                delivery_ended: kind.delivery_ended.is_some(),
+                scoped: kind.scope.is_some(),
+                scoped_kinds: model
+                    .host_handles
+                    .iter()
+                    .filter(|k| k.scope.as_deref() == Some(kind.kind.as_str()))
+                    .map(|k| ident(&k.kind))
+                    .collect(),
+                ends: std::iter::once(end(&kind.released, "SCE_HOST_HANDLE_RELEASED"))
+                    .chain(
+                        kind.delivery_ended
+                            .as_deref()
+                            .map(|event| end(event, "SCE_HOST_HANDLE_DELIVERY_ENDED")),
+                    )
+                    .collect(),
+            }
+        })
+        .collect();
+    Ok(Some(C11Door {
+        kinds,
+        how_explicit,
+        how_dropped,
+    }))
+}
+
+/// The record an end carries as one target's machine holds it: the type of a
+/// handle's index, the enum of how the end was made, and that enum's values for
+/// an explicit end and a dropped one.
+struct EndRecord {
+    index_record: String,
+    how_enum: String,
+    how_explicit: String,
+    how_dropped: String,
+}
+
+/// The refusal of a door of `model` that cannot be written, for `why`.
+fn door_unlowered(model: &SCXMLModel, why: String) -> crate::forge::error::GenerateError {
+    crate::forge::error::GenerateError::unsupported(format!(
+        "the door of the host handles of machine '{}' cannot be written: {why} \
+         (docs/adr/0111, D3)",
+        model.name
+    ))
+}
+
+/// The record `handle_end` of `model`, whose static lowering declared
+/// `static_enums`, as `spelling` holds it: read from the walks over the record,
+/// so a door names the very types its typed channel declared.
+fn end_record(
+    model: &SCXMLModel,
+    static_enums: &[crate::forge::static_lowering::StaticEnumType],
+    spelling: &dyn crate::forge::composed_lowering::ComposedSpelling,
+) -> Result<EndRecord, crate::forge::error::GenerateError> {
+    use crate::forge::composed_lowering as composed;
+    let unlowered = |why: String| door_unlowered(model, why);
+    let end_alias = model
+        .host_handle_record(HOST_HANDLE_END_SRC)
+        .ok_or_else(|| unlowered("the document imports no handle_end record".to_string()))?;
+    let records = composed::StatechartRecords::of(model);
+    let enums: BTreeMap<String, composed::MachineEnum> = static_enums
+        .iter()
+        .map(|e| (e.alias.clone(), e.machine_enum()))
+        .collect();
+    let members: BTreeMap<String, String> =
+        composed::record_members(end_alias, &records, &enums, spelling)
+            .map_err(unlowered)?
+            .into_iter()
+            .collect();
+    let member = |id: &str| {
+        members
+            .get(id)
+            .cloned()
+            .ok_or_else(|| unlowered(format!("the handle_end record holds no `{id}`")))
+    };
+    let index_record = member("handle")?;
+    let how_enum = member("how")?;
+    let how = static_enums
+        .iter()
+        .find(|e| e.ty == how_enum)
+        .ok_or_else(|| unlowered(format!("the machine declares no enum {how_enum}")))?;
+    let variant = |declared: &str| {
+        how.variants
+            .iter()
+            .find(|v| v.declared == declared)
+            .map(|v| v.ident.clone())
+            .ok_or_else(|| unlowered(format!("the enum {how_enum} has no `{declared}`")))
+    };
+    let how_explicit = variant("explicit")?;
+    let how_dropped = variant("dropped")?;
+    Ok(EndRecord {
+        index_record,
+        how_enum,
+        how_explicit,
+        how_dropped,
+    })
+}
+
+/// Refuse two kinds of `model` that a `door` door names alike: `names` answers
+/// the names that door gives a kind, and two kinds are refused when any one of
+/// them is the same for both.
+fn refuse_kinds_named_alike(
+    model: &SCXMLModel,
+    door: &str,
+    names: &dyn Fn(&str) -> Vec<String>,
+) -> Result<(), crate::forge::error::GenerateError> {
+    for (at, kind) in model.host_handles.iter().enumerate() {
+        let named = names(&kind.kind);
+        if let Some(other) = model.host_handles[..at]
+            .iter()
+            .find(|other| names(&other.kind).iter().zip(&named).any(|(a, b)| a == b))
+        {
+            return Err(crate::forge::error::GenerateError::unsupported(format!(
+                "<sce:host-handle kind=\"{}\"> and <sce:host-handle kind=\"{}\">: a {door} door \
+                 names each kind's table by the kind, {} for both (docs/adr/0111, D3)",
+                other.kind,
+                kind.kind,
+                named.join(" and ")
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The handle an end event's data names, as an expression of the event's data

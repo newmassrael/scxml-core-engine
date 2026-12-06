@@ -6079,6 +6079,10 @@ fn render_c11(
         &csym_prefix,
         &static_lowering.enums,
     );
+    // docs/adr/0111, D3: the door of the host handles the machine keeps, named
+    // after the types its typed channel holds each end's data in.
+    let host_door =
+        crate::forge::host_handle::c11_door(model, &csym_prefix, &static_lowering.enums)?;
     // Under `sce-static` the static lowering wrote every guard; the typed
     // guards lowered here would be a second writer of the same slot.
     if model.datamodel != crate::model::Datamodel::SceStatic {
@@ -6213,6 +6217,7 @@ fn render_c11(
         event_payload_entry_defs => &payload.entry_defs,
         event_payload_lift_decl => &payload.lift_decl,
         event_payload_lift_def => &payload.lift_def,
+        host_door => minijinja::Value::from_serialize(&host_door),
         has_native_actions => native.any,
         has_native_duties => native.has_duty,
         native_actions_interface => &native.interface_name,
@@ -6280,6 +6285,7 @@ fn render_c11(
         event_payload_active => payload.active,
         event_payload_entry_decls => &payload.entry_decls,
         event_payload_lift_storage => &payload.lift_storage,
+        host_door => minijinja::Value::from_serialize(&host_door),
         has_native_actions => native.any,
         has_native_duties => native.has_duty,
         native_actions_defs => &native.interface_def,

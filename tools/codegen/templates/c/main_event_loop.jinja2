@@ -261,6 +261,11 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
             return true;
         }
         const bool _in_place = _door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_IN_PLACE;
+        {% if host_door %}
+        /* docs/adr/0111, D3: an end of a host handle is told to the table of its
+           kind as the machine takes it, from the record the door posted. */
+        host_handles_taken(sm);
+        {% endif %}
         {% endif %}
         {% if model.needs_script_engine %}
         /* W3C SCXML 5.10.1 (test331): the external queue pop is the spec's
@@ -550,6 +555,10 @@ SCE_SM_FN static void {{ walk.fn }}run_main_event_loop({{ csym_prefix }}{{ model
                for it (test236: a final's `<onexit><send target="#_parent">`
                lands first). */
             {{ walk.fn }}exit_interpreter(sm);
+            {% if host_door %}
+            /* docs/adr/0111, D3: the handles the run still holds end with it. */
+            host_handles_end_run(sm);
+            {% endif %}
             break;
         }
 
@@ -998,6 +1007,10 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_run({{ csym_prefi
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_stop({{ csym_prefix }}{{ model.name }}_t *sm) {
     if (sm->is_running) {
         {{ walk.fn }}exit_interpreter(sm);
+{% if host_door %}
+        /* docs/adr/0111, D3: the handles the run still holds end with it. */
+        host_handles_end_run(sm);
+{% endif %}
     }
     sm->is_running = false;
 }

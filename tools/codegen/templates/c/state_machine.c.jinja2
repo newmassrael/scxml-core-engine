@@ -3487,6 +3487,17 @@ SCE_SM_FN static void record_unseen_external_events({{ csym_prefix }}{{ model.na
    and `run_main_event_loop`, come long before that. Nothing for a deployment
    that declared no inbox. */
 SCE_SM_FN static void drain_inbox({{ csym_prefix }}{{ model.name }}_t *sm);
+{% if host_door %}
+/* docs/adr/0111, D3: the machine's side of the door of its host handles,
+   defined with the inbox at the bottom of this file; declared here because the
+   statement that ends a handle (`<sce:handle-end>`), the pop loop that takes an
+   end, the drain and the exit of the run come long before that. */
+SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_host_handle_end({{ csym_prefix }}{{ model.name }}_t *sm,
+                                                                                 uint32_t kind, sce_slot_index_t handle);
+SCE_SM_FN static void host_handles_taken({{ csym_prefix }}{{ model.name }}_t *sm);
+SCE_SM_FN static void host_handles_flush({{ csym_prefix }}{{ model.name }}_t *sm);
+SCE_SM_FN static void host_handles_end_run({{ csym_prefix }}{{ model.name }}_t *sm);
+{% endif %}
 
 {# docs/adr/0084: a machine whose tree can run a host-run invocation takes its
    ending through the inbox — one that runs one itself, and a `sce-static` one,
@@ -7473,17 +7484,156 @@ SCE_SM_FN static void drain_inbox({{ csym_prefix }}{{ model.name }}_t *sm) {
         applied++;
     }
     sm->draining_inbox = false;
+{% if host_door %}
+    /* docs/adr/0111, D3: the ends the door held for want of room go in now,
+       behind what the drain applied. */
+    host_handles_flush(sm);
+{% endif %}
 #else
     (void)sm;
 #endif
 }
 #if SCE_MAX_INBOX > 0
+{% if host_door %}
+{% set _sm = csym_prefix ~ model.name %}
+{% for k in host_door.kinds %}
+
+/* docs/adr/0111, D3: write `context`, an end of a handle of the kind
+   `{{ k.kind }}`, into the inbox slot `slot` as the external event the kind names
+   for it. Its data is the record handle_end written as JSON into the slot, which
+   the build sized for every end the door posts (`_DATA_LEN`), so the writer,
+   which answers false only for a text past its buffer, writes all of it; the
+   owner lifts the record back out of it when it takes the event. */
+SCE_SM_FN static void {{ _sm }}_host_handle_write_{{ k.ident }}(void *slot, const void *context) {
+    {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
+    const sce_host_handle_end_t *const end = (const sce_host_handle_end_t *)context;
+    memset(input, 0, sizeof(*input));
+    input->kind = {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT;
+{% for e in k.ends %}
+    if (end->event == {{ e.end }}) {
+        {{ e.payload }} payload;
+        memset(&payload, 0, sizeof(payload));
+        payload.handle.slot = end->handle.slot;
+        payload.handle.generation = end->handle.generation;
+        payload.how = end->how == SCE_HOST_HANDLE_DROPPED ? {{ host_door.how_dropped }} : {{ host_door.how_explicit }};
+        payload.scoped = end->scoped;
+        input->as.event.event = {{ e.event }};
+        (void){{ e.wire }}(&payload, input->as.event.data, sizeof(input->as.event.data));
+        return;
+    }
+{% endfor %}
+}
+
+/* The sink of the table of `{{ k.kind }}` (`sce_host_handle_post_fn`), from any
+   context: whether this machine's inbox took `end`. The input is written where
+   the inbox keeps it, never on the poster's stack, which may be an interrupt
+   handler's.{% if not k.delivery_ended %} The kind names no delivery-ended, so its table makes
+   none (`sce_host_handle_end_delivery`) and is handed none to post.{% endif %} */
+SCE_SM_FN static bool {{ _sm }}_host_handle_post_{{ k.ident }}(void *context, const sce_host_handle_end_t *end) {
+    {{ _sm }}_t *const sm = ({{ _sm }}_t *)context;
+{% if not k.delivery_ended %}
+    if (end->event != SCE_HOST_HANDLE_RELEASED) {
+        return true;
+    }
+{% endif %}
+    return sce_inbox_post_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
+                               {{ _sm }}_host_handle_write_{{ k.ident }}, end);
+}
+
+SCE_SM_FN sce_host_handle_table_t *{{ _sm }}_host_handles_{{ k.ident }}({{ _sm }}_t *sm) {
+    return &sm->host_handles.{{ k.ident }}_table;
+}
+{% endfor %}
+
+/* docs/adr/0111, D3: make each kind's table over its entries, empty, posting its
+   ends into this machine's inbox, beside the tables of the kinds taken in its
+   handles. On a machine just zeroed, with its inboxes (`_build_inboxes`). */
+SCE_SM_FN static void build_host_handles({{ _sm }}_t *sm) {
+    {{ _sm }}_host_handles_t *const door = &sm->host_handles;
+{% for k in host_door.kinds %}
+{% for child in k.scoped_kinds %}
+    door->{{ k.ident }}_scoped[{{ loop.index0 }}] = &door->{{ child }}_table;
+{% endfor %}
+    {
+        const sce_host_handle_shape_t shape = { {{ 'true' if k.delivery_ended else 'false' }}, {{ 'true' if k.scoped else 'false' }} };
+        const size_t count = sizeof(door->{{ k.ident }}_entries) / sizeof(door->{{ k.ident }}_entries[0]);
+        /* False only for a table of no entries, which a kind's capacity of at
+           least one rules out. */
+        (void)sce_host_handle_table_init(&door->{{ k.ident }}_table, door->{{ k.ident }}_entries, count, count, shape,
+                                         {{ _sm }}_host_handle_post_{{ k.ident }}, sm,
+                                         {% if k.scoped_kinds %}door->{{ k.ident }}_scoped{% else %}NULL{% endif %}, {{ k.scoped_kinds | length }}u);
+    }
+{% endfor %}
+}
+
+/* docs/adr/0111, D3: the machine takes the external event it binds now. An end
+   of a handle is told to the table of its kind, where a released lets go of the
+   handle and of every handle that ended with it. */
+SCE_SM_FN static void host_handles_taken({{ _sm }}_t *sm) {
+    sce_host_handle_end_t end;
+    switch (sm->pending_payload.tag) {
+{% for k in host_door.kinds %}
+{% for e in k.ends %}
+    case {{ e.tag }}:
+        end.event = {{ e.end }};
+        end.handle = sce_slot_index(sm->pending_payload.as.{{ e.member }}.handle.slot,
+                                    sm->pending_payload.as.{{ e.member }}.handle.generation);
+        end.how = sm->pending_payload.as.{{ e.member }}.how == {{ host_door.how_dropped }} ? SCE_HOST_HANDLE_DROPPED
+                                                                                   : SCE_HOST_HANDLE_EXPLICIT;
+        end.scoped = sm->pending_payload.as.{{ e.member }}.scoped;
+        sce_host_handle_taken(&sm->host_handles.{{ k.ident }}_table, &end);
+        break;
+{% endfor %}
+{% endfor %}
+    default:
+        break;
+    }
+}
+
+/* docs/adr/0111, D3: post the ends the door's tables hold from a time the inbox
+   had no room, now that a drain made room, before any later end of their
+   handles. */
+SCE_SM_FN static void host_handles_flush({{ _sm }}_t *sm) {
+{% for k in host_door.kinds %}
+    (void)sce_host_handle_flush(&sm->host_handles.{{ k.ident }}_table);
+{% endfor %}
+}
+
+/* docs/adr/0111, D3: the run ended: every handle the machine still holds ends,
+   posting nothing to a run that has ended, and each index the host holds
+   answers ended from now on. */
+SCE_SM_FN static void host_handles_end_run({{ _sm }}_t *sm) {
+{% for k in host_door.kinds %}
+    sce_host_handle_end_run(&sm->host_handles.{{ k.ident }}_table);
+{% endfor %}
+}
+
+/* docs/adr/0111, D3: the machine ends, from its side, the handle `handle` of the
+   `kind`th kind the document declares (`<sce:handle-end>`): its table ends it
+   and every handle taken in it, posting nothing, and ends nothing for a handle
+   the machine no longer holds. */
+SCE_SM_FN static SCE_C_UNUSED void {{ _sm }}_host_handle_end({{ _sm }}_t *sm, uint32_t kind, sce_slot_index_t handle) {
+    uint32_t scoped = 0u;
+    switch (kind) {
+{% for k in host_door.kinds %}
+    case {{ k.index }}u:
+        (void)sce_host_handle_machine_end(&sm->host_handles.{{ k.ident }}_table, handle, &scoped);
+        break;
+{% endfor %}
+    default:
+        break;
+    }
+}
+{% endif %}
 
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.name }}_t *sm) {
     /* False only for a shape the queue refuses, which sce/inbox.h rules out at
        compile time. */
     (void)sce_inbox_init(&sm->inbox);
     sm->draining_inbox = false;
+{% if host_door %}
+    build_host_handles(sm);
+{% endif %}
 {% for target in tree_slots.targets %}
     {{ csym_prefix }}{{ target.stem }}_build_inboxes(&sm->{{ target.slot }});
 {% endfor %}

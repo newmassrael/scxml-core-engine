@@ -22955,6 +22955,9 @@ impl CTarget {
                 "assign" | "log" | "if" | "raise" | "native_action" | "sce_append"
                 | "sce_clear" | "sce_put" | "sce_remove" | "foreach" | "cancel" | "sce_lift"
                 | "sce_render" => {}
+                // The machine ends a host handle through its door
+                // (docs/adr/0111, D3, [`StaticTarget::host_handle_end`]).
+                "sce_handle_end" => {}
                 // A test component's statements are calls on its runtime
                 // context (docs/SCE_TEST_PROFILE.md §12.3,
                 // [`StaticTarget::test_statement`]).
@@ -24949,6 +24952,16 @@ impl StaticTarget for CTarget {
     // type (`sce/forge/map.h`).
     fn map_clear(&self, target: &str) -> String {
         format!("sce_map_clear(&({target}));")
+    }
+    // The door is the machine's (`<machine>_host_handle_end`,
+    // `c/state_machine.c.jinja2`), its tables each named by the kind's
+    // position, and the index is the runtime's one generational index
+    // (`sce/slot_index.h`), which a `slot_index` record holds field for field.
+    fn host_handle_end(&self, kind: usize, slot: &str, generation: &str) -> Option<String> {
+        Some(format!(
+            "{}_host_handle_end(sm, {kind}u, sce_slot_index({slot}, {generation}));",
+            self.machine
+        ))
     }
     // The machine is cleared before its variables are declared, and the zero
     // storage of a map is no map until the machine starts it under its seed

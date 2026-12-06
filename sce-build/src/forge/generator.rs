@@ -7484,6 +7484,39 @@ pub struct C11EventPayload {
     pub lift_decl: String,
 }
 
+/// The struct a C11 machine named `name` (its stem, without the suite prefix)
+/// holds the typed data of `event` in, a member of its payload union.
+pub(crate) fn c11_payload_struct(name: &str, event: &str) -> String {
+    format!("{name}_{}_payload_t", c11_event_token(event).to_lowercase())
+}
+
+/// The tag of `event`'s member of the payload union of the C11 machine named
+/// `name` (its stem, without the suite prefix).
+pub(crate) fn c11_payload_tag(name: &str, event: &str) -> String {
+    format!(
+        "{}_PAYLOAD_{}",
+        name.to_uppercase(),
+        c11_event_token(event).to_uppercase()
+    )
+}
+
+/// The constant of `event` in the event enum of the C11 machine whose symbols
+/// start with `machine`, the suite prefix included.
+pub(crate) fn c11_event_const(machine: &str, event: &str) -> String {
+    format!(
+        "{}_EVENT_{}",
+        machine.to_uppercase(),
+        c11_event_token(event).to_uppercase()
+    )
+}
+
+/// The function of the C11 machine whose symbols start with `machine` that
+/// writes the JSON `event` carries from its typed payload, into a buffer of a
+/// given size, false when it does not fit.
+pub(crate) fn c11_payload_wire_fn(machine: &str, event: &str) -> String {
+    format!("{machine}_wire_{}", c11_event_token(event).to_lowercase())
+}
+
 /// The C identifier token for an event name: `.`/`-` collapse to `_`
 /// (mirrors the `event | replace('.','_') | replace('-','_')` the C11
 /// templates apply to the event enum). The caller upper/lower-cases it for
@@ -8247,10 +8280,9 @@ pub fn build_c11_event_payload(
     for event in &guarded_events {
         let token = c11_event_token(event);
         let member = token.to_lowercase();
-        let upper = token.to_uppercase();
-        let struct_name = format!("{name}_{member}_payload_t");
-        let event_const = format!("{sm_upper}_EVENT_{upper}");
-        let tag_const = format!("{name_upper}_PAYLOAD_{upper}");
+        let struct_name = c11_payload_struct(name, event);
+        let event_const = c11_event_const(&sm, event);
+        let tag_const = c11_payload_tag(name, event);
         let fn_name = format!("{sm}_raise_{member}_typed");
         // A payload whose schema holds a composition (docs/adr/0086) is spelled
         // by the walks over its type ([`c11_composed_payload`]), the types its
@@ -8437,6 +8469,20 @@ sm->pending_payload.as.{member} = _payload;\n        return {sm_upper}_DOOR_ADMI
         if crate::forge::typed_invoke::is_completion_binding(event) {
             continue;
         }
+        let wire_fn = c11_payload_wire_fn(&sm, event);
+        entry_defs.push_str(&format!(
+            "/* The JSON `{event}` carries `payload` as, into `out` of `cap` bytes; false when\n   \
+it does not fit. */\n\
+SCE_SM_FN static bool {wire_fn}(const {struct_name} *payload, char *out, size_t cap) {{\n\
+{wire_body}    return true;\n}}\n\n"
+        ));
+        // An end of a host handle has no inject seam either: the door's table
+        // makes it, once, and writes its data with the writer above, and a
+        // second producer could tell the machine of an end the table never
+        // made (docs/adr/0111, D3).
+        if model.host_handle_ended_by(event).is_some() {
+            continue;
+        }
         // Per-event typed inject entry: binds the event enum, the tag, and
         // the union member in one site so a caller cannot mis-pair them
         // (the C twin of the Rust per-event `Engine<Policy>` wrappers).
@@ -8451,13 +8497,8 @@ bool {fn_name}({sm}_t *sm, const {struct_name} *payload);\n\n"
         ));
         // docs/adr/0086, section 8.5 (d): the payload is written as JSON into
         // the machine's scratch, in place, and the event is a view of it.
-        let wire_fn = format!("{sm}_wire_{member}");
         entry_defs.push_str(&format!(
-            "/* The JSON `{event}` carries `payload` as, into `out` of `cap` bytes; false when\n   \
-it does not fit. */\n\
-SCE_SM_FN static bool {wire_fn}(const {struct_name} *payload, char *out, size_t cap) {{\n\
-{wire_body}    return true;\n}}\n\n\
-SCE_SM_FN bool {fn_name}({sm}_t *sm, const {struct_name} *payload) {{\n    \
+            "SCE_SM_FN bool {fn_name}({sm}_t *sm, const {struct_name} *payload) {{\n    \
 const {struct_name} _zero = {{0}};\n    \
 if (payload == NULL) {{ payload = &_zero; }}\n    \
 {sm}_event_with_meta_t evt = {{0}};\n    \
@@ -8580,6 +8621,10 @@ pub enum C11DataArrival {
     /// A host-run invocation names the schema as its result, whose record its
     /// `done.invoke.<id>` carries.
     HostResult,
+    /// The event is an end of a kind of host handle, which the door posts with
+    /// the record `handle_end` (docs/adr/0111, D3) whether or not a
+    /// transition takes it.
+    HostHandleEnd,
 }
 
 /// One input of a C11 machine's slot of `_event.data` that the build sizes
@@ -8749,6 +8794,39 @@ pub fn c11_data_slot(
             arrival,
             data_max_len,
         });
+    }
+    // docs/adr/0111, D3: the door writes each end of a kind of host handle, with
+    // its record, into the slot of the input it posts, so the slot holds the
+    // largest of them whether or not a transition takes the event.
+    if let Some((alias, schema)) = model
+        .host_handle_record(crate::model::HOST_HANDLE_END_SRC)
+        .and_then(|alias| model.imported_records.get_key_value(alias))
+    {
+        let data_max_len = crate::forge::value_type::json_max_len(
+            &crate::forge::value_type::ValueType::Record {
+                alias: alias.clone(),
+            },
+            &scope,
+        )
+        .map_err(|refusal| {
+            GenerateError::unsupported(format!(
+                "{}: the largest end of a host handle has no size the build can compute: \
+                 {refusal}",
+                schema.name
+            ))
+        })?;
+        for event in model
+            .host_handles
+            .iter()
+            .flat_map(crate::model::HostHandleKind::end_events)
+        {
+            inputs.push(C11DataInput {
+                event: event.to_string(),
+                schema: schema.name.clone(),
+                arrival: C11DataArrival::HostHandleEnd,
+                data_max_len,
+            });
+        }
     }
     let holder = crate::forge::c11_scratch::Holder {
         host_sends: !model.host_processor_types.is_empty(),

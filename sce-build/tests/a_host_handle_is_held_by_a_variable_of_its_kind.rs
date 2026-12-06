@@ -448,6 +448,104 @@ fn two_kinds_of_one_name_in_the_rust_door_are_refused() {
             ) && detail.contains("`foo_bar`"),
             "{detail}"
         ),
-        other => panic!("the two kinds are refused by name, not {other:?}"),
+        Err(other) => panic!("the two kinds are refused by name, not {other:?}"),
+        Ok(_) => panic!("the two kinds are refused by name, and a door was written"),
+    }
+}
+
+/// The C11 machine keeps the door of its handles in its own storage: the
+/// entries and the table of every kind, each table posting its ends into the
+/// inbox as its kind's events and holding the tables of the kinds taken in its
+/// handles. The pop loop tells a table of an end it takes, the drain posts what
+/// a table held, the run's exit ends what is still held, `<sce:handle-end>`
+/// ends through the door, and an end is made by the door alone, so no inject
+/// seam makes one.
+#[test]
+fn the_c11_machine_keeps_a_table_of_each_kind_in_its_own_storage() {
+    let out =
+        sce_build::generator::generate_c11(&subscriptions(), &templates(), "subscriptions", None)
+            .unwrap_or_else(|e| panic!("the machine generates: {e:?}"));
+    let file = |name: &str| {
+        out.files
+            .iter()
+            .find(|(written, _)| written == name)
+            .map(|(_, code)| code.as_str())
+            .unwrap_or_else(|| panic!("the output holds {name}"))
+    };
+    let header = file("subscriptions_sm.h");
+    let source = file("subscriptions_sm.c");
+    for written in [
+        "#include \"sce/host_handle.h\"",
+        "#if SCE_MAX_INBOX == 0",
+        "sce_host_handle_entry_t session_entries[4];",
+        "sce_host_handle_entry_t subscriber_entries[8];",
+        "sce_host_handle_table_t *session_scoped[1];",
+        "subscriptions_host_handles_t host_handles;",
+        "sce_host_handle_table_t *subscriptions_host_handles_subscriber(subscriptions_t *sm);",
+        "which the door of host handles posts",
+    ] {
+        assert!(header.contains(written), "the header writes {written}");
+    }
+    for written in [
+        "door->session_scoped[0] = &door->subscriber_table;",
+        "subscriptions_host_handle_post_subscriber, sm,",
+        "input->as.event.event = SUBSCRIPTIONS_EVENT_SUBSCRIBER_DELIVERY_ENDED;",
+        "(void)subscriptions_wire_subscriber_released(&payload, input->as.event.data,",
+        "case SUBSCRIPTIONS_PAYLOAD_SESSION_RELEASED:",
+        "sce_host_handle_taken(&sm->host_handles.subscriber_table, &end);",
+        "host_handles_taken(sm);",
+        "host_handles_flush(sm);",
+        "host_handles_end_run(sm);",
+        "build_host_handles(sm);",
+        "subscriptions_host_handle_end(sm, 1u, sce_slot_index(",
+    ] {
+        assert!(source.contains(written), "the source writes {written}");
+    }
+    // The kind that names no delivery-ended posts none.
+    let session_post = source
+        .split("subscriptions_host_handle_post_session(void *context")
+        .nth(1)
+        .expect("the source defines the sink of the session table");
+    assert!(
+        session_post[..session_post.find("\n}").expect("the sink ends")]
+            .contains("if (end->event != SCE_HOST_HANDLE_RELEASED) {"),
+        "the session table's sink posts its released alone"
+    );
+    for end in [
+        "session_released",
+        "subscriber_released",
+        "subscriber_delivery_ended",
+    ] {
+        assert!(
+            !header.contains(&format!("subscriptions_raise_{end}_typed(")),
+            "no inject seam makes {end}"
+        );
+    }
+}
+
+/// A C11 door names each kind's members and functions by the kind as a C
+/// identifier, in lower case, so two kinds that are one identifier there are
+/// refused by name, though a Rust door tells them apart.
+#[test]
+fn two_kinds_of_one_name_in_the_c11_door_are_refused() {
+    use sce_build::forge::error::GenerateError;
+    let m = parsed_from_file(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" initial="s0">
+  <sce:host-handle kind="fooBar" capacity="1" released="a.released"/>
+  <sce:host-handle kind="foobar" capacity="1" released="b.released"/>
+  <state id="s0"/>
+</scxml>"#,
+    );
+    match sce_build::generator::generate_c11(&m, &templates(), "handles", None) {
+        Err(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
+            detail.contains(
+                "<sce:host-handle kind=\"fooBar\"> and <sce:host-handle kind=\"foobar\">"
+            ) && detail.contains("a C11 door")
+                && detail.contains("`foobar`"),
+            "{detail}"
+        ),
+        Err(other) => panic!("the two kinds are refused by name, not {other:?}"),
+        Ok(_) => panic!("the two kinds are refused by name, and a door was written"),
     }
 }
