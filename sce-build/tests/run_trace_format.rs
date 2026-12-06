@@ -9,8 +9,9 @@
 use std::path::{Path, PathBuf};
 
 use sce_build::run_trace::{
-    Called, DoorStep, EndEvent, EndHow, Fired, HandleEnd, HandleIndex, HandleOp, HandleStep, Input,
-    InputKind, Microstep, RunTrace, Said, Step, KINDS, TRACE_FORMAT_VERSION,
+    Called, DialEnded, DoorStep, EndEvent, EndHow, Fired, HandleEnd, HandleIndex, HandleOp,
+    HandleStep, HostCloseCause, Input, InputKind, LinkOp, Microstep, RunTrace, Said, Step, KINDS,
+    TRACE_FORMAT_VERSION,
 };
 
 fn repo_root() -> PathBuf {
@@ -355,6 +356,48 @@ fn corpus() -> Vec<(&'static str, String)> {
             r#"{"version": 3, "lane": "rust", "steps": [], "handles": []}"#.to_string(),
         ),
         (
+            "run_with_the_steps_of_its_link_tables",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "host-open", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}}}, {{"after": 0, "op": "claim", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}}}, {{"after": 1, "op": "start-dial", "table": "dialed", "dial": "dial"}}, {{"after": 1, "op": "complete-dial", "table": "dialed", "dial": "dial", "handle": {{"slot": 1, "generation": 18446744073709551614}}}}, {{"after": 1, "op": "unclaim", "table": "dialed", "handle": {{"slot": 1, "generation": 18446744073709551614}}}}, {{"after": 1, "op": "start-dial", "table": "datagram", "dial": "first"}}, {{"after": 1, "op": "end-dial", "table": "datagram", "dial": "first", "ended": "expired"}}, {{"after": 1, "op": "host-close", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}, "cause": "host"}}]}}"#
+            ),
+        ),
+        (
+            "a_dial_step_without_its_dial",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "start-dial", "table": "dialed"}}]}}"#
+            ),
+        ),
+        (
+            "a_dial_step_of_an_empty_dial",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "start-dial", "table": "dialed", "dial": ""}}]}}"#
+            ),
+        ),
+        (
+            "a_dial_completed_at_no_handle",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "complete-dial", "table": "dialed", "dial": "dial"}}]}}"#
+            ),
+        ),
+        (
+            "a_dial_ended_in_no_way_a_dial_ends",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "end-dial", "table": "dialed", "dial": "dial", "ended": "done"}}]}}"#
+            ),
+        ),
+        (
+            "a_host_close_of_no_cause_a_host_gives",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "host-close", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}, "cause": "unclaimed"}}]}}"#
+            ),
+        ),
+        (
+            "a_claim_that_names_a_dial",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "claim", "table": "dialed", "dial": "dial", "handle": {{"slot": 0, "generation": 0}}}}]}}"#
+            ),
+        ),
+        (
             "an_outcome_of_an_empty_id",
             run(&format!(
                 r#"{START}, {{"kind": "stop", "exited": [], "outcome": "", {NO_DATA}}}"#
@@ -403,8 +446,8 @@ fn object(text: &str) -> serde_json::Map<String, serde_json::Value> {
 
 /// What the writer writes, the reader reads back, every kind of step and an
 /// index past 2^31 among it, each with its data, with the steps of a door
-/// and a generation of 64 bits among them, a scenario's inputs and their
-/// data, and its cycle.
+/// and a generation of 64 bits among them, the steps of a link table beside
+/// them, a scenario's inputs and their data, and its cycle.
 #[test]
 fn a_written_run_reads_back_the_same() {
     let names = |listed: &[&str]| -> Vec<String> { listed.iter().map(|n| n.to_string()).collect() };
@@ -508,6 +551,63 @@ fn a_written_run_reads_back_the_same() {
                         how: EndHow::Dropped,
                         scoped: 0,
                     }),
+                },
+            },
+            HandleStep {
+                after: 4,
+                step: DoorStep::Link {
+                    table: "dialed".to_string(),
+                    op: LinkOp::StartDial {
+                        dial: "dial".to_string(),
+                    },
+                },
+            },
+            HandleStep {
+                after: 4,
+                step: DoorStep::Link {
+                    table: "dialed".to_string(),
+                    op: LinkOp::CompleteDial {
+                        dial: "dial".to_string(),
+                        handle: HandleIndex {
+                            slot: 1,
+                            generation: u64::MAX - 1,
+                        },
+                    },
+                },
+            },
+            HandleStep {
+                after: 5,
+                step: DoorStep::Link {
+                    table: "dialed".to_string(),
+                    op: LinkOp::Claim {
+                        handle: HandleIndex {
+                            slot: 1,
+                            generation: u64::MAX - 1,
+                        },
+                    },
+                },
+            },
+            HandleStep {
+                after: 5,
+                step: DoorStep::Link {
+                    table: "datagram".to_string(),
+                    op: LinkOp::EndDial {
+                        dial: "first".to_string(),
+                        ended: DialEnded::Cancelled,
+                    },
+                },
+            },
+            HandleStep {
+                after: 5,
+                step: DoorStep::Link {
+                    table: "dialed".to_string(),
+                    op: LinkOp::HostClose {
+                        handle: HandleIndex {
+                            slot: 1,
+                            generation: u64::MAX - 1,
+                        },
+                        cause: HostCloseCause::Peer,
+                    },
                 },
             },
             HandleStep {

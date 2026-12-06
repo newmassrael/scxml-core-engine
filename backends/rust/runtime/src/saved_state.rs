@@ -277,6 +277,14 @@ pub struct SavedState {
     /// driven the machine through. Only the internal queue is empty at a
     /// macrostep boundary, so a state that left these out would lose them.
     pub external: Vec<SavedEvent>,
+    /// The table of each link the machine imports (docs/adr/0111, D1), by the
+    /// alias it imports it as, in the order it imports them: each entry's
+    /// generation and whether an instance held it, never the instance. A
+    /// restore closes each entry that was open, at the next generation, so a
+    /// handle the saved machine held is stale, and queues the link's `closed`
+    /// (`restored`) behind [`Self::external`]. Empty for a machine that
+    /// imports no link, whose text leaves the member out.
+    pub links: Vec<(String, Vec<crate::link_table::LinkEntry>)>,
     /// The revision each record schema past its first was saved at, by the
     /// event the schema declares, ordered by it (docs/adr/0044). Empty when
     /// every record schema the machine holds is in its first revision, which
@@ -954,6 +962,21 @@ fn read_token(written: &str, what: &str) -> Result<u64, StateRefusal> {
         .ok_or_else(|| {
             StateRefusal::new(format!(
                 "'{what}' ({written}) is not a whole number a token can be"
+            ))
+        })
+}
+
+/// The generation of an entry of a link's table, as the text a saved state
+/// writes it as: digits with no leading zero, over the whole unsigned 64-bit
+/// range a handle's generation spans, whose last value marks an entry retired.
+fn read_generation(written: &str, what: &str) -> Result<u64, StateRefusal> {
+    written
+        .parse::<u64>()
+        .ok()
+        .filter(|generation| generation.to_string() == written)
+        .ok_or_else(|| {
+            StateRefusal::new(format!(
+                "'{what}' ({written}) is not a whole number a generation can be"
             ))
         })
 }
@@ -1736,6 +1759,24 @@ impl SavedState {
                 ),
             ),
         ]);
+        // Absent for a machine that imports no link, so the text of every other
+        // machine is the text it was before links had tables.
+        if !self.links.is_empty() {
+            members.push((
+                "links".to_string(),
+                Value::Object(
+                    self.links
+                        .iter()
+                        .map(|(alias, entries)| {
+                            (
+                                alias.clone(),
+                                Value::Array(entries.iter().map(link_entry_value).collect()),
+                            )
+                        })
+                        .collect(),
+                ),
+            ));
+        }
         // Absent, not empty, when no record schema is past its first revision:
         // the text of such a state is the text it was before revisions existed.
         if !self.revisions.is_empty() {
@@ -1941,9 +1982,26 @@ impl SavedState {
                 .collect::<Result<Vec<_>, _>>()?,
             _ => return Err(StateRefusal::new("'external' is not an array")),
         };
-        // Optional, unlike every member above: a state whose record schemas are
-        // all in their first revision leaves it out, as every state saved before
-        // schemas had revisions does.
+        // Optional: a machine that imports no link leaves it out, and one that
+        // imports links names each.
+        let links = match value.member("links") {
+            None => Vec::new(),
+            Some(Value::Object(members)) if members.is_empty() => {
+                return Err(StateRefusal::new(
+                    "'links' names no link; a machine that imports none leaves it out",
+                ))
+            }
+            Some(Value::Object(members)) => members
+                .iter()
+                .map(|(alias, entries)| {
+                    read_link_entries(entries, alias).map(|entries| (alias.clone(), entries))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            Some(_) => return Err(StateRefusal::new("'links' is not an object")),
+        };
+        // Optional, unlike every member above but `links`: a state whose record
+        // schemas are all in their first revision leaves it out, as every state
+        // saved before schemas had revisions does.
         let revisions = match value.member("revisions") {
             None => Vec::new(),
             Some(Value::Object(members)) if members.is_empty() => {
@@ -1997,8 +2055,57 @@ impl SavedState {
             host_invoke_token,
             auto_send_seq,
             external,
+            links,
         })
     }
+}
+
+/// An entry of a link's table as a saved state writes it: its generation as
+/// the text of its digits, as every 64-bit count of the state is, and whether
+/// an instance held it.
+fn link_entry_value(entry: &crate::link_table::LinkEntry) -> Value {
+    Value::Object(vec![
+        (
+            "generation".to_string(),
+            Value::Text(entry.generation.to_string()),
+        ),
+        ("open".to_string(), Value::Bool(entry.open)),
+    ])
+}
+
+/// The entries of the table of the link `alias` names, as
+/// [`link_entry_value`] wrote them.
+fn read_link_entries(
+    value: &Value,
+    alias: &str,
+) -> Result<Vec<crate::link_table::LinkEntry>, StateRefusal> {
+    let Value::Array(items) = value else {
+        return Err(StateRefusal::new(format!(
+            "'links.{alias}' is not an array"
+        )));
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let at = format!("links.{alias}[{i}]");
+            let generation = match item.member("generation") {
+                Some(Value::Text(written)) => {
+                    read_generation(written, &format!("{at}.generation"))?
+                }
+                _ => {
+                    return Err(StateRefusal::new(format!(
+                        "'{at}' has no 'generation' text"
+                    )))
+                }
+            };
+            let open = match item.member("open") {
+                Some(Value::Bool(open)) => *open,
+                _ => return Err(StateRefusal::new(format!("'{at}' has no 'open' boolean"))),
+            };
+            Ok(crate::link_table::LinkEntry { generation, open })
+        })
+        .collect()
 }
 
 impl SavedChild {
@@ -3013,6 +3120,7 @@ pub fn save<P: StatePolicy>(
                 host_invoke_token: queued.metadata.host_invoke_token,
             })
             .collect(),
+        links: engine.saved_links(),
     })
 }
 
@@ -3974,6 +4082,9 @@ fn stand<P: StatePolicy>(
     for queued in judged.external {
         engine.raise_external_with_meta(queued);
     }
+    // docs/adr/0111, D1: no instance outlives the process that saved it, so
+    // each one open at the save is closed, behind what the queue holds.
+    engine.restore_links(&saved.links);
     arm_pending(engine, judged.pending, wall_now_ms);
     rearm_host_invokes(engine, &saved.host_invokes, wall_now_ms);
     engine.set_host_invoke_starts(&saved.host_invoke_starts);
@@ -4063,6 +4174,8 @@ fn judge_session<P: StatePolicy>(saved: &SavedState) -> Result<Judged<'_, P>, St
             Ok(queued)
         })
         .collect::<Result<Vec<_>, StateRefusal>>()?;
+    // A link's table is one the document imports, with as many entries.
+    crate::link_table::judge_saved_links(P::LINK_KINDS, &saved.links).map_err(StateRefusal::new)?;
     // A machine whose document has no delayed send keeps no queue for one
     // (`StatePolicy::Scheduler`), so a waiting send is not a state it could
     // have been in, and arming it would have nowhere to go.
@@ -4800,6 +4913,19 @@ mod tests {
                     ..SavedEvent::default()
                 },
             ],
+            links: vec![
+                (
+                    "dialed".to_string(),
+                    vec![
+                        crate::link_table::LinkEntry {
+                            generation: u64::MAX - 1,
+                            open: true,
+                        },
+                        crate::link_table::LinkEntry::EMPTY,
+                    ],
+                ),
+                ("datagram".to_string(), Vec::new()),
+            ],
             revisions: vec![(
                 "reading.taken".to_string(),
                 SavedRevision {
@@ -4833,8 +4959,26 @@ mod tests {
             text.contains(r#""origin":"motor","origintype":"x-sce-host""#),
             "{text}"
         );
+        assert!(
+            text.contains(
+                r#""links":{"dialed":[{"generation":"18446744073709551614","open":true},{"generation":"0","open":false}],"datagram":[]}"#
+            ),
+            "a link's table is written by alias, each generation as its digits: {text}"
+        );
         let back = SavedState::from_json(&text).expect("reads");
         assert_eq!(back, state);
+        // A machine that imports no link writes no table, and its text is the
+        // one it was before links had tables.
+        let unlinked = SavedState {
+            links: Vec::new(),
+            ..state.clone()
+        };
+        assert!(
+            !unlinked.to_json().contains("links"),
+            "{}",
+            unlinked.to_json()
+        );
+        assert_eq!(SavedState::from_json(&unlinked.to_json()), Ok(unlinked));
         // A machine of no product line records no configuration, and its text
         // is the one it was before configurations were recorded.
         let plain = SavedState {
@@ -4881,6 +5025,7 @@ mod tests {
             host_invoke_token: 0,
             auto_send_seq: 0,
             external: Vec::new(),
+            links: Vec::new(),
             revisions: Vec::new(),
             features: None,
         }
@@ -6741,6 +6886,58 @@ mod tests {
         }
     }
 
+    /// A link's table is read as written, and nothing else is: an empty
+    /// `links`, an entry without its two members, and a generation with a
+    /// leading zero or past 64 bits are refused, each named by its place.
+    /// Turns red if the reader takes a generation as a token, which stops at
+    /// the signed range and would refuse a retired entry's.
+    #[test]
+    fn a_link_table_is_read_as_written_and_nothing_else_is() {
+        let with_links = |links: &str| {
+            format!(
+                r#"{{"format":1,"shape":"d","configuration":[],"current":"s","variables":{{}},"history":{{}},"pending":[],"invokes":[],"hostinvokes":[],"hostinvoketoken":"0","sendseq":"0","external":[],"links":{links}}}"#
+            )
+        };
+        let read = SavedState::from_json(&with_links(
+            r#"{"dialed":[{"generation":"18446744073709551615","open":false}]}"#,
+        ))
+        .expect("a retired entry is a table's");
+        assert_eq!(
+            read.links,
+            vec![(
+                "dialed".to_string(),
+                vec![crate::link_table::LinkEntry {
+                    generation: u64::MAX,
+                    open: false,
+                }]
+            )]
+        );
+        for (links, named) in [
+            ("{}", "'links' names no link"),
+            ("[]", "'links' is not an object"),
+            (r#"{"dialed":{}}"#, "'links.dialed' is not an array"),
+            (
+                r#"{"dialed":[{"open":true}]}"#,
+                "'links.dialed[0]' has no 'generation' text",
+            ),
+            (
+                r#"{"dialed":[{"generation":"1"}]}"#,
+                "'links.dialed[0]' has no 'open' boolean",
+            ),
+            (
+                r#"{"dialed":[{"generation":"01","open":true}]}"#,
+                "'links.dialed[0].generation' (01)",
+            ),
+            (
+                r#"{"dialed":[{"generation":"18446744073709551616","open":true}]}"#,
+                "'links.dialed[0].generation' (18446744073709551616)",
+            ),
+        ] {
+            let refusal = SavedState::from_json(&with_links(links)).expect_err(links);
+            assert!(refusal.reason().contains(named), "{links}: {refusal}");
+        }
+    }
+
     #[test]
     fn another_format_is_refused() {
         // A format of the future is refused by its `format`, before anything
@@ -6957,6 +7154,7 @@ mod tests {
             host_invoke_token: 0,
             auto_send_seq: 0,
             external: Vec::new(),
+            links: Vec::new(),
             revisions: Vec::new(),
             features: None,
         }

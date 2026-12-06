@@ -640,6 +640,20 @@ pub trait StatePolicy: Sized + 'static {
     /// from SCXML children.
     const HOST_INVOKE_IDS: &'static [&'static str] = &[];
 
+    /// The links this document imports, in the order it imports them: the
+    /// table of each one's instances, as the machine keeps it, and the events
+    /// it posts (docs/adr/0111, D1). Empty for a document that imports none.
+    #[cfg(feature = "std")]
+    const LINK_KINDS: &'static [crate::link_table::LinkKindShape] = &[];
+
+    /// The dials this document asks for, each `<invoke type="sce:link-dial">`
+    /// by its id with the position of the link it dials in
+    /// [`LINK_KINDS`](Self::LINK_KINDS) (docs/adr/0111, D1). Each is among
+    /// [`HOST_INVOKE_IDS`](Self::HOST_INVOKE_IDS) too: a dial is a host-run
+    /// invocation the engine serves.
+    #[cfg(feature = "std")]
+    const LINK_DIALS: &'static [crate::link_table::LinkDial] = &[];
+
     /// Human-readable name of `state` (e.g., `"s0"`, `"passingState"`).
     ///
     /// Required (no default): the State→id mapping is structural and external

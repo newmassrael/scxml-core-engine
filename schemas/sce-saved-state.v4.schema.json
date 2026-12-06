@@ -27,7 +27,8 @@
     "hostinvokestarts": { "$ref": "#/definitions/hostinvokestarts" },
     "hostinvoketoken": { "$ref": "#/definitions/hostinvoketoken" },
     "sendseq": { "$ref": "#/definitions/sendseq" },
-    "external": { "$ref": "#/definitions/external" }
+    "external": { "$ref": "#/definitions/external" },
+    "links": { "$ref": "#/definitions/links" }
   },
   "definitions": {
     "features": {
@@ -57,7 +58,32 @@
         "hostinvokestarts": { "$ref": "#/definitions/hostinvokestarts" },
         "hostinvoketoken": { "$ref": "#/definitions/hostinvoketoken" },
         "sendseq": { "$ref": "#/definitions/sendseq" },
-        "external": { "$ref": "#/definitions/external" }
+        "external": { "$ref": "#/definitions/external" },
+        "links": { "$ref": "#/definitions/links" }
+      }
+    },
+    "links": {
+      "description": "The table of each link this session's machine imports (docs/adr/0111, D1), keyed by the alias the document imports it as, in the order it imports them: every entry of the table, in slot order, with the generation of its handle and whether an instance held it. Never an instance: no instance outlives the process that saved it, so a restore closes each entry that was open, at the next generation, so that a handle the saved machine held is stale, and queues the link's closed record (reason restored) behind the external queue. Absent for a machine that imports no link; never empty. Only the backends whose machine keeps a link table write it.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["generation", "open"],
+          "additionalProperties": false,
+          "properties": {
+            "generation": {
+              "description": "The generation of the entry's handle: the one an instance holding it was taken at, or the one the next will be. Digits with no leading zero, over the whole unsigned 64-bit range, whose last value marks an entry retired; a reader refuses one past that range, which a pattern cannot say.",
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            },
+            "open": {
+              "description": "An instance held the entry when the session was saved.",
+              "type": "boolean"
+            }
+          }
+        }
       }
     },
     "shape": {

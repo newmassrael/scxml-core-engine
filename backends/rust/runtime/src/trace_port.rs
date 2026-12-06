@@ -47,7 +47,7 @@
 //! that were over when it was taken. The judge of the door reads them; the
 //! judge of the document reads the machine's steps alone.
 
-use sce_contract_observer::{ContractObserver, DoorStep, HandleOp, Report, Unobserved};
+use sce_contract_observer::{ContractObserver, DoorStep, HandleOp, LinkOp, Report, Unobserved};
 
 use crate::json::push_escaped;
 
@@ -267,13 +267,39 @@ fn push_names(out: &mut String, field: &str, names: &[&'static str]) {
     out.push(']');
 }
 
-/// A step of a door's tables as one object of the run trace format's
-/// `handles`, taken once `after` of the run's steps were over: its op, and,
-/// for a step of one handle, the kind of its table, the handle's index and
-/// what its op says beside, in the order the format lists them.
+/// A step of a door's tables, or of a machine's link table, as one object of
+/// the run trace format's `handles`, taken once `after` of the run's steps
+/// were over: its op, and, for a step of one handle, the kind of its table, the
+/// handle's index and what its op says beside, and for a step of a link's
+/// table, the link, the dial and the handle it names and what its op says
+/// beside, in the order the format lists them.
 pub fn door_step_json(after: usize, step: &DoorStep) -> String {
     let mut out = format!("{{\"after\": {after}, \"op\": ");
     push_text(&mut out, step.name());
+    if let DoorStep::Link(link) = step {
+        out.push_str(", \"table\": ");
+        push_text(&mut out, link.kind);
+        if let Some(dial) = link.op.dial() {
+            out.push_str(", \"dial\": ");
+            push_text(&mut out, dial);
+        }
+        if let Some((slot, generation)) = link.op.handle() {
+            out.push_str(&format!(
+                ", \"handle\": {{\"slot\": {slot}, \"generation\": {generation}}}"
+            ));
+        }
+        match link.op {
+            LinkOp::EndDial { ended, .. } => {
+                out.push_str(", \"ended\": ");
+                push_text(&mut out, ended.name());
+            }
+            LinkOp::HostClose { cause, .. } => {
+                out.push_str(", \"cause\": ");
+                push_text(&mut out, cause.name());
+            }
+            _ => {}
+        }
+    }
     if let DoorStep::Handle(handle) = step {
         out.push_str(", \"table\": ");
         push_text(&mut out, handle.kind);
@@ -906,7 +932,7 @@ mod tests {
         );
     }
 
-    use sce_contract_observer::{Counting, EndTold, HandleStep};
+    use sce_contract_observer::{Counting, DialEnd, EndTold, HandleStep, HostCause, LinkStep};
 
     fn handle_step(op: HandleOp, kind: &'static str) -> DoorStep {
         DoorStep::Handle(HandleStep {
@@ -990,6 +1016,78 @@ mod tests {
             door_step_json(4, &DoorStep::RunEnd),
             r#"{"after": 4, "op": "run-end"}"#
         );
+    }
+
+    fn link_step(op: LinkOp) -> DoorStep {
+        DoorStep::Link(LinkStep { op, kind: "dialed" })
+    }
+
+    /// docs/adr/0111, D1: each step of a link's table is written as the run
+    /// trace format's `handles` take it: the link as its table, the dial a step
+    /// of a dial names, the handle a step of an instance names, and how a dial
+    /// ended or why the host closed, in the order the format lists them. Turns
+    /// red if a field is dropped, written for an op that does not say it, or
+    /// written out of its place.
+    #[test]
+    fn each_step_of_a_link_table_writes_the_fields_its_op_says() {
+        assert_eq!(
+            door_step_json(0, &link_step(LinkOp::StartDial { dial: "dial" })),
+            r#"{"after": 0, "op": "start-dial", "table": "dialed", "dial": "dial"}"#
+        );
+        assert_eq!(
+            door_step_json(
+                1,
+                &link_step(LinkOp::CompleteDial {
+                    dial: "dial",
+                    slot: 1,
+                    generation: 4_294_967_296
+                })
+            ),
+            r#"{"after": 1, "op": "complete-dial", "table": "dialed", "dial": "dial", "handle": {"slot": 1, "generation": 4294967296}}"#
+        );
+        assert_eq!(
+            door_step_json(
+                2,
+                &link_step(LinkOp::EndDial {
+                    dial: "dial",
+                    ended: DialEnd::Cancelled
+                })
+            ),
+            r#"{"after": 2, "op": "end-dial", "table": "dialed", "dial": "dial", "ended": "cancelled"}"#
+        );
+        assert_eq!(
+            door_step_json(
+                3,
+                &link_step(LinkOp::HostClose {
+                    slot: 0,
+                    generation: 2,
+                    cause: HostCause::Host
+                })
+            ),
+            r#"{"after": 3, "op": "host-close", "table": "dialed", "handle": {"slot": 0, "generation": 2}, "cause": "host"}"#
+        );
+        for op in [
+            LinkOp::HostOpen {
+                slot: 0,
+                generation: 1,
+            },
+            LinkOp::Claim {
+                slot: 0,
+                generation: 1,
+            },
+            LinkOp::Unclaim {
+                slot: 0,
+                generation: 1,
+            },
+        ] {
+            assert_eq!(
+                door_step_json(1, &link_step(op)),
+                format!(
+                    r#"{{"after": 1, "op": "{}", "table": "dialed", "handle": {{"slot": 0, "generation": 1}}}}"#,
+                    op.name()
+                )
+            );
+        }
     }
 
     /// A trace keeps each step of its door with the count of the run's steps

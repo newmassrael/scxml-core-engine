@@ -75,6 +75,7 @@ impl SessionMachine for Decider {
             host_invoke_token: 0,
             auto_send_seq: 0,
             external: Vec::new(),
+            links: Vec::new(),
             revisions: Vec::new(),
             features: None,
         })
