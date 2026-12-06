@@ -8,6 +8,8 @@
   consumer measures and what it decides, and is taken by an amendment of this record once that is measured.
 - Amended 2026-12-06 on the consumer's figures (section "Amendment 2026-12-06"): decision 2 holds on its first row,
   decision 6 is not taken, and decision 8 is added, with criteria of its own fixed before its measurement.
+- Amended again 2026-12-06 (section "Decision 8 withdrawn"): decisions 1 and 2 pass the size criterion on all three
+  of the consumer's images; decision 8 fails its criterion 1 on one image and is withdrawn.
 - Date: 2026-12-06
 - Amends: ADR 0173 decision 4, as amended 2026-11-30 and 2026-12-02 (a view's chain is scanned by one routine per entry
   walk and hook): what the scan hands each entry it counts to is a value the scan is handed, not a type it is
@@ -210,7 +212,7 @@ of ADR 0180 D2.
   consumer's readout reports bytes it cannot attribute so, the generator names each table in a `static` of its
   codec, which the associated constant refers to (a constant may name a static from Rust 1.83).
 
-### 8. A run's length is one body out of line
+### 8. A run's length is one body out of line (withdrawn 2026-12-06)
 
 `FrameRun::len`, the bytes of a lent run's slices together, is a loop over the slices, read wherever an encode bounds
 a run: each printed writer of a codec whose parts hold a run reads it through `Entries::entry_count` of its
@@ -260,6 +262,32 @@ A failure of criterion 1 or 2 withdraws decision 8, by the record that repairs i
 
 Prediction: one body of about 80 B and six calls of about 8 B each in place of 1,459 B, so about -1.3 KB, all of it
 in the codec job.
+
+## Decision 8 withdrawn
+
+The consumer measured decisions 1 and 2 at their landing (cd701c3f5ab) against the merge base, and decision 8 at its
+landing (eb82d6dd00c, measured with 7d3db38018c, which changes no generated file) against cd701c3f5ab, each on its
+three images, by symbol sums.
+
+**Decisions 1 and 2: criterion 1 holds.** The images are 457 B, 483 B and 334 B smaller. The two instances of the
+extension entry's scan judging nothing are one (-831 B, +922 B with the admission's rule), and each printed read
+that reaches no chain is one body: `WireexprView` (545 B, renamed), `ExtEntryView` (two of 262 B, now one),
+`QueryExtEntryView` (-1,205 B, +1,244 B). Criteria 2 to 4 are read from the consumer's receive lane and stack
+bound when it measures them.
+
+**Decision 8: criterion 1 fails.** Two images are smaller, by 1,156 B and 1,148 B, almost all of it in the writers
+the length was held in place in (`RequestWriter::write_layout` -712 B, `MsgPutWire::write_printed` -392 B). The
+third image is 271 B larger: with the length out of line its writers are smaller, and the compiler holds other
+bodies in place in them (`lay_push` +152 B, `write_init` +136 B). Criterion 1 asks every allocated section to be
+lower by 1 KB, so it fails on that image; criterion 2 cannot be read until the runs a get bounds are counted (its
+send rises by 13.9 instructions), and is not needed for the verdict.
+
+So decision 8 is withdrawn, as section "What follows a failed criterion" of its criteria says: `FrameRun::len` is
+declared with no inlining attribute again, and its test is removed. Two forms were weighed and not taken. An
+attribute on each generated writer that bounds a run would fix by hand what the build's lists place (ADR 0180 D1).
+A `cfg` that keeps the length in place on some builds would make the runtime's text differ by build (ADR 0180 D2).
+The measurement shows that the choice depends on what else each writer holds. That choice is the compiler's cost
+model, on the image it builds, and no fixed attribute in the runtime makes it rightly for every image.
 
 ## Acceptance
 
@@ -330,3 +358,4 @@ something. Receive: unchanged for a message with no chain entry, and within crit
 4. The goldens and the consumer's tree regenerated, and the consumer's measurement of criteria 1 to 4.
 5. Decisions 5 and 6 and decision 7's second half, each by an amendment of this record on the consumer's figures.
 6. Decision 8: the runtime's declaration and its test, then the consumer's measurement of its criteria.
+7. Decision 8 withdrawn on that measurement: the attribute and its test removed.
