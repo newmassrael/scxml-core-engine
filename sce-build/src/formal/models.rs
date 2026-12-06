@@ -62,6 +62,7 @@ use serde_json::Value;
 use super::apalache;
 use super::document_model::SEMANTICS_MODULES;
 use super::inductive::{self, Inductive};
+use super::shards;
 use super::symbolic;
 use super::theorems::{self, Theorem};
 use super::tla_lex;
@@ -1057,22 +1058,6 @@ pub fn possible_judged(run: &RunDecl, possible: bool) -> Option<String> {
     ))
 }
 
-/// Parse `k/N` with `1 <= k <= N`.
-pub fn shard_spec(text: &str) -> Result<(usize, usize), String> {
-    let refused = || format!("a shard is k/N with 1 <= k <= N, got {text:?}");
-    let (index, count) = text.split_once('/').ok_or_else(refused)?;
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    if !digits(index) || !digits(count) {
-        return Err(refused());
-    }
-    let index: usize = index.parse().map_err(|_| refused())?;
-    let count: usize = count.parse().map_err(|_| refused())?;
-    if !(1 <= index && index <= count) {
-        return Err(refused());
-    }
-    Ok((index, count))
-}
-
 /// A unit of a judgement as the shards and the report name it: its model's
 /// module, and the run's configuration or the unit's name
 /// ([`inductive::unit_name`], [`symbolic::unit_name`]).
@@ -1160,21 +1145,16 @@ fn taken_units(
             .map(|(_, _, unit)| unit)
             .collect());
     };
-    let plan = shard_runs(manifest, count, units)?;
-    let part = index
-        .checked_sub(1)
-        .and_then(|at| plan.get(at))
-        .ok_or_else(|| format!("no part {index} of a plan of {count} shard(s)"))?;
-    Ok(part.iter().cloned().collect())
+    let part = shards::part(shard_runs(manifest, count, units)?, (index, count))?;
+    Ok(part.into_iter().collect())
 }
 
 /// The units of `units` each of `count` shards takes, as (module, unit)
 /// pairs ([`UnitName`]).
 ///
-/// Largest first, each to the shard whose load after taking it is least; of
-/// equals, the one holding the fewest runs, then the lowest-numbered (Graham's
-/// rule, as `scripts/lib/ctest_shards.py` spreads the lanes' units, so ADR 0120's
-/// plan of this lane did not move with the judge). A holding run weighs the
+/// The units are spread by [`shards::plan`], the rule `scripts/lib/ctest_shards.py`
+/// spreads the lanes' units by, so ADR 0120's plan of this lane did not move
+/// with the judge. A holding run weighs the
 /// distinct states its configuration records, in thousands, once more for each
 /// second pass over the same states (a promise, a graph for what must stay
 /// possible); a run that violates stops at its first violation and weighs one.
@@ -1197,23 +1177,7 @@ pub fn shard_runs(
     count: usize,
     units: Units,
 ) -> Result<Vec<Vec<UnitName>>, String> {
-    if count < 1 {
-        return Err(format!("a plan of {count} shard(s)"));
-    }
-    let mut weighed = units_of(manifest, units);
-    weighed.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let mut loads = vec![0u64; count];
-    let mut held = vec![0usize; count];
-    let mut shards: Vec<Vec<UnitName>> = vec![Vec::new(); count];
-    for (weight, _, unit) in weighed {
-        let best = (0..count)
-            .min_by_key(|&s| (loads[s] + weight, held[s], s))
-            .expect("at least one shard");
-        loads[best] += weight;
-        held[best] += 1;
-        shards[best].push(unit);
-    }
-    Ok(shards)
+    shards::plan(units_of(manifest, units), count)
 }
 
 /// Where the lines of a judge's report go: one line per run and per problem on
@@ -2794,14 +2758,6 @@ mod tests {
         assert_eq!(symbolic_length(&unrecorded, &measured_now), Some(4));
         let of_another = [("Other.cfg".to_string(), measured(9, Some(5)))];
         assert_eq!(symbolic_length(&unrecorded, &of_another), None);
-    }
-
-    #[test]
-    fn a_shard_is_k_of_n() {
-        assert_eq!(shard_spec("2/3"), Ok((2, 3)));
-        for refused in ["0/3", "4/3", "1", "a/b", "/3", "1/"] {
-            assert!(shard_spec(refused).is_err(), "{refused}");
-        }
     }
 
     fn measured(states: u64, depth: Option<u64>) -> Measured {

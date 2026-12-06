@@ -119,6 +119,7 @@ pub mod seam_rule;
 pub mod seam_rule_c11;
 pub mod seam_verus;
 pub mod seams;
+pub mod shards;
 pub mod snowcat;
 mod static_terms;
 pub mod storm;

@@ -17229,7 +17229,7 @@ enum FormalCommand {
         only: Option<String>,
         /// `k/N`: check the k-th of N parts of the runs, spread by their
         /// recorded weight (ADR 0120, D3), of the units `--units` takes.
-        #[arg(long, value_parser = crate::formal::models::shard_spec)]
+        #[arg(long, value_parser = crate::formal::shards::spec)]
         shard: Option<(usize, usize)>,
         /// Which units to check: `all`; `runs`, the runs TLC searches and the
         /// inductive runs; or `symbolic`, the symbolic runs alone, each
