@@ -5072,6 +5072,15 @@ fn render_rust(
     // that declares no kind.
     let host_door =
         crate::forge::host_handle::rust_door(model, &machine_name, &static_lowering.enums)?;
+    // docs/adr/0111, D1: the table of the links the document imports, each
+    // named by the type a host registers its dialer and hands its instances
+    // under; none for a document that imports no link.
+    let links = crate::forge::link_dial::table_context(model, "Rust", |alias| {
+        format!(
+            "{machine_name}Link{}",
+            crate::filters::to_pascal_case(alias.to_string())
+        )
+    })?;
 
     // An `In()` is asked of the engine, which keeps the configuration.
     register_rust_dynamic_filters(env, model, &machine_name);
@@ -5205,6 +5214,7 @@ fn render_rust(
         event_data_type => &payload.data_type,
         event_payload_entries => &payload.entries,
         host_door => minijinja::Value::from_serialize(&host_door),
+        links => minijinja::Value::from_serialize(&links),
         event_payload_lift => &payload.lift,
         event_payload_admit => &payload.admit,
         // docs/adr/0156, D17: the data a run trace says of each event the model

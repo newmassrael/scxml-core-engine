@@ -1407,6 +1407,22 @@ struct {{ machine_name }}Inputs {
 }
 
 {% endif %}
+{% if links %}
+{% for kind in links.kinds %}
+/// The link `{{ kind.alias }}` this machine imports (docs/adr/0111, D1), as a
+/// type: an instance of it enters only its table, and a host registers the
+/// dialer of its dials (`Engine::register_link_dialer`), hands the table its
+/// instances (`Engine::complete_link_dial`, `Engine::open_link`) and closes
+/// them (`Engine::close_link`) under it.
+pub struct {{ kind.name }}{{ policy_generics_decl }}(::core::marker::PhantomData<fn() -> {{ machine_name }}Policy{{ policy_generics_use }}>);
+
+impl{{ policy_generics_decl }} ::sce_rust_runtime::link_table::LinkKind for {{ kind.name }}{{ policy_generics_use }} {
+    type Policy = {{ machine_name }}Policy{{ policy_generics_use }};
+    const AT: usize = {{ kind.index }};
+}
+
+{% endfor %}
+{% endif %}
 // ======================================================================
 // Policy struct
 // ======================================================================
@@ -2763,6 +2779,27 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     const HOST_INVOKE_IDS: &'static [&'static str] = &[
 {% for inv in model.invokes | host_invoker %}
         "{{ inv.invoke_id }}",
+{% endfor %}
+    ];
+{% endif %}
+{% if links %}
+
+    // docs/adr/0111, D1: the table of each link this document imports, with
+    // the events it posts, and the dials the document asks for, each served by
+    // the dialer the host registers for its link.
+    const LINK_KINDS: &'static [::sce_rust_runtime::link_table::LinkKindShape] = &[
+{% for kind in links.kinds %}
+        ::sce_rust_runtime::link_table::LinkKindShape {
+            alias: "{{ kind.alias | escape_rust }}",
+            capacity: {{ kind.capacity }},
+            opened: {% if kind.opened %}Some("{{ kind.opened | escape_rust }}"){% else %}None{% endif %},
+            closed: {% if kind.closed %}Some("{{ kind.closed | escape_rust }}"){% else %}None{% endif %},
+        },
+{% endfor %}
+    ];
+    const LINK_DIALS: &'static [::sce_rust_runtime::link_table::LinkDial] = &[
+{% for dial in links.dials %}
+        ::sce_rust_runtime::link_table::LinkDial { id: "{{ dial.id | escape_rust }}", kind: {{ dial.kind }} },
 {% endfor %}
     ];
 {% endif %}

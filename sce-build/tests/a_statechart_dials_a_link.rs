@@ -13,7 +13,8 @@
 
 use std::path::{Path, PathBuf};
 
-use sce_build::forge::error::{ForgeError, ValidationError};
+use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
+use sce_build::forge::link_dial::table_context;
 use sce_build::model::{
     SCXMLModel, LINK_CLOSED_SRC, LINK_DIAL_FAILED_SRC, LINK_OPENED_SRC, SLOT_INDEX_SRC,
 };
@@ -93,6 +94,17 @@ fn read_beside(text: &str, extra: &[(&str, &str)]) -> Result<SCXMLModel, ForgeEr
 /// A kind as the model reads it: its alias, the link it imports, the bound of
 /// its table, and the events the table posts on the host's open and on a close.
 type KindRead<'a> = (&'a str, &'a str, u32, Option<&'a str>, Option<&'a str>);
+
+/// A kind as a lane writes it: its alias, its index, the bound of its table,
+/// the events it posts on the host's open and on a close, and its name.
+type KindWritten<'a> = (
+    &'a str,
+    usize,
+    u32,
+    Option<&'a str>,
+    Option<&'a str>,
+    &'a str,
+);
 
 fn refusal(text: &str) -> ForgeError {
     match read_beside(text, &[]) {
@@ -258,6 +270,67 @@ fn each_event_of_the_table_carries_its_record() {
 }
 
 #[test]
+fn a_lane_writes_each_link_by_its_name_and_each_dial_by_its_link() {
+    let m = dialer();
+    let table = table_context(&m, "Rust", |alias| format!("Link{}", alias.len()))
+        .expect("two links named apart")
+        .expect("the document imports links");
+    let kinds: Vec<KindWritten<'_>> = table
+        .kinds
+        .iter()
+        .map(|kind| {
+            (
+                kind.alias.as_str(),
+                kind.index,
+                kind.capacity,
+                kind.opened.as_deref(),
+                kind.closed.as_deref(),
+                kind.name.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (
+                "dialed",
+                0,
+                2,
+                Some("dialed.opened"),
+                Some("dialed.closed"),
+                "Link6"
+            ),
+            ("datagram", 1, 1, None, Some("datagram.closed"), "Link8"),
+        ]
+    );
+    let dials: Vec<(&str, usize)> = table
+        .dials
+        .iter()
+        .map(|dial| (dial.id.as_str(), dial.kind))
+        .collect();
+    assert_eq!(
+        dials,
+        vec![("dial", 0), ("first", 1), ("second", 0), ("unheeded", 0)]
+    );
+}
+
+#[test]
+fn two_links_a_lane_names_alike_are_refused() {
+    let m = dialer();
+    match table_context(&m, "Rust", |_| "Same".to_string()) {
+        Err(GenerateError::UnsupportedFeature { detail, .. }) => {
+            assert!(
+                detail.contains("as=\"dialed\"") && detail.contains("as=\"datagram\""),
+                "the refusal names both links: {detail}"
+            );
+            assert!(detail.contains("names both links Same"), "{detail}");
+        }
+        Err(other) => panic!("refused as something other than unsupported: {other:?}"),
+        Ok(_) => panic!("two links named alike are refused"),
+    }
+}
+
+#[test]
 fn a_document_that_imports_no_link_imports_none_of_its_records() {
     let text = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" datamodel="sce-static" initial="s0">
@@ -266,6 +339,9 @@ fn a_document_that_imports_no_link_imports_none_of_its_records() {
     let m = read_beside(text, &[]).unwrap_or_else(|e| panic!("the document parses: {e:?}"));
     assert!(m.link_kinds.is_empty());
     assert_eq!(m.host_handle_record(LINK_OPENED_SRC), None);
+    assert!(table_context(&m, "Rust", |alias| alias.to_string())
+        .expect("no link to name")
+        .is_none());
 }
 
 #[test]
