@@ -365,6 +365,7 @@ pub fn check_run(
             next: "Next",
             invariants: &invariants,
             length,
+            disabled: apalache::Disabled::Kept,
         })?;
         if let Some(why) = answer_judged(run, obligation, answer.status) {
             return Ok(Some((why, answer.output)));

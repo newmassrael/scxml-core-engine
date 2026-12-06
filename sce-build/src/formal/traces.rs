@@ -1703,36 +1703,45 @@ fn tlc_asked<R>(
 
 /// What a run of Apalache is asked of the module it checks: the predicate it
 /// starts from, the step it takes, the invariant whose violation it looks
-/// for, and the most steps it takes.
+/// for, the most steps it takes, and what it does with a transition of a
+/// step that cannot be taken.
 #[derive(Clone, Copy)]
 struct Asking<'a> {
     init: &'a str,
     next: &'a str,
     invariant: &'a str,
     steps: usize,
+    disabled: apalache::Disabled,
 }
 
 impl<'a> Asking<'a> {
     /// A search of the trace module, from `TraceInit` by `TraceNext`, for a
-    /// violation of `invariant` in at most `steps` steps.
+    /// violation of `invariant` in at most `steps` steps, every transition
+    /// kept for the solver to choose among.
     fn search(invariant: &'a str, steps: usize) -> Self {
         Self {
             init: "TraceInit",
             next: "TraceNext",
             invariant,
             steps,
+            disabled: apalache::Disabled::Kept,
         }
     }
 
     /// The validation of the behaviour of `steps` steps a witness module
     /// holds ([`witness::module`]): from its start by its step, for a
-    /// violation of [`UNFINISHED`], the behaviour being the whole run.
+    /// violation of [`UNFINISHED`], the behaviour being the whole run. A
+    /// transition that cannot be taken between two states TLC printed is
+    /// left out at its step ([`apalache::Disabled::Discarded`]), so each
+    /// query is a step evaluated at known states and the last one chooses
+    /// none.
     fn validation(steps: usize) -> Self {
         Self {
             init: witness::INIT,
             next: witness::NEXT,
             invariant: UNFINISHED,
             steps,
+            disabled: apalache::Disabled::Discarded,
         }
     }
 }
@@ -1757,6 +1766,7 @@ fn apalache_asked<R>(
         next: asking.next,
         invariants: &invariants,
         length: u32::try_from(asking.steps).unwrap_or(u32::MAX),
+        disabled: asking.disabled,
     };
     ask(&run)
 }
@@ -2235,8 +2245,9 @@ impl TlcKey {
 /// Everything that decides what a run of Apalache answers: the pinned
 /// Apalache and the Java runtime it runs on, the directory of the sources (as
 /// a run of TLC's, [`TlcKey`]), every module written for it, the module
-/// checked, its constants, where it starts, its step, the invariants and the
-/// length of the search. Not the memory, for the reason a run of TLC's is
+/// checked, its constants, where it starts, its step, the invariants, the
+/// length of the search and what it does with a transition that cannot be
+/// taken. Not the memory, for the reason a run of TLC's is
 /// not: a run that runs out of it is not kept ([`apalache::exhausted`]).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ApalacheKey {
@@ -2250,6 +2261,7 @@ struct ApalacheKey {
     next: String,
     invariants: Vec<String>,
     length: u32,
+    disabled: apalache::Disabled,
 }
 
 impl ApalacheKey {
@@ -2265,6 +2277,7 @@ impl ApalacheKey {
             next: run.next.to_string(),
             invariants: run.invariants.to_vec(),
             length: run.length,
+            disabled: run.disabled,
         }
     }
 }
@@ -3465,7 +3478,10 @@ mod tests {
             (key.module.as_str(), key.init.as_str(), key.next.as_str()),
             ("MFlatTrace", "TraceInit", "TraceNext")
         );
-        assert_eq!((key.invariants, key.length), (vec![WITHIN.to_string()], 6));
+        assert_eq!(
+            (key.invariants, key.length, key.disabled),
+            (vec![WITHIN.to_string()], 6, apalache::Disabled::Kept)
+        );
     }
 
     /// Apalache is given the behaviour TLC printed of a run it accepted to
@@ -3476,8 +3492,10 @@ mod tests {
     /// behaviour has. Turns red if a variable of the module beside the
     /// manifest or of the trace module is left out of the states, the
     /// witness is not checked in the trace module's place, the length is not
-    /// TLC's, Apalache searches from the trace module's own start, or a
-    /// behaviour TLC did not print every variable of is given.
+    /// TLC's, Apalache searches from the trace module's own start, keeps a
+    /// transition that cannot be taken between two states TLC printed for its
+    /// last query to choose among, or is given a behaviour TLC did not print
+    /// every variable of.
     #[test]
     fn apalache_is_given_the_behaviour_tlc_printed_to_validate() {
         let fixture = Fixture::new();
@@ -3522,8 +3540,12 @@ mod tests {
             ("MTraceWitness", witness::INIT, witness::NEXT)
         );
         assert_eq!(
-            (key.invariants, key.length),
-            (vec![UNFINISHED.to_string()], 2)
+            (key.invariants, key.length, key.disabled),
+            (
+                vec![UNFINISHED.to_string()],
+                2,
+                apalache::Disabled::Discarded
+            )
         );
         let partial = ACCEPTED.replace("/\\ x = <<1, \"b\">>\n", "");
         let why = witnessed(dir, "M", symbolic.clone(), &partial).expect_err("no x at state 2");

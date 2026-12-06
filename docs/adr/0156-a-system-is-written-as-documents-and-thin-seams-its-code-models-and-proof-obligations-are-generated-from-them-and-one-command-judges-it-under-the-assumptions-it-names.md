@@ -1213,8 +1213,14 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     its step TLC's next state, the place advancing by one, and `TraceNext`. Each value is written as Apalache reads a
     value of the type the variable's annotation gives it: a variant as `Variant(tag, value)`, a function as `SetAsFun`
     of its pairs, and an empty set, sequence or function typed by the record of the states that holds it. Apalache looks
-    for a violation of `TraceUnfinished` in exactly as many steps as the behaviour has, so every query evaluates the
-    step relation at two given states and the cost is linear in the run's length. Which run decides what: TLC searches
+    for a violation of `TraceUnfinished` in exactly as many steps as the behaviour has, and leaves out at each step a
+    transition that cannot be taken between the two states (`--discard-disabled=true`, `apalache::Disabled`), so every
+    query evaluates the step relation at two given states and the cost is linear in the run's length. Measured
+    2026-12-06 on `W3CTest388`'s 7 steps: with every transition kept (`--discard-disabled=false`) each step took 25 to
+    30 seconds and the last query, which chose the transition of every step together, had not answered in 25 minutes;
+    with a transition that cannot be taken left out, one of the 8 remained at each step and the run was validated in
+    400 seconds, 150 of them reading the modules. A search keeps every transition, where leaving one out was slower, as measured above. Which run decides
+    what: TLC searches
     the trace module over the document's module, and its finding the run finished is the run accepted, D12's first
     checker; the document's module extends the flat module and declares no variable of its own, so each state TLC
     printed is a state of the flat module Apalache reads at the run's constants, held to it with no refinement mapping;
