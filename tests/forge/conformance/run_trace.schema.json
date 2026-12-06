@@ -30,7 +30,7 @@
   ],
   "properties": {
     "version": {
-      "description": "The version of this form, which `TRACE_FORMAT_VERSION` holds. Version 2 adds each step's data to version 1, and version 3 the steps of a door's tables (`handles`) to version 2; a reader of one version refuses every other.",
+      "description": "The version of this form, which `TRACE_FORMAT_VERSION` holds. Version 2 adds each step's data to version 1, and version 3 the steps of a door's tables (`handles`) to version 2, a machine's link table's among them; a reader of one version refuses every other.",
       "const": 3
     },
     "lane": {
@@ -46,7 +46,7 @@
       }
     },
     "handles": {
-      "description": "The steps of a door's tables of host handles, in the order they were taken. The reader also refuses a step taken after more steps than the run took, or before the step of the door ahead of it.",
+      "description": "The steps of a door's tables of host handles and of a machine's link table, in the order they were taken. The reader also refuses a step taken after more steps than the run took, or before the step of the door ahead of it.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/handle"
@@ -72,9 +72,14 @@
       "minimum": 0
     },
     "table": {
-      "description": "The kind of the handle's table, as the document's `<sce:host-handle kind>` names it: a letter, then letters, digits or `_`.",
+      "description": "The kind of the handle's table, as the document's `<sce:host-handle kind>` names it, or the link, as the alias of the document's `<sce:import kind=\"link\">` names it: a letter, then letters, digits or `_`.",
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "dial": {
+      "description": "The dial a step of a link's table names: the id of the document's `<invoke type=\"sce:link-dial\">`.",
+      "type": "string",
+      "minLength": 1
     },
     "index": {
       "description": "A handle's index: its slot in its table and its generation.",
@@ -98,7 +103,7 @@
       }
     },
     "handle": {
-      "description": "A step of a door's tables: an action of `docs/formal/HostHandle.tla` (`take` Take, `release` Release, `let-go` LetGo, `end-delivery` EndDelivery, `machine-end` MachineEnd, `take-end` TakeEnd, `flush` Flush, `start-run` StartRun, `finish-run` FinishRun, `drop` HostDropHandle, `run-end` RunEnd), or `run-refused`, a run of an output the adapter did not start, the handle's delivery having ended. Each says every field its op has and no other.",
+      "description": "A step of a door's tables: an action of `docs/formal/HostHandle.tla` (`take` Take, `release` Release, `let-go` LetGo, `end-delivery` EndDelivery, `machine-end` MachineEnd, `take-end` TakeEnd, `flush` Flush, `start-run` StartRun, `finish-run` FinishRun, `drop` HostDropHandle, `run-end` RunEnd), or `run-refused`, a run of an output the adapter did not start, the handle's delivery having ended; or a step of a machine's link table, an action of `docs/formal/LinkChannel.tla` (`start-dial` StartDial, `complete-dial` CompleteDial, `end-dial` EndDial, `host-open` HostOpen, `claim` Claim, `unclaim` Unclaim, `host-close` HostClose), whose `table` is the alias the document imports the link as. Each says every field its op has and no other.",
       "type": "object",
       "required": [
         "after",
@@ -118,7 +123,14 @@
             "run-refused",
             "finish-run",
             "drop",
-            "run-end"
+            "run-end",
+            "start-dial",
+            "complete-dial",
+            "end-dial",
+            "host-open",
+            "claim",
+            "unclaim",
+            "host-close"
           ]
         }
       },
@@ -236,6 +248,146 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 4294967295
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "after",
+            "op",
+            "table",
+            "dial"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/definitions/after"
+            },
+            "op": {
+              "const": "start-dial"
+            },
+            "table": {
+              "$ref": "#/definitions/table"
+            },
+            "dial": {
+              "$ref": "#/definitions/dial"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "after",
+            "op",
+            "table",
+            "dial",
+            "handle"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/definitions/after"
+            },
+            "op": {
+              "const": "complete-dial"
+            },
+            "table": {
+              "$ref": "#/definitions/table"
+            },
+            "dial": {
+              "$ref": "#/definitions/dial"
+            },
+            "handle": {
+              "$ref": "#/definitions/index"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "after",
+            "op",
+            "table",
+            "dial",
+            "ended"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/definitions/after"
+            },
+            "op": {
+              "const": "end-dial"
+            },
+            "table": {
+              "$ref": "#/definitions/table"
+            },
+            "dial": {
+              "$ref": "#/definitions/dial"
+            },
+            "ended": {
+              "description": "How the dial ended with no instance: its host failed it, its deadline passed, or the machine left the state that asked for it.",
+              "enum": [
+                "failed",
+                "expired",
+                "cancelled"
+              ]
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "after",
+            "op",
+            "table",
+            "handle"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/definitions/after"
+            },
+            "op": {
+              "enum": [
+                "host-open",
+                "claim",
+                "unclaim"
+              ]
+            },
+            "table": {
+              "$ref": "#/definitions/table"
+            },
+            "handle": {
+              "$ref": "#/definitions/index"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "after",
+            "op",
+            "table",
+            "handle",
+            "cause"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/definitions/after"
+            },
+            "op": {
+              "const": "host-close"
+            },
+            "table": {
+              "$ref": "#/definitions/table"
+            },
+            "handle": {
+              "$ref": "#/definitions/index"
+            },
+            "cause": {
+              "description": "Why the host closed the instance: its driver saw the peer close or lost the transport, or the host decided to.",
+              "enum": [
+                "peer",
+                "host"
+              ]
             }
           }
         },

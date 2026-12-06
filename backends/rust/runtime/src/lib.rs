@@ -573,6 +573,10 @@ pub mod keyed_pool;
 // `std` only, like the host core that writes what it holds.
 #[cfg(feature = "std")]
 pub mod journal;
+// Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
+// `std` only: a dial is a host-run invocation, and a table's records cross as JSON.
+#[cfg(feature = "std")]
+pub mod link_table;
 // The module's own `//!` documents it. A `///` here would be joined to that text and
 // resolved from the crate root, where `Engine` already resolves, so the explicit
 // `crate::Engine` target inside would be flagged by `redundant_explicit_links`.

@@ -262,15 +262,32 @@ pub const HANDLE_OPS: &[&str] = &[
     "run-end",
 ];
 
-/// The fields a step of a door's tables says beside its `after` and its `op`,
-/// by its op, in the order the form lists them.
+/// Every `op` a step of a machine's link table has, in the order the form
+/// lists them (docs/adr/0111, D1): the actions of `docs/formal/LinkChannel.tla`
+/// a table takes. They are steps of the run's `handles` beside a door's.
+pub const LINK_OPS: &[&str] = &[
+    "start-dial",
+    "complete-dial",
+    "end-dial",
+    "host-open",
+    "claim",
+    "unclaim",
+    "host-close",
+];
+
+/// The fields a step of a door's tables or of a link table says beside its
+/// `after` and its `op`, by its op, in the order the form lists them.
 pub fn handle_fields_of(op: &str) -> Option<&'static [&'static str]> {
     match op {
         "take" => Some(&["table", "handle", "scope"]),
         "release" | "let-go" | "end-delivery" | "machine-end" | "start-run" | "run-refused"
-        | "finish-run" | "drop" => Some(&["table", "handle"]),
+        | "finish-run" | "drop" | "host-open" | "claim" | "unclaim" => Some(&["table", "handle"]),
         "take-end" | "flush" => Some(&["table", "handle", "end", "how", "scoped"]),
         "run-end" => Some(&[]),
+        "start-dial" => Some(&["table", "dial"]),
+        "complete-dial" => Some(&["table", "dial", "handle"]),
+        "end-dial" => Some(&["table", "dial", "ended"]),
+        "host-close" => Some(&["table", "handle", "cause"]),
         _ => None,
     }
 }
@@ -368,7 +385,134 @@ pub enum HandleOp {
     Drop,
 }
 
-/// A step of a door's tables.
+/// How a dial ended with no instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DialEnded {
+    /// Its host failed it.
+    Failed,
+    /// Its deadline passed.
+    Expired,
+    /// The machine left the state that asked for it.
+    Cancelled,
+}
+
+impl DialEnded {
+    /// How, as the form names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DialEnded::Failed => "failed",
+            DialEnded::Expired => "expired",
+            DialEnded::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// Why a host closed an instance of a link on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HostCloseCause {
+    /// Its driver saw the peer close, or lost the transport.
+    Peer,
+    /// By its own decision.
+    Host,
+}
+
+impl HostCloseCause {
+    /// Why, as the form names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HostCloseCause::Peer => "peer",
+            HostCloseCause::Host => "host",
+        }
+    }
+}
+
+/// What a step of a machine's link table did: the action of
+/// `docs/formal/LinkChannel.tla` it is (docs/adr/0111, D1).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum LinkOp {
+    /// `StartDial`: the machine started the dial.
+    StartDial {
+        /// The dial's id.
+        dial: String,
+    },
+    /// `CompleteDial`: the host completed the dial, and its instance entered
+    /// the table at the handle.
+    CompleteDial {
+        /// The dial's id.
+        dial: String,
+        /// The handle.
+        handle: HandleIndex,
+    },
+    /// `EndDial`: the dial ended with no instance.
+    EndDial {
+        /// The dial's id.
+        dial: String,
+        /// How.
+        ended: DialEnded,
+    },
+    /// `HostOpen`: the host opened an instance on its own, which entered the
+    /// table at the handle.
+    HostOpen {
+        /// The handle.
+        handle: HandleIndex,
+    },
+    /// `Claim`: a transition took the event that carried the handle.
+    Claim {
+        /// The handle.
+        handle: HandleIndex,
+    },
+    /// `Unclaim`: no transition took it, and the engine closed the instance.
+    Unclaim {
+        /// The handle.
+        handle: HandleIndex,
+    },
+    /// `HostClose`: the host closed the instance on its own.
+    HostClose {
+        /// The handle.
+        handle: HandleIndex,
+        /// Why.
+        cause: HostCloseCause,
+    },
+}
+
+impl LinkOp {
+    /// The step's `op`, as the form names it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            LinkOp::StartDial { .. } => "start-dial",
+            LinkOp::CompleteDial { .. } => "complete-dial",
+            LinkOp::EndDial { .. } => "end-dial",
+            LinkOp::HostOpen { .. } => "host-open",
+            LinkOp::Claim { .. } => "claim",
+            LinkOp::Unclaim { .. } => "unclaim",
+            LinkOp::HostClose { .. } => "host-close",
+        }
+    }
+
+    /// The dial the step names, for a step of a dial.
+    pub fn dial(&self) -> Option<&str> {
+        match self {
+            LinkOp::StartDial { dial }
+            | LinkOp::CompleteDial { dial, .. }
+            | LinkOp::EndDial { dial, .. } => Some(dial),
+            _ => None,
+        }
+    }
+
+    /// The handle the step names, for a step of an instance.
+    pub fn handle(&self) -> Option<HandleIndex> {
+        match self {
+            LinkOp::CompleteDial { handle, .. }
+            | LinkOp::HostOpen { handle }
+            | LinkOp::Claim { handle }
+            | LinkOp::Unclaim { handle }
+            | LinkOp::HostClose { handle, .. } => Some(*handle),
+            LinkOp::StartDial { .. } | LinkOp::EndDial { .. } => None,
+        }
+    }
+}
+
+/// A step of a door's tables, or of a machine's link table.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DoorStep {
     /// A step of one handle: the kind of its table, as the document names it,
@@ -384,6 +528,14 @@ pub enum DoorStep {
     },
     /// `RunEnd`: the run ended, and with it every handle the machine held.
     RunEnd,
+    /// A step of a machine's link table (docs/adr/0111, D1): the link, as the
+    /// alias the document imports it as, and what the step did.
+    Link {
+        /// The alias of the document's `<sce:import kind="link">`.
+        table: String,
+        /// What the step did.
+        op: LinkOp,
+    },
 }
 
 impl DoorStep {
@@ -404,6 +556,7 @@ impl DoorStep {
                 HandleOp::Drop => "drop",
             },
             DoorStep::RunEnd => "run-end",
+            DoorStep::Link { op, .. } => op.name(),
         }
     }
 }
@@ -601,6 +754,13 @@ enum OpWire {
     FinishRun,
     Drop,
     RunEnd,
+    StartDial,
+    CompleteDial,
+    EndDial,
+    HostOpen,
+    Claim,
+    Unclaim,
+    HostClose,
 }
 
 impl OpWire {
@@ -618,8 +778,30 @@ impl OpWire {
             OpWire::FinishRun => "finish-run",
             OpWire::Drop => "drop",
             OpWire::RunEnd => "run-end",
+            OpWire::StartDial => "start-dial",
+            OpWire::CompleteDial => "complete-dial",
+            OpWire::EndDial => "end-dial",
+            OpWire::HostOpen => "host-open",
+            OpWire::Claim => "claim",
+            OpWire::Unclaim => "unclaim",
+            OpWire::HostClose => "host-close",
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum EndedWire {
+    Failed,
+    Expired,
+    Cancelled,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum CauseWire {
+    Peer,
+    Host,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -659,8 +841,9 @@ impl IndexWire {
     }
 }
 
-/// One step of a door's tables. Which fields it carries is its op's; `scope`
-/// is `null` for a take of a kind with no scope, which is not its absence.
+/// One step of a door's tables or of a link table. Which fields it carries is
+/// its op's; `scope` is `null` for a take of a kind with no scope, which is
+/// not its absence.
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct HandleStepWire {
@@ -668,6 +851,8 @@ struct HandleStepWire {
     op: OpWire,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     table: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dial: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     handle: Option<IndexWire>,
     #[serde(
@@ -682,6 +867,10 @@ struct HandleStepWire {
     how: Option<HowWire>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scoped: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ended: Option<EndedWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cause: Option<CauseWire>,
 }
 
 /// A field that is present, even as `null`: `Some` of what it holds.
@@ -928,6 +1117,24 @@ fn handles_read(handles: Vec<HandleStepWire>, steps: usize) -> Result<Vec<Handle
             },
             scoped: wire.scoped.unwrap_or_default(),
         };
+        if let Some(link) = wire.link_op() {
+            let table = wire.table.unwrap_or_default();
+            if !is_kind_name(&table) {
+                return Err(refuse(format!(
+                    "`table` {table:?} is no link's alias: a letter, then letters, digits or `_`"
+                )));
+            }
+            if link.dial().is_some_and(str::is_empty) {
+                return Err(refuse(
+                    "`dial` is empty, and it is the id of the dial's <invoke>".to_string(),
+                ));
+            }
+            read.push(HandleStep {
+                after: wire.after,
+                step: DoorStep::Link { table, op: link },
+            });
+            continue;
+        }
         let of_one = match wire.op {
             OpWire::RunEnd => None,
             OpWire::Take => Some(HandleOp::Take {
@@ -943,6 +1150,14 @@ fn handles_read(handles: Vec<HandleStepWire>, steps: usize) -> Result<Vec<Handle
             OpWire::RunRefused => Some(HandleOp::RunRefused),
             OpWire::FinishRun => Some(HandleOp::FinishRun),
             OpWire::Drop => Some(HandleOp::Drop),
+            // Read above, as a step of a link table.
+            OpWire::StartDial
+            | OpWire::CompleteDial
+            | OpWire::EndDial
+            | OpWire::HostOpen
+            | OpWire::Claim
+            | OpWire::Unclaim
+            | OpWire::HostClose => None,
         };
         // The fields held above give a step of one handle its table and its
         // handle, and the run's end neither.
@@ -987,14 +1202,48 @@ impl HandleStepWire {
             after: step.after,
             op,
             table: None,
+            dial: None,
             handle: None,
             scope: None,
             end: None,
             how: None,
             scoped: None,
+            ended: None,
+            cause: None,
         };
-        let DoorStep::Handle { table, handle, op } = &step.step else {
-            return bare(OpWire::RunEnd);
+        let (table, handle, op) = match &step.step {
+            DoorStep::Handle { table, handle, op } => (table, handle, op),
+            DoorStep::RunEnd => return bare(OpWire::RunEnd),
+            DoorStep::Link { table, op } => {
+                let link = |wire: OpWire| HandleStepWire {
+                    table: Some(table.clone()),
+                    dial: op.dial().map(str::to_string),
+                    handle: op.handle().map(IndexWire::of),
+                    ..bare(wire)
+                };
+                return match op {
+                    LinkOp::StartDial { .. } => link(OpWire::StartDial),
+                    LinkOp::CompleteDial { .. } => link(OpWire::CompleteDial),
+                    LinkOp::EndDial { ended, .. } => HandleStepWire {
+                        ended: Some(match ended {
+                            DialEnded::Failed => EndedWire::Failed,
+                            DialEnded::Expired => EndedWire::Expired,
+                            DialEnded::Cancelled => EndedWire::Cancelled,
+                        }),
+                        ..link(OpWire::EndDial)
+                    },
+                    LinkOp::HostOpen { .. } => link(OpWire::HostOpen),
+                    LinkOp::Claim { .. } => link(OpWire::Claim),
+                    LinkOp::Unclaim { .. } => link(OpWire::Unclaim),
+                    LinkOp::HostClose { cause, .. } => HandleStepWire {
+                        cause: Some(match cause {
+                            HostCloseCause::Peer => CauseWire::Peer,
+                            HostCloseCause::Host => CauseWire::Host,
+                        }),
+                        ..link(OpWire::HostClose)
+                    },
+                };
+            }
         };
         let with = |op: OpWire| HandleStepWire {
             table: Some(table.clone()),
@@ -1038,6 +1287,9 @@ impl HandleStepWire {
         if self.table.is_some() {
             carried.push("table");
         }
+        if self.dial.is_some() {
+            carried.push("dial");
+        }
         if self.handle.is_some() {
             carried.push("handle");
         }
@@ -1053,7 +1305,46 @@ impl HandleStepWire {
         if self.scoped.is_some() {
             carried.push("scoped");
         }
+        if self.ended.is_some() {
+            carried.push("ended");
+        }
+        if self.cause.is_some() {
+            carried.push("cause");
+        }
         carried
+    }
+
+    /// The step of a link table this is, for an op of one, read from the
+    /// fields [`handle_fields_of`] has held it to.
+    fn link_op(&self) -> Option<LinkOp> {
+        let dial = || self.dial.clone();
+        let handle = || self.handle.map(IndexWire::read);
+        Some(match self.op {
+            OpWire::StartDial => LinkOp::StartDial { dial: dial()? },
+            OpWire::CompleteDial => LinkOp::CompleteDial {
+                dial: dial()?,
+                handle: handle()?,
+            },
+            OpWire::EndDial => LinkOp::EndDial {
+                dial: dial()?,
+                ended: match self.ended? {
+                    EndedWire::Failed => DialEnded::Failed,
+                    EndedWire::Expired => DialEnded::Expired,
+                    EndedWire::Cancelled => DialEnded::Cancelled,
+                },
+            },
+            OpWire::HostOpen => LinkOp::HostOpen { handle: handle()? },
+            OpWire::Claim => LinkOp::Claim { handle: handle()? },
+            OpWire::Unclaim => LinkOp::Unclaim { handle: handle()? },
+            OpWire::HostClose => LinkOp::HostClose {
+                handle: handle()?,
+                cause: match self.cause? {
+                    CauseWire::Peer => HostCloseCause::Peer,
+                    CauseWire::Host => HostCloseCause::Host,
+                },
+            },
+            _ => return None,
+        })
     }
 }
 
@@ -1772,5 +2063,147 @@ mod tests {
             assert!(found.contains(refusal), "{found}");
         }
         assert!(refused(&door_run("", "")).contains("of no step shows nothing"));
+    }
+
+    const DIALED: &str = r#""table": "dialed", "handle": {"slot": 1, "generation": 4294967296}"#;
+
+    /// docs/adr/0111, D1: a run says the steps of its link tables among its
+    /// door's, each read as the action of LinkChannel.tla it names, the dial
+    /// it names, the handle past 32 bits it enters at, how a dial ended and
+    /// why its host closed an instance, and written back as it was read.
+    /// Turns red if a step of a link table is dropped, read as a door's or as
+    /// another of its ops, or loses its dial, its handle, its end or its
+    /// cause.
+    #[test]
+    fn a_run_says_the_steps_of_its_link_tables() {
+        let handles = format!(
+            r#"{{"after": 0, "op": "take", {PEER}, "scope": null}},
+               {{"after": 0, "op": "start-dial", "table": "dialed", "dial": "dial"}},
+               {{"after": 1, "op": "complete-dial", "table": "dialed", "dial": "dial", "handle": {{"slot": 1, "generation": 4294967296}}}},
+               {{"after": 1, "op": "claim", {DIALED}}},
+               {{"after": 1, "op": "unclaim", {DIALED}}},
+               {{"after": 1, "op": "host-open", {DIALED}}},
+               {{"after": 1, "op": "end-dial", "table": "datagram", "dial": "first", "ended": "expired"}},
+               {{"after": 1, "op": "host-close", {DIALED}, "cause": "peer"}},
+               {{"after": 1, "op": "run-end"}}"#
+        );
+        let read =
+            RunTrace::from_json(&door_run(START, &handles)).expect("a run with its tables reads");
+        let ops: Vec<&str> = read.handles.iter().map(|step| step.step.op()).collect();
+        assert_eq!(
+            ops,
+            [
+                "take",
+                "start-dial",
+                "complete-dial",
+                "claim",
+                "unclaim",
+                "host-open",
+                "end-dial",
+                "host-close",
+                "run-end"
+            ]
+        );
+        let mut every: Vec<&str> = ops
+            .iter()
+            .copied()
+            .filter(|op| LINK_OPS.contains(op))
+            .collect();
+        every.sort_unstable();
+        let mut listed = LINK_OPS.to_vec();
+        listed.sort_unstable();
+        assert_eq!(every, listed, "every op of a link table is read");
+        let handle = HandleIndex {
+            slot: 1,
+            generation: 1 << 32,
+        };
+        assert_eq!(
+            read.handles[2].step,
+            DoorStep::Link {
+                table: "dialed".to_string(),
+                op: LinkOp::CompleteDial {
+                    dial: "dial".to_string(),
+                    handle,
+                },
+            }
+        );
+        assert_eq!(
+            read.handles[6].step,
+            DoorStep::Link {
+                table: "datagram".to_string(),
+                op: LinkOp::EndDial {
+                    dial: "first".to_string(),
+                    ended: DialEnded::Expired,
+                },
+            }
+        );
+        assert_eq!(
+            read.handles[7].step,
+            DoorStep::Link {
+                table: "dialed".to_string(),
+                op: LinkOp::HostClose {
+                    handle,
+                    cause: HostCloseCause::Peer,
+                },
+            }
+        );
+        assert_eq!(read.handles[1].after, 0);
+        let again = RunTrace::from_json(&read.to_json()).expect("what is written reads");
+        assert_eq!(again, read, "a written run reads back the same");
+    }
+
+    /// Turns red if a step of a link table is read that says less than its op
+    /// has, more, an empty dial, a link no alias names, or an end or a cause
+    /// its op has not.
+    #[test]
+    fn a_step_of_a_link_table_says_every_field_its_op_has_and_no_other() {
+        for (handles, refusal) in [
+            (
+                r#"{"after": 0, "op": "start-dial", "table": "dialed"}"#.to_string(),
+                "handles[0] (start-dial): `dial` is unsaid",
+            ),
+            (
+                r#"{"after": 0, "op": "start-dial", "table": "dialed", "dial": ""}"#.to_string(),
+                "handles[0] (start-dial): `dial` is empty",
+            ),
+            (
+                r#"{"after": 0, "op": "complete-dial", "table": "dialed", "dial": "dial"}"#
+                    .to_string(),
+                "handles[0] (complete-dial): `handle` is unsaid",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "claim", {DIALED}, "dial": "dial"}}"#),
+                "handles[0] (claim): `dial` is no field of this op",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "host-close", {DIALED}}}"#),
+                "handles[0] (host-close): `cause` is unsaid",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "host-open", {DIALED}, "cause": "peer"}}"#),
+                "handles[0] (host-open): `cause` is no field of this op",
+            ),
+            (
+                r#"{"after": 0, "op": "end-dial", "table": "dialed", "dial": "dial", "ended": "failed", "cause": "peer"}"#
+                    .to_string(),
+                "handles[0] (end-dial): `cause` is no field of this op",
+            ),
+            (
+                r#"{"after": 0, "op": "start-dial", "table": "a-b", "dial": "dial"}"#.to_string(),
+                "is no link's alias",
+            ),
+            (
+                r#"{"after": 0, "op": "end-dial", "table": "dialed", "dial": "dial", "ended": "done"}"#
+                    .to_string(),
+                "not a run trace",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "host-close", {DIALED}, "cause": "unclaimed"}}"#),
+                "not a run trace",
+            ),
+        ] {
+            let found = refused(&door_run(START, &handles));
+            assert!(found.contains(refusal), "{found}");
+        }
     }
 }

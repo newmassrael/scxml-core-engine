@@ -1843,3 +1843,59 @@ fn the_format_4_schema_refuses_what_no_backend_writes() {
         );
     }
 }
+
+/// A format-4 tree whose root and child each keep a link's table
+/// (docs/adr/0111, D1): the table is a member a session may hold, written as
+/// the runtime writes it, and the schema refuses every other form of it.
+/// Turns red if `links` is left out of the root's or the session's members,
+/// or its entry loosened.
+#[test]
+fn a_link_table_is_a_member_of_a_format_4_session() {
+    let validator = validator_v4();
+    let mut good = a_format_4_tree();
+    good["links"] = serde_json::json!({
+        "dialed": [
+            {"generation": "18446744073709551615", "open": false},
+            {"generation": "0", "open": true}
+        ],
+        "datagram": []
+    });
+    good["invokes"][0]["session"]["links"] =
+        serde_json::json!({"dialed": [{"generation": "4", "open": false}]});
+    assert!(
+        errors(&validator, &good).is_empty(),
+        "{:?}",
+        errors(&validator, &good)
+    );
+
+    type Change = fn(&mut serde_json::Value);
+    let broken: [(&str, Change); 6] = [
+        ("a table of no link", |t| t["links"] = serde_json::json!({})),
+        ("a table that is a list", |t| {
+            t["links"] = serde_json::json!([])
+        }),
+        ("a generation written as a number", |t| {
+            t["links"]["dialed"][1]["generation"] = serde_json::json!(0)
+        }),
+        ("a generation with a leading zero", |t| {
+            t["links"]["dialed"][1]["generation"] = serde_json::json!("04")
+        }),
+        ("an entry with no open", |t| {
+            t["invokes"][0]["session"]["links"]["dialed"][0]
+                .as_object_mut()
+                .expect("an entry")
+                .remove("open");
+        }),
+        ("an entry that holds its instance", |t| {
+            t["links"]["dialed"][1]["instance"] = serde_json::json!("tcp/127.0.0.1:7447")
+        }),
+    ];
+    for (what, change) in broken {
+        let mut instance = good.clone();
+        change(&mut instance);
+        assert!(
+            !errors(&validator, &instance).is_empty(),
+            "the format-4 schema admitted {what}"
+        );
+    }
+}

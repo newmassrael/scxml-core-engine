@@ -19,11 +19,14 @@
 //! gives the observer that writes a run's trace (`trace_port::Tracing`).
 //!
 //! The same observer is told each step of a door's tables of host handles
-//! ([`DoorStep`]), the actions `docs/formal/HostHandle.tla` names, so a run's
-//! trace can hold the door's steps and be judged a behaviour of that model
-//! (docs/adr/0115, D4 and D8). A report is what the host did against its
-//! contract; a step is what the door did. An observer that writes no trace
-//! leaves the method that is told the steps as it is given, empty.
+//! ([`DoorStep`]), the actions `docs/formal/HostHandle.tla` names, and each
+//! step of a machine's table of the instances of the links it imports
+//! ([`LinkStep`], docs/adr/0111, D1), the actions of the dial and the table
+//! `docs/formal/LinkChannel.tla` names, so a run's trace can hold them and be
+//! judged a behaviour of each model (docs/adr/0115, D4 and D8). A report is
+//! what the host did against its contract; a step is what a table did. An
+//! observer that writes no trace leaves the method that is told the steps as it
+//! is given, empty.
 //!
 //! Why a crate of its own: the two runtimes that report are siblings, neither
 //! depends on the other, and a deployment gives one observer for both. The
@@ -172,8 +175,167 @@ pub struct HandleStep {
     pub generation: u64,
 }
 
-/// A step of a door's tables of host handles (docs/adr/0111, D3), as
-/// `docs/formal/HostHandle.tla` names its actions.
+/// How a dial ended with no instance (docs/adr/0111, D1), the `how` of
+/// `EndDial` in `docs/formal/LinkChannel.tla`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialEnd {
+    /// The host failed it with its `dial_failed` record, or the table had no
+    /// free entry for the instance its completion handed in.
+    Failed,
+    /// Its deadline passed.
+    Expired,
+    /// The machine left the state that invoked it.
+    Cancelled,
+}
+
+impl DialEnd {
+    /// The end's name in the run trace format.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Failed => "failed",
+            Self::Expired => "expired",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// Why the host closed an instance on its own (docs/adr/0111, D3), the cause
+/// `c` of `HostClose` in `docs/formal/LinkChannel.tla`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostCause {
+    /// Its driver saw the peer close, or lost the transport.
+    Peer,
+    /// The host's own decision, its shutdown among them.
+    Host,
+}
+
+impl HostCause {
+    /// The cause's name in the run trace format.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Peer => "peer",
+            Self::Host => "host",
+        }
+    }
+}
+
+/// What a step of a machine's link table did (docs/adr/0111, D1): an action of
+/// `docs/formal/LinkChannel.tla`. A dial is named by its `<invoke>`'s id, an
+/// instance by its handle (its slot and its generation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkOp {
+    /// `StartDial`: the machine started the dial.
+    StartDial {
+        /// The dial's id.
+        dial: &'static str,
+    },
+    /// `CompleteDial`: the host completed the dial, its instance entered the
+    /// table at the handle, and its `done.invoke` was queued.
+    CompleteDial {
+        /// The dial's id.
+        dial: &'static str,
+        /// The handle's slot.
+        slot: u32,
+        /// The handle's generation.
+        generation: u64,
+    },
+    /// `EndDial`: the dial ended with no instance.
+    EndDial {
+        /// The dial's id.
+        dial: &'static str,
+        /// How it ended.
+        ended: DialEnd,
+    },
+    /// `HostOpen`: the host opened an instance on its own, which entered the
+    /// table at the handle.
+    HostOpen {
+        /// The handle's slot.
+        slot: u32,
+        /// The handle's generation.
+        generation: u64,
+    },
+    /// `Claim`: a transition took the event that carried the handle.
+    Claim {
+        /// The handle's slot.
+        slot: u32,
+        /// The handle's generation.
+        generation: u64,
+    },
+    /// `Unclaim`: no transition took it, and the engine closed the instance.
+    Unclaim {
+        /// The handle's slot.
+        slot: u32,
+        /// The handle's generation.
+        generation: u64,
+    },
+    /// `HostClose`: the host closed the instance on its own.
+    HostClose {
+        /// The handle's slot.
+        slot: u32,
+        /// The handle's generation.
+        generation: u64,
+        /// Why.
+        cause: HostCause,
+    },
+}
+
+impl LinkOp {
+    /// The step's name in the run trace format.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::StartDial { .. } => "start-dial",
+            Self::CompleteDial { .. } => "complete-dial",
+            Self::EndDial { .. } => "end-dial",
+            Self::HostOpen { .. } => "host-open",
+            Self::Claim { .. } => "claim",
+            Self::Unclaim { .. } => "unclaim",
+            Self::HostClose { .. } => "host-close",
+        }
+    }
+
+    /// The dial the step names, for a step of a dial.
+    pub const fn dial(self) -> Option<&'static str> {
+        match self {
+            Self::StartDial { dial }
+            | Self::CompleteDial { dial, .. }
+            | Self::EndDial { dial, .. } => Some(dial),
+            _ => None,
+        }
+    }
+
+    /// The handle the step names (its slot and its generation), for a step of
+    /// an instance.
+    pub const fn handle(self) -> Option<(u32, u64)> {
+        match self {
+            Self::CompleteDial {
+                slot, generation, ..
+            }
+            | Self::HostOpen { slot, generation }
+            | Self::Claim { slot, generation }
+            | Self::Unclaim { slot, generation }
+            | Self::HostClose {
+                slot, generation, ..
+            } => Some((slot, generation)),
+            Self::StartDial { .. } | Self::EndDial { .. } => None,
+        }
+    }
+}
+
+/// A step of a machine's link table: what it did, and the link it is a table
+/// of, as the document's `<sce:import kind="link" as>` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkStep {
+    /// What the step did.
+    pub op: LinkOp,
+    /// The link, by the alias the document imports it as.
+    pub kind: &'static str,
+}
+
+/// A step of a table a host's values index, as its model names its actions:
+/// a door's tables of host handles (docs/adr/0111, D3,
+/// `docs/formal/HostHandle.tla`), and a machine's table of the instances of
+/// the links it imports (D1, `docs/formal/LinkChannel.tla`). A run's trace
+/// holds both in one list, each judged against its own model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DoorStep {
     /// A step of one handle.
@@ -181,6 +343,8 @@ pub enum DoorStep {
     /// `RunEnd`: the run ended, and with it every handle the machine still
     /// held, posting nothing.
     RunEnd,
+    /// A step of a link's table.
+    Link(LinkStep),
 }
 
 impl DoorStep {
@@ -189,6 +353,7 @@ impl DoorStep {
         match self {
             Self::Handle(step) => step.op.name(),
             Self::RunEnd => "run-end",
+            Self::Link(step) => step.op.name(),
         }
     }
 }
@@ -200,8 +365,9 @@ pub trait ContractObserver {
     /// `report` was made on the entry at `index`.
     fn report(&self, report: Report, index: usize);
 
-    /// A door's tables took `step`. Told so a run's trace can hold the door's
-    /// steps; an observer that writes no trace does nothing with it.
+    /// A door's tables, or a machine's link table, took `step`. Told so a
+    /// run's trace can hold the steps; an observer that writes no trace does
+    /// nothing with it.
     #[inline(always)]
     fn stepped(&self, _step: DoorStep) {}
 }
@@ -367,6 +533,82 @@ mod tests {
             .name(),
             "drop"
         );
+    }
+
+    /// Each step of a link's table is named as the run trace format names
+    /// it, one name each, and says the dial and the handle it names. Turns red
+    /// if a name is changed or a step names what it does not say.
+    #[test]
+    fn each_step_of_a_link_table_is_named_as_the_run_trace_names_it() {
+        let ops = [
+            LinkOp::StartDial { dial: "dial" },
+            LinkOp::CompleteDial {
+                dial: "dial",
+                slot: 1,
+                generation: 2,
+            },
+            LinkOp::EndDial {
+                dial: "dial",
+                ended: DialEnd::Expired,
+            },
+            LinkOp::HostOpen {
+                slot: 0,
+                generation: 0,
+            },
+            LinkOp::Claim {
+                slot: 0,
+                generation: 0,
+            },
+            LinkOp::Unclaim {
+                slot: 0,
+                generation: 0,
+            },
+            LinkOp::HostClose {
+                slot: 0,
+                generation: 0,
+                cause: HostCause::Peer,
+            },
+        ];
+        assert_eq!(
+            ops.map(LinkOp::name),
+            [
+                "start-dial",
+                "complete-dial",
+                "end-dial",
+                "host-open",
+                "claim",
+                "unclaim",
+                "host-close"
+            ]
+        );
+        assert_eq!(
+            ops.map(LinkOp::dial),
+            [
+                Some("dial"),
+                Some("dial"),
+                Some("dial"),
+                None,
+                None,
+                None,
+                None
+            ]
+        );
+        assert_eq!(ops[1].handle(), Some((1, 2)));
+        assert_eq!(ops[0].handle(), None);
+        assert_eq!(ops[2].handle(), None);
+        assert_eq!(
+            [DialEnd::Failed, DialEnd::Expired, DialEnd::Cancelled].map(DialEnd::name),
+            ["failed", "expired", "cancelled"]
+        );
+        assert_eq!(
+            [HostCause::Peer, HostCause::Host].map(HostCause::name),
+            ["peer", "host"]
+        );
+        let step = DoorStep::Link(LinkStep {
+            op: ops[5],
+            kind: "dialed",
+        });
+        assert_eq!(step.name(), "unclaim");
     }
 
     #[test]

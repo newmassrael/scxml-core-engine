@@ -1248,6 +1248,12 @@ pub struct EngineState<P: StatePolicy> {
     /// the events the saved machine had queued.
     #[cfg(feature = "std")]
     pub(crate) restored_host_invokes: Vec<RestoredHostInvoke>,
+    /// The table of the instances of each link the document imports, the
+    /// dialers the host registered for them and the handle events not yet
+    /// taken (docs/adr/0111, D1). Empty, and never made, in a machine that
+    /// imports no link.
+    #[cfg(feature = "std")]
+    pub(crate) links: crate::link_table::Links,
     /// The entries of the event journal this machine's macrosteps made and the
     /// host has not taken yet, in the order made (docs/adr/0114, D1): each a
     /// fact a `<send type="sce:journal">` said, kept until the host's write of
@@ -1410,6 +1416,8 @@ macro_rules! engine_initial_fields {
             refused_host_invoke_completions: 0,
             #[cfg(feature = "std")]
             restored_host_invokes: Vec::new(),
+            #[cfg(feature = "std")]
+            links: crate::link_table::Links::new(),
             #[cfg(feature = "std")]
             journal: Vec::new(),
             #[cfg(feature = "std")]
@@ -3150,7 +3158,7 @@ impl<P: StatePolicy> Engine<P> {
         ending: crate::host_processor::HostInvokeEnding<'_>,
     ) -> Option<Result<(), crate::host_processor::HostInvokeEndRefusal>> {
         if session_id == self.policy.own_session_id() {
-            let ended = self.state.end_host_invoke(ending);
+            let ended = self.state.end_host_invoke_by_host(ending);
             return Some(if ended {
                 Ok(())
             } else {
@@ -3740,7 +3748,7 @@ impl<P: StatePolicy> EngineState<P> {
     ///
     /// The internal queue does not drain ([`raise`](Self::raise)): it is the
     /// running macrostep's own, and arrival order is the external queue's.
-    fn enqueue_external(&mut self, event: EventWithMetadata<P::Event, P::Payload>) {
+    pub(crate) fn enqueue_external(&mut self, event: EventWithMetadata<P::Event, P::Payload>) {
         self.enqueue_external_for(event, <P::Principal as PrincipalSlot>::NOBODY);
     }
 
@@ -3858,7 +3866,7 @@ impl<P: StatePolicy> EngineState<P> {
         &mut self,
         ending: crate::host_processor::HostInvokeEnding<'_>,
     ) {
-        if !self.end_host_invoke(ending) {
+        if !self.end_host_invoke_by_host(ending) {
             crate::host_processor::note_refused_posted_ending(&ending);
         }
     }
@@ -6025,6 +6033,8 @@ impl<P: StatePolicy> EngineState<P> {
             }
             return true;
         }
+        // docs/adr/0111, D1: a dial the host was handed is running.
+        self.dial_stepped(&processor_type, &invoke_id, None);
         if let Some(ready_at) = deadline_at {
             self.scheduler.schedule_host_invoke_deadline_at(
                 &processor_type,
@@ -6084,11 +6094,18 @@ impl<P: StatePolicy> EngineState<P> {
             // and the router that carried it is gone with the process that saved it. It
             // is not started: the document is told the call was interrupted, and sends
             // a new one if it means to ask again.
-            let sent_by_sce =
-                crate::host_processor::is_reserved_type(&restored.request.processor_type);
+            // A dial is not such a request: an attempt to reach a peer asks the
+            // peer for nothing, and the dial starts again, restarted
+            // (docs/adr/0111, D1).
+            let processor_type = restored.request.processor_type.as_str();
+            let sent_by_sce = crate::host_processor::is_reserved_type(processor_type)
+                && processor_type != crate::link_table::DIAL_TYPE;
             match restored.deadline {
-                RestoredDeadline::Passed => self.raise_host_invoke_failure(&invoke_id, "deadline"),
-                _ if sent_by_sce => self.raise_host_invoke_failure(&invoke_id, "interrupted"),
+                RestoredDeadline::Passed => {
+                    let data = Self::deadline_data(processor_type);
+                    self.raise_host_invoke_failure(&invoke_id, &data);
+                }
+                _ if sent_by_sce => self.raise_host_invoke_failure(&invoke_id, "\"interrupted\""),
                 RestoredDeadline::None | RestoredDeadline::At(_) => {
                     let deadline_at = match restored.deadline {
                         RestoredDeadline::At(at) => Some(at),
@@ -6267,7 +6284,7 @@ impl<P: StatePolicy> EngineState<P> {
         done_data: &str,
         origin: Option<crate::EventOrigin>,
     ) -> bool {
-        self.end_host_invoke(crate::host_processor::HostInvokeEnding {
+        self.end_host_invoke_by_host(crate::host_processor::HostInvokeEnding {
             processor_type,
             invoke_id,
             token,
@@ -6297,7 +6314,7 @@ impl<P: StatePolicy> EngineState<P> {
         error_data: &str,
         origin: Option<crate::EventOrigin>,
     ) -> bool {
-        self.end_host_invoke(crate::host_processor::HostInvokeEnding {
+        self.end_host_invoke_by_host(crate::host_processor::HostInvokeEnding {
             processor_type,
             invoke_id,
             token,
@@ -6315,21 +6332,44 @@ impl<P: StatePolicy> EngineState<P> {
     /// A machine whose document hands no `<invoke>` to a host
     /// ([`StatePolicy::HAS_HOST_INVOKES`]) starts none, so no ending finds
     /// its start running, and the body is left out of that machine.
+    ///
+    /// `None` when the start `ending` names is not running, and nothing was
+    /// raised; otherwise whether the event was queued, which it is not when
+    /// no transition of the document could take its name.
     #[cfg(feature = "std")]
-    fn end_host_invoke(&mut self, ending: crate::host_processor::HostInvokeEnding<'_>) -> bool {
+    pub(crate) fn end_host_invoke(
+        &mut self,
+        ending: crate::host_processor::HostInvokeEnding<'_>,
+    ) -> Option<bool> {
         if !P::HAS_HOST_INVOKES {
-            return false;
+            return None;
         }
-        let Some((event_name, metadata)) = self.host_processors.end_started(ending) else {
-            return false;
-        };
+        let (event_name, metadata) = self.host_processors.end_started(ending)?;
         self.scheduler.drop_host_invoke_deadline(ending.token);
         // §scxml-5.10: `_event.name` is the specific name, whichever descriptor
         // of the document it was matched through.
-        if let Some(meta) = Self::arriving_event(&event_name, metadata) {
+        let arriving = Self::arriving_event(&event_name, metadata);
+        let queued = arriving.is_some();
+        if let Some(meta) = arriving {
             self.enqueue_external(meta);
         }
-        true
+        Some(queued)
+    }
+
+    /// A host's ending of a host-run invocation: [`end_host_invoke`](Self::end_host_invoke),
+    /// and whether the start it names was running.
+    ///
+    /// A dial (`crate::link_table::DIAL_TYPE`) ends only through the link
+    /// table's own door, which mints the handle its completion carries
+    /// (`EngineState::complete_link_dial`), so an ending a host reports here
+    /// for one is refused, as a stale one is.
+    #[cfg(feature = "std")]
+    fn end_host_invoke_by_host(
+        &mut self,
+        ending: crate::host_processor::HostInvokeEnding<'_>,
+    ) -> bool {
+        ending.processor_type != crate::link_table::DIAL_TYPE
+            && self.end_host_invoke(ending).is_some()
     }
 
     /// How many host-run invocations' `done.invoke` events the engine refused
@@ -6365,6 +6405,11 @@ impl<P: StatePolicy> EngineState<P> {
             return false;
         };
         self.scheduler.drop_host_invoke_deadline(token);
+        self.dial_stepped(
+            processor_type,
+            invoke_id,
+            Some(crate::contract::DialEnd::Cancelled),
+        );
         true
     }
 
@@ -6373,7 +6418,8 @@ impl<P: StatePolicy> EngineState<P> {
     /// `error.invoke.<id>` — or the generic `error.invoke` when it names no
     /// specific one — with `_event.invokeid` set and `_event.data` the string
     /// `"deadline"`. A start that already completed or was cancelled finds
-    /// nothing, so the deadline does nothing.
+    /// nothing, so the deadline does nothing. A dial's `_event.data` is the
+    /// record `dial_failed` with the cause `deadline` instead.
     #[cfg(feature = "std")]
     fn expire_host_invoke(&mut self, processor_type: &str, invoke_id: &str, token: u64) {
         // Only a start arms a deadline, and a machine with no host-run
@@ -6385,18 +6431,24 @@ impl<P: StatePolicy> EngineState<P> {
         {
             return;
         }
-        self.raise_host_invoke_failure(invoke_id, "deadline");
+        self.raise_host_invoke_failure(invoke_id, &Self::deadline_data(processor_type));
+        self.dial_stepped(
+            processor_type,
+            invoke_id,
+            Some(crate::contract::DialEnd::Expired),
+        );
     }
 
     /// Tell the document an invocation did not finish: `error.invoke.<id>`, or the
     /// generic `error.invoke` when it names no specific one, with `_event.invokeid`
-    /// set and `_event.data` the string `reason` — `"deadline"` when its deadline
-    /// passed, `"interrupted"` when a restore found a call it must not send again.
+    /// set and `_event.data` the JSON `data`: what its deadline passing says
+    /// ([`deadline_data`](Self::deadline_data)), or the string `"interrupted"`
+    /// when a restore found a call it must not send again.
     #[cfg(feature = "std")]
-    fn raise_host_invoke_failure(&mut self, invoke_id: &str, reason: &str) {
+    fn raise_host_invoke_failure(&mut self, invoke_id: &str, data: &str) {
         let event_name = format!("{}{invoke_id}", crate::invoke::ERROR_INVOKE_PREFIX);
         let mut metadata = EventMetadata::external("");
-        metadata.data = crate::sce_string_from_str(&format!("\"{reason}\""));
+        metadata.data = crate::sce_string_from_str(data);
         metadata.invoke_id = crate::sce_string_from_str(invoke_id);
         if let Some(meta) = Self::arriving_event(&event_name, metadata) {
             self.enqueue_external(meta);
@@ -6446,12 +6498,23 @@ impl<P: StatePolicy> EngineState<P> {
         metadata.invoke_id = crate::sce_string_from_str(invoke_id);
         // A token of its own, as a start's completion carries its start's: the
         // engine raised it, and no host could.
-        self.count_host_invoke_tokens_with_attached_inbox();
-        metadata.host_invoke_token = Some(self.host_processors.issue_token());
-        self.count_host_invoke_tokens_with_attached_inbox();
+        metadata.host_invoke_token = Some(self.issue_engine_token());
         if let Some(meta) = Self::arriving_event(event_name, metadata) {
             self.enqueue_external(meta);
         }
+    }
+
+    /// A token no start has had or will have, for an event the engine raises
+    /// on its own and stamps as a start's completion is stamped: the outcome
+    /// of a call of a seam, or a link's handle event, which the link table
+    /// knows by it. One no engine attached to this engine's inbox gave, and
+    /// the inbox is told it was given.
+    #[cfg(feature = "std")]
+    pub(crate) fn issue_engine_token(&mut self) -> u64 {
+        self.count_host_invoke_tokens_with_attached_inbox();
+        let token = self.host_processors.issue_token();
+        self.count_host_invoke_tokens_with_attached_inbox();
+        token
     }
 
     /// Whether a handler is registered for `processor_type`.
@@ -7222,6 +7285,12 @@ trait MainLoop {
     /// host-run invocation's late reply is refused (§scxml-6.4).
     #[cfg(feature = "std")]
     fn admit_external(&mut self, queued: &QueuedEvent) -> bool;
+    /// The external event just taken is done with, and a transition took it
+    /// when `claimed`: a link's handle event it is, if any, is claimed or its
+    /// instance closed (docs/adr/0111, D1). Only the `std` profile keeps a
+    /// link table.
+    #[cfg(feature = "std")]
+    fn settle_link_claim(&mut self, claimed: bool);
     /// The event bound for the last selection is done with.
     fn end_event(&mut self);
     /// The payloads still queued on the external queue, dropped with its
@@ -7277,6 +7346,14 @@ impl<P: StatePolicy> MainLoop for EngineHost<'_, '_, P> {
     }
 
     fn bind_queued(&mut self, queued: QueuedEvent, external: bool) -> Bound {
+        // docs/adr/0111, D1: a link's handle event is known by the token it was
+        // stamped with, and the one taken now is the one a transition claims.
+        #[cfg(feature = "std")]
+        if external {
+            self.engine
+                .state
+                .take_link_claim(queued.metadata.host_invoke_token);
+        }
         // docs/adr/0124: the event taken now is `_event` until the next one
         // is, so its data is what the hooks are handed from here: the data
         // lent with it, when it is the event `process_event_with` lent data
@@ -7329,6 +7406,11 @@ impl<P: StatePolicy> MainLoop for EngineHost<'_, '_, P> {
             let _ = self.take_lent();
         }
         admitted
+    }
+
+    #[cfg(feature = "std")]
+    fn settle_link_claim(&mut self, claimed: bool) {
+        self.engine.state.settle_link_claim(claimed);
     }
 
     fn end_event(&mut self) {
@@ -7941,6 +8023,7 @@ impl Turn<'_> {
                 // nothing (docs/adr/0086, section 4.2).
                 self.record_discarded(delivered);
                 sce_log_debug!("Engine: an external delivery was refused at its door; discarded");
+                self.host.settle_link_claim(false);
                 return ExternalEvent::Refused;
             }
         };
@@ -7970,6 +8053,12 @@ impl Turn<'_> {
     /// The `error.execution` a door took in a refused delivery's place is the
     /// engine's own error, and is answered as one off the internal queue is.
     fn end_external_event(&mut self, taken: TakenEvent, outcome: EventOutcome) {
+        // docs/adr/0111, D1: the handle a link's event carried is claimed only
+        // by a transition that took that event; the `error.execution` its door
+        // took in its place claims nothing.
+        #[cfg(feature = "std")]
+        self.host
+            .settle_link_claim(!taken.is_error && outcome == EventOutcome::Taken);
         #[cfg(feature = "std")]
         if taken.is_error {
             self.end_internal_event(taken, outcome);
