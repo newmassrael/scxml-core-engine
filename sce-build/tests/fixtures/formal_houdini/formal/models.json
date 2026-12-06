@@ -1,0 +1,58 @@
+{
+  "v": 1,
+  "models": [
+    {
+      "module": "Counter",
+      "decision": "docs/adr/0156",
+      "parts": {
+        "Bounded": "TRUE"
+      },
+      "no_progress": "a counter that may count and may reset: nothing is promised to happen, only what may not",
+      "runs": [
+        {
+          "config": "Counter.cfg",
+          "expect": "holds",
+          "states": 4
+        },
+        {
+          "config": "Counter_without_bound.cfg",
+          "expect": "violates",
+          "invariant": "YAtMostThree",
+          "without": "Bounded"
+        }
+      ],
+      "houdini": [
+        {
+          "config": "Counter.cfg",
+          "types": "AnyState",
+          "actions": [{"name": "Up"}, {"name": "Reset"}],
+          "candidates": [
+            "Same",
+            "XAtLeastZero",
+            "XAtMostThree",
+            "YAtMostThree",
+            "NotTwo",
+            "NotThree",
+            "YIsOne"
+          ],
+          "properties": ["YAtMostThree"],
+          "subset": [
+            "Same",
+            "XAtLeastZero",
+            "XAtMostThree",
+            "YAtMostThree"
+          ],
+          "needed": [
+            {
+              "without": "Same",
+              "subset": [
+                "XAtLeastZero",
+                "XAtMostThree"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -60,6 +60,104 @@ fn the_consumer_fixture_is_declared_whole() {
     assert_eq!(problems, Vec::<String>::new());
 }
 
+fn houdini_manifest() -> PathBuf {
+    repo_root().join("sce-build/tests/fixtures/formal_houdini/formal/models.json")
+}
+
+/// The Houdini fixture is declared whole: its entry names candidates the
+/// module defines, the actions of its Next, a subset in the candidates'
+/// order, and a run without Same that records a strict part of the rest.
+/// Turns red if the judge of the declaration refuses an entry it can run.
+#[test]
+fn the_houdini_fixture_is_declared_whole() {
+    let manifest = houdini_manifest();
+    let text = std::fs::read_to_string(&manifest).expect("the fixture's manifest");
+    let parsed = sce_build::formal::models::parse(&text).expect("a manifest");
+    let problems =
+        sce_build::formal::models::declared(&parsed, manifest.parent().expect("its directory"));
+    assert_eq!(problems, Vec::<String>::new());
+}
+
+/// The run of `formal models` on a copy of the Houdini fixture: its status
+/// and what it printed on both streams.
+fn models_run(manifest: &Path, record: bool) -> (Option<i32>, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sce-codegen"));
+    command
+        .args(["--error-format=json", "formal", "models", "--manifest"])
+        .arg(manifest);
+    if record {
+        command.arg("--record");
+    }
+    let ran = command.output().expect("sce-codegen runs");
+    (
+        ran.status.code(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        ),
+    )
+}
+
+/// The fixture's recorded subset is the fixed point Houdini reaches with the
+/// pinned Apalache, its property holds for every length, and the run without
+/// Same takes YAtMostThree with it; a subset that records a refuted candidate
+/// is refused with `formal/verdict`, and `--record` writes the fixed point
+/// back. Turns red if a candidate a step breaks is kept, one the others keep
+/// inductive is dropped, the record is not held to the fixed point, or
+/// recording writes another subset.
+#[test]
+#[ignore = "needs the pinned Java, TLC and Apalache: sce-codegen formal install"]
+fn the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate() {
+    let fixture = houdini_manifest();
+    let fixture = fixture.parent().expect("its directory");
+    let manifest = fixture_copy(fixture, "houdini-judged", &[]);
+    let (status, printed) = models_run(&manifest, false);
+    assert_eq!(status, Some(0), "{printed}");
+    assert!(
+        printed.contains(
+            "4 of 7 candidate(s) inductive at Counter.cfg, the fixed point in 3 round(s); \
+             without Same, 2 of the rest"
+        ),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("YAtMostThree holds for every length at Counter.cfg"),
+        "{printed}"
+    );
+
+    let stale = fixture_copy(
+        fixture,
+        "houdini-stale",
+        &[(
+            "models.json",
+            "\"YAtMostThree\"\n          ],\n          \"needed\"",
+            "\"YAtMostThree\",\n            \"NotTwo\"\n          ],\n          \"needed\"",
+        )],
+    );
+    let (status, printed) = models_run(&stale, false);
+    assert_eq!(status, Some(1), "{printed}");
+    assert!(printed.contains("formal/verdict"), "{printed}");
+    assert!(
+        printed.contains(
+            "the subset recorded is no longer the fixed point: ['NotTwo'] recorded and refuted"
+        ),
+        "{printed}"
+    );
+    let (status, printed) = models_run(&stale, true);
+    assert_eq!(status, Some(0), "{printed}");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&stale).expect("the manifest"))
+            .expect("json");
+    let original: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(houdini_manifest()).expect("the fixture's manifest"),
+    )
+    .expect("json");
+    assert_eq!(written, original, "{printed}");
+    let (status, printed) = models_run(&stale, false);
+    assert_eq!(status, Some(0), "{printed}");
+}
+
 #[test]
 fn a_judge_whose_tool_is_not_there_says_so_with_exit_15() {
     let missing = repo_root().join("target/no-such-tla2tools.jar");
@@ -535,12 +633,18 @@ fn theorems_fixture() -> PathBuf {
 /// `name`, each edit `(file, from, to)` made once in the file it names;
 /// the copy's manifest.
 fn theorems_copy(name: &str, edits: &[(&str, &str, &str)]) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("sce-formal-theorems-{name}-{}", std::process::id()));
+    fixture_copy(&theorems_fixture(), &format!("theorems-{name}"), edits)
+}
+
+/// A copy of the fixture directory `fixture` in a directory of its own named
+/// by `name`, each edit `(file, from, to)` made once in the file it names;
+/// the copy's manifest.
+fn fixture_copy(fixture: &Path, name: &str, edits: &[(&str, &str, &str)]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sce-formal-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory");
     let mut made = 0;
-    for entry in std::fs::read_dir(theorems_fixture()).expect("the fixture") {
+    for entry in std::fs::read_dir(fixture).expect("the fixture") {
         let path = entry.expect("an entry").path();
         let file = path
             .file_name()

@@ -17,7 +17,10 @@
 # which the Rust lanes run. The fixture of the judge of theorems
 # (sce-build/tests/fixtures/formal_theorems, docs/adr/0179) is judged here as a
 # models manifest, its runs under TLC; its theorem is proved by TLAPS, which the
-# host image does not carry, so no gate proves it yet.
+# host image does not carry, so no gate proves it yet. The fixture of Houdini
+# (sce-build/tests/fixtures/formal_houdini, docs/adr/0156, D9) is judged here
+# whole: its runs under TLC and its candidates under Apalache, whose largest
+# inductive subset must be the one it records.
 #
 # This repository's manifest is judged with `--units runs`: its runs under TLC
 # and its inductive runs under Apalache. Its symbolic runs (docs/adr/0156, D17)
@@ -234,6 +237,7 @@ paths_are_committed() {
 if [[ "$FIRST_PART" == 1 ]]; then
     judge sce-build/tests/fixtures/formal_consumer/formal/models.json
     judge sce-build/tests/fixtures/formal_theorems/formal/models.json
+    judge sce-build/tests/fixtures/formal_houdini/formal/models.json
     RECORDED="$(mktemp)"
     SCENARIOS="$(mktemp -d)"
     PROPERTIES_FLAGS=(--record "$RECORDED" --scenarios "$SCENARIOS")

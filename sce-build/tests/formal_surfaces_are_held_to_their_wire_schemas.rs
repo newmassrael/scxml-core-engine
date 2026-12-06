@@ -49,6 +49,7 @@ const MODELS_MANIFESTS: &[&str] = &[
     "docs/formal/models.json",
     "sce-build/tests/fixtures/formal_consumer/formal/models.json",
     "sce-build/tests/fixtures/formal_theorems/formal/models.json",
+    "sce-build/tests/fixtures/formal_houdini/formal/models.json",
 ];
 
 #[test]
