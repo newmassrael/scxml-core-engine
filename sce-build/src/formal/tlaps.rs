@@ -1004,12 +1004,7 @@ pub fn check(
     // A module imported is held with its text, so a proof that reads it is
     // keyed by it, and is not beside the manifest, so no proof of its own is
     // asked of it here: its manifest's judgement proves its theorems.
-    let mut library = Library::of(formal);
-    for (file, text) in &imported_files {
-        if let Some(name) = file.strip_suffix(".tla") {
-            library.add(name, text);
-        }
-    }
+    let library = Library::importing(formal, &imported_files);
     let asked = chosen(&manifest, options.only);
     if asked.is_empty() {
         if let Some(only) = options.only {

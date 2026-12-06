@@ -1703,8 +1703,9 @@ fn the_timed_module_of_a_document_is_written_with_timed() {
 
 /// `sce-codegen model --houdini` writes the Houdini entry of the document's
 /// flat module as JSON (docs/adr/0156, D9): candidates the flat module
-/// defines, the actions of its Next, and the operator that types every
-/// variable; the verdict among the candidates only with `--w3c-verdict`, of
+/// defines, the actions of its Next, and the bound within which every
+/// variable starts a step from any value of its type; the verdict among the
+/// candidates only with `--w3c-verdict`, of
 /// a document of the W3C corpus, which has the finals it judges. It
 /// is one text of the model, so it is refused beside `--flat`. Turns red if
 /// the entry names another module or configuration than the flat module's, a
@@ -1719,7 +1720,8 @@ fn the_houdini_entry_of_a_flat_module_is_written_with_houdini() {
     let module = entry.module.clone().expect("the flat module");
     assert!(module.ends_with("Flat"), "{written}");
     assert_eq!(entry.config, format!("{module}.cfg"));
-    assert_eq!(entry.types.as_deref(), Some("AnyState"));
+    assert!(entry.types.is_none(), "{written}");
+    assert!(entry.gen.is_some_and(|bound| bound >= 1), "{written}");
     let actions: Vec<&str> = entry.actions.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(
         actions,

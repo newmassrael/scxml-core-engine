@@ -141,23 +141,6 @@ const ORDER_PROPERTIES: [&str; 2] = ["ChildrenExitFirst", "ParentsEnterFirst"];
 /// module is asked for it.
 const VERDICT: &str = "NeverFails";
 
-/// The flat module's variables, in the order of `vars`.
-pub(crate) const FLAT_VARIABLE_NAMES: [&str; 13] = [
-    "active",
-    "recorded",
-    "datamodel",
-    "internalQueue",
-    "externalQueue",
-    "delayed",
-    "currentEvent",
-    "phase",
-    "told",
-    "arrived",
-    "outcome",
-    "invoking",
-    "services",
-];
-
 /// Each action of the flat module's `Next`, in its order, with the sets
 /// `Next` quantifies its parameters over: one obligation each of a round of
 /// Houdini (docs/adr/0156, D9).
@@ -170,10 +153,6 @@ pub(crate) const NEXT_ACTIONS: [(&str, &[(&str, &str)]); 7] = [
     ("Due", &[("i", "1..DelayedCapacity")]),
     ("Arrive", &[("e", "Outside")]),
 ];
-
-/// The operator of the flat module that gives each variable any value of its
-/// type, which a step of Houdini starts from.
-pub(crate) const ANY_STATE: &str = "AnyState";
 
 /// The candidate invariants of a document's flat module Houdini judges
 /// (docs/adr/0156, D9): each part of the types, each bound, that no state is
@@ -204,11 +183,12 @@ fn properties(w3c_verdict: bool) -> Vec<String> {
         .collect()
 }
 
-/// The Houdini entry of the flat module `flat_module`, at the configuration
-/// of its name, as `sce-codegen model --houdini` prints it: what the manifest
-/// declares before `formal models --record` writes the subset, and before a
-/// run with a candidate taken out is named.
-pub(super) fn houdini_entry(flat_module: &str, w3c_verdict: bool) -> Houdini {
+/// The Houdini entry of the flat module `flat_module` of the document whose
+/// tables are `tables`, at the configuration of its name, as `sce-codegen
+/// model --houdini` prints it: what the manifest declares before `formal
+/// models --record` writes the subset, and before a run with a candidate
+/// taken out is named.
+pub(super) fn houdini_entry(flat_module: &str, tables: &ModelTables, w3c_verdict: bool) -> Houdini {
     let actions = NEXT_ACTIONS
         .iter()
         .map(|(name, params)| Action {
@@ -225,7 +205,8 @@ pub(super) fn houdini_entry(flat_module: &str, w3c_verdict: bool) -> Houdini {
     Houdini {
         module: Some(flat_module.to_string()),
         config: format!("{flat_module}.cfg"),
-        types: Some(ANY_STATE.to_string()),
+        types: None,
+        gen: Some(longest(tables)),
         actions,
         candidates: candidates(w3c_verdict),
         properties: properties(w3c_verdict),
@@ -233,6 +214,35 @@ pub(super) fn houdini_entry(flat_module: &str, w3c_verdict: bool) -> Houdini {
         needed: Vec::new(),
         other: BTreeMap::new(),
     }
+}
+
+/// The bound the Houdini entry of a document's flat module gives (`gen`):
+/// each variable starts a step of Houdini (docs/adr/0156, D9) from any value
+/// of its type whose sequences and sets are no longer than this, the longest
+/// text, byte string, list, map or set a value of the data, of an event's
+/// data, its fields or its one value, or of a call's arguments may hold, and
+/// the states that invoke, at least 1. It narrows nothing the types do not: a
+/// value past it is one the type invariant's parts exclude, and a step reads
+/// no sequence of told, which it writes anew.
+fn longest(tables: &ModelTables) -> u64 {
+    let sequence = tables
+        .typed
+        .iter()
+        .flatten()
+        .chain(tables.payloads.values().flatten())
+        .chain(tables.call_arguments.values().flatten().flatten())
+        .map(|(_, held)| held.longest_sequence())
+        .chain(
+            tables
+                .one_values
+                .values()
+                .map(|held| held.longest_sequence()),
+        )
+        .max()
+        .unwrap_or(0);
+    u64::from(sequence)
+        .max(u64::try_from(tables.invokers.len()).unwrap_or(u64::MAX))
+        .max(1)
 }
 
 /// The type of a send pending, a slot of the delayed sends (Effects.tla's
@@ -2173,55 +2183,6 @@ impl<'a> Flat<'a> {
         text
     }
 
-    /// The length every sequence and set [`ANY_STATE`] generates is bounded
-    /// by: the longest text, byte string, list, map or set a value of the
-    /// data, of an event's data, its fields or its one value, or of a call's
-    /// arguments may hold, and the states that invoke, at least 1.
-    fn longest(&self) -> usize {
-        let tables = self.doc.tables;
-        let text = tables
-            .typed
-            .iter()
-            .flatten()
-            .chain(tables.payloads.values().flatten())
-            .chain(tables.call_arguments.values().flatten().flatten())
-            .map(|(_, held)| held.longest_sequence())
-            .chain(
-                tables
-                    .one_values
-                    .values()
-                    .map(|held| held.longest_sequence()),
-            )
-            .max()
-            .unwrap_or(0);
-        usize::try_from(text)
-            .unwrap_or(usize::MAX)
-            .max(tables.invokers.len())
-            .max(1)
-    }
-
-    /// The state a step of Houdini starts from before the candidates assumed
-    /// (docs/adr/0156, D9): each variable any value of its type, as
-    /// Apalache's `Gen` gives it.
-    fn any_state(&self) -> String {
-        let longest = self.longest();
-        let each: String = FLAT_VARIABLE_NAMES
-            .iter()
-            .map(|variable| format!("\n    /\\ {variable} = Gen({longest})"))
-            .collect();
-        format!(
-            "\\* Each variable any value of its type, for Apalache to start a step of\n\
-             \\* Houdini from (docs/adr/0156, D9), conjoined with the candidates\n\
-             \\* assumed. It narrows nothing the types do not: Gen gives every value of\n\
-             \\* a type whose sequences and sets are no longer than {longest}, the longest\n\
-             \\* text of the data, of an event's data and of a call's arguments, and the\n\
-             \\* states that invoke; a value past that is one the type invariant's parts\n\
-             \\* exclude. A step reads no sequence of told, which it writes anew.\n\
-             \\* @type: Bool;\n\
-             {ANY_STATE} =={each}\n\n"
-        )
-    }
-
     /// The module.
     fn module(&self, head: &Head<'_>) -> String {
         let doc = self.doc;
@@ -2489,7 +2450,6 @@ impl<'a> Flat<'a> {
         ));
         text.push_str(ORDERS);
         text.push_str(&self.types(&finals));
-        text.push_str(&self.any_state());
         if head.w3c_verdict {
             text.push_str(
                 "\\* The test's verdict: the session never ends in fail, and it ends in pass.\n\
@@ -4070,7 +4030,7 @@ mod tests {
             })
             .collect();
         assert_eq!(definition(&flat, "Next"), format!("Next =={disjuncts}"));
-        let entry = houdini_entry("DocFlat", false);
+        let entry = written(PARALLEL).houdini_entry(false);
         let declared: Vec<&str> = entry.actions.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(
             declared,
@@ -4086,29 +4046,31 @@ mod tests {
         );
     }
 
-    /// The state a step of Houdini starts from gives every variable of vars a
-    /// value, and each candidate the entry names is a definition of the
-    /// module, the verdict only where the module is written with it. Turns red
-    /// if a variable is added to vars and not to AnyState, or a candidate is
-    /// renamed in the module and not in the entry.
+    /// The state a step of Houdini starts from gives every variable the flat
+    /// module declares a value within the entry's bound, the variables the
+    /// module the judge writes reads of the module's text, and each candidate
+    /// the entry names is a definition of the module, the verdict only where
+    /// the module is written with it. Turns red if a variable is declared and
+    /// left out of vars or not read so, the module writes Gen or reads a
+    /// module of Apalache's again, the bound is not the longest text's, or a
+    /// candidate is renamed in the module and not in the entry.
     #[test]
     fn the_houdini_entry_names_what_the_flat_module_defines() {
-        let flat = written(DECLARED).flat;
-        let vars = definition(&flat, "vars");
+        let model = written(DECLARED);
+        let flat = &model.flat;
+        let vars = definition(flat, "vars");
         let listed: Vec<&str> = vars
             [vars.find("<<").expect("a tuple") + 2..vars.find(">>").expect("a tuple")]
             .split(',')
             .map(str::trim)
             .collect();
-        assert_eq!(listed, FLAT_VARIABLE_NAMES);
-        let any: String = FLAT_VARIABLE_NAMES
-            .iter()
-            .map(|variable| format!("\n    /\\ {variable} = Gen(1)"))
-            .collect();
-        assert_eq!(definition(&flat, ANY_STATE), format!("AnyState =={any}"));
-        let entry = houdini_entry("DocFlat", false);
+        assert_eq!(listed, crate::formal::tla_lex::read(flat).variables);
+        assert!(!flat.contains("Gen("), "{flat}");
+        assert!(!crate::formal::models::extends_apalache(flat), "{flat}");
+        let entry = houdini_entry("DocFlat", &model.tables, false);
         assert_eq!(entry.config, "DocFlat.cfg");
-        assert_eq!(entry.types.as_deref(), Some(ANY_STATE));
+        assert!(entry.types.is_none(), "{:?}", entry.types);
+        assert_eq!(entry.gen, Some(1));
         assert!(!entry.candidates.iter().any(|c| c == VERDICT));
         for candidate in &entry.candidates {
             assert!(
@@ -4146,7 +4108,7 @@ mod tests {
             definition(&flat, INACTIVE_BEFORE_AND_AFTER),
             "InactiveBeforeAndAfter == phase \\in {\"start\", \"end\"} => active = Inactive"
         );
-        let candidates = houdini_entry("DocFlat", false).candidates;
+        let candidates = written(BARE).houdini_entry(false).candidates;
         let at = |name: &str| {
             candidates
                 .iter()
@@ -4159,10 +4121,10 @@ mod tests {
             .any(|p| p == INACTIVE_BEFORE_AND_AFTER));
     }
 
-    /// The longest sequence a kind holds is what AnyState bounds the sequences
-    /// it generates by. Turns red if a text inside a record, a union's case or
-    /// an optional value is not reached, or a list's own count or the text of
-    /// a map's key is not.
+    /// The longest sequence a kind holds is what the Houdini entry's bound
+    /// (`gen`) holds the sequences of a state a step starts from to. Turns
+    /// red if a text inside a record, a union's case or an optional value is
+    /// not reached, or a list's own count or the text of a map's key is not.
     #[test]
     fn the_longest_sequence_is_found_in_every_kind_that_holds_one() {
         use super::super::document_model::{Held, HeldCase};

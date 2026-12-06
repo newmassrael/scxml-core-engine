@@ -136,9 +136,14 @@
                 "pattern": "^[0-9a-f]{64}$"
               },
               "types": {
-                "description": "The operator a step starts from, which gives every variable a value of its type.",
+                "description": "An operator of the flat module that types the variables, which the statement of every step assumes beside `Inv`.",
                 "type": "string",
                 "minLength": 1
+              },
+              "gen": {
+                "description": "The longest a sequence or a set of a variable may be in the state a step's check starts from: Apalache gives every variable any value of its type within it, and the candidates that type the variables narrow it to the states the statement assumes.",
+                "type": "integer",
+                "minimum": 1
               },
               "invariant": {
                 "description": "The conjuncts of `Inv`, which the statement of every step assumes: every candidate invariant of the flat module (docs/adr/0156, D9).",
@@ -312,7 +317,7 @@
             "pattern": "^/"
           },
           "statement": {
-            "description": "The obligation in the canonical form of its kind: of an inductive one `Init => C`, or `AnyState /\\ Inv /\\ A => C'` with each parameter of the action quantified over its set; of an invariant's, its operator as the properties module defines it, `InvariantN == obs.made => (C)`; of a composition's `DischargeSpec => []D`, D the invariant of the module of the discharges that states it, or `FALSE` where it can stand by nothing; of a property's `S => []I /\\ P`, the specification of the configuration TLC runs implying each invariant it checks always and each property it checks, in the order the configuration writes them; of a view's statement of two runs `ViewSpec_<id> => []ViewNoninterference_<id> /\\ []SelfComposedNoOverflow`, and of the machine's `MachineSpec => []MachineNoninterference /\\ []SelfComposedNoOverflow`, of the machine's self-composed model (docs/adr/0151, D7 and D10); of a tensor graph's, the condition in words, each operator by its name in the TOSA specification.",
+            "description": "The obligation in the canonical form of its kind: of an inductive one `Init => C`, or `Inv /\\ A => C'` (`T /\\ Inv /\\ A => C'` where the model names the types `T`) with each parameter of the action quantified over its set; of an invariant's, its operator as the properties module defines it, `InvariantN == obs.made => (C)`; of a composition's `DischargeSpec => []D`, D the invariant of the module of the discharges that states it, or `FALSE` where it can stand by nothing; of a property's `S => []I /\\ P`, the specification of the configuration TLC runs implying each invariant it checks always and each property it checks, in the order the configuration writes them; of a view's statement of two runs `ViewSpec_<id> => []ViewNoninterference_<id> /\\ []SelfComposedNoOverflow`, and of the machine's `MachineSpec => []MachineNoninterference /\\ []SelfComposedNoOverflow`, of the machine's self-composed model (docs/adr/0151, D7 and D10); of a tensor graph's, the condition in words, each operator by its name in the TOSA specification.",
             "type": "string",
             "minLength": 1
           },

@@ -73,6 +73,7 @@ const HOUDINI_KEYS: &[&str] = &[
     "module",
     "config",
     "types",
+    "gen",
     "actions",
     "candidates",
     "properties",
@@ -81,9 +82,17 @@ const HOUDINI_KEYS: &[&str] = &[
 ];
 const NEEDED_KEYS: &[&str] = &["without", "subset"];
 
-/// The operator of the module the judge writes that a step starts from: the
-/// types, where the entry names them, and every candidate assumed.
+/// The operator of the module the judge writes that a step starts from: each
+/// variable any value of its type where the entry gives a bound (`gen`), the
+/// types where it names them, and every candidate assumed.
 pub const START: &str = "HoudiniStart";
+
+/// The standard module of Apalache's whose `Gen` gives a variable any value
+/// of its type: the module the judge writes extends it where the entry gives
+/// a bound, so the model it judges need not, and a theorem may read the
+/// model (docs/adr/0179, "Amended 2026-12-06: the proof side reads core
+/// TLA+").
+const GEN_MODULE: &str = "Apalache";
 
 /// The operator of that module that is the candidates one check asks of.
 pub const CHECKED: &str = "HoudiniChecked";
@@ -107,10 +116,16 @@ pub struct Houdini {
     pub module: Option<String>,
     /// The configuration whose CONSTANTS fix the parameters.
     pub config: String,
-    /// The operator that gives every variable a value of its type, for
-    /// Apalache to start a step from, conjoined with the candidates assumed.
+    /// An operator of the module that types the variables, conjoined with
+    /// the candidates assumed where a step starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub types: Option<String>,
+    /// The longest a sequence or a set of a variable may be in the state a
+    /// step starts from: the module the judge writes gives every variable of
+    /// the module any value of its type within this bound, by Apalache's
+    /// `Gen`, conjoined with the types and the candidates assumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gen: Option<u64>,
     /// The actions whose disjunction `Next` is, in its order, with the sets
     /// `Next` quantifies their parameters over.
     #[serde(default)]
@@ -876,6 +891,13 @@ fn declared_one(model: &Model, formal: &Path, library: &Library, records: Record
                 say(format!("names {what} twice: {}", models::listed(&repeated)));
             }
         }
+        if entry.gen == Some(0) {
+            say(
+                "gives gen 0, which gives no sequence or set of a variable an element: a step \
+                 would start from fewer states than the types allow"
+                    .to_string(),
+            );
+        }
         if let Some(types) = &entry.types {
             if entry.candidates.contains(types) {
                 say(format!(
@@ -1055,27 +1077,67 @@ fn conjunction(parts: &[String]) -> String {
     }
 }
 
+/// What a step of Houdini starts from before the candidates assumed, as an
+/// entry declares it: every variable of the module any value of its type
+/// within the entry's bound (`gen`), and the types the entry names.
+#[derive(Debug, Clone, Copy)]
+pub struct Start<'a> {
+    pub gen: Option<u64>,
+    /// The variables of the module, those of what it extends first
+    /// (`Library::variables_of`).
+    pub variables: &'a [String],
+    pub types: Option<&'a str>,
+}
+
+impl<'a> Start<'a> {
+    /// What `entry` declares a step starts from, of the module whose
+    /// variables are `variables`.
+    pub fn of(entry: &'a Houdini, variables: &'a [String]) -> Self {
+        Self {
+            gen: entry.gen,
+            variables,
+            types: entry.types.as_deref(),
+        }
+    }
+}
+
 /// The module the judge writes beside `module` for one check, as its name and
-/// its text: `module` extended with the state a step starts from (the types
-/// and every candidate of `assumed`), the candidates `checked`, and one
+/// its text: `module` extended with the state a step starts from (`start`,
+/// then every candidate of `assumed`), the candidates `checked`, and one
 /// operator per action, its step with its parameters quantified as `Next`
-/// quantifies them.
+/// quantifies them. Where `start` gives a bound, the module extends
+/// Apalache's module for its `Gen` besides.
 pub fn staged_module(
     module: &str,
-    types: Option<&str>,
+    start: Start<'_>,
     actions: &[Action],
     assumed: &[String],
     checked: &[String],
 ) -> (String, String) {
     let name = format!("{module}{MODULE_SUFFIX}");
-    let start: Vec<String> = types
-        .map(str::to_string)
+    let generated: Vec<String> = start
+        .gen
+        .map(|bound| {
+            start
+                .variables
+                .iter()
+                .map(|variable| format!("{variable} = Gen({bound})"))
+                .collect()
+        })
+        .unwrap_or_default();
+    let starts: Vec<String> = generated
         .into_iter()
+        .chain(start.types.map(str::to_string))
         .chain(assumed.iter().cloned())
         .collect();
+    let extended = if start.gen.is_some() {
+        format!("{module}, {GEN_MODULE}")
+    } else {
+        module.to_string()
+    };
     let mut text = format!(
-        "---- MODULE {name} ----\nEXTENDS {module}\n{START} =={}\n{CHECKED} =={}\n",
-        conjunction(&start),
+        "---- MODULE {name} ----\nEXTENDS {extended}\n{START} =={}\n{CHECKED} =={}\n",
+        conjunction(&starts),
         conjunction(checked)
     );
     for action in actions {
@@ -1116,7 +1178,8 @@ pub struct ApalacheChecker<'a> {
     /// (`super::units`, docs/adr/0220 and docs/adr/0226).
     pub formal: &'a Path,
     pub module: &'a str,
-    pub types: Option<&'a str>,
+    /// What a step starts from before the candidates assumed.
+    pub start: Start<'a>,
     pub actions: &'a [Action],
     /// The CONSTANTS of the entry's configuration.
     pub constants: String,
@@ -1136,7 +1199,7 @@ impl ApalacheChecker<'_> {
             Obligation::Base => &[],
             Obligation::Step { assumed, .. } | Obligation::Next { assumed } => assumed,
         };
-        let (name, text) = staged_module(self.module, self.types, self.actions, assumed, checked);
+        let (name, text) = staged_module(self.module, self.start, self.actions, assumed, checked);
         let (init, next, length) = asked(obligation);
         let extra = vec![(format!("{name}.tla"), text)];
         let invariants = [CHECKED.to_string()];
@@ -2095,9 +2158,14 @@ mod tests {
             {"name": "Pick", "params": [{"name": "p", "set": "S"}, {"name": "q", "set": "T"}]}
         ]))
         .expect("actions");
+        let typed = Start {
+            gen: None,
+            variables: &[],
+            types: Some("AnyState"),
+        };
         let (name, text) = staged_module(
             "Counter",
-            Some("AnyState"),
+            typed,
             &actions,
             &names(&["A", "B"]),
             &names(&["A"]),
@@ -2112,7 +2180,12 @@ mod tests {
              HoudiniStepPick == \\E p \\in S : \\E q \\in T : Pick(p, q)\n\
              ====\n"
         );
-        let (_, bare) = staged_module("Counter", None, &actions[..1], &[], &[]);
+        let none = Start {
+            gen: None,
+            variables: &[],
+            types: None,
+        };
+        let (_, bare) = staged_module("Counter", none, &actions[..1], &[], &[]);
         assert!(
             bare.contains("HoudiniStart == TRUE\nHoudiniChecked == TRUE\n"),
             "{bare}"
@@ -2133,6 +2206,47 @@ mod tests {
             asked(Obligation::Next { assumed: &[] }),
             ("HoudiniStart".to_string(), "Next".to_string(), 1)
         );
+    }
+
+    /// An entry that gives a bound starts a step from every variable of the
+    /// module any value of its type, by Apalache's `Gen` in the module the
+    /// judge writes, so the model reads no module of Apalache's for it. Turns
+    /// red if a variable is left out, the bound is not the entry's, the
+    /// written module does not read `Gen`, or one with no bound does.
+    #[test]
+    fn a_bound_starts_a_step_from_every_variable_any_value_of_its_type() {
+        let declared = entry(json!({
+            "config": "Counter.cfg",
+            "gen": 2,
+            "actions": [{"name": "Up"}],
+            "candidates": ["Same"]
+        }));
+        let variables = names(&["x", "y"]);
+        let (_, text) = staged_module(
+            "Counter",
+            Start::of(&declared, &variables),
+            &declared.actions,
+            &names(&["Same"]),
+            &names(&["Same"]),
+        );
+        assert_eq!(
+            text,
+            "---- MODULE CounterHoudini ----\nEXTENDS Counter, Apalache\n\
+             HoudiniStart ==\n    /\\ x = Gen(2)\n    /\\ y = Gen(2)\n    /\\ Same\n\
+             HoudiniChecked == Same\n\
+             HoudiniStepUp == Up\n\
+             ====\n"
+        );
+        let unbounded = entry(counter());
+        let (_, text) = staged_module(
+            "Counter",
+            Start::of(&unbounded, &variables),
+            &unbounded.actions,
+            &[],
+            &[],
+        );
+        assert!(text.contains("EXTENDS Counter\n"), "{text}");
+        assert!(!text.contains("Gen("), "{text}");
     }
 
     const UNRECORDED: &str = r#"{
@@ -2328,6 +2442,14 @@ mod tests {
             "declared, and no such file",
         );
         refused(|v| v["stray"] = json!(1), "unknown keys ['stray']");
+        refused(
+            |v| v["gen"] = json!(0),
+            "gives gen 0, which gives no sequence or set of a variable an element: a step \
+             would start from fewer states than the types allow",
+        );
+        let mut bounded = counter();
+        bounded["gen"] = json!(1);
+        assert_eq!(counter_problems(bounded), Vec::<String>::new());
     }
 
     /// A judgement that writes the subsets (`--record`) still refuses what no

@@ -578,6 +578,20 @@ impl Library {
         library
     }
 
+    /// The modules of `formal` and of the semantics, with each module a
+    /// models manifest imports (docs/adr/0220), by its file and its text as
+    /// [`super::imports::Imported::files`] gives them: held with its text and
+    /// not beside the manifest.
+    pub fn importing(formal: &Path, imported: &[(String, String)]) -> Self {
+        let mut library = Self::of(formal);
+        for (file, text) in imported {
+            if let Some(name) = file.strip_suffix(".tla") {
+                library.add(name, text);
+            }
+        }
+        library
+    }
+
     /// Hold `text` as the module `name`.
     pub fn add(&mut self, name: &str, text: &str) {
         self.texts.insert(name.to_string(), text.to_string());

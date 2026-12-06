@@ -2656,6 +2656,10 @@ fn judge_units(
                 outcome.runs += 1;
                 let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
                 let budget = houdini::Budget::within(options.jobs, options.resources);
+                // The variables of the module, those of a module it imports
+                // among them (staged beside it, docs/adr/0220), each started
+                // from any value of its type.
+                let variables = theorems::Library::of(formal).variables_of(module);
                 let checker = houdini::ApalacheChecker {
                     tools: apalache::Tools {
                         tool: &tool,
@@ -2664,7 +2668,7 @@ fn judge_units(
                     memory: budget.memory,
                     formal,
                     module,
-                    types: entry.types.as_deref(),
+                    start: houdini::Start::of(entry, &variables),
                     actions: &entry.actions,
                     constants: constants_config(&read(&formal.join(&entry.config))),
                 };

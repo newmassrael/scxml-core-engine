@@ -5,7 +5,7 @@
 (* stays at most 3 because it stays equal to x, which the guard bounds.       *)
 (*                                                                            *)
 (* Taken as given: nothing; the counter is the whole system.                 *)
-EXTENDS Integers, Apalache
+EXTENDS Integers
 
 CONSTANTS
     \* @type: Bool;
@@ -32,10 +32,6 @@ Reset == x' = 0 /\ y' = 0
 Next == Up \/ Reset
 
 Spec == Init /\ [][Next]_vars
-
-\* Each variable any integer, for Apalache to start a step of Houdini from,
-\* conjoined with the candidates assumed: it narrows nothing.
-AnyState == x = Gen(1) /\ y = Gen(1)
 
 \* The candidates, in the order the subset is written in. Typed gives each
 \* variable its type: the type invariant of the theorem that rests on the

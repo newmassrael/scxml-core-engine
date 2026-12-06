@@ -24,7 +24,7 @@
       "houdini": [
         {
           "config": "Counter.cfg",
-          "types": "AnyState",
+          "gen": 1,
           "actions": [{"name": "Up"}, {"name": "Reset"}],
           "candidates": [
             "Typed",

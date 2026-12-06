@@ -123,12 +123,18 @@ fn every_candidate_is_an_obligation_in_the_initial_states_and_in_each_action() {
     }
     let model = &manifest["documents"][0]["model"];
     assert_eq!(strings(&model["invariant"]), candidates);
+    // A step starts from any state within the bound, which the candidates
+    // that type the variables narrow: the model names no operator of types.
+    assert!(model["types"].is_null(), "{model}");
+    assert!(
+        model["gen"].as_u64().is_some_and(|bound| bound >= 1),
+        "{model}"
+    );
     let statements = field_of_each(&manifest, "statement");
     assert!(
         statements
             .iter()
-            .any(|s| s
-                .starts_with("\\A i \\in 1..DelayedCapacity : AnyState /\\ Inv /\\ Due(i) => ")),
+            .any(|s| s.starts_with("\\A i \\in 1..DelayedCapacity : Inv /\\ Due(i) => ")),
         "no step of Due is quantified over its range: {statements:?}"
     );
     assert!(statements.contains(&format!("Init => {}", candidates[0])));

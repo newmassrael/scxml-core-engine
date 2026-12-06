@@ -321,7 +321,7 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
     let houdini = serde_json::json!([{
         "module": "MFlat",
         "config": "MFlat.cfg",
-        "types": "AnyState",
+        "gen": 2,
         "actions": [{"name": "Step"}, {"name": "Arrive", "params": [{"name": "e", "set": "Outside"}]}],
         "candidates": ["Typed", "Bound", "Safe"],
         "properties": ["Safe"],
@@ -343,6 +343,10 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
     refused("a Houdini entry of no action", &|v| {
         v["models"][0]["houdini"] = houdini.clone();
         v["models"][0]["houdini"][0]["actions"] = serde_json::json!([]);
+    });
+    refused("a Houdini entry whose bound gives no element", &|v| {
+        v["models"][0]["houdini"] = houdini.clone();
+        v["models"][0]["houdini"][0]["gen"] = serde_json::json!(0);
     });
     refused("a Houdini entry naming a candidate twice", &|v| {
         v["models"][0]["houdini"] = houdini.clone();

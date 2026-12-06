@@ -37,6 +37,7 @@ use super::document_flat::obligation_constants;
 use super::houdini::{self, ApalacheChecker};
 use super::obligations::{inductive_name, Manifest, ModelRecord, Obligation, Written, INITIAL};
 use super::outside;
+use super::tla_lex;
 use super::tlc;
 use super::toolchain;
 use super::{FormalError, WorkDir};
@@ -227,6 +228,9 @@ pub fn discharge(chosen: &Chosen<'_>, with: Discharging<'_>) -> Result<Ended, Fo
             detail: format!("cannot write {}: {e}", path.display()),
         })?;
     }
+    // The staged module extends the flat module and declares no variable of
+    // its own, so a step starts from every variable of the flat module.
+    let variables = tla_lex::read(&model.flat).variables;
     let checker = ApalacheChecker {
         tools: with.tools,
         memory: with.memory,
@@ -234,7 +238,11 @@ pub fn discharge(chosen: &Chosen<'_>, with: Discharging<'_>) -> Result<Ended, Fo
         // imports (docs/adr/0220).
         formal: sources.path(),
         module: &staged.module,
-        types: chosen.record.types.as_deref(),
+        start: houdini::Start {
+            gen: chosen.record.gen,
+            variables: &variables,
+            types: chosen.record.types.as_deref(),
+        },
         actions: &chosen.record.actions,
         constants: staged.config,
     };

@@ -413,14 +413,15 @@ impl DocumentModel {
     }
 
     /// The Houdini entry of the flat module (docs/adr/0156, D9): the
-    /// candidate invariants it defines, the actions of its `Next`, the
-    /// operator that types every variable and its configuration, the verdict
+    /// candidate invariants it defines, the actions of its `Next`, the bound
+    /// within which every variable starts a step from any value of its type
+    /// and its configuration, the verdict
     /// among the candidates where the model was written with it
     /// (`w3c_verdict`). A models manifest declares it, names a run with a
     /// candidate taken out, and records the subset `formal models --record`
     /// finds.
     pub fn houdini_entry(&self, w3c_verdict: bool) -> super::houdini::Houdini {
-        document_flat::houdini_entry(&self.flat_module(), w3c_verdict)
+        document_flat::houdini_entry(&self.flat_module(), &self.tables, w3c_verdict)
     }
 }
 
@@ -1573,7 +1574,8 @@ impl Held {
     /// none: the code points of a text, the bytes of a byte string, the
     /// elements of a list, the entries of a map and the keys of a set, at any
     /// depth. How long a sequence a value of the kind's type must be given to
-    /// reach every value of the kind (`document_flat`'s `AnyState`).
+    /// reach every value of the kind (the bound of the Houdini entry of a flat
+    /// module, `gen`).
     pub(super) fn longest_sequence(&self) -> u32 {
         match self {
             Held::Integer(_) | Held::Boolean | Held::Enum { .. } => 0,

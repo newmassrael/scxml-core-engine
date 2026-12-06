@@ -741,22 +741,24 @@ so a fault of the generator is a red run of the document (`every_instance_of_app
 configuration gives no table.
 
 A model may name **candidate invariants** instead of writing the inductive one (ADR 0156, D9): its `houdini` entry in
-the manifest names them, the actions of `Next` and an operator that gives every variable a value of its type (Apalache's
-`Gen`). The judge finds their largest inductive subset by Houdini (Flanagan and Leino 2001): it drops each candidate an
-initial state violates, then, round by round, each candidate a step of one action breaks from a state that satisfies
-every candidate left, until a round drops none, and checks what is left against `Next` itself once more. Apalache
-decides each obligation at the configuration's constants. Every action of a round is asked of the whole set the round
-starts from, so the checks of a round are made at once, `--jobs` of them (`auto`: as many as `--workers` gives
-processors, and memory for each), with `--memory` divided among them; what is reached, and what dropped each candidate,
-is the same however they are scheduled. The manifest records the subset (`formal models --record`
-writes it), and a recorded subset that is no longer the fixed point is refused. A candidate a holding run checks holds
-for every length at that size where it is in the subset, and is reported as not judged, with its counterexample to
-induction, where it is not; a person adds the candidate that keeps it. Each entry names a run with one candidate of its
-subset taken out, which must take another with it, as every part shows what it stands on (D5). A generated flat module
-carries its candidates (each part of `VariablesTyped`, the bounds, `NoOverflow`, that no state is active before the
-start or after the stop (`InactiveBeforeAndAfter`), the parts of `LegalConfiguration`, the orders and the verdict)
-and the operator `AnyState`, and `sce-codegen model --houdini` prints its entry. The fixture
-`sce-build/tests/fixtures/formal_houdini` is a counter whose bound on `y` is inductive only beside `x = y`.
+the manifest names them, the actions of `Next`, and what a step starts from: a bound (`gen`) within which the module the
+judge writes gives every variable any value of its type by Apalache's `Gen`, so the model reads no `Apalache` for it, an
+operator of the model that types the variables (`types`), or both. The judge finds their largest inductive subset by
+Houdini (Flanagan and Leino 2001): it drops each candidate an initial state violates, then, round by round, each
+candidate a step of one action breaks from a state that satisfies every candidate left, until a round drops none, and
+checks what is left against `Next` itself once more. Apalache decides each obligation at the configuration's constants.
+Every action of a round is asked of the whole set the round starts from, so the checks of a round are made at once,
+`--jobs` of them (`auto`: as many as `--workers` gives processors, and memory for each), with `--memory` divided among
+them; what is reached, and what dropped each candidate, is the same however they are scheduled. The manifest records the
+subset (`formal models --record` writes it), and a recorded subset that is no longer the fixed point is refused. A
+candidate a holding run checks holds for every length at that size where it is in the subset, and is reported as not
+judged, with its counterexample to induction, where it is not; a person adds the candidate that keeps it. Each entry
+names a run with one candidate of its subset taken out, which must take another with it, as every part shows what it
+stands on (D5). A generated flat module carries its candidates (each part of `VariablesTyped`, the bounds, `NoOverflow`,
+that no state is active before the start or after the stop (`InactiveBeforeAndAfter`), the parts of
+`LegalConfiguration`, the orders and the verdict) and `sce-codegen model --houdini` prints its entry, whose bound is the
+longest text the document holds. The fixture `sce-build/tests/fixtures/formal_houdini` is a counter whose bound on `y`
+is inductive only beside `x = y`.
 
 A statechart that calls a seam (ADR 0170, the amendment of order step 8) is composed with the seam's contract as its
 environment: each call is a step of the semantics, `Call`, that takes any answer `Invoke` allows from the state the

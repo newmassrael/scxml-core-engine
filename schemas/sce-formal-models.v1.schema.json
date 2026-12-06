@@ -222,7 +222,12 @@
         },
         "types": {
           "$ref": "#/definitions/name",
-          "description": "The operator that gives every variable a value of its type (Apalache's Gen), conjoined with the candidates assumed where a step starts; never a candidate."
+          "description": "An operator of the module that types the variables, conjoined with the candidates assumed where a step starts; never a candidate."
+        },
+        "gen": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The longest a sequence or a set of a variable may be where a step starts: the module the judge writes gives every variable of the module any value of its type within it, by Apalache's Gen, conjoined with the types and the candidates assumed, so the module itself reads no module of Apalache's (docs/adr/0179, Amended 2026-12-06: the proof side reads core TLA+)."
         },
         "actions": {
           "type": "array",

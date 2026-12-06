@@ -21,7 +21,8 @@
 //! candidate invariant of the document's flat module, that every initial state
 //! satisfies it (`Init => C`), and that one step of each action of `Next`
 //! from a state that satisfies every candidate ends in one that satisfies it
-//! (`AnyState /\ Inv /\ A => C'`). Apalache checks each in one step, and
+//! (`Inv /\ A => C'`, the candidates typing every variable). Apalache checks
+//! each in one step from any state within the entry's bound, and
 //! TLC's exploration within the bounds takes one the one-step check refutes
 //! on an unreachable state. The kinds of D2, D3 and D10 the generator does not
 //! derive yet are listed apart, each with the step of docs/adr/0169's order of
@@ -428,10 +429,16 @@ pub struct ModelRecord {
     /// The digest of the semantics the module extends, every module of
     /// [`SEMANTICS_MODULES`] by its name and its text.
     pub semantics_sha256: String,
-    /// The operator a step starts from, which gives every variable a value of
-    /// its type.
+    /// An operator of the flat module that types the variables, which a
+    /// step's statement assumes beside `Inv`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub types: Option<String>,
+    /// The longest a sequence or a set of a variable may be in the state a
+    /// step's check starts from: Apalache gives every variable any value of
+    /// its type within it, and the candidates that type the variables narrow
+    /// it to the states the statement assumes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gen: Option<u64>,
     /// The conjuncts of `Inv`, which a step's statement assumes: every
     /// candidate invariant.
     pub invariant: Vec<String>,
@@ -787,6 +794,7 @@ pub fn derive_written(
             assumptions_sha256: sha256_hex(written.assumptions.as_bytes()),
             semantics_sha256: semantics.clone(),
             types: houdini.types.clone(),
+            gen: houdini.gen,
             invariant: houdini.candidates.clone(),
             actions: houdini.actions.clone(),
         };
@@ -803,6 +811,13 @@ pub fn derive_written(
             read: vec![
                 ("invariant", record.invariant.join(" /\\ ")),
                 ("types", record.types.clone().unwrap_or_default()),
+                (
+                    "gen",
+                    record
+                        .gen
+                        .map(|bound| bound.to_string())
+                        .unwrap_or_default(),
+                ),
                 ("flat", written.flat.clone()),
                 ("assumptions", written.assumptions.clone()),
                 (
