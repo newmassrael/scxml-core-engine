@@ -31,11 +31,13 @@
 // when these tests are built.
 
 use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
+use sce_build::parser::SCXMLParser;
 use sce_build::{
-    compile_forge_with_imports,
+    analyzer, compile_forge_with_imports,
     conformance::{self, Manifest},
+    emit_model_artifacts,
     generator::Language,
-    load_forge_source, DocumentLabel, ForgeCompileOptions,
+    load_forge_source, DocumentLabel, ForgeCompileOptions, ModelEmitOptions,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -657,6 +659,54 @@ fn main() {
         view_dir.to_str().expect("OUT_DIR is UTF-8"),
         &ForgeCompileOptions::default(),
     );
+
+    // Step 12: the door of the handles a host holds of what a machine keeps
+    // for it (docs/adr/0111, D3, as amended 2026-12-05). A statechart of
+    // `tests/forge/conformance/link_events/` keeps the subscribers of its
+    // host's peers, and `forge_link_events.rs` runs each subscriber's outputs
+    // as frames over the link of Step 9: the host takes its handles from the
+    // machine's door, ends them by saying so or drops them, and the machine
+    // counts each end it is told. The document is shared with the C11 arm
+    // (`backends/c/tests/integration/test_a_host_handle_ends_by_saying_so.c`).
+    let rust_templates = template_base.join(Language::Rust.template_subdir());
+    println!("cargo:rerun-if-changed={}", rust_templates.display());
+    generate_statechart_module(
+        "link_events_subscribers",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
+}
+
+/// Generate the statechart `name` of `dir` to Rust into
+/// `OUT_DIR/<name>_machine.rs`, as the module `<name>_sm`: a generated
+/// machine opens with inner attributes, which `include!` does not accept where
+/// a test includes it but a module body does.
+fn generate_statechart_module(name: &str, dir: &Path, template_dir: &Path, out_dir: &str) {
+    let document = dir.join(format!("{name}.scxml"));
+    let document = document.to_str().expect("a path of text");
+    let mut model = SCXMLParser::new()
+        .parse_file(document)
+        .unwrap_or_else(|e| panic!("parse {document}: {e:?}"));
+    analyzer::analyze(&mut model, document);
+    let output = emit_model_artifacts(
+        &model,
+        template_dir,
+        name,
+        document,
+        Language::Rust,
+        &ModelEmitOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("generate {document}: {e:?}"));
+    let [(_, machine)] = output.files.as_slice() else {
+        panic!(
+            "a statechart writes one Rust file, {name} wrote {}",
+            output.files.len()
+        );
+    };
+    let target = Path::new(out_dir).join(format!("{name}_machine.rs"));
+    std::fs::write(&target, format!("pub mod {name}_sm {{\n{machine}\n}}\n"))
+        .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
 }
 
 /// The documents of Step 11: the records first, then the views that read and

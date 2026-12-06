@@ -4565,6 +4565,45 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, D3, as amended 2026-12-05: a machine that keeps the handles
+    # its host holds of what it keeps for it, in a door of its own whose ends it
+    # posts into its inbox, so the deployment declares one (SCE_MAX_INBOX), on
+    # the host's atomics. The document is shared with the Rust arm
+    # (backends/rust/forge-conformance/tests/forge_link_events.rs), in
+    # tests/forge/conformance/link_events/, beside the schema it imports.
+    sce_generate_static_integration_c_test(link_events_subscribers "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/forge/conformance/link_events/link_events_subscribers.scxml"
+        STAGE_ALSO link_events_subscribed.scxml
+    )
+    add_executable(sce_c_integration_a_host_handle_ends_by_saying_so
+        integration/test_a_host_handle_ends_by_saying_so.c
+        ${INTEGRATION_C_TEST_link_events_subscribers_SOURCES}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_host_handle_ends_by_saying_so EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_host_handle_ends_by_saying_so PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_host_handle_ends_by_saying_so PRIVATE
+        SCE_MAX_INBOX=16
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    set_target_properties(sce_c_integration_a_host_handle_ends_by_saying_so PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_host_handle_ends_by_saying_so
+        COMMAND sce_c_integration_a_host_handle_ends_by_saying_so
+    )
+    set_tests_properties(c11_integration_a_host_handle_ends_by_saying_so PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # SCE Accepted Subset §2.15: a delayed `<send>` the host serves, in a
     # `datamodel="sce-static"` machine — typed `<param>`s read from the machine's
     # own fields when the send is made, and carried by the wait. The document the

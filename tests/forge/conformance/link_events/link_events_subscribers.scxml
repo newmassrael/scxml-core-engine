@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that keeps the subscribers of its host's peers (docs/adr/0111, D3,
+  as amended 2026-12-05). Each output the host runs for a subscriber is a frame
+  it sends over the link link_events_direct beside it; the host takes a handle
+  for each peer and for each subscriber, a subscriber in its peer's handle, and
+  ends each by saying so, or drops it.
+
+    * `subscribe` carries the index of the subscriber's handle, which `sub`, a
+      variable of the type handle:subscriber, keeps;
+    * `unsubscribe` ends that handle from the machine's side;
+    * `subscriber.released` is counted by how the end was made: the host's
+      release (`explicit_ends`) or its drop of the handle (`dropped_ends`);
+    * `subscriber.delivery-ended` is counted in `delivery_ends`;
+    * `peer.released` is counted in `peer_ends`, and the subscribers that
+      ended with the peer, which are told by no event of their own, in
+      `scoped_ends`;
+    * `stop` ends the run, which ends every handle the machine still holds.
+
+  Each end event carries sce:std/host/handle_end.scxml, which the text does not
+  import; it imports the enum of the record's `how` to compare it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_subscribers" initial="serving">
+  <sce:import kind="event-schema" src="link_events_subscribed.scxml" as="subscribed"/>
+  <sce:import kind="enum" src="sce:std/host/handle_end_how.scxml" as="handle_end_how"/>
+  <sce:host-handle kind="peer" capacity="2" released="peer.released"/>
+  <sce:host-handle kind="subscriber" capacity="4" scope="peer"
+                   released="subscriber.released"
+                   delivery-ended="subscriber.delivery-ended"/>
+  <datamodel>
+    <data id="sub" sce:type="handle:subscriber"/>
+    <data id="explicit_ends" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="dropped_ends" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="delivery_ends" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="peer_ends" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="scoped_ends" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="serving">
+    <transition event="subscribe" type="internal">
+      <assign location="sub" expr="_event.data.sub"/>
+    </transition>
+    <transition event="unsubscribe" type="internal">
+      <sce:handle-end handle="sub"/>
+    </transition>
+    <transition event="subscriber.released" cond="_event.data.how === handle_end_how.dropped" type="internal">
+      <assign location="dropped_ends" expr="dropped_ends + 1"/>
+    </transition>
+    <transition event="subscriber.released" type="internal">
+      <assign location="explicit_ends" expr="explicit_ends + 1"/>
+    </transition>
+    <transition event="subscriber.delivery-ended" type="internal">
+      <assign location="delivery_ends" expr="delivery_ends + 1"/>
+    </transition>
+    <transition event="peer.released" type="internal">
+      <assign location="peer_ends" expr="peer_ends + 1"/>
+      <assign location="scoped_ends" expr="scoped_ends + _event.data.scoped"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>
