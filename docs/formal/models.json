@@ -2964,12 +2964,12 @@
         {
           "config": "LinkChannel.cfg",
           "expect": "holds",
-          "states": 2804
+          "states": 235950
         },
         {
           "config": "LinkChannel_two.cfg",
           "expect": "holds",
-          "states": 11236
+          "states": 325230
         },
         {
           "config": "LinkChannel_live_without_fairness.cfg",
