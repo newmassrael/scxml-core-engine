@@ -38,13 +38,24 @@
 //! environment and not of the interpreter (AppendixD's `Arrive` and `Due`):
 //! the engine cannot tell where an event on its external queue came from, and
 //! the external step that takes it names it.
+//!
+//! Beside the machine's steps a run holds the steps of its door's tables of
+//! host handles (docs/adr/0111, D3), the actions `docs/formal/HostHandle.tla`
+//! names: the door tells each to the observer of the host's contract its
+//! deployment gave, and [`Tracing`] is the observer that writes them into the
+//! run's trace ([`RunTrace::push_door`]), each after the steps of the machine
+//! that were over when it was taken. The judge of the door reads them; the
+//! judge of the document reads the machine's steps alone.
+
+use sce_contract_observer::{ContractObserver, DoorStep, HandleOp, Report, Unobserved};
 
 use crate::json::push_escaped;
 
 /// The version of the run trace format [`RunTrace::to_json`] writes, the
-/// `TRACE_FORMAT_VERSION` its reader in `sce-build` checks: 2, each step
-/// with its data (docs/adr/0156, D17).
-pub const TRACE_FORMAT_VERSION: u64 = 2;
+/// `TRACE_FORMAT_VERSION` its reader in `sce-build` checks: 3, each step
+/// with its data (docs/adr/0156, D17), and the steps of a door's tables beside
+/// them (docs/adr/0111, D3).
+pub const TRACE_FORMAT_VERSION: u64 = 3;
 
 /// The lane this runtime is, as a run trace names it.
 pub const LANE: &str = "rust";
@@ -256,11 +267,60 @@ fn push_names(out: &mut String, field: &str, names: &[&'static str]) {
     out.push(']');
 }
 
-/// The steps of one run, kept as the port is told them, and written in the
-/// run trace format.
+/// A step of a door's tables as one object of the run trace format's
+/// `handles`, taken once `after` of the run's steps were over: its op, and,
+/// for a step of one handle, the kind of its table, the handle's index and
+/// what its op says beside, in the order the format lists them.
+pub fn door_step_json(after: usize, step: &DoorStep) -> String {
+    let mut out = format!("{{\"after\": {after}, \"op\": ");
+    push_text(&mut out, step.name());
+    if let DoorStep::Handle(handle) = step {
+        out.push_str(", \"table\": ");
+        push_text(&mut out, handle.kind);
+        out.push_str(&format!(
+            ", \"handle\": {{\"slot\": {}, \"generation\": {}}}",
+            handle.slot, handle.generation
+        ));
+        match handle.op {
+            HandleOp::Take { scope } => {
+                out.push_str(", \"scope\": ");
+                match scope {
+                    Some((slot, generation)) => out.push_str(&format!(
+                        "{{\"slot\": {slot}, \"generation\": {generation}}}"
+                    )),
+                    None => out.push_str("null"),
+                }
+            }
+            HandleOp::TakeEnd(end) | HandleOp::Flush(end) => {
+                out.push_str(", \"end\": ");
+                push_text(
+                    &mut out,
+                    if end.released {
+                        "released"
+                    } else {
+                        "delivery-ended"
+                    },
+                );
+                out.push_str(", \"how\": ");
+                push_text(&mut out, if end.dropped { "dropped" } else { "explicit" });
+                out.push_str(&format!(", \"scoped\": {}", end.scoped));
+            }
+            _ => {}
+        }
+    }
+    out.push('}');
+    out
+}
+
+/// The steps of one run, kept as the port is told them, and the steps of its
+/// door's tables, kept as [`Tracing`] is told them; written in the run trace
+/// format.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunTrace {
     steps: Vec<TraceStep>,
+    /// Each step of the door with the count of the run's steps that were over
+    /// when it was taken.
+    handles: Vec<(usize, DoorStep)>,
 }
 
 impl RunTrace {
@@ -279,8 +339,20 @@ impl RunTrace {
         &self.steps
     }
 
-    /// The run in the run trace format: its version, its lane and its steps,
-    /// one step to a line.
+    /// Keep `step`, a step of the run's door, after the steps of the door kept
+    /// before it and after every step of the run kept so far.
+    pub fn push_door(&mut self, step: &DoorStep) {
+        self.handles.push((self.steps.len(), *step));
+    }
+
+    /// The steps of the door kept, in the order they were taken, each with the
+    /// count of the run's steps that were over when it was taken.
+    pub fn handles(&self) -> &[(usize, DoorStep)] {
+        &self.handles
+    }
+
+    /// The run in the run trace format: its version, its lane, its steps and
+    /// the steps of its door where it kept any, one step to a line.
     pub fn to_json(&self) -> String {
         let mut out = format!(
             "{{\n  \"version\": {TRACE_FORMAT_VERSION},\n  \"lane\": \"{LANE}\",\n  \"steps\": ["
@@ -289,12 +361,62 @@ impl RunTrace {
             out.push_str(if at == 0 { "\n    " } else { ",\n    " });
             out.push_str(&step.to_json());
         }
-        out.push_str(if self.steps.is_empty() {
-            "]\n}\n"
-        } else {
-            "\n  ]\n}\n"
-        });
+        out.push_str(if self.steps.is_empty() { "]" } else { "\n  ]" });
+        if !self.handles.is_empty() {
+            out.push_str(",\n  \"handles\": [");
+            for (at, (after, step)) in self.handles.iter().enumerate() {
+                out.push_str(if at == 0 { "\n    " } else { ",\n    " });
+                out.push_str(&door_step_json(*after, step));
+            }
+            out.push_str("\n  ]");
+        }
+        out.push_str("\n}\n");
         out
+    }
+}
+
+/// The observer of a host's contract that writes a run's trace
+/// (docs/adr/0111, D3, "A violation is reported through a seam"): each step of
+/// a door's tables it is told goes to its port, which a test points at the
+/// run's [`RunTrace::push_door`], and each report to the observer it wraps,
+/// [`Unobserved`] unless one is given ([`Tracing::with`]). A report a step
+/// says is in the trace as that step: `handle/dropped` as the `drop`, and
+/// `handle/after-delivery-end` as the `run-refused`.
+pub struct Tracing<P, O = Unobserved> {
+    port: P,
+    inner: O,
+}
+
+impl<P> Tracing<P> {
+    /// An observer that writes each step to `port` and passes no report on.
+    pub const fn new(port: P) -> Self {
+        Self {
+            port,
+            inner: Unobserved,
+        }
+    }
+}
+
+impl<P, O> Tracing<P, O> {
+    /// An observer that writes each step to `port` and passes each report on
+    /// to `inner`.
+    pub const fn with(port: P, inner: O) -> Self {
+        Self { port, inner }
+    }
+
+    /// The observer each report is passed on to.
+    pub fn inner(&self) -> &O {
+        &self.inner
+    }
+}
+
+impl<P: Fn(&DoorStep), O: ContractObserver> ContractObserver for Tracing<P, O> {
+    fn report(&self, report: Report, index: usize) {
+        self.inner.report(report, index);
+    }
+
+    fn stepped(&self, step: DoorStep) {
+        (self.port)(&step);
     }
 }
 
@@ -537,13 +659,13 @@ mod tests {
         let mut trace = RunTrace::new();
         assert_eq!(
             trace.to_json(),
-            "{\n  \"version\": 2,\n  \"lane\": \"rust\",\n  \"steps\": []\n}\n"
+            "{\n  \"version\": 3,\n  \"lane\": \"rust\",\n  \"steps\": []\n}\n"
         );
         trace.push(&bare(StepKind::Start));
         trace.push(&bare(StepKind::Stop));
         assert_eq!(
             trace.to_json(),
-            "{\n  \"version\": 2,\n  \"lane\": \"rust\",\n  \"steps\": [\n    \
+            "{\n  \"version\": 3,\n  \"lane\": \"rust\",\n  \"steps\": [\n    \
              {\"kind\": \"start\", \"entered\": [\"s1\"], \"configuration\": [\"s1\"], \
              \"datamodel\": null, \"called\": []},\n    \
              {\"kind\": \"stop\", \"exited\": [\"s01\", \"s0\"], \"outcome\": \"pass\", \
@@ -782,5 +904,141 @@ mod tests {
                 Some(r#"{"note":"typed"}"#.to_string()),
             ]
         );
+    }
+
+    use sce_contract_observer::{Counting, EndTold, HandleStep};
+
+    fn handle_step(op: HandleOp, kind: &'static str) -> DoorStep {
+        DoorStep::Handle(HandleStep {
+            op,
+            kind,
+            slot: 1,
+            generation: 4_294_967_296,
+        })
+    }
+
+    /// docs/adr/0111, D3: each step of a door is written as the run trace
+    /// format's `handles` take it, every field its op says and no other, in
+    /// the order the format lists them. Turns red if a field is dropped,
+    /// written for an op that does not say it, or a generation past 32 bits
+    /// is cut.
+    #[test]
+    fn each_step_of_a_door_writes_the_fields_its_op_says() {
+        assert_eq!(
+            door_step_json(0, &handle_step(HandleOp::Take { scope: None }, "peer")),
+            r#"{"after": 0, "op": "take", "table": "peer", "handle": {"slot": 1, "generation": 4294967296}, "scope": null}"#
+        );
+        assert_eq!(
+            door_step_json(
+                2,
+                &handle_step(
+                    HandleOp::Take {
+                        scope: Some((0, 7))
+                    },
+                    "subscriber"
+                )
+            ),
+            r#"{"after": 2, "op": "take", "table": "subscriber", "handle": {"slot": 1, "generation": 4294967296}, "scope": {"slot": 0, "generation": 7}}"#
+        );
+        assert_eq!(
+            door_step_json(
+                3,
+                &handle_step(
+                    HandleOp::TakeEnd(EndTold {
+                        released: false,
+                        dropped: true,
+                        scoped: 0
+                    }),
+                    "subscriber"
+                )
+            ),
+            r#"{"after": 3, "op": "take-end", "table": "subscriber", "handle": {"slot": 1, "generation": 4294967296}, "end": "delivery-ended", "how": "dropped", "scoped": 0}"#
+        );
+        assert_eq!(
+            door_step_json(
+                3,
+                &handle_step(
+                    HandleOp::Flush(EndTold {
+                        released: true,
+                        dropped: false,
+                        scoped: 2
+                    }),
+                    "peer"
+                )
+            ),
+            r#"{"after": 3, "op": "flush", "table": "peer", "handle": {"slot": 1, "generation": 4294967296}, "end": "released", "how": "explicit", "scoped": 2}"#
+        );
+        for op in [
+            HandleOp::Release,
+            HandleOp::LetGo,
+            HandleOp::EndDelivery,
+            HandleOp::MachineEnd,
+            HandleOp::StartRun,
+            HandleOp::RunRefused,
+            HandleOp::FinishRun,
+            HandleOp::Drop,
+        ] {
+            assert_eq!(
+                door_step_json(1, &handle_step(op, "peer")),
+                format!(
+                    r#"{{"after": 1, "op": "{}", "table": "peer", "handle": {{"slot": 1, "generation": 4294967296}}}}"#,
+                    op.name()
+                )
+            );
+        }
+        assert_eq!(
+            door_step_json(4, &DoorStep::RunEnd),
+            r#"{"after": 4, "op": "run-end"}"#
+        );
+    }
+
+    /// A trace keeps each step of its door with the count of the run's steps
+    /// that were over when it came, and writes them after its own steps, one
+    /// to a line; a run of a door alone writes no step of the machine, and a
+    /// run with no door writes no `handles`. Turns red if a step of the door
+    /// is placed after a step of the run it came before.
+    #[test]
+    fn a_trace_writes_the_steps_of_its_door_after_its_own() {
+        let mut trace = RunTrace::new();
+        trace.push_door(&DoorStep::RunEnd);
+        assert_eq!(
+            trace.to_json(),
+            "{\n  \"version\": 3,\n  \"lane\": \"rust\",\n  \"steps\": [],\n  \"handles\": [\n    \
+             {\"after\": 0, \"op\": \"run-end\"}\n  ]\n}\n"
+        );
+        trace.push(&bare(StepKind::Start));
+        trace.push_door(&DoorStep::RunEnd);
+        assert_eq!(
+            trace.handles(),
+            &[(0, DoorStep::RunEnd), (1, DoorStep::RunEnd)]
+        );
+        assert_eq!(
+            trace.to_json(),
+            "{\n  \"version\": 3,\n  \"lane\": \"rust\",\n  \"steps\": [\n    \
+             {\"kind\": \"start\", \"entered\": [\"s1\"], \"configuration\": [\"s1\"], \
+             \"datamodel\": null, \"called\": []}\n  ],\n  \"handles\": [\n    \
+             {\"after\": 0, \"op\": \"run-end\"},\n    \
+             {\"after\": 1, \"op\": \"run-end\"}\n  ]\n}\n"
+        );
+    }
+
+    /// The tracing observer writes each step of the door to its port and
+    /// passes each report on to the observer it wraps. Turns red if a step is
+    /// left untold, or a report is kept from the observer it wraps.
+    #[test]
+    fn the_tracing_observer_writes_steps_and_passes_reports_on() {
+        let told: Arc<Mutex<RunTrace>> = Arc::default();
+        let sink = Arc::clone(&told);
+        let tracing = Tracing::with(
+            move |step: &DoorStep| sink.lock().expect("not poisoned").push_door(step),
+            Counting::default(),
+        );
+        tracing.stepped(DoorStep::RunEnd);
+        tracing.report(Report::HandleDropped, 0);
+        assert_eq!(
+            told.lock().expect("not poisoned").handles(),
+            &[(0, DoorStep::RunEnd)]
+        );
+        assert_eq!(tracing.inner().count(Report::HandleDropped), 1);
     }
 }

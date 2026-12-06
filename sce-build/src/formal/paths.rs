@@ -736,7 +736,7 @@ mod tests {
             ));
         }
         RunTrace::from_json(&format!(
-            r#"{{"version": 2, "lane": "model", "steps": [{}], "inputs": [{}]}}"#,
+            r#"{{"version": 3, "lane": "model", "steps": [{}], "inputs": [{}]}}"#,
             steps.join(", "),
             inputs.join(", ")
         ))
@@ -977,6 +977,7 @@ mod tests {
                 lane: lane.to_string(),
                 steps: scenario.steps.clone(),
                 said: scenario.said.clone(),
+                handles: Vec::new(),
                 inputs: Vec::new(),
                 cycle: None,
             };

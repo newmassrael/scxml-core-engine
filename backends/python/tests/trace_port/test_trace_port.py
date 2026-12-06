@@ -68,7 +68,7 @@ def _bare(kind: StepKind) -> TraceStep:
 
 def test_the_lane_and_the_version_are_the_formats() -> None:
     assert LANE == "python"
-    assert TRACE_FORMAT_VERSION == 2
+    assert TRACE_FORMAT_VERSION == 3
 
 
 def test_each_kind_writes_the_fields_the_format_asks_of_it() -> None:
@@ -119,11 +119,11 @@ def test_a_step_that_takes_nothing_writes_empty_lists() -> None:
 
 def test_a_trace_is_written_with_its_version_and_lane_one_step_to_a_line() -> None:
     trace = RunTrace()
-    assert trace.to_json() == '{\n  "version": 2,\n  "lane": "python",\n  "steps": []\n}\n'
+    assert trace.to_json() == '{\n  "version": 3,\n  "lane": "python",\n  "steps": []\n}\n'
     trace.push(_bare(StepKind.START))
     trace.push(_bare(StepKind.STOP))
     assert trace.to_json() == (
-        '{\n  "version": 2,\n  "lane": "python",\n  "steps": [\n    '
+        '{\n  "version": 3,\n  "lane": "python",\n  "steps": [\n    '
         '{"kind": "start", "entered": ["s1"], "configuration": ["s1"], '
         '"datamodel": null, "called": []},\n    '
         '{"kind": "stop", "exited": ["s01", "s0"], "outcome": "pass", '

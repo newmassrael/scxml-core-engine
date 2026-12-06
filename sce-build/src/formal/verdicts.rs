@@ -1331,7 +1331,7 @@ mod tests {
     fn scenario() -> Box<RunTrace> {
         Box::new(
             RunTrace::from_json(
-                r#"{"version": 2, "lane": "model", "steps": [
+                r#"{"version": 3, "lane": "model", "steps": [
                     {"kind": "start", "entered": ["a"], "configuration": ["a"],
                      "datamodel": null, "called": []},
                     {"kind": "external", "event": "go", "data": null,

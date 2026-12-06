@@ -84,11 +84,11 @@ class TracePortTest {
     @Test
     fun `a trace is written with its version and lane one step to a line`() {
         val trace = RunTrace()
-        assertEquals("{\n  \"version\": 2,\n  \"lane\": \"kotlin\",\n  \"steps\": []\n}\n", trace.toJson())
+        assertEquals("{\n  \"version\": 3,\n  \"lane\": \"kotlin\",\n  \"steps\": []\n}\n", trace.toJson())
         trace.push(bare(TraceStepKind.START))
         trace.push(bare(TraceStepKind.STOP))
         assertEquals(
-            "{\n  \"version\": 2,\n  \"lane\": \"kotlin\",\n  \"steps\": [\n    " +
+            "{\n  \"version\": 3,\n  \"lane\": \"kotlin\",\n  \"steps\": [\n    " +
                 "{\"kind\": \"start\", \"entered\": [\"s1\"], \"configuration\": [\"s1\"], " +
                 "\"datamodel\": null, \"called\": []},\n    " +
                 "{\"kind\": \"stop\", \"exited\": [\"s01\", \"s0\"], \"outcome\": \"pass\", " +

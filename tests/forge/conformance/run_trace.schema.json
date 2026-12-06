@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "RunTrace",
-  "description": "One run of a machine by one lane, as the steps of Appendix D it took (docs/adr/0115, D4 and D8). Every lane's trace port writes this form and `sce-codegen formal traces` judges it against the model its traces manifest names, so one judge serves all of them. A step is one of the actions `docs/formal/AppendixD.tla` gives the interpreter: `start` (Start, the entry into the initial configuration), `eventless` (Eventless, a microstep on eventless transitions), `internal` and `external` (Internal and External, an event taken off its queue and the microstep it selects, which takes nothing when it selects nothing), and `stop` (Stop, the exit of the interpreter). A macrostep is the steps from a `start` or an `external` step to the next one. Each step says every field its kind has and no other, because a trace that leaves something unsaid may be accepted though the run was wrong: `fired` is the transitions the microstep took in the order they were selected, each by its source state and its position among that state's own transitions in document order (the row of the emitted transition table, docs/adr/0089); `exited` and `entered` are the states in the order they were exited and entered; `configuration` is the states active once the step was over, a set; `event` is the name of the event taken, its tokens separated by `.`, the one `_event.name` holds while it is taken (§scxml-5.10.1): the whole name it was raised or sent under, never a descriptor that matched it (§scxml-3.12.1), the event of the document a runtime resolved it to, nor the wildcard; `outcome` is the top-level final state a stop ended the run in, or null. Beside them each step says the data the model holds (docs/adr/0156, D17): `datamodel`, the variables once the step is over, each `<data>` by its id with its value in the saved form every lane writes (`schemas/sce-saved-state.v4.schema.json`: a map as the array of its entries in put order, a 64-bit integer as the text of its digits), computed after the step, or null at every step of a run whose lane writes no saved form of the machine's variables (a document of a data model other than `sce-static`); `data`, of an event step, the data of the event it took, the object of its schema's fields in the same form, or null for an event that carries none; and `called`, the calls of the host the step made (`<sce:action>`), in the order made, each by its `name` with its `arguments` or null. A run says the datamodel at every step or at none. An event from outside and a delayed send that comes due are the environment's steps (Arrive and Due), which no runtime can tell apart on its external queue: the run does not say them, and the external step that takes such an event names it. A run the model made rather than a lane, a scenario (docs/adr/0115, D15), says what its environment did, which a lane replaying it must do: its `inputs`, each with its event's data, and the `cycle` it ends in, if any; a lane's trace port writes neither. The reader is `sce-build/src/run_trace.rs` (`RunTrace::from_json`), which refuses what this schema refuses.",
+  "description": "One run of a machine by one lane, as the steps of Appendix D it took (docs/adr/0115, D4 and D8). Every lane's trace port writes this form and `sce-codegen formal traces` judges it against the model its traces manifest names, so one judge serves all of them. A step is one of the actions `docs/formal/AppendixD.tla` gives the interpreter: `start` (Start, the entry into the initial configuration), `eventless` (Eventless, a microstep on eventless transitions), `internal` and `external` (Internal and External, an event taken off its queue and the microstep it selects, which takes nothing when it selects nothing), and `stop` (Stop, the exit of the interpreter). A macrostep is the steps from a `start` or an `external` step to the next one. Each step says every field its kind has and no other, because a trace that leaves something unsaid may be accepted though the run was wrong: `fired` is the transitions the microstep took in the order they were selected, each by its source state and its position among that state's own transitions in document order (the row of the emitted transition table, docs/adr/0089); `exited` and `entered` are the states in the order they were exited and entered; `configuration` is the states active once the step was over, a set; `event` is the name of the event taken, its tokens separated by `.`, the one `_event.name` holds while it is taken (§scxml-5.10.1): the whole name it was raised or sent under, never a descriptor that matched it (§scxml-3.12.1), the event of the document a runtime resolved it to, nor the wildcard; `outcome` is the top-level final state a stop ended the run in, or null. Beside them each step says the data the model holds (docs/adr/0156, D17): `datamodel`, the variables once the step is over, each `<data>` by its id with its value in the saved form every lane writes (`schemas/sce-saved-state.v4.schema.json`: a map as the array of its entries in put order, a 64-bit integer as the text of its digits), computed after the step, or null at every step of a run whose lane writes no saved form of the machine's variables (a document of a data model other than `sce-static`); `data`, of an event step, the data of the event it took, the object of its schema's fields in the same form, or null for an event that carries none; and `called`, the calls of the host the step made (`<sce:action>`), in the order made, each by its `name` with its `arguments` or null. A run says the datamodel at every step or at none. An event from outside and a delayed send that comes due are the environment's steps (Arrive and Due), which no runtime can tell apart on its external queue: the run does not say them, and the external step that takes such an event names it. A run the model made rather than a lane, a scenario (docs/adr/0115, D15), says what its environment did, which a lane replaying it must do: its `inputs`, each with its event's data, and the `cycle` it ends in, if any; a lane's trace port writes neither. Beside its steps a run may say the steps of a door's tables of host handles (docs/adr/0111, D3), the actions `docs/formal/HostHandle.tla` names, in its `handles`: each with the count of the run's steps that were over when it was taken, its `op`, and, for a step of one handle, the kind of its table and the handle's index; a run of a door alone says no step of the machine and at least one of the door. The reader is `sce-build/src/run_trace.rs` (`RunTrace::from_json`), which refuses what this schema refuses.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -9,10 +9,29 @@
     "lane",
     "steps"
   ],
+  "anyOf": [
+    {
+      "properties": {
+        "steps": {
+          "minItems": 1
+        }
+      }
+    },
+    {
+      "required": [
+        "handles"
+      ],
+      "properties": {
+        "handles": {
+          "minItems": 1
+        }
+      }
+    }
+  ],
   "properties": {
     "version": {
-      "description": "The version of this form, which `TRACE_FORMAT_VERSION` holds. Version 2 adds each step's data to version 1, which a reader of version 2 refuses.",
-      "const": 2
+      "description": "The version of this form, which `TRACE_FORMAT_VERSION` holds. Version 2 adds each step's data to version 1, and version 3 the steps of a door's tables (`handles`) to version 2; a reader of one version refuses every other.",
+      "const": 3
     },
     "lane": {
       "description": "The lane that ran the machine: `rust`, `c11`, `cpp`, ...",
@@ -20,11 +39,17 @@
       "minLength": 1
     },
     "steps": {
-      "description": "The steps, in the order the run took them. A run of no step shows nothing.",
+      "description": "The steps, in the order the run took them. A run of no step, and no step of a door, shows nothing.",
       "type": "array",
-      "minItems": 1,
       "items": {
         "$ref": "#/definitions/step"
+      }
+    },
+    "handles": {
+      "description": "The steps of a door's tables of host handles, in the order they were taken. The reader also refuses a step taken after more steps than the run took, or before the step of the door ahead of it.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/handle"
       }
     },
     "inputs": {
@@ -41,6 +66,196 @@
     }
   },
   "definitions": {
+    "after": {
+      "description": "How many of the run's steps were over when the step of the door was taken: from 0, since a host may take a handle before the interpreter starts.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "table": {
+      "description": "The kind of the handle's table, as the document's `<sce:host-handle kind>` names it: a letter, then letters, digits or `_`.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "index": {
+      "description": "A handle's index: its slot in its table and its generation.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slot",
+        "generation"
+      ],
+      "properties": {
+        "slot": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        }
+      }
+    },
+    "handle": {
+      "description": "A step of a door's tables: an action of `docs/formal/HostHandle.tla` (`take` Take, `release` Release, `let-go` LetGo, `end-delivery` EndDelivery, `machine-end` MachineEnd, `take-end` TakeEnd, `flush` Flush, `start-run` StartRun, `finish-run` FinishRun, `drop` HostDropHandle, `run-end` RunEnd), or `run-refused`, a run of an output the adapter did not start, the handle's delivery having ended. Each says every field its op has and no other.",
+      "type": "object",
+      "required": [
+        "after",
+        "op"
+      ],
+      "properties": {
+        "op": {
+          "enum": [
+            "take",
+            "release",
+            "let-go",
+            "end-delivery",
+            "machine-end",
+            "take-end",
+            "flush",
+            "start-run",
+            "run-refused",
+            "finish-run",
+            "drop",
+            "run-end"
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": [
+            "after",
+            "op",
+            "table",
+            "handle",
+            "scope"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/definitions/after"
+            },
+            "op": {
+              "const": "take"
+            },
+            "table": {
+              "$ref": "#/definitions/table"
+            },
+            "handle": {
+              "$ref": "#/definitions/index"
+            },
+            "scope": {
+              "description": "The handle the entry was taken in, for a kind with a scope; null for a kind with none.",
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/index"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "after",
+            "op",
+            "table",
+            "handle"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/definitions/after"
+            },
+            "op": {
+              "enum": [
+                "release",
+                "let-go",
+                "end-delivery",
+                "machine-end",
+                "start-run",
+                "run-refused",
+                "finish-run",
+                "drop"
+              ]
+            },
+            "table": {
+              "$ref": "#/definitions/table"
+            },
+            "handle": {
+              "$ref": "#/definitions/index"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "after",
+            "op",
+            "table",
+            "handle",
+            "end",
+            "how",
+            "scoped"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/definitions/after"
+            },
+            "op": {
+              "enum": [
+                "take-end",
+                "flush"
+              ]
+            },
+            "table": {
+              "$ref": "#/definitions/table"
+            },
+            "handle": {
+              "$ref": "#/definitions/index"
+            },
+            "end": {
+              "description": "Which of the kind's ends the step took or posted.",
+              "enum": [
+                "released",
+                "delivery-ended"
+              ]
+            },
+            "how": {
+              "description": "Whether the host said so or its value was dropped without its end.",
+              "enum": [
+                "explicit",
+                "dropped"
+              ]
+            },
+            "scoped": {
+              "description": "How many handles ended with it, at every depth of its scopes.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "after",
+            "op"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/definitions/after"
+            },
+            "op": {
+              "const": "run-end"
+            }
+          }
+        }
+      ]
+    },
     "input": {
       "type": "object",
       "additionalProperties": false,

@@ -132,10 +132,10 @@ TEST(TracePortTest, EachKindWritesTheFieldsTheFormatAsksOfIt) {
 
 TEST(TracePortTest, ATraceIsWrittenWithItsVersionAndLaneOneStepToALine) {
     RunTrace trace;
-    EXPECT_EQ(trace.toJson(), "{\n  \"version\": 2,\n  \"lane\": \"cpp\",\n  \"steps\": []\n}\n");
+    EXPECT_EQ(trace.toJson(), "{\n  \"version\": 3,\n  \"lane\": \"cpp\",\n  \"steps\": []\n}\n");
     trace.push(bareStep(TraceStepKind::Start));
     trace.push(bareStep(TraceStepKind::Stop));
-    EXPECT_EQ(trace.toJson(), "{\n  \"version\": 2,\n  \"lane\": \"cpp\",\n  \"steps\": [\n    "
+    EXPECT_EQ(trace.toJson(), "{\n  \"version\": 3,\n  \"lane\": \"cpp\",\n  \"steps\": [\n    "
                               "{\"kind\": \"start\", \"entered\": [\"s1\"], \"configuration\": [\"s1\"], "
                               "\"datamodel\": null, \"called\": []},\n    "
                               "{\"kind\": \"stop\", \"exited\": [\"s01\", \"s0\"], \"outcome\": \"pass\", "

@@ -2832,7 +2832,7 @@ mod tests {
     use serde_json::json;
 
     const RUN: &str = r#"{
-  "version": 2,
+  "version": 3,
   "lane": "rust",
   "steps": [
     {"kind": "start", "entered": ["s0", "s01"], "configuration": ["s0", "s01"], "datamodel": null, "called": []},
@@ -3278,7 +3278,7 @@ mod tests {
     #[test]
     fn a_step_names_its_event_whole_and_is_held_to_the_event_taken() {
         let run = RunTrace::from_json(
-            r#"{"version": 2, "lane": "c11", "steps": [
+            r#"{"version": 3, "lane": "c11", "steps": [
                 {"kind": "start", "entered": ["s1"], "configuration": ["s1"], "datamodel": null, "called": []},
                 {"kind": "internal", "event": "request.new", "data": null, "fired": [{"source": "s1", "index": 0}], "exited": ["s1"], "entered": ["s2"], "configuration": ["s2"], "datamodel": null, "called": []},
                 {"kind": "stop", "exited": ["s2"], "outcome": null, "datamodel": null, "called": []}
@@ -3360,7 +3360,7 @@ mod tests {
     /// argument of its call `line`.
     fn saved_run(big: &str, line: &str) -> String {
         format!(
-            r#"{{"version": 2, "lane": "rust", "steps": [
+            r#"{{"version": 3, "lane": "rust", "steps": [
                 {{"kind": "start", "entered": ["s"], "configuration": ["s"], "datamodel": {{"count": 0, "big": "0"}}, "called": []}},
                 {{"kind": "external", "event": "go.on", "data": {{"amount": 3}}, "fired": [{{"source": "s", "index": 0}}], "exited": ["s"], "entered": ["s"], "configuration": ["s"], "datamodel": {{"count": 3, "big": {big}}}, "called": [{{"name": "log", "arguments": {{"line": {line}}}}}]}},
                 {{"kind": "stop", "exited": ["s"], "outcome": null, "datamodel": {{"count": 3, "big": {big}}}, "called": []}}

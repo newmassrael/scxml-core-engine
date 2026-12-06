@@ -59,8 +59,10 @@ extern "C" {
 #endif
 
 /* The version of the run trace format this port's steps are written in, the
- * `TRACE_FORMAT_VERSION` its reader in sce-build checks. */
-#define SCE_TRACE_FORMAT_VERSION 2u
+ * `TRACE_FORMAT_VERSION` its reader in sce-build checks: 3, which reads the
+ * steps of a door's tables beside a run's (docs/adr/0111, D3); this port
+ * writes none. */
+#define SCE_TRACE_FORMAT_VERSION 3u
 
 /* The lane this runtime is, as a run trace names it. */
 #define SCE_TRACE_LANE "c11"

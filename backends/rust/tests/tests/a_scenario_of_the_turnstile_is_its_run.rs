@@ -204,7 +204,7 @@ fn two_sends_of_one_deadline_come_due_with_one_move_of_the_clock() {
         step("external", "relock", "", "", "", "locked"),
     ];
     let text = format!(
-        r#"{{"version": 2, "lane": "model", "steps": [{}], "inputs": [
+        r#"{{"version": 3, "lane": "model", "steps": [{}], "inputs": [
             {{"kind": "arrive", "after": 1, "event": "coin", "data": null}},
             {{"kind": "arrive", "after": 2, "event": "push", "data": null}},
             {{"kind": "arrive", "after": 3, "event": "coin", "data": null}},

@@ -80,13 +80,13 @@ func TestTraceEachKindWritesTheFieldsTheFormatAsksOfIt(t *testing.T) {
 
 func TestTraceARunIsWrittenWithItsVersionAndLaneOneStepToALine(t *testing.T) {
 	var trace RunTrace
-	want := "{\n  \"version\": 2,\n  \"lane\": \"go\",\n  \"steps\": []\n}\n"
+	want := "{\n  \"version\": 3,\n  \"lane\": \"go\",\n  \"steps\": []\n}\n"
 	if got := trace.JSON(); got != want {
 		t.Errorf("a run of no step is written\n%q\nwant\n%q", got, want)
 	}
 	trace.Push(bareTraceStepOf(TraceStart))
 	trace.Push(bareTraceStepOf(TraceStop))
-	want = "{\n  \"version\": 2,\n  \"lane\": \"go\",\n  \"steps\": [\n    " +
+	want = "{\n  \"version\": 3,\n  \"lane\": \"go\",\n  \"steps\": [\n    " +
 		`{"kind": "start", "entered": ["s1"], "configuration": ["s1"], "datamodel": null, "called": []},` + "\n    " +
 		`{"kind": "stop", "exited": ["s01", "s0"], "outcome": "pass", "datamodel": null, "called": []}` + "\n  ]\n}\n"
 	if got := trace.JSON(); got != want {

@@ -71,12 +71,12 @@ private let said =
 
 @Test func aTraceIsWrittenWithItsVersionAndLaneOneStepToALine() {
     var trace = RunTrace()
-    #expect(trace.toJSON() == "{\n  \"version\": 2,\n  \"lane\": \"swift\",\n  \"steps\": []\n}\n")
+    #expect(trace.toJSON() == "{\n  \"version\": 3,\n  \"lane\": \"swift\",\n  \"steps\": []\n}\n")
     trace.push(bare(.start))
     trace.push(bare(.stop))
     #expect(
         trace.toJSON()
-            == "{\n  \"version\": 2,\n  \"lane\": \"swift\",\n  \"steps\": [\n    "
+            == "{\n  \"version\": 3,\n  \"lane\": \"swift\",\n  \"steps\": [\n    "
             + #"{"kind": "start", "entered": ["s1"], "configuration": ["s1"], "datamodel": null, "called": []}"#
             + ",\n    "
             + #"{"kind": "stop", "exited": ["s01", "s0"], "outcome": "pass", "datamodel": null, "called": []}"#

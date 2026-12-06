@@ -268,7 +268,7 @@ mod tests {
 
     fn scenario() -> RunTrace {
         RunTrace::from_json(
-            r#"{"version": 2, "lane": "model", "steps": [
+            r#"{"version": 3, "lane": "model", "steps": [
                 {"kind": "start", "entered": ["a"], "configuration": ["a"],
                  "datamodel": {"n": 0}, "called": [{"name": "open", "arguments": null}]},
                 {"kind": "external", "event": "go", "data": {"by": 2}, "fired": [{"source": "a", "index": 0}],
@@ -284,6 +284,7 @@ mod tests {
             lane: name.to_string(),
             steps: scenario.steps.clone(),
             said: scenario.said.clone(),
+            handles: Vec::new(),
             inputs: Vec::new(),
             cycle: None,
         }

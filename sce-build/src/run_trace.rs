@@ -67,6 +67,35 @@
 //! `cycle` starts at, which a lane replays once. A lane's trace port writes
 //! neither: what came to it is the harness's, and is not the run's to say.
 //!
+//! Beside its steps a run may say the steps of a door's tables of host handles
+//! (docs/adr/0111, D3), the actions `docs/formal/HostHandle.tla` names, in its
+//! `handles`: each with the count of the run's steps that were over when it
+//! was taken (`after`), what it did (`op`), and, for a step of one handle,
+//! the kind of the table as the document names it (`table`) and the handle's
+//! index (`handle`, its `slot` and `generation`):
+//!
+//! | `op` | HostHandle | What it says beside |
+//! |---|---|---|
+//! | `take` | `Take` | `scope`, the handle it was taken in, or `null` |
+//! | `release` | `Release` | |
+//! | `let-go` | `LetGo` | |
+//! | `end-delivery` | `EndDelivery` | |
+//! | `machine-end` | `MachineEnd` | |
+//! | `take-end` | `TakeEnd` | `end`, `how`, `scoped` |
+//! | `flush` | `Flush` | `end`, `how`, `scoped` |
+//! | `start-run` | `StartRun` | |
+//! | `run-refused` | none: `StartRun` not enabled | |
+//! | `finish-run` | `FinishRun` | |
+//! | `drop` | `HostDropHandle` | |
+//! | `run-end` | `RunEnd` | no `table` and no `handle` |
+//!
+//! `end` is which of the kind's ends a step posted or took (`released`,
+//! `delivery-ended`), `how` whether the host said so or dropped its value
+//! (`explicit`, `dropped`), and `scoped` how many handles ended with it. A
+//! judge of the machine's steps reads `steps` alone; the judge of the door
+//! reads `handles` (`sce-codegen formal traces`, the manifest's `doors`). A
+//! run of a door alone says no step of the machine and its `handles`.
+//!
 //! Nothing here knows a language or a model: each lane's trace port writes the
 //! form ([`RunTrace::to_json`] is the writer of reference), described by
 //! `tests/forge/conformance/run_trace.schema.json`, and
@@ -81,8 +110,10 @@ pub use crate::history_common::HistoryError as TraceError;
 /// meets another refuses the file instead of guessing at it. Version 2 is
 /// version 1 with each step's data (docs/adr/0156, D17): a reader of one never
 /// reads the other, so a run recorded before the data were written is
-/// recorded again rather than judged on its control alone.
-pub const TRACE_FORMAT_VERSION: u64 = 2;
+/// recorded again rather than judged on its control alone. Version 3 is
+/// version 2 with the steps of a door's tables (`handles`, docs/adr/0111, D3),
+/// which a reader of version 2 would refuse as a field it does not know.
+pub const TRACE_FORMAT_VERSION: u64 = 3;
 
 /// A transition a step took, by the row of the emitted transition table that
 /// names it (docs/adr/0089).
@@ -215,6 +246,179 @@ pub struct Said {
 /// Every kind of step the form has.
 pub const KINDS: &[&str] = &["start", "eventless", "internal", "external", "stop"];
 
+/// Every `op` a step of a door's tables has, in the order the form lists them.
+pub const HANDLE_OPS: &[&str] = &[
+    "take",
+    "release",
+    "let-go",
+    "end-delivery",
+    "machine-end",
+    "take-end",
+    "flush",
+    "start-run",
+    "run-refused",
+    "finish-run",
+    "drop",
+    "run-end",
+];
+
+/// The fields a step of a door's tables says beside its `after` and its `op`,
+/// by its op, in the order the form lists them.
+pub fn handle_fields_of(op: &str) -> Option<&'static [&'static str]> {
+    match op {
+        "take" => Some(&["table", "handle", "scope"]),
+        "release" | "let-go" | "end-delivery" | "machine-end" | "start-run" | "run-refused"
+        | "finish-run" | "drop" => Some(&["table", "handle"]),
+        "take-end" | "flush" => Some(&["table", "handle", "end", "how", "scoped"]),
+        "run-end" => Some(&[]),
+        _ => None,
+    }
+}
+
+/// A handle of a door's table, by its index (docs/adr/0111, D4's generational
+/// index): its slot in the table and its generation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HandleIndex {
+    /// The handle's slot in its table.
+    pub slot: u32,
+    /// The handle's generation.
+    pub generation: u64,
+}
+
+/// Which of a kind's ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EndEvent {
+    /// The kind's `released`.
+    Released,
+    /// The kind's `delivery-ended`.
+    DeliveryEnded,
+}
+
+impl EndEvent {
+    /// The end as the form names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EndEvent::Released => "released",
+            EndEvent::DeliveryEnded => "delivery-ended",
+        }
+    }
+}
+
+/// How an end came about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EndHow {
+    /// The host said so.
+    Explicit,
+    /// The host's value was dropped without its end, which the runtime made
+    /// in its place.
+    Dropped,
+}
+
+impl EndHow {
+    /// How, as the form names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EndHow::Explicit => "explicit",
+            EndHow::Dropped => "dropped",
+        }
+    }
+}
+
+/// An end of a handle as a step that posts it or takes it says it: which of
+/// the kind's ends, how it came about, and how many handles ended with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HandleEnd {
+    /// Which of the kind's ends.
+    pub event: EndEvent,
+    /// How it came about.
+    pub how: EndHow,
+    /// How many handles ended with it, at every depth of its scopes.
+    pub scoped: u32,
+}
+
+/// What a step of one handle of a door's table did: the action of
+/// `docs/formal/HostHandle.tla` it is, or a run the adapter did not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HandleOp {
+    /// `Take`, in the handle `scope` names for a kind taken in a scope.
+    Take {
+        /// The handle the entry was taken in, for a kind with a scope.
+        scope: Option<HandleIndex>,
+    },
+    /// `Release`.
+    Release,
+    /// `LetGo`.
+    LetGo,
+    /// `EndDelivery`.
+    EndDelivery,
+    /// `MachineEnd`.
+    MachineEnd,
+    /// `TakeEnd`: the machine took this end off its queue.
+    TakeEnd(HandleEnd),
+    /// `Flush`: this end, held for a full inbox, was posted.
+    Flush(HandleEnd),
+    /// `StartRun`.
+    StartRun,
+    /// No run started, the delivery having ended: no action, `StartRun` not
+    /// enabled.
+    RunRefused,
+    /// `FinishRun`.
+    FinishRun,
+    /// `HostDropHandle`.
+    Drop,
+}
+
+/// A step of a door's tables.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DoorStep {
+    /// A step of one handle: the kind of its table, as the document names it,
+    /// the handle's index and what the step did.
+    Handle {
+        /// The kind of the handle's table, as the document's
+        /// `<sce:host-handle kind>` names it.
+        table: String,
+        /// The handle's index.
+        handle: HandleIndex,
+        /// What the step did.
+        op: HandleOp,
+    },
+    /// `RunEnd`: the run ended, and with it every handle the machine held.
+    RunEnd,
+}
+
+impl DoorStep {
+    /// The step's `op`, as the form names it.
+    pub fn op(&self) -> &'static str {
+        match self {
+            DoorStep::Handle { op, .. } => match op {
+                HandleOp::Take { .. } => "take",
+                HandleOp::Release => "release",
+                HandleOp::LetGo => "let-go",
+                HandleOp::EndDelivery => "end-delivery",
+                HandleOp::MachineEnd => "machine-end",
+                HandleOp::TakeEnd(_) => "take-end",
+                HandleOp::Flush(_) => "flush",
+                HandleOp::StartRun => "start-run",
+                HandleOp::RunRefused => "run-refused",
+                HandleOp::FinishRun => "finish-run",
+                HandleOp::Drop => "drop",
+            },
+            DoorStep::RunEnd => "run-end",
+        }
+    }
+}
+
+/// A step of a door's tables taken during a run (docs/adr/0111, D3), and where
+/// among the run's steps it was taken.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HandleStep {
+    /// How many of the run's steps were over when it was taken: from 0, since
+    /// a host may take a handle before the interpreter starts.
+    pub after: usize,
+    /// What it was.
+    pub step: DoorStep,
+}
+
 /// Where an event that came from the environment came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputKind {
@@ -261,6 +465,9 @@ pub struct RunTrace {
     /// `steps`, so a judge of the control alone reads `steps` as it did
     /// before the data were written, and the judge of the data pairs them.
     pub said: Vec<Said>,
+    /// The steps of a door's tables of host handles, in the order they were
+    /// taken; none in a run of a machine with no door, and in a scenario.
+    pub handles: Vec<HandleStep>,
     /// What came from the environment, in the order it came; none in a run a
     /// lane's trace port wrote.
     pub inputs: Vec<Input>,
@@ -282,6 +489,8 @@ struct TraceDocument {
     version: u64,
     lane: String,
     steps: Vec<StepWire>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    handles: Vec<HandleStepWire>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     inputs: Vec<InputWire>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -377,6 +586,104 @@ struct StepWire {
     called: Option<Vec<CalledWire>>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum OpWire {
+    Take,
+    Release,
+    LetGo,
+    EndDelivery,
+    MachineEnd,
+    TakeEnd,
+    Flush,
+    StartRun,
+    RunRefused,
+    FinishRun,
+    Drop,
+    RunEnd,
+}
+
+impl OpWire {
+    fn name(self) -> &'static str {
+        match self {
+            OpWire::Take => "take",
+            OpWire::Release => "release",
+            OpWire::LetGo => "let-go",
+            OpWire::EndDelivery => "end-delivery",
+            OpWire::MachineEnd => "machine-end",
+            OpWire::TakeEnd => "take-end",
+            OpWire::Flush => "flush",
+            OpWire::StartRun => "start-run",
+            OpWire::RunRefused => "run-refused",
+            OpWire::FinishRun => "finish-run",
+            OpWire::Drop => "drop",
+            OpWire::RunEnd => "run-end",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum EndWire {
+    Released,
+    DeliveryEnded,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum HowWire {
+    Explicit,
+    Dropped,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+struct IndexWire {
+    slot: u32,
+    generation: u64,
+}
+
+impl IndexWire {
+    fn of(index: HandleIndex) -> Self {
+        Self {
+            slot: index.slot,
+            generation: index.generation,
+        }
+    }
+
+    fn read(self) -> HandleIndex {
+        HandleIndex {
+            slot: self.slot,
+            generation: self.generation,
+        }
+    }
+}
+
+/// One step of a door's tables. Which fields it carries is its op's; `scope`
+/// is `null` for a take of a kind with no scope, which is not its absence.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct HandleStepWire {
+    after: usize,
+    op: OpWire,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    table: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handle: Option<IndexWire>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    scope: Option<Option<IndexWire>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end: Option<EndWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    how: Option<HowWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scoped: Option<u32>,
+}
+
 /// A field that is present, even as `null`: `Some` of what it holds.
 fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -415,7 +722,7 @@ impl RunTrace {
         if document.lane.is_empty() {
             return Err(TraceError("a run trace names its lane".to_string()));
         }
-        if document.steps.is_empty() {
+        if document.steps.is_empty() && document.handles.is_empty() {
             return Err(TraceError(
                 "a run trace of no step shows nothing".to_string(),
             ));
@@ -447,6 +754,7 @@ impl RunTrace {
                 },
             )));
         }
+        let handles = handles_read(document.handles, steps.len())?;
         let inputs = inputs_read(document.inputs, steps.len())?;
         if let Some(cycle) = document.cycle.filter(|cycle| *cycle >= steps.len()) {
             return Err(TraceError(format!(
@@ -458,6 +766,7 @@ impl RunTrace {
             lane: document.lane,
             steps,
             said,
+            handles,
             inputs,
             cycle: document.cycle,
         })
@@ -485,6 +794,7 @@ impl RunTrace {
                 .enumerate()
                 .map(|(at, step)| StepWire::of(step, self.said.get(at)))
                 .collect(),
+            handles: self.handles.iter().map(HandleStepWire::of).collect(),
             inputs: self
                 .inputs
                 .iter()
@@ -568,6 +878,183 @@ fn inputs_read(inputs: Vec<InputWire>, steps: usize) -> Result<Vec<Input>, Trace
         });
     }
     Ok(read)
+}
+
+/// The steps of a door's tables of a run of `steps` steps, each held to the
+/// run: taken once as many steps were over as its `after` says, never more
+/// than the run took, in the order of the steps; each saying every field its
+/// op has and no other, and naming the kind of its table as the document names
+/// a kind, a letter, then letters, digits or `_`.
+fn handles_read(handles: Vec<HandleStepWire>, steps: usize) -> Result<Vec<HandleStep>, TraceError> {
+    let mut read = Vec::with_capacity(handles.len());
+    let mut last = 0usize;
+    for (at, wire) in handles.into_iter().enumerate() {
+        let op = wire.op.name();
+        let refuse = |reason: String| TraceError(format!("handles[{at}] ({op}): {reason}"));
+        if wire.after > steps {
+            return Err(refuse(format!(
+                "comes after step {}, and the run has {steps} steps",
+                wire.after
+            )));
+        }
+        if wire.after < last {
+            return Err(refuse(format!(
+                "comes after step {}, before the step of the door ahead of it, after step {last}",
+                wire.after
+            )));
+        }
+        last = wire.after;
+        let says = handle_fields_of(op).expect("every op of the wire is an op of the form");
+        let carried = wire.carried();
+        if let Some(missing) = says.iter().find(|field| !carried.contains(*field)) {
+            return Err(refuse(format!(
+                "`{missing}` is unsaid, and a trace that leaves it unsaid may be accepted \
+                 though the run was wrong"
+            )));
+        }
+        if let Some(extra) = carried.iter().find(|field| !says.contains(*field)) {
+            return Err(refuse(format!("`{extra}` is no field of this op")));
+        }
+        // What an end a step posted or took says; read only of a step whose op
+        // says one, which the fields above hold it to.
+        let end = HandleEnd {
+            event: match wire.end {
+                Some(EndWire::DeliveryEnded) => EndEvent::DeliveryEnded,
+                _ => EndEvent::Released,
+            },
+            how: match wire.how {
+                Some(HowWire::Dropped) => EndHow::Dropped,
+                _ => EndHow::Explicit,
+            },
+            scoped: wire.scoped.unwrap_or_default(),
+        };
+        let of_one = match wire.op {
+            OpWire::RunEnd => None,
+            OpWire::Take => Some(HandleOp::Take {
+                scope: wire.scope.flatten().map(IndexWire::read),
+            }),
+            OpWire::Release => Some(HandleOp::Release),
+            OpWire::LetGo => Some(HandleOp::LetGo),
+            OpWire::EndDelivery => Some(HandleOp::EndDelivery),
+            OpWire::MachineEnd => Some(HandleOp::MachineEnd),
+            OpWire::TakeEnd => Some(HandleOp::TakeEnd(end)),
+            OpWire::Flush => Some(HandleOp::Flush(end)),
+            OpWire::StartRun => Some(HandleOp::StartRun),
+            OpWire::RunRefused => Some(HandleOp::RunRefused),
+            OpWire::FinishRun => Some(HandleOp::FinishRun),
+            OpWire::Drop => Some(HandleOp::Drop),
+        };
+        // The fields held above give a step of one handle its table and its
+        // handle, and the run's end neither.
+        let step = match (of_one, wire.table, wire.handle) {
+            (Some(what), Some(table), Some(handle)) => {
+                if !is_kind_name(&table) {
+                    return Err(refuse(format!(
+                        "`table` {table:?} is no kind's name: a letter, then letters, digits \
+                         or `_`"
+                    )));
+                }
+                DoorStep::Handle {
+                    table,
+                    handle: handle.read(),
+                    op: what,
+                }
+            }
+            _ => DoorStep::RunEnd,
+        };
+        read.push(HandleStep {
+            after: wire.after,
+            step,
+        });
+    }
+    Ok(read)
+}
+
+/// Whether `name` is a kind's name as a document declares one: a letter, then
+/// letters, digits or `_`.
+fn is_kind_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+impl HandleStepWire {
+    /// `step` as the form writes it.
+    fn of(step: &HandleStep) -> HandleStepWire {
+        let bare = |op: OpWire| HandleStepWire {
+            after: step.after,
+            op,
+            table: None,
+            handle: None,
+            scope: None,
+            end: None,
+            how: None,
+            scoped: None,
+        };
+        let DoorStep::Handle { table, handle, op } = &step.step else {
+            return bare(OpWire::RunEnd);
+        };
+        let with = |op: OpWire| HandleStepWire {
+            table: Some(table.clone()),
+            handle: Some(IndexWire::of(*handle)),
+            ..bare(op)
+        };
+        let ended = |op: OpWire, end: &HandleEnd| HandleStepWire {
+            end: Some(match end.event {
+                EndEvent::Released => EndWire::Released,
+                EndEvent::DeliveryEnded => EndWire::DeliveryEnded,
+            }),
+            how: Some(match end.how {
+                EndHow::Explicit => HowWire::Explicit,
+                EndHow::Dropped => HowWire::Dropped,
+            }),
+            scoped: Some(end.scoped),
+            ..with(op)
+        };
+        match op {
+            HandleOp::Take { scope } => HandleStepWire {
+                scope: Some(scope.map(IndexWire::of)),
+                ..with(OpWire::Take)
+            },
+            HandleOp::Release => with(OpWire::Release),
+            HandleOp::LetGo => with(OpWire::LetGo),
+            HandleOp::EndDelivery => with(OpWire::EndDelivery),
+            HandleOp::MachineEnd => with(OpWire::MachineEnd),
+            HandleOp::TakeEnd(end) => ended(OpWire::TakeEnd, end),
+            HandleOp::Flush(end) => ended(OpWire::Flush, end),
+            HandleOp::StartRun => with(OpWire::StartRun),
+            HandleOp::RunRefused => with(OpWire::RunRefused),
+            HandleOp::FinishRun => with(OpWire::FinishRun),
+            HandleOp::Drop => with(OpWire::Drop),
+        }
+    }
+
+    /// The fields beside `after` and `op` this step carries, in the order the
+    /// form lists them.
+    fn carried(&self) -> Vec<&'static str> {
+        let mut carried = Vec::new();
+        if self.table.is_some() {
+            carried.push("table");
+        }
+        if self.handle.is_some() {
+            carried.push("handle");
+        }
+        if self.scope.is_some() {
+            carried.push("scope");
+        }
+        if self.end.is_some() {
+            carried.push("end");
+        }
+        if self.how.is_some() {
+            carried.push("how");
+        }
+        if self.scoped.is_some() {
+            carried.push("scoped");
+        }
+        carried
+    }
 }
 
 /// An object of values said by name, or `null`, read as the object it is or
@@ -833,7 +1320,7 @@ mod tests {
     use super::*;
 
     fn trace(steps: &str) -> String {
-        format!(r#"{{"version": 2, "lane": "rust", "steps": [{steps}]}}"#)
+        format!(r#"{{"version": 3, "lane": "rust", "steps": [{steps}]}}"#)
     }
 
     fn refused(text: &str) -> String {
@@ -1007,7 +1494,7 @@ mod tests {
         );
         let scenario = |inputs: &str, cycle: &str| {
             format!(
-                r#"{{"version": 2, "lane": "model", "steps": [{START}, {{"kind": "external", "event": "go", {microstep}}}], "inputs": [{inputs}]{cycle}}}"#
+                r#"{{"version": 3, "lane": "model", "steps": [{START}, {{"kind": "external", "event": "go", {microstep}}}], "inputs": [{inputs}]{cycle}}}"#
             )
         };
         let read = RunTrace::from_json(&scenario(
@@ -1095,9 +1582,9 @@ mod tests {
             "is not the version this reader reads ({TRACE_FORMAT_VERSION})"
         )));
         assert!(refused(&trace("")).contains("of no step shows nothing"));
-        assert!(refused(r#"{"version": 2, "lane": "", "steps": []}"#).contains("names its lane"));
+        assert!(refused(r#"{"version": 3, "lane": "", "steps": []}"#).contains("names its lane"));
         assert!(refused(&format!(
-            r#"{{"version": 2, "lane": "rust", "steps": [{START}], "note": 1}}"#
+            r#"{{"version": 3, "lane": "rust", "steps": [{START}], "note": 1}}"#
         ))
         .contains("not a run trace"));
         assert!(refused(&trace(r#"{"kind": "pause"}"#)).contains("not a run trace"));
@@ -1117,5 +1604,173 @@ mod tests {
             r#"{START}, {{"kind": "eventless", "fired": [{{"source": "s0", "index": -1}}], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
         )))
         .contains("not a run trace"));
+    }
+
+    /// The steps of a door with the run they were taken in: each op with the
+    /// fields it says.
+    fn door_run(steps: &str, handles: &str) -> String {
+        format!(r#"{{"version": 3, "lane": "rust", "steps": [{steps}], "handles": [{handles}]}}"#)
+    }
+
+    const PEER: &str = r#""table": "peer", "handle": {"slot": 0, "generation": 0}"#;
+    const SUB: &str = r#""table": "subscriber", "handle": {"slot": 1, "generation": 4294967296}"#;
+
+    /// docs/adr/0111, D3: a run says the steps of its door beside its own,
+    /// each read as the action of HostHandle.tla it names, with the handle's
+    /// index past 32 bits among them, and written back as it was read; a run
+    /// of a door alone, which says no step of the machine, is a run. Turns red
+    /// if a step of the door is dropped, read as another, or placed among the
+    /// run's steps elsewhere than where it was taken.
+    #[test]
+    fn a_run_says_the_steps_of_its_door() {
+        let handles = format!(
+            r#"{{"after": 0, "op": "take", {PEER}, "scope": null}},
+               {{"after": 0, "op": "take", {SUB}, "scope": {{"slot": 0, "generation": 0}}}},
+               {{"after": 1, "op": "start-run", {SUB}}},
+               {{"after": 1, "op": "finish-run", {SUB}}},
+               {{"after": 1, "op": "end-delivery", {SUB}}},
+               {{"after": 1, "op": "take-end", {SUB}, "end": "delivery-ended", "how": "explicit", "scoped": 0}},
+               {{"after": 1, "op": "run-refused", {SUB}}},
+               {{"after": 1, "op": "machine-end", {SUB}}},
+               {{"after": 1, "op": "let-go", {SUB}}},
+               {{"after": 1, "op": "drop", {PEER}}},
+               {{"after": 1, "op": "flush", {PEER}, "end": "released", "how": "dropped", "scoped": 2}},
+               {{"after": 1, "op": "release", {PEER}}},
+               {{"after": 1, "op": "run-end"}}"#
+        );
+        let read =
+            RunTrace::from_json(&door_run(START, &handles)).expect("a run with its door reads");
+        let ops: Vec<&str> = read.handles.iter().map(|step| step.step.op()).collect();
+        assert_eq!(
+            ops,
+            [
+                "take",
+                "take",
+                "start-run",
+                "finish-run",
+                "end-delivery",
+                "take-end",
+                "run-refused",
+                "machine-end",
+                "let-go",
+                "drop",
+                "flush",
+                "release",
+                "run-end"
+            ]
+        );
+        let mut every = ops;
+        every.sort_unstable();
+        every.dedup();
+        let mut listed = HANDLE_OPS.to_vec();
+        listed.sort_unstable();
+        assert_eq!(every, listed, "every op of the form is read");
+        let sub = HandleIndex {
+            slot: 1,
+            generation: 1 << 32,
+        };
+        assert_eq!(
+            read.handles[1],
+            HandleStep {
+                after: 0,
+                step: DoorStep::Handle {
+                    table: "subscriber".to_string(),
+                    handle: sub,
+                    op: HandleOp::Take {
+                        scope: Some(HandleIndex {
+                            slot: 0,
+                            generation: 0
+                        })
+                    },
+                },
+            }
+        );
+        assert_eq!(
+            read.handles[10].step,
+            DoorStep::Handle {
+                table: "peer".to_string(),
+                handle: HandleIndex {
+                    slot: 0,
+                    generation: 0
+                },
+                op: HandleOp::Flush(HandleEnd {
+                    event: EndEvent::Released,
+                    how: EndHow::Dropped,
+                    scoped: 2,
+                }),
+            }
+        );
+        assert_eq!(read.handles[12].after, 1);
+        let again = RunTrace::from_json(&read.to_json()).expect("what is written reads");
+        assert_eq!(again, read, "a written run reads back the same");
+
+        let alone = RunTrace::from_json(&door_run("", r#"{"after": 0, "op": "run-end"}"#))
+            .expect("a run of a door alone reads");
+        assert!(alone.steps.is_empty());
+        assert_eq!(alone.handles.len(), 1);
+        let lane_run = RunTrace::from_json(&trace(START)).expect("a run with no door reads");
+        assert!(
+            !lane_run.to_json().contains("handles"),
+            "a run with no door is written as it was before doors were"
+        );
+    }
+
+    /// Turns red if a step of a door is read that says less than its op has,
+    /// more, a table no kind is named by, or comes where the run was not.
+    #[test]
+    fn a_step_of_a_door_says_every_field_its_op_has_and_no_other() {
+        for (handles, refusal) in [
+            (
+                format!(r#"{{"after": 0, "op": "take", {PEER}}}"#),
+                "handles[0] (take): `scope` is unsaid",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "release", {PEER}, "scope": null}}"#),
+                "handles[0] (release): `scope` is no field of this op",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "take-end", {PEER}, "end": "released", "how": "explicit"}}"#),
+                "handles[0] (take-end): `scoped` is unsaid",
+            ),
+            (
+                r#"{"after": 0, "op": "run-end", "table": "peer"}"#.to_string(),
+                "handles[0] (run-end): `table` is no field of this op",
+            ),
+            (
+                r#"{"after": 0, "op": "drop", "table": "peer"}"#.to_string(),
+                "handles[0] (drop): `handle` is unsaid",
+            ),
+            (
+                r#"{"after": 0, "op": "drop", "table": "9peer", "handle": {"slot": 0, "generation": 0}}"#
+                    .to_string(),
+                "is no kind's name",
+            ),
+            (
+                format!(r#"{{"after": 2, "op": "release", {PEER}}}"#),
+                "handles[0] (release): comes after step 2, and the run has 1 steps",
+            ),
+            (
+                format!(
+                    r#"{{"after": 1, "op": "release", {PEER}}}, {{"after": 0, "op": "release", {PEER}}}"#
+                ),
+                "handles[1] (release): comes after step 0, before the step of the door ahead of it",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "pause", {PEER}}}"#),
+                "not a run trace",
+            ),
+            (
+                r#"{"after": 0, "op": "drop", "table": "peer", "handle": {"slot": 0}}"#.to_string(),
+                "not a run trace",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "flush", {PEER}, "end": "closed", "how": "explicit", "scoped": 0}}"#),
+                "not a run trace",
+            ),
+        ] {
+            let found = refused(&door_run(START, &handles));
+            assert!(found.contains(refusal), "{found}");
+        }
+        assert!(refused(&door_run("", "")).contains("of no step shows nothing"));
     }
 }

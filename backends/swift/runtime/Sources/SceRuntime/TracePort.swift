@@ -38,8 +38,9 @@
 // the C11 runtime's `sce/trace_port.h` with `sce/trace_json.h` (`SCE_TRACE_PORT`).
 
 /// The version of the run trace format `RunTrace.toJSON` writes, the `TRACE_FORMAT_VERSION` its
-/// reader in sce-build checks: 2, each step with its data (docs/adr/0156, D17).
-public let traceFormatVersion = 2
+/// reader in sce-build checks: 3, each step with its data (docs/adr/0156, D17), and the steps of a
+/// door's tables beside them (docs/adr/0111, D3), of which this port writes none.
+public let traceFormatVersion = 3
 
 /// The lane this runtime is, as a run trace names it.
 public let traceLane = "swift"

@@ -329,6 +329,7 @@ pub fn scenario(
         lane: MODEL_LANE.to_string(),
         steps,
         said,
+        handles: Vec::new(),
         inputs,
         cycle,
     })

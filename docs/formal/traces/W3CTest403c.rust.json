@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "lane": "rust",
   "steps": [
     {"kind": "start", "entered": ["s0", "p0", "p0s1", "p0s2", "p0s3", "p0s4"], "configuration": ["s0", "p0", "p0s1", "p0s2", "p0s3", "p0s4"], "datamodel": null, "called": []},

@@ -9,7 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use sce_build::run_trace::{
-    Called, Fired, Input, InputKind, Microstep, RunTrace, Said, Step, KINDS, TRACE_FORMAT_VERSION,
+    Called, DoorStep, EndEvent, EndHow, Fired, HandleEnd, HandleIndex, HandleOp, HandleStep, Input,
+    InputKind, Microstep, RunTrace, Said, Step, KINDS, TRACE_FORMAT_VERSION,
 };
 
 fn repo_root() -> PathBuf {
@@ -55,7 +56,7 @@ fn every_recorded_run_is_a_run_trace() {
         let text = std::fs::read_to_string(&file).expect("read the run");
         let run = RunTrace::from_json(&text)
             .unwrap_or_else(|e| panic!("{} is no run trace: {e}", file.display()));
-        assert!(!run.steps.is_empty());
+        assert!(!run.steps.is_empty() || !run.handles.is_empty());
         let document: serde_json::Value = serde_json::from_str(&text).expect("JSON");
         assert!(
             validator.validate(&document).is_ok(),
@@ -71,7 +72,7 @@ const NO_DATA: &str = r#""datamodel": null, "called": []"#;
 const START: &str = r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null, "called": []}"#;
 
 fn run(steps: &str) -> String {
-    format!(r#"{{"version": 2, "lane": "rust", "steps": [{steps}]}}"#)
+    format!(r#"{{"version": 3, "lane": "rust", "steps": [{steps}]}}"#)
 }
 
 /// Documents, each with a name that says what it is: those named `run_` are
@@ -115,16 +116,16 @@ fn corpus() -> Vec<(&'static str, String)> {
         ),
         (
             "no_lane",
-            format!(r#"{{"version": 2, "steps": [{START}]}}"#),
+            format!(r#"{{"version": 3, "steps": [{START}]}}"#),
         ),
         (
             "an_empty_lane",
-            format!(r#"{{"version": 2, "lane": "", "steps": [{START}]}}"#),
+            format!(r#"{{"version": 3, "lane": "", "steps": [{START}]}}"#),
         ),
         ("no_step", run("")),
         (
             "an_unknown_field",
-            format!(r#"{{"version": 2, "lane": "rust", "steps": [{START}], "note": "x"}}"#),
+            format!(r#"{{"version": 3, "lane": "rust", "steps": [{START}], "note": "x"}}"#),
         ),
         ("an_unknown_kind", run(r#"{"kind": "pause"}"#)),
         (
@@ -260,42 +261,98 @@ fn corpus() -> Vec<(&'static str, String)> {
         (
             "run_a_scenario_with_its_inputs_and_its_cycle",
             format!(
-                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go", "data": {{"by": 1}}}}, {{"kind": "due", "after": 1, "event": "a.b", "data": null}}], "cycle": 0}}"#
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go", "data": {{"by": 1}}}}, {{"kind": "due", "after": 1, "event": "a.b", "data": null}}], "cycle": 0}}"#
             ),
         ),
         (
             "an_input_before_the_start",
             format!(
-                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 0, "event": "go", "data": null}}]}}"#
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 0, "event": "go", "data": null}}]}}"#
             ),
         ),
         (
             "an_input_of_an_unknown_kind",
             format!(
-                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "sent", "after": 1, "event": "go", "data": null}}]}}"#
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "sent", "after": 1, "event": "go", "data": null}}]}}"#
             ),
         ),
         (
             "an_input_with_an_unknown_field",
             format!(
-                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go", "data": null, "at": 1}}]}}"#
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go", "data": null, "at": 1}}]}}"#
             ),
         ),
         (
             "an_input_without_its_data",
             format!(
-                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go"}}]}}"#
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go"}}]}}"#
             ),
         ),
         (
             "an_input_whose_event_has_an_empty_token",
             format!(
-                r#"{{"version": 2, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "a..b", "data": null}}]}}"#
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 1, "event": "a..b", "data": null}}]}}"#
             ),
         ),
         (
             "a_negative_cycle",
-            format!(r#"{{"version": 2, "lane": "model", "steps": [{START}], "cycle": -1}}"#),
+            format!(r#"{{"version": 3, "lane": "model", "steps": [{START}], "cycle": -1}}"#),
+        ),
+        (
+            "run_with_the_steps_of_its_door",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "take", "table": "peer", "handle": {{"slot": 0, "generation": 0}}, "scope": null}}, {{"after": 1, "op": "take-end", "table": "peer", "handle": {{"slot": 0, "generation": 18446744073709551615}}, "end": "delivery-ended", "how": "dropped", "scoped": 0}}, {{"after": 1, "op": "run-end"}}]}}"#
+            ),
+        ),
+        (
+            "run_of_a_door_alone",
+            r#"{"version": 3, "lane": "rust", "steps": [], "handles": [{"after": 0, "op": "start-run", "table": "sub_2", "handle": {"slot": 1, "generation": 2}}]}"#.to_string(),
+        ),
+        (
+            "a_door_step_without_its_scope",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "take", "table": "peer", "handle": {{"slot": 0, "generation": 0}}}}]}}"#
+            ),
+        ),
+        (
+            "a_door_step_with_a_field_of_another_op",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "release", "table": "peer", "handle": {{"slot": 0, "generation": 0}}, "end": "released"}}]}}"#
+            ),
+        ),
+        (
+            "a_run_end_of_a_table",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "run-end", "table": "peer"}}]}}"#
+            ),
+        ),
+        (
+            "a_door_step_of_an_unknown_op",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "pause"}}]}}"#
+            ),
+        ),
+        (
+            "a_door_step_of_a_table_no_kind_is_named",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "drop", "table": "a-b", "handle": {{"slot": 0, "generation": 0}}}}]}}"#
+            ),
+        ),
+        (
+            "a_door_step_of_a_negative_place",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": -1, "op": "run-end"}}]}}"#
+            ),
+        ),
+        (
+            "a_door_step_of_an_unknown_end",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "flush", "table": "peer", "handle": {{"slot": 0, "generation": 0}}, "end": "closed", "how": "explicit", "scoped": 0}}]}}"#
+            ),
+        ),
+        (
+            "an_empty_door_of_no_step",
+            r#"{"version": 3, "lane": "rust", "steps": [], "handles": []}"#.to_string(),
         ),
         (
             "an_outcome_of_an_empty_id",
@@ -345,8 +402,9 @@ fn object(text: &str) -> serde_json::Map<String, serde_json::Value> {
 }
 
 /// What the writer writes, the reader reads back, every kind of step and an
-/// index past 2^31 among it, each with its data, with a scenario's inputs
-/// and their data, and its cycle.
+/// index past 2^31 among it, each with its data, with the steps of a door
+/// and a generation of 64 bits among them, a scenario's inputs and their
+/// data, and its cycle.
 #[test]
 fn a_written_run_reads_back_the_same() {
     let names = |listed: &[&str]| -> Vec<String> { listed.iter().map(|n| n.to_string()).collect() };
@@ -408,6 +466,54 @@ fn a_written_run_reads_back_the_same() {
                 ..held(5)
             },
             held(5),
+        ],
+        handles: vec![
+            HandleStep {
+                after: 0,
+                step: DoorStep::Handle {
+                    table: "peer".to_string(),
+                    handle: HandleIndex {
+                        slot: 0,
+                        generation: 0,
+                    },
+                    op: HandleOp::Take { scope: None },
+                },
+            },
+            HandleStep {
+                after: 0,
+                step: DoorStep::Handle {
+                    table: "subscriber".to_string(),
+                    handle: HandleIndex {
+                        slot: 3,
+                        generation: u64::MAX,
+                    },
+                    op: HandleOp::Take {
+                        scope: Some(HandleIndex {
+                            slot: 0,
+                            generation: 0,
+                        }),
+                    },
+                },
+            },
+            HandleStep {
+                after: 4,
+                step: DoorStep::Handle {
+                    table: "subscriber".to_string(),
+                    handle: HandleIndex {
+                        slot: 3,
+                        generation: u64::MAX,
+                    },
+                    op: HandleOp::TakeEnd(HandleEnd {
+                        event: EndEvent::DeliveryEnded,
+                        how: EndHow::Dropped,
+                        scoped: 0,
+                    }),
+                },
+            },
+            HandleStep {
+                after: 5,
+                step: DoorStep::RunEnd,
+            },
         ],
         inputs: vec![
             Input {

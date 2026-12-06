@@ -60,9 +60,10 @@ import (
 )
 
 // TraceFormatVersion is the version of the run trace format RunTrace.JSON
-// writes, the TRACE_FORMAT_VERSION its reader in sce-build checks: 2, each step
-// with its data (docs/adr/0156, D17).
-const TraceFormatVersion = 2
+// writes, the TRACE_FORMAT_VERSION its reader in sce-build checks: 3, each step
+// with its data (docs/adr/0156, D17), and the steps of a door's tables beside
+// them (docs/adr/0111, D3), of which this port writes none.
+const TraceFormatVersion = 3
 
 // TraceLane is the lane this runtime is, as a run trace names it.
 const TraceLane = "go"

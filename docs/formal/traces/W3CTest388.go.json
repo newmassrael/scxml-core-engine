@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "lane": "go",
   "steps": [
     {"kind": "start", "entered": ["s0", "s01", "s012"], "configuration": ["s0", "s01", "s012"], "datamodel": null, "called": []},

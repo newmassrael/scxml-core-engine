@@ -111,7 +111,7 @@ static void a_run_is_written_with_its_version_and_lane_one_step_to_a_line(void) 
 
     sce_trace_json_run_begin(&run, text, sizeof(text));
     CHECK(sce_trace_json_run_end(&run), "a run of no step is written");
-    CHECK(strcmp(text, "{\n  \"version\": 2,\n  \"lane\": \"c11\",\n  \"steps\": []\n}\n") == 0, "no step: %s", text);
+    CHECK(strcmp(text, "{\n  \"version\": 3,\n  \"lane\": \"c11\",\n  \"steps\": []\n}\n") == 0, "no step: %s", text);
 
     sce_trace_json_run_begin(&run, text, sizeof(text));
     sce_trace_json_run_step(&run, told_step(&recorder, SCE_TRACE_START, "pass"));
@@ -119,7 +119,7 @@ static void a_run_is_written_with_its_version_and_lane_one_step_to_a_line(void) 
     CHECK(sce_trace_json_run_end(&run), "a run of two steps is written");
     CHECK(run.steps == 2u, "two steps, not %zu", run.steps);
     CHECK(strcmp(text,
-                 "{\n  \"version\": 2,\n  \"lane\": \"c11\",\n  \"steps\": [\n    "
+                 "{\n  \"version\": 3,\n  \"lane\": \"c11\",\n  \"steps\": [\n    "
                  "{\"kind\": \"start\", \"entered\": [\"s1\"], \"configuration\": [\"s1\"], \"datamodel\": null, "
                  "\"called\": []},\n    "
                  "{\"kind\": \"stop\", \"exited\": [\"s01\", \"s0\"], \"outcome\": \"pass\", \"datamodel\": null, "

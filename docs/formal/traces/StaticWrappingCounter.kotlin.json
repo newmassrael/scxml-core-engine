@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "lane": "kotlin",
   "steps": [
     {"kind": "start", "entered": ["counting"], "configuration": ["counting"], "datamodel": {"ticks":254,"fuel":2,"refusals":0}, "called": []},

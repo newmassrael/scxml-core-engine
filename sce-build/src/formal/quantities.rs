@@ -950,6 +950,7 @@ mod tests {
                 },
             ],
             said: vec![crate::run_trace::Said::default(); 3],
+            handles: Vec::new(),
             inputs: Vec::new(),
             cycle: None,
         }

@@ -200,10 +200,11 @@ class RunTrace {
     companion object {
         /**
          * The version of the run trace format [toJson] writes, the
-         * `TRACE_FORMAT_VERSION` its reader in `sce-build` checks: 2, each step
-         * with its data (docs/adr/0156, D17).
+         * `TRACE_FORMAT_VERSION` its reader in `sce-build` checks: 3, each step
+         * with its data (docs/adr/0156, D17), and the steps of a door's tables
+         * beside them (docs/adr/0111, D3), of which this port writes none.
          */
-        const val FORMAT_VERSION: Int = 2
+        const val FORMAT_VERSION: Int = 3
 
         /** The lane this runtime is, as a run trace names it. */
         const val LANE: String = "kotlin"

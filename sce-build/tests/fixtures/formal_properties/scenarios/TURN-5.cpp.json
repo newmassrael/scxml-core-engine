@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "lane": "cpp",
   "steps": [
     {"kind": "start", "entered": ["locked"], "configuration": ["locked"], "datamodel": null, "called": []}

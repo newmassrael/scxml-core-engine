@@ -172,7 +172,7 @@ fn every_machine_step_the_kit_holds_is_a_step_of_the_run_trace_format() {
             .collect();
         // The steps as the run trace a lane writes would hold them; the lane is
         // the kit's own name for no lane.
-        let trace = json!({"version": 2, "lane": "kit", "steps": steps});
+        let trace = json!({"version": 3, "lane": "kit", "steps": steps});
         let problems = violations(&schema, &trace);
         assert!(
             problems.is_empty(),
