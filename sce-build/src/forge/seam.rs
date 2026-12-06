@@ -33,8 +33,8 @@ use crate::forge::contract::{self, Form, Place, RESULT};
 use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, ValidationError};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
-    ContractClause, EnumModel, EnumRef, ForgeDocument, ForgeImport, ForgeKind, ParsedForge,
-    SceType, SeamField, SeamInit, SeamLiteral, SeamModel, SeamParam,
+    ContractClause, EnumModel, EnumRef, EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind,
+    ParsedForge, SceType, SeamField, SeamInit, SeamLiteral, SeamModel, SeamParam, SeamType,
 };
 use crate::forge::static_enum::{CallEnums, EnumReading};
 use crate::forge::types::{EnumScope, FuncSig, InferredType, RecordShape, TypeCtx};
@@ -60,6 +60,13 @@ pub const VALUE_TYPES: &[&str] = &[
 
 /// The handle types a world call's parameter and result also take.
 pub const HANDLE_TYPES: &[&str] = &["handle:<name>", "optional<handle:<name>>"];
+
+/// The type an operation's result also takes (docs/adr/0170, D1, "a record of
+/// both"; the amendment in order step 5): a record an event-schema document
+/// declares, each of its fields a `bool`, a fixed-width integer or an
+/// enumeration the seam imports, which a postcondition reads field by field as
+/// `result.<field>`.
+pub const RECORD_RESULT: &str = "record:<alias> of bool, fixed-width integer and enum:<alias>                                  fields, as an operation's result";
 
 /// The name an operation's and the init's contract reads the world state by,
 /// `world.<field>`.
@@ -182,6 +189,173 @@ pub(crate) fn enumerations(parsed: &ParsedForge, base_dir: &Path) -> BTreeMap<St
         .collect()
 }
 
+/// A record an operation of a seam answers (docs/adr/0170, D1, "a record of
+/// both"; the amendment in order step 5): the name of the event-schema
+/// document that declares it, which its unit and its type are named by, and
+/// its fields in the order the document declares them. [`check`] holds each
+/// field to a scalar of a seam, and each enumeration a field is of to one the
+/// seam imports by the alias the record's own import gives it, so a field's
+/// type reads in the seam's scope as it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResultRecord {
+    /// The document's `<scxml name>`.
+    pub(crate) document: String,
+    /// Each field, by its id, and its type.
+    pub(crate) fields: Vec<(String, ValueType)>,
+}
+
+impl ResultRecord {
+    /// The record `schema` declares.
+    fn of(schema: &EventSchemaModel) -> Self {
+        Self {
+            document: schema.name.clone(),
+            fields: schema
+                .fields
+                .iter()
+                .map(|f| (f.id.clone(), f.sce_type.clone()))
+                .collect(),
+        }
+    }
+}
+
+/// The records the operations of `parsed` answer, by the alias of their
+/// import: what every reader of a seam's results reads a record's fields
+/// from. An import that cannot be read, or is of no event schema, is left
+/// out, [`check`]'s to refuse.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn result_records(
+    parsed: &ParsedForge,
+    base_dir: &Path,
+) -> BTreeMap<String, ResultRecord> {
+    let ForgeDocument::Seam(model) = &parsed.document else {
+        return BTreeMap::new();
+    };
+    model
+        .operations
+        .iter()
+        .filter_map(|op| op.result.as_ref()?.record_alias())
+        .filter_map(|alias| {
+            let import = record_import(&parsed.imports, alias)?;
+            match crate::forge::import_source::parse_quietly(base_dir, import)?.document {
+                ForgeDocument::EventSchema(schema) => {
+                    Some((alias.to_string(), ResultRecord::of(&schema)))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The event-schema import of `imports` aliased `alias`.
+fn record_import<'i>(imports: &'i [ForgeImport], alias: &str) -> Option<&'i ForgeImport> {
+    imports
+        .iter()
+        .find(|import| import.kind == ForgeKind::EventSchema && import.alias == alias)
+}
+
+/// Each record an operation of `model` answers, read from its import and
+/// held to what a seam's result takes (docs/adr/0170, the amendment in order
+/// step 5): an import of an event schema the alias names, each field a
+/// `bool`, a fixed-width integer or an enumeration, and each enumeration one
+/// the seam imports by the alias the record imports it by. Answered by alias,
+/// as [`result_records`] answers them.
+fn check_records(
+    parsed: &ParsedForge,
+    model: &SeamModel,
+    base_dir: &Path,
+    document: &str,
+) -> Result<BTreeMap<String, ResultRecord>, Located<ForgeError>> {
+    let mut records = BTreeMap::new();
+    for op in &model.operations {
+        let Some(alias) = op.result.as_ref().and_then(SeamType::record_alias) else {
+            continue;
+        };
+        let element = format!("<sce:operation name=\"{}\">", op.name);
+        let written = format!("record:{alias}");
+        let at_the_operation =
+            |error: ValidationError| Located::new(error.into(), document, op.source_line, None);
+        let Some(import) = record_import(&parsed.imports, alias) else {
+            return Err(at_the_operation(ValidationError::InvalidAttribute {
+                element,
+                attr: "result".into(),
+                value: written,
+                allowed: parsed
+                    .imports
+                    .iter()
+                    .filter(|import| import.kind == ForgeKind::EventSchema)
+                    .map(|import| format!("record:{}", import.alias))
+                    .collect(),
+            }));
+        };
+        let at_the_import = |error: ForgeError| Located::new(error, document, import.line, None);
+        let crate::forge::import_source::Imported {
+            source,
+            parsed: schema,
+        } = crate::forge::import_source::imported(base_dir, import)
+            .map_err(|failure| failure.located(|error| at_the_import(error.into())))?;
+        let Some(schema) = schema else {
+            return Err(at_the_import(
+                ImportError::NotForge {
+                    src: import.src.clone(),
+                }
+                .into(),
+            ));
+        };
+        let ForgeDocument::EventSchema(declared) = &schema.document else {
+            return Err(at_the_import(
+                ImportError::KindMismatch {
+                    src: import.src.clone(),
+                    declared: import.kind.to_string(),
+                    actual: schema.document.kind().to_string(),
+                }
+                .into(),
+            ));
+        };
+        let schema_dir = source.path.parent().unwrap_or(base_dir);
+        let record = ResultRecord::of(declared);
+        for (field, ty) in &record.fields {
+            let rule = if !admits_scalar(ty) {
+                Some(format!(
+                    "each field of a record an operation answers is a `bool`, a fixed-width \
+                     integer or an enumeration (docs/adr/0170, the amendment in order step 5); \
+                     the field `{field}` is `{ty}`"
+                ))
+            } else {
+                ty.enum_aliases().into_iter().find_map(|enum_alias| {
+                    let of_record = crate::forge::static_imports::enum_identity(
+                        &schema.imports,
+                        schema_dir,
+                        enum_alias,
+                    )?;
+                    let of_seam = crate::forge::static_imports::enum_identity(
+                        &parsed.imports,
+                        base_dir,
+                        enum_alias,
+                    );
+                    (of_seam.as_deref() != Some(of_record.as_str())).then(|| {
+                        format!(
+                            "the field `{field}` is of the enumeration the record imports as \
+                             `{enum_alias}`; import that enumeration's document in the seam as \
+                             `{enum_alias}` too, so a contract names its variants as the field \
+                             is typed (docs/adr/0170, the amendment in order step 5)"
+                        )
+                    })
+                })
+            };
+            if let Some(rule) = rule {
+                return Err(at_the_operation(ValidationError::AttributeRuleViolated {
+                    element: element.clone(),
+                    attr: "result".into(),
+                    value: written.clone(),
+                    rule,
+                }));
+            }
+        }
+        records.insert(alias.to_string(), record);
+    }
+    Ok(records)
+}
+
 /// The variants of the init's result `enumeration` that are no declared
 /// failure of `init`: its success, when there is exactly one (docs/adr/0170,
 /// D1; `validation/seam-init-success` refuses every other count).
@@ -227,6 +401,7 @@ pub(crate) fn belows(
     let enums = enumerations(parsed, base_dir);
     check_initials(model, &enums, document)?;
     check_failures(model, &enums, document)?;
+    let answered = check_records(parsed, model, base_dir, document)?;
     let mut below = Vec::with_capacity(model.below.len());
     if !model.below.is_empty() {
         // A cycle of seams is refused before any of them is read, so the read
@@ -272,7 +447,7 @@ pub(crate) fn belows(
             below.push(one);
         }
     }
-    check_contracts(model, &enums, &below, document)?;
+    check_contracts(model, &enums, &answered, &below, document)?;
     Ok(below)
 }
 
@@ -670,6 +845,7 @@ fn fields_of<'m>(fields: &'m [SeamField], prefix: &str) -> Vec<Named<'m>> {
 fn check_contracts(
     model: &SeamModel,
     enums: &BTreeMap<String, Enumeration>,
+    answered: &BTreeMap<String, ResultRecord>,
     below: &[Below],
     document: &str,
 ) -> Result<(), Located<ForgeError>> {
@@ -685,6 +861,7 @@ fn check_contracts(
         let place = Scope {
             names,
             result: call.result.as_ref().and_then(|r| r.value()),
+            result_fields: Vec::new(),
             world: None,
         };
         place.judge(&call.requires, &call.ensures, enums, document)?;
@@ -693,6 +870,7 @@ fn check_contracts(
         let place = Scope {
             names: params_of(&init.params),
             result: init.result.value(),
+            result_fields: Vec::new(),
             world: Some(world),
         };
         place.judge(&init.requires, &init.ensures, enums, document)?;
@@ -700,10 +878,30 @@ fn check_contracts(
     for op in &model.operations {
         let mut names = params_of(&op.params);
         names.extend(fields_of(&model.state, ""));
-        let place = Scope {
-            names,
-            result: op.result.as_ref().and_then(|r| r.value()),
-            world: Some(world),
+        // A record the operation answers is read field by field,
+        // `result.<field>` (the amendment in order step 5).
+        let record = op
+            .result
+            .as_ref()
+            .and_then(SeamType::record_alias)
+            .and_then(|alias| answered.get(alias));
+        let place = match record {
+            Some(record) => Scope {
+                names,
+                result: None,
+                result_fields: record
+                    .fields
+                    .iter()
+                    .map(|(field, ty)| (format!("{RESULT}.{field}"), ty))
+                    .collect(),
+                world: Some(world),
+            },
+            None => Scope {
+                names,
+                result: op.result.as_ref().and_then(|r| r.value()),
+                result_fields: Vec::new(),
+                world: Some(world),
+            },
         };
         place.judge(&op.requires, &op.ensures, enums, document)?;
     }
@@ -711,12 +909,14 @@ fn check_contracts(
 }
 
 /// The scope one declaration's contract is read in: the names both its
-/// clauses read, its result, which a postcondition alone reads, and, where it
+/// clauses read, its result, which a postcondition alone reads, whole or, where
+/// it is a record, field by field by their paths below `result`, and, where it
 /// reads them so, the world state's fields by their paths below `world` and
 /// the records those paths pass through.
 struct Scope<'m, 'w> {
     names: Vec<Named<'m>>,
     result: Option<&'m ValueType>,
+    result_fields: Vec<Named<'m>>,
     world: Option<(&'w [Named<'m>], &'w [String])>,
 }
 
@@ -742,11 +942,16 @@ impl Scope<'_, '_> {
         )?;
         self.names
             .extend(self.result.map(|ty| (RESULT.to_string(), ty)));
+        let mut records = records.to_vec();
+        if !self.result_fields.is_empty() {
+            records.push(RESULT.to_string());
+            self.names.extend(self.result_fields);
+        }
         judge_clauses(
             ensures,
             Place::Postcondition,
             &self.names,
-            records,
+            &records,
             enums,
             document,
         )

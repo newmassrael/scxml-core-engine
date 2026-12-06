@@ -40,7 +40,7 @@ use super::seam_world::{
 };
 use super::*;
 use crate::forge::contract::{path_named, OLD, RESULT};
-use crate::forge::seam::{successes, Below, Enumeration, WORLD};
+use crate::forge::seam::{successes, Below, Enumeration, ResultRecord, WORLD};
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -454,6 +454,22 @@ fn below_stub(
         ] {
             scope.hold(local, role.to_string());
         }
+        // A record an operation below answers is chosen by no stub yet: its
+        // choice is of each field, which the stub's `Any` does not make.
+        if op
+            .result
+            .as_ref()
+            .and_then(SeamType::record_alias)
+            .is_some()
+        {
+            return Err(refused(
+                m,
+                format!(
+                    "{what} answers a record, which the harness of a seam above it does not \
+                     choose (docs/adr/0170, the amendment in order step 5)"
+                ),
+            ));
+        }
         let params = param_shapes(&op.params, &mut scope, &what)?;
         let mut spelled_scope = Scope::new(m, Language::Rust);
         spelled_scope.hold("self", "the state of the seam below".to_string());
@@ -567,7 +583,7 @@ pub(super) fn render_seam_harness_rust(
     below: &[Below],
 ) -> Result<String, ForgeError> {
     let l = LangCtx::new(Language::Rust, imports);
-    let names = RustNames::of(m);
+    let names = RustNames::of(m).with_records(imports);
     let world_trait = names.world_trait();
     let operations_trait = names.operations_trait();
     let state_type = names.state_type();
@@ -603,6 +619,22 @@ pub(super) fn render_seam_harness_rust(
     }
     let mut units = Units::default();
     units.enumerations(&mut module, &target.interface, m, &l, imports, enums)?;
+    // And the unit of each enumeration a field of a record an operation
+    // answers is of, whose variants the covers name (the amendment in order
+    // step 5).
+    for alias in record_enumerations(m, names.records()) {
+        if let Some(import) = imports
+            .iter()
+            .find(|import| import.kind == "enum" && import.alias == alias)
+        {
+            units.bring(
+                &mut module,
+                &target.interface,
+                import,
+                format!("the unit of the enumeration `{alias}`"),
+            )?;
+        }
+    }
 
     // The handles, each a type of the harness's own.
     let mut handles = Vec::with_capacity(m.world.handles.len());
@@ -787,7 +819,10 @@ pub(super) fn render_seam_harness_rust(
         module.take(&harness, format!("the harness of {what}"))?;
         let mut scope = function_scope(m);
         let params = param_shapes(&op.params, &mut scope, &what)?;
-        let result_shape = op.result.as_ref().map(Shape::of);
+        let result_shape = op
+            .result
+            .as_ref()
+            .map(|ty| Shape::of_result(ty, names.records(), Language::Rust));
         let pre = Reading {
             bare: &abstract_fields,
             bare_now: "before",
@@ -840,26 +875,58 @@ pub(super) fn render_seam_harness_rust(
         ));
         unchanged.extend(below_frame(&below_paths, &named_world, &what));
         // Each variant of an enumerated result is covered (the amendment of
-        // order step 3, item 6).
-        let covers: Vec<serde_json::Value> = match op.result.as_ref().and_then(SeamType::enum_alias)
-        {
-            Some(alias) => enums
-                .get(alias)
-                .map(|enumeration| {
-                    enumeration
-                        .variants
-                        .iter()
-                        .map(|v| {
+        // order step 3, item 6), and of each enumerated field of a record it
+        // answers (the amendment in order step 5).
+        let record = op
+            .result
+            .as_ref()
+            .and_then(SeamType::record_alias)
+            .and_then(|alias| names.records().get(alias));
+        let covers: Vec<serde_json::Value> =
+            match (op.result.as_ref().and_then(SeamType::enum_alias), record) {
+                (Some(alias), _) => enums
+                    .get(alias)
+                    .map(|enumeration| {
+                        enumeration
+                            .variants
+                            .iter()
+                            .map(|v| {
+                                serde_json::json!({
+                                    "condition": format!("result == {}", variant(&l, alias, v)),
+                                    "message": literal_text(&format!("{} answers `{v}`", op.name)),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                (None, Some(record)) => record
+                    .fields
+                    .iter()
+                    .flat_map(|(field, ty)| {
+                        let ident = event_schema_field_ident(field, Language::Rust);
+                        let variants = enum_alias_of(ty)
+                            .and_then(|alias| Some((alias, enums.get(alias)?)))
+                            .map(|(alias, enumeration)| {
+                                enumeration
+                                    .variants
+                                    .iter()
+                                    .map(|v| (variant(&l, alias, v), v.clone()))
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        variants.into_iter().map(move |(named, v)| {
                             serde_json::json!({
-                                "condition": format!("result == {}", variant(&l, alias, v)),
-                                "message": literal_text(&format!("{} answers `{v}`", op.name)),
+                                "condition": format!("result.{ident} == {named}"),
+                                "message": literal_text(&format!(
+                                    "{} answers `{field}` `{v}`",
+                                    op.name
+                                )),
                             })
                         })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            None => Vec::new(),
-        };
+                    })
+                    .collect(),
+                (None, None) => Vec::new(),
+            };
         operations.push(serde_json::json!({
             "name": op.name,
             "ident": ident,
@@ -946,6 +1013,36 @@ fn frame(
             })
         })
         .collect()
+}
+
+/// The enumerations the fields of the records the operations of `m` answer
+/// are of, each once, as `records` reads them.
+fn record_enumerations<'r>(
+    m: &SeamModel,
+    records: &'r BTreeMap<String, ResultRecord>,
+) -> Vec<&'r str> {
+    let mut aliases: Vec<&str> = Vec::new();
+    for record in m
+        .operations
+        .iter()
+        .filter_map(|op| op.result.as_ref()?.record_alias())
+        .filter_map(|alias| records.get(alias))
+    {
+        for alias in record.fields.iter().filter_map(|(_, ty)| enum_alias_of(ty)) {
+            if !aliases.contains(&alias) {
+                aliases.push(alias);
+            }
+        }
+    }
+    aliases
+}
+
+/// The alias of the enumeration a value of `ty` is of, when it is one.
+fn enum_alias_of(ty: &ValueType) -> Option<&str> {
+    match ty {
+        TypeOf::Scalar(SceType::Enum(reference)) => Some(&reference.alias),
+        _ => None,
+    }
 }
 
 /// The bounds of the byte strings and the texts and the lengths of the fixed

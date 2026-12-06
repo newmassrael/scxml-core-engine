@@ -43,7 +43,10 @@ use crate::forge::model::{
     parse_int_literal, ContractClause, ForgeDocument, ParsedForge, SceType, SeamField, SeamInit,
     SeamLiteral, SeamModel, SeamParam, SeamType,
 };
-use crate::forge::seam::{enumerations, realiased, successes, Below, Enumeration, SLICE, WORLD};
+use crate::forge::seam::{
+    enumerations, realiased, result_records, successes, Below, Enumeration, ResultRecord, SLICE,
+    WORLD,
+};
 use crate::forge::value_type::{TypeOf, ValueType};
 
 /// The constant of the values one byte is explored over.
@@ -149,7 +152,9 @@ pub(crate) fn write(
         return Ok(None);
     }
     let enums = enumerations(parsed, base_dir);
-    Writer::new(seam, &enums, below).module(document).map(Some)
+    let mut writer = Writer::new(seam, &enums, below);
+    writer.records = result_records(parsed, base_dir);
+    writer.module(document).map(Some)
 }
 
 /// Whether the seam `one` below holds a field a contract above reads: of its
@@ -294,6 +299,9 @@ struct Writer<'m> {
     /// nothing in a seam's contract module, a prefix of the seam's own in a
     /// statechart's model that calls it ([`CallReader`]).
     prefix: String,
+    /// The records the seam's operations answer, by alias (docs/adr/0170, the
+    /// amendment in order step 5); empty where none is read.
+    records: BTreeMap<String, ResultRecord>,
 }
 
 impl<'m> Writer<'m> {
@@ -317,6 +325,7 @@ impl<'m> Writer<'m> {
             quotient: false,
             remainder: false,
             prefix: String::new(),
+            records: BTreeMap::new(),
         }
     }
 
@@ -395,6 +404,25 @@ impl<'m> Writer<'m> {
                 self.arrays
                     .insert(name.clone(), format!("[1..{} -> {over}]", max.max));
                 Ok(name)
+            }
+            // A record an operation answers is explored over the records of
+            // its fields' domains, `[f : D, ..]` (the amendment in order
+            // step 5).
+            TypeOf::Record { alias } => {
+                let Some(record) = self.records.get(alias).cloned() else {
+                    return Err(self.refused(format!("cannot read the record `{alias}`")));
+                };
+                let mut fields = Vec::with_capacity(record.fields.len());
+                for (field, ty) in &record.fields {
+                    if !is_tla_identifier(field) {
+                        return Err(self.refused(format!(
+                            "cannot name the field `{field}` of the record `{alias}`, which is \
+                             no TLA+ identifier"
+                        )));
+                    }
+                    fields.push(format!("{field} : {}", self.domain(ty)?));
+                }
+                Ok(format!("[{}]", fields.join(", ")))
             }
             other => Err(self.refused(format!("has no domain of the type `{other}`"))),
         }
@@ -936,6 +964,11 @@ impl<'m> Writer<'m> {
                     reading.state_before
                 }
             )),
+            ExprKind::Member { object, property } if names_the_result(&object.kind) => {
+                // A field of a record the operation answers, `result.<field>`
+                // (the amendment in order step 5).
+                Ok(format!("{}.{property}", reading.result))
+            }
             ExprKind::Member { object, property } => {
                 // A field of the world, or of a seam below it, by its path:
                 // `world.<field>`, `world.<alias>.world.<field>`.
@@ -1961,6 +1994,12 @@ fn compound(node: &TypedExpr) -> bool {
         ExprKind::Call { callee, args, .. } => is_old(callee) && args.first().is_some_and(compound),
         _ => false,
     }
+}
+
+/// Whether `kind` names the operation's result, `result`, a field of which
+/// a record the operation answers is read by.
+fn names_the_result(kind: &ExprKind) -> bool {
+    matches!(kind, ExprKind::Ident(name) if name == RESULT)
 }
 
 /// Whether `callee` names `old`.

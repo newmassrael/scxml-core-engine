@@ -53,7 +53,7 @@ use super::seam_interface::{refused, snake, variant, CNames, Scope};
 use super::seam_world::shapes;
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
-use crate::forge::seam::{successes, Enumeration};
+use crate::forge::seam::{successes, Enumeration, ResultRecord};
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -271,6 +271,8 @@ struct WellFormed<'a> {
     m: &'a SeamModel,
     l: &'a LangCtx,
     enums: &'a BTreeMap<String, Enumeration>,
+    /// The records the seam's operations may answer, by alias.
+    records: &'a BTreeMap<String, ResultRecord>,
 }
 
 impl WellFormed<'_> {
@@ -314,6 +316,27 @@ impl WellFormed<'_> {
                         max.max
                     )
                 }))
+            }
+            // A record an operation answers is one of its type where each
+            // field is (the amendment in order step 5).
+            TypeOf::Record { alias } => {
+                let Some(record) = self.records.get(alias) else {
+                    return Err(refused(
+                        self.m,
+                        format!("the record `{alias}` cannot be read"),
+                    ));
+                };
+                let mut each = Vec::new();
+                for (field, ty) in &record.fields {
+                    let at = format!(
+                        "({place}).{}",
+                        event_schema_field_ident(field, Language::C11)
+                    );
+                    if let Some(condition) = self.value(ty, &at, depth)? {
+                        each.push(condition);
+                    }
+                }
+                Ok((!each.is_empty()).then(|| format!("({})", each.join(" && "))))
             }
             _ => Ok(None),
         }
@@ -451,11 +474,16 @@ pub(super) fn render_seam_harness_c11(
         ));
     }
     let l = LangCtx::new(Language::C11, imports);
-    let names = CNames::of(m);
+    let names = CNames::of(m).with_records(imports);
     let p = names.prefix().to_string();
     let enum_aliases: BTreeSet<String> = enums.keys().cloned().collect();
     let translator = Translator::c11(m, &l, &enum_aliases);
-    let well_formed = WellFormed { m, l: &l, enums };
+    let well_formed = WellFormed {
+        m,
+        l: &l,
+        enums,
+        records: names.records(),
+    };
     let interface = include_line(m, &target.interface, "the seam's header")?;
     let body = include_line(m, &target.body, "the body's file")?;
 
@@ -728,7 +756,10 @@ pub(super) fn render_seam_harness_c11(
             below_now: "",
             below_then: "",
             params,
-            result: op.result.as_ref().map(Shape::of),
+            result: op
+                .result
+                .as_ref()
+                .map(|ty| Shape::of_result(ty, names.records(), Language::C11)),
         };
         let requires = op
             .requires
@@ -767,6 +798,29 @@ pub(super) fn render_seam_harness_c11(
                     cover_conditions.push(format!("result == {}", variant(&l, alias, v)));
                     covers.push(format!("{} answers `{v}`", op.name));
                 }
+            }
+        }
+        // And of each enumerated field of a record it answers (the amendment
+        // in order step 5).
+        let record = op
+            .result
+            .as_ref()
+            .and_then(SeamType::record_alias)
+            .and_then(|alias| names.records().get(alias));
+        for (field, ty) in record.map(|r| r.fields.as_slice()).unwrap_or_default() {
+            let TypeOf::Scalar(SceType::Enum(reference)) = ty else {
+                continue;
+            };
+            let Some(enumeration) = enums.get(&reference.alias) else {
+                continue;
+            };
+            let ident = event_schema_field_ident(field, Language::C11);
+            for v in &enumeration.variants {
+                cover_conditions.push(format!(
+                    "result.{ident} == {}",
+                    variant(&l, &reference.alias, v)
+                ));
+                covers.push(format!("{} answers `{field}` `{v}`", op.name));
             }
         }
         functions.push(C11HarnessFunction {

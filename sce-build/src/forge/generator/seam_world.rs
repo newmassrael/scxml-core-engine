@@ -363,7 +363,7 @@ fn witnesses(
                     term.code
                 ),
             ),
-            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle => {}
+            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle | Shape::Record(_) => {}
         }
     }
     out

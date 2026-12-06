@@ -41,6 +41,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::forge::seam::ResultRecord;
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -231,18 +232,69 @@ fn enumeration(ty: &ValueType) -> Option<&str> {
 }
 
 /// The lines that bring in the units of the enumerations the seam's types
-/// name, each once, in the order the document first names it: an import no
+/// name, then of the records its operations answer (the amendment in order
+/// step 5), each once, in the order the document first names it: an import no
 /// type names is brought in by no line, so none is left unread.
-fn enumeration_lines(m: &SeamModel, imports: &[ImportContext]) -> Vec<String> {
-    m.enum_aliases()
+fn type_lines(m: &SeamModel, imports: &[ImportContext]) -> Vec<String> {
+    let enumerations = m.enum_aliases().into_iter().map(|alias| ("enum", alias));
+    let mut records: Vec<&str> = Vec::new();
+    for alias in m
+        .value_types()
         .into_iter()
-        .filter_map(|alias| {
+        .flat_map(ValueType::record_aliases)
+    {
+        if !records.contains(&alias) {
+            records.push(alias);
+        }
+    }
+    enumerations
+        .chain(records.into_iter().map(|alias| ("event-schema", alias)))
+        .filter_map(|(kind, alias)| {
             imports
                 .iter()
-                .find(|import| import.kind == "enum" && import.alias == alias)
+                .find(|import| import.kind == kind && import.alias == alias)
                 .map(|import| import.include_stmt.trim().to_string())
         })
         .collect()
+}
+
+/// The records the operations of a seam may answer, by the alias of their
+/// import, as the import enrichment read each event schema the seam imports
+/// (`ImportContext::record_type`): what the units and the harnesses read a
+/// record's type and fields from (docs/adr/0170, the amendment in order step
+/// 5). Each field's type reads in the seam's scope as it is written, which
+/// `forge::seam::check` holds it to.
+pub(super) fn result_records(imports: &[ImportContext]) -> BTreeMap<String, ResultRecord> {
+    imports
+        .iter()
+        .filter(|import| import.kind == "event-schema")
+        .filter_map(|import| {
+            let record = import.record_type.as_ref()?;
+            Some((
+                import.alias.clone(),
+                ResultRecord {
+                    document: record.name.clone(),
+                    fields: record.fields.clone(),
+                },
+            ))
+        })
+        .collect()
+}
+
+/// The type of the record `alias` names among `records`, as `language` names
+/// the payload of the event schema that declares it from a unit beside it.
+fn record_type(
+    records: &BTreeMap<String, ResultRecord>,
+    alias: &str,
+    language: Language,
+) -> String {
+    match records.get(alias) {
+        Some(record) => event_schema_payload_type(&record.document, language),
+        None => unreachable!(
+            "the record `{alias}` an operation answers is imported, as forge::seam::check holds \
+             it, and these names are made with the seam's imports (with_records)"
+        ),
+    }
 }
 
 /// The bound of a byte string or a text as a seam's units name its type
@@ -329,6 +381,9 @@ pub(super) struct RustNames {
     /// The unit the names are read through from outside it, `<unit>::`;
     /// empty inside the unit.
     unit: String,
+    /// The records the seam's operations may answer, by alias; empty until
+    /// [`Self::with_records`] reads them.
+    records: BTreeMap<String, ResultRecord>,
 }
 
 impl RustNames {
@@ -341,7 +396,24 @@ impl RustNames {
         Self {
             pascal: filters::to_pascal_case(name.to_string()),
             unit: String::new(),
+            records: BTreeMap::new(),
         }
+    }
+
+    /// These names, each record an operation answers named as the unit of its
+    /// event schema, beside the seam's, names it (the amendment in order step
+    /// 5): read through the `use` line of its import, in the seam's unit.
+    pub(super) fn with_records(self, imports: &[ImportContext]) -> Self {
+        Self {
+            records: result_records(imports),
+            ..self
+        }
+    }
+
+    /// The records the seam's operations may answer, by alias.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn records(&self) -> &BTreeMap<String, ResultRecord> {
+        &self.records
     }
 
     /// The names of the interface of the seam `m`, read from outside its
@@ -440,6 +512,7 @@ impl RustNames {
             TypeOf::Bytes { max } => self.bytes(&ByteBound::of(max)),
             TypeOf::Text { max } => self.text(&ByteBound::of(max)),
             TypeOf::List { elem, max } => format!("[{}; {}]", self.value(l, elem), max.max),
+            TypeOf::Record { alias } => record_type(&self.records, alias, Language::Rust),
             other => unreachable!(
                 "a seam takes no `{other}`: its reader admits the bounded types alone \
                  (forge::seam::admits)"
@@ -757,7 +830,13 @@ fn caller_items(
             Ok::<_, ForgeError>(checks)
         };
         let requires = checked(&op.requires, "requires", None)?;
-        let ensures = checked(&op.ensures, "ensures", op.result.as_ref().map(Shape::of))?;
+        let ensures = checked(
+            &op.ensures,
+            "ensures",
+            op.result
+                .as_ref()
+                .map(|ty| Shape::of_result(ty, &names.records, Language::Rust)),
+        )?;
         items.push(serde_json::json!({
             "doc": rust_doc(&[vec![format!(
                 "The operation `{}`, checked at the call: a breach of a clause that \
@@ -812,7 +891,7 @@ pub(super) fn render_seam_rust(
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
     let l = LangCtx::new(Language::Rust, imports);
-    let names = RustNames::of(m);
+    let names = RustNames::of(m).with_records(imports);
     let world_trait = names.world_trait();
     let operations_trait = names.operations_trait();
     let state_type = names.state_type();
@@ -1019,7 +1098,7 @@ pub(super) fn render_seam_rust(
     ctx.insert("seam_name".into(), m.name.clone().into());
     ctx.insert(
         "rust_type_imports".into(),
-        serde_json::json!(enumeration_lines(m, imports)),
+        serde_json::json!(type_lines(m, imports)),
     );
     ctx.insert("byte_strings".into(), serde_json::json!(byte_strings));
     ctx.insert("texts".into(), serde_json::json!(texts));
@@ -1062,13 +1141,33 @@ pub(super) fn render_seam_rust(
 /// document's name, since C has no namespace to put them in.
 pub(super) struct CNames {
     prefix: String,
+    /// The records the seam's operations may answer, by alias; empty until
+    /// [`Self::with_records`] reads them.
+    records: BTreeMap<String, ResultRecord>,
 }
 
 impl CNames {
     pub(super) fn of(m: &SeamModel) -> Self {
         Self {
             prefix: snake(&m.name),
+            records: BTreeMap::new(),
         }
+    }
+
+    /// These names, each record an operation answers named as the header of
+    /// its event schema, which the seam's header includes, names it (the
+    /// amendment in order step 5).
+    pub(super) fn with_records(self, imports: &[ImportContext]) -> Self {
+        Self {
+            records: result_records(imports),
+            ..self
+        }
+    }
+
+    /// The records the seam's operations may answer, by alias.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn records(&self) -> &BTreeMap<String, ResultRecord> {
+        &self.records
     }
 
     /// `<seam>`, the start of every name of the header.
@@ -1113,6 +1212,7 @@ impl CNames {
                 }
             }
             TypeOf::List { elem, max } => self.array(elem, max.max),
+            TypeOf::Record { alias } => record_type(&self.records, alias, Language::C11),
             other => unreachable!(
                 "a seam takes no `{other}`: its reader admits the bounded types alone \
                  (forge::seam::admits)"
@@ -1275,7 +1375,7 @@ pub(super) fn render_seam_c11(
         ));
     }
     let l = LangCtx::new(Language::C11, imports);
-    let names = CNames::of(m);
+    let names = CNames::of(m).with_records(imports);
     let p = &names.prefix;
     let impl_type = format!("{p}_t");
     let world_type = format!("{p}_world_t");
@@ -1468,7 +1568,7 @@ pub(super) fn render_seam_c11(
     ctx.insert("holds_bytes".into(), (!storages.is_empty()).into());
     ctx.insert(
         "c_type_includes".into(),
-        serde_json::json!(enumeration_lines(m, imports)),
+        serde_json::json!(type_lines(m, imports)),
     );
     ctx.insert(
         "bytes_defs".into(),

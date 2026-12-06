@@ -16,7 +16,7 @@ use crate::forge::model::{
     SeamFailure, SeamField, SeamHandle, SeamInit, SeamLiteral, SeamModel, SeamOperation, SeamParam,
     SeamType, SeamWorld, SCE_NAMESPACE,
 };
-use crate::forge::seam::{admits, HANDLE_TYPES, RESERVED, VALUE_TYPES};
+use crate::forge::seam::{admits, HANDLE_TYPES, RECORD_RESULT, RESERVED, VALUE_TYPES};
 use crate::forge::value_type::{is_parameter_name, TypeOf, ValueType};
 use crate::DocumentLabel;
 
@@ -37,6 +37,12 @@ enum Slot {
     /// A parameter or the result of a world call: a bounded value type, or a
     /// handle the world gives and takes back.
     WorldCall,
+    /// The result of an operation: a bounded value type, or a record of
+    /// fields of the scalar ones, an outcome and the value it answers with
+    /// (docs/adr/0170, D1, "a record of both"; the amendment in order step
+    /// 5). Its fields are judged where the imports are read
+    /// ([`crate::forge::seam::check`]).
+    OperationResult,
 }
 
 /// The names one scope of a seam's contract reads, each with what holds it,
@@ -499,6 +505,7 @@ fn read_type(
         let handles: &[&str] = match slot {
             Slot::Value => &[],
             Slot::WorldCall => HANDLE_TYPES,
+            Slot::OperationResult => &[RECORD_RESULT],
         };
         VALUE_TYPES
             .iter()
@@ -553,7 +560,8 @@ fn read_type(
     }
     let written = read_resolved_type(node, doc, element, attr, &text, OptionalElems::Scalar)?;
     let ty = written.bounded().map_err(|_| refused())?;
-    if !admits(&ty) {
+    let record = slot == Slot::OperationResult && matches!(ty, TypeOf::Record { .. });
+    if !record && !admits(&ty) {
         return Err(refused());
     }
     Ok(SeamType::Value(ty))
@@ -759,7 +767,7 @@ fn read_operation(
     let owner = format!("the operation '{name}'");
     let mut scope = state_scope.clone();
     let params = read_params(node, doc, &owner, Slot::Value, &[], &mut scope)?;
-    let result = read_result(node, doc, &element, Slot::Value, &[])?;
+    let result = read_result(node, doc, &element, Slot::OperationResult, &[])?;
     let fails = read_fails(node, doc, &element, result.as_ref())?;
     let mut returns_within_us = None;
     for child in sce_children(node, "returns") {

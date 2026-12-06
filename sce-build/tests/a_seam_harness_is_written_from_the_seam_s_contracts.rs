@@ -23,6 +23,10 @@
 //!   length of a value of the seam.
 //! - A name of the harness that a name of the seam's unit or a parameter would
 //!   take is refused by name.
+//! - An operation that answers a record (the fixture `answer`, docs/adr/0170,
+//!   the amendment in order step 5) is held to a postcondition that reads the
+//!   record field by field, and each variant of each enumerated field of it is
+//!   covered.
 //! - Above a seam (the fixture `transport`, over `link_tx`), the world holds
 //!   the checked caller of the seam below over a stub that answers each of its
 //!   operations within its contract, starts it as its init leaves it, and the
@@ -477,4 +481,45 @@ fn the_harness_above_holds_the_frame_below_at_the_bound_the_deployment_gives() {
             "`{numbered}` under frame_max=2048:\n{written}"
         );
     }
+}
+
+/// An operation that answers a record is held to its postcondition read field
+/// by field, `result.<field>`, and each variant of the record's enumerated
+/// field is covered, as each variant of an enumerated result is. Turns red if
+/// the harness reads the result whole (`Shape::of_result` in
+/// `seam_contract`), or covers no variant of a record's field (the record
+/// arm of the covers in `render_seam_harness_rust`).
+#[test]
+fn an_operation_that_answers_a_record_is_held_and_covered_field_by_field() {
+    let (dir, path) = probe(
+        "tally",
+        r#"  <sce:import kind="event-schema" src="answer.scxml" as="answer"/>
+  <sce:state>
+    <sce:field name="count" type="uint32" initial="0"/>
+  </sce:state>
+  <sce:operation name="tally" result="record:answer">
+    <sce:ensure cond="result.count &lt;= 9"/>
+  </sce:operation>"#,
+    );
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/answer.scxml"),
+        dir.path().join("answer.scxml"),
+    )
+    .expect("copy the record");
+    let written = harness(
+        &path,
+        &target("tally", "Tally", BodyFields::Named(vec!["count".into()]), 0),
+    )
+    .unwrap_or_else(|why| panic!("{why}"));
+    holds(
+        &written,
+        &[
+            "fn operation_tally() {",
+            "    assert!(((result.count as i128) <= 9i128), ",
+            "    kani::cover!(result.outcome == tx_result::TxResult::Sent, \
+             \"tally answers `outcome` `sent`\");",
+            "    kani::cover!(result.outcome == tx_result::TxResult::Dropped, \
+             \"tally answers `outcome` `dropped`\");",
+        ],
+    );
 }

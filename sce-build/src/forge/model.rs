@@ -9674,6 +9674,16 @@ impl SeamType {
             _ => None,
         }
     }
+
+    /// The alias of the record a value of this type is, when it is
+    /// `record:<alias>`, which an operation's result alone may be
+    /// (docs/adr/0170, the amendment in order step 5).
+    pub fn record_alias(&self) -> Option<&str> {
+        match self.value()? {
+            crate::forge::value_type::ValueType::Record { alias } => Some(alias),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for SeamType {
