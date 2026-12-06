@@ -37,7 +37,8 @@ use sce_build::{
     conformance::{self, Manifest},
     emit_model_artifacts,
     generator::Language,
-    load_forge_source, DocumentLabel, ForgeCompileOptions, ModelEmitOptions,
+    host_processor_analyzer, load_forge_source, DocumentLabel, ForgeCompileOptions,
+    ModelEmitOptions,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -704,6 +705,11 @@ fn generate_statechart_module(name: &str, dir: &Path, template_dir: &Path, out_d
         .parse_file(document)
         .unwrap_or_else(|e| panic!("parse {document}: {e:?}"));
     analyzer::analyze(&mut model, document);
+    // The host surfaces as every entry point declares them: none of the host's
+    // own, so what is served is what SCE serves with no declaration, a dial of a
+    // link among them (docs/adr/0111, D1).
+    host_processor_analyzer::declare_host_surfaces(&mut model, &[], &[])
+        .unwrap_or_else(|e| panic!("declare the host surfaces of {document}: {e}"));
     let output = emit_model_artifacts(
         &model,
         template_dir,

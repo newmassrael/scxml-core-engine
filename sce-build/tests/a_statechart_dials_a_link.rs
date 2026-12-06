@@ -556,3 +556,47 @@ fn a_lane_whose_machine_keeps_no_link_table_refuses_the_import_by_name() {
         .collect();
     assert_eq!(serving, vec![Language::Rust, Language::C11]);
 }
+
+/// A lane that keeps the table refuses a dial no entry point declared served,
+/// by its id: written as it stands, the machine would start no dial and hand
+/// its dialer nothing. Declaring the host surfaces, with nothing of the host's
+/// own, serves every dial the document asks for.
+#[test]
+fn a_dial_the_host_surfaces_do_not_serve_is_refused_by_its_id() {
+    use sce_build::forge::error::GenerateError;
+    let mut m = dialer();
+    let templates = templates();
+    for (lane, refused) in [
+        (
+            "rust",
+            sce_build::generator::generate(&m, &templates, false).err(),
+        ),
+        (
+            "c11",
+            sce_build::generator::generate_c11(&m, &templates, "link_events_dialer", None).err(),
+        ),
+    ] {
+        match refused {
+            Some(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
+                detail.contains("id=\"dial\"") && detail.contains("a dial no host serves"),
+                "{lane}: {detail}"
+            ),
+            other => panic!("{lane} refuses the dial no host serves, not {other:?}"),
+        }
+    }
+    sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
+        .expect("nothing of the host's own is declared");
+    let served: Vec<(&str, bool)> = m
+        .link_dials()
+        .map(|(info, _)| (info.base.invoke_id.as_str(), info.host_served))
+        .collect();
+    assert_eq!(
+        served,
+        vec![
+            ("dial", true),
+            ("first", true),
+            ("second", true),
+            ("unheeded", true)
+        ]
+    );
+}
