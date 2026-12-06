@@ -31,7 +31,7 @@ use super::seam_interface::{refused, snake, variant, Scope};
 use super::*;
 use crate::forge::contract::{fields_in, AtOld, OLD, RESULT};
 use crate::forge::expr::{dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
-use crate::forge::seam::{SLICE, WORLD};
+use crate::forge::seam::{ResultRecord, SLICE, WORLD};
 use crate::forge::value_type::{TypeOf, ValueType};
 
 /// The name a contract measures a byte string by, `len(b)`.
@@ -121,6 +121,18 @@ pub(super) enum Shape {
     Text,
     List(Box<Shape>),
     Handle,
+    /// A record an operation answers (docs/adr/0170, the amendment in order
+    /// step 5), which a contract reads field by field and never whole.
+    Record(Vec<RecordField>),
+}
+
+/// A field of a record an operation answers, as a contract reads it: its id,
+/// the identifier the language's record names it by, and its shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RecordField {
+    name: String,
+    ident: String,
+    shape: Shape,
 }
 
 impl Shape {
@@ -146,6 +158,37 @@ impl Shape {
         }
     }
 
+    /// The shape of an operation's result `ty`, a record read from
+    /// `records` with each field named as `language`'s record names it
+    /// (docs/adr/0170, the amendment in order step 5), every other type as
+    /// [`Self::of`] reads it.
+    pub(super) fn of_result(
+        ty: &SeamType,
+        records: &BTreeMap<String, ResultRecord>,
+        language: crate::generator::Language,
+    ) -> Self {
+        let Some(alias) = ty.record_alias() else {
+            return Shape::of(ty);
+        };
+        let Some(record) = records.get(alias) else {
+            unreachable!(
+                "the record `{alias}` an operation answers is read where the seam is checked \
+                 (forge::seam::check)"
+            )
+        };
+        Shape::Record(
+            record
+                .fields
+                .iter()
+                .map(|(name, ty)| RecordField {
+                    name: name.clone(),
+                    ident: event_schema_field_ident(name, language),
+                    shape: Shape::of_value(ty),
+                })
+                .collect(),
+        )
+    }
+
     /// The place `place` read as a value of this shape in `dialect`: in Rust a
     /// text as its UTF-8 bytes, and in C11 as the bytes before its terminator,
     /// so that it is measured, sliced and compared as the contract module
@@ -161,7 +204,8 @@ impl Shape {
             (Shape::Bool | Shape::Enum, _) | (Shape::List(_) | Shape::Handle, Dialect::Rust) => {
                 Some(place)
             }
-            (Shape::Bytes | Shape::Text | Shape::List(_) | Shape::Handle, Dialect::Verus) => None,
+            (Shape::Bytes | Shape::Text | Shape::List(_) | Shape::Handle, Dialect::Verus)
+            | (Shape::Record(_), Dialect::Rust | Dialect::Verus) => None,
         }
     }
 
@@ -174,7 +218,7 @@ impl Shape {
             Shape::Int => format!("((__int128)({place}))"),
             Shape::Bytes => format!("{C_VIEW}(({place}).data, ({place}).len)"),
             Shape::Text => c_text_view(&place),
-            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle => place,
+            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle | Shape::Record(_) => place,
         }
     }
 }
@@ -199,6 +243,23 @@ fn c_equal(shape: &Shape, a: &str, b: &str, depth: usize) -> String {
             )
         }
         Shape::Bool | Shape::Int | Shape::Enum | Shape::Handle => format!("({a} == {b})"),
+        // C compares no two structs by `==`: a record is equal where each
+        // field is.
+        Shape::Record(fields) => {
+            let each: Vec<String> = fields
+                .iter()
+                .map(|f| {
+                    let left = f.shape.read_c11(format!("({a}).{}", f.ident));
+                    let right = f.shape.read_c11(format!("({b}).{}", f.ident));
+                    c_equal(&f.shape, &left, &right, depth)
+                })
+                .collect();
+            if each.is_empty() {
+                "true".to_string()
+            } else {
+                format!("({})", each.join(" && "))
+            }
+        }
     }
 }
 
@@ -432,6 +493,11 @@ impl<'t> Translator<'t> {
                 (None, _) => Err(self.untranslated(node, cond, "a number that is no integer")),
             },
             ExprKind::Ident(name) if name == RESULT => match &reading.result {
+                Some(Shape::Record(_)) => Err(self.untranslated(
+                    node,
+                    cond,
+                    "a record whole, which a contract reads field by field",
+                )),
                 Some(shape) => Ok(Term {
                     code: self.read(shape, RESULT.to_string(), node, cond)?,
                     shape: shape.clone(),
@@ -487,6 +553,30 @@ impl<'t> Translator<'t> {
                         ),
                         None => Err(self.untranslated(node, cond, &format!("`world.{path}`"))),
                     };
+                }
+                // A field of a record the operation answers, `result.<field>`
+                // (the amendment in order step 5).
+                if let (ExprKind::Ident(name), Some(Shape::Record(fields))) =
+                    (&object.kind, &reading.result)
+                {
+                    if name == RESULT {
+                        let Some(field) = fields.iter().find(|f| f.name == *property) else {
+                            return Err(self.untranslated(
+                                node,
+                                cond,
+                                &format!("the field `{property}` of the result"),
+                            ));
+                        };
+                        return Ok(Term {
+                            code: self.read(
+                                &field.shape,
+                                format!("{RESULT}.{}", field.ident),
+                                node,
+                                cond,
+                            )?,
+                            shape: field.shape.clone(),
+                        });
+                    }
                 }
                 match &object.kind {
                     ExprKind::Ident(alias) if self.enums.contains(alias) => Ok(Term {

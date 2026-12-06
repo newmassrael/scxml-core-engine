@@ -99,6 +99,7 @@ fn kind(shape: &Shape) -> &'static str {
         Shape::Text => "a text",
         Shape::List(_) => "a fixed array",
         Shape::Handle => "a handle",
+        Shape::Record(_) => "a record",
     }
 }
 
@@ -111,6 +112,17 @@ fn spec_type(
     ty: &SeamType,
     what: &str,
 ) -> Result<String, ForgeError> {
+    // A record is read from the seam's imports, which the specification does
+    // not read: refused before its shape is asked.
+    if ty.record_alias().is_some() {
+        return Err(refused(
+            m,
+            format!(
+                "{what} is a record, and a pure seam's Verus specification holds the truth values \
+                 and the fixed-width integers alone"
+            ),
+        ));
+    }
     match Shape::of(ty) {
         Shape::Bool | Shape::Int => Ok(names.slot(l, ty)),
         other => Err(refused(

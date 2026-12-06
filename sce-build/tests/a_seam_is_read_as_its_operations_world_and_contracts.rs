@@ -31,6 +31,11 @@
 //! - A seam above another reads the seam below as world state, a field the
 //!   seam below does not declare is no member of it, and seams below one
 //!   another in a cycle are refused (`validation/seam-below-cycle`).
+//! - An operation answers a record (docs/adr/0170, D1, "a record of both";
+//!   the amendment in order step 5) its postcondition reads field by field: a
+//!   record anywhere else, one no import names, a field that is no scalar of a
+//!   seam, a field of an enumeration the seam does not import by the record's
+//!   alias, and a field the record does not declare are each refused.
 //!
 //! Every document is run through the binary an author's goes through, with
 //! no backend named: the rules are judged before a backend is chosen, and a
@@ -951,4 +956,139 @@ fn seams_below_one_another_in_a_cycle_are_refused() {
         message.contains("upper.scxml") && message.contains("lower.scxml"),
         "{record}"
     );
+}
+
+/// The record an operation answers in the cases below, `answer.scxml`: an
+/// outcome of `sce:std/link/tx_result` imported as `alias`, and a count,
+/// with `extra` fields beside them.
+fn answer(alias: &str, extra: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="answer" sce:event-name="seam.answer">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="{alias}"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:{alias}" sce:direction="in"/>
+    <data id="count" sce:type="uint32" sce:direction="in"/>
+{extra}
+  </datamodel>
+</scxml>
+"#
+    )
+}
+
+/// A seam whose operation answers `answer`, its postcondition reading the
+/// record field by field: the outcome decides what the state becomes, and the
+/// count is the state after.
+const ANSWERS_A_RECORD: &str = r#"  <sce:import kind="event-schema" src="answer.scxml" as="answer"/>
+  <sce:state>
+    <sce:field name="count" type="uint32" initial="0"/>
+  </sce:state>
+  <sce:operation name="tally" result="record:answer">
+    <sce:require cond="count &lt; 100"/>
+    <sce:ensure cond="result.outcome === tx_result.sent ? count === old(count) + 1 : count === old(count)"/>
+    <sce:ensure cond="result.count === count"/>
+  </sce:operation>"#;
+
+/// Write the seam `name` of `body` and the record `record` as
+/// `answer.scxml` beside it into `dir`.
+fn with_answer(dir: &Path, name: &str, body: &str, record: &str) {
+    std::fs::write(dir.join("answer.scxml"), record).expect("write the record");
+    std::fs::write(dir.join(format!("{name}.scxml")), seam(name, body)).expect("write the seam");
+}
+
+/// An operation answers a record, and its postcondition reads the record's
+/// fields as `result.<field>`, each of its type: an enumeration's variant
+/// compared with its variant, a count with a count. Turns red if the reader
+/// refuses a record at an operation's result (`Slot::OperationResult`), or if
+/// the contract's scope holds no field of it (`Scope::result_fields` in
+/// `forge::seam`).
+#[test]
+fn an_operation_answers_a_record_its_postcondition_reads_field_by_field() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    with_answer(
+        dir.path(),
+        "tally",
+        ANSWERS_A_RECORD,
+        &answer("tx_result", ""),
+    );
+    let output = check(dir.path(), "tally.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Each place a record is not taken is refused by its rule: a parameter of a
+/// record (a record answers, it is not passed), a result whose alias no
+/// event-schema import names, a record of a field no scalar of a seam is, a
+/// record whose enumeration the seam imports by another alias than the
+/// record's, and a postcondition that reads a field the record does not
+/// declare. Turns red if any of them is accepted, or refused by another rule
+/// (`check_records` and `check_contracts` in `forge::seam`).
+#[test]
+fn a_record_is_refused_where_a_seam_does_not_take_one() {
+    struct RecordCase {
+        name: &'static str,
+        body: String,
+        record: String,
+        code: &'static str,
+    }
+    let cases = [
+        RecordCase {
+            name: "record_param",
+            body: r#"  <sce:import kind="event-schema" src="answer.scxml" as="answer"/>
+  <sce:operation name="tally">
+    <sce:param name="given" type="record:answer"/>
+  </sce:operation>"#
+                .to_string(),
+            record: answer("tx_result", ""),
+            code: "validation/seam-type-unbounded",
+        },
+        RecordCase {
+            name: "record_unimported",
+            body: r#"  <sce:operation name="tally" result="record:answer"/>"#.to_string(),
+            record: answer("tx_result", ""),
+            code: "validation/invalid-attribute",
+        },
+        RecordCase {
+            name: "record_of_a_text",
+            body: ANSWERS_A_RECORD.to_string(),
+            record: answer(
+                "tx_result",
+                r#"    <data id="label" sce:type="string[8]" sce:direction="in"/>"#,
+            ),
+            code: "validation/attribute-rule-violated",
+        },
+        RecordCase {
+            name: "record_of_another_alias",
+            body: ANSWERS_A_RECORD.to_string(),
+            record: answer("sent_or_dropped", ""),
+            code: "validation/attribute-rule-violated",
+        },
+        RecordCase {
+            name: "record_field_undeclared",
+            body: ANSWERS_A_RECORD.replace("result.count === count", "result.total === count"),
+            record: answer("tx_result", ""),
+            code: "expression/unknown-member",
+        },
+    ];
+    let mut failures = Vec::new();
+    for case in &cases {
+        let dir = tempfile::tempdir().expect("tempdir");
+        with_answer(dir.path(), case.name, &case.body, &case.record);
+        match refusal(dir.path(), &format!("{}.scxml", case.name)) {
+            Ok((_, record)) => {
+                if record["code"] != case.code {
+                    failures.push(format!(
+                        "{}: {}, want {}: {record}",
+                        case.name, record["code"], case.code
+                    ));
+                }
+            }
+            Err(why) => failures.push(format!("{}: {why}", case.name)),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -48,7 +48,7 @@ use crate::forge::expr;
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::model::{
     AlgorithmConstType, AlgorithmStmt, AlgorithmValueType, CodecModel, CodecVariant, Cycle,
-    ForgeDocument, ForgeField, ForgeImport, SceType,
+    ForgeDocument, ForgeField, ForgeImport, ForgeKind, SceType, SeamType,
 };
 
 /// The aliases of `imports` that `document` or its `cycles` name.
@@ -66,7 +66,27 @@ pub(crate) fn named_aliases(
     cycles: &[Cycle],
     imports: &[ForgeImport],
 ) -> Result<BTreeSet<String>, ForgeError> {
-    let names = names_of(document, cycles, None)?;
+    let mut names = names_of(document, cycles, None)?;
+    // A record an operation of a seam answers holds fields of enumerations
+    // the seam imports by the record's own aliases (docs/adr/0170, the
+    // amendment in order step 5), which the record's document names and this
+    // walk does not read: every enumeration such a seam imports is named. The
+    // seam's units still write a line only for an enumeration its types name.
+    if let ForgeDocument::Seam(m) = document {
+        if m.operations.iter().any(|op| {
+            op.result
+                .as_ref()
+                .and_then(SeamType::record_alias)
+                .is_some()
+        }) {
+            names.extend(
+                imports
+                    .iter()
+                    .filter(|imp| imp.kind == ForgeKind::Enum)
+                    .map(|imp| imp.alias.clone()),
+            );
+        }
+    }
     Ok(imports
         .iter()
         .filter(|imp| names.contains(imp.alias.as_str()))

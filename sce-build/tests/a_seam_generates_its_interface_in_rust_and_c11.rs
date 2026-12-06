@@ -27,6 +27,9 @@
 //! - A seam above another (the fixture `transport`, over `link_tx`) holds
 //!   the checked caller of the seam below in its world, by the import's alias,
 //!   and C11, which has no checked call, refuses it by name.
+//! - A record an operation answers (the fixture `answer`, docs/adr/0170, the
+//!   amendment in order step 5) is the payload of its event schema, brought
+//!   in by its import's line, and the caller reads it field by field.
 
 use std::path::{Path, PathBuf};
 
@@ -644,6 +647,48 @@ fn a_numbered_bound_and_a_named_one_of_one_number_are_two_names_of_one_buffer() 
         "typedef sce_static_bytes_16_t probe_bytes_frame_max_t;",
         "TxResult_t probe_put(probe_t *self, probe_world_t *world, \
          const sce_static_bytes_16_t *head, const probe_bytes_frame_max_t *frame);",
+    ] {
+        assert!(c11.contains(line), "missing `{line}` in:\n{c11}");
+    }
+}
+
+/// A record an operation answers (docs/adr/0170, D1, "a record of both"; the
+/// amendment in order step 5) is the payload type its event schema's unit
+/// declares, brought in by the import's line beside the enumerations', in Rust
+/// and in C11, and the checked caller reads a clause over it field by field.
+/// Turns red if the parser refuses a record at an operation's result
+/// (`Slot::OperationResult` in `forge::parser::seam::read_type`), if a unit
+/// spells it other than as its schema's payload (`record_type` in
+/// `seam_interface`), if the record's line is left out (`type_lines`), or if
+/// `result.count` is not read as the field of the record (`Translator::term`).
+#[test]
+fn a_record_an_operation_answers_is_its_schema_s_payload_in_both_languages() {
+    let body = r#"  <sce:import kind="event-schema" src="answer.scxml" as="answer"/>
+  <sce:state>
+    <sce:field name="count" type="uint32" initial="0"/>
+  </sce:state>
+  <sce:operation name="tally" result="record:answer">
+    <sce:ensure cond="result.count &lt;= 9"/>
+    <sce:ensure cond="result.outcome === tx_result.sent ? count === old(count) + 1 : count === old(count)"/>
+  </sce:operation>"#;
+    let rust = probe(body, Language::Rust).unwrap_or_else(|why| panic!("{why}"));
+    for line in [
+        "use super::answer;",
+        "fn tally(&mut self, world: &mut W) -> answer::AnswerPayload;",
+        "fn tally(&mut self) -> Result<answer::AnswerPayload, ProbeFault>;",
+        "if !((result.count as i128) <= 9i128) {",
+        "clause: \"ensures result.count <= 9\",",
+    ] {
+        assert!(rust.contains(line), "missing `{line}` in:\n{rust}");
+    }
+    assert!(
+        !rust.contains("clause: \"ensures result.outcome"),
+        "a clause over the abstract state is checked at the call:\n{rust}"
+    );
+    let c11 = probe(body, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    for line in [
+        "#include \"answer.h\"",
+        "AnswerPayload_t probe_tally(probe_t *self, probe_world_t *world);",
     ] {
         assert!(c11.contains(line), "missing `{line}` in:\n{c11}");
     }

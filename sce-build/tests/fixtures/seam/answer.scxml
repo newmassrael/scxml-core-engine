@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A record an operation of a seam answers (docs/adr/0170, D1, "a record of
+  both"; the amendment in order step 5): an outcome of sce:std/link/tx_result,
+  imported by the alias the seams of the tests import it by, and a count.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="answer"
+       sce:event-name="seam.answer">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:tx_result" sce:direction="in"/>
+    <data id="count" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>
