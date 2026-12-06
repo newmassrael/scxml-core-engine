@@ -7,7 +7,8 @@
     "workflows": ["forge-conformance.yml"],
     "runner_workflow": True,
     # The runs of the door of host handles `tests/forge_link_events.rs` holds
-    # its trace to are read from docs/formal/traces at test time.
+    # its trace to, and the run of a link table `tests/forge_link_dials.rs`
+    # holds its own to, are read from docs/formal/traces at test time.
     "extra": ["backends/rust/**", "tools/ci-images/host/**", "docs/formal/traces/**"],
     # The host image (ADR 0145, family `host`): the toolchains of the arm and
     # the packages the generator links against, the same wherever the gate
