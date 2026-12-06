@@ -71,8 +71,9 @@ fn houdini_manifest() -> PathBuf {
 
 /// The Houdini fixture is declared whole: its entry names candidates the
 /// module defines, the actions of its Next, a subset in the candidates'
-/// order, and a run without Same that records a strict part of the rest.
-/// Turns red if the judge of the declaration refuses an entry it can run.
+/// order, and a run without Same that records a strict part of the rest; and
+/// the theorem that rests on its subset. Turns red if the judge of the
+/// declaration refuses an entry it can run, or a theorem on a recorded subset.
 #[test]
 fn the_houdini_fixture_is_declared_whole() {
     let manifest = houdini_manifest();
@@ -174,8 +175,8 @@ fn the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate() {
     assert_eq!(status, Some(0), "{printed}");
     assert!(
         printed.contains(
-            "4 of 7 candidate(s) inductive at Counter.cfg, the fixed point in 3 round(s); \
-             without Same, 2 of the rest"
+            "5 of 8 candidate(s) inductive at Counter.cfg, the fixed point in 3 round(s); \
+             without Same, 3 of the rest"
         ),
         "{printed}"
     );
@@ -514,6 +515,151 @@ fn the_imports_fixture_refines_the_service_it_imports() {
     let (status, printed) = models_run(&consumer, false);
     assert_eq!(status, Some(0), "{printed}");
     let _ = std::fs::remove_dir_all(&unrecorded);
+}
+
+/// The Houdini fixture's theorem is written from the record: the base defines
+/// the type invariant and the invariant from the recorded subset, and the
+/// module of the constants assumes those of the record's configuration.
+/// Turns red if the skeleton copies no record, states the invariant of
+/// another subset, or leaves the constants out of what a proof cites.
+#[test]
+fn the_houdini_fixtures_theorem_is_written_from_the_record() {
+    let fixture = houdini_manifest();
+    let manifest = fixture_copy(
+        fixture.parent().expect("its directory"),
+        "houdini-emit",
+        &[],
+    );
+    let home = empty_home("houdini-emit");
+    let into = home.join("skeleton");
+    let ran = theorems(
+        &[
+            "--manifest",
+            shown(&manifest),
+            "--emit-skeleton",
+            shown(&into),
+        ],
+        &home,
+    );
+    assert_eq!(ran.status, Some(0), "{} {:?}", ran.stderr, ran.record);
+    assert!(
+        ran.stdout.contains("wrote CounterProof: 5 module(s)"),
+        "{}",
+        ran.stdout
+    );
+    let base = std::fs::read_to_string(into.join("CounterProofBase.tla")).expect("the base");
+    assert!(
+        base.contains(
+            "EXTENDS Counter, CounterProofConstants, CounterAssumptions, TLAPS\n\n\
+             \\* The subset Houdini records at Counter.cfg: the parts of the type\n\
+             \\* invariant, then the invariant's.\n\
+             TypeOK == /\\ Typed\n\
+             Inv == /\\ TypeOK\n       /\\ Same\n       /\\ XAtLeastZero\n       \
+             /\\ XAtMostThree\n       /\\ YAtMostThree\n"
+        ),
+        "{base}"
+    );
+    let constants = std::fs::read_to_string(into.join("CounterProofConstants.tla"))
+        .expect("the module of the constants");
+    assert!(
+        constants.contains("ASSUME CounterProofConfigured == /\\ Bounded = TRUE\n====\n"),
+        "{constants}"
+    );
+    let step = std::fs::read_to_string(into.join("CounterProofStepUp.tla")).expect("a step");
+    assert!(
+        step.contains("<1> USE CounterProofConfigured, Assumptions DEF TypeOK, Typed, Inv\n"),
+        "{step}"
+    );
+    let without = std::fs::read_to_string(
+        into.join("CounterProofWithoutSame")
+            .join("CounterProofBase.tla"),
+    )
+    .expect("the base of the run without Same");
+    assert!(
+        without.contains("InvWithoutSame == /\\ TypeOK\n                  /\\ XAtLeastZero\n"),
+        "{without}"
+    );
+}
+
+/// The Houdini fixture with no subset recorded. Turns red if a theorem may
+/// rest on a subset the manifest does not record, so that what tlapm proves
+/// is no record the judge of models holds to the fixed point.
+#[test]
+fn a_theorem_on_an_unrecorded_subset_is_refused_with_exit_1() {
+    let fixture = houdini_manifest();
+    let manifest = fixture_copy(
+        fixture.parent().expect("its directory"),
+        "houdini-unrecorded",
+        &[(
+            "models.json",
+            "          \"subset\": [\n            \"Typed\",\n            \"Same\",\n            \
+             \"XAtLeastZero\",\n            \"XAtMostThree\",\n            \"YAtMostThree\"\n          \
+             ],\n",
+            "",
+        )],
+    );
+    let home = empty_home("houdini-unrecorded");
+    let into = home.join("skeleton");
+    theorems(
+        &[
+            "--manifest",
+            shown(&manifest),
+            "--emit-skeleton",
+            shown(&into),
+        ],
+        &home,
+    )
+    .refused(
+        1,
+        "formal/declaration",
+        "CounterProof: rests on the subset Houdini finds at Counter.cfg, which the manifest \
+         records none of: run formal models --record and read the diff",
+    );
+    assert!(!into.exists(), "no skeleton is written of no record");
+}
+
+/// The Houdini fixture's theorem is proved by the pinned TLAPS at the
+/// constants of Counter.cfg, its count recorded, and Same is needed: the run
+/// without it leaves the cell of YAtMostThree under Up unproved, as Houdini's
+/// run without Same loses YAtMostThree. Turns red if the skeleton of a record
+/// does not prove its invariant, or proves it without the part the record
+/// needs.
+#[test]
+#[ignore = "needs the pinned TLAPS and Apalache's modules: sce-codegen formal install"]
+fn the_houdini_fixtures_theorem_is_proved_and_needs_same() {
+    let _ = pinned_tlaps();
+    let fixture = houdini_manifest();
+    let manifest = fixture_copy(
+        fixture.parent().expect("its directory"),
+        "houdini-proved",
+        &[],
+    );
+    let home = empty_home("houdini-proved-cache");
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .args([
+            "formal",
+            "theorems",
+            "--manifest",
+            shown(&manifest),
+            "--record",
+        ])
+        .env("SCE_DISCHARGE_CACHE", &home)
+        .output()
+        .expect("sce-codegen runs");
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(ran.status.code(), Some(0), "{printed}");
+    assert!(printed.contains("unproved, as they must be"), "{printed}");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).expect("the manifest"))
+            .expect("json");
+    let count = written["models"][0]["theorems"][0]["obligations"]
+        .as_u64()
+        .expect("a count");
+    assert!(count > 0, "{printed}");
 }
 
 #[test]

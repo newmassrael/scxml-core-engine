@@ -1,6 +1,6 @@
 ---- MODULE Counter ----
 (* A model whose candidate invariants Houdini judges (docs/adr/0156, D9):     *)
-(* the largest inductive subset of seven candidates, which the manifest       *)
+(* the largest inductive subset of eight candidates, which the manifest       *)
 (* records, and the run without Same, which takes YAtMostThree with it: y     *)
 (* stays at most 3 because it stays equal to x, which the guard bounds.       *)
 (*                                                                            *)
@@ -37,7 +37,11 @@ Spec == Init /\ [][Next]_vars
 \* conjoined with the candidates assumed: it narrows nothing.
 AnyState == x = Gen(1) /\ y = Gen(1)
 
-\* The candidates, in the order the subset is written in.
+\* The candidates, in the order the subset is written in. Typed gives each
+\* variable its type: the type invariant of the theorem that rests on the
+\* subset, which every cell of its proof expands.
+Typed == x \in Int /\ y \in Int
+
 Same == x = y
 
 XAtLeastZero == x >= 0

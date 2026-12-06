@@ -27,6 +27,7 @@
           "types": "AnyState",
           "actions": [{"name": "Up"}, {"name": "Reset"}],
           "candidates": [
+            "Typed",
             "Same",
             "XAtLeastZero",
             "XAtMostThree",
@@ -37,6 +38,7 @@
           ],
           "properties": ["YAtMostThree"],
           "subset": [
+            "Typed",
             "Same",
             "XAtLeastZero",
             "XAtMostThree",
@@ -46,11 +48,30 @@
             {
               "without": "Same",
               "subset": [
+                "Typed",
                 "XAtLeastZero",
                 "XAtMostThree"
               ]
             }
           ]
+        }
+      ],
+      "theorems": [
+        {
+          "module": "CounterProof",
+          "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+          "invariant": {"name": "Inv", "houdini": "Counter.cfg"},
+          "type_invariant": {"name": "TypeOK", "parts": ["Typed"]},
+          "actions": [{"name": "Up"}, {"name": "Reset"}],
+          "assumptions": {"module": "CounterAssumptions", "facts": ["Assumptions"]},
+          "implies": ["YAtMostThree"],
+          "hints": {
+            "actions": {
+              "Up": {"parts": {"YAtMostThree": {"defs": ["Same"]}}}
+            }
+          },
+          "without": "Same",
+          "obligations": 0
         }
       ]
     }
