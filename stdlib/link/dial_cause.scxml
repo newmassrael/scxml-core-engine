@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/dial_cause.scxml - why a dial the machine asked for failed
+  (docs/adr/0111, D1), the `cause` of its dial_failed record
+  (sce:std/link/dial_failed.scxml):
+
+  - `unresolved`: the locator's name did not resolve;
+  - `unreachable`: no route to the peer, or no answer from it;
+  - `refused`: the peer refused the connection;
+  - `unsupported`: the host does not carry the locator's scheme or one of its
+    options;
+  - `invalidLocator`: the locator cannot be read;
+  - `resources`: the host lacked what a dial needs, a descriptor, memory or a
+    slot, the machine's link table having no free entry among them;
+  - `deadline`: the engine's, the invocation's _sce_deadline_ms passed;
+  - `other`: none of these.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="dial_cause" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="unresolved" value="0"/>
+      <sce:variant name="unreachable" value="1"/>
+      <sce:variant name="refused" value="2"/>
+      <sce:variant name="unsupported" value="3"/>
+      <sce:variant name="invalidLocator" value="4"/>
+      <sce:variant name="resources" value="5"/>
+      <sce:variant name="deadline" value="6"/>
+      <sce:variant name="other" value="7"/>
+    </data>
+  </datamodel>
+</scxml>

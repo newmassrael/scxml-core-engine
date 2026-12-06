@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/opened.scxml - the record an instance of a link carries into the
+  machine's link table (docs/adr/0111, D1): the data of the done.invoke of a
+  dial the machine asked for (<invoke type="sce:link-dial">), and of the
+  opened event a link declares (<sce:opened event="E"/>) for an instance the
+  host opened on its own. It is posted before any other event of the
+  instance.
+
+  `link` is the instance's handle (sce:std/collection/slot_index.scxml), of
+  the type link:<alias> of the link kind it is an instance of; `slot_length`
+  and `frame_limit` are the instance's limits at run time, each at most the
+  pool's build bounds; `streamed` says the transport is a byte stream, so the
+  link writes its length prefix into the headroom in front of a frame; and
+  `reliable` says the transport delivers what it accepts, in order and without
+  loss, or reports the link lost. Both are the instance's, as the host found
+  the transport it opened.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="opened"
+       sce:event-name="link.opened">
+  <sce:import kind="event-schema" src="sce:std/collection/slot_index.scxml" as="slot_index"/>
+  <datamodel>
+    <data id="link" sce:type="record:slot_index" sce:direction="in"/>
+    <data id="slot_length" sce:type="uint32" sce:direction="in"/>
+    <data id="frame_limit" sce:type="uint32" sce:direction="in"/>
+    <data id="streamed" sce:type="bool" sce:direction="in"/>
+    <data id="reliable" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

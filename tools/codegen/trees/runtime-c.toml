@@ -50,6 +50,13 @@ arguments = ["generate", "stdlib/link/{document}.scxml", "--language", "c", "--o
 place = "backends/c/runtime/seams/generated"
 keep = ["*.h"]
 
+# The index of an entry of a table, which the record of an instance's opening
+# (sce:std/link/opened.scxml) holds its handle in, and includes as its sibling.
+[[generation]]
+arguments = ["generate", "stdlib/collection/slot_index.scxml", "--language", "c", "--output-dir", "{out}"]
+place = "backends/c/runtime/seams/generated"
+keep = ["*.h"]
+
 # The outcome of a seam's init, which link_tx imports.
 [[generation]]
 arguments = ["generate", "stdlib/seam/init_outcome.scxml", "--language", "c", "--output-dir", "{out}"]
