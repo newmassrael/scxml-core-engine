@@ -163,6 +163,10 @@
           "description": "`<sce:lift text>` (docs/adr/0087, section 2.1): the name of the text the statement reads, a value of `string[N]`. The variable the statement writes the record to is [`Self::location`]. Empty on every other action.",
           "type": "string"
         },
+        "limit": {
+          "description": "`<sce:append limit>` (docs/adr/0157, D4): the integer expression an append's list is full at for this statement, evaluated once before it. Empty where the append names none, and the list is full at its bound, and on every other action.",
+          "type": "string"
+        },
         "location": {
           "type": "string"
         },
@@ -181,8 +185,12 @@
           "description": "`<sce:action released-by=\"op\">` (docs/adr/0038): the `<sce:action>` of the same machine that gives back what this `duty` took, performed on the `<onexit>` of the state whose `<onentry>` took it. Empty for a duty that lasts the machine's life and for a `notice`.",
           "type": "string"
         },
+        "on_full": {
+          "description": "`<sce:append on-full>` (docs/adr/0157, D4): what an append to a full list does, `refuse`, `drop-newest` or `evict-oldest`, as written. Empty where the append names none, which is `refuse`, and on every other action.",
+          "type": "string"
+        },
         "outcome": {
-          "description": "`<sce:put outcome>` and `<sce:remove outcome>` (docs/adr/0108, D4): the variable of the standard outcome enum the statement writes what it did to, a full map among it. Empty where the statement names none, and on every other action.",
+          "description": "`<sce:put outcome>` and `<sce:remove outcome>` (docs/adr/0108, D4): the variable of the standard outcome enum the statement writes what it did to, a full map among it; and `<sce:append outcome>` (docs/adr/0157, D4), the variable of `sce:std/collection/append_outcome.scxml` an append writes what it did to, a full, dropped or evicted append among it. Empty where the statement names none, and on every other action.",
           "type": "string"
         },
         "params": {
