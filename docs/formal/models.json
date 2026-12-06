@@ -2193,6 +2193,34 @@
       ]
     },
     {
+      "module": "IterationLaws",
+      "decision": "docs/adr/0179",
+      "parts": {
+        "InOrder": "TRUE",
+        "FromOne": "TRUE"
+      },
+      "no_progress": "it states the laws of the folds of the semantics, which take no step: every state is one choice of a sequence, a count and a start",
+      "runs": [
+        {
+          "config": "IterationLaws.cfg",
+          "expect": "holds",
+          "states": 720
+        },
+        {
+          "config": "IterationLaws_backwards.cfg",
+          "expect": "violates",
+          "invariant": "SeqFoldsAgree",
+          "without": "InOrder"
+        },
+        {
+          "config": "IterationLaws_from_zero.cfg",
+          "expect": "violates",
+          "invariant": "UpToFoldsAgree",
+          "without": "FromOne"
+        }
+      ]
+    },
+    {
       "module": "CheckedLaws",
       "decision": "docs/adr/0156",
       "parts": {
