@@ -866,6 +866,13 @@
        not carry), each `validation/seam-call`. -->
   <xs:attribute name="operation" type="xs:string"/>
 
+  <!-- docs/adr/0111, D1: on an `<invoke type="sce:link-dial">`, the alias of the
+       imported link the dial reaches an instance of. Global for the reason
+       `request` is. `xs:string`: the parser and the build own the refusals (on
+       an invoke of another type, a dial of none, of no id, of an alias no
+       `<sce:import kind="link">` names), each `validation/link-dial-invoke`. -->
+  <xs:attribute name="link" type="xs:string"/>
+
   <!-- docs/adr/0116, D3 and D4: the person behind an instance. `principal` on a
        statechart's `<scxml>` names the imported record schema the document reads
        the person as (`_x.principal`, `_x.quoted`), and on a `<transition>` takes

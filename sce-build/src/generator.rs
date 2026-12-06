@@ -2384,6 +2384,70 @@ fn reject_host_handles_in_unsupported_lang(
     ))
 }
 
+/// Whether `language`'s machine keeps the tables of the instances of the links
+/// it imports and serves the dials it asks for (docs/adr/0111, D1): the lanes
+/// whose runtime holds the table, Rust's `sce_rust_runtime::link_table` and
+/// C11's `sce/link_table.h`, and whose template writes the table's entries
+/// over it. A lane joins in the change that lands its table and the fixtures
+/// that drive it.
+pub fn serves_links(language: Language) -> bool {
+    matches!(language, Language::Rust | Language::C11)
+}
+
+/// Refuse, on a backend whose machine keeps no table of a link's instances, a
+/// document that imports a link (docs/adr/0111, D1). A machine that took a
+/// dial's completion as any other host-run completion would hold a handle no
+/// table minted, so the document is refused by the backend's name, at the
+/// first import.
+fn reject_links_in_unsupported_lang(
+    model: &SCXMLModel,
+    language: Language,
+) -> Result<(), GenerateError> {
+    // A dial of a document read without its imports names a link no table was
+    // made for, whatever the lane.
+    if model.link_kinds.is_empty() {
+        if let Some((info, dial)) = model.link_dials().next() {
+            return Err(GenerateError::unsupported_at(
+                format!(
+                    "<invoke type=\"{}\" id=\"{}\"> dials the link '{}', which was not read, so \
+                     the build has no table to mint its handle in: read the document with its \
+                     imports (docs/adr/0111, D1)",
+                    crate::forge::link_dial::LINK_DIAL_TYPE,
+                    info.base.invoke_id,
+                    dial.link
+                ),
+                info.base.source_location.clone(),
+            ));
+        }
+    }
+    if serves_links(language) {
+        return Ok(());
+    }
+    let Some(first) = model.link_kinds.first() else {
+        return Ok(());
+    };
+    Err(GenerateError::unsupported_at(
+        format!(
+            "<sce:import kind=\"link\" as=\"{}\"> in '{}' imports a link whose instances the \
+             machine keeps a table of, and the {} machine keeps no such table (docs/adr/0111, \
+             D1). Generate this machine with `--lang rust` or `--lang c11`, whose runtime \
+             keeps one.",
+            first.alias,
+            model.name,
+            language.canonical_name()
+        ),
+        first.line.map(|line| crate::forge::error::SourceLocation {
+            file: model
+                .source_location
+                .as_ref()
+                .map(|at| at.file.clone())
+                .unwrap_or_default(),
+            line: Some(line),
+            col: None,
+        }),
+    ))
+}
+
 /// The first `cond` that would reach a backend's constant-fold arm while
 /// not actually being constant.
 ///
@@ -3292,6 +3356,12 @@ impl<'m> CompiledPlan<'m> {
         if !model.host_handles.is_empty() {
             return None;
         }
+        // docs/adr/0111, D1: the link table is told of each event the machine
+        // takes and discards by the same run loop, and a restore closes its
+        // entries there.
+        if !model.link_kinds.is_empty() {
+            return None;
+        }
 
         let tables = DocumentTables::of(model).ok()?;
         let events = rust_numbered_events(model);
@@ -4018,6 +4088,7 @@ pub fn generate_rust_within(
     reject_static_datamodel_in_unsupported_lang(model, Language::Rust)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Rust)?;
     reject_host_handles_in_unsupported_lang(model, Language::Rust)?;
+    reject_links_in_unsupported_lang(model, Language::Rust)?;
     reject_principal_in_unsupported_lang(model, Language::Rust)?;
     reject_native_conditions_in_unsupported_lang(model, "Rust")?;
     reject_native_scripts_in_unsupported_lang(model, "Rust")?;
@@ -4502,6 +4573,7 @@ pub fn generate_with_templates(
     reject_static_datamodel_in_unsupported_lang(model, Language::Rust)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Rust)?;
     reject_host_handles_in_unsupported_lang(model, Language::Rust)?;
+    reject_links_in_unsupported_lang(model, Language::Rust)?;
     reject_principal_in_unsupported_lang(model, Language::Rust)?;
     reject_native_conditions_in_unsupported_lang(model, "Rust")?;
     reject_native_scripts_in_unsupported_lang(model, "Rust")?;
@@ -4928,6 +5000,16 @@ fn render_rust(
                 imported.alias
             )));
         }
+        // docs/adr/0111, D1: the table of a link's instances is kept by the
+        // engine's `std` profile, which runs the host-run invocations a dial
+        // is and writes the JSON of the records its events carry.
+        if let Some(kind) = model.link_kinds.first() {
+            return Err(GenerateError::unsupported(format!(
+                "<sce:import kind=\"link\" as=\"{}\">: a no_std Rust machine keeps no table of \
+                 a link's instances, which the runtime's std profile keeps (docs/adr/0111, D1)",
+                kind.alias
+            )));
+        }
     }
     let payload_events: std::collections::BTreeSet<String> = native
         .payload_events
@@ -5248,6 +5330,7 @@ fn render_cpp(
     reject_static_datamodel_in_unsupported_lang(model, Language::Cpp)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Cpp)?;
     reject_host_handles_in_unsupported_lang(model, Language::Cpp)?;
+    reject_links_in_unsupported_lang(model, Language::Cpp)?;
     reject_principal_in_unsupported_lang(model, Language::Cpp)?;
     reject_barrier_timeout_without_handler(model)?;
     reject_liveliness_without_handler(model)?;
@@ -5952,6 +6035,7 @@ fn render_c11(
     reject_static_datamodel_in_unsupported_lang(model, Language::C11)?;
     reject_instance_origins_in_unsupported_lang(model, Language::C11)?;
     reject_host_handles_in_unsupported_lang(model, Language::C11)?;
+    reject_links_in_unsupported_lang(model, Language::C11)?;
     reject_principal_in_unsupported_lang(model, Language::C11)?;
     // Neither host refusal here: the C11 backend carries
     // `sce_host_processor_registry_t` for §scxml-6.2.5 and
@@ -6422,6 +6506,7 @@ pub fn generate_kotlin_for_engine(
     reject_static_datamodel_in_unsupported_lang(model, Language::Kotlin)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Kotlin)?;
     reject_host_handles_in_unsupported_lang(model, Language::Kotlin)?;
+    reject_links_in_unsupported_lang(model, Language::Kotlin)?;
     reject_principal_in_unsupported_lang(model, Language::Kotlin)?;
     // Neither host refusal here: the Kotlin runtime carries
     // `StateMachineEngine.registerEventProcessor` for §scxml-6.2.5 and
@@ -6450,6 +6535,7 @@ pub fn generate_kotlin_with_templates(
     reject_static_datamodel_in_unsupported_lang(model, Language::Kotlin)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Kotlin)?;
     reject_host_handles_in_unsupported_lang(model, Language::Kotlin)?;
+    reject_links_in_unsupported_lang(model, Language::Kotlin)?;
     reject_principal_in_unsupported_lang(model, Language::Kotlin)?;
     // See `generate_kotlin` above: the Kotlin backend carries both host
     // registries.
@@ -6677,6 +6763,7 @@ pub fn generate_go_for_module(
     reject_static_datamodel_in_unsupported_lang(model, Language::Go)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Go)?;
     reject_host_handles_in_unsupported_lang(model, Language::Go)?;
+    reject_links_in_unsupported_lang(model, Language::Go)?;
     reject_principal_in_unsupported_lang(model, Language::Go)?;
     // Neither host refusal here any more: the Go runtime carries
     // `Engine.RegisterEventProcessor` for §scxml-6.2.5 and
@@ -6702,6 +6789,7 @@ pub fn generate_go_with_templates(
     reject_static_datamodel_in_unsupported_lang(model, Language::Go)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Go)?;
     reject_host_handles_in_unsupported_lang(model, Language::Go)?;
+    reject_links_in_unsupported_lang(model, Language::Go)?;
     reject_principal_in_unsupported_lang(model, Language::Go)?;
     // See `generate_go` above: the Go backend carries both host registries.
     reject_native_conditions_in_unsupported_lang(model, "Go")?;
@@ -6730,6 +6818,7 @@ pub fn generate_swift(model: &SCXMLModel, template_dir: &Path) -> Result<String,
     reject_static_datamodel_in_unsupported_lang(model, Language::Swift)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Swift)?;
     reject_host_handles_in_unsupported_lang(model, Language::Swift)?;
+    reject_links_in_unsupported_lang(model, Language::Swift)?;
     reject_principal_in_unsupported_lang(model, Language::Swift)?;
     reject_swift_unsupported_features(model)?;
     let mut env = new_env();
@@ -6748,6 +6837,7 @@ pub fn generate_swift_with_templates(
     reject_static_datamodel_in_unsupported_lang(model, Language::Swift)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Swift)?;
     reject_host_handles_in_unsupported_lang(model, Language::Swift)?;
+    reject_links_in_unsupported_lang(model, Language::Swift)?;
     reject_principal_in_unsupported_lang(model, Language::Swift)?;
     reject_swift_unsupported_features(model)?;
     let mut env = new_env();
@@ -7456,6 +7546,7 @@ pub fn generate_python(model: &SCXMLModel, template_dir: &Path) -> Result<String
     reject_static_datamodel_in_unsupported_lang(model, Language::Python)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Python)?;
     reject_host_handles_in_unsupported_lang(model, Language::Python)?;
+    reject_links_in_unsupported_lang(model, Language::Python)?;
     reject_principal_in_unsupported_lang(model, Language::Python)?;
     // Neither host refusal here: the Python runtime carries
     // `Engine.register_event_processor` for §scxml-6.2.5 and
@@ -7480,6 +7571,7 @@ pub fn generate_python_with_templates(
     reject_static_datamodel_in_unsupported_lang(model, Language::Python)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Python)?;
     reject_host_handles_in_unsupported_lang(model, Language::Python)?;
+    reject_links_in_unsupported_lang(model, Language::Python)?;
     reject_principal_in_unsupported_lang(model, Language::Python)?;
     // See `generate_python` above: the Python backend carries both host
     // registries.

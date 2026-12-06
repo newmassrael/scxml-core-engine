@@ -1871,6 +1871,14 @@ pub struct Variable {
     /// the handle it names. `None` for every other variable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_handle: Option<String>,
+    /// `sce:type="link:<alias>"` under `datamodel="sce-static"`
+    /// (docs/adr/0111, D1): the alias of the imported link whose instance's
+    /// handle the variable holds. Its [`Self::value_type`] is the record
+    /// `sce:std/collection/slot_index.scxml`, and it starts as a handle that
+    /// names no instance ([`HOST_HANDLE_NO_ENTRY`]). Only a handle of an
+    /// instance of that link is stored in it. `None` for every other variable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     /// §scxml-5.3: each backend's name for this variable's typed reader.
     /// Set only on the entries of [`SCXMLModel::readable_variables`], by
     /// [`crate::reader_names::assign`]; templates spell the reader from
@@ -2535,6 +2543,14 @@ pub struct UnsupportedInvokeInfo {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub seam_call: Option<Box<crate::forge::seam_call::SeamCallInvoke>>,
+    /// What a dial names, `<invoke type="sce:link-dial" sce:link>`: the link it
+    /// dials an instance of (docs/adr/0111, D1;
+    /// [`crate::forge::link_dial::LinkDialInvoke`]). `None` for every other
+    /// invoke. Boxed, so that an invoke that dials nothing carries one pointer
+    /// for it.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub link_dial: Option<Box<crate::forge::link_dial::LinkDialInvoke>>,
     /// Codegen-internal: the field of the request whose bytes are the record
     /// [`Self::payload_schema`] names, in its deterministic CBOR (`payload` of
     /// a signing, `plaintext` of a seal); empty for every other invoke. Set
@@ -3874,6 +3890,67 @@ impl HostHandleKind {
         std::iter::once(self.released.as_str()).chain(self.delivery_ended.as_deref())
     }
 }
+
+/// One kind of link a statechart imports, an `<sce:import kind="link">`
+/// (docs/adr/0111, D1, as amended 2026-12-06), read where the imports are read.
+///
+/// The machine keeps a table of `capacity` entries of the kind's instances,
+/// each named by a handle of the datamodel type `link:<alias>`. An instance
+/// enters it by a dial the machine asks for (`<invoke type="sce:link-dial">`),
+/// whose completion carries the record `sce:std/link/opened.scxml`, or by the
+/// host's own open, which posts `opened` with the same record; it leaves it by
+/// its close, which posts `closed` with the record `sce:std/link/closed.scxml`.
+#[derive(Debug, Clone, Serialize, Default)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct LinkKind {
+    /// The alias the import gives the link, which the type `link:<alias>` and a
+    /// dial's `sce:link` name.
+    pub alias: String,
+    /// The name the link document gives itself.
+    pub link: String,
+    /// How many instances of the kind the machine holds at once, the number of
+    /// entries of its table (the link's `<sce:instances capacity>`).
+    pub capacity: u32,
+    /// The event the host's own open of an instance posts (the link's
+    /// `<sce:opened event>`), if it declares one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<String>,
+    /// The event an instance's close posts (the link's `<sce:closed event>`), if
+    /// it declares one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<String>,
+    /// The line of the `<sce:import>` that imports it, where a refusal of the
+    /// kind is placed. Not part of the IR.
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+impl LinkKind {
+    /// The events the kind's table posts of an instance: `opened`, then
+    /// `closed`, each where the link declares it.
+    pub fn table_events(&self) -> impl Iterator<Item = &str> {
+        self.opened
+            .as_deref()
+            .into_iter()
+            .chain(self.closed.as_deref())
+    }
+}
+
+/// The prefix of the datamodel type `link:<alias>` (docs/adr/0111, D1): the
+/// handle of an instance of the link the document imports under the rest.
+pub const LINK_TYPE_PREFIX: &str = "link:";
+
+/// The record a dial's completion and a host's own open carry
+/// (docs/adr/0111, D1), which a document that imports a link imports by this
+/// name whether its text does or not.
+pub const LINK_OPENED_SRC: &str = "sce:std/link/opened.scxml";
+
+/// The record a dial fails with, its deadline's failure included
+/// (docs/adr/0111, D1).
+pub const LINK_DIAL_FAILED_SRC: &str = "sce:std/link/dial_failed.scxml";
+
+/// The record an instance's close carries (docs/adr/0111, D3).
+pub const LINK_CLOSED_SRC: &str = "sce:std/link/closed.scxml";
 
 /// Closed-set vocabulary for the cross-document session-FSM role
 /// that a SCXML document declares via the top-level
@@ -5436,6 +5513,16 @@ pub struct SCXMLModel {
     /// Empty when the machine keeps nothing for its host (the common case).
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub host_handles: Vec<HostHandleKind>,
+    /// Every `<sce:import kind="link">` of the document, in document order, as
+    /// read where the imports are read: the kinds of link whose instances the
+    /// machine keeps a table of, each named by a handle of the type
+    /// `link:<alias>` (docs/adr/0111, D1). No two post one event (refused
+    /// where they are read).
+    ///
+    /// Empty when the machine imports no link (the common case), and when the
+    /// document is read with no directory to read its imports from.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub link_kinds: Vec<LinkKind>,
     /// Section attribute payload
     /// for the C11 backend's `SCE_SM_FN` macro emission. Set by
     /// [`crate::compile_scxml_lang_typed_with_section`] when
@@ -6475,6 +6562,77 @@ impl SCXMLModel {
         self.host_handles
             .iter()
             .position(|kind| kind.end_events().any(|end| end == event))
+    }
+
+    /// The position in [`Self::link_kinds`] of the link the document imports
+    /// as `alias` (docs/adr/0111, D1).
+    pub fn link_kind(&self, alias: &str) -> Option<usize> {
+        self.link_kinds.iter().position(|kind| kind.alias == alias)
+    }
+
+    /// Every variable of a link's handle type, document-wide and in each
+    /// state's datamodel, with the alias of the link it holds a handle of
+    /// (docs/adr/0111, D1).
+    pub fn link_variables(&self) -> impl Iterator<Item = (&Variable, &str)> {
+        self.variables
+            .iter()
+            .chain(
+                self.states
+                    .values()
+                    .flat_map(|state| state.datamodel.iter()),
+            )
+            .filter_map(|var| var.link.as_deref().map(|alias| (var, alias)))
+    }
+
+    /// The position in [`Self::link_kinds`] of the kind whose handle `event`
+    /// carries in its data, the record `opened`: a dial's `done.invoke.<id>`,
+    /// or a kind's `opened` (docs/adr/0111, D1).
+    pub fn link_opened_by(&self, event: &str) -> Option<usize> {
+        if let Some(kind) = self
+            .link_kinds
+            .iter()
+            .position(|kind| kind.opened.as_deref() == Some(event))
+        {
+            return Some(kind);
+        }
+        let id = event.strip_prefix(crate::forge::link_dial::DONE_PREFIX)?;
+        self.link_dials()
+            .find(|(info, _)| info.base.invoke_id == id)
+            .and_then(|(_, dial)| self.link_kind(&dial.link))
+    }
+
+    /// Whether `event` is one the link table posts and no other producer may:
+    /// a dial's completion or failure, or a kind's `opened` or `closed`
+    /// (docs/adr/0111, D1). None has a typed inject seam.
+    pub fn is_link_table_event(&self, event: &str) -> bool {
+        if self
+            .link_kinds
+            .iter()
+            .any(|kind| kind.table_events().any(|posted| posted == event))
+        {
+            return true;
+        }
+        self.link_dials().any(|(info, _)| {
+            let id = info.base.invoke_id.as_str();
+            event
+                .strip_prefix(crate::forge::link_dial::DONE_PREFIX)
+                .or_else(|| event.strip_prefix(crate::forge::link_dial::ERROR_PREFIX))
+                == Some(id)
+        })
+    }
+
+    /// Every `<invoke type="sce:link-dial">` of the document, in document
+    /// order, with what it dials (docs/adr/0111, D1).
+    pub fn link_dials(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &UnsupportedInvokeInfo,
+            &crate::forge::link_dial::LinkDialInvoke,
+        ),
+    > {
+        crate::forge::standard_host::host_invokes(self)
+            .filter_map(|info| info.link_dial.as_deref().map(|dial| (info, dial)))
     }
 
     /// Every variable of a host handle's type, document-wide and in each

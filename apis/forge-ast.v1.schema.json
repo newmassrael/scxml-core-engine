@@ -2990,6 +2990,13 @@
               ],
               "description": "`<sce:kind-basis>` on the root — why the document is a statechart ([`crate::forge::kind_basis`]). `None` when it states none. Moved to [`crate::forge::model::ParsedForge::kind_basis`] on the AST export, where every kind carries it."
             },
+            "link_kinds": {
+              "description": "Every `<sce:import kind=\"link\">` of the document, in document order, as read where the imports are read: the kinds of link whose instances the machine keeps a table of, each named by a handle of the type `link:<alias>` (docs/adr/0111, D1). No two post one event (refused where they are read).\n\nEmpty when the machine imports no link (the common case), and when the document is read with no directory to read its imports from.",
+              "items": {
+                "$ref": "#/definitions/LinkKind"
+              },
+              "type": "array"
+            },
             "machine_liveliness_opt_in": {
               "description": "SCE_MESH.md §16.4 / §16.7 liveness opt-in. `true` when the deploy declares a `liveliness:` block on the machine being codegen'd, regardless of whether this is a partition binary. Populated by [`crate::inject_partition_context_for`] from `deploy.yaml`.\n\nThe flag drives only the codegen-side observability gate `crate::generator::reject_liveliness_without_handler` (`feedback_silently_broken_hooks`): a machine declaring `liveliness:` without an `error.communication` handler in its SCXML is rejected at codegen because the row 8 `PEER_PARTITIONED` raise (on any machine with `liveliness:`) and the row 13 `REGION_PARTITIONED` raise (on a partitioned machine) both flow through `error.communication` and would be silently discarded. Transport emission is a different signal: per-partition row-13 token wiring is keyed on [`Self::partition_self_name`], and machine-level row-8 token wiring lives in the mesh transport codegen that reads `deploy.yaml`'s `liveliness:` directly.\n\n`false` when the machine declares no `liveliness:` section.",
               "type": "boolean"
@@ -7242,6 +7249,45 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "LinkKind": {
+      "description": "One kind of link a statechart imports, an `<sce:import kind=\"link\">` (docs/adr/0111, D1, as amended 2026-12-06), read where the imports are read.\n\nThe machine keeps a table of `capacity` entries of the kind's instances, each named by a handle of the datamodel type `link:<alias>`. An instance enters it by a dial the machine asks for (`<invoke type=\"sce:link-dial\">`), whose completion carries the record `sce:std/link/opened.scxml`, or by the host's own open, which posts `opened` with the same record; it leaves it by its close, which posts `closed` with the record `sce:std/link/closed.scxml`.",
+      "properties": {
+        "alias": {
+          "description": "The alias the import gives the link, which the type `link:<alias>` and a dial's `sce:link` name.",
+          "type": "string"
+        },
+        "capacity": {
+          "description": "How many instances of the kind the machine holds at once, the number of entries of its table (the link's `<sce:instances capacity>`).",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "closed": {
+          "description": "The event an instance's close posts (the link's `<sce:closed event>`), if it declares one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "link": {
+          "description": "The name the link document gives itself.",
+          "type": "string"
+        },
+        "opened": {
+          "description": "The event the host's own open of an instance posts (the link's `<sce:opened event>`), if it declares one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "alias",
+        "capacity",
+        "link"
+      ],
       "type": "object"
     },
     "LinkOutboundEvent": {
@@ -11624,6 +11670,13 @@
             }
           ],
           "description": "The range an input declares (docs/adr/0172, D1a): the values its host's method answers, which the analyses read the input over. `None` for an input that declares none, read over its whole type, and for every other variable."
+        },
+        "link": {
+          "description": "`sce:type=\"link:<alias>\"` under `datamodel=\"sce-static\"` (docs/adr/0111, D1): the alias of the imported link whose instance's handle the variable holds. Its [`Self::value_type`] is the record `sce:std/collection/slot_index.scxml`, and it starts as a handle that names no instance ([`HOST_HANDLE_NO_ENTRY`]). Only a handle of an instance of that link is stored in it. `None` for every other variable.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "presence": {
           "description": "The condition under which this variable is present (ADR 0057 §7); see [`State::presence`].",

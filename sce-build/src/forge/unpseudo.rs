@@ -3890,6 +3890,7 @@ fn parse_variable(
         from_deployment: false,
         from_journal: false,
         host_handle: None,
+        link: None,
         // Named by the analyzer, which a rendering has not been through.
         reader: None,
         req: Vec::new(),
@@ -3924,6 +3925,10 @@ fn parse_variable(
         // import, which a page does not carry.
         if let Some(kind) = t.strip_prefix(crate::model::HOST_HANDLE_TYPE_PREFIX) {
             v.host_handle = Some(kind.to_string());
+        } else if let Some(alias) = t.strip_prefix(crate::model::LINK_TYPE_PREFIX) {
+            // A link's handle is of the link the type names (docs/adr/0111,
+            // D1), held as a host handle's index is.
+            v.link = Some(alias.to_string());
         } else {
             // Any type of the one grammar, as the document's parser reads a
             // variable's `sce:type`: a map, a set or a union is held by the

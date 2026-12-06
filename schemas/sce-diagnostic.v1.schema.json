@@ -701,7 +701,8 @@
         "validation/migration-shape-unreadable",
         "validation/migration-chain-broken",
         "validation/host-handle-scope",
-        "validation/host-handle-type"
+        "validation/host-handle-type",
+        "validation/link-dial-invoke"
       ]
     },
     "stage": {

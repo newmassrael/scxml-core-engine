@@ -332,11 +332,13 @@ pub fn render_rust(
     let mut ext_impls = String::new();
     // A call of a seam is made by the machine itself, through the seam's checked
     // caller its host holds (docs/adr/0170, the amendment of order step 6, item
-    // 9), so no invoker serves its type: only its records are written above.
-    for (invoke_type, invokes) in by_type(&typed)
-        .iter()
-        .filter(|(invoke_type, _)| **invoke_type != crate::forge::seam_call::SEAM_INVOKE_TYPE)
-    {
+    // 9), so no invoker serves its type: only its records are written above. A
+    // dial is served by the dialer the host registers for each link kind
+    // (docs/adr/0111, D1), never by an invoker of the type.
+    for (invoke_type, invokes) in by_type(&typed).iter().filter(|(invoke_type, _)| {
+        **invoke_type != crate::forge::seam_call::SEAM_INVOKE_TYPE
+            && **invoke_type != crate::forge::link_dial::LINK_DIAL_TYPE
+    }) {
         let type_pascal = filters::to_pascal_case(invoke_type.to_string());
         let type_snake = filters::to_snake_case(invoke_type.to_string());
         let trait_name = format!("{machine_name}{type_pascal}Invoker");
