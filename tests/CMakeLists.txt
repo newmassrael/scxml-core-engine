@@ -1190,6 +1190,9 @@ add_executable(standard_host_scenario_test
     # What the reference host reports through the metrics port (docs/adr/0109, D16;
     # host/Metrics.h), which needs no library either.
     integration/AStandardHostMetricsTest.cpp
+    # What the reference host records of a start, each field the library marks
+    # secret as sce-secret (docs/adr/0193, D6), which needs no library either.
+    integration/AStandardHostStartsTest.cpp
 )
 
 # The reference host's cpp-httplib transport, held against a local server:

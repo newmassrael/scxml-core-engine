@@ -66,6 +66,43 @@ inline constexpr std::array<const char *, 13> TYPES = {
 /// A 64-bit integer is its decimal digits.
 using Params = std::map<std::string, std::string>;
 
+/// What a host writes in place of a secret it was handed: a field a request marks secret, in the start it
+/// records (docs/adr/0193, D6), and a `secret` field of an audit entry (docs/SCE_HOST_FEATURES.md, section 15).
+inline constexpr const char *SECRET_MARKER = "sce-secret";
+
+/// A field a request of the standard library marks `sce:sensitivity="secret"`, by the operation it is a
+/// request of (`stdlib/host/<operation>_request.scxml`).
+struct SecretField {
+    const char *operation;
+    const char *field;
+};
+
+/// Every field a request of the standard library marks secret (docs/adr/0193, D6; docs/adr/0183, D8),
+/// whichever operations this host serves: the one list a host reads to record a start, so every host that
+/// serves an operation records its marked fields alike. `AStandardHostStarts` holds it to the library.
+inline constexpr std::array<SecretField, 5> SECRET_FIELDS = {{
+    {"sce-host-key-derive", "secret"},
+    {"sce-host-password-hash", "password"},
+    {"sce-host-password-verify", "password"},
+    {"sce-host-password-verify", "hash"},
+    {"sce-host-key-import", "material"},
+}};
+
+/// `params` as a host records a start of `operation`: each field `SECRET_FIELDS` names for it as
+/// `SECRET_MARKER`, every other as given.
+inline Params recordedParams(const std::string &operation, Params params) {
+    for (const SecretField &secret : SECRET_FIELDS) {
+        if (operation != secret.operation) {
+            continue;
+        }
+        const auto found = params.find(secret.field);
+        if (found != params.end()) {
+            found->second = SECRET_MARKER;
+        }
+    }
+    return params;
+}
+
 /// What a host answers a start with.
 struct Outcome {
     enum class Kind {
@@ -293,8 +330,9 @@ private:
     std::map<Invocation, KvPutIf> firstResults_;
 };
 
-/// A start the host was given: the operation, the invocation's id and the request's parameters, with the
-/// rest of the invocation's identity: the session that started it and which start of its `<invoke>` it is.
+/// A start the host was given: the operation, the invocation's id and the request's parameters, each field
+/// its request marks secret written `SECRET_MARKER` (`recordedParams`), with the rest of the invocation's
+/// identity: the session that started it and which start of its `<invoke>` it is.
 struct Start {
     std::string operation;
     std::string id;
@@ -1099,10 +1137,11 @@ private:
             if (feature == nullptr) {
                 return std::nullopt;
             }
-            starts_.push_back({operation, id, params, invocation.sessionId, invocation.start});
+            starts_.push_back(
+                {operation, id, recordedParams(operation, params), invocation.sessionId, invocation.start});
             return startFeature(*feature, operation, invocation, params);
         }
-        starts_.push_back({operation, id, params, invocation.sessionId, invocation.start});
+        starts_.push_back({operation, id, recordedParams(operation, params), invocation.sessionId, invocation.start});
         if (operation == PUT_IF) {
             const auto first = kv_->firstResult(invocation);
             if (!first) {

@@ -56,8 +56,8 @@ inline constexpr size_t ENTRY = 4096;
 inline constexpr size_t MARKS = 1024;
 }  // namespace AuditBounds
 
-/// What a `secret` field holds in a written entry.
-inline constexpr const char *AUDIT_SECRET_MARKER = "sce-secret";
+/// What a `secret` field holds in a written entry: the marker a start records a secret as.
+inline constexpr const char *AUDIT_SECRET_MARKER = SECRET_MARKER;
 /// What a `personal` text written as its keyed digest begins with.
 inline constexpr const char *AUDIT_PERSONAL_PREFIX = "sce-personal:";
 /// The id the audit key signs a checkpoint under, its `kid`.

@@ -157,13 +157,13 @@
       "expect": { "state": "idle",
                   "variables": {"outcome": "unknown_key"} } },
 
-    { "note": "a key derived from a secret is named by what derived it: `derived:` and the first 16 bytes of the HMAC-SHA-256, under the store's naming key, of [the SHA-256 of the secret, the salt, the info]; the naming key is drawn at the store's first derivation, here the bytes the random source is given",
+    { "note": "a key derived from a secret is named by what derived it: `derived:` and the first 16 bytes of the HMAC-SHA-256, under the store's naming key, of [the SHA-256 of the secret, the salt, the info]; the naming key is drawn at the store's first derivation, here the bytes the random source is given; the start the host records holds the secret, a field the library marks secret, as `sce-secret` (docs/adr/0193, D6)",
       "host": {"random": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"},
       "event": "host.key.derive.request",
       "data": {"secret": "shared secret", "input_key_id": "", "salt": "salt", "info": "cose key"},
       "expect": { "state": "idle",
                   "variables": {"outcome": "done", "derived": "derived:16b0743d00d252ab19da164af038f377"},
-                  "host_invokes": [{"type": "sce-host-key-derive", "id": "derive", "request": {"secret": "shared secret", "input_key_id": "", "salt": "salt", "info": "cose key"}}] } },
+                  "host_invokes": [{"type": "sce-host-key-derive", "id": "derive", "request": {"secret": "sce-secret", "input_key_id": "", "salt": "salt", "info": "cose key"}}] } },
 
     { "note": "the derived key is HKDF-SHA-256 of the secret, the salt and the info: it opens an object sealed under that key elsewhere",
       "event": "host.cose.decrypt0.request",
