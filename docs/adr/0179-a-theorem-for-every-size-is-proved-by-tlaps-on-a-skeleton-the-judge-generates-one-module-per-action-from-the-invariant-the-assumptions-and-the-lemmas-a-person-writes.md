@@ -26,6 +26,9 @@
   textbook in its foundations, cost ignored), in building ADR 0156 D4 before order step 5: a theorem of a generated
   model is a theorem of its flat module, whose assumptions module is generated ("Amended 2026-12-04: a generated
   model's theorem is of its flat module"), and the risk of the folds in that module's closure is an open question.
+- Amended 2026-12-06 in building order step 5, under the owner's standing rule: a generated model's theorem rests on the
+  subset its Houdini entry records, at that entry's constants, first `Door`'s ("Amended 2026-12-06: a theorem rests on
+  Houdini's record").
 - Amended by: ADR 0221 (2026-12-10): a part of the invariant may range over a set, proved at a new element of it
   (D2's cells), the type invariant may be declared by its parts, a cell for each (D2, D3), the invariant's definition
   is held to the conjunction the entry reads before tlapm runs (D4), and a theorem may declare a bound of z3's work,
@@ -357,6 +360,102 @@ action runs a block either needs a lemma per fold, stated once of the fold and p
 or a flat form of the timers that holds no fold, as the queues were given a record of slots for Apalache; and the
 stub must be kept out of every `DEF` list the skeleton prints. Which is the textbook choice is not decided here;
 order step 5 meets it on its first generated model.
+
+## Amended 2026-12-06: a theorem rests on Houdini's record
+
+Order step 5 decided, for a generated model's flat module, first `Door`'s, what the amendment of 2026-12-04 left open.
+
+1. **The invariant is the record, never a copy.** A theorem's `invariant` may name, in place of its parts, the
+   configuration of one of its model's Houdini entries (`"houdini": "DoorFlat.cfg"`) and the candidates of that
+   entry that give the variables their types (`types`). The judge reads the recorded subset each time it judges
+   (`theorems::resolve`): the types the subset holds are the type invariant, which the skeleton's base defines under the
+   theorem's `type_invariant`, and the rest of the subset are D2's parts, both in the candidates' order. The base defines
+   `Inv` from them, and every leaf expands the type invariant and each type it is made of. The theorem is of the module
+   the entry's candidates are of, its actions must be the entry's (the case split is the obligations of Houdini's last
+   round), and the part it takes out must be one a run of the entry takes out. So a record that moves moves the theorem
+   with it, and `formal models` holding the record to the fixed point is what keeps the theorem's invariant inductive at
+   the record's constants.
+2. **What is refused before tlapm runs** (`formal/declaration`): a theorem on an entry the model does not declare, or on
+   a subset the manifest does not record (`run formal models --record and read the diff`); one that states parts beside
+   the record, names a type that is no candidate, declares other actions than the entry's, takes out a candidate no run of
+   the entry takes out, or implies a candidate the record does not hold; a hint that cites the entry's typing operator or
+   Apalache's `Gen`, a stub TLAPS would read as no value; and a theorem that rests on no record and names types or states
+   no part. Two of these are consequences of Houdini, not choices. A candidate an inductive subset implies is in the largest
+   inductive subset (the subset with it holds initially and is kept by every step), so a candidate outside the record is
+   not implied by it. And where the entry's run without a candidate loses another, the subset without the first is not
+   inductive, so the run of D4 with that part taken out cannot prove every cell: the part a theorem takes out is shown
+   needed by the record before tlapm shows it.
+3. **The theorem is stated at the constants of the record's configuration.** Houdini judges each obligation at the
+   constants of the entry's configuration, so the subset is inductive at them and is not shown to be at any other. The
+   skeleton holds a module `<T>Constants` that extends the model and assumes one named fact, `<T>Configured`, the
+   conjunction of `c = v` for each constant the configuration gives, and every proof of the skeleton cites it. D4's scan
+   admits its `ASSUME` as it admits the assumptions module's. A configuration that gives a constant a model value of
+   TLC's, or puts an operator in place of one, is refused: neither is a value of the module. A commit that changes the
+   rest of that configuration (its constants) changes what a theorem assumes, and one that names another configuration
+   changes what the theorem states (`formal/isolation`). The theorem is then of every behaviour at those constants, at
+   any length; what carries a result at a capacity's cutoff to the document's own capacities is ADR 0156 D17's argument,
+   with `NoOverflow` in the subset, and not this proof.
+4. **The assumptions.** D4 reads a generated model's assumptions as its `<Doc>Assumptions` and `AppendixD.tla`'s
+   `ASSUME`s. Since 2026-12-02 `AppendixD.tla` holds no `ASSUME`: `TablesHold` is a definition the document's module
+   assumes of its instance `Ref`, and the flat module neither extends nor instantiates `AppendixD`. So a flat module's
+   theorem rests on `<Doc>Assumptions` and on `<T>Constants`, and the scan of every module its skeleton reads confirms
+   there is nothing else. `DoorAssumptions`'s `ASSUME`s are unnamed, so the entry cites no fact of it.
+5. **Door's entries.** The model `Door` declares the Houdini entry `sce-codegen model --houdini --w3c-verdict` writes
+   for its flat module, with the run without `InactiveBeforeAndAfter` named, and the theorem `DoorFlatProof` over that
+   entry: the sixteen parts of `VariablesTyped` as its types under `InvTyped` (the flat module defines `TypeOK` itself,
+   as the types with the bounds), its actions the entry's seven, `DoorAssumptions` its assumptions, and
+   `OneChildOfScxml` implied. The subset is `formal models --record`'s, and the theorem records no count until order
+   step 6. A property the record drops leaves `implies`.
+
+   The entry's properties are the candidates a holding run of `Door` checks, `QueueBound`, `NoOverflow` and
+   `NeverFails`, and not the six `model --houdini` prints: `Door` sends nothing delayed and has no state below
+   another, so `DelayedBound`, `ChildrenExitFirst` and `ParentsEnterFirst` cannot fail there, no run can show that
+   they can (`formal models` refuses a check no run shows can fail), and a property no holding run checks is refused.
+   They stay candidates, and the record keeps them; for the same reason the theorem implies `OneChildOfScxml` and not
+   the orders, which would show nothing of `Door`.
+
+   **What `OneChildOfScxml` stands on.** Every state of `Door` is a child of the root, so `OneChildOfScxml` is the
+   one part of `LegalConfiguration` that is not vacuous there, and the entry was first declared with the run without
+   it. The first record (2026-12-06) refused that run: `OneChildOfScxml` was not in the fixed point, which kept the
+   types, `DelayedBound`, the other parts of `LegalConfiguration` and the orders, and dropped `QueueBound`,
+   `NoOverflow` and `NeverFails` as well. It is a property of every state the model reaches, and not inductive among
+   those candidates: `Start` enters the initial state beside whatever the configuration holds, and nothing among them
+   said that a state of the phase `start` holds none, so from one that held `again` the step enters `asking` beside
+   it. The generator of a flat module therefore writes the candidate that says it, `InactiveBeforeAndAfter`: no state
+   is active before the start or after the stop, as `AppendixD.tla`'s `Unstarted` holds none and its `StopResult`
+   leaves none. With it `Start` enters one state of an empty configuration, a microstep exits the one child of the
+   root it leaves and enters one, and `Stop` leaves none. The record of the regenerated flat module (2026-12-06) keeps
+   both, 25 of the 28 candidates, and its run without `InactiveBeforeAndAfter` loses `OneChildOfScxml` and nothing
+   else: the part the theorem shows its proof to stand on, its `without`. `QueueBound`, `NoOverflow` and
+   `NeverFails` are told as not judged until a candidate that keeps each is named.
+
+   **Why `Door` and not `W3CTest388`.** The entries were first declared of `W3CTest388`, and
+   `formal models --only W3CTest388 --record` did not finish in 3 h 10 min, its checks then made one after another
+   (2026-12-06; they are made at once since, ADR 0156, "Amended: D9 as built", item 10). The first record is of the
+   smallest generated model that can take an entry. One needs a flat module that carries the candidates and a
+   configuration of its own that gives every constant its module declares: Houdini stages no events from outside, so
+   `ObservedCalls` and the three `Static` models, whose runs state `Outside` in place of their configuration, take
+   none yet, and neither do `ExitMoment`, whose flat module carries no candidates, and the three history models, whose
+   flat modules have no configuration. The four left have the same 28 candidates. `Door` is the smallest of them by its
+   states, 4 and 7 reachable, against `W3CTest403c`'s 9 and 13, `W3CTest570`'s 10 and 19 and `W3CTest388`'s 13 and
+   17, and has no compound or parallel state below the root for a macrostep to resolve; its `AnyState` bounds what it
+   generates by 2 where theirs bound it by 1, since two of its states invoke. `W3CTest388`'s entries follow once
+   `Door`'s record shows what the record of a generated model costs.
+6. **The folds: a flat form, not lemmas.** The open question of 2026-12-04 is decided for the flat form. tlapm does not
+   expand an operator declared `RECURSIVE`, so a lemma about `ApaFoldSeqLeft` could be proved only from a definition
+   tlapm cannot read: it would be an `OMITTED` proof or an `AXIOM`, which D4 refuses, and rightly, since it is what a
+   proof would take on trust. The flat module already gives the queues a record of slots for Apalache's sake; the same
+   form, a fixed chain over the slots of each block's timers, gives `Timed`, `TimedPeak` and `FreshId` no fold, and
+   Appendix D's reference is still checked against it by `Refines`, so a fault of the form is a red run. That is a
+   change of the generator of ADR 0156's flat module, and order step 6 below. Until it lands, a cell whose action runs a
+   block that reaches a fold does not discharge, and `formal theorems --record` reports it unproved.
+7. **No lemma module yet.** D1 writes a lemma where a cell does not discharge and a lemma closes it; no cell of the
+   theorem has been run, so none is written, and the entry names none.
+
+Order of work, continued:
+
+6. The flat form of the timers and of `FreshId` in the generator of a document's flat module, the flat modules
+   regenerated in a commit of their own, and `DoorFlatProof`'s first recorded count.
 
 ## Sources
 
