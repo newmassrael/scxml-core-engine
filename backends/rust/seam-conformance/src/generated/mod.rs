@@ -2,14 +2,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The seams `documents/stock.scxml`, `documents/label.scxml`,
-//! `documents/sender.scxml` and `documents/measure.scxml`, and the seam
-//! `sce:std/link/link_tx` below `documents/sender.scxml` with the enumerations
-//! they import, generated.
+//! `documents/sender.scxml`, `documents/measure.scxml` and
+//! `documents/badge.scxml`, and the seam `sce:std/link/link_tx` below
+//! `documents/sender.scxml` with the enumerations they import, generated.
 //!
 //! GENERATED -- DO NOT EDIT (tools/codegen/trees/seam-conformance.toml).
 //! Each module is one document; they name one another as siblings
 //! (`super::link_tx`), which is why they share this parent.
 
+pub mod badge;
 pub mod close_cause;
 pub mod close_reason;
 pub mod closed;
