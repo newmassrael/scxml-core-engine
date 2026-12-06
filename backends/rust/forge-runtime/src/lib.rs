@@ -14,6 +14,10 @@
 //! which provides the shared types and event-driven execution loop used by
 //! generated `sce:kind="procedure"` code. Procedures inherently need a heap
 //! allocator, so targets without one should disable default features.
+//!
+//! The `view-maintenance` feature, which turns on `alloc`, pulls in the
+//! `view_maintenance` module, the operators the circuit a view document prints
+//! is maintained by.
 
 #![no_std]
 
@@ -114,8 +118,9 @@ pub mod value_type;
 pub mod view;
 // The operators a document of the view kind is maintained by (docs/adr/0151,
 // D4), and the work they do: their state grows with the tables a view reads, up
-// to their bounds, so it is the allocator's.
-#[cfg(feature = "alloc")]
+// to their bounds, so it is the allocator's. Under a feature of its own, which
+// turns on `alloc`, so only a crate that prints a view compiles them.
+#[cfg(feature = "view-maintenance")]
 pub mod view_maintenance;
 // The generated views, compiled from where they are committed and run against the
 // eager codecs (`view_generated`). They spell this crate as `sce_forge_runtime`, as

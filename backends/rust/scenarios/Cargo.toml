@@ -35,10 +35,11 @@ sce-rust-runtime = { path = "../runtime", default-features = false, features = [
 # runtime's helpers (SCE_FORGE.md §3.4.1); the crate is `#![no_std]`, so it needs
 # nothing of the operating system. `grammar-text`: a machine that lifts a text by
 # the grammar of a text codec reads it with the runtime's reader (docs/adr/0163,
-# D12), which needs the Rust 1.87 this crate declares. `alloc`: a machine that
-# holds a view keeps it by the circuit the view's unit prints over the runtime's
-# heap tier of view operators (docs/adr/0151, D4 and D9).
-sce-forge-runtime = { path = "../forge-runtime", features = ["grammar-text", "alloc"] }
+# D12), which needs the Rust 1.87 this crate declares. `view-maintenance`: a
+# machine that holds a view keeps it by the circuit the view's unit prints over
+# the runtime's view operators, which keep their state on the heap
+# (docs/adr/0151, D4 and D9).
+sce-forge-runtime = { path = "../forge-runtime", features = ["grammar-text", "view-maintenance"] }
 # An algorithm that returns a list answers in the owned list this leaf crate
 # holds, which a machine that assigns one names by path.
 sce-portable-bytes = { path = "../portable-bytes" }

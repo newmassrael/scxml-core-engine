@@ -29,7 +29,8 @@
 //! on the reference alone, by
 //! `sce-build/tests/a_change_outside_a_viewers_relations_leaves_its_value_byte_identical.rs`.
 //!
-//! Gated on `alloc`: the circuit's operators are the runtime's heap tier.
+//! Gated on `alloc`, which turns on the runtime's `view-maintenance`: the
+//! circuit's operators are compiled under it, and keep their state on the heap.
 #![cfg(feature = "alloc")]
 
 mod view_modules {

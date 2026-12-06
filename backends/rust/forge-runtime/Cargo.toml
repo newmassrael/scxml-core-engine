@@ -31,6 +31,11 @@ default = []
 # adds the Heap storage of the shared collections (`sce_portable_bytes::Heap`)
 # beside the Inline one; a type that names Inline is inline in every build.
 alloc = ["sce-portable-bytes/alloc"]
+# Compile `view_maintenance`, the operators a view's printed circuit is
+# maintained by (docs/adr/0151, D4), whose state is the allocator's (D11). Apart
+# from `alloc`, so a crate that holds its codecs on the heap and prints no view
+# compiles none of them.
+view-maintenance = ["alloc"]
 # Compile `grammar::text`, the reader of a text by a grammar (docs/adr/0163,
 # D6), which walks the scanners the build prints with `sce-rust-regexp`. That
 # crate needs Rust 1.87 (its `icu_properties`), past this crate's 1.85, so only

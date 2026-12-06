@@ -5529,3 +5529,18 @@ generic over the bound M of the text.
 - **A parameter states the bound it takes** (ADR 0192 D3): a call that hands an instance at N a byte string whose
   bound the build does not know to be at most N is refused (`expression/type-mismatch`), where the removed
   documents took any byte string and refused one past 32 bytes when it was called.
+
+## A view's operators are a runtime feature of their own: `view-maintenance` (ADR 0151, D4)
+
+Landing: the commit that adds this section. `sce_forge_runtime::view_maintenance`, the operators the circuit of a
+view document is printed over, is compiled under the runtime's new `view-maintenance` feature, which turns on
+`alloc`, where it was compiled under `alloc` alone. Nothing a view prints, maintains or answers changes.
+
+- **A crate that prints a view asks for the feature.** A crate that compiles a view's unit, or a machine that holds a
+  view (`<data sce:view>`), names `view-maintenance` where it named `alloc` for it:
+  `sce-forge-runtime = { ..., features = ["view-maintenance"] }`, or `"sce-forge-runtime/view-maintenance"` in the
+  feature of its own that turns the heap tier on. Without it the unit's `use ::sce_forge_runtime::view_maintenance`
+  does not resolve.
+- **A crate that turns on `alloc` and prints no view compiles none of the operators**, and links nothing they
+  call, such as the floating remainder of a view's expression (`fmod`, `fmodf` on a target whose `core` takes them
+  from the C library). Nothing changes in how it is written.

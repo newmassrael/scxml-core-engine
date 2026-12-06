@@ -22,8 +22,10 @@ path = "src/lib.rs"
 # catalog holds procedure fixtures that need the runtime's procedure module.
 # Off by default so a workspace build compiles these targets the way it did
 # while they lived in the runtime — `cargo test -p sce-forge-conformance
-# --features alloc` runs them, and so does the forge-rust gate.
-alloc = ["sce-forge-runtime/alloc", "sce-portable-bytes/alloc"]
+# --features alloc` runs them, and so does the forge-rust gate. It turns on the
+# runtime's `view-maintenance` too: the circuits `tests/forge_view.rs` holds to
+# the reference evaluator are printed over those operators (docs/adr/0151, D4).
+alloc = ["sce-forge-runtime/alloc", "sce-forge-runtime/view-maintenance", "sce-portable-bytes/alloc"]
 # The build feature the second arm of `fixtures/codec_feature_gated_arm.scxml`
 # is compiled under (docs/adr/0072), on by default as a codec crate's arm
 # feature is. `tests/forge_feature_gated_arm.rs` holds each build to what it
