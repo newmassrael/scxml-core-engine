@@ -1480,7 +1480,7 @@ would have to guess; `cli/query-no-match` is the case that exists.
 | `12` | `mesh/codegen-*` |
 | `13` | `mesh/io` |
 | `14` | `mesh/external-*` |
-| `15` | `formal/tool-*` — a formal judge could not run: a pinned tool or its runtime is missing, or is not the one pinned, or TLC cannot read a model that writes a literal past its integers (`formal/tool-unavailable`; docs/adr/0156, D17), or ran out of the memory the judge gave it (`formal/tool-out-of-memory`; the judge is given more with `--memory`, a Java tool as its heap and the memory off it, tlapm as a bound on each process) (docs/adr/0146, D1; docs/adr/0179, D5). No verdict about the manifest. |
+| `15` | `formal/tool-*` — a formal judge could not run: a pinned tool or its runtime is missing, or is not the one pinned, or TLC cannot read a model that writes a literal past its integers (`formal/tool-unavailable`; docs/adr/0156, D17), or ran out of the memory the judge gave it (`formal/tool-out-of-memory`; the judge is given more with `--memory`, a Java tool as its heap and the memory off it, Apalache as its heap alone, tlapm as a bound on each process) (docs/adr/0146, D1; docs/adr/0179, D5). No verdict about the manifest. |
 | `20` | `cli/*` (CLI-boundary errors), including `cli/usage` — the command line itself did not parse |
 
 ## 7. Determinism guarantees

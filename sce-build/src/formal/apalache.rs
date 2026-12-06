@@ -55,7 +55,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::tlc::Memory;
-use super::{stage_modules, FormalError, WorkDir};
+use super::{stage_modules, FormalError, MemoryLimit, WorkDir};
 
 /// Apalache's exit status for a run that found no violation.
 pub const HOLDS: i32 = 0;
@@ -427,14 +427,24 @@ fn runtime_refused(output: &str) -> bool {
 }
 
 /// Whether a run ended for want of what it was given rather than with an
-/// answer of its own: a signal ended it (as the kernel ends a process that
-/// takes more memory than it may), or its virtual machine ran out of heap.
-/// It judged nothing, and a run given more may judge.
+/// answer of its own: a signal ended it, as the kernel ends a process that
+/// takes more memory than it may. It judged nothing, and a run given more may
+/// judge. A run whose heap ran out is no answer at all ([`run`]).
 pub fn exhausted(answer: &Answer) -> bool {
-    answer.status == ENDED_BY_SIGNAL || answer.output.contains("OutOfMemoryError")
+    answer.status == ENDED_BY_SIGNAL
 }
 
-/// Run Apalache as `run` says, in a directory of its own.
+/// Whether what a run printed says its virtual machine ran out of heap:
+/// Apalache's own report of it, which it prints in place of the virtual
+/// machine's error before it ends with the status of any error (255), or that
+/// error where Apalache did not catch it.
+fn ran_out_of_memory(output: &str) -> bool {
+    output.contains("Ran out of heap memory") || output.contains("java.lang.OutOfMemoryError")
+}
+
+/// Run Apalache as `run` says, in a directory of its own. A run whose heap
+/// ran out ended before its search did, so it is no answer, whatever its
+/// status: it is refused as [`FormalError::OutOfMemory`], as TLC's is.
 ///
 /// Deadlock is not checked (`--no-deadlock`): a state
 /// with no step is no counterexample to an invariant, and a state the start
@@ -484,6 +494,14 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
             ),
         });
     }
+    if ran_out_of_memory(&output) {
+        return Err(FormalError::OutOfMemory {
+            tool: "Apalache".to_string(),
+            limit: MemoryLimit::Heap {
+                heap_mb: run.memory.heap_mb(),
+            },
+        });
+    }
     Ok(Answer {
         status: ran.status.code().unwrap_or(ENDED_BY_SIGNAL),
         output,
@@ -494,8 +512,8 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
 mod tests {
     use super::*;
 
-    /// Turns red if a run a signal ended, or one whose heap ran out, is read
-    /// as an answer of its own, or a run that judged is read as either.
+    /// Turns red if a run a signal ended is read as an answer of its own, or a
+    /// run that judged is read as one a signal ended.
     #[test]
     fn a_run_that_ran_out_of_what_it_was_given_is_exhausted() {
         let answer = |status: i32, output: &str| Answer {
@@ -503,13 +521,32 @@ mod tests {
             output: output.to_string(),
         };
         assert!(exhausted(&answer(ENDED_BY_SIGNAL, "")));
-        assert!(exhausted(&answer(
-            255,
-            "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space"
-        )));
         assert!(!exhausted(&answer(VIOLATED, "State 2: ...")));
         assert!(!exhausted(&answer(HOLDS, "The outcome is: NoError")));
         assert!(!exhausted(&answer(120, "Typing input error")));
+    }
+
+    /// Apalache 0.63 catches its virtual machine's `OutOfMemoryError`, prints
+    /// its own report and ends with status 255, the status of any error.
+    /// Turns red if that report, or the error where it is not caught, is read
+    /// as anything but a heap that ran out, or a run that judged, or one that
+    /// failed otherwise, is read as one.
+    #[test]
+    fn a_heap_that_ran_out_is_told_from_an_answer() {
+        assert!(ran_out_of_memory(
+            "Ran out of heap memory (max JVM memory: 3774873600)               E@11:46:28.585\n\
+             Ran out of heap memory: Java heap space                           E@11:46:28.586\n\
+             EXITCODE: ERROR (255)"
+        ));
+        assert!(ran_out_of_memory(
+            "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space"
+        ));
+        assert!(!ran_out_of_memory(
+            "State 7: state invariant 0 violated.\nEXITCODE: ERROR (12)"
+        ));
+        assert!(!ran_out_of_memory(
+            "Typing input error\nEXITCODE: ERROR (120)"
+        ));
     }
 
     #[test]
