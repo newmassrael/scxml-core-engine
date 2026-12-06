@@ -590,8 +590,19 @@
         "invariant": {
           "type": "object",
           "required": [
-            "name",
-            "parts"
+            "name"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "parts"
+              ]
+            },
+            {
+              "required": [
+                "houdini"
+              ]
+            }
           ],
           "additionalProperties": false,
           "properties": {
@@ -625,9 +636,14 @@
                 ]
               },
               "minItems": 1
+            },
+            "houdini": {
+              "type": "string",
+              "pattern": "\\.cfg$",
+              "description": "The configuration of the model's Houdini entry whose recorded subset the invariant is, never copied: the theorem is of the module the entry's candidates are of, its actions are the entry's, and it is stated at the configuration's constants (docs/adr/0179, Amended 2026-12-06)."
             }
           },
-          "description": "The invariant, TypeOK /\\ C1 /\\ .. /\\ Cn /\\ \\A j \\in S : P1(j) /\\ .. /\\ Pm(j), by its name and its parts in order: the parts of no argument, then the parts over each set together, naming its element once. The invariant is defined as that conjunction."
+          "description": "The invariant, TypeOK /\\ C1 /\\ .. /\\ Cn /\\ \\A j \\in S : P1(j) /\\ .. /\\ Pm(j), by its name and its parts in order: the parts of no argument, then the parts over each set together, naming its element once. The invariant is defined as that conjunction. Or by its name and the Houdini record it rests on, whose subset gives the parts of the type invariant and of the invariant, both of which the skeleton defines."
         },
         "type_invariant": {
           "oneOf": [
@@ -653,7 +669,7 @@
                   "minItems": 1
                 }
               },
-              "description": "The type invariant by its parts, TypeOK == TV1 /\\ .. /\\ TVn, each a cell of its own; every leaf keeps the definitions of it and of each part (docs/adr/0221, D2)."
+              "description": "The type invariant by its parts, TypeOK == TV1 /\\ .. /\\ TVn, each a cell of its own; every leaf keeps the definitions of it and of each part (docs/adr/0221, D2). Of a theorem that rests on a Houdini record, the parts are the candidates that type the variables: those the subset holds are its parts, and the skeleton defines it."
             }
           ],
           "description": "The type invariant, the invariant's first conjunct, among every leaf's definitions."
@@ -683,7 +699,7 @@
               }
             }
           },
-          "description": "The one module whose ASSUMEs a proof may rest on, and the facts of it every proof cites."
+          "description": "The one module of a person's whose ASSUMEs a proof may rest on, and the facts of it every proof cites; a theorem that rests on a Houdini record rests too on the constants of the record's configuration, which the skeleton assumes in a module of its own."
         },
         "lemmas": {
           "type": "array",

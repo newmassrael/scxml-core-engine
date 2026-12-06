@@ -25,6 +25,17 @@
 //! ([`tla_lex`] reads the words, and no formula is parsed). A theorem may
 //! declare the bound of z3's work on every obligation of its skeleton
 //! (docs/adr/0221, D3), in the spelling of the pinned tlapm.
+//!
+//! A theorem may rest on a Houdini record of its model (docs/adr/0156, D9;
+//! docs/adr/0179, "Amended 2026-12-06: a theorem rests on Houdini's
+//! record"): its invariant is then the largest inductive subset the manifest
+//! records for that entry, read here ([`resolve`]) and never copied, the
+//! candidates its type invariant names as its parts the type invariant's
+//! parts and the rest the invariant's. Such a theorem is of the module the
+//! entry's candidates are of, its actions are the entry's, and it is stated
+//! at the constants of the entry's configuration, which the skeleton assumes
+//! in a module of its own: the record is of those constants, and a part taken
+//! out there is a protocol the record does not speak of.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -33,8 +44,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::document_model::SEMANTICS_MODULES;
+use super::houdini::Houdini;
 use super::inductive::is_name;
-use super::models::{files_with, listed, read, unknown_keys, Manifest, Model};
+use super::models::{constants_config, files_with, listed, read, unknown_keys, Manifest, Model};
 use super::tla_lex::{self, Module, Token};
 use super::tlaps::{RLIMIT_MAX, RLIMIT_UNIT};
 
@@ -90,6 +102,11 @@ pub struct Theorem {
     /// judge's default where none is declared (docs/adr/0217, D2).
     #[serde(default)]
     pub budget: Option<Budget>,
+    /// The constants of the configuration a theorem that rests on a Houdini
+    /// record is stated at, each a name and the value the configuration gives
+    /// it, in its order: read by [`resolve`], never by the manifest.
+    #[serde(skip)]
+    pub configured: Vec<(String, String)>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -108,12 +125,22 @@ pub struct Spec {
 
 /// An invariant, `TypeOK /\ C1 /\ .. /\ Cn /\ \A x \in S : P1(x) /\ .. /\
 /// Pm(x)`, by its name and its parts: those of no argument first, then
-/// those over a set, the parts over one set together (docs/adr/0221, D1).
+/// those over a set, the parts over one set together (docs/adr/0221, D1); or
+/// the subset a Houdini entry of the model records, by the entry's
+/// configuration, whose candidates the type invariant names as its parts are
+/// the type invariant's parts and whose others are the invariant's.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Invariant {
     pub name: String,
+    /// The parts, in order: stated, or read from the record the invariant
+    /// rests on ([`resolve`]).
+    #[serde(default)]
     pub parts: Vec<Part>,
+    /// The configuration of the model's Houdini entry whose recorded subset
+    /// the invariant is.
+    #[serde(default)]
+    pub houdini: Option<String>,
 }
 
 impl Invariant {
@@ -376,6 +403,23 @@ pub struct Hints {
 }
 
 impl Theorem {
+    /// Whether the invariant is a Houdini record, which the skeleton defines
+    /// with its type invariant.
+    pub fn rests_on_houdini(&self) -> bool {
+        self.invariant.houdini.is_some()
+    }
+
+    /// The module of the skeleton that assumes the constants of the
+    /// configuration a theorem resting on a Houdini record is stated at.
+    pub fn constants_module(&self) -> String {
+        format!("{}Constants", self.module)
+    }
+
+    /// The assumption that module states, which every proof cites.
+    pub fn configured_fact(&self) -> String {
+        format!("{}Configured", self.module)
+    }
+
     /// The module every other module of the skeleton extends.
     pub fn base_module(&self) -> String {
         format!("{}Base", self.module)
@@ -392,9 +436,14 @@ impl Theorem {
         format!("{}RefStep{action}", self.module)
     }
 
-    /// Every module of the skeleton, the top one last.
+    /// Every module of the skeleton: the module of the constants, where the
+    /// theorem rests on a Houdini record, the base, and the top one last.
     pub fn generated_modules(&self) -> Vec<String> {
-        let mut modules = vec![self.base_module()];
+        let mut modules = Vec::new();
+        if self.rests_on_houdini() {
+            modules.push(self.constants_module());
+        }
+        modules.push(self.base_module());
         modules.extend(self.actions.iter().map(|a| self.step_module(&a.name)));
         if self.refines.is_some() {
             modules.extend(self.actions.iter().map(|a| self.refinement_module(&a.name)));
@@ -424,7 +473,7 @@ impl Theorem {
         format!("Spec{property}")
     }
 
-    /// Every name the skeleton gives a theorem.
+    /// Every name the skeleton gives a theorem or an assumption.
     pub fn theorem_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .actions
@@ -443,6 +492,9 @@ impl Theorem {
                     .map(|a| Self::refinement_theorem(&a.name)),
             );
             names.extend(["InitRef", "StepRef", "Refinement"].map(str::to_string));
+        }
+        if self.rests_on_houdini() {
+            names.push(self.configured_fact());
         }
         names
     }
@@ -602,18 +654,22 @@ impl Library {
 /// What a theorem's modules take on trust (docs/adr/0179, D4), each as one
 /// line naming the file and the line: every `OMITTED` and `AXIOM` of every
 /// module the skeleton's top module reads, and every `ASSUME` and
-/// `ASSUMPTION` of one that is not the theorem's assumptions module. The
-/// judge's own modules of the semantics are read as any other: what a proof
-/// rests on is named in one place, whoever wrote it. `library` holds the
-/// skeleton.
+/// `ASSUMPTION` of one that is not the theorem's assumptions module, nor,
+/// for a theorem resting on a Houdini record, the skeleton's module of the
+/// constants its configuration gives. The judge's own modules of the
+/// semantics are read as any other: what a proof rests on is named in one
+/// place, whoever wrote it. `library` holds the skeleton.
 pub fn taken_on_trust(theorem: &Theorem, library: &Library) -> Vec<String> {
     let mut found = Vec::new();
+    let constants = theorem
+        .rests_on_houdini()
+        .then(|| theorem.constants_module());
     for name in tla_lex::closure(&theorem.module, &library.read) {
         let module = &library.read[&name];
         for trusted in &module.omissions {
             found.push(format!("{name}.tla:{}: {}", trusted.line, trusted.word));
         }
-        if name != theorem.assumptions.module {
+        if name != theorem.assumptions.module && constants.as_ref() != Some(&name) {
             for trusted in &module.assumptions {
                 found.push(format!(
                     "{name}.tla:{}: {} outside the assumptions module {}",
@@ -637,6 +693,165 @@ pub fn declared_modules(manifest: &Manifest) -> BTreeSet<String> {
         .collect()
 }
 
+/// What Apalache's standard module defines as a stub only Apalache gives
+/// meaning: the values of a type, which a Houdini entry's types are given by
+/// and TLAPS would read as no value (docs/adr/0179, "Amended 2026-12-04", the
+/// open question).
+const APALACHE_GEN: &str = "Gen";
+
+/// A theorem as the judge proves it: the module it is of, and the theorem
+/// with what rests on a Houdini record read from the record.
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    /// The module the theorem is of, which its skeleton's base extends.
+    pub of: String,
+    pub theorem: Theorem,
+}
+
+/// The one Houdini entry of `model` at `config`, which a theorem rests on.
+pub fn houdini_of<'m>(model: &'m Model, config: &str) -> Result<&'m Houdini, String> {
+    let mut at = model.houdini.iter().filter(|entry| entry.config == config);
+    match (at.next(), at.next()) {
+        (Some(entry), None) => Ok(entry),
+        (None, _) => Err(format!(
+            "rests on the Houdini entry at {config}, which {} declares none of",
+            model.module
+        )),
+        (Some(_), Some(_)) => Err(format!(
+            "rests on the Houdini entry at {config}, which {} declares more than once",
+            model.module
+        )),
+    }
+}
+
+/// `theorem` of `model` as it is proved, the modules beside the manifest in
+/// `formal`: as it is stated, and of the model's module, where it rests on no
+/// Houdini record; else of the module the entry's candidates are of, the
+/// parts of its type invariant the candidates of the subset the entry
+/// records that the type invariant names, the parts of its invariant the
+/// rest of the subset, each in the subset's order, and stated at the
+/// constants of the entry's configuration. A record that is not there is no
+/// invariant, nor one that types no variable, and a constant whose value is
+/// no expression is nothing a proof can assume.
+pub fn resolve(model: &Model, theorem: &Theorem, formal: &Path) -> Result<Resolved, String> {
+    let Some(config) = theorem.invariant.houdini.as_deref() else {
+        return Ok(Resolved {
+            of: model.module.clone(),
+            theorem: theorem.clone(),
+        });
+    };
+    let entry = houdini_of(model, config)?;
+    let Some(subset) = &entry.subset else {
+        return Err(format!(
+            "rests on the subset Houdini finds at {config}, which the manifest records none \
+             of: run formal models --record and read the diff"
+        ));
+    };
+    let typed = &theorem.type_invariant.parts;
+    let mut resolved = theorem.clone();
+    resolved.type_invariant.parts = subset
+        .iter()
+        .filter(|candidate| typed.contains(candidate))
+        .cloned()
+        .collect();
+    if resolved.type_invariant.parts.is_empty() {
+        return Err(format!(
+            "rests on the subset Houdini records at {config}, which holds no part of the type \
+             invariant {}: a variable it does not type is typed by nothing the proof reads",
+            theorem.type_invariant.name
+        ));
+    }
+    resolved.invariant.parts = subset
+        .iter()
+        .filter(|candidate| !typed.contains(candidate))
+        .map(|candidate| Part {
+            name: candidate.clone(),
+            over: None,
+        })
+        .collect();
+    resolved.configured = configured(&read(&formal.join(config)))
+        .map_err(|problem| format!("{config}: {problem}"))?;
+    Ok(Resolved {
+        of: entry.module_of(model).to_string(),
+        theorem: resolved,
+    })
+}
+
+/// The constants the CONSTANTS of a configuration give, each its name and its
+/// value, in the configuration's order; or why one is no value a proof can
+/// assume: an operator put in place of a constant, or a model value of
+/// TLC's, which names nothing of the module.
+pub fn configured(config_text: &str) -> Result<Vec<(String, String)>, String> {
+    let mut found = Vec::new();
+    for line in constants_config(config_text).lines() {
+        let line = line
+            .strip_prefix("CONSTANTS")
+            .or_else(|| line.strip_prefix("CONSTANT"))
+            .unwrap_or(line)
+            .trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.contains("<-") {
+            return Err(format!(
+                "puts {line} in place of a constant, which is no value a proof can assume"
+            ));
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            return Err(format!(
+                "gives {line:?}, which is no constant and its value"
+            ));
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if !is_name(name) || value.is_empty() {
+            return Err(format!(
+                "gives {line:?}, which is no constant and its value"
+            ));
+        }
+        if let Some(word) = model_value(value) {
+            return Err(format!(
+                "gives {name} the model value {word}, which names nothing a proof can assume"
+            ));
+        }
+        found.push((name.to_string(), value.to_string()));
+    }
+    Ok(found)
+}
+
+/// The first word of `value`, outside its strings, that TLC reads as a model
+/// value: a name but `TRUE` and `FALSE`.
+fn model_value(value: &str) -> Option<String> {
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            let mut escaped = false;
+            for inner in chars.by_ref() {
+                if escaped {
+                    escaped = false;
+                } else if inner == '\\' {
+                    escaped = true;
+                } else if inner == '"' {
+                    break;
+                }
+            }
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            let mut word = String::from(c);
+            while let Some(&next) = chars.peek() {
+                if !(next.is_ascii_alphanumeric() || next == '_') {
+                    break;
+                }
+                word.push(next);
+                chars.next();
+            }
+            let number = word.chars().all(|d| d.is_ascii_digit());
+            if !number && word != "TRUE" && word != "FALSE" {
+                return Some(word);
+            }
+        }
+    }
+    None
+}
+
 /// What is wrong with the theorems of `manifest`, each as one line. The
 /// count of obligations is not read here: the judge of models reads no proof,
 /// and the judge of theorems asks for it ([`super::tlaps`]).
@@ -646,7 +861,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
     let mut generated: BTreeMap<String, String> = BTreeMap::new();
     for model in &manifest.models {
         for theorem in &model.theorems {
-            problems.extend(declared_one(model, theorem, &library));
+            problems.extend(declared_one(model, theorem, &library, formal));
             for module in theorem.generated_modules() {
                 if let Some(other) = generated.insert(module.clone(), theorem.module.clone()) {
                     problems.push(format!(
@@ -806,8 +1021,9 @@ fn is_cited_name(text: &str) -> bool {
     !text.is_empty() && text.split('!').all(is_name)
 }
 
-/// What is wrong with one theorem of `model`, each as one line.
-fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<String> {
+/// What is wrong with one theorem of `model`, each as one line, the modules beside
+/// the manifest in `formal`.
+fn declared_one(model: &Model, theorem: &Theorem, library: &Library, formal: &Path) -> Vec<String> {
     let mut problems = Vec::new();
     let mut say = |problem: String| problems.push(format!("{}: {problem}", theorem.module));
     let unknown = unknown_keys(&theorem.other, THEOREM_KEYS);
@@ -816,6 +1032,121 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
             "unknown keys {}",
             listed(&unknown.into_iter().collect())
         ));
+    }
+    // The Houdini record the invariant rests on, where it rests on one, and
+    // the theorem as it is proved: its parts read from that record.
+    let entry = match theorem.invariant.houdini.as_deref() {
+        None => None,
+        Some(config) => match houdini_of(model, config) {
+            Ok(entry) => Some(entry),
+            Err(problem) => {
+                say(problem);
+                None
+            }
+        },
+    };
+    let resolved = resolve(model, theorem, formal);
+    let stated: &Theorem = match &resolved {
+        Ok(resolved) => &resolved.theorem,
+        Err(problem) => {
+            if entry.is_some() {
+                say(problem.clone());
+            }
+            theorem
+        }
+    };
+    let of: &str = entry.map_or(model.module.as_str(), |entry| entry.module_of(model));
+    // The parts are known where they are stated, and where the record they
+    // are read from is there.
+    let parts_known = !theorem.rests_on_houdini() || resolved.is_ok();
+    match entry {
+        Some(entry) => {
+            let config = &entry.config;
+            if !theorem.invariant.parts.is_empty() {
+                say(format!(
+                    "states the parts {} and rests on the subset Houdini records at {config}, \
+                     which are its parts",
+                    listed(
+                        &theorem
+                            .invariant
+                            .part_names()
+                            .into_iter()
+                            .map(str::to_string)
+                            .collect()
+                    )
+                ));
+            }
+            if theorem.type_invariant.parts.is_empty() {
+                say(format!(
+                    "declares the type invariant {} by its name and rests on the Houdini entry \
+                     at {config}: its parts are the candidates that give the variables their \
+                     types (docs/adr/0221, D2)",
+                    theorem.type_invariant.name
+                ));
+            }
+            for typed in &theorem.type_invariant.parts {
+                if !entry.candidates.contains(typed) {
+                    say(format!(
+                        "names {typed} a part of the type invariant, which is no candidate of \
+                         the Houdini entry at {config}"
+                    ));
+                }
+            }
+            if !same_actions(&theorem.actions, &entry.actions) {
+                say(format!(
+                    "declares other actions than the Houdini entry at {config} it rests on: the \
+                     case split of its proof is the obligations of the subset, one an action"
+                ));
+            }
+            if !entry
+                .needed
+                .iter()
+                .any(|run| run.without == theorem.without)
+            {
+                say(format!(
+                    "takes out {}, which no run of the Houdini entry at {config} takes out: a \
+                     part is shown to hold the proof up by the candidate the run without it \
+                     loses (docs/adr/0115, D5)",
+                    theorem.without
+                ));
+            }
+            if let Some(subset) = &entry.subset {
+                for property in &theorem.implies {
+                    if entry.candidates.contains(property) && !subset.contains(property) {
+                        say(format!(
+                            "implies {property}, a candidate the subset recorded at {config} \
+                             does not hold: a candidate the subset implies is in it, so this \
+                             one is not implied"
+                        ));
+                    }
+                }
+            }
+            let stubs: Vec<&str> = entry
+                .types
+                .iter()
+                .map(String::as_str)
+                .chain([APALACHE_GEN])
+                .collect();
+            for cited in
+                all_hints(&theorem.hints).flat_map(|(facts, defs)| facts.iter().chain(defs))
+            {
+                if stubs.contains(&cited.as_str()) {
+                    say(format!(
+                        "a hint cites {cited}, which gives values by Apalache's {APALACHE_GEN}, a \
+                         stub that TLAPS would read as no value"
+                    ));
+                }
+            }
+        }
+        None if theorem.invariant.houdini.is_none() => {
+            if theorem.invariant.parts.is_empty() {
+                say(format!(
+                    "states no part of {} and rests on no Houdini record",
+                    theorem.invariant.name
+                ));
+            }
+        }
+        None => {}
     }
     let spec = &theorem.spec;
     let mut named: Vec<(&str, &str)> = vec![
@@ -833,7 +1164,7 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
         ("the part taken out", theorem.without.as_str()),
     ];
     named.extend(
-        theorem
+        stated
             .invariant
             .part_names()
             .into_iter()
@@ -906,7 +1237,7 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
             .map(|n| n.to_string())
             .collect()
     };
-    let parts: Vec<&str> = theorem.invariant.part_names();
+    let parts: Vec<&str> = stated.invariant.part_names();
     let type_parts: Vec<&str> = theorem
         .type_invariant
         .parts
@@ -959,7 +1290,7 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
             ));
         }
     }
-    if !parts.contains(&theorem.without.as_str()) {
+    if parts_known && !parts.contains(&theorem.without.as_str()) {
         say(format!(
             "takes out {}, which is no part of {}",
             theorem.without, theorem.invariant.name
@@ -976,8 +1307,9 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
             ));
         }
     }
-    if !library.read.contains_key(&model.module) {
-        // The judge of models names a declared module with no text.
+    if !library.read.contains_key(of) {
+        // The judge of models names a declared module with no text, and the
+        // judge of Houdini an entry's module with none.
         return problems;
     }
     for written in theorem.written_modules() {
@@ -995,7 +1327,7 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
             }
         }
     }
-    let mut starts = vec![model.module.clone()];
+    let mut starts = vec![of.to_string()];
     starts.extend(theorem.written_modules());
     let context = library.reads(&starts);
     let mut definitions: Vec<(&str, &str, usize)> = vec![
@@ -1003,11 +1335,17 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
         ("the initial predicate", spec.init.as_str(), 0),
         ("the next-state relation", spec.next.as_str(), 0),
         ("the tuple of variables", spec.vars.as_str(), 0),
-        ("the invariant", theorem.invariant.name.as_str(), 0),
-        ("the type invariant", type_name, 0),
     ];
+    // The invariant and the type invariant of a theorem that rests on a
+    // Houdini record are the skeleton's, defined from the record.
+    if !theorem.rests_on_houdini() {
+        definitions.extend([
+            ("the invariant", theorem.invariant.name.as_str(), 0),
+            ("the type invariant", type_name, 0),
+        ]);
+    }
     definitions.extend(
-        theorem
+        stated
             .invariant
             .parts
             .iter()
@@ -1044,7 +1382,13 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
     }
     // docs/adr/0221, D1 and D2: the invariant and a type invariant by its
     // parts are defined as the conjunctions their declarations read.
-    if let Some(body) = library.body(&context, &theorem.invariant.name) {
+    // A theorem that rests on a Houdini record defines both in its skeleton,
+    // from the record, and the model defines neither.
+    let defined_by_model = !theorem.rests_on_houdini();
+    if let Some(body) = library
+        .body(&context, &theorem.invariant.name)
+        .filter(|_| defined_by_model)
+    {
         if !holds_words(body, &invariant_words(theorem)) {
             say(format!(
                 "the invariant {} is defined otherwise than its declaration reads it, {}: the \
@@ -1055,7 +1399,7 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
             ));
         }
     }
-    if !type_parts.is_empty() {
+    if defined_by_model && !type_parts.is_empty() {
         if let Some(body) = library.body(&context, type_name) {
             let wanted: Vec<Wanted> = type_parts
                 .iter()
@@ -1131,7 +1475,7 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
     let cells: BTreeSet<&str> = parts
         .iter()
         .copied()
-        .chain(theorem.type_invariant.cells())
+        .chain(stated.type_invariant.cells())
         .collect();
     let implies: BTreeSet<&str> = theorem.implies.iter().map(String::as_str).collect();
     let mut stray: Vec<String> = Vec::new();
@@ -1144,14 +1488,17 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
             .filter(|a| !actions.contains(a.as_str()))
             .map(|a| format!("the action {a}")),
     );
-    for cell_hints in std::iter::once(&theorem.hints.init).chain(theorem.hints.actions.values()) {
-        stray.extend(
-            cell_hints
-                .parts
-                .keys()
-                .filter(|p| !cells.contains(p.as_str()))
-                .map(|p| format!("the part {p}")),
-        );
+    if parts_known {
+        for cell_hints in std::iter::once(&theorem.hints.init).chain(theorem.hints.actions.values())
+        {
+            stray.extend(
+                cell_hints
+                    .parts
+                    .keys()
+                    .filter(|p| !cells.contains(p.as_str()))
+                    .map(|p| format!("the part {p}")),
+            );
+        }
     }
     stray.extend(
         theorem
@@ -1166,6 +1513,10 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
     }
     let mut taken: BTreeSet<String> = theorem.theorem_names().into_iter().collect();
     taken.insert(theorem.reduced_invariant());
+    if theorem.rests_on_houdini() {
+        taken.insert(theorem.invariant.name.clone());
+        taken.insert(theorem.type_invariant.name.clone());
+    }
     for name in &taken {
         let defined = context
             .iter()
@@ -1186,6 +1537,21 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library) -> Vec<Stri
         }
     }
     problems
+}
+
+/// Whether `stated` are the actions of `entry`: the same names, in the same
+/// order, each with the same parameters over the same sets.
+fn same_actions(stated: &[Action], entry: &[Action]) -> bool {
+    stated.len() == entry.len()
+        && stated.iter().zip(entry).all(|(mine, theirs)| {
+            mine.name == theirs.name
+                && mine.params.len() == theirs.params.len()
+                && mine
+                    .params
+                    .iter()
+                    .zip(&theirs.params)
+                    .all(|(p, q)| p.name == q.name && p.set == q.set)
+        })
 }
 
 /// Every hint of `hints`, as its facts and its definitions.
@@ -1620,5 +1986,302 @@ mod tests {
               to 1431 (docs/adr/0221, D3)"
                 .to_string()
         ));
+    }
+
+    const COUNTER: &str = "---- MODULE Counter ----\n\
+        EXTENDS Integers\n\
+        CONSTANTS Bounded\n\
+        VARIABLES x\n\
+        vars == <<x>>\n\
+        Init == x = 0\n\
+        Up == x' = IF Bounded THEN 0 ELSE x + 1\n\
+        Next == Up\n\
+        Spec == Init /\\ [][Next]_vars\n\
+        Typed == x \\in Int\n\
+        AtLeastZero == x >= 0\n\
+        AtMostThree == x <= 3\n\
+        ====\n";
+    const COUNTER_CONFIG: &str = "SPECIFICATION Spec\n\
+        CONSTANTS\n    Bounded = TRUE \\* the counter is held at zero\n\
+        INVARIANTS\n    AtLeastZero\n";
+
+    /// A directory with a model whose Houdini entry is at Counter.cfg, and the
+    /// module of what a theorem of it assumes.
+    fn counter_formal() -> WorkDir {
+        let dir = WorkDir::new("test-theorems").expect("a working directory");
+        std::fs::write(dir.path().join("Counter.tla"), COUNTER).expect("written");
+        std::fs::write(dir.path().join("Counter.cfg"), COUNTER_CONFIG).expect("written");
+        std::fs::write(
+            dir.path().join("CounterAssumptions.tla"),
+            "---- MODULE CounterAssumptions ----\nEXTENDS Counter\n\
+             ASSUME Assumptions == Bounded \\in BOOLEAN\n====\n",
+        )
+        .expect("written");
+        dir
+    }
+
+    /// The Houdini entry at Counter.cfg, with the subset recorded where one
+    /// is given.
+    fn houdini_entry(subset: Option<&[&str]>) -> Value {
+        let mut entry = json!({
+            "config": "Counter.cfg",
+            "actions": [{"name": "Up"}],
+            "candidates": ["Typed", "AtLeastZero", "AtMostThree"],
+            "needed": [{"without": "AtLeastZero"}]
+        });
+        if let Some(subset) = subset {
+            entry["subset"] = json!(subset);
+        }
+        entry
+    }
+
+    fn counter_theorem() -> Value {
+        json!({
+            "module": "CounterProof",
+            "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+            "invariant": {"name": "Inv", "houdini": "Counter.cfg"},
+            "type_invariant": {"name": "TypeOK", "parts": ["Typed"]},
+            "actions": [{"name": "Up"}],
+            "assumptions": {"module": "CounterAssumptions", "facts": ["Assumptions"]},
+            "implies": ["AtLeastZero"],
+            "without": "AtLeastZero",
+            "obligations": 0
+        })
+    }
+
+    fn counter_manifest(entry: Value, theorem: Value) -> Manifest {
+        serde_json::from_value(json!({"v": 1, "models": [
+            {"module": "Counter", "runs": [], "houdini": [entry], "theorems": [theorem]}
+        ]}))
+        .expect("a manifest")
+    }
+
+    const RECORDED: &[&str] = &["Typed", "AtLeastZero"];
+
+    /// Turns red if a theorem that rests on a recorded subset is refused, or
+    /// is not proved as the record gives it: the candidates named as types the
+    /// type invariant, the rest of the subset the parts, in the record's
+    /// order, stated at the constants of the record's configuration.
+    #[test]
+    fn a_theorem_on_a_recorded_subset_is_declared_and_proved_as_the_record_gives_it() {
+        let dir = counter_formal();
+        let manifest = counter_manifest(houdini_entry(Some(RECORDED)), counter_theorem());
+        assert_eq!(declared(&manifest, dir.path()), Vec::<String>::new());
+        let model = &manifest.models[0];
+        let resolved = resolve(model, &model.theorems[0], dir.path()).expect("resolved");
+        assert_eq!(resolved.of, "Counter");
+        assert_eq!(resolved.theorem.type_invariant.parts, ["Typed"]);
+        assert_eq!(resolved.theorem.invariant.part_names(), ["AtLeastZero"]);
+        assert_eq!(
+            resolved.theorem.configured,
+            [("Bounded".to_string(), "TRUE".to_string())]
+        );
+        assert_eq!(
+            resolved.theorem.generated_modules()[0],
+            "CounterProofConstants"
+        );
+        assert!(resolved
+            .theorem
+            .theorem_names()
+            .contains(&"CounterProofConfigured".to_string()));
+    }
+
+    /// Turns red if a theorem may rest on a subset the manifest does not
+    /// record, so that what tlapm proves is no record the judge of models
+    /// holds to the fixed point, or on an entry the model does not have.
+    #[test]
+    fn a_theorem_on_an_unrecorded_subset_is_refused() {
+        let dir = counter_formal();
+        let manifest = counter_manifest(houdini_entry(None), counter_theorem());
+        let unrecorded = "CounterProof: rests on the subset Houdini finds at Counter.cfg, which \
+                          the manifest records none of: run formal models --record and read the \
+                          diff";
+        assert!(
+            declared(&manifest, dir.path()).contains(&unrecorded.to_string()),
+            "{:#?}",
+            declared(&manifest, dir.path())
+        );
+        let model = &manifest.models[0];
+        assert_eq!(
+            resolve(model, &model.theorems[0], dir.path())
+                .map(|resolved| resolved.of)
+                .map_err(|problem| format!("CounterProof: {problem}")),
+            Err(unrecorded.to_string())
+        );
+
+        let mut elsewhere = counter_theorem();
+        elsewhere["invariant"]["houdini"] = json!("Other.cfg");
+        let manifest = counter_manifest(houdini_entry(Some(RECORDED)), elsewhere);
+        assert!(declared(&manifest, dir.path()).contains(
+            &"CounterProof: rests on the Houdini entry at Other.cfg, which Counter declares none of"
+                .to_string()
+        ));
+    }
+
+    /// Turns red if a theorem's parts follow a copy and not the record: a
+    /// record moved to another fixed point moves the parts with it, and a
+    /// property the record no longer holds is refused as implied.
+    #[test]
+    fn a_theorem_follows_the_record_and_a_candidate_the_record_lost_is_not_implied() {
+        let dir = counter_formal();
+        let moved = counter_manifest(
+            houdini_entry(Some(&["Typed", "AtLeastZero", "AtMostThree"][..])),
+            counter_theorem(),
+        );
+        let model = &moved.models[0];
+        let resolved = resolve(model, &model.theorems[0], dir.path()).expect("resolved");
+        assert_eq!(
+            resolved.theorem.invariant.part_names(),
+            ["AtLeastZero", "AtMostThree"]
+        );
+
+        let mut lost = counter_theorem();
+        lost["implies"] = json!(["AtMostThree"]);
+        let found = declared(
+            &counter_manifest(houdini_entry(Some(RECORDED)), lost),
+            dir.path(),
+        );
+        assert!(
+            found.contains(
+                &"CounterProof: implies AtMostThree, a candidate the subset recorded at \
+                  Counter.cfg does not hold: a candidate the subset implies is in it, so this \
+                  one is not implied"
+                    .to_string()
+            ),
+            "{found:#?}"
+        );
+    }
+
+    /// Turns red if a theorem on a Houdini record may state its own parts,
+    /// name a type that is no candidate, split its proof by other actions than
+    /// the record's obligations, or take out a part no run of the record shows
+    /// to be needed.
+    #[test]
+    fn a_theorem_on_a_record_states_nothing_the_record_decides() {
+        let dir = counter_formal();
+        let entry = || houdini_entry(Some(RECORDED));
+        let mut parts = counter_theorem();
+        parts["invariant"]["parts"] = json!(["AtLeastZero"]);
+        let mut typed = counter_theorem();
+        typed["type_invariant"]["parts"] = json!(["Typed", "Natural"]);
+        let mut acts = counter_theorem();
+        acts["actions"] = json!([{"name": "Up"}, {"name": "Init"}]);
+        let mut out = counter_theorem();
+        out["without"] = json!("Typed");
+        for (theorem, expected) in [
+            (
+                parts,
+                "CounterProof: states the parts ['AtLeastZero'] and rests on the subset Houdini \
+                 records at Counter.cfg, which are its parts",
+            ),
+            (
+                typed,
+                "CounterProof: names Natural a part of the type invariant, which is no \
+                 candidate of the Houdini entry at Counter.cfg",
+            ),
+            (
+                acts,
+                "CounterProof: declares other actions than the Houdini entry at Counter.cfg it \
+                 rests on: the case split of its proof is the obligations of the subset, one an \
+                 action",
+            ),
+            (
+                out,
+                "CounterProof: takes out Typed, which no run of the Houdini entry at Counter.cfg \
+                 takes out: a part is shown to hold the proof up by the candidate the run \
+                 without it loses (docs/adr/0115, D5)",
+            ),
+        ] {
+            let found = declared(&counter_manifest(entry(), theorem), dir.path());
+            assert!(
+                found.contains(&expected.to_string()),
+                "{expected}\n{found:#?}"
+            );
+        }
+    }
+
+    /// Turns red if a theorem that rests on no Houdini record may state no
+    /// part at all.
+    #[test]
+    fn a_theorem_on_no_record_states_its_parts() {
+        let dir = formal(MUTEX);
+        let mut bare = theorem();
+        bare["invariant"]["parts"] = json!([]);
+        assert!(problems(&dir, bare).contains(
+            &"MutexProof: states no part of Inv and rests on no Houdini record".to_string()
+        ));
+    }
+
+    /// Turns red if a theorem on a Houdini record may declare its type
+    /// invariant by its name alone, so that nothing says which candidates of
+    /// the subset type the variables, or rest on a subset that holds none of
+    /// the parts it names.
+    #[test]
+    fn a_theorem_on_a_record_types_its_variables_by_candidates_the_subset_holds() {
+        let dir = counter_formal();
+        let mut named = counter_theorem();
+        named["type_invariant"] = json!("TypeOK");
+        let found = declared(
+            &counter_manifest(houdini_entry(Some(RECORDED)), named),
+            dir.path(),
+        );
+        assert!(
+            found.contains(
+                &"CounterProof: declares the type invariant TypeOK by its name and rests on the \
+                  Houdini entry at Counter.cfg: its parts are the candidates that give the \
+                  variables their types (docs/adr/0221, D2)"
+                    .to_string()
+            ),
+            "{found:#?}"
+        );
+        let untyped =
+            counter_manifest(houdini_entry(Some(&["AtLeastZero"][..])), counter_theorem());
+        let model = &untyped.models[0];
+        assert_eq!(
+            resolve(model, &model.theorems[0], dir.path()).map(|resolved| resolved.of),
+            Err(
+                "rests on the subset Houdini records at Counter.cfg, which holds no part of the \
+                 type invariant TypeOK: a variable it does not type is typed by nothing the proof \
+                 reads"
+                    .to_string()
+            )
+        );
+    }
+
+    /// Turns red if a constant a proof cannot assume is read as one: an
+    /// operator put in its place, or a model value of TLC's; or if a string,
+    /// a number or a truth value is not read as the value it is.
+    #[test]
+    fn the_constants_a_theorem_is_stated_at_are_values_of_the_module() {
+        assert_eq!(
+            configured(
+                "SPECIFICATION Spec\nCONSTANTS\n    Root = \"scxml\"\n    Outside = {}\n    \
+                 Limit = -1\n    Held = FALSE \\* a comment\nINVARIANTS\n    Safe\n"
+            ),
+            Ok(vec![
+                ("Root".to_string(), "\"scxml\"".to_string()),
+                ("Outside".to_string(), "{}".to_string()),
+                ("Limit".to_string(), "-1".to_string()),
+                ("Held".to_string(), "FALSE".to_string()),
+            ])
+        );
+        assert_eq!(
+            configured("CONSTANTS Size = 2\n"),
+            Ok(vec![("Size".to_string(), "2".to_string())])
+        );
+        assert_eq!(
+            configured("CONSTANTS\n    Procs = {p1, p2}\n"),
+            Err(
+                "gives Procs the model value p1, which names nothing a proof can assume"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            configured("CONSTANTS\n    Max <- MaxOf\n"),
+            Err(
+                "puts Max <- MaxOf in place of a constant, which is no value a proof can assume"
+                    .to_string()
+            )
+        );
     }
 }

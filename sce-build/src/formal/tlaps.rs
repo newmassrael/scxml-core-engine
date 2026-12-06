@@ -7,7 +7,8 @@
 //!
 //! For each theorem the judge prints the skeleton of its proof
 //! ([`super::tlaps_skeleton`]) and the skeleton of the run that takes a part
-//! out of its invariant, and then, in this order:
+//! out of its invariant, a theorem that rests on a Houdini record as the
+//! record gives it ([`super::theorems::resolve`]), and then, in this order:
 //!
 //! 1. refuses a module of either, generated or a person's, that takes a
 //!    formula on trust (`formal/proof-unsound`): an `OMITTED`, an
@@ -68,8 +69,8 @@ use serde_json::Value;
 
 use super::discharge::{self, Discharger, Key, KeyInputs, Record, Store};
 use super::imports;
-use super::models::{self, Report};
-use super::theorems::{self, Library, Theorem};
+use super::models::{self, Model, Report};
+use super::theorems::{self, Library, Resolved, Theorem};
 use super::tla_lex;
 use super::tlaps_skeleton::{self, Skeleton};
 use super::tlc;
@@ -958,18 +959,15 @@ fn with_skeleton(library: &Library, skeleton: &Skeleton) -> Library {
     with
 }
 
-/// Every theorem of `manifest` `only` asks for, with its model's module.
-fn chosen<'a>(manifest: &'a models::Manifest, only: Option<&str>) -> Vec<(&'a str, &'a Theorem)> {
+/// Every theorem of `manifest` `only` asks for, with its model.
+fn chosen<'a>(manifest: &'a models::Manifest, only: Option<&str>) -> Vec<(&'a Model, &'a Theorem)> {
     manifest
         .models
         .iter()
-        .flat_map(|model| {
-            model
-                .theorems
-                .iter()
-                .map(move |theorem| (model.module.as_str(), theorem))
+        .flat_map(|model| model.theorems.iter().map(move |theorem| (model, theorem)))
+        .filter(|(model, theorem)| {
+            only.is_none_or(|only| only == model.module || only == theorem.module)
         })
-        .filter(|(model, theorem)| only.is_none_or(|only| only == *model || only == theorem.module))
         .collect()
 }
 
@@ -1020,14 +1018,32 @@ pub fn check(
         (report.out)("the manifest declares no theorem");
         return Ok(());
     }
-    let mut judged: Vec<Judged<'_>> = asked
+    // Each theorem as it is proved: one that rests on a Houdini record is of
+    // the module the record's candidates are of, its invariant the subset the
+    // record holds. One whose record is not there is no theorem to print, and
+    // a problem of its declaration.
+    let mut unresolved: Vec<String> = Vec::new();
+    let resolved: Vec<Resolved> = asked
         .iter()
-        .map(|&(model, theorem)| {
-            let variables = library.variables_of(model);
+        .filter_map(
+            |&(model, theorem)| match theorems::resolve(model, theorem, formal) {
+                Ok(resolved) => Some(resolved),
+                Err(problem) => {
+                    unresolved.push(format!("{}: {problem}", theorem.module));
+                    None
+                }
+            },
+        )
+        .collect();
+    let mut judged: Vec<Judged<'_>> = resolved
+        .iter()
+        .map(|resolved| {
+            let (of, theorem) = (resolved.of.as_str(), &resolved.theorem);
+            let variables = library.variables_of(of);
             Judged {
                 theorem,
-                whole: tlaps_skeleton::print(model, theorem, &variables),
-                without: tlaps_skeleton::print_without(model, theorem, &variables),
+                whole: tlaps_skeleton::print(of, theorem, &variables),
+                without: tlaps_skeleton::print_without(of, theorem, &variables),
                 whole_jobs: Vec::new(),
                 without_jobs: Vec::new(),
             }
@@ -1058,6 +1074,11 @@ pub fn check(
 
     // The declaration, the whole manifest's, and the counts it records.
     let mut problems = models::declared(&manifest, formal, &imported, models::Records::Read);
+    for problem in unresolved {
+        if !problems.contains(&problem) {
+            problems.push(problem);
+        }
+    }
     if !options.record && options.emit_skeleton.is_none() {
         for judging in &judged {
             if judging.theorem.recorded_obligations().is_none() {

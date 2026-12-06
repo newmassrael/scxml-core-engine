@@ -13,12 +13,15 @@
 //! - in any other module, the definition of each property a holding run checks,
 //!   and what only those are made of;
 //! - in a configuration, the properties it checks; a configuration that is taken
-//!   out;
+//!   out; and, of a configuration a theorem rests on the Houdini record of, the
+//!   rest of it too, the constants the theorem is stated at (docs/adr/0179,
+//!   "Amended 2026-12-06"), as what a theorem assumes;
 //! - in the models manifest, a model, a run, a part, a promise, a progress, what
 //!   must stay possible, and what a run must answer; a theorem, and what it
 //!   states: the specification it is of, what it refines, what it assumes, the
-//!   properties it implies, and the part its proof must need; in the proofs
-//!   manifest, a proof, a change it must refuse, and fewer functions verified;
+//!   configuration it is stated at, the properties it implies, and the part its
+//!   proof must need; in the proofs manifest, a proof, a change it must refuse,
+//!   and fewer functions verified;
 //! - in a file that is proved, the contracts and the checked callers;
 //! - a specification file a proof includes (docs/adr/0165, D8), whole, as a
 //!   promise is;
@@ -31,10 +34,10 @@
 //! file that had no contract. A comment is none either.
 //!
 //! A theorem's proof is no check: its invariant and its parts, its type
-//! invariant, its actions, its hints and the modules of its lemmas may change
-//! beside anything, for tlapm proves every obligation of them and the judge of
-//! theorems refuses what a proof takes on trust, so no edit of a proof passes a
-//! theorem that is false. The count of obligations a theorem must prove moves by
+//! invariant and the parts it is made of, its actions, its hints and the
+//! modules of its lemmas may change beside anything, for tlapm proves every
+//! obligation of them and the judge of theorems refuses what a proof takes on
+//! trust, so no edit of a proof passes a theorem that is false. The count of obligations a theorem must prove moves by
 //! itself, as the count of states a run must find does, and the depth of the
 //! search of a run a symbolic run names (docs/adr/0156, D17).
 //!
@@ -548,6 +551,12 @@ fn contract_of(source: &str) -> (String, String) {
 /// of the check. What it implies is judged by what it says less.
 const THEOREM_STATES: [&str; 4] = ["spec", "refines", "assumptions", "without"];
 
+/// The configuration a theorem is stated at: the one whose Houdini record its
+/// invariant rests on, whose constants the theorem assumes.
+fn stated_at(theorem: &Value) -> Option<&Value> {
+    theorem.get("invariant").and_then(|i| i.get("houdini"))
+}
+
 /// The keys of a run that record what its search measured (`--record`), which
 /// move by themselves, each with what a change of it is said to move. A depth
 /// is recorded only of a run a symbolic run names (docs/adr/0156, D17), which
@@ -636,6 +645,11 @@ fn models_changed(before: &Value, after: &Value, name_of: &str) -> (Vec<String>,
                 if theorem.get(key) != now_theorem.get(key) {
                     spec.push(format!("{name_of}: theorem {proved}: {key}"));
                 }
+            }
+            if stated_at(theorem) != stated_at(now_theorem) {
+                spec.push(format!(
+                    "{name_of}: theorem {proved}: the configuration it is stated at"
+                ));
             }
             let kept = listed(now_theorem, "implies");
             for lost in listed(theorem, "implies")
@@ -762,6 +776,7 @@ fn judged_commit(
     let mut behaviour: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut proof: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut assumed: BTreeSet<String> = BTreeSet::new();
+    let mut configured: BTreeSet<String> = BTreeSet::new();
     let mut lemmas: BTreeSet<String> = BTreeSet::new();
     for model in listed(&models, "models") {
         let module = shown(model.get("module"));
@@ -808,7 +823,8 @@ fn judged_commit(
         // it and its type invariant, with the parts of that (docs/adr/0221), are
         // the proof, which tlapm checks; its budget bounds that check and states
         // nothing, so it is no key of THEOREM_STATES. What it assumes is a
-        // promise; its lemmas are proof alone.
+        // promise, and so are the constants of the configuration it is stated
+        // at; its lemmas are proof alone.
         for theorem in listed(model, "theorems") {
             checked.entry(module.clone()).or_default().extend(
                 listed(theorem, "implies")
@@ -845,6 +861,11 @@ fn judged_commit(
                     .and_then(|a| a.get("module"))
                     .and_then(Value::as_str)
                     .map(str::to_string),
+            );
+            configured.extend(
+                stated_at(theorem)
+                    .and_then(Value::as_str)
+                    .map(|config| format!("{formal}{config}")),
             );
             lemmas.extend(
                 listed(theorem, "lemmas")
@@ -971,7 +992,11 @@ fn judged_commit(
                 spec.push(format!("{path}: no longer checks {name}"));
             }
             if bounds != now {
-                beside.push(format!("{path}: what it explores"));
+                if configured.contains(&path) {
+                    spec.push(format!("{path}: what a theorem assumes"));
+                } else {
+                    beside.push(format!("{path}: what it explores"));
+                }
             }
         } else if included.contains(path.as_str()) {
             let code = |text: &str| layout_free(&LINE_COMMENT.replace_all(text, ""));
@@ -1936,5 +1961,46 @@ mod tests {
             "{found}"
         );
         assert!(found.contains("code.rs"), "{found}");
+    }
+
+    /// The fixture `proving` makes, with the theorem resting on the Houdini
+    /// record at M.cfg in place of its stated parts.
+    fn proving_on_a_record() -> Fixture {
+        let f = proving();
+        f.swap(
+            DEFAULT_MODELS,
+            r#""invariant": {"name": "Inv", "parts": ["Safe"]}"#,
+            r#""invariant": {"name": "Inv", "houdini": "M.cfg"}, "type_invariant": {"name": "TypeOK", "parts": ["Typed"]}"#,
+        );
+        f.commit("feat: Rest on the record");
+        f
+    }
+
+    /// Turns red if a constant of the configuration a theorem is stated at may
+    /// change beside code, as a bound of a configuration a run explores may,
+    /// or the configuration a theorem is stated at may change and not be seen.
+    #[test]
+    fn the_configuration_a_theorem_is_stated_at_is_what_it_assumes() {
+        let f = proving_on_a_record();
+        f.swap("docs/formal/M.cfg", "N = 2", "N = 3");
+        f.put("code.rs", "fn f() {}");
+        let found = f.judged(REASONED);
+        assert!(
+            found.contains("docs/formal/M.cfg: what a theorem assumes"),
+            "{found}"
+        );
+        assert!(found.contains("code.rs"), "{found}");
+
+        let f = proving_on_a_record();
+        f.swap(
+            DEFAULT_MODELS,
+            r#""houdini": "M.cfg""#,
+            r#""houdini": "Other.cfg""#,
+        );
+        let found = f.judged(PLAIN);
+        assert!(
+            found.contains("theorem MProof: the configuration it is stated at"),
+            "{found}"
+        );
     }
 }

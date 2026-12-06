@@ -24,8 +24,15 @@
 //! case split is stated, never assumed: `QED BY .. DEF Next` is an obligation,
 //! so actions that are not `Next` prove nothing.
 //!
-//! - `<T>Base` extends the model, its assumptions and lemma modules and
-//!   `TLAPS`, and nothing else;
+//! - `<T>Constants`, for a theorem that rests on a Houdini record, extends
+//!   the model and assumes the constants of the configuration the record is
+//!   of, as one named fact every proof cites: the theorem is stated at them;
+//! - `<T>Base` extends the model, the module of the constants where there is
+//!   one, its assumptions and lemma modules and `TLAPS`, and nothing else;
+//!   for a theorem that rests on a Houdini record it defines the type
+//!   invariant as the conjunction of its parts the record holds, each a cell
+//!   (docs/adr/0221, D2), and the invariant as it and the record's other
+//!   candidates, the parts;
 //! - `<T>Step<A>` holds the theorem `Step<A>` that the action `A` keeps the
 //!   invariant;
 //! - `<T>RefStep<A>`, for a refinement, the theorem `RefStep<A>` that a step
@@ -49,8 +56,8 @@
 use super::theorems::{groups, Action, CellHints, Hint, Param, Part, Theorem};
 use super::tla_print::{bullets, unchanged, Junction};
 
-/// The modules of a skeleton, each by its name and its text, the base first
-/// and the top module last.
+/// The modules of a skeleton, each by its name and its text: the module of
+/// the constants where there is one, the base, and the top module last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skeleton {
     pub modules: Vec<(String, String)>,
@@ -106,6 +113,16 @@ fn once_each<'a>(names: &[&'a str]) -> Vec<&'a str> {
 
 fn strs(names: &[String]) -> Vec<&str> {
     names.iter().map(String::as_str).collect()
+}
+
+/// `name == /\ item ..`, a definition as a list of bullets, and a line's end.
+fn defined_as(name: &str, items: &[&str]) -> String {
+    let head = format!("{name} == ");
+    let items: Vec<String> = items.iter().map(|item| item.to_string()).collect();
+    format!(
+        "{head}{}\n",
+        bullets(Junction::And, &items, head.chars().count())
+    )
 }
 
 /// The labels `<1>1` to `<1>n`, as a step cites them.
@@ -171,6 +188,9 @@ struct Printer<'a> {
     parts: Vec<&'a Part>,
     /// The part taken out, when one is.
     without: Option<&'a str>,
+    /// The fact the module of the constants states, for a theorem that rests
+    /// on a Houdini record.
+    configured: Option<String>,
 }
 
 impl<'a> Printer<'a> {
@@ -197,12 +217,19 @@ impl<'a> Printer<'a> {
             invariant,
             parts,
             without,
+            configured: theorem
+                .rests_on_houdini()
+                .then(|| theorem.configured_fact()),
         }
     }
 
     fn skeleton(&self) -> Skeleton {
         let theorem = self.theorem;
-        let mut modules = vec![(theorem.base_module(), self.base())];
+        let mut modules = Vec::new();
+        if theorem.rests_on_houdini() {
+            modules.push((theorem.constants_module(), self.constants()));
+        }
+        modules.push((theorem.base_module(), self.base()));
         for action in &theorem.actions {
             modules.push((theorem.step_module(&action.name), self.step(action)));
         }
@@ -244,9 +271,34 @@ impl<'a> Printer<'a> {
         )
     }
 
-    /// The facts every proof cites: the assumptions the theorem names.
+    /// The facts every proof cites: the constants of the configuration a
+    /// Houdini record is of, and the assumptions the theorem names.
     fn assumed(&self) -> Vec<&str> {
-        strs(&self.theorem.assumptions.facts)
+        let mut facts: Vec<&str> = self.configured.as_deref().into_iter().collect();
+        facts.extend(strs(&self.theorem.assumptions.facts));
+        facts
+    }
+
+    /// The module of the constants of the configuration a theorem that rests
+    /// on a Houdini record is stated at, each as the configuration gives it.
+    fn constants(&self) -> String {
+        let theorem = self.theorem;
+        let mut out = self.open(&theorem.constants_module(), &[self.model.to_string()]);
+        let config = theorem.invariant.houdini.as_deref().unwrap_or_default();
+        out.push_str(&format!(
+            "\n\\* The constants of {config}, at which the Houdini record the invariant\n\
+             \\* rests on is judged: the theorem is stated at them.\n"
+        ));
+        let items: Vec<String> = theorem
+            .configured
+            .iter()
+            .map(|(name, value)| format!("{name} = {value}"))
+            .collect();
+        let head = format!("ASSUME {} == ", theorem.configured_fact());
+        out.push_str(&head);
+        out.push_str(&bullets(Junction::And, &items, head.chars().count()));
+        out.push_str("\n====\n");
+        out
     }
 
     /// The cells of a proof by cells: the type invariant or each of its
@@ -396,9 +448,26 @@ impl<'a> Printer<'a> {
     fn base(&self) -> String {
         let theorem = self.theorem;
         let mut extends = vec![self.model.to_string()];
+        if theorem.rests_on_houdini() {
+            extends.push(theorem.constants_module());
+        }
         extends.extend(theorem.written_modules());
         extends.push("TLAPS".to_string());
         let mut out = self.open(&theorem.base_module(), &extends);
+        if let Some(config) = &theorem.invariant.houdini {
+            out.push_str(&format!(
+                "\n\\* The subset Houdini records at {config}: the parts of the type\n\
+                 \\* invariant, then the invariant's.\n"
+            ));
+            let type_invariant = &theorem.type_invariant;
+            out.push_str(&defined_as(
+                &type_invariant.name,
+                &strs(&type_invariant.parts),
+            ));
+            let mut whole = vec![type_invariant.name.as_str()];
+            whole.extend(theorem.invariant.part_names());
+            out.push_str(&defined_as(&theorem.invariant.name, &whole));
+        }
         if self.without.is_some() {
             let head = format!("{} == ", self.invariant);
             out.push('\n');
@@ -1110,5 +1179,122 @@ mod tests {
                 "{name}: {text}"
             );
         }
+    }
+
+    /// A theorem that rests on a Houdini record, as `theorems::resolve` gives
+    /// it: the parts of its type invariant and of its invariant as the record
+    /// holds them, and the constants of the record's configuration.
+    fn counter() -> Theorem {
+        let mut theorem: Theorem = serde_json::from_value(json!({
+            "module": "CounterProof",
+            "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+            "invariant": {"name": "Inv", "houdini": "Counter.cfg"},
+            "type_invariant": {"name": "TypeOK", "parts": ["Typed"]},
+            "actions": [{"name": "Up"}, {"name": "Reset"}],
+            "assumptions": {"module": "CounterAssumptions", "facts": ["Assumptions"]},
+            "implies": ["YAtMostThree"],
+            "without": "Same",
+            "obligations": 0
+        }))
+        .expect("a theorem");
+        theorem.invariant.parts = ["Same", "XAtLeastZero"]
+            .map(|name| Part {
+                name: name.to_string(),
+                over: None,
+            })
+            .to_vec();
+        theorem.configured = vec![
+            ("Bounded".to_string(), "TRUE".to_string()),
+            ("Limit".to_string(), "3".to_string()),
+        ];
+        theorem
+    }
+
+    const COUNTER_OPENING: &str = "(* Generated by sce-codegen formal theorems from the theorem CounterProof of the\n   model Counter (docs/adr/0179, D2). Generated again, never edited:\n   a cell that needs more is given a lemma and a hint in the manifest. *)\n";
+
+    /// Turns red if a theorem that rests on a Houdini record is printed
+    /// without the module that assumes the constants of the record's
+    /// configuration, the base does not define the type invariant and the
+    /// invariant from the record, or a proof does not cite the constants.
+    #[test]
+    fn a_theorem_on_a_houdini_record_defines_its_invariant_and_assumes_the_constants() {
+        let skeleton = print("Counter", &counter(), &["x".to_string(), "y".to_string()]);
+        let names: Vec<&str> = skeleton.modules.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "CounterProofConstants",
+                "CounterProofBase",
+                "CounterProofStepUp",
+                "CounterProofStepReset",
+                "CounterProof"
+            ]
+        );
+        let pad = " ".repeat("ASSUME CounterProofConfigured == ".len());
+        let constants = format!(
+            "---- MODULE CounterProofConstants ----\n{COUNTER_OPENING}EXTENDS Counter\n\n\
+             \\* The constants of Counter.cfg, at which the Houdini record the invariant\n\
+             \\* rests on is judged: the theorem is stated at them.\n\
+             ASSUME CounterProofConfigured == /\\ Bounded = TRUE\n{pad}/\\ Limit = 3\n\
+             ====\n"
+        );
+        assert_eq!(
+            skeleton.text("CounterProofConstants"),
+            Some(constants.as_str())
+        );
+        let base = format!(
+            "---- MODULE CounterProofBase ----\n{COUNTER_OPENING}\
+             EXTENDS Counter, CounterProofConstants, CounterAssumptions, TLAPS\n\n\
+             \\* The subset Houdini records at Counter.cfg: the parts of the type\n\
+             \\* invariant, then the invariant's.\n\
+             TypeOK == /\\ Typed\n\
+             Inv == /\\ TypeOK\n       /\\ Same\n       /\\ XAtLeastZero\n\
+             ====\n"
+        );
+        assert_eq!(skeleton.text("CounterProofBase"), Some(base.as_str()));
+        let step = skeleton.text("CounterProofStepUp").expect("a step");
+        assert!(
+            step.contains(
+                "<1> USE CounterProofConfigured, Assumptions DEF TypeOK, Typed, Inv\n\
+                 <1>1. Typed'\n  BY DEF Up, Typed, TypeOK\n\
+                 <1>2. Same'\n  BY DEF Up, Same, TypeOK\n"
+            ),
+            "{step}"
+        );
+        let top = skeleton.text("CounterProof").expect("a top");
+        assert!(
+            top.contains("<1>2. Same\n  BY DEF Init, Same, TypeOK\n"),
+            "{top}"
+        );
+        assert!(
+            top.contains(
+                "THEOREM InvImpliesYAtMostThree == Inv => YAtMostThree\n  \
+                 BY CounterProofConfigured, Assumptions \
+                 DEF Inv, TypeOK, Typed, Same, XAtLeastZero, YAtMostThree\n"
+            ),
+            "{top}"
+        );
+    }
+
+    /// Turns red if the run that takes a part out of a Houdini record's
+    /// invariant keeps that part in the invariant it proves, or loses the
+    /// type invariant the record defines.
+    #[test]
+    fn the_run_without_a_part_of_a_houdini_record_keeps_its_types() {
+        let skeleton = print_without("Counter", &counter(), &["x".to_string(), "y".to_string()]);
+        let base = skeleton.text("CounterProofBase").expect("a base");
+        assert!(
+            base.ends_with(
+                "\nInv == /\\ TypeOK\n       /\\ Same\n       /\\ XAtLeastZero\n\n\
+                 InvWithoutSame == /\\ TypeOK\n                  /\\ XAtLeastZero\n====\n"
+            ),
+            "{base}"
+        );
+        let step = skeleton.text("CounterProofStepReset").expect("a step");
+        assert!(!step.contains(". Same'"), "{step}");
+        assert!(
+            step.contains("<1>1. Typed'\n  BY DEF Reset, Typed, TypeOK\n"),
+            "{step}"
+        );
     }
 }

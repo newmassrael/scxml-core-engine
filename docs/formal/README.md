@@ -916,6 +916,18 @@ judges; the formal-theorems gate (`scripts/gates/formal-theorems.sh`) proves the
 reads every printed skeleton with SANY, the tests of `sce-build/tests/formal_judge.rs` that need TLAPS, run by name.
 No theorem of docs/formal is declared yet.
 
+A theorem may rest on a Houdini record in place of stating its parts (ADR 0179, "Amended 2026-12-06"): its `invariant`
+names the configuration of one of its model's Houdini entries (`"houdini"`), and its `type_invariant` is declared by its
+parts (ADR 0221, D2), the candidates that give the variables their types. The judge reads the invariant from the record
+each time, never a copy: the parts of the type invariant the recorded subset holds are its parts, and the rest of the
+subset are the invariant's; the skeleton defines both. The theorem is
+of the module the entry's candidates are of, splits its proof by the entry's actions, takes out a candidate a run of the
+entry shows to be needed, and is stated at the constants of the entry's configuration, which a module of the skeleton
+(`<T>Constants`) assumes as one fact every proof cites; a commit that changes those constants changes what the theorem
+assumes. A theorem on a subset the manifest does not record, or that implies a candidate the record dropped, is refused
+before any tool, and a record no longer the fixed point is refused by `formal models`. `DoorFlatProof` is the
+first, and the Houdini fixture's `CounterProof` the small one.
+
 The proofs are `proofs.json`'s, judged by `sce-codegen formal proofs --manifest docs/formal/proofs.json` (the gate is
 `formal-proofs`): each file verified whole, nothing taken on trust, and each change that breaks what it promises refused.
 A file proved against a specification of its own (ADR 0165, D8) names the files it includes by `#[path]`, and its
