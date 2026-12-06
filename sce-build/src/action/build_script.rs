@@ -44,11 +44,24 @@
 //! `include!`s them where it would declare the modules by hand. The modules
 //! are what was placed ([`Materialized::modules_in`]), not what a directory
 //! holds, so a file the tree no longer writes is no module of the crate.
+//!
+//! # The steps are the build-script crate's
+//!
+//! Reading Cargo's variables, telling Cargo what to watch, choosing the
+//! modules a build placed and writing their declarations are the steps of
+//! `sce-codegen-build` (docs/adr/0111, D6), the crate a build outside this
+//! repository runs the `sce-codegen` program through. This module takes the
+//! same steps rather than a copy of them, so the two flows cannot drift; what
+//! is its own is the trees, their actions and the cache they are answered
+//! from.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use sce_codegen_build::{build_variable, modules_in, nearest_directory, rerun_if_changed};
+pub use sce_codegen_build::{write_module_declarations, ModuleDeclaration};
 
 use super::generation::{GenerationError, Generator, READS_FLAG};
 use super::materialize::{materialize, remove_unproduced, MaterializeError};
@@ -71,51 +84,26 @@ pub struct Materialized {
     pub files: BTreeSet<String>,
 }
 
-/// A module a crate declares over a file a build script materialized.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModuleDeclaration {
-    /// The module's name.
-    pub name: String,
-    /// The file the module is read from, absolute.
-    pub path: PathBuf,
-}
-
 impl Materialized {
     /// The modules of what the trees placed directly in `dir`, a directory
     /// named by its path under the checkout's root, in the order of their
-    /// names: a file `<name>.rs` is the module `name`, and a directory that
-    /// holds a placed `mod.rs` is the module of its name, read from that
-    /// file. The `mod.rs` of `dir` itself is no module of it, and neither is
-    /// a file of any other kind or a directory without a placed `mod.rs`.
+    /// names ([`sce_codegen_build::modules_in`]): a file `<name>.rs` is the
+    /// module `name`, and a directory that holds a placed `mod.rs` is the
+    /// module of its name, read from that file. The `mod.rs` of `dir` itself
+    /// is no module of it, and neither is a file of any other kind, a
+    /// directory without a placed `mod.rs`, or a name no module can have.
     pub fn modules_in(&self, dir: &str) -> Vec<ModuleDeclaration> {
-        let prefix = format!("{}/", dir.trim_end_matches('/'));
-        let mut modules = BTreeMap::new();
-        for file in &self.files {
-            let Some(rest) = file.strip_prefix(&prefix) else {
-                continue;
-            };
-            let name = match rest.split_once('/') {
-                Some((directory, "mod.rs")) => directory,
-                Some(_) => continue,
-                None => match rest.strip_suffix(".rs") {
-                    Some("mod") | None => continue,
-                    Some(stem) => stem,
-                },
-            };
-            modules.insert(name.to_string(), self.into.join(file));
-        }
-        modules
-            .into_iter()
-            .map(|(name, path)| ModuleDeclaration { name, path })
-            .collect()
+        modules_in(&self.into, self.files.iter().map(String::as_str), dir)
     }
 }
 
 /// Why a build script wrote no trees.
 #[derive(Debug, thiserror::Error)]
 pub enum BuildScriptError {
-    #[error("{0} is not set: the trees are materialized by a build script, which Cargo gives it")]
-    NotABuildScript(&'static str),
+    /// A step of the build-script crate did not happen: a variable Cargo
+    /// gives a build script is not set.
+    #[error("{0}")]
+    Build(#[from] sce_codegen_build::Error),
     #[error(
         "no checkout above {0} declares its trees in {MANIFEST_DIRECTORY}: a package that \
          materializes trees builds from the checkout that declares them"
@@ -125,10 +113,6 @@ pub enum BuildScriptError {
     NoStore,
     #[error("the build script cannot name its own executable, which is the generator: {0}")]
     NoExecutable(io::Error),
-    #[error("{0} is not a path of text, so no `#[path]` attribute can name it")]
-    NotText(PathBuf),
-    #[error("writing {path}: {source}")]
-    Write { path: PathBuf, source: io::Error },
     #[error("{0}")]
     Generation(#[from] GenerationError),
     #[error("{0}")]
@@ -193,49 +177,8 @@ pub fn materialize_trees(trees: &[&str]) -> Result<Materialized, BuildScriptErro
     // The trees of this build and no other: written whole, so a tree the
     // package no longer compiles leaves the record with it.
     provenance::write(&into.join(PROVENANCE_FILE), &made)?;
-    for path in &watched {
-        println!("cargo:rerun-if-changed={}", path.display());
-    }
+    rerun_if_changed(&watched);
     Ok(Materialized { into, files })
-}
-
-/// Write the declarations of `modules` into `OUT_DIR/<file>`, for the crate
-/// to `include!` where it would declare the modules by hand, and return the
-/// file written. Each is `#[path = "<absolute path>"] pub mod <name>;`, since
-/// `#[path]` cannot take `env!("OUT_DIR")`.
-pub fn write_module_declarations(
-    file: &str,
-    modules: &[ModuleDeclaration],
-) -> Result<PathBuf, BuildScriptError> {
-    let path = build_variable("OUT_DIR")?.join(file);
-    let text = module_declarations(modules)?;
-    std::fs::write(&path, text).map_err(|source| BuildScriptError::Write {
-        path: path.clone(),
-        source,
-    })?;
-    Ok(path)
-}
-
-/// The text of the declarations of `modules`, one module each, in the order
-/// given. A path is written as a Rust string literal, its escapes those of
-/// `Debug`, which spells every character a literal can hold.
-fn module_declarations(modules: &[ModuleDeclaration]) -> Result<String, BuildScriptError> {
-    let mut text = String::from("// GENERATED -- DO NOT EDIT (sce_build::action::build_script)\n");
-    for module in modules {
-        let path = module
-            .path
-            .to_str()
-            .ok_or_else(|| BuildScriptError::NotText(module.path.clone()))?;
-        text.push_str(&format!("#[path = {path:?}]\npub mod {};\n", module.name));
-    }
-    Ok(text)
-}
-
-/// The value of the variable Cargo gives a build script, as a path.
-fn build_variable(name: &'static str) -> Result<PathBuf, BuildScriptError> {
-    std::env::var_os(name)
-        .map(PathBuf::from)
-        .ok_or(BuildScriptError::NotABuildScript(name))
 }
 
 /// The nearest directory at or above `dir` that declares trees: the checkout
@@ -248,9 +191,10 @@ fn checkout_of(dir: &Path) -> Option<PathBuf> {
 
 /// What a build of `tree` watches, as paths under `root`: each file its
 /// generations read; for each file one looked for and did not find, the
-/// nearest directory above it that exists; and each directory its expansion
-/// listed. The root itself is never watched, since Cargo would read a watched
-/// directory whole, the build's own output among it.
+/// nearest directory above it that exists, strictly below the root
+/// ([`nearest_directory`]); and each directory its expansion listed. The
+/// root itself is never watched, since Cargo would read a watched directory
+/// whole, the build's own output among it.
 fn watched_paths(
     root: &Path,
     tree: &ExpandedTree,
@@ -258,15 +202,11 @@ fn watched_paths(
     absent: &BTreeSet<String>,
 ) -> BTreeSet<PathBuf> {
     let mut watched: BTreeSet<PathBuf> = reads.iter().map(|path| root.join(path)).collect();
-    for path in absent {
-        let nearest = Path::new(path)
-            .ancestors()
-            .skip(1)
-            .find(|dir| !dir.as_os_str().is_empty() && root.join(dir).is_dir());
-        if let Some(dir) = nearest {
-            watched.insert(root.join(dir));
-        }
-    }
+    watched.extend(
+        absent
+            .iter()
+            .filter_map(|path| nearest_directory(&root.join(path), Some(root))),
+    );
     watched.extend(
         tree.listed
             .iter()
@@ -382,29 +322,6 @@ mod tests {
             ]
         );
         assert!(named("crate/missing").is_empty());
-    }
-
-    /// A declaration names its module and the file it is read from, the path
-    /// written as a literal that holds it whatever characters it has.
-    #[test]
-    fn a_declaration_names_its_module_at_the_file_it_was_placed_at() {
-        let text = module_declarations(&[
-            ModuleDeclaration {
-                name: "test144".to_string(),
-                path: PathBuf::from("/out/sce-trees/generated/mod.rs"),
-            },
-            ModuleDeclaration {
-                name: "odd".to_string(),
-                path: PathBuf::from("/out/a \"quoted\" dir\\x/mod.rs"),
-            },
-        ])
-        .expect("the declarations are written");
-        assert_eq!(
-            text,
-            "// GENERATED -- DO NOT EDIT (sce_build::action::build_script)\n\
-             #[path = \"/out/sce-trees/generated/mod.rs\"]\npub mod test144;\n\
-             #[path = \"/out/a \\\"quoted\\\" dir\\\\x/mod.rs\"]\npub mod odd;\n"
-        );
     }
 
     /// The checkout of a package is the nearest directory above it that
