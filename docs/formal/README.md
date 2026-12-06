@@ -750,9 +750,10 @@ writes it), and a recorded subset that is no longer the fixed point is refused. 
 for every length at that size where it is in the subset, and is reported as not judged, with its counterexample to
 induction, where it is not; a person adds the candidate that keeps it. Each entry names a run with one candidate of its
 subset taken out, which must take another with it, as every part shows what it stands on (D5). A generated flat module
-carries its candidates (each part of `VariablesTyped`, the bounds, `NoOverflow`, the parts of `LegalConfiguration`,
-the orders and the verdict) and the operator `AnyState`, and `sce-codegen model --houdini` prints its entry. The
-fixture `sce-build/tests/fixtures/formal_houdini` is a counter whose bound on `y` is inductive only beside `x = y`.
+carries its candidates (each part of `VariablesTyped`, the bounds, `NoOverflow`, that no state is active before the
+start or after the stop (`InactiveBeforeAndAfter`), the parts of `LegalConfiguration`, the orders and the verdict)
+and the operator `AnyState`, and `sce-codegen model --houdini` prints its entry. The fixture
+`sce-build/tests/fixtures/formal_houdini` is a counter whose bound on `y` is inductive only beside `x = y`.
 
 A statechart that calls a seam (ADR 0170, the amendment of order step 8) is composed with the seam's contract as its
 environment: each call is a step of the semantics, `Call`, that takes any answer `Invoke` allows from the state the

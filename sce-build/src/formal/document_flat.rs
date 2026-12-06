@@ -117,6 +117,13 @@ pub(crate) const TYPED_PARTS: [&str; 16] = [
 /// more events than its capacity.
 const BOUNDS: [&str; 3] = ["QueueBound", "DelayedBound", NO_OVERFLOW];
 
+/// That no state is active before the start or after the stop: AppendixD.tla's
+/// `Unstarted` holds none, and its `StopResult` leaves none. It is the one
+/// candidate that ties the configuration to the phase, and `OneChildOfScxml`
+/// stays inductive across `Start` only beside it: from a state of the phase
+/// `start` that held a state, `Start` would enter the initial one beside it.
+const INACTIVE_BEFORE_AND_AFTER: &str = "InactiveBeforeAndAfter";
+
 /// The parts of the flat module's `LegalConfiguration`.
 const CONFIGURATION_PARTS: [&str; 5] = [
     "OneChildOfScxml",
@@ -169,13 +176,15 @@ pub(crate) const NEXT_ACTIONS: [(&str, &[(&str, &str)]); 7] = [
 pub(crate) const ANY_STATE: &str = "AnyState";
 
 /// The candidate invariants of a document's flat module Houdini judges
-/// (docs/adr/0156, D9): each part of the types, each bound, each part of
+/// (docs/adr/0156, D9): each part of the types, each bound, that no state is
+/// active before the start or after the stop, each part of
 /// `LegalConfiguration`, the orders of what a step tells, and the verdict
 /// where the module is written with it.
 fn candidates(w3c_verdict: bool) -> Vec<String> {
     TYPED_PARTS
         .iter()
         .chain(&BOUNDS)
+        .chain(std::iter::once(&INACTIVE_BEFORE_AND_AFTER))
         .chain(&CONFIGURATION_PARTS)
         .chain(&ORDER_PROPERTIES)
         .chain(w3c_verdict.then_some(&VERDICT))
@@ -2461,6 +2470,11 @@ impl<'a> Flat<'a> {
             .map(|&s| format!("{} => {}", flag(s), flag(doc.parent[s])))
             .collect();
         text.push_str(&format!(
+            "\\* AppendixD.tla's Unstarted holds no state, and its StopResult leaves none.\n\
+             \\* @type: Bool;\n\
+             {INACTIVE_BEFORE_AND_AFTER} == phase \\in {{\"start\", \"end\"}} => active = Inactive\n\n"
+        ));
+        text.push_str(&format!(
             "\\* AppendixD.tla's LegalConfiguration, of the configuration active holds.\n\
              \\* @type: Bool;\nOneChildOfScxml ==\n    ({started}) => {} = 1\n\
              \\* @type: Bool;\nOneChildOfCompound =={}\n\
@@ -4118,6 +4132,31 @@ mod tests {
         assert_eq!(judged.module.as_deref(), Some("docFlat"));
         assert_eq!(judged.candidates.last().map(String::as_str), Some(VERDICT));
         assert!(verdict.flat.contains("\nNeverFails =="), "{}", verdict.flat);
+    }
+
+    /// That no state is active before the start or after the stop is a
+    /// candidate of its own, ahead of the parts of the legal configuration,
+    /// since `OneChildOfScxml` is inductive only beside it, and no property a
+    /// run checks. Turns red if it is not written, is written of another
+    /// phase, or is not among the candidates.
+    #[test]
+    fn no_state_is_active_before_the_start_or_after_the_stop() {
+        let flat = written(BARE).flat;
+        assert_eq!(
+            definition(&flat, INACTIVE_BEFORE_AND_AFTER),
+            "InactiveBeforeAndAfter == phase \\in {\"start\", \"end\"} => active = Inactive"
+        );
+        let candidates = houdini_entry("DocFlat", false).candidates;
+        let at = |name: &str| {
+            candidates
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap_or_else(|| panic!("{name} among {candidates:?}"))
+        };
+        assert!(at(INACTIVE_BEFORE_AND_AFTER) < at("OneChildOfScxml"));
+        assert!(!properties(false)
+            .iter()
+            .any(|p| p == INACTIVE_BEFORE_AND_AFTER));
     }
 
     /// The longest sequence a kind holds is what AnyState bounds the sequences
