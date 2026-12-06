@@ -24,6 +24,13 @@ arguments = ["generate", "stdlib/link/{document}.scxml", "--language", "rust", "
 place = "backends/rust/link-runtime/src/generated"
 keep = ["*.rs"]
 
+# The index of an entry of a table, which the record of an instance's opening
+# (sce:std/link/opened.scxml) holds its handle in, and names as its sibling.
+[[generation]]
+arguments = ["generate", "stdlib/collection/slot_index.scxml", "--language", "rust", "--output-dir", "{out}"]
+place = "backends/rust/link-runtime/src/generated"
+keep = ["*.rs"]
+
 # The outcome of a seam's init, which every seam with an init imports.
 [[generation]]
 arguments = ["generate", "stdlib/seam/init_outcome.scxml", "--language", "rust", "--output-dir", "{out}"]

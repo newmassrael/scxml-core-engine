@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/dial_failed.scxml - the record a dial the machine asked for fails
+  with (docs/adr/0111, D1), the data of its error.invoke, whether the host
+  failed it or its deadline passed, so the machine reads one type on every
+  failure.
+
+  `cause` is why it failed (sce:std/link/dial_cause.scxml), and `retriable`
+  whether the same locator may succeed if it is tried again: false for
+  invalidLocator and unsupported, true for deadline, and the host's judgement
+  for the rest.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="dial_failed"
+       sce:event-name="link.dial-failed">
+  <sce:import kind="enum" src="sce:std/link/dial_cause.scxml" as="dial_cause"/>
+  <datamodel>
+    <data id="cause" sce:type="enum:dial_cause" sce:direction="in"/>
+    <data id="retriable" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>
