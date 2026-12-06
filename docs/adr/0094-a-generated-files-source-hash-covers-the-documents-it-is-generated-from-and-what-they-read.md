@@ -236,10 +236,12 @@ recognises, so `source` joins the keys it recognises; `RETIRED_HEADER_KEYS` is u
 - **`generate --with-imports`**: each unit its own document.
 - **The Rust per-test `mod.rs`** of `generate-w3c`, which names the test's machine and its children: the test's
   document.
-- **`orchestrate`**: every document of the named set, for every file it writes. Its compile is joint
-  (`compile_scxml_with_imports` resolves cross-document `<sce:on-sample link>` and `<sce:outbox ref>` references
-  across the set), and until the joint compile records which documents each output read, the set is the honest
-  answer (open question 5).
+- **`orchestrate`**: each output its own unit's documents, the ones `generate --with-imports` names for the same
+  unit (a document, or an instance's generic and every document its arguments name), and every other member of the
+  set the joint compile read for that output, which the compile records (amendment of 2026-12-06). The files a
+  deployment writes for a machine from the deployment alone are generated from that machine's statechart when the
+  set holds it, and from every document of the set when it does not. Until the amendment every file of a run named
+  every document of the set (open question 5).
 - **Files generated from every document of a directory**, the set form, `source: ./`: the aggregator `mod.rs` of
   the Rust W3C tree (it lists the tests that generated, and whether a test generates depends on its document's
   bytes) and the harness of `generate-conformance` (it is rendered from every fixture of its resource directory).
@@ -499,6 +501,57 @@ was judged against it before it landed, and every part stands:
 Nothing is superseded. `generate-integration`, which landing step 2 names among the routes, left with ADR 0097's
 integration trees before this landed. The regeneration of section 11 is the one regeneration of the landing that
 brings both ADRs to `main`, and test 16 holds the trees still committed.
+
+## Amendment (2026-12-06): `orchestrate` heads each output by what its compile read
+
+Owner's answer 5 named the condition under which the files of an `orchestrate` run stop covering the whole named
+set: the joint compile records which documents each output read. It now does, and each output is headed by the
+closure of its unit's documents and of the members recorded for it. Measured before the change: a run over a
+deployment of 27 machines headed every file with 522 `source:` lines and one digest, so an enum the run wrote and
+the same enum written by `generate --with-imports` of one importer had byte-identical bodies and different headers,
+an edit to any machine re-stamped about 500 files, and `verify` could not name the file that went stale.
+
+- **One answer to "what is a unit generated from".** `output_reads::unit_seeds` gives a unit's documents: its
+  document, then each document the arguments it is generated under name (docs/adr/0166, D6). `generate` and
+  `generate --with-imports` head a unit by the closure of those documents, and `orchestrate` heads each output by
+  the closure of the same documents and of the members its compile read for it, so a unit that reads no other
+  member carries the header `generate` gives it, hash and `source:` lines.
+- **The reads are recorded by construction.** A statechart of the set reaches another machine's document only
+  through its `DocumentReading`, the one reader the deployment's mutations of a machine and its transport use
+  (the receivers of its sends, the machines it follows, the siblings it scans for inbound peers, the machines a
+  partition lists), and both of its readers record the document they hand out. A forge member is compiled under a
+  view of what only the set holds (`output_reads::SetFacts::options_for`): the resolutions of a bounded
+  collection, a queue and a broadcast log, a link's listener role, and whether a backend prints an element and
+  whether it has an owned mirror, narrowed to the facts keyed by the members its own closure reaches, each kept
+  with the members it was read from. A fact the member can consult is therefore a fact recorded for it; one keyed
+  by a member it does not reach is not in its view at all.
+- **What reads and writes into no output is not recorded.** The cross-document checks that only refuse end the run
+  or let it go on unchanged: an `<sce:on-sample link>` or an `<sce:outbox ref>` naming no member, a link's pool
+  and framer references, the element a collection or a queue names, a send to a parent no member is, the listener
+  roles of the deployment's links, the deployment's links, bursts, driver classes, reassembly, stateless accepts,
+  event schemas and inbound queue sizes, and the namespace and file-collision claims. The warning of an event no
+  machine takes goes to the run's notices. No output's bytes depend on what they read.
+- **What a unit binds is its own closure's digest.** A declared transition table or function, a payload schema's
+  `x-sce-source-hash` and a kind declared inside a machine carry the digest of the closure of the unit's own
+  documents (`ForgeCompileOptions::unit_digests`), which is what `generate` binds and what `transition-table
+  --header` and `payload-schema` recompute from the document. A header names more than that digest covers only
+  for a machine whose deployment's mutations or transport read another machine's document, which happens after the
+  digest is bound; its files then carry a header that moves with that document and a bound digest that does not.
+- **What stays.** `deploy.yaml` is in the closure of every file of a run given one (owner's answer 3). The
+  `--limit` values a run is given enter no closure, as before, so they move no header on either route. A run's
+  depfile is still one rule, its prerequisites the union of the closures its headers name. `verify`,
+  `parse_embedded_header` and `strip_header` read the same header shape.
+- **What a deployment still costs.** Each machine's mutations scan every other machine of the deployment for its
+  inbound peers, so in a deployed set a machine's files name every other machine's document; the narrowing reaches
+  the forge units of a deployed set, which read no machine, and the statecharts of a set without a deployment.
+  `generate --deploy` reads the same peer documents and still heads its files by its own document alone, which is
+  unsound as it was before this amendment and is left open here.
+
+Held by `b9_drift_detection.rs::orchestrate_heads_each_file_by_its_own_documents` (two members that read nothing
+of each other each name themselves alone, an edit to one moves no file of the other, and `verify` names a file of
+the edited one), `generate_with_imports.rs::orchestrate_heads_each_unit_as_generate_with_imports_heads_it`,
+`a_deployed_set_places_each_machine_as_generate_places_one.rs::each_output_of_a_deployed_set_names_what_its_compile_read`
+and the unit tests of `sce-build/src/output_reads.rs`.
 
 ## Consequences
 
