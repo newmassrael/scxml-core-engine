@@ -26,6 +26,7 @@
 #ifndef SCE_SAVED_STATE_H
 #define SCE_SAVED_STATE_H
 
+#include "sce/link_table.h"
 #include "sce/saved_json.h"
 #include "sce/saved_values.h"
 #include "sce/types.h"
@@ -182,6 +183,8 @@ typedef struct sce_saved_session_s {
     bool has_revisions;
     sce_jv_t features; /* an array of texts, sorted, each once; valid when `has_features` */
     bool has_features;
+    sce_jv_t links; /* an object of arrays of entries, by the alias of each link; valid when `has_links` */
+    bool has_links;
     int64_t host_invoke_token;
     int64_t auto_send_seq;
 } sce_saved_session_t;
@@ -358,6 +361,60 @@ static inline bool sce_saved_read_token(sce_jv_t v, const char *what, int64_t *o
     char text[SCE_SAVED_QUOTE_LEN];
     if (!sce_saved_digits_(v, text, sizeof(text), out)) {
         return sce_saved_refuse(err, "'%s' (%s) is not a whole number a token can be", what, text);
+    }
+    return true;
+}
+
+/* The generation of an entry of a link's table (docs/adr/0111, D1), as the text of its digits:
+ * a whole number with no leading zero, within an unsigned 64-bit count, as every backend reads
+ * one. */
+static inline bool sce_saved_read_generation(sce_jv_t v, const char *what, uint64_t *out, sce_saved_error_t *err) {
+    char text[SCE_SAVED_QUOTE_LEN];
+    size_t len = 0u;
+    uint64_t wide = 0u;
+    bool whole = sce_jv_kind(v) == SCE_JSON_STRING;
+    if (whole) {
+        (void)sce_jv_string(v, text, sizeof(text), &len);
+        whole = len > 0u && len < sizeof(text) && (len == 1u || text[0] != '0');
+    } else {
+        text[0] = '\0';
+    }
+    for (size_t at = 0u; whole && at < len; ++at) {
+        const unsigned digit = (unsigned)(unsigned char)text[at] - (unsigned)'0';
+        whole = digit <= 9u && wide <= (UINT64_MAX - digit) / 10u;
+        if (whole) {
+            wide = wide * 10u + digit;
+        }
+    }
+    if (!whole) {
+        return sce_saved_refuse(err, "'%s' (%s) is not a whole number a generation can be", what, text);
+    }
+    *out = wide;
+    return true;
+}
+
+/* An entry of a link's table as a saved state writes it: an object of its generation, a text, and
+ * whether an instance held it. `out` may be NULL, which judges the entry and keeps nothing. */
+static inline bool sce_saved_link_entry_read(sce_jv_t v, const char *what, sce_link_entry_t *out,
+                                             sce_saved_error_t *err) {
+    sce_jv_t generation;
+    sce_jv_t open;
+    char field[SCE_SAVED_WHAT_LEN];
+    uint64_t read = 0u;
+    if (sce_jv_kind(v) != SCE_JSON_OBJECT || !sce_jv_get(v, "generation", &generation) ||
+        sce_jv_kind(generation) != SCE_JSON_STRING) {
+        return sce_saved_refuse(err, "'%s' has no 'generation' text", what);
+    }
+    if (!sce_jv_get(v, "open", &open) || sce_jv_kind(open) != SCE_JSON_BOOL) {
+        return sce_saved_refuse(err, "'%s' has no 'open' boolean", what);
+    }
+    (void)snprintf(field, sizeof(field), "%s.generation", what);
+    if (!sce_saved_read_generation(generation, field, &read, err)) {
+        return false;
+    }
+    if (out != NULL) {
+        out->generation = read;
+        out->open = sce_jv_as_bool(open);
     }
     return true;
 }
@@ -1214,6 +1271,34 @@ static inline bool sce_saved_session_read(sce_jv_t members, int form, sce_saved_
         }
     }
 
+    /* Optional too: only a machine that imports a link holds its table (docs/adr/0111, D1), by the
+     * alias of each link, an array of its entries; what each alias names is the machine's to judge. */
+    if (sce_jv_get(members, "links", &out->links)) {
+        out->has_links = true;
+        if (sce_jv_kind(out->links) != SCE_JSON_OBJECT) {
+            return sce_saved_refuse(err, "'links' is not an object");
+        }
+        if (sce_jv_count(out->links) == 0u) {
+            return sce_saved_refuse(err, "'links' names no link; a machine that imports none leaves it out");
+        }
+        (void)sce_jv_iter(out->links, &it);
+        while (sce_jiter_member(&it, &name, &value)) {
+            sce_jiter_t entries;
+            sce_jv_t entry;
+            sce_saved_quote_(name, quoted, sizeof(quoted));
+            if (sce_jv_kind(value) != SCE_JSON_ARRAY) {
+                return sce_saved_refuse(err, "'links.%s' is not an array", quoted);
+            }
+            (void)sce_jv_iter(value, &entries);
+            for (at = 0u; sce_jiter_element(&entries, &entry); ++at) {
+                (void)snprintf(what, sizeof(what), "links.%s[%lu]", quoted, (unsigned long)at);
+                if (!sce_saved_link_entry_read(entry, what, NULL, err)) {
+                    return false;
+                }
+            }
+        }
+    }
+
     /* Optional too: only a machine of a product line records the features it was built with
      * (docs/adr/0057, section 7), as a set, so each is named once and in order. Every element is
      * judged a text before any two are compared. */
@@ -2015,6 +2100,24 @@ static inline void sce_saved_write_host_invoke(sce_jw_t *w, const sce_saved_host
         sce_jw_null(w);
     }
     sce_jw_end_object(w);
+}
+
+/* Write the `count` entries of a link's table (docs/adr/0111, D1), an array of each entry's
+ * generation, as the text of its digits, and whether an instance held it. */
+static inline void sce_saved_write_link_entries(sce_jw_t *w, const sce_link_entry_t *entries, size_t count) {
+    sce_jw_begin_array(w);
+    for (size_t at = 0u; at < count; ++at) {
+        char digits[SCE_TEXT_DECIMAL_CAP];
+        (void)sce_text_of_u64(entries[at].generation, digits, sizeof(digits));
+        sce_jw_element(w);
+        sce_jw_begin_object(w);
+        sce_jw_key(w, "generation");
+        sce_jw_string(w, digits);
+        sce_jw_key(w, "open");
+        sce_jw_bool(w, entries[at].open);
+        sce_jw_end_object(w);
+    }
+    sce_jw_end_array(w);
 }
 
 /* Write a session's `hostinvokestarts` (docs/adr/0107, D4): each of the `count` host-run `<invoke>`

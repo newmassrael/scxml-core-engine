@@ -163,6 +163,12 @@
    machine keeps for it, which the machine's door keeps one of per kind. */
 #include "sce/host_handle.h"
 {% endif %}
+{% if links %}
+
+/* docs/adr/0111, D1: the table this machine keeps of the instances of the links
+   it imports, and the dialers a host registers for them. */
+#include "sce/link_table.h"
+{% endif %}
 
 /* docs/adr/0045: `sce_start_refusal_t`, what `_init_with_session_id` answers,
    and the rule an id a host gives is judged by. Included on every machine:
@@ -650,12 +656,14 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
        transition guards simply fail. */
     {{ event_payload_type }} payload;
 {% endif %}
-{% if model.host_invoker_types %}
+{% if event_tokens %}
     /* W3C SCXML 6.4: the token of the host-run invocation this event
        completes, set only by `_complete_host_invoke` after it confirmed the
        invocation was still running. A host invoke's `done.invoke.<id>` that
        arrives without one did not come through that check, so the machine
-       refuses it. Not script-visible: `_event` has no field for it. */
+       refuses it. A handle event of a link's table carries the token it is
+       claimed by when a transition takes it (docs/adr/0111, D1). Not
+       script-visible: `_event` has no field for it. */
     bool has_host_invoke_token;
     uint64_t host_invoke_token;
 {% endif %}
@@ -1114,6 +1122,42 @@ typedef struct {{ csym_prefix }}{{ model.name }}_inbox_input {
     } as;
 } {{ csym_prefix }}{{ model.name }}_inbox_input_t;
 #endif
+{% if links %}
+
+/* ── docs/adr/0111, D1: the table of the links this machine imports ── */
+/* A handle event queued and not yet taken: the token it was stamped with, the
+   link it is an instance of, by its place among the links the document
+   imports, and the handle it carries. */
+typedef struct {{ csym_prefix }}{{ model.name }}_link_claim {
+    uint64_t token;
+    uint32_t kind;
+    sce_slot_index_t handle;
+} {{ csym_prefix }}{{ model.name }}_link_claim_t;
+
+/* What the machine keeps of the links its document imports: each link's
+   entries, {% if links.dials %}the dialer the host registered for each, {% endif %}the handle events
+   queued and not yet taken, and the one being taken. A handle event waits in the
+   external queue, so no more of them wait than the queue holds. */
+typedef struct {{ csym_prefix }}{{ model.name }}_links {
+{% for k in links.kinds %}
+    /* `{{ k.alias }}`, at most {{ k.capacity }} instances at once. */
+    sce_link_entry_t {{ k.name }}_entries[{{ k.capacity }}];
+{% endfor %}
+{% if links.dials %}
+    sce_link_dialer_fn dialers[{{ links.kinds | length }}];
+    void *dialer_data[{{ links.kinds | length }}];
+{% endif %}
+    {{ csym_prefix }}{{ model.name }}_link_claim_t claims[{{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_QUEUE_DEPTH];
+    uint32_t claim_count;
+    {{ csym_prefix }}{{ model.name }}_link_claim_t taking;
+    bool has_taking;
+{% if not model.host_invoker_types %}
+    /* The token the next handle event is stamped with: a machine that runs no
+       host-run invocation has no other count of them. */
+    uint64_t next_token;
+{% endif %}
+} {{ csym_prefix }}{{ model.name }}_links_t;
+{% endif %}
 {% if host_door %}
 
 /* ── docs/adr/0111, D3: the door of the host handles ──────────────── */
@@ -1554,6 +1598,12 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
     uint8_t restored_host_invoke_count;
 {% endif %}
     {% endif %}
+{% if links %}
+    /* docs/adr/0111, D1: the table of the links the document imports. The
+       owner's alone, cleared with the run, since a restore closes what a saved
+       state held open. */
+    {{ csym_prefix }}{{ model.name }}_links_t links;
+{% endif %}
 #if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
     /* docs/adr/0115, D4: the step of Appendix D being told, which the machine
        fills as it takes it and hands `_trace_step` once it is over. No step is
@@ -1847,6 +1897,15 @@ bool {{ csym_prefix }}{{ model.name }}_fail_host_invoke({{ csym_prefix }}{{ mode
 /* W3C SCXML 6.4: how many host invokes' `done.invoke` events were refused
    because they did not arrive through `_complete_host_invoke`. */
 uint32_t {{ csym_prefix }}{{ model.name }}_refused_host_invoke_completions(const {{ csym_prefix }}{{ model.name }}_t *sm);
+{% if links and links.dials %}
+
+/* docs/adr/0111, D1: fail the dial whose start the host was handed `token`
+   with `failed` (`sce_link_dial_failed`): `error.invoke.<id>` is queued with
+   the record dial_failed. False, queuing nothing, when no dial runs under
+   `token`. */
+bool {{ csym_prefix }}{{ model.name }}_fail_link_dial({{ csym_prefix }}{{ model.name }}_t *sm, uint64_t token,
+                                  sce_link_dial_failed_t failed);
+{% endif %}
 {% if host_invoker_decls %}
 
 /* ── SCE Accepted Subset 2.12: typed host-run invoke interface ── */
@@ -2394,6 +2453,57 @@ uint32_t {{ csym_prefix }}{{ model.name }}_discarded_external_events(const {{ cs
    something went nowhere; this says which thing did. */
 bool {{ csym_prefix }}{{ model.name }}_last_discarded_event(const {{ csym_prefix }}{{ model.name }}_t *sm,
                             {{ csym_prefix }}{{ model.name }}_event_t *out);
+{% if links %}
+{% for k in links.kinds %}
+{% if links.dials %}
+
+/* docs/adr/0111, D1: register `dialer` for the link `{{ k.alias }}`, replacing any
+   registered for it: each dial of it the machine starts is handed to it as
+   SCE_LINK_DIALER_DIAL, each it must stop as SCE_LINK_DIALER_CANCEL, and each
+   instance of it the machine closes as SCE_LINK_DIALER_CLOSE. A dial of a link
+   the host registered no dialer for raises `error.execution` and starts
+   nothing, as an invocation no invoker runs does; one of a link the host
+   registered no dialer for, while it registered one for another, is refused
+   with that reason. The machine serves the dials itself, so no invoker the
+   host registers or installs stands in for it. A restore builds the machine
+   again, so a host registers each dialer again after it, before the step that
+   starts again the dials the saved state held. */
+void {{ csym_prefix }}{{ model.name }}_register_link_dialer_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm,
+                                  sce_link_dialer_fn dialer, void *user_data);
+
+/* docs/adr/0111, D1: complete the dial of `{{ k.alias }}` whose start the host was
+   handed `token` with the instance whose facts are `opened`: the instance
+   enters the table, its handle is minted into `*handle`, and
+   `done.invoke.<id>` is queued with the record opened over it
+   (SCE_LINK_OPENED). SCE_LINK_STALE, minting nothing, when no dial of the link
+   runs under `token`; SCE_LINK_FULL when the table holds no free entry, and
+   the dial then fails with the cause `resources`. Either way the host closes
+   what it opened. */
+sce_link_answer_t {{ csym_prefix }}{{ model.name }}_complete_link_dial_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm,
+                                  uint64_t token, const sce_link_opened_t *opened, sce_slot_index_t *handle);
+{% endif %}
+
+/* docs/adr/0111, D1: the host opened an instance of `{{ k.alias }}` on its own,
+   whose facts are `opened`: it enters the table and its handle is minted into
+   `*handle`{% if k.opened %}, and `{{ k.opened }}` is queued with the record opened over it{% endif %}
+   (SCE_LINK_OPENED); SCE_LINK_FULL when the table holds no free entry, and
+   SCE_LINK_STALE, minting nothing, for no machine or no facts. */
+sce_link_answer_t {{ csym_prefix }}{{ model.name }}_open_link_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm,
+                                  const sce_link_opened_t *opened, sce_slot_index_t *handle);
+
+/* docs/adr/0111, D1: the host closed the instance of `{{ k.alias }}` that `handle`
+   names, for `cause`: it leaves the table, so the handle is stale{% if k.closed %}, and
+   `{{ k.closed }}` is queued{% endif %}. False, queuing nothing, when the table holds no
+   instance under `handle`. */
+bool {{ csym_prefix }}{{ model.name }}_close_link_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t handle,
+                                  sce_link_host_cause_t cause);
+
+/* docs/adr/0111, D1: whether the table of `{{ k.alias }}` holds an instance under
+   `handle`. */
+bool {{ csym_prefix }}{{ model.name }}_link_holds_{{ k.name }}(const {{ csym_prefix }}{{ model.name }}_t *sm,
+                                  sce_slot_index_t handle);
+{% endfor %}
+{% endif %}
 
 {% if model.needs_script_engine %}
 /* docs/adr/0086, section 8.5 (a): events refused whole because the script
@@ -3168,6 +3278,16 @@ sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_core_construct({{ csym_pre
    this document, entering nothing (W3C SCXML 3.2): what `_init_at` does after it constructs. */
 void {{ csym_prefix }}{{ model.name }}_core_stand_in({{ csym_prefix }}{{ model.name }}_t *sm,
                                      const {{ csym_prefix }}{{ model.name }}_state_t *configuration, size_t count);
+{% if links %}
+
+/* docs/adr/0111, D1: stand the entry at `slot` of the table of the link at `kind`, among the
+   links the document imports, as `saved` holds it: one an instance held is closed, its
+   generation advanced so each saved handle that named it is stale, and the link's `closed`
+   (`restored`) is put at the back of the external queue, since no instance outlives the process
+   that saved it. */
+void {{ csym_prefix }}{{ model.name }}_core_restore_link({{ csym_prefix }}{{ model.name }}_t *sm, uint32_t kind, uint32_t slot,
+                                         sce_link_entry_t saved);
+{% endif %}
 {# Whether a child this machine starts sends to its parent, and is begun with the parent's
    door, which `saved.c.jinja2` names for such a child alone: kept in step with the same
    `set` in `state_machine.c.jinja2`. #}

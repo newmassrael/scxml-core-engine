@@ -6177,6 +6177,17 @@ fn render_c11(
     // after the types its typed channel holds each end's data in.
     let host_door =
         crate::forge::host_handle::c11_door(model, &csym_prefix, &static_lowering.enums)?;
+    // docs/adr/0111, D1: the table of the links the document imports, each
+    // named in the functions a host registers its dialer and hands its
+    // instances through by its alias as a C identifier; none for a document
+    // that imports no link.
+    let links = crate::forge::link_dial::table_context(model, "C11", |alias| {
+        crate::filters::to_c11_lower_ident(alias.into())
+    })?;
+    // An event carries the token of what posted it where a host-run
+    // invocation's completion is checked by it, or a link's handle event is
+    // claimed by it (docs/adr/0111, D1).
+    let event_tokens = !model.host_invoker_types.is_empty() || links.is_some();
     // Under `sce-static` the static lowering wrote every guard; the typed
     // guards lowered here would be a second writer of the same slot.
     if model.datamodel != crate::model::Datamodel::SceStatic {
@@ -6312,6 +6323,8 @@ fn render_c11(
         event_payload_lift_decl => &payload.lift_decl,
         event_payload_lift_def => &payload.lift_def,
         host_door => minijinja::Value::from_serialize(&host_door),
+        links => minijinja::Value::from_serialize(&links),
+        event_tokens => event_tokens,
         has_native_actions => native.any,
         has_native_duties => native.has_duty,
         native_actions_interface => &native.interface_name,
@@ -6380,6 +6393,8 @@ fn render_c11(
         event_payload_entry_decls => &payload.entry_decls,
         event_payload_lift_storage => &payload.lift_storage,
         host_door => minijinja::Value::from_serialize(&host_door),
+        links => minijinja::Value::from_serialize(&links),
+        event_tokens => event_tokens,
         has_native_actions => native.any,
         has_native_duties => native.has_duty,
         native_actions_defs => &native.interface_def,

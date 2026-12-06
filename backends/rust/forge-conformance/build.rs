@@ -683,6 +683,8 @@ fn main() {
     // `link_events_datagram`, and `forge_link_dials.rs` answers each dial as
     // its host: it completes, fails or lets pass the deadline of each, opens
     // and closes instances of its own, and saves and restores the machine.
+    // The C11 machine of the same document is driven the same way by
+    // backends/c/tests/integration/test_a_machine_dials_the_links_it_imports.c.
     generate_statechart_module(
         "link_events_dialer",
         &link_fixtures,

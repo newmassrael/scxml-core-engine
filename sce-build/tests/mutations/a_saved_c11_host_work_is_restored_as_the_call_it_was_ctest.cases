@@ -41,8 +41,8 @@ PY
 
 mutation_case "a Mesh request is started again like any other invocation" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "        } else if (sce_is_reserved_host_type(request->processor_type)) {",
-     "        } else if (false) {")
+     "        } else if (sce_is_reserved_host_type(request->processor_type){% if links and links.dials %} &&",
+     "        } else if (false{% if links and links.dials %} &&")
 PY
 
 mutation_case "an invocation is started again without the deadline it had left" <<'PY'
