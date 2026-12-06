@@ -10,7 +10,11 @@
 pub mod close_cause;
 pub mod close_reason;
 pub mod closed;
+pub mod dial_cause;
+pub mod dial_failed;
 pub mod init_outcome;
 pub mod link_tx;
+pub mod opened;
+pub mod slot_index;
 pub mod tx_outcome;
 pub mod tx_result;
