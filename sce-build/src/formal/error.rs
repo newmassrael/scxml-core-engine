@@ -177,6 +177,9 @@ pub enum MemoryLimit {
     /// A Java virtual machine's (TLC, Apalache): `heap_mb` megabytes of heap
     /// and `direct_mb` off the heap.
     Jvm { heap_mb: u64, direct_mb: u64 },
+    /// A Java virtual machine whose heap alone is bounded (Apalache, whose
+    /// solver runs in its process off the heap): `heap_mb` megabytes.
+    Heap { heap_mb: u64 },
     /// A process's and each it starts (tlapm and its back ends): `megabytes`
     /// of data each, the limit `ulimit -d` sets.
     Process { megabytes: u64 },
@@ -190,6 +193,7 @@ impl MemoryLimit {
             MemoryLimit::Jvm { heap_mb, direct_mb } => {
                 format!("-Xmx{heap_mb}m -XX:MaxDirectMemorySize={direct_mb}m")
             }
+            MemoryLimit::Heap { heap_mb } => format!("-Xmx{heap_mb}m"),
             MemoryLimit::Process { megabytes } => format!("ulimit -d {}", megabytes * 1024),
         }
     }
@@ -201,6 +205,7 @@ impl std::fmt::Display for MemoryLimit {
             MemoryLimit::Jvm { heap_mb, direct_mb } => {
                 write!(f, "{heap_mb} megabytes of heap, {direct_mb} off the heap")
             }
+            MemoryLimit::Heap { heap_mb } => write!(f, "{heap_mb} megabytes of heap"),
             MemoryLimit::Process { megabytes } => {
                 write!(f, "{megabytes} megabytes of data for each process")
             }
