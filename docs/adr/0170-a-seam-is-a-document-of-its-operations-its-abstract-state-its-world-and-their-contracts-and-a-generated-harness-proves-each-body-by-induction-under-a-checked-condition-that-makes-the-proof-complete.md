@@ -18,6 +18,8 @@
   specification its contracts give, beside its Kani harness (section "Amended in order step 7").
 - Amended 2026-12-05: fourteen decisions order step 4 needed, a C11 body proved by CBMC and the clock seam, on the
   judge order step 7 left (section "Amended in order step 4").
+- Amended 2026-12-06: eight decisions a C11 body of a seam that holds a text needed, the harness's refusal of a text
+  retired (section "Amended for a C11 body that holds a text").
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
   record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
   contract; D11, a deployment is thin when every property it claims holds under havoc seams; D12, the contract is
@@ -1131,3 +1133,69 @@ one.
     its `--list` checkers are `cbmc`. The gate `formal-seams` installs Kani, Verus and CBMC, its workflow caches the
     three with the releases they run on under one key of the pins, and the judge admits each only where the manifest
     declares a body that needs it (item 10 of that amendment): CBMC where it declares a C11 body.
+
+## Amended for a C11 body that holds a text (2026-12-06)
+
+The C11 harness of order step 4 refused, as `generate/unsupported-feature`, a seam whose operations, world or
+abstract state hold a text, though the amendment for a call that carries a byte string and a text gave a seam a text
+in both lanes' interfaces: a C11 body of such a seam had a header and no proof. This amendment gives it
+one, by the standing rule of the amendments before it. Items 1 to 3 amend item 2 of the amendment of order step 4;
+item 4 amends D3's harness in C11; item 5 amends item 4 of that amendment; item 6 says what is retired; item 7 is the
+fixture; item 8 is what stays outside.
+
+1. **A text in the harness is CBMC's bounded string.** C11 holds a `string[N]` in the buffer of its bound and the byte
+   of its terminator (`char data[N + 1]`, the `sce-static` buffer the interface names). A text the harness chooses
+   (an argument, a field of the world state, what a world call answers, a field a world call chooses) is a local of
+   that type CBMC is given no value of, assumed to hold a text: a NUL ends it within the buffer
+   (`sce_seam_proof_text_holds`). Its length is then any length up to `N` and its bytes before the terminator any
+   bytes but the NUL, the model of a bounded string a CBMC harness writes: an array of nondeterministic bytes and a
+   nondeterministic length within its bound (Clarke, Kroening and Lerda 2004). A text the body gives (what it answers,
+   what it hands a world call, a field of the abstract state its state stands for) is asserted to hold one.
+2. **A text is read by the bytes before its terminator, and no further.** A contract reads a text as the view of
+   those bytes (`sce_seam_proof_text`, which scans no byte past the bound), the byte string the Rust harness reads
+   through `as_bytes` and the contract module explores as `BytesUpTo(N)`. `len` measures the view, `slice` cuts it
+   as it cuts a byte string's, and two texts are equal when their views are (`sce_seam_proof_same_bytes`: the
+   lengths, then each byte within them), so no byte past a text's length is read and two buffers that differ only
+   past their terminators hold one text. The order of two texts is refused by name, as that of two byte strings is.
+   The bound is read from the buffer's type (`sizeof` of it, less the terminator's byte), so the harness writes no
+   second spelling of it. A text is passed by a pointer to the caller's buffer, as the header passes it.
+3. **The bytes of a text are any bytes, not UTF-8 alone.** The Rust harness makes a text of UTF-8 bytes, since its
+   type holds no other. The C11 type holds any bytes, and a contract reads a text only by copying, measuring,
+   slicing and comparing its bytes (the amendment of order step 2, item 3), each of which treats every byte alike
+   (data independence, Wolper 1986): so a proof over every byte string of the bound that holds no NUL is a proof over
+   every text of it, and the harness assumes nothing more. A text that holds U+0000 is no value of the C11 type,
+   whose terminator it would be.
+4. **Each value is held to its type where C11 does not hold it.** A C11 byte string's length, a text's terminator
+   and an enumeration are bytes and integers a body can write any value into. So, beside what order step 4 held
+   (an argument, the world state and a world call's result assumed of their types, a result asserted), the harness
+   asserts at each world call that what the body hands it is a value of each parameter's type (a precondition every
+   call has, D1), and the abstract state is held to its type: assumed of `abs(c)` where `inv(c)` is assumed, and
+   asserted of the state an init or an operation leaves. The induction of D3 is then over `inv` and the abstract
+   state's being of its type together: a fact of every reachable abstract state (D3's "a reachable state of the
+   contract module" asks more), and a fact of a type, which no bound of a run cuts, unlike the reachable table item 3
+   of the amendment of order step 3 set aside. A body whose state stands for a text in the abstract state then needs
+   no invariant of its own to say the text is terminated; a field the abstraction does not read still needs one, as
+   `link_tx`'s copying body states the length of the frame it stages.
+5. **The unwinding bound counts a text's whole buffer.** A body may copy or clear a text only whole or by a loop of a
+   constant bound: a loop that stops at the terminator branches on a byte no world call answered, which D5 clause 3
+   refuses. Such a loop over a text's buffer runs `N + 1` times, so the bound every loop is unwound to is one more
+   than the longest buffer the seam holds, a text's counted as `N + 1`; a loop longer than every buffer still fails
+   its unwinding assertion, so item 4 of the amendment of order step 4 stays sound for loops over a text. The loops
+   of the harness's own reading of a text run at most `N` times.
+6. **What is retired.** The refusal of a text by the C11 harness, and the walk that found one, are removed. They
+   were refused as `generate/unsupported-feature`, which every other refusal of the harness (a seam above another, a
+   file the harness cannot include) and of the generator still emits, so no diagnostic code is added or retired.
+7. **The fixture** is `backends/rust/seam-conformance/documents/badge.scxml`: its abstract state is the name a
+   badge holds and its world state the text a display shows, both `string[8]`; `issue(name)` holds a name that is
+   not empty and has the display show it, and `read` answers the name held and changes nothing. Two bodies are
+   declared in `docs/formal/seams.json`: `IssuedBadge` (`src/badge_bodies.rs`), proved by Kani, and
+   `c11/badge.c`, proved by CBMC against the C11 header the tree `seam-conformance` generates into a second root,
+   `backends/rust/seam-conformance/c11/generated`, beside the body and apart from the crate's sources, since the
+   document is the crate's. Each lane's body has the mutant that hands the display the name held before the one
+   given, which the postcondition of `issue` refuses; the C11 body has one more, a name of eight bytes answered with
+   its terminator overwritten, whose view equals the name held, so that only the assertion of item 1 refuses it.
+8. **What stays outside.** That a C11 body which writes a byte into a text at a constant place, under D5 clause 4,
+   keeps the bytes before the terminator UTF-8 is not proved: the harness's texts hold any bytes (item 3), so it does
+   not see a character cut in two. Rust's type refuses that cut, and a contract cannot state it, since it names no
+   byte of a text. It joins what D7 leaves outside, below the type of a C11 text, until a record gives the C11 text
+   a type that holds UTF-8.
