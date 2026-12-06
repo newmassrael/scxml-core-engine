@@ -1326,6 +1326,36 @@ pub trait RequestLifePersist: Sized {
     }
 }
 
+impl RequestLifePolicy {
+    /// Each `<data>` by its id with its value in the saved form, in document
+    /// order: what a saved state holds of the variables, and what a run trace
+    /// says of them once a step is over (docs/adr/0156, D17).
+    fn saved_variables(&self) -> Vec<(String, ::sce_rust_runtime::json::Value)> {
+        vec![
+            (
+                "holder".to_string(),
+                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.holder),
+            ),
+            (
+                "attempt".to_string(),
+                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.attempt),
+            ),
+            (
+                "expiresAt".to_string(),
+                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.expires_at),
+            ),
+            (
+                "outcome".to_string(),
+                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.outcome),
+            ),
+            (
+                "verdict".to_string(),
+                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.verdict),
+            ),
+        ]
+    }
+}
+
 impl RequestLifePersist for Engine<RequestLifePolicy> {
     type Policy = RequestLifePolicy;
 
@@ -1364,32 +1394,10 @@ impl RequestLifePersist for Engine<RequestLifePolicy> {
         ::sce_rust_runtime::saved_state::SavedState,
         ::sce_rust_runtime::saved_state::StateRefusal,
     > {
-        let policy = self.policy();
         ::sce_rust_runtime::saved_state::save(
             self,
             &Self::SHAPE,
-            vec![
-                (
-                    "holder".to_string(),
-                    ::sce_rust_runtime::saved_state::SavedValue::to_saved(&policy.holder),
-                ),
-                (
-                    "attempt".to_string(),
-                    ::sce_rust_runtime::saved_state::SavedValue::to_saved(&policy.attempt),
-                ),
-                (
-                    "expiresAt".to_string(),
-                    ::sce_rust_runtime::saved_state::SavedValue::to_saved(&policy.expires_at),
-                ),
-                (
-                    "outcome".to_string(),
-                    ::sce_rust_runtime::saved_state::SavedValue::to_saved(&policy.outcome),
-                ),
-                (
-                    "verdict".to_string(),
-                    ::sce_rust_runtime::saved_state::SavedValue::to_saved(&policy.verdict),
-                ),
-            ],
+            self.policy().saved_variables(),
             // What each history recorded is the engine's (docs/adr/0064).
             ::sce_rust_runtime::saved_state::save_history(self, Self::HISTORIES),
             Vec::new(),
@@ -2097,6 +2105,23 @@ impl StatePolicy for RequestLifePolicy {
         RequestLifeEvent::Null
     }
 
+    // docs/adr/0156, D17: the events whose data the document's model gives a
+    // type, the data of which a run trace says.
+    fn traces_event_data(event: Self::Event) -> bool {
+        matches!(
+            Self::get_event_name(event),
+            "claim" | "fail" | "heartbeat" | "normalize" | "publish" | "write"
+        )
+    }
+
+    // docs/adr/0156, D17: the variables a run trace says once a step is over,
+    // written as a saved state writes them.
+    fn trace_datamodel(&self) -> Option<String> {
+        Some(::sce_rust_runtime::json::write(
+            &::sce_rust_runtime::json::Value::Object(self.saved_variables()),
+        ))
+    }
+
     // docs/adr/0124: the data the engine holds for the event being processed,
     // read as `RequestLifeEventData`: a payload a queue owned, read in
     // place, or the data a host lent, as it is. Events injected without a typed
@@ -2230,6 +2255,35 @@ impl StatePolicy for RequestLifePolicy {
             _ => {}
         }
         Ok(())
+    }
+
+    // docs/adr/0156, D17: the data a run trace says of the event being taken,
+    // written in the saved form from the data every reader reads, owned by a
+    // queue or lent by a host alike.
+    fn trace_event_data(
+        event_data: Self::EventData<'_>,
+    ) -> ::core::option::Option<::std::string::String> {
+        match event_data {
+            RequestLifeEventData::Claim(event_data) => Some(::sce_rust_runtime::payload_wire(format_args!(
+            "{{\"holder\":{}, \"ttl\":\"{}\", \"resume\":{}, \"offeredMatches\":{}, \"laneOpen\":{}, \"now\":\"{}\"}}", ::sce_rust_runtime::event_payload::quote(&event_data.holder), event_data.ttl, event_data.resume, event_data.offeredMatches, event_data.laneOpen, event_data.now
+        ))),
+            RequestLifeEventData::Fail(event_data) => Some(::sce_rust_runtime::payload_wire(format_args!(
+            "{{\"holder\":{}, \"attempt\":{}}}", ::sce_rust_runtime::event_payload::quote(&event_data.holder), event_data.attempt
+        ))),
+            RequestLifeEventData::Heartbeat(event_data) => Some(::sce_rust_runtime::payload_wire(format_args!(
+            "{{\"holder\":{}, \"attempt\":{}, \"ttl\":\"{}\", \"now\":\"{}\"}}", ::sce_rust_runtime::event_payload::quote(&event_data.holder), event_data.attempt, event_data.ttl, event_data.now
+        ))),
+            RequestLifeEventData::Normalize(event_data) => Some(::sce_rust_runtime::payload_wire(format_args!(
+            "{{\"now\":\"{}\"}}", event_data.now
+        ))),
+            RequestLifeEventData::Publish(event_data) => Some(::sce_rust_runtime::payload_wire(format_args!(
+            "{{\"holder\":{}, \"attempt\":{}, \"bundle\":{}}}", ::sce_rust_runtime::event_payload::quote(&event_data.holder), event_data.attempt, ::sce_rust_runtime::event_payload::quote(&event_data.bundle)
+        ))),
+            RequestLifeEventData::Write(event_data) => Some(::sce_rust_runtime::payload_wire(format_args!(
+            "{{\"holder\":{}, \"attempt\":{}}}", ::sce_rust_runtime::event_payload::quote(&event_data.holder), event_data.attempt
+        ))),
+            _ => None,
+        }
     }
 
     // ======================================================================
