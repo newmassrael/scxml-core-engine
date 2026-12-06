@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A crate another repository would write (docs/adr/0111, D6): its build script
+# generates its forge documents by running the `sce-codegen` program through
+# `sce-codegen-build`, and it links nothing of the generator. The generated
+# code depends on the forge runtime alone, as any consumer's does.
+#
+# Detached from the parent workspace (own empty `[workspace]` table), as a
+# consumer's crate is; `scripts/gate install-consumer` builds and tests it
+# (tests/codegen_build_consumer/run.sh) with the generator the gate built.
+
+[package]
+name = "sce-codegen-build-consumer"
+version = "0.0.0"
+edition = "2021"
+# The forge runtime's floor, which the generated code compiles against.
+rust-version = "1.85"
+publish = false
+description = "a consumer crate that generates through sce-codegen-build from its build script (docs/adr/0111, D6)"
+license = "AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial"
+
+[dependencies]
+# What a generated algorithm that may fail names (`AlgorithmError`), with no
+# feature: the runtime's no_std, heap-free baseline.
+sce-forge-runtime = { path = "../../backends/rust/forge-runtime" }
+
+[build-dependencies]
+sce-codegen-build = { path = "../../sce-codegen-build" }
+
+[workspace]

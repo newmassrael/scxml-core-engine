@@ -6,7 +6,9 @@
 # The `generated` probe is the one a user of the code generator is: it
 # generates a statechart with the installed SCECodegen.cmake and sce-codegen,
 # links the tier the documentation names for it and nothing else, and builds
-# and runs the result at C++17 with warnings as errors.
+# and runs the result at C++17 with warnings as errors. The `forge` probe does
+# the same for forge documents: `sce_add_forge` generates a standard algorithm
+# with the algorithm it imports (WITH_IMPORTS), and the program calls it.
 
 # 3.20 because sce_add_state_machine() refuses an older CMake (its rules
 # carry a DEPFILE; see the top CMakeLists.txt of SCE).
@@ -17,8 +19,47 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(NOT DEFINED SCE_PROBE_TIER)
-    message(FATAL_ERROR "run.sh must pass -DSCE_PROBE_TIER=base|scripting|runtime|generated")
+    message(FATAL_ERROR
+        "run.sh must pass -DSCE_PROBE_TIER=base|scripting|runtime|generated|forge")
 endif()
+
+# The installed package must be the one generating, or a generating probe would
+# prove nothing about an install: SCEConfig.cmake resolves sce-codegen from the
+# prefix's bin/ and the templates from its share/. A generator found on PATH or
+# in a source tree would pair another tree's templates with this install's
+# headers.
+function(_sce_probe_generates_with_the_install)
+    if(NOT SCE_PROBE_PREFIX)
+        message(FATAL_ERROR "run.sh must pass -DSCE_PROBE_PREFIX=<the scratch install prefix>")
+    endif()
+    set(_sce_probe_prefix "${SCE_PROBE_PREFIX}")
+    set(_sce_probe_installed_codegen FALSE)
+    set(_sce_probe_installed_templates FALSE)
+    if(SCE_CODEGEN)
+        cmake_path(IS_PREFIX _sce_probe_prefix "${SCE_CODEGEN}" NORMALIZE
+            _sce_probe_installed_codegen)
+    endif()
+    if(SCE_TEMPLATE_DIR)
+        cmake_path(IS_PREFIX _sce_probe_prefix "${SCE_TEMPLATE_DIR}" NORMALIZE
+            _sce_probe_installed_templates)
+    endif()
+    if(NOT _sce_probe_installed_codegen OR NOT _sce_probe_installed_templates)
+        message(FATAL_ERROR
+            "the ${SCE_PROBE_TIER} probe must run the sce-codegen and the templates "
+            "installed under ${SCE_PROBE_PREFIX}; SCE resolved the generator "
+            "'${SCE_CODEGEN}' and the templates '${SCE_TEMPLATE_DIR}'")
+    endif()
+endfunction()
+
+# Warnings are errors in a generating probe: generated code a consumer compiles
+# is held to the consumer's flags.
+function(_sce_probe_warnings_are_errors TARGET)
+    if(MSVC)
+        target_compile_options(${TARGET} PRIVATE /W4 /WX)
+    else()
+        target_compile_options(${TARGET} PRIVATE -Wall -Wextra -pedantic -Werror)
+    endif()
+endfunction()
 
 if(SCE_PROBE_TIER STREQUAL "base")
     find_package(SCE REQUIRED COMPONENTS base)
@@ -33,32 +74,8 @@ elseif(SCE_PROBE_TIER STREQUAL "runtime")
     add_executable(probe_runtime probe_runtime.cpp)
     target_link_libraries(probe_runtime PRIVATE SCE::sce_runtime)
 elseif(SCE_PROBE_TIER STREQUAL "generated")
-    if(NOT SCE_PROBE_PREFIX)
-        message(FATAL_ERROR "run.sh must pass -DSCE_PROBE_PREFIX=<the scratch install prefix>")
-    endif()
     find_package(SCE REQUIRED COMPONENTS base)
-    # The installed package must be the one generating, or this would prove
-    # nothing about an install: SCEConfig.cmake resolves sce-codegen from the
-    # prefix's bin/ and the templates from its share/. A generator found on
-    # PATH or in a source tree would pair another tree's templates with this
-    # install's headers.
-    set(_sce_probe_prefix "${SCE_PROBE_PREFIX}")
-    set(_sce_probe_installed_codegen FALSE)
-    set(_sce_probe_installed_templates FALSE)
-    if(SCE_CODEGEN)
-        cmake_path(IS_PREFIX _sce_probe_prefix "${SCE_CODEGEN}" NORMALIZE
-            _sce_probe_installed_codegen)
-    endif()
-    if(SCE_TEMPLATE_DIR)
-        cmake_path(IS_PREFIX _sce_probe_prefix "${SCE_TEMPLATE_DIR}" NORMALIZE
-            _sce_probe_installed_templates)
-    endif()
-    if(NOT _sce_probe_installed_codegen OR NOT _sce_probe_installed_templates)
-        message(FATAL_ERROR
-            "the generated probe must run the sce-codegen and the templates "
-            "installed under ${SCE_PROBE_PREFIX}; SCE resolved the generator "
-            "'${SCE_CODEGEN}' and the templates '${SCE_TEMPLATE_DIR}'")
-    endif()
+    _sce_probe_generates_with_the_install()
     add_executable(probe_generated probe_generated.cpp)
     sce_add_state_machine(
         TARGET probe_generated
@@ -68,11 +85,23 @@ elseif(SCE_PROBE_TIER STREQUAL "generated")
     # no script engine. The Forge runtime the generated header includes comes
     # with it, through SCE::sce_core.
     target_link_libraries(probe_generated PRIVATE SCE::sce_base)
-    if(MSVC)
-        target_compile_options(probe_generated PRIVATE /W4 /WX)
-    else()
-        target_compile_options(probe_generated PRIVATE -Wall -Wextra -pedantic -Werror)
-    endif()
+    _sce_probe_warnings_are_errors(probe_generated)
+elseif(SCE_PROBE_TIER STREQUAL "forge")
+    find_package(SCE REQUIRED COMPONENTS base)
+    _sce_probe_generates_with_the_install()
+    add_executable(probe_forge probe_forge.cpp)
+    # days_in_month imports is_leap_year beside it in the library: one run
+    # generates both, and the plan names both headers.
+    sce_add_forge(
+        TARGET probe_forge
+        DOCUMENTS sce:std/time/days_in_month.scxml
+        LANGUAGE cpp
+        WITH_IMPORTS
+    )
+    # The checked results the headers include come with the tier, through
+    # SCE::sce_core, as for a statechart.
+    target_link_libraries(probe_forge PRIVATE SCE::sce_base)
+    _sce_probe_warnings_are_errors(probe_forge)
 else()
     message(FATAL_ERROR "Unknown SCE_PROBE_TIER: ${SCE_PROBE_TIER}")
 endif()

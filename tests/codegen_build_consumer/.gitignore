@@ -1,0 +1,3 @@
+# Build artifacts for the detached consumer crate (built fresh by the gate).
+/target
+Cargo.lock

@@ -12,7 +12,9 @@
 #   2. configure + build each probe against that prefix via
 #      find_package(SCE COMPONENTS <tier>): base, scripting and runtime
 #      include each tier's headers; generated generates a statechart with
-#      the installed SCECodegen.cmake and sce-codegen and runs it
+#      the installed SCECodegen.cmake and sce-codegen and runs it, and forge
+#      generates a standard algorithm with the one it imports through
+#      sce_add_forge and runs it
 #   3. clean up the prefix
 #
 # A step that fails prints its own output, so the cause is in the log; a
@@ -54,7 +56,7 @@ run_logged() {
 run_logged "${PREFIX}/install.log" \
     cmake --install "${BUILD_DIR}" --prefix "${PREFIX}"
 
-for tier in base scripting runtime generated; do
+for tier in base scripting runtime generated forge; do
     PROBE_BUILD="${PREFIX}/probe-${tier}"
     echo "[install-consumer] ${tier}"
     run_logged "${PREFIX}/configure-${tier}.log" \
@@ -68,4 +70,4 @@ for tier in base scripting runtime generated; do
     "${PROBE_BUILD}/probe_${tier}"
 done
 
-echo "[install-consumer] PASS (base + scripting + runtime + generated)"
+echo "[install-consumer] PASS (base + scripting + runtime + generated + forge)"
