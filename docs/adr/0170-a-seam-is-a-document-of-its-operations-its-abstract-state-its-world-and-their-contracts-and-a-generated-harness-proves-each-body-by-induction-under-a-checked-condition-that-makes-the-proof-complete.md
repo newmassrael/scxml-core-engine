@@ -20,6 +20,9 @@
   judge order step 7 left (section "Amended in order step 4").
 - Amended 2026-12-06: eight decisions a C11 body of a seam that holds a text needed, the harness's refusal of a text
   retired (section "Amended for a C11 body that holds a text").
+- Amended 2026-12-06: eleven decisions order step 5 needed, a record an operation answers and `sce:std/link/lend`
+  with its bodies in both lanes, which replace the hand-written lending operations (section "Amended in order step
+  5").
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
   record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
   contract; D11, a deployment is thin when every property it claims holds under havoc seams; D12, the contract is
@@ -394,7 +397,7 @@ own manifest at the revision it pins, through the runners `formal::kani` and `fo
    link seams; mutants that the rule and each harness refuse.
 4. The C11 harness, `formal::cbmc` and the C11 condition on the goto program; the C11 clock seam.
 5. `sce:std/link/lend`, after ADR 0111 order steps 3 and 3a, with the loopback lending driver; the consumer's cases 1
-   to 4.
+   to 4. Written (section "Amended in order step 5").
 6. A statechart's host operations through imported seams; host invocations; the unjudged-premise list.
 7. A pure seam's Verus specification.
 8. ADR 0156 D8: a machine's model composed with its seams' contract modules.
@@ -1199,3 +1202,81 @@ fixture; item 8 is what stays outside.
    not see a character cut in two. Rust's type refuses that cut, and a contract cannot state it, since it names no
    byte of a text. It joins what D7 leaves outside, below the type of a C11 text, until a record gives the C11 text
    a type that holds UTF-8.
+
+## Amended in order step 5 (2026-12-06)
+
+Order step 5 writes `sce:std/link/lend` after ADR 0111 order steps 3 and 3a, with the loopback lending driver, and
+the consumer's cases 1 to 4. Its decisions are taken here by the standing rule of the amendments before it, each with
+the source it rests on. Item 1 amends D1's result types; items 2 to 6 amend the bullet of `sce:std/link/lend` under
+"The first seams"; items 7 and 8 are the bindings that replace the hand-written lending operations, as D2's last
+bullet asks; item 9 is the bodies and their mutants; item 10 is the consumer's cases 1 to 4; item 11 is what stays
+outside. No decision of ADR 0111 changes: the driver still hands prefix and batch as one range and returns the slot
+when the send is reported done (its D3), and the slot is named by its `SlotIndex` (its D4, as ADR 0154 amended it).
+No diagnostic code is added: each refusal below is one D6 or the amendment of order step 2 already names.
+
+1. **An operation may answer a record.** D1's "a record of both" is given its form: `result="record:<alias>"`, the
+   alias of an event-schema document the seam imports, each field of which is a `bool`, a fixed-width integer or an
+   enumeration the seam imports by the alias the record's own import gives it. A postcondition reads it field by
+   field (`result.<field>`), the interfaces name the schema's payload type in both lanes, the contract module
+   explores it as the record domain of its fields, and the harness covers each variant of each enumerated field as
+   it covers an enumerated result (item 6 of the amendment of order step 3). A record is an answer only: as a
+   parameter it is refused as an unbounded type, an alias no event-schema import names as an invalid attribute, a
+   field of another type or an enumeration imported by another alias as a rule violated, and a field the schema
+   does not declare as an unknown member. A pure seam's Verus specification and the stub of a seam below refuse a
+   record by name (`generate/unsupported-feature`), since neither chooses one yet. An operation an
+   `<sce:action>` calls answers nothing (D8), so no statechart's call carries a record.
+2. **The record belongs to `complete`, not to `take`.** `take(slot, generation, length)` is handed the range by
+   its caller, so what it answers is the world's outcome alone, `sce:std/link/lend_outcome` (`held`, `done`,
+   `refused`). `complete` is handed nothing, and its caller must learn which range it asked about to return that
+   slot to the pool, so it answers `sce:std/link/lend_completion`: the outcome, the slot and the generation.
+3. **A lent range is its index and its length.** D1's bullet on a result that lends storage compares the storage
+   through its abstraction: the range it covers and, of its contents, `bytes[N]`. A lending driver never holds the
+   bytes (the pool lends them to the world in place), so its abstraction is the range alone, and the world receives
+   exactly that range, not "exactly those bytes": the bytes are the slot's, which no body of the seam writes.
+4. **`tx_complete` is one world call.** The pool's edge from a busy transmit slot back to free (ADR 0111 D4,
+   "`tx_complete`, then `pool_return`") is one step of the world, which requires that the world said it is done
+   with that range (`finished`, or `transmit` answering other than `held`). A body that returns a slot the world
+   still reads breaks that precondition, which the harness asserts at the call.
+5. **A stack may defer.** The world call `accepts` and the operation `ready` let a stack that cannot take a range
+   now leave it armed, so the driver drops nothing for want of room; `holds` says whether `complete` may be
+   called. Both answer what the world and the ring say, and the pump calls `take` and `complete` only when they
+   answer `true`, which is how a caller that is no generated machine keeps the preconditions (D5 clause 3).
+6. **Ranges complete oldest first.** The abstract state is a ring of at most four ranges the world still reads,
+   `busy` of them from `first`; `complete` asks the world about the oldest only. A stack reads ranges in the
+   order it is handed them (ADR 0111 D3's take order), and a ring of a constant bound keeps D5 clause 2's loops
+   constant.
+7. **The Rust binding.** The generated `LinkLend<W>` and `LinkLendWorld` replace the hand-written `LinkLend<T>`
+   and `Lending` of `sce_link_runtime::batch`, which are removed, so the operation has one definition. A stack
+   implements `LendStack` (`accepts`, `send`, `finished`); `LendWorld` is the seam's world over it, which
+   hands the stack only the range it staged and returns a slot to the pool only after the stack said it is done
+   with it, and the pump runs a body of the seam over it. `TxLend` loses its associated `Index`: a slot is named
+   by `SlotIndex` everywhere, the generated link template among them.
+8. **The C11 binding.** `link_batch.h` includes the generated `link_lend.h` and removes its lending operations
+   table and its copying lender. `struct link_lend_world` is completed there over a stack's operations
+   (`sce_link_stack_ops_t`), and the macro `SCE_LINK_LEND_WORLD_CALLS` defines the four world functions the
+   header declares, once per program, so a body compiles against the generated header alone. The C11 pool's handle
+   counts no generation, so its ticket is the slot's index and generation 0, and the world refuses any other.
+9. **The bodies.** `LoopbackLinkLend` (`backends/rust/link-runtime/src/link_lend_bodies.rs`) and
+   `link_lend_loopback.c` (`backends/c/runtime/seams`) are the loopback lending driver, which completes later,
+   declared in `docs/formal/seams.json` with their abstraction (the fields, copied) and invariant (`first` within
+   the ring, `busy` at most its size). Each lane has four mutants: a slot returned while the world still reads it
+   (the precondition of `tx_complete`), the newest range asked about instead of the oldest, and a range the world is
+   done with at once never returned (postconditions), each the harness's to refuse; and a take that also tests the
+   ring's room, a decision on the body's own state, which D5 clause 3 refuses before any harness runs.
+10. **The consumer's cases 1 to 4.** The consumer's driver keeps its own book of the slots it acquired and refuses by
+    it, which D5 clause 3 refuses (Consequences). D8's last bullet asks a library seam to check its precondition and
+    answer a declared refusal; the two meet only where the precondition is a fact a world call answers. So the
+    fixture `backends/rust/seam-conformance/documents/tx_slot.scxml` writes the four functions' contracts with the
+    book in the world, the pool's (ADR 0111 D4): `acquire` is lent the slot or refused when it is lent already,
+    `storage` answers its room, `send` sends its first bytes and the slot returns, `abort` returns it unsent, each
+    answering `refused` (of `slot_outcome.scxml` beside it) exactly where the pool says the slot is not the
+    driver's. Its body, `LentTxSlot`, holds the slot it was lent and nothing else, and is declared in
+    `docs/formal/seams.json` with four mutants: a handle not taken from the pool, a send of another slot and an
+    abort answered `done` for a slot the pool kept, each the harness's; and an abort refused by a book of the body's
+    own, which the rule refuses. The decision: a library seam checks a precondition over a book by asking the world
+    that keeps the book, never by a book of its own; the consumer's driver is judged against `sce:std/link/lend` once
+    it takes ADR 0111 D3's form, and against a seam of this shape until then.
+11. **What stays outside.** The contract module of `link_lend` is not committed beside `LinkTx.tla`: a committed
+    module records the count of states TLC must confirm (item 13 of the amendment of order step 2), and that count is
+    measured by a run of the command and of TLC, which this step did not make. The lending operations shared with
+    another context (the consumer's case 6) remain D5 clause 5's, a later record's.
