@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/lend_outcome.scxml - what the world did with a range a link
+  driver lent it (docs/adr/0170, the amendment in order step 5), the result of
+  the operation take of the seam sce:std/link/link_lend.scxml, the outcome of
+  the record its operation complete answers, and the result of the world calls
+  both make:
+
+  - `held`: the world reads the range still; its slot stays out of the pool
+    until the world says it is done;
+  - `done`: the world sent the range and reads it no more;
+  - `refused`: the world sent nothing of it and reads it no more.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="lend_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="held" value="0"/>
+      <sce:variant name="done" value="1"/>
+      <sce:variant name="refused" value="2"/>
+    </data>
+  </datamodel>
+</scxml>

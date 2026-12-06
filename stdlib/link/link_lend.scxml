@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/link_lend.scxml - the lending transmit side of a link driver
+  (docs/adr/0111, D3; docs/adr/0170, the amendment in order step 5): the
+  driver is lent the range of an armed slot of the link's transmit pool, its
+  prefix and its batch as one range, and hands the world below exactly that
+  range, never a copy of it.
+
+  A range is named by the pool's index of its slot, `slot` and `generation`
+  (sce:std/collection/slot_index.scxml), and measured by its `length`: the
+  abstraction of a lent range is the range it covers, and its bytes are the
+  slot's, which the driver neither holds nor writes, so the world reads them
+  as the pool lent them.
+
+  Below the seam is the world: the stack that reads a lent range in place. Its
+  call accepts answers whether it takes a range now; transmit is handed a
+  range and answers `held` while it still reads it, or `done` or `refused`
+  when it reads it no more; finished asks it the same of a range it held; and
+  tx_complete returns a range it reads no more to the pool (the pool's edge
+  from the busy state of a transmit slot back to free, docs/adr/0111, D4),
+  which it requires: the last range the world said it was done with is that
+  one. The world state records what the world last answered accepts, the last
+  range handed over and how many were, the last range the world was done
+  with, and the last range returned and how many were: history variables
+  (Abadi and Lamport, 1991) no deployment keeps.
+
+  The abstract state is the busy state of the slots the driver holds: a ring of
+  at most four ranges the world still reads, oldest first, from `first`,
+  `busy` of them. ready answers whether take may be called, the world taking
+  a range and the ring having room, and holds whether complete may be. take
+  hands a range to the world, holds it when the world answers `held` and
+  returns its slot at once otherwise; complete asks the world about the
+  oldest range held and returns its slot when the world reads it no more,
+  answering the record of which range it asked about and what the world said
+  (sce:std/link/lend_completion.scxml). A body that returns a slot the world
+  still reads breaks tx_complete's precondition; one that returns a slot
+  twice, hands the world another range, or forgets or reorders a range it
+  holds breaks a postcondition; each is refused by its proof (docs/adr/0170,
+  D4).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="link_lend">
+  <sce:import kind="enum" src="sce:std/link/lend_outcome.scxml" as="lend_outcome"/>
+  <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/link/lend_completion.scxml" as="lend_completion"/>
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="accepting" type="bool" initial="false"/>
+      <sce:field name="frames" type="uint64" initial="0"/>
+      <sce:field name="sent_slot" type="uint32" initial="0"/>
+      <sce:field name="sent_generation" type="uint64" initial="0"/>
+      <sce:field name="sent_length" type="uint32" initial="0"/>
+      <sce:field name="finished_slot" type="uint32" initial="0"/>
+      <sce:field name="finished_generation" type="uint64" initial="0"/>
+      <sce:field name="returned" type="uint64" initial="0"/>
+      <sce:field name="returned_slot" type="uint32" initial="0"/>
+      <sce:field name="returned_generation" type="uint64" initial="0"/>
+    </sce:world-state>
+    <sce:call name="accepts" result="bool">
+      <sce:ensure cond="accepting === result"/>
+    </sce:call>
+    <sce:call name="transmit" result="enum:lend_outcome">
+      <sce:param name="slot" type="uint32"/>
+      <sce:param name="generation" type="uint64"/>
+      <sce:param name="length" type="uint32"/>
+      <sce:ensure cond="result === lend_outcome.refused ? frames === old(frames) : frames === old(frames) + 1"/>
+      <sce:ensure cond="result === lend_outcome.refused ? sent_slot === old(sent_slot) &amp;&amp; sent_generation === old(sent_generation) &amp;&amp; sent_length === old(sent_length) : sent_slot === slot &amp;&amp; sent_generation === generation &amp;&amp; sent_length === length"/>
+      <sce:ensure cond="result === lend_outcome.held ? finished_slot === old(finished_slot) &amp;&amp; finished_generation === old(finished_generation) : finished_slot === slot &amp;&amp; finished_generation === generation"/>
+    </sce:call>
+    <sce:call name="finished" result="enum:lend_outcome">
+      <sce:param name="slot" type="uint32"/>
+      <sce:param name="generation" type="uint64"/>
+      <sce:ensure cond="result === lend_outcome.held ? finished_slot === old(finished_slot) &amp;&amp; finished_generation === old(finished_generation) : finished_slot === slot &amp;&amp; finished_generation === generation"/>
+    </sce:call>
+    <sce:call name="tx_complete">
+      <sce:param name="slot" type="uint32"/>
+      <sce:param name="generation" type="uint64"/>
+      <sce:require cond="finished_slot === slot &amp;&amp; finished_generation === generation"/>
+      <sce:ensure cond="returned === old(returned) + 1"/>
+      <sce:ensure cond="returned_slot === slot &amp;&amp; returned_generation === generation"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="busy" type="uint32" initial="0"/>
+    <sce:field name="first" type="uint32" initial="0"/>
+    <sce:field name="slots" type="list&lt;uint32&gt;[4..4]" initial="0,0,0,0"/>
+    <sce:field name="generations" type="list&lt;uint64&gt;[4..4]" initial="0,0,0,0"/>
+  </sce:state>
+  <sce:init result="enum:init_outcome">
+    <sce:fails outcome="refused"/>
+  </sce:init>
+  <sce:operation name="ready" result="bool">
+    <sce:ensure cond="result === (world.accepting &amp;&amp; busy &lt; 4)"/>
+  </sce:operation>
+  <sce:operation name="holds" result="bool">
+    <sce:ensure cond="result === (busy &gt; 0)"/>
+  </sce:operation>
+  <sce:operation name="take" result="enum:lend_outcome">
+    <sce:param name="slot" type="uint32"/>
+    <sce:param name="generation" type="uint64"/>
+    <sce:param name="length" type="uint32"/>
+    <sce:require cond="busy &lt; 4"/>
+    <sce:ensure cond="result === lend_outcome.refused ? world.frames === old(world.frames) : world.frames === old(world.frames) + 1"/>
+    <sce:ensure cond="result === lend_outcome.refused ? world.sent_slot === old(world.sent_slot) &amp;&amp; world.sent_generation === old(world.sent_generation) &amp;&amp; world.sent_length === old(world.sent_length) : world.sent_slot === slot &amp;&amp; world.sent_generation === generation &amp;&amp; world.sent_length === length"/>
+    <sce:ensure cond="result === lend_outcome.held ? world.finished_slot === old(world.finished_slot) &amp;&amp; world.finished_generation === old(world.finished_generation) : world.finished_slot === slot &amp;&amp; world.finished_generation === generation"/>
+    <sce:ensure cond="result === lend_outcome.held ? world.returned === old(world.returned) &amp;&amp; world.returned_slot === old(world.returned_slot) &amp;&amp; world.returned_generation === old(world.returned_generation) : world.returned === old(world.returned) + 1 &amp;&amp; world.returned_slot === slot &amp;&amp; world.returned_generation === generation"/>
+    <sce:ensure cond="result === lend_outcome.held ? busy === old(busy) + 1 : busy === old(busy)"/>
+    <sce:ensure cond="result === lend_outcome.held &amp;&amp; (old(first) + old(busy)) % 4 === 0 ? slots[0] === slot : slots[0] === old(slots[0])"/>
+    <sce:ensure cond="result === lend_outcome.held &amp;&amp; (old(first) + old(busy)) % 4 === 1 ? slots[1] === slot : slots[1] === old(slots[1])"/>
+    <sce:ensure cond="result === lend_outcome.held &amp;&amp; (old(first) + old(busy)) % 4 === 2 ? slots[2] === slot : slots[2] === old(slots[2])"/>
+    <sce:ensure cond="result === lend_outcome.held &amp;&amp; (old(first) + old(busy)) % 4 === 3 ? slots[3] === slot : slots[3] === old(slots[3])"/>
+    <sce:ensure cond="result === lend_outcome.held &amp;&amp; (old(first) + old(busy)) % 4 === 0 ? generations[0] === generation : generations[0] === old(generations[0])"/>
+    <sce:ensure cond="result === lend_outcome.held &amp;&amp; (old(first) + old(busy)) % 4 === 1 ? generations[1] === generation : generations[1] === old(generations[1])"/>
+    <sce:ensure cond="result === lend_outcome.held &amp;&amp; (old(first) + old(busy)) % 4 === 2 ? generations[2] === generation : generations[2] === old(generations[2])"/>
+    <sce:ensure cond="result === lend_outcome.held &amp;&amp; (old(first) + old(busy)) % 4 === 3 ? generations[3] === generation : generations[3] === old(generations[3])"/>
+  </sce:operation>
+  <sce:operation name="complete" result="record:lend_completion">
+    <sce:require cond="busy &gt; 0"/>
+    <sce:ensure cond="result.slot === old(slots[first]) &amp;&amp; result.generation === old(generations[first])"/>
+    <sce:ensure cond="result.outcome === lend_outcome.held ? busy === old(busy) &amp;&amp; first === old(first) : busy === old(busy) - 1 &amp;&amp; first === (old(first) + 1) % 4"/>
+    <sce:ensure cond="result.outcome === lend_outcome.held ? world.finished_slot === old(world.finished_slot) &amp;&amp; world.finished_generation === old(world.finished_generation) : world.finished_slot === result.slot &amp;&amp; world.finished_generation === result.generation"/>
+    <sce:ensure cond="result.outcome === lend_outcome.held ? world.returned === old(world.returned) &amp;&amp; world.returned_slot === old(world.returned_slot) &amp;&amp; world.returned_generation === old(world.returned_generation) : world.returned === old(world.returned) + 1 &amp;&amp; world.returned_slot === result.slot &amp;&amp; world.returned_generation === result.generation"/>
+  </sce:operation>
+</scxml>

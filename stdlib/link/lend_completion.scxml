@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/lend_completion.scxml - the record the operation complete of the
+  seam sce:std/link/link_lend.scxml answers (docs/adr/0170, the amendment in
+  order step 5): which lent range it asked the world about, by the slot and the
+  generation of the pool's index of it (sce:std/collection/slot_index.scxml),
+  and what the world did with it (sce:std/link/lend_outcome.scxml). When the
+  outcome is not `held`, the slot has returned to the pool.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="lend_completion"
+       sce:event-name="link.lend-completion">
+  <sce:import kind="enum" src="sce:std/link/lend_outcome.scxml" as="lend_outcome"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:lend_outcome" sce:direction="in"/>
+    <data id="slot" sce:type="uint32" sce:direction="in"/>
+    <data id="generation" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>
