@@ -8957,7 +8957,10 @@ impl DeployConfig {
 //
 //   * NotOneSchema — both sides declare a schema and the two are not
 //     revisions of one schema
-//     ([`crate::forge::schema_revision::divergence`], docs/adr/0044).
+//     ([`crate::forge::schema_revision::divergence`], docs/adr/0044;
+//     [`crate::forge::schema_revision::scoped_divergence`] for a schema
+//     whose field holds a list, a record, a union or an optional over
+//     one, docs/adr/0086 section 10).
 //     Two revisions of one schema pass: the devices of one deployment
 //     run different builds while it is upgraded, and every lane reads
 //     an older delivery through its defaults and walks past a newer
@@ -9149,20 +9152,37 @@ pub fn validate_event_schemas_cross_machine(
                 // side's schema names for the field); anything else is
                 // refused with the field the two part on.
                 // A schema that holds a list, a record or an optional over
-                // either is not read one entry per field, and no build sends its
-                // event between machines yet: the two part at that field.
+                // either is judged field by field over the whole type, each
+                // side's records and unions read in the scope of the document
+                // that declares the field, whatever the machine imports itself
+                // (docs/adr/0086, section 10). A side whose imports were read
+                // with no sibling files holds no such documents, and the two
+                // part at the composed field.
                 (Some(s), Some(r)) => match (s.entry_schema(), r.entry_schema()) {
-                    (Err(composed), _) | (_, Err(composed)) => Some(
-                        crate::mesh::error::EventSchemaMismatchReason::NotOneSchema {
-                            sender_revision: s.revision(),
-                            receiver_revision: r.revision(),
-                            divergence: Box::new(crate::forge::schema_revision::composed_parting(
+                    (Err(composed), _) | (_, Err(composed)) => {
+                        use crate::forge::schema_revision::ScopedSchema;
+                        let sender = ScopedSchema::imported(scxml, site.event_name);
+                        let receiver = machine_to_scxml
+                            .get(target_name)
+                            .and_then(|receiver| ScopedSchema::imported(receiver, site.event_name));
+                        let parted = match (sender, receiver) {
+                            (Some(sender), Some(receiver)) => {
+                                crate::forge::schema_revision::scoped_divergence(sender, receiver)
+                            }
+                            _ => Some(crate::forge::schema_revision::composed_parting(
                                 s,
                                 r,
                                 &composed.field,
                             )),
-                        },
-                    ),
+                        };
+                        parted.map(|divergence| {
+                            crate::mesh::error::EventSchemaMismatchReason::NotOneSchema {
+                                sender_revision: s.revision(),
+                                receiver_revision: r.revision(),
+                                divergence: Box::new(divergence),
+                            }
+                        })
+                    }
                     (Ok(s), Ok(r)) => {
                         let no_enums = BTreeMap::new();
                         let sender_enums = scxml

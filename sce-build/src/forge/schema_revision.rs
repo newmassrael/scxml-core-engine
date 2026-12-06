@@ -33,15 +33,16 @@
 //! field ([`wire_of`]). Whether an enum default names a variant needs the enum
 //! document, so [`check`] asks it where the schema's imports are read.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::model::{
-    EntryField, EntrySchema, EntryType, EnumModel, EnumRef, EnumVariant, ForgeDocument,
-    NumericLiteral, ParsedForge, SceType,
+    EntryField, EntrySchema, EntryType, EnumModel, EnumRef, EnumVariant, EventSchemaModel,
+    ForgeDocument, ForgeField, NumericLiteral, ParsedForge, SceType, SchemaField,
 };
-use crate::forge::value_type::ValueType;
+use crate::forge::value_type::{Bound, ScopedRecord, TypeScope, ValueType};
 
 /// Why a default is no value of its field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -360,6 +361,47 @@ pub enum Divergence {
         /// Where the two enums part.
         divergence: EnumDivergence,
     },
+    /// Both declare `field` alike as far as the field itself goes, and the two
+    /// part inside a record or a union its type holds, at any depth of the type
+    /// (a list's element, an optional's value): `inside` says where
+    /// (docs/adr/0086, section 10.3). A record inside a record names its path
+    /// one field at a time, each `Within` the next.
+    Within {
+        /// The field's id.
+        field: String,
+        /// Where the two part inside the field. Boxed: it holds a divergence
+        /// of the records the field holds.
+        inside: Box<Inside>,
+    },
+}
+
+/// Where two declarations of one field part inside a record or a union the
+/// field's type holds ([`Divergence::Within`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inside {
+    /// The two hold records of two record schemas, not of two revisions of one
+    /// (docs/adr/0086, section 10.4): each record's event (`sce:event-name`),
+    /// which names its schema whatever file it is read from.
+    Lineage {
+        /// The event the first side's record schema declares.
+        first: String,
+        /// The event the second side's record schema declares.
+        second: String,
+    },
+    /// The two hold records of one schema, and the two declarations are not
+    /// revisions of one: each record's own revision, and where the two part
+    /// inside the record.
+    Record {
+        /// The first side's record's `sce:revision` (1 when it declares none).
+        first_revision: u32,
+        /// The second side's record's `sce:revision` (1 when it declares none).
+        second_revision: u32,
+        /// Where the two records part.
+        divergence: Divergence,
+    },
+    /// The two hold unions that are not revisions of one union
+    /// ([`union_divergence`]).
+    Union(UnionDivergence),
 }
 
 /// How a schema declares the type of a field two schemas part on
@@ -380,6 +422,14 @@ impl DeclaredType {
     pub fn of(field: &EntryField) -> Self {
         Self {
             sce_type: field.sce_type.as_attr(),
+            optional_since: field.optional_since,
+        }
+    }
+
+    /// How `field`, a field of any type of the language, declares its type.
+    pub fn of_field(field: &SchemaField) -> Self {
+        Self {
+            sce_type: field.sce_type.to_string(),
             optional_since: field.optional_since,
         }
     }
@@ -434,13 +484,35 @@ pub fn added_at(field: &EntryField) -> u32 {
 /// this is the only way a field of one schema is declared otherwise at an
 /// earlier revision.
 pub fn field_at(field: &EntryField, revision: u32) -> std::borrow::Cow<'_, EntryField> {
-    match (&field.sce_type, field.optional_since) {
-        (EntryType::Optional { elem }, Some(widened)) if revision < widened => {
-            let mut before = field.clone();
-            before.sce_type = EntryType::Scalar(elem.clone());
-            before.optional_since = None;
-            std::borrow::Cow::Owned(before)
-        }
+    at_revision(field, revision, |ty| match ty {
+        EntryType::Optional { elem } => Some(EntryType::Scalar(elem.clone())),
+        EntryType::Scalar(_) => None,
+    })
+}
+
+/// [`field_at`] of a field of any type of the language: `T` before the
+/// revision that widened it to `optional<T>`, at any depth of what `T` is.
+fn schema_field_at(field: &SchemaField, revision: u32) -> std::borrow::Cow<'_, SchemaField> {
+    at_revision(field, revision, |ty| ty.optional_elem().cloned())
+}
+
+/// The one rule [`field_at`] states, over the type `T` a field is declared of:
+/// `present` answers the type a value of an optional `T` is when present, and
+/// `None` for a type that is no optional.
+fn at_revision<T: Clone>(
+    field: &ForgeField<T>,
+    revision: u32,
+    present: impl Fn(&T) -> Option<T>,
+) -> std::borrow::Cow<'_, ForgeField<T>> {
+    match field.optional_since {
+        Some(widened) if revision < widened => match present(&field.sce_type) {
+            Some(held) => {
+                let mut before = field.with_type(held);
+                before.optional_since = None;
+                std::borrow::Cow::Owned(before)
+            }
+            None => std::borrow::Cow::Borrowed(field),
+        },
         _ => std::borrow::Cow::Borrowed(field),
     }
 }
@@ -448,10 +520,11 @@ pub fn field_at(field: &EntryField, revision: u32) -> std::borrow::Cow<'_, Entry
 /// Where two members of one kind that grows by revisions part — the fields
 /// of two event schemas, the variants of two enums (docs/adr/0044).
 #[derive(Debug)]
-enum Parting<'a, T> {
+enum Parting<'a, T, R> {
     /// Both declare the member, and declare it differently: the first
-    /// document's and the second's.
-    Redeclared { first: &'a T, second: &'a T },
+    /// document's and the second's, and why the two part, as the judge of
+    /// two members answered it.
+    Redeclared { first: &'a T, second: &'a T, why: R },
     /// One declares it as of revision `since`, and `from`, whose revision has
     /// it, does not.
     Missing {
@@ -466,53 +539,56 @@ enum Parting<'a, T> {
 /// declared alike, and every member only one declares was added after the
 /// other's revision. `members` are each document's members with its revision,
 /// first then second; `name` keys a member, `added_at` is the revision that
-/// added it and `alike` whether two of one name, each handed with the revision
-/// of the document that declares it, are declared alike.
+/// added it and `judge` answers, of two of one name, the first document's then
+/// the second's, each handed with the revision of the document that declares
+/// it, `None` when they are declared alike and why they part otherwise.
 ///
 /// `None` when they are revisions of one; otherwise the first parting, the
 /// first document's members judged before the second's, each in declaration
-/// order, so the same pair always answers the same.
-fn parting<'a, T>(
+/// order, so the same pair always answers the same. A member both declare is
+/// judged once: the rule is symmetric.
+fn parting<'a, T, R>(
     first: (&'a [T], u32),
     second: (&'a [T], u32),
     name: impl Fn(&T) -> &str,
     added_at: impl Fn(&T) -> u32,
-    alike: impl Fn((&T, u32), (&T, u32)) -> bool,
-) -> Option<Parting<'a, T>> {
-    for ((one, one_revision), (other, other_revision), from) in [
-        (first, second, Party::Second),
-        (second, first, Party::First),
-    ] {
-        for member in one {
-            match other.iter().find(|theirs| name(theirs) == name(member)) {
-                Some(theirs) if !alike((member, one_revision), (theirs, other_revision)) => {
-                    // As the two documents were handed over, whichever pass
-                    // found it.
-                    let (first_member, second_member) = match from {
-                        Party::Second => (member, theirs),
-                        Party::First => (theirs, member),
-                    };
+    judge: impl Fn((&T, u32), (&T, u32)) -> Option<R>,
+) -> Option<Parting<'a, T, R>> {
+    let ((first, first_revision), (second, second_revision)) = (first, second);
+    for one in first {
+        match second.iter().find(|theirs| name(theirs) == name(one)) {
+            Some(other) => {
+                if let Some(why) = judge((one, first_revision), (other, second_revision)) {
                     return Some(Parting::Redeclared {
-                        first: first_member,
-                        second: second_member,
+                        first: one,
+                        second: other,
+                        why,
                     });
                 }
-                Some(_) => {}
-                None if added_at(member) <= other_revision => {
-                    return Some(Parting::Missing {
-                        name: name(member).to_string(),
-                        since: added_at(member),
-                        from,
-                    });
-                }
-                // Added after the other's revision: the other is an earlier
-                // revision, which a reader of the later one reads through what
-                // the later one says of the member.
-                None => {}
             }
+            None if added_at(one) <= second_revision => {
+                return Some(Parting::Missing {
+                    name: name(one).to_string(),
+                    since: added_at(one),
+                    from: Party::Second,
+                });
+            }
+            // Added after the other's revision: the other is an earlier
+            // revision, which a reader of the later one reads through what
+            // the later one says of the member.
+            None => {}
         }
     }
-    None
+    // A member only the second declares, which the first's revision has.
+    second
+        .iter()
+        .filter(|other| !first.iter().any(|one| name(one) == name(other)))
+        .find(|other| added_at(other) <= first_revision)
+        .map(|other| Parting::Missing {
+            name: name(other).to_string(),
+            since: added_at(other),
+            from: Party::First,
+        })
 }
 
 /// Whether `first` and `second`, two schemas of one event, are revisions of one
@@ -545,18 +621,16 @@ pub fn divergence(first: &EntrySchema, second: &EntrySchema) -> Option<Divergenc
         (second.fields.as_slice(), second.revision()),
         |f: &EntryField| f.id.as_str(),
         added_at,
-        |(one, one_revision): (&EntryField, u32), (other, other_revision): (&EntryField, u32)| {
-            // Alike as declared, or alike at the revision of the one whose
-            // schema predates the other's widening of the field.
-            declared_alike(one, other)
-                || declared_alike(one, &field_at(other, one_revision))
-                || declared_alike(&field_at(one, other_revision), other)
+        |one: (&EntryField, u32), other: (&EntryField, u32)| {
+            let alike = entries_alike(one, other);
+            (!alike).then_some(())
         },
     )
     .map(|parted| match parted {
         Parting::Redeclared {
             first: one,
             second: other,
+            ..
         } => Divergence::Redeclared {
             field: one.id.clone(),
             first: DeclaredType::of(one),
@@ -600,32 +674,29 @@ pub fn divergence_with_enums(
     })
 }
 
-/// Where two schemas of one event part when either holds a list, a record or an
-/// optional over either in `field` ([`crate::forge::model::ComposedField`]),
-/// which [`divergence`] does not read one entry per field. No build sends such
-/// an event between two machines yet (docs/adr/0086, section 5.2), so the two
-/// are not judged revisions of one schema: they part at `field`, as each
-/// declares it, or where one does not declare it at all.
+/// Where two schemas of one event part at `field`, which either declares of a
+/// composed type ([`crate::forge::model::ComposedField`]), when the two cannot
+/// be judged by the rule of section 10 of docs/adr/0086 ([`scoped_divergence`]):
+/// a schema whose reader holds no document of the records and unions its fields
+/// hold (a statechart read with no sibling files) is not judged a revision of
+/// another, so the two part at `field`, as each declares it, or where one does
+/// not declare it at all. The same parting stands where the rule has none: a map
+/// and a set have no wire form yet (docs/adr/0108, D7), so no schema that holds
+/// one is sent, and a type parameter never reaches a schema a deployment sends,
+/// whose instances are generated (docs/adr/0166, D6).
 pub fn composed_parting(
-    first: &crate::forge::model::EventSchemaModel,
-    second: &crate::forge::model::EventSchemaModel,
+    first: &EventSchemaModel,
+    second: &EventSchemaModel,
     field: &str,
 ) -> Divergence {
-    fn declared<'s>(
-        schema: &'s crate::forge::model::EventSchemaModel,
-        field: &str,
-    ) -> Option<&'s crate::forge::model::SchemaField> {
+    fn declared<'s>(schema: &'s EventSchemaModel, field: &str) -> Option<&'s SchemaField> {
         schema.fields.iter().find(|f| f.id == field)
     }
-    let as_declared = |f: &crate::forge::model::SchemaField| DeclaredType {
-        sce_type: f.sce_type.to_string(),
-        optional_since: f.optional_since,
-    };
     match (declared(first, field), declared(second, field)) {
         (Some(one), Some(other)) => Divergence::Redeclared {
             field: field.to_string(),
-            first: as_declared(one),
-            second: as_declared(other),
+            first: DeclaredType::of_field(one),
+            second: DeclaredType::of_field(other),
         },
         (Some(one), None) => Divergence::Missing {
             field: field.to_string(),
@@ -655,14 +726,14 @@ pub fn composed_parting(
 /// be refused. Two declarations of one revision state one lower count. The
 /// rule is symmetric: which of the two is handed first does not matter.
 ///
-/// No build judges two revisions of a schema that holds a list between two
-/// machines yet ([`composed_parting`], docs/adr/0086 section 5.2); this is the
-/// rule such a judgement holds a list's type to.
+/// The rule a list's bound is held to wherever two revisions of a schema are
+/// judged ([`scoped_divergence`], which judges the rest of the type by section
+/// 10 of docs/adr/0086, a record inside a list among it).
 pub fn list_count_revises(one: (&ValueType, u32), other: (&ValueType, u32)) -> bool {
     fn revises(earlier: &ValueType, later: &ValueType) -> bool {
         match (earlier, later) {
             (ValueType::List { elem: e, max: a }, ValueType::List { elem: l, max: b }) => {
-                a.max == b.max && a.limit == b.limit && b.min <= a.min && revises(e, l)
+                count_lowered(a, b) && revises(e, l)
             }
             (ValueType::Optional { elem: e }, ValueType::Optional { elem: l }) => revises(e, l),
             _ => earlier == later,
@@ -674,6 +745,489 @@ pub fn list_count_revises(one: (&ValueType, u32), other: (&ValueType, u32)) -> b
         std::cmp::Ordering::Less => revises(one, other),
         std::cmp::Ordering::Greater => revises(other, one),
     }
+}
+
+/// Whether `later`, the bound a later revision declares of a list, revises
+/// `earlier`, the bound an earlier one declares (docs/adr/0086, section 15.12):
+/// one upper bound, under one limit name and one bound expression, and a lower
+/// count the later revision may lower and may not raise.
+fn count_lowered(earlier: &Bound, later: &Bound) -> bool {
+    earlier.max == later.max
+        && earlier.limit == later.limit
+        && earlier.expr == later.expr
+        && later.min <= earlier.min
+}
+
+/// Whether two bounds of one list, each handed with the revision of the schema
+/// that declares it, bound one list across the two revisions
+/// ([`count_lowered`]); two declarations of one revision state one bound.
+fn count_revises(
+    (one, one_revision): (&Bound, u32),
+    (other, other_revision): (&Bound, u32),
+) -> bool {
+    match one_revision.cmp(&other_revision) {
+        std::cmp::Ordering::Equal => count_lowered(one, other) && count_lowered(other, one),
+        std::cmp::Ordering::Less => count_lowered(one, other),
+        std::cmp::Ordering::Greater => count_lowered(other, one),
+    }
+}
+
+/// The records and unions the schemas a document reads hold, at any depth, as
+/// the revision rule reads them across machines and builds (docs/adr/0086,
+/// section 10.3; docs/adr/0092, section 8): each event schema whole with the
+/// enum each of its enum fields holds, and the enum each union tags its cases
+/// with, each by the identity of its document ([`ScopedRecord::identity`],
+/// [`crate::forge::value_type::ScopedUnion::identity`]). Read in the one walk of
+/// a document's imports that reads its scope
+/// ([`crate::forge::import_source::imported_types`]), so each record is read as
+/// the document that declares it declares it: the record counterpart of
+/// [`EnumDocuments`].
+#[derive(Debug, Clone, Default)]
+pub struct RecordDocuments {
+    /// Every event schema the walk read, by its document's identity, as that
+    /// document declares it.
+    pub schemas: BTreeMap<String, EventSchemaModel>,
+    /// For each of those that declares an enum field, by its document's
+    /// identity, the enum each such field holds at any depth of its type, by
+    /// field id, read from the schema's own imports.
+    pub field_enums: BTreeMap<String, BTreeMap<String, EnumModel>>,
+    /// The enum each union the walk read tags its cases with, by the union's
+    /// identity.
+    pub union_tags: BTreeMap<String, EnumModel>,
+}
+
+impl RecordDocuments {
+    /// Note the event schema `schema`, the document of identity `identity`,
+    /// with the enum each enum field of it holds, which `enum_of` reads by the
+    /// alias the schema's own imports give it. The first schema noted under an
+    /// identity keeps it.
+    pub fn note_record(
+        &mut self,
+        identity: &str,
+        schema: &EventSchemaModel,
+        enum_of: impl Fn(&str) -> Option<EnumModel>,
+    ) {
+        if self.schemas.contains_key(identity) {
+            return;
+        }
+        let enums: BTreeMap<String, EnumModel> = schema
+            .fields
+            .iter()
+            .filter_map(|field| {
+                let held = enum_of(&field.sce_type.enum_leaf()?.alias)?;
+                Some((field.id.clone(), held))
+            })
+            .collect();
+        if !enums.is_empty() {
+            self.field_enums.insert(identity.to_string(), enums);
+        }
+        self.schemas.insert(identity.to_string(), schema.clone());
+    }
+
+    /// Note the enum the union of identity `identity` tags its cases with,
+    /// which `tag_enum` reads from the union's own imports. The first noted
+    /// keeps it, and a tag enum that cannot be read is left out: the import
+    /// pass reports it.
+    pub fn note_union(&mut self, identity: &str, tag_enum: impl FnOnce() -> Option<EnumModel>) {
+        if self.union_tags.contains_key(identity) {
+            return;
+        }
+        if let Some(tag_enum) = tag_enum() {
+            self.union_tags.insert(identity.to_string(), tag_enum);
+        }
+    }
+}
+
+/// A schema of an event or of a record as the document that declares it reads
+/// it (docs/adr/0086, section 10.3): the schema, the identity of its document,
+/// the scope its imports name records, unions and enums in, and what its reader
+/// holds of every document that scope reaches. A `record:<alias>` of its fields
+/// names the record its own document imports under that alias, whatever the
+/// statechart that holds the schema imports (section 1.8, amended 2026-12-03).
+#[derive(Debug, Clone, Copy)]
+pub struct ScopedSchema<'a> {
+    pub schema: &'a EventSchemaModel,
+    pub identity: &'a str,
+    pub scope: &'a TypeScope,
+    pub documents: &'a RecordDocuments,
+}
+
+impl<'a> ScopedSchema<'a> {
+    /// The record `record` of a scope is, as `documents` hold it; `None` where
+    /// they hold no schema of its document.
+    pub fn of_record(record: &'a ScopedRecord, documents: &'a RecordDocuments) -> Option<Self> {
+        Some(Self {
+            schema: documents.schemas.get(&record.identity)?,
+            identity: &record.identity,
+            scope: &record.scope,
+            documents,
+        })
+    }
+
+    /// The schema of `event` the statechart `model` imports, read in the scope
+    /// of its own document: the first of its event-schema imports that declares
+    /// the event, as [`crate::model::SCXMLModel::imported_event_schemas`] keeps
+    /// the first. `None` where the statechart imports none, or was read with no
+    /// sibling files to read its imports from.
+    pub fn imported(model: &'a crate::model::SCXMLModel, event: &str) -> Option<Self> {
+        use crate::forge::model::ForgeKind;
+        model
+            .forge_imports
+            .iter()
+            .filter(|import| import.kind == ForgeKind::EventSchema)
+            .filter_map(|import| model.imported_type_scope.records.get(&import.alias))
+            .find(|record| record.lineage.event == event)
+            .and_then(|record| Self::of_record(record, &model.record_documents))
+    }
+
+    /// The record `alias` names in the scope of this schema's document.
+    fn record(&self, alias: &str) -> Option<Self> {
+        Self::of_record(self.scope.records.get(alias)?, self.documents)
+    }
+
+    /// The enum the enum field `field` of this schema holds, read from its
+    /// document's imports.
+    fn field_enum(&self, field: &str) -> Option<&'a EnumModel> {
+        self.documents.field_enums.get(self.identity)?.get(field)
+    }
+}
+
+/// Whether `first` and `second`, two schemas of one event or of one record,
+/// each read in the scope of the document that declares it, are revisions of
+/// one schema, and where they part when they are not (docs/adr/0086, section
+/// 10, extending docs/adr/0044 decision 1 to the whole type grammar).
+///
+/// The fields part as [`divergence`] parts them: by id, a field missing from a
+/// schema whose revision has it, `sce:since`, `sce:default` and
+/// `sce:optional-since` declared alike, symmetric, the first divergence in
+/// declaration order. Each field both declare has one type across the two
+/// revisions, judged by its structure, each record and union in the scope of
+/// the document that declares the field:
+///
+/// - a field of one entry on both sides as [`divergence`] judges it, its enum
+///   by the enum documents the two schemas import ([`divergence_with_enums`]);
+/// - a number, `bool`, a text, a byte string and a decimal declared alike, with
+///   one bound: no bound is raised (section 10.4);
+/// - an enum at any depth by the enum documents, not by the alias either names
+///   it by ([`enum_divergence`]);
+/// - `list<T>[m..n]`: `T` by this rule, one upper bound, and a lower count the
+///   later revision may lower and may not raise (section 15.12,
+///   [`list_count_revises`]);
+/// - `optional<T>`: `T` by this rule, and `T` widened to `optional<T>` by a
+///   later revision as the scalar rule judges it (docs/adr/0055, section 6);
+/// - a record: two records of one record schema, which the event it declares
+///   names whatever file it is read from, whose two declarations are revisions
+///   of one by this rule, each at its own revision (section 10.3); a record of
+///   another schema parts at the field (section 10.4);
+/// - a union: two revisions of one union ([`union_divergence`]);
+/// - a member of an inductive document: one member, read alike on both sides,
+///   with one node bound and one depth bound;
+/// - a map, a set and a type parameter part at the field, as
+///   [`composed_parting`] says why.
+///
+/// A record met again inside itself, which the import refuses first
+/// ([`crate::forge::value_type::contains_itself`]), is judged once: a pair of
+/// records already on the way down is taken as alike by the rest of the
+/// judgement, so the walk ends.
+pub fn scoped_divergence(first: ScopedSchema<'_>, second: ScopedSchema<'_>) -> Option<Divergence> {
+    schema_parting(first, second, &[])
+}
+
+/// [`scoped_divergence`], `on_the_way` the pairs of records, the first side's
+/// document and the second's, judged on the way down to the two schemas.
+fn schema_parting<'a>(
+    first: ScopedSchema<'a>,
+    second: ScopedSchema<'a>,
+    on_the_way: &[(&'a str, &'a str)],
+) -> Option<Divergence> {
+    parting(
+        (first.schema.fields.as_slice(), first.schema.revision()),
+        (second.schema.fields.as_slice(), second.schema.revision()),
+        |f: &SchemaField| f.id.as_str(),
+        |f: &SchemaField| f.since.unwrap_or(1),
+        |one: (&SchemaField, u32), other: (&SchemaField, u32)| {
+            field_parting(one, other, (first, second), on_the_way)
+        },
+    )
+    .map(|parted| match parted {
+        Parting::Redeclared { why, .. } => why,
+        Parting::Missing { name, since, from } => Divergence::Missing {
+            field: name,
+            since,
+            from,
+        },
+    })
+}
+
+/// Where two declarations of one field, each handed with the revision of the
+/// schema that declares it, part ([`scoped_divergence`]); `None` when they
+/// declare one type across the two revisions.
+fn field_parting<'a>(
+    (one, one_revision): (&SchemaField, u32),
+    (other, other_revision): (&SchemaField, u32),
+    sides: (ScopedSchema<'a>, ScopedSchema<'a>),
+    on_the_way: &[(&'a str, &'a str)],
+) -> Option<Divergence> {
+    if let (Ok(entry), Ok(theirs)) = (one.entry_field(), other.entry_field()) {
+        if !entries_alike((&entry, one_revision), (&theirs, other_revision)) {
+            return Some(Divergence::Redeclared {
+                field: one.id.clone(),
+                first: DeclaredType::of(&entry),
+                second: DeclaredType::of(&theirs),
+            });
+        }
+        return field_enum_parting(one, sides);
+    }
+    // As declared, and at the revision of the one whose schema predates the
+    // other's widening of the field, at any depth of the type it widened.
+    let mut readings = vec![(Cow::Borrowed(one), Cow::Borrowed(other))];
+    let widened = schema_field_at(other, one_revision);
+    if matches!(widened, Cow::Owned(_)) {
+        readings.push((Cow::Borrowed(one), widened));
+    }
+    let widened = schema_field_at(one, other_revision);
+    if matches!(widened, Cow::Owned(_)) {
+        readings.push((widened, Cow::Borrowed(other)));
+    }
+    // The first reading that parts inside a record or a union names where;
+    // one that parts at the field itself names the field as each declares it.
+    let mut inside = None;
+    for (mine, theirs) in &readings {
+        match declarations_unlike(
+            mine,
+            theirs,
+            (one_revision, other_revision),
+            sides,
+            on_the_way,
+        ) {
+            None => return field_enum_parting(one, sides),
+            Some(Unlike::Inside(found)) => {
+                inside.get_or_insert(found);
+            }
+            Some(Unlike::Declared) => {}
+        }
+    }
+    Some(match inside {
+        Some(inside) => Divergence::Within {
+            field: one.id.clone(),
+            inside: Box::new(inside),
+        },
+        None => Divergence::Redeclared {
+            field: one.id.clone(),
+            first: DeclaredType::of_field(one),
+            second: DeclaredType::of_field(other),
+        },
+    })
+}
+
+/// Where the enum documents of an enum field two schemas declare alike part,
+/// each read from the imports of the schema that declares the field; `None`
+/// for a field of no enum, and for one whose enum a side holds no document of,
+/// which the import pass reports.
+fn field_enum_parting(
+    field: &SchemaField,
+    (first, second): (ScopedSchema<'_>, ScopedSchema<'_>),
+) -> Option<Divergence> {
+    field.sce_type.enum_leaf()?;
+    let (one, other) = (first.field_enum(&field.id)?, second.field_enum(&field.id)?);
+    enum_divergence(one, other).map(|divergence| Divergence::Enum {
+        field: field.id.clone(),
+        first_revision: one.revision(),
+        second_revision: other.revision(),
+        divergence,
+    })
+}
+
+/// Why two declarations of one field, one of them of a composed type at least,
+/// do not declare one type ([`declarations_unlike`]).
+enum Unlike {
+    /// At the field itself: another attribute, constructor, bound or element.
+    Declared,
+    /// Inside a record or a union its type holds.
+    Inside(Inside),
+}
+
+/// Whether two declarations of one field, the schemas' revisions `revisions`,
+/// declare one type: alike in all they say but their type, and of one type by
+/// its structure ([`type_parting`]).
+fn declarations_unlike<'a>(
+    one: &SchemaField,
+    other: &SchemaField,
+    revisions: (u32, u32),
+    sides: (ScopedSchema<'a>, ScopedSchema<'a>),
+    on_the_way: &[(&'a str, &'a str)],
+) -> Option<Unlike> {
+    if !attributes_alike(one, other) {
+        return Some(Unlike::Declared);
+    }
+    type_parting(&one.sce_type, &other.sce_type, revisions, sides, on_the_way)
+}
+
+/// Whether two declarations of one field say alike all they say but their type
+/// (`sce:since`, `sce:default`, `sce:optional-since`, a quantity among it), as
+/// the forge model serialises the field.
+fn attributes_alike(one: &SchemaField, other: &SchemaField) -> bool {
+    matches!(
+        (
+            serde_json::to_value(one.with_type(())),
+            serde_json::to_value(other.with_type(()))
+        ),
+        (Ok(one), Ok(other)) if one == other
+    )
+}
+
+/// Where two types of one field part, `revisions` the revisions of the two
+/// schemas that declare the field and `sides` the two schemas, whose
+/// documents' scopes name the records and unions the types hold
+/// ([`scoped_divergence`]); `None` when they are one type across the two
+/// revisions.
+fn type_parting<'a>(
+    one: &ValueType,
+    other: &ValueType,
+    revisions: (u32, u32),
+    sides: (ScopedSchema<'a>, ScopedSchema<'a>),
+    on_the_way: &[(&'a str, &'a str)],
+) -> Option<Unlike> {
+    let declared = |alike: bool| (!alike).then_some(Unlike::Declared);
+    let (first, second) = sides;
+    match (one, other) {
+        // Which enum a field holds is its document, judged once the field's
+        // type is alike (`field_enum_parting`): an alias is the name one
+        // document gives the enum.
+        (ValueType::Scalar(SceType::Enum(_)), ValueType::Scalar(SceType::Enum(_))) => None,
+        (ValueType::Scalar(one), ValueType::Scalar(other)) => declared(one == other),
+        // Another bound parts: no bound is raised (docs/adr/0086, section 10.4).
+        (ValueType::Text { max: one }, ValueType::Text { max: other })
+        | (ValueType::Bytes { max: one }, ValueType::Bytes { max: other }) => {
+            declared(one.max == other.max && one.expr == other.expr)
+        }
+        (ValueType::Decimal(one), ValueType::Decimal(other)) => declared(one == other),
+        (ValueType::Optional { elem: one }, ValueType::Optional { elem: other }) => {
+            type_parting(one, other, revisions, sides, on_the_way)
+        }
+        (
+            ValueType::List {
+                elem: one,
+                max: one_bound,
+            },
+            ValueType::List {
+                elem: other,
+                max: other_bound,
+            },
+        ) => {
+            if !count_revises((one_bound, revisions.0), (other_bound, revisions.1)) {
+                return Some(Unlike::Declared);
+            }
+            type_parting(one, other, revisions, sides, on_the_way)
+        }
+        (ValueType::Record { alias: one }, ValueType::Record { alias: other }) => {
+            let (Some(one), Some(other)) = (first.record(one), second.record(other)) else {
+                // A record its reader holds no schema of is no revision of
+                // anything the rule can tell.
+                return Some(Unlike::Declared);
+            };
+            record_pair_parting(one, other, on_the_way).map(|parted| Unlike::Inside(parted.into()))
+        }
+        (ValueType::Union { alias: one }, ValueType::Union { alias: other }) => {
+            let (Some(one), Some(other)) = (
+                UnionSide::named(first, one),
+                UnionSide::named(second, other),
+            ) else {
+                return Some(Unlike::Declared);
+            };
+            union_parting(&one, &other, on_the_way)
+                .map(|parted| Unlike::Inside(Inside::Union(parted)))
+        }
+        (
+            ValueType::Inductive {
+                sort,
+                alias,
+                nodes,
+                depth,
+            },
+            ValueType::Inductive {
+                sort: other_sort,
+                alias: other_alias,
+                nodes: other_nodes,
+                depth: other_depth,
+            },
+        ) => {
+            let members = (
+                first.scope.members.get(alias),
+                second.scope.members.get(other_alias),
+            );
+            declared(
+                sort == other_sort
+                    && nodes == other_nodes
+                    && depth == other_depth
+                    && matches!(members, (Some(one), Some(other)) if one == other),
+            )
+        }
+        // Another constructor parts. A map and a set have no wire form yet
+        // (docs/adr/0108, D7) and a type parameter never reaches a schema a
+        // deployment sends (docs/adr/0166, D6): neither has a rule, so each
+        // parts at the field, as [`composed_parting`] says.
+        _ => Some(Unlike::Declared),
+    }
+}
+
+/// Where two records part ([`record_pair_parting`]).
+enum RecordParting {
+    /// Records of two record schemas: the event each declares.
+    Lineage { first: String, second: String },
+    /// Two declarations of one record schema that are not revisions of one:
+    /// each one's revision, and where the two part.
+    Revisions {
+        first_revision: u32,
+        second_revision: u32,
+        divergence: Divergence,
+    },
+}
+
+impl From<RecordParting> for Inside {
+    fn from(parted: RecordParting) -> Self {
+        match parted {
+            RecordParting::Lineage { first, second } => Inside::Lineage { first, second },
+            RecordParting::Revisions {
+                first_revision,
+                second_revision,
+                divergence,
+            } => Inside::Record {
+                first_revision,
+                second_revision,
+                divergence,
+            },
+        }
+    }
+}
+
+/// Where two records, each read in the scope of its own document, part
+/// (docs/adr/0086, sections 10.3 and 10.4): records of two schemas part by
+/// their lineage, and two declarations of one schema by this rule, at their own
+/// revisions. `None` when they are revisions of one schema, and for a pair
+/// already on the way down.
+fn record_pair_parting<'a>(
+    one: ScopedSchema<'a>,
+    other: ScopedSchema<'a>,
+    on_the_way: &[(&'a str, &'a str)],
+) -> Option<RecordParting> {
+    if one.schema.event_name != other.schema.event_name {
+        return Some(RecordParting::Lineage {
+            first: one.schema.event_name.clone(),
+            second: other.schema.event_name.clone(),
+        });
+    }
+    let pair = (one.identity, other.identity);
+    if on_the_way.contains(&pair) {
+        return None;
+    }
+    let mut deeper = on_the_way.to_vec();
+    deeper.push(pair);
+    schema_parting(one, other, &deeper).map(|divergence| RecordParting::Revisions {
+        first_revision: one.schema.revision(),
+        second_revision: other.schema.revision(),
+        divergence,
+    })
 }
 
 /// An enum document as a saved state and the Mesh check name it
@@ -884,7 +1438,8 @@ pub fn enum_divergence(first: &EnumModel, second: &EnumModel) -> Option<EnumDive
         |v: &EnumVariant| v.name.as_str(),
         EnumVariant::added_at,
         |(one, _): (&EnumVariant, u32), (other, _): (&EnumVariant, u32)| {
-            one.value == other.value && one.since == other.since
+            let alike = one.value == other.value && one.since == other.since;
+            (!alike).then_some(())
         },
     )
     .map(|parted| match parted {
@@ -901,14 +1456,36 @@ pub fn enum_divergence(first: &EnumModel, second: &EnumModel) -> Option<EnumDive
 
 /// A union document as the revision rule reads it (docs/adr/0092, section 8):
 /// the key its tag is written under, the enum document its tag is a value of,
-/// and, by variant, the record schema each case holds, `None` for an empty
-/// case. A union declares no revision of its own: its revision is its tag
-/// enum's.
+/// and, by variant, the alias of the record each case holds, `None` for an
+/// empty case, with the scope the union's own document names those records in
+/// and what its reader holds of every document that scope reaches, so each
+/// case's record is judged as its document declares it, at any depth
+/// ([`scoped_divergence`]). A union declares no revision of its own: its
+/// revision is its tag enum's.
 #[derive(Debug, Clone)]
 pub struct UnionRevision {
     pub tag: String,
     pub tag_enum: EnumModel,
-    pub cases: BTreeMap<String, Option<crate::forge::model::EventSchemaModel>>,
+    pub cases: BTreeMap<String, Option<String>>,
+    pub scope: TypeScope,
+    pub documents: RecordDocuments,
+}
+
+impl UnionRevision {
+    /// The union as [`union_parting`] reads it.
+    fn side(&self) -> UnionSide<'_> {
+        UnionSide {
+            tag: &self.tag,
+            tag_enum: &self.tag_enum,
+            cases: self
+                .cases
+                .iter()
+                .map(|(variant, record)| (variant.as_str(), record.as_deref()))
+                .collect(),
+            scope: &self.scope,
+            documents: &self.documents,
+        }
+    }
 }
 
 /// Where two unions part, so that they are not revisions of one union
@@ -920,49 +1497,42 @@ pub enum UnionDivergence {
     /// The two tag enums are not revisions of one enum ([`enum_divergence`]).
     Tag(EnumDivergence),
     /// Both give `variant` a case, and the two cases hold records of
-    /// different documents, or one holds a record and the other none: the
+    /// different record schemas, or one holds a record and the other none: the
     /// case moved to another record.
     CaseMoved { variant: String },
-    /// Both give `variant` a case that holds one record, and the two
-    /// declarations of that record are not revisions of one schema.
+    /// Both give `variant` a case that holds a record of one schema, and the
+    /// two declarations of that record, each at its own revision, are not
+    /// revisions of one schema.
     CaseRecord {
         variant: String,
+        first_revision: u32,
+        second_revision: u32,
         divergence: Divergence,
     },
 }
 
 /// The union document `parsed` is, as the revision rule reads it
 /// ([`UnionRevision`]): its tag's enum and each case's record read from the
-/// imports beside it in `base_dir`. `None` for a document of another kind, or
-/// one whose tag's enum cannot be read, which the import pass reports in its
-/// own words.
+/// imports beside it in `base_dir`, each record in the scope of its own
+/// document. `None` for a document of another kind, or one whose tag's enum
+/// cannot be read, which the import pass reports in its own words.
 pub fn union_revision(parsed: &ParsedForge, base_dir: &Path) -> Option<UnionRevision> {
-    use crate::forge::model::ForgeKind;
     let ForgeDocument::Union(union) = &parsed.document else {
         return None;
     };
     let tag_enum = crate::forge::import_source::enum_model(parsed, base_dir, &union.tag_enum)?;
+    let imported = crate::forge::import_source::imported_types(&parsed.imports, base_dir);
     let cases = union
         .cases
         .iter()
-        .map(|case| {
-            let record = case.record.as_ref().and_then(|alias| {
-                let import = parsed
-                    .imports
-                    .iter()
-                    .find(|i| i.alias == *alias && i.kind == ForgeKind::EventSchema)?;
-                match crate::forge::import_source::parse_quietly(base_dir, import)?.document {
-                    ForgeDocument::EventSchema(schema) => Some(schema),
-                    _ => None,
-                }
-            });
-            (case.variant.clone(), record)
-        })
+        .map(|case| (case.variant.clone(), case.record.clone()))
         .collect();
     Some(UnionRevision {
         tag: union.tag.clone(),
         tag_enum,
         cases,
+        scope: imported.scope,
+        documents: imported.documents,
     })
 }
 
@@ -972,21 +1542,67 @@ pub fn union_revision(parsed: &ParsedForge, base_dir: &Path) -> Option<UnionRevi
 ///
 /// They are when they write the tag under one key, their tag enums are
 /// revisions of one enum ([`enum_divergence`]), and each case both give holds
-/// no record in either, or a record of one document in both whose two
-/// declarations are revisions of one schema ([`record_divergence`]). A case
+/// no record in either, or a record of one record schema in both whose two
+/// declarations are revisions of one schema ([`scoped_divergence`]). A case
 /// only one gives is for a variant only one enum declares, which the enum rule
 /// has judged: a later revision adds a case with its variant. Another key, a
 /// case moved to another record and a case removed with its variant all part.
 /// The first parting is answered, the cases in the order of their variants'
 /// names, so the same pair always answers the same.
 pub fn union_divergence(first: &UnionRevision, second: &UnionRevision) -> Option<UnionDivergence> {
+    union_parting(&first.side(), &second.side(), &[])
+}
+
+/// A union as the revision rule reads it, wherever it is read from: a union
+/// document ([`UnionRevision`]) or a union a schema's field holds, in the scope
+/// of the schema's document ([`scoped_divergence`]). Its cases by variant, each
+/// the alias of its record in `scope` or `None` for an empty case.
+struct UnionSide<'a> {
+    tag: &'a str,
+    tag_enum: &'a EnumModel,
+    cases: BTreeMap<&'a str, Option<&'a str>>,
+    scope: &'a TypeScope,
+    documents: &'a RecordDocuments,
+}
+
+impl<'a> UnionSide<'a> {
+    /// The union `alias` names in the scope of `schema`'s document; `None`
+    /// where its reader holds no such union or no enum of its tag.
+    fn named(schema: ScopedSchema<'a>, alias: &str) -> Option<Self> {
+        let union = schema.scope.unions.get(alias)?;
+        Some(Self {
+            tag: &union.tag,
+            tag_enum: schema.documents.union_tags.get(&union.identity)?,
+            cases: union
+                .cases
+                .iter()
+                .map(|case| (case.variant.name.as_str(), case.record.as_deref()))
+                .collect(),
+            scope: &union.scope,
+            documents: schema.documents,
+        })
+    }
+
+    /// The record `alias` names in the union's scope, as its reader holds it.
+    fn record(&self, alias: &str) -> Option<ScopedSchema<'a>> {
+        ScopedSchema::of_record(self.scope.records.get(alias)?, self.documents)
+    }
+}
+
+/// [`union_divergence`] of two unions however each is read, `on_the_way` the
+/// pairs of records judged on the way down to them ([`scoped_divergence`]).
+fn union_parting<'a>(
+    first: &UnionSide<'a>,
+    second: &UnionSide<'a>,
+    on_the_way: &[(&'a str, &'a str)],
+) -> Option<UnionDivergence> {
     if first.tag != second.tag {
         return Some(UnionDivergence::TagKey {
-            first: first.tag.clone(),
-            second: second.tag.clone(),
+            first: first.tag.to_string(),
+            second: second.tag.to_string(),
         });
     }
-    if let Some(divergence) = enum_divergence(&first.tag_enum, &second.tag_enum) {
+    if let Some(divergence) = enum_divergence(first.tag_enum, second.tag_enum) {
         return Some(UnionDivergence::Tag(divergence));
     }
     for (variant, one) in &first.cases {
@@ -994,17 +1610,31 @@ pub fn union_divergence(first: &UnionRevision, second: &UnionRevision) -> Option
             continue;
         };
         let moved = || UnionDivergence::CaseMoved {
-            variant: variant.clone(),
+            variant: variant.to_string(),
         };
         match (one, other) {
             (None, None) => {}
-            (Some(one), Some(other)) if one.name != other.name => return Some(moved()),
             (Some(one), Some(other)) => {
-                if let Some(divergence) = record_divergence(one, other) {
-                    return Some(UnionDivergence::CaseRecord {
-                        variant: variant.clone(),
+                // A record its reader holds no schema of is no revision of
+                // anything the rule can tell.
+                let (Some(one), Some(other)) = (first.record(one), second.record(other)) else {
+                    return Some(moved());
+                };
+                match record_pair_parting(one, other, on_the_way) {
+                    None => {}
+                    Some(RecordParting::Lineage { .. }) => return Some(moved()),
+                    Some(RecordParting::Revisions {
+                        first_revision,
+                        second_revision,
                         divergence,
-                    });
+                    }) => {
+                        return Some(UnionDivergence::CaseRecord {
+                            variant: variant.to_string(),
+                            first_revision,
+                            second_revision,
+                            divergence,
+                        })
+                    }
                 }
             }
             (Some(_), None) | (None, Some(_)) => return Some(moved()),
@@ -1013,26 +1643,17 @@ pub fn union_divergence(first: &UnionRevision, second: &UnionRevision) -> Option
     None
 }
 
-/// Where two declarations of one record schema part, so that they are not
-/// revisions of one (docs/adr/0086, section 10.3): as [`divergence`] judges two
-/// schemas of one entry per field, and, where either holds a composition, as
-/// [`composed_parting`] does, unless the two are one revision that declares its
-/// fields alike, as the forge model serialises them.
-pub fn record_divergence(
-    first: &crate::forge::model::EventSchemaModel,
-    second: &crate::forge::model::EventSchemaModel,
-) -> Option<Divergence> {
-    match (first.entry_schema(), second.entry_schema()) {
-        (Ok(one), Ok(other)) => divergence(&one, &other),
-        (Err(composed), _) | (_, Err(composed)) => {
-            let alike = first.revision() == second.revision()
-                && matches!(
-                    (serde_json::to_value(&first.fields), serde_json::to_value(&second.fields)),
-                    (Ok(one), Ok(other)) if one == other
-                );
-            (!alike).then(|| composed_parting(first, second, &composed.field))
-        }
-    }
+/// Whether two declarations of one field of one entry, each handed with the
+/// revision of the schema that declares it, are alike: as declared, or at the
+/// revision of the one whose schema predates the other's widening of the field
+/// (docs/adr/0055, section 6).
+fn entries_alike(
+    (one, one_revision): (&EntryField, u32),
+    (other, other_revision): (&EntryField, u32),
+) -> bool {
+    declared_alike(one, other)
+        || declared_alike(one, &field_at(other, one_revision))
+        || declared_alike(&field_at(one, other_revision), other)
 }
 
 /// Whether two fields of one id are declared alike: the whole field, as the forge
@@ -3031,20 +3652,52 @@ mod tests {
         )
     }
 
-    /// A union whose tag is written under `tag` over `tag_enum`, of `cases`.
+    /// A union whose tag is written under `tag` over `tag_enum`, of `cases`,
+    /// each case's record imported under its own name from a document of its
+    /// own.
     fn shapes(
         tag: &str,
         tag_enum: EnumModel,
         cases: Vec<(&str, Option<crate::forge::model::EventSchemaModel>)>,
     ) -> UnionRevision {
+        let mut scope = TypeScope::default();
+        let mut documents = RecordDocuments::default();
+        let mut held = BTreeMap::new();
+        for (variant, record) in cases {
+            let alias = record.map(|record| {
+                let alias = record.name.clone();
+                hold(&mut scope, &mut documents, &alias, record);
+                alias
+            });
+            held.insert(variant.to_string(), alias);
+        }
         UnionRevision {
             tag: tag.to_string(),
             tag_enum,
-            cases: cases
-                .into_iter()
-                .map(|(variant, record)| (variant.to_string(), record))
-                .collect(),
+            cases: held,
+            scope,
+            documents,
         }
+    }
+
+    /// `record` imported under `alias` into `scope`, its document's identity
+    /// its name's file, and held whole in `documents`.
+    fn hold(
+        scope: &mut TypeScope,
+        documents: &mut RecordDocuments,
+        alias: &str,
+        record: crate::forge::model::EventSchemaModel,
+    ) {
+        let identity = format!("{}.scxml", record.name);
+        scope.records.insert(
+            alias.to_string(),
+            ScopedRecord {
+                identity: identity.clone(),
+                name: record.name.clone(),
+                ..ScopedRecord::default()
+            },
+        );
+        documents.note_record(&identity, &record, |_| None);
     }
 
     #[test]
@@ -3161,6 +3814,7 @@ mod tests {
                 Some(UnionDivergence::CaseRecord {
                     variant,
                     divergence: Divergence::Redeclared { field, .. },
+                    ..
                 }) if variant == "circle" && field == "radius"
             ),
             "{:?}",
@@ -3185,7 +3839,14 @@ mod tests {
         let held: Vec<(&str, Option<&str>)> = read
             .cases
             .iter()
-            .map(|(variant, record)| (variant.as_str(), record.as_ref().map(|r| r.name.as_str())))
+            .map(|(variant, record)| {
+                (
+                    variant.as_str(),
+                    record
+                        .as_ref()
+                        .map(|alias| read.scope.records[alias].name.as_str()),
+                )
+            })
             .collect();
         assert_eq!(
             held,
@@ -3196,5 +3857,329 @@ mod tests {
             ]
         );
         assert_eq!(union_divergence(&read, &read), None);
+    }
+
+    // ── Two schemas whose fields hold records (docs/adr/0086, section 10) ──
+
+    /// The seats of a record's first revision.
+    const SEATS: &str = r#"<data id="seats" sce:type="uint32" sce:direction="in"/>"#;
+    /// The plan of a record's first revision.
+    const PLAN: &str = r#"<data id="plan" sce:type="uint16" sce:direction="in"/>"#;
+    /// The tier a record's second revision added.
+    const TIER: &str =
+        r#"<data id="tier" sce:type="uint8" sce:direction="in" sce:since="2" sce:default="0"/>"#;
+
+    /// The type `written`, every bound in it.
+    fn bounded(written: &str) -> ValueType {
+        crate::forge::value_type::WrittenType::read(written)
+            .unwrap_or_else(|e| panic!("{written} reads: {e:?}"))
+            .bounded()
+            .unwrap_or_else(|e| panic!("{written} is bounded: {e:?}"))
+    }
+
+    /// A schema named `name` of `event` at `revision`, whose fields are
+    /// `fields`, each its id and its type as written.
+    fn composed_schema(
+        name: &str,
+        event: &str,
+        revision: u32,
+        fields: &[(&str, &str)],
+    ) -> EventSchemaModel {
+        EventSchemaModel {
+            name: name.to_string(),
+            event_name: event.to_string(),
+            fields: fields
+                .iter()
+                .map(|(id, written)| {
+                    field(id, SceType::Uint8, None, None).with_type(bounded(written))
+                })
+                .collect(),
+            payload_none: false,
+            datamodel_markers: Vec::new(),
+            revision: (revision > 1).then_some(revision),
+            source_location: None,
+        }
+    }
+
+    /// A schema of `policy.update` at `revision` whose one field, `terms`, is
+    /// of the type `written`.
+    fn update_holding(revision: u32, written: &str) -> EventSchemaModel {
+        composed_schema(
+            "policy_update",
+            "policy.update",
+            revision,
+            &[("terms", written)],
+        )
+    }
+
+    /// What one machine holds of `policy.update`: its schema, whose own
+    /// document imports the record `terms` as `Terms`.
+    struct Reading {
+        update: EventSchemaModel,
+        scope: TypeScope,
+        documents: RecordDocuments,
+    }
+
+    impl Reading {
+        fn of(update: EventSchemaModel, terms: EventSchemaModel) -> Self {
+            let mut scope = TypeScope::default();
+            let mut documents = RecordDocuments::default();
+            hold(&mut scope, &mut documents, "Terms", terms);
+            Self {
+                update,
+                scope,
+                documents,
+            }
+        }
+
+        fn schema(&self) -> ScopedSchema<'_> {
+            ScopedSchema {
+                schema: &self.update,
+                identity: "policy_update.scxml",
+                scope: &self.scope,
+                documents: &self.documents,
+            }
+        }
+    }
+
+    /// Where `sender` and `receiver` part, the sender's schema the first.
+    fn judged(sender: &Reading, receiver: &Reading) -> Option<Divergence> {
+        scoped_divergence(sender.schema(), receiver.schema())
+    }
+
+    fn terms() -> EventSchemaModel {
+        case_record("terms", 1, &format!("{SEATS}{PLAN}"))
+    }
+
+    #[test]
+    fn a_record_field_of_one_record_schema_is_one_field() {
+        let one = Reading::of(update_holding(1, "record:Terms"), terms());
+        let again = Reading::of(update_holding(1, "record:Terms"), terms());
+        assert_eq!(judged(&one, &again), None);
+    }
+
+    #[test]
+    fn a_record_grown_by_a_later_revision_of_its_schema_is_one_field() {
+        let older = Reading::of(update_holding(1, "record:Terms"), terms());
+        let newer = Reading::of(
+            update_holding(1, "record:Terms"),
+            case_record("terms", 2, &format!("{SEATS}{PLAN}{TIER}")),
+        );
+        assert_eq!(judged(&older, &newer), None);
+        assert_eq!(judged(&newer, &older), None);
+    }
+
+    #[test]
+    fn a_record_of_another_record_schema_parts_at_the_field() {
+        let one = Reading::of(update_holding(1, "record:Terms"), terms());
+        let other = Reading::of(
+            update_holding(1, "record:Terms"),
+            case_record("other_terms", 1, &format!("{SEATS}{PLAN}")),
+        );
+        assert_eq!(
+            judged(&one, &other),
+            Some(Divergence::Within {
+                field: "terms".to_string(),
+                inside: Box::new(Inside::Lineage {
+                    first: "terms.sent".to_string(),
+                    second: "other_terms.sent".to_string(),
+                }),
+            })
+        );
+    }
+
+    #[test]
+    fn a_record_revision_that_drops_a_field_parts_inside_the_field() {
+        let older = Reading::of(update_holding(1, "record:Terms"), terms());
+        let without_plan = Reading::of(
+            update_holding(1, "record:Terms"),
+            case_record("terms", 2, &format!("{SEATS}{TIER}")),
+        );
+        let inside = |from| {
+            Some(Divergence::Within {
+                field: "terms".to_string(),
+                inside: Box::new(Inside::Record {
+                    first_revision: if from == Party::Second { 1 } else { 2 },
+                    second_revision: if from == Party::Second { 2 } else { 1 },
+                    divergence: Divergence::Missing {
+                        field: "plan".to_string(),
+                        since: 1,
+                        from,
+                    },
+                }),
+            })
+        };
+        assert_eq!(judged(&older, &without_plan), inside(Party::Second));
+        assert_eq!(judged(&without_plan, &older), inside(Party::First));
+    }
+
+    #[test]
+    fn a_list_of_records_with_another_bound_parts_at_the_field() {
+        let two = Reading::of(update_holding(1, "list<record:Terms>[2]"), terms());
+        let three = Reading::of(update_holding(1, "list<record:Terms>[3]"), terms());
+        assert_eq!(
+            judged(&two, &three),
+            Some(Divergence::Redeclared {
+                field: "terms".to_string(),
+                first: DeclaredType {
+                    sce_type: "list<record:Terms>[2]".to_string(),
+                    optional_since: None,
+                },
+                second: DeclaredType {
+                    sce_type: "list<record:Terms>[3]".to_string(),
+                    optional_since: None,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn a_later_revision_lowers_a_list_of_records_lower_count_and_never_raises_it() {
+        let earlier = Reading::of(update_holding(1, "list<record:Terms>[2..4]"), terms());
+        let lowered = Reading::of(update_holding(2, "list<record:Terms>[1..4]"), terms());
+        let raised = Reading::of(update_holding(2, "list<record:Terms>[3..4]"), terms());
+        assert_eq!(judged(&earlier, &lowered), None);
+        assert_eq!(judged(&lowered, &earlier), None);
+        for (sender, receiver) in [(&earlier, &raised), (&raised, &earlier)] {
+            assert!(
+                matches!(
+                    judged(sender, receiver),
+                    Some(Divergence::Redeclared { ref field, .. }) if field == "terms"
+                ),
+                "{:?}",
+                judged(sender, receiver)
+            );
+        }
+        // One revision states one lower count.
+        let same_revision = Reading::of(update_holding(1, "list<record:Terms>[1..4]"), terms());
+        assert!(judged(&earlier, &same_revision).is_some());
+    }
+
+    #[test]
+    fn an_optional_record_on_both_sides_is_one_field() {
+        let optional = Reading::of(update_holding(1, "optional<record:Terms>"), terms());
+        let grown = Reading::of(
+            update_holding(1, "optional<record:Terms>"),
+            case_record("terms", 2, &format!("{SEATS}{PLAN}{TIER}")),
+        );
+        assert_eq!(judged(&optional, &optional), None);
+        assert_eq!(judged(&optional, &grown), None);
+        assert_eq!(judged(&grown, &optional), None);
+    }
+
+    /// A record met again inside itself, through another record, is judged once:
+    /// the walk ends where it reaches a pair of records already on its way down.
+    #[test]
+    fn a_record_met_again_inside_itself_is_judged_once() {
+        let chain = composed_schema(
+            "chain",
+            "chain.sent",
+            1,
+            &[("back", "optional<record:Back>")],
+        );
+        let looped = composed_schema(
+            "terms",
+            "terms.sent",
+            1,
+            &[("next", "optional<record:Next>")],
+        );
+        let mut documents = RecordDocuments::default();
+        documents.note_record("chain.scxml", &chain, |_| None);
+        documents.note_record("terms.scxml", &looped, |_| None);
+        // The record `back` names is the terms document again, read where the
+        // walk is no deeper: its scope names nothing, so a judgement that read
+        // it again would part at `next`.
+        let mut chain_scope = TypeScope::default();
+        chain_scope.records.insert(
+            "Back".to_string(),
+            ScopedRecord {
+                identity: "terms.scxml".to_string(),
+                name: "terms".to_string(),
+                ..ScopedRecord::default()
+            },
+        );
+        let mut terms_scope = TypeScope::default();
+        terms_scope.records.insert(
+            "Next".to_string(),
+            ScopedRecord {
+                identity: "chain.scxml".to_string(),
+                name: "chain".to_string(),
+                scope: chain_scope,
+                ..ScopedRecord::default()
+            },
+        );
+        let mut scope = TypeScope::default();
+        scope.records.insert(
+            "Terms".to_string(),
+            ScopedRecord {
+                identity: "terms.scxml".to_string(),
+                name: "terms".to_string(),
+                scope: terms_scope,
+                ..ScopedRecord::default()
+            },
+        );
+        let update = update_holding(1, "record:Terms");
+        let side = ScopedSchema {
+            schema: &update,
+            identity: "policy_update.scxml",
+            scope: &scope,
+            documents: &documents,
+        };
+        assert_eq!(scoped_divergence(side, side), None);
+    }
+
+    /// An enum field inside a record is judged by the enum documents the
+    /// record's own document imports.
+    #[test]
+    fn an_enum_inside_a_record_is_judged_by_its_documents() {
+        let graded = |levels: EnumModel| {
+            let record = composed_schema("graded", "graded.sent", 1, &[("level", "enum:Level")]);
+            let mut scope = TypeScope::default();
+            let mut documents = RecordDocuments::default();
+            scope.records.insert(
+                "Terms".to_string(),
+                ScopedRecord {
+                    identity: "graded.scxml".to_string(),
+                    name: "graded".to_string(),
+                    ..ScopedRecord::default()
+                },
+            );
+            documents.note_record("graded.scxml", &record, |alias| {
+                (alias == "Level").then(|| levels.clone())
+            });
+            Reading {
+                update: update_holding(1, "record:Terms"),
+                scope,
+                documents,
+            }
+        };
+        let first = graded(shape_kinds(1, FIRST_KINDS));
+        let grown = graded(shape_kinds(
+            2,
+            &format!(r#"{FIRST_KINDS}<sce:variant name="label" value="2" sce:since="2"/>"#),
+        ));
+        assert_eq!(judged(&first, &grown), None);
+        let renumbered = graded(shape_kinds(
+            1,
+            r#"<sce:variant name="dot" value="0"/><sce:variant name="circle" value="5"/>"#,
+        ));
+        assert_eq!(
+            judged(&first, &renumbered),
+            Some(Divergence::Within {
+                field: "terms".to_string(),
+                inside: Box::new(Inside::Record {
+                    first_revision: 1,
+                    second_revision: 1,
+                    divergence: Divergence::Enum {
+                        field: "level".to_string(),
+                        first_revision: 1,
+                        second_revision: 1,
+                        divergence: EnumDivergence::Redeclared {
+                            variant: "circle".to_string(),
+                        },
+                    },
+                }),
+            })
+        );
     }
 }

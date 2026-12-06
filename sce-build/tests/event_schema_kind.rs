@@ -750,6 +750,16 @@ fn build_two_machines_holding(
 /// The reason a build of two machines was refused as
 /// `mesh/event-schema-mismatch` on `reading.taken` from `alpha` to `beta`.
 fn mismatch_reason(built: Built) -> sce_build::mesh::error::EventSchemaMismatchReason {
+    mismatch_reason_on(built, "reading.taken", ("alpha", "beta"))
+}
+
+/// The reason a build was refused as `mesh/event-schema-mismatch` on `event`
+/// from the first machine of `machines` to the second.
+fn mismatch_reason_on(
+    built: Built,
+    event: &str,
+    machines: (&str, &str),
+) -> sce_build::mesh::error::EventSchemaMismatchReason {
     use sce_build::mesh::error::{DeployError, MeshError};
     let err = built
         .err()
@@ -763,9 +773,9 @@ fn mismatch_reason(built: Built) -> sce_build::mesh::error::EventSchemaMismatchR
                     receiver_machine,
                     reason,
                 } => {
-                    assert_eq!(event_name, "reading.taken");
-                    assert_eq!(sender_machine, "alpha");
-                    assert_eq!(receiver_machine, "beta");
+                    assert_eq!(event_name, event);
+                    assert_eq!(sender_machine, machines.0);
+                    assert_eq!(receiver_machine, machines.1);
                     reason
                 }
                 other => panic!("expected EventSchemaMismatch, got {other:?}"),
@@ -1083,6 +1093,154 @@ fn two_enums_under_one_field_are_refused_with_the_variant_they_part_on() {
                     since: 1,
                     from: Party::Second,
                 },
+            }),
+        }
+    );
+}
+
+// ─── docs/adr/0086, section 10: a field that holds a record ─────
+//
+// A schema whose field holds a record is judged field by field over the
+// whole type, each record read in the scope of the document that declares
+// the field: the sender may import the request's schema alone, and the
+// receiver the record's document besides, under the alias the schema names
+// it by. Records of two record schemas still part, at the field.
+
+/// A record of terms of the record schema of `event`, named `name`: a number
+/// and a list, so the request that holds it holds a list at depth 2.
+fn terms_schema(name: &str, event: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="{name}"
+       sce:event-name="{event}">
+  <datamodel>
+    <data id="seats" sce:type="uint32" sce:direction="in"/>
+    <data id="features" sce:type="list&lt;string[8]&gt;[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#
+    )
+}
+
+/// A schema of `policy.update` named `name` that holds the record of
+/// `terms_file`, which it imports itself as `Terms`.
+fn update_schema(name: &str, terms_file: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="{name}"
+       sce:event-name="policy.update">
+  <sce:import src="{terms_file}" kind="event-schema" as="Terms"/>
+  <datamodel>
+    <data id="policy_id" sce:type="uint32" sce:direction="in"/>
+    <data id="terms" sce:type="record:Terms" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#
+    )
+}
+
+/// `admin`, which imports the schema of `policy.update` in `update.scxml`
+/// and nothing else, and relays the event whole to `policy`, which imports
+/// the schema in `receiver_update` and the record's document
+/// `receiver_terms` as `Terms`: two `sce-static` machines on one device,
+/// built with the deploy that names them. `update.scxml` holds the record of
+/// `terms.scxml` (`terms.held`), `update_other.scxml` that of
+/// `other_terms.scxml` (`terms.other`).
+fn build_policy_update(receiver_update: &str, receiver_terms: &str) -> Built {
+    let dir = tempdir().expect("tempdir");
+    let write = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        fs::write(&path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
+        path
+    };
+    let forge = [
+        write("terms.scxml", &terms_schema("terms", "terms.held")),
+        write(
+            "other_terms.scxml",
+            &terms_schema("other_terms", "terms.other"),
+        ),
+        write("update.scxml", &update_schema("update", "terms.scxml")),
+        write(
+            "update_other.scxml",
+            &update_schema("update_other", "other_terms.scxml"),
+        ),
+    ];
+    let admin = write(
+        "admin.scxml",
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="relaying" datamodel="sce-static" name="admin">
+  <sce:import src="update.scxml" kind="event-schema" as="Update"/>
+  <state id="relaying">
+    <transition event="policy.update" type="internal">
+      <send target="#policy" event="policy.update">
+        <content expr="_event.data"/>
+      </send>
+    </transition>
+  </state>
+</scxml>
+"##,
+    );
+    let policy = write(
+        "policy.scxml",
+        &format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="waiting" datamodel="sce-static" name="policy">
+  <sce:import src="{receiver_update}" kind="event-schema" as="Update"/>
+  <sce:import src="{receiver_terms}" kind="event-schema" as="Terms"/>
+  <datamodel>
+    <data id="heard" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="waiting">
+    <transition event="policy.update" type="internal">
+      <assign location="heard" expr="heard + 1"/>
+    </transition>
+  </state>
+</scxml>
+"#
+        ),
+    );
+    let deploy = write(
+        "policy_deploy.yaml",
+        "version: \"1.0\"\ntopology:\n  ecu1:\n    machines:\n      admin:\n        \
+         source: admin.scxml\n      policy:\n        source: policy.scxml\n",
+    );
+    let deploy = sce_build::mesh::deploy::parse_deploy(&deploy).expect("parse deploy yaml");
+    let forge: Vec<&Path> = forge.iter().map(|p| p.as_path()).collect();
+    run_with_deploy(&[admin.as_path(), policy.as_path()], &forge, &deploy)
+}
+
+#[test]
+fn a_record_a_schema_holds_is_judged_in_the_scope_of_that_schema() {
+    build_policy_update("update.scxml", "terms.scxml").expect(
+        "a sender that imports the request alone and a receiver that imports its record \
+         besides hold one schema",
+    );
+}
+
+#[test]
+fn records_of_two_record_schemas_under_one_field_are_refused_at_the_field() {
+    use sce_build::forge::schema_revision::{Divergence, Inside};
+    use sce_build::mesh::error::EventSchemaMismatchReason;
+
+    assert_eq!(
+        mismatch_reason_on(
+            build_policy_update("update_other.scxml", "other_terms.scxml"),
+            "policy.update",
+            ("admin", "policy"),
+        ),
+        EventSchemaMismatchReason::NotOneSchema {
+            sender_revision: 1,
+            receiver_revision: 1,
+            divergence: Box::new(Divergence::Within {
+                field: "terms".into(),
+                inside: Box::new(Inside::Lineage {
+                    first: "terms.held".into(),
+                    second: "terms.other".into(),
+                }),
             }),
         }
     );

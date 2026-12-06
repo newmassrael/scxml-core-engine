@@ -295,81 +295,16 @@ pub enum EventSchemaMismatchReason {
 
 impl std::fmt::Display for EventSchemaMismatchReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use crate::forge::schema_revision::{Divergence, Party};
         match self {
             Self::NotOneSchema {
                 sender_revision,
                 receiver_revision,
                 divergence,
-            } => match divergence.as_ref() {
-                Divergence::Redeclared {
-                    field,
-                    first,
-                    second,
-                } => write!(
-                    f,
-                    "the two are not revisions of one schema: both declare field '{field}' \
-                     (sender revision {sender_revision}, receiver revision {receiver_revision}) \
-                     and declare it differently: the sender as {first}, the receiver as \
-                     {second}; two revisions declare a field alike (its type, bound, \
-                     sce:since, sce:default and sce:optional-since), or one as T and the other \
-                     as optional<T> widened at a revision past that of the one declaring T"
-                ),
-                Divergence::Missing { field, since, from } => {
-                    let (declares, declares_revision, lacks, lacks_revision) = match from {
-                        Party::Second => ("sender", sender_revision, "receiver", receiver_revision),
-                        Party::First => ("receiver", receiver_revision, "sender", sender_revision),
-                    };
-                    write!(
-                        f,
-                        "the two are not revisions of one schema: the {declares} (revision \
-                         {declares_revision}) declares field '{field}' as of revision {since}, \
-                         and the {lacks} (revision {lacks_revision}, which includes revision \
-                         {since}) does not declare it; a later revision keeps every field of an \
-                         earlier one"
-                    )
-                }
-                Divergence::Enum {
-                    field,
-                    first_revision,
-                    second_revision,
-                    divergence,
-                } => {
-                    use crate::forge::schema_revision::EnumDivergence;
-                    let how = match divergence {
-                        EnumDivergence::Carrier => "they declare another sce:underlying-type or \
-                                                    sce:strict-variants"
-                            .to_string(),
-                        EnumDivergence::Redeclared { variant } => format!(
-                            "both declare variant '{variant}' and declare it differently (its \
-                             value or sce:since)"
-                        ),
-                        EnumDivergence::Missing {
-                            variant,
-                            since,
-                            from,
-                        } => {
-                            let (declares, lacks) = match from {
-                                Party::Second => ("sender's", "receiver's"),
-                                Party::First => ("receiver's", "sender's"),
-                            };
-                            format!(
-                                "the {declares} enum declares variant '{variant}' as of \
-                                 revision {since}, and the {lacks}, at a revision that includes \
-                                 it, does not declare it; a later revision keeps every variant \
-                                 of an earlier one"
-                            )
-                        }
-                    };
-                    write!(
-                        f,
-                        "the two are not revisions of one schema: field '{field}' is of an enum \
-                         the two hold as two enums, not two revisions of one (sender enum \
-                         revision {first_revision}, receiver enum revision {second_revision}): \
-                         {how}"
-                    )
-                }
-            },
+            } => write!(
+                f,
+                "the two are not revisions of one schema: {}",
+                parting_text(divergence, *sender_revision, *receiver_revision)
+            ),
             Self::SenderOnly => write!(
                 f,
                 "sender declares an EventSchema but receiver does not (partial coverage)"
@@ -379,6 +314,142 @@ impl std::fmt::Display for EventSchemaMismatchReason {
                 "receiver declares an EventSchema but sender does not (partial coverage)"
             ),
         }
+    }
+}
+
+/// Where two schemas part, the sender's the first and at `sender_revision`, the
+/// receiver's at `receiver_revision`: the clause a refusal states after "the two
+/// are not revisions of one schema: ". Two records a field holds part in the same
+/// words, each record at its own revision, so a parting inside a record reads as
+/// one at the top, one field deeper.
+fn parting_text(
+    divergence: &crate::forge::schema_revision::Divergence,
+    sender_revision: u32,
+    receiver_revision: u32,
+) -> String {
+    use crate::forge::schema_revision::{Divergence, Party};
+    match divergence {
+        Divergence::Redeclared {
+            field,
+            first,
+            second,
+        } => format!(
+            "both declare field '{field}' (sender revision {sender_revision}, receiver revision \
+             {receiver_revision}) and declare it differently: the sender as {first}, the receiver \
+             as {second}; two revisions declare a field alike (its type, bound, sce:since, \
+             sce:default and sce:optional-since), or one as T and the other as optional<T> \
+             widened at a revision past that of the one declaring T"
+        ),
+        Divergence::Missing { field, since, from } => {
+            let (declares, declares_revision, lacks, lacks_revision) = match from {
+                Party::Second => ("sender", sender_revision, "receiver", receiver_revision),
+                Party::First => ("receiver", receiver_revision, "sender", sender_revision),
+            };
+            format!(
+                "the {declares} (revision {declares_revision}) declares field '{field}' as of \
+                 revision {since}, and the {lacks} (revision {lacks_revision}, which includes \
+                 revision {since}) does not declare it; a later revision keeps every field of an \
+                 earlier one"
+            )
+        }
+        Divergence::Enum {
+            field,
+            first_revision,
+            second_revision,
+            divergence,
+        } => format!(
+            "field '{field}' is of an enum the two hold as two enums, not two revisions of one \
+             (sender enum revision {first_revision}, receiver enum revision {second_revision}): \
+             {}",
+            enum_parting_text(divergence)
+        ),
+        Divergence::Within { field, inside } => format!(
+            "both declare field '{field}' (sender revision {sender_revision}, receiver revision \
+             {receiver_revision}) and the two part inside it: {}",
+            inside_text(inside)
+        ),
+    }
+}
+
+/// Where two enums of one field part, the sender's the first: the clause a
+/// refusal states after naming the field and the two enums' revisions.
+fn enum_parting_text(divergence: &crate::forge::schema_revision::EnumDivergence) -> String {
+    use crate::forge::schema_revision::{EnumDivergence, Party};
+    match divergence {
+        EnumDivergence::Carrier => {
+            "they declare another sce:underlying-type or sce:strict-variants".to_string()
+        }
+        EnumDivergence::Redeclared { variant } => format!(
+            "both declare variant '{variant}' and declare it differently (its value or sce:since)"
+        ),
+        EnumDivergence::Missing {
+            variant,
+            since,
+            from,
+        } => {
+            let (declares, lacks) = match from {
+                Party::Second => ("sender's", "receiver's"),
+                Party::First => ("receiver's", "sender's"),
+            };
+            format!(
+                "the {declares} enum declares variant '{variant}' as of revision {since}, and the \
+                 {lacks}, at a revision that includes it, does not declare it; a later revision \
+                 keeps every variant of an earlier one"
+            )
+        }
+    }
+}
+
+/// Where two declarations of one field part inside a record or a union the field
+/// holds, the sender's the first (docs/adr/0086, section 10.3).
+fn inside_text(inside: &crate::forge::schema_revision::Inside) -> String {
+    use crate::forge::schema_revision::Inside;
+    match inside {
+        Inside::Lineage { first, second } => format!(
+            "the sender's holds a record of the schema of event '{first}' and the receiver's a \
+             record of the schema of event '{second}', two record schemas and not two revisions \
+             of one; a record inside a field grows only by its own schema's revisions"
+        ),
+        Inside::Record {
+            first_revision,
+            second_revision,
+            divergence,
+        } => format!(
+            "the records it holds are not revisions of one record schema: {}",
+            parting_text(divergence, *first_revision, *second_revision)
+        ),
+        Inside::Union(union) => format!(
+            "the unions it holds are not revisions of one union: {}",
+            union_parting_text(union)
+        ),
+    }
+}
+
+/// Where two unions a field holds part, the sender's the first (docs/adr/0092,
+/// section 8).
+fn union_parting_text(union: &crate::forge::schema_revision::UnionDivergence) -> String {
+    use crate::forge::schema_revision::UnionDivergence;
+    match union {
+        UnionDivergence::TagKey { first, second } => format!(
+            "the sender's writes its tag under '{first}' and the receiver's under '{second}'"
+        ),
+        UnionDivergence::Tag(divergence) => format!(
+            "their tag enums are not revisions of one enum: {}",
+            enum_parting_text(divergence)
+        ),
+        UnionDivergence::CaseMoved { variant } => format!(
+            "the case '{variant}' holds a record of another schema on one side, or a record on \
+             one side and none on the other"
+        ),
+        UnionDivergence::CaseRecord {
+            variant,
+            first_revision,
+            second_revision,
+            divergence,
+        } => format!(
+            "the records the case '{variant}' holds are not revisions of one record schema: {}",
+            parting_text(divergence, *first_revision, *second_revision)
+        ),
     }
 }
 
@@ -6168,26 +6239,10 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
             ];
             match reason {
                 EventSchemaMismatchReason::NotOneSchema { divergence, .. } => {
-                    use crate::forge::schema_revision::Divergence;
-                    use crate::forge::schema_revision::EnumDivergence;
-                    let (tag, field, variant) = match divergence.as_ref() {
-                        Divergence::Redeclared { field, .. } => ("field-redeclared", field, None),
-                        Divergence::Missing { field, .. } => ("field-missing", field, None),
-                        Divergence::Enum {
-                            field, divergence, ..
-                        } => match divergence {
-                            EnumDivergence::Carrier => ("enum-carrier", field, None),
-                            EnumDivergence::Redeclared { variant } => {
-                                ("variant-redeclared", field, Some(variant))
-                            }
-                            EnumDivergence::Missing { variant, .. } => {
-                                ("variant-missing", field, Some(variant))
-                            }
-                        },
-                    };
+                    let (tag, field, variant) = parting_key(divergence);
                     key_fragments.push(tag.to_string());
-                    key_fragments.push(field.clone());
-                    key_fragments.extend(variant.cloned());
+                    key_fragments.push(field);
+                    key_fragments.extend(variant);
                 }
                 EventSchemaMismatchReason::SenderOnly => {
                     key_fragments.push("sender-only".to_string());
@@ -6205,6 +6260,64 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
                 key_fragments,
             }
         }
+    }
+}
+
+/// What tells one parting of two schemas from another in a diagnostic's id: its
+/// kind, the field it is at, a field inside a record a field holds by its path
+/// (`terms.seats`, a union's case by its variant, `shape.circle.radius`), and
+/// the enum variant or union case it names, if any.
+fn parting_key(
+    divergence: &crate::forge::schema_revision::Divergence,
+) -> (&'static str, String, Option<String>) {
+    use crate::forge::schema_revision::{Divergence, Inside, UnionDivergence};
+    match divergence {
+        Divergence::Redeclared { field, .. } => ("field-redeclared", field.clone(), None),
+        Divergence::Missing { field, .. } => ("field-missing", field.clone(), None),
+        Divergence::Enum {
+            field, divergence, ..
+        } => {
+            let (tag, variant) = enum_parting_key(divergence);
+            (tag, field.clone(), variant)
+        }
+        Divergence::Within { field, inside } => match inside.as_ref() {
+            Inside::Lineage { .. } => ("record-lineage", field.clone(), None),
+            Inside::Record { divergence, .. } => {
+                let (tag, inner, variant) = parting_key(divergence);
+                (tag, format!("{field}.{inner}"), variant)
+            }
+            Inside::Union(union) => match union {
+                UnionDivergence::TagKey { .. } => ("union-tag-key", field.clone(), None),
+                UnionDivergence::Tag(divergence) => {
+                    let (tag, variant) = enum_parting_key(divergence);
+                    (tag, field.clone(), variant)
+                }
+                UnionDivergence::CaseMoved { variant } => {
+                    ("union-case-moved", field.clone(), Some(variant.clone()))
+                }
+                UnionDivergence::CaseRecord {
+                    variant,
+                    divergence,
+                    ..
+                } => {
+                    let (tag, inner, inner_variant) = parting_key(divergence);
+                    (tag, format!("{field}.{variant}.{inner}"), inner_variant)
+                }
+            },
+        },
+    }
+}
+
+/// [`parting_key`] of two enums: the kind of their parting and the variant it
+/// names, if any.
+fn enum_parting_key(
+    divergence: &crate::forge::schema_revision::EnumDivergence,
+) -> (&'static str, Option<String>) {
+    use crate::forge::schema_revision::EnumDivergence;
+    match divergence {
+        EnumDivergence::Carrier => ("enum-carrier", None),
+        EnumDivergence::Redeclared { variant } => ("variant-redeclared", Some(variant.clone())),
+        EnumDivergence::Missing { variant, .. } => ("variant-missing", Some(variant.clone())),
     }
 }
 

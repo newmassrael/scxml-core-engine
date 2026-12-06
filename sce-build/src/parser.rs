@@ -4158,7 +4158,10 @@ impl SCXMLParser {
             // 2026-12-03). Named once here, before the enum fields of every
             // schema are named below, so a record held this way has its enum
             // fields named as an imported one's are.
-            crate::forge::event_schema_check::name_schema_records(&mut model, &imported.schemas);
+            crate::forge::event_schema_check::name_schema_records(
+                &mut model,
+                &imported.documents.schemas,
+            );
             // A variable of a member of an inductive document is held to its
             // member's least value and least depth, and each import to the
             // member it names, against the scope just read (docs/adr/0164, D3).
@@ -4254,6 +4257,12 @@ impl SCXMLParser {
             // (docs/adr/0044), and what a schema's enum field is named by in this
             // document (docs/adr/0054).
             model.enum_documents = crate::forge::schema_revision::enum_documents(&model, dir);
+            // Each record and union a schema the document imports holds, at any
+            // depth, as the document that declares it declares it: what the Mesh
+            // check judges two machines' schemas of one event by, field by field
+            // in each schema's own scope (docs/adr/0086, section 10.3). Read in
+            // the walk that read the scope above.
+            model.record_documents = imported.documents;
             // The text templates the document renders, each with the enum its every
             // enum hole holds and the longest text it renders, keyed as the enum
             // documents above are (docs/adr/0087, section 3.1, item 6).

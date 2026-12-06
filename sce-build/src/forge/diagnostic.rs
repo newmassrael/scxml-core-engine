@@ -23908,6 +23908,63 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:beb22930fc8f4567","code":"mesh/event-schema-mismatch","stage":"mesh-deploy","message":"cross-machine schema mismatch on event 'job.completed' between sender machine 'alpha' and receiver machine 'beta': the two are not revisions of one schema: both declare field 'elapsed_ms' (sender revision 1, receiver revision 2) and declare it differently: the sender as uint32, the receiver as uint64; two revisions declare a field alike (its type, bound, sce:since, sce:default and sce:optional-since), or one as T and the other as optional<T> widened at a revision past that of the one declaring T"}"#,
             ),
+            // A parting inside a record a field holds: the records' schemas
+            // are two (docs/adr/0086, section 10.4), and the id names the field.
+            (
+                "mesh/event-schema-mismatch (records of two schemas)",
+                DeployError::EventSchemaMismatch {
+                    event_name: "job.completed".into(),
+                    sender_machine: "alpha".into(),
+                    receiver_machine: "beta".into(),
+                    reason: crate::mesh::error::EventSchemaMismatchReason::NotOneSchema {
+                        sender_revision: 1,
+                        receiver_revision: 1,
+                        divergence: Box::new(crate::forge::schema_revision::Divergence::Within {
+                            field: "terms".into(),
+                            inside: Box::new(crate::forge::schema_revision::Inside::Lineage {
+                                first: "terms.held".into(),
+                                second: "terms.other".into(),
+                            }),
+                        }),
+                    },
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:44a0360af32843b4","code":"mesh/event-schema-mismatch","stage":"mesh-deploy","message":"cross-machine schema mismatch on event 'job.completed' between sender machine 'alpha' and receiver machine 'beta': the two are not revisions of one schema: both declare field 'terms' (sender revision 1, receiver revision 1) and the two part inside it: the sender's holds a record of the schema of event 'terms.held' and the receiver's a record of the schema of event 'terms.other', two record schemas and not two revisions of one; a record inside a field grows only by its own schema's revisions"}"#,
+            ),
+            // A parting one record deeper reads as one at the top, at the
+            // records' own revisions, and the id names the field by its path.
+            (
+                "mesh/event-schema-mismatch (inside a record)",
+                DeployError::EventSchemaMismatch {
+                    event_name: "job.completed".into(),
+                    sender_machine: "alpha".into(),
+                    receiver_machine: "beta".into(),
+                    reason: crate::mesh::error::EventSchemaMismatchReason::NotOneSchema {
+                        sender_revision: 1,
+                        receiver_revision: 2,
+                        divergence: Box::new(crate::forge::schema_revision::Divergence::Within {
+                            field: "terms".into(),
+                            inside: Box::new(crate::forge::schema_revision::Inside::Record {
+                                first_revision: 1,
+                                second_revision: 1,
+                                divergence: crate::forge::schema_revision::Divergence::Redeclared {
+                                    field: "seats".into(),
+                                    first: crate::forge::schema_revision::DeclaredType {
+                                        sce_type: "uint32".into(),
+                                        optional_since: None,
+                                    },
+                                    second: crate::forge::schema_revision::DeclaredType {
+                                        sce_type: "uint64".into(),
+                                        optional_since: None,
+                                    },
+                                },
+                            }),
+                        }),
+                    },
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:24ae7920103d1191","code":"mesh/event-schema-mismatch","stage":"mesh-deploy","message":"cross-machine schema mismatch on event 'job.completed' between sender machine 'alpha' and receiver machine 'beta': the two are not revisions of one schema: both declare field 'terms' (sender revision 1, receiver revision 2) and the two part inside it: the records it holds are not revisions of one record schema: both declare field 'seats' (sender revision 1, receiver revision 1) and declare it differently: the sender as uint32, the receiver as uint64; two revisions declare a field alike (its type, bound, sce:since, sce:default and sce:optional-since), or one as T and the other as optional<T> widened at a revision past that of the one declaring T"}"#,
+            ),
             // A schema on one side only: no `actual` or `expected`, since
             // whether a document declares a schema is no token of the deploy
             // file the record is located in (SCE_ERROR_CONTRACT.md §2.1).

@@ -438,14 +438,15 @@ pub fn scoped_record(
 }
 
 /// What a walk of a document's imports carries down: the documents on the
-/// way, which are not read again, and the marks (`sce:sensitivity`) of every
-/// record it read and the schema of each, by the record's identity.
+/// way, which are not read again, the marks (`sce:sensitivity`) of every
+/// record it read, and the schema of each record and the tag enum of each union
+/// it read, by the document's identity.
 #[derive(Default)]
 struct ScopeWalk {
     /// Each document on the way down, by its path and its identity.
     on_path: Vec<(PathBuf, String)>,
     marks: crate::forge::sensitivity::Marks,
-    schemas: std::collections::BTreeMap<String, crate::forge::model::EventSchemaModel>,
+    documents: crate::forge::schema_revision::RecordDocuments,
 }
 
 impl ScopeWalk {
@@ -491,9 +492,9 @@ fn scoped_record_at(
     walk: &mut ScopeWalk,
 ) -> ScopedRecord {
     walk.marks.note(identity.clone(), schema);
-    walk.schemas
-        .entry(identity.clone())
-        .or_insert_with(|| schema.clone());
+    walk.documents.note_record(&identity, schema, |alias| {
+        enum_model_in(imports, base_dir, alias)
+    });
     ScopedRecord {
         identity,
         name: schema.name.clone(),
@@ -615,12 +616,15 @@ pub struct ImportedTypes {
     /// scope reaches, by the record's identity: what a statechart's `<log>` of a
     /// marked value is judged by ([`crate::forge::sensitivity`]).
     pub marks: crate::forge::sensitivity::Marks,
-    /// Every event schema the walk read, at any depth, by the identity of its
-    /// document ([`ScopedRecord::identity`]): what a record the statechart holds
-    /// through a schema it imports, and does not import itself, is held as
-    /// (docs/adr/0086, section 1.8, amended 2026-12-03,
-    /// [`crate::forge::event_schema_check::name_schema_records`]).
-    pub schemas: std::collections::BTreeMap<String, crate::forge::model::EventSchemaModel>,
+    /// Every event schema the walk read, at any depth, with the enums its fields
+    /// hold, and the tag enum of every union it read, each by the identity of
+    /// its document ([`ScopedRecord::identity`]): what a record the statechart
+    /// holds through a schema it imports, and does not import itself, is held
+    /// as (docs/adr/0086, section 1.8, amended 2026-12-03,
+    /// [`crate::forge::event_schema_check::name_schema_records`]), and what the
+    /// revision rule reads a record or a union a field holds by (section 10.3,
+    /// [`crate::forge::schema_revision::scoped_divergence`]).
+    pub documents: crate::forge::schema_revision::RecordDocuments,
 }
 
 /// [`type_scope`], with the marks of every record it reaches and every event
@@ -639,7 +643,7 @@ pub fn imported_types(imports: &[ForgeImport], base_dir: &Path) -> ImportedTypes
         Ok::<_, std::convert::Infallible>(ImportedTypes {
             scope,
             marks: walk.marks,
-            schemas: walk.schemas,
+            documents: walk.documents,
         })
     });
     walked.unwrap_or_else(|never| match never {})
@@ -817,6 +821,9 @@ fn scoped_union_at(
     added: &[String],
     walk: &mut ScopeWalk,
 ) -> Option<ScopedUnion> {
+    walk.documents.note_union(&identity, || {
+        enum_model_in(imports, base_dir, &model.tag_enum)
+    });
     let scope = type_scope_at(imports, base_dir, added, walk);
     union_in_scope(identity, model, scope)
 }

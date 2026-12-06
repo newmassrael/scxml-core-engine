@@ -5067,6 +5067,17 @@ pub struct SCXMLModel {
     /// parsed; empty without sibling files and not serialized.
     #[serde(skip)]
     pub enum_documents: crate::forge::schema_revision::EnumDocuments,
+    /// Every event schema and union the document's imports reach, at any depth,
+    /// each as the document that declares it declares it, by that document's
+    /// identity: each schema whole with the enums its fields hold, and each
+    /// union's tag enum. What the Mesh check reads a record or a union a field
+    /// of an imported schema holds by, in the scope of the schema's own document
+    /// ([`Self::imported_type_scope`]), whatever this document imports
+    /// (docs/adr/0086, section 10.3). The record counterpart of
+    /// [`Self::enum_documents`], read in the walk that reads the scope; empty
+    /// without sibling files and not serialized.
+    #[serde(skip)]
+    pub record_documents: crate::forge::schema_revision::RecordDocuments,
     /// The callees a `sce-static` document imports — its algorithms, and its
     /// transforms, conditions, lookups, interpolations and validators
     /// (docs/adr/0048) — each with the signature its import resolved to: what an
