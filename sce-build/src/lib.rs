@@ -715,10 +715,11 @@ fn compile_model(
     scxml_path: &str,
     include_dirs: &[PathBuf],
     features: Option<&[String]>,
+    lints: DesignLints,
 ) -> Result<ParsedSCXML, CompileError> {
     let mut parser = statechart_parser(include_dirs, features);
     let mut model = parser.parse_file(scxml_path)?;
-    judge_statechart(&mut model, scxml_path, scxml_path, true)?;
+    judge_statechart(&mut model, scxml_path, scxml_path, lints.asked())?;
     // No provenance root: the library entry points record the path their
     // caller named, which is the same default the CLI uses without
     // `--source-root`. A caller that wants a different spelling controls
@@ -821,8 +822,9 @@ fn compile_model_from_string(
 /// The judgements a parsed statechart is held to before it is lowered, in the
 /// order their diagnostics outrank each other: the analyzer's pass, the
 /// static-generation preconditions, the transition function's purity, the
-/// design-time lints when `lint` asks for them, and the IR provenance
-/// guard.
+/// design-time lints when `lint` asks for them (the truth of each
+/// `sce:unhandled` declaration when it does not, which is not a lint), and
+/// the IR provenance guard.
 ///
 /// One sequence for every route that holds a model to them — the library's
 /// `compile_model*` and the check of every variant of a product line
@@ -849,6 +851,13 @@ pub fn judge_statechart(
     refuse_impure_transition_function(model, source)?;
     if lint {
         lint_statechart(model, source)?;
+    } else if let Some(untrue) = unhandled_declaration_findings(model, source)
+        .into_iter()
+        .next()
+    {
+        // Not a lint, so judged whether or not the lints are asked, as the
+        // single-document routes judge it; the lints judge it first of theirs.
+        return Err(untrue);
     }
     forge::provenance::validate_emission_provenance(model, source)?;
     Ok(())
@@ -1011,6 +1020,45 @@ pub fn member_selection(
 
 /// Typed error channel for the two `compile_model*` helpers.
 pub type CompileError = forge::error::Located<forge::error::ForgeError>;
+
+/// Whether the design-time lints ([`lint_statechart`]) refuse a statechart
+/// a run compiles.
+///
+/// The library's entry points hold every statechart they compile to the
+/// lints, and keep doing so by default. The command line asks for them
+/// (`--lint`), because they refuse legal SCXML. A document set the command
+/// line compiles (`orchestrate`, and `check` over a set) is compiled by
+/// [`compile_set`], so the command line's answer has to reach inside it:
+/// the set compile asked the lints whatever the flag said, and
+/// `orchestrate --deploy` refused documents `generate --deploy` accepted.
+///
+/// A `sce:unhandled` declaration is judged either way: whether it is true is
+/// not a lint ([`unhandled_declaration_findings`]).
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesignLints {
+    /// Every statechart is held to the lints: the library's entry points,
+    /// and the command line under `--lint`.
+    #[default]
+    Refuse,
+    /// The lints are not asked: the command line without `--lint`.
+    NotAsked,
+}
+
+impl DesignLints {
+    /// The answer of a command line's `--lint` flag.
+    pub fn of_flag(lint: bool) -> Self {
+        if lint {
+            Self::Refuse
+        } else {
+            Self::NotAsked
+        }
+    }
+
+    /// Whether the lints refuse.
+    pub fn asked(self) -> bool {
+        self == Self::Refuse
+    }
+}
 
 /// Design-time statechart lints, in the order their diagnostics
 /// outrank each other. Single ordered list so the library entry
@@ -1854,7 +1902,7 @@ pub fn compile_scxml_to_string_typed(
     // (`compile_scxml`, `sce-codegen --write-deps`) must route through
     // an entry that returns [`generator::GeneratedOutput`] so the dep
     // set survives to the depfile sink.
-    let ParsedSCXML { model, .. } = compile_model(scxml_path, &[], None)?;
+    let ParsedSCXML { model, .. } = compile_model(scxml_path, &[], None, DesignLints::Refuse)?;
     refuse_unbound_digest_outputs(&model, scxml_path, FILE_ENTRY_POINTS)?;
     refuse_carried_children(
         &model,
@@ -2292,7 +2340,12 @@ fn compile_scxml_lang_typed_mutated(
     let ParsedSCXML {
         mut model,
         preprocessor_deps,
-    } = compile_model(scxml_path, include_dirs, features)?;
+    } = compile_model(
+        scxml_path,
+        include_dirs,
+        features,
+        forge.map_or(DesignLints::Refuse, |forge| forge.design_lints),
+    )?;
     // §scxml-6.2.5: applied here rather than inside `compile_model`
     // because this is the entry point that has the caller's options —
     // and applied before `mutate` and before any generator arm, so the
@@ -5360,6 +5413,10 @@ pub type ElementFieldSchema = Vec<(String, forge::model::SceType, Option<String>
 pub struct ForgeCompileOptions {
     /// Render from the compiled-in template registry without reading template files.
     pub embedded_templates: bool,
+    /// Whether the design-time lints refuse a statechart the set compiles
+    /// ([`DesignLints`]); the library's default holds every statechart to
+    /// them.
+    pub design_lints: DesignLints,
     /// §scxml-6.2.5: Event I/O Processor `type` values this build's host
     /// serves, mirroring `generate --host-processor`.
     ///
@@ -7391,8 +7448,12 @@ fn compile_document_set(
         // re-collected in pass-3 by `compile_scxml_lang_typed_with_section`
         // and attached to each per-doc `GeneratedOutput.deps` — so
         // dropping them here is intentional, not a leak.
-        let ParsedSCXML { model, .. } =
-            compile_model(path_str, &options.include_dirs, selection.as_deref())?;
+        let ParsedSCXML { model, .. } = compile_model(
+            path_str,
+            &options.include_dirs,
+            selection.as_deref(),
+            options.design_lints,
+        )?;
         // A statechart's name is its file stem — `SCXMLModel::name` is the
         // label's identifier, never the `name` attribute — so every
         // statechart registers, and an outbox ref `<owner>.inbox` names

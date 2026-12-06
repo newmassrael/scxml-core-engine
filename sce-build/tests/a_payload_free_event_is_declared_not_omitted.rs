@@ -578,7 +578,7 @@ fn codes(out: &Output) -> std::collections::BTreeSet<String> {
 }
 
 #[test]
-fn a_set_is_linted_and_the_flag_lists_every_finding() {
+fn a_set_is_linted_when_asked_as_one_document_is() {
     // Two design-time defects in one open statechart: a state nothing can
     // enter, and a message the machine sends itself and discards.
     let defective = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -605,16 +605,21 @@ fn a_set_is_linted_and_the_flag_lists_every_finding() {
     // One document: the lints are opt-in, so it is accepted.
     manifest(&run(&dir, &["check", "job.scxml"]));
 
-    // A set is linted whether or not it is asked to — the library entry
-    // point each of its statecharts is compiled through refuses on the first
-    // finding, and reachability is first.
-    let plain = run(&dir, &[&["check"], &files[..]].concat());
-    assert!(!plain.status.success());
-    assert_eq!(
-        codes(&plain),
-        ["scxml/unreachable-state".to_string()].into(),
-        "a set reports the first design-time finding"
-    );
+    // A set holding it is accepted as well: the compile of a set is handed the
+    // flag's answer, and holds no statechart to the lints without it. It
+    // linted every statechart whatever the flag said, so `orchestrate`
+    // refused documents `generate` accepted one by one.
+    manifest(&run(&dir, &[&["check"], &files[..]].concat()));
+    let out_dir = dir.join("out");
+    manifest(&run(
+        &dir,
+        &[
+            &["orchestrate"][..],
+            &files[..],
+            &["-l", "rust", "-o", out_dir.to_str().expect("a utf-8 path")][..],
+        ]
+        .concat(),
+    ));
 
     // The flag makes it the answer one document gets under it: every finding.
     let linted = run(&dir, &[&["check", "--lint"], &files[..]].concat());

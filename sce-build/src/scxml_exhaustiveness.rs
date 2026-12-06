@@ -58,6 +58,12 @@
 //   * Multi-token attributes (`event="foo bar baz"`) are treated as
 //     the disjunction of their tokens.
 //
+// A sibling handles an event when it takes it in every configuration it
+// is active in (§scxml-3.13): by a transition of its own, or, for a
+// compound sibling, because every child of it takes it, or, for a
+// `<parallel>` one, because one of its regions does. See
+// `state_handles_event`.
+//
 // Runs after `scxml_reachability::validate` so an orphan state is
 // reported as `scxml/unreachable-state` / `scxml/dead-transition`
 // before the exhaustiveness pass surfaces a downstream consequence.
@@ -243,7 +249,10 @@ fn collect_gaps(model: &SCXMLModel) -> Inconsistencies {
         // separated them.
         let mut common_ground = false;
         for event in &universe {
-            if children.iter().all(|c| state_handles_event(c, event)) {
+            if children
+                .iter()
+                .all(|c| state_handles_event(model, c, event))
+            {
                 common_ground = true;
                 break;
             }
@@ -273,7 +282,7 @@ fn collect_gaps(model: &SCXMLModel) -> Inconsistencies {
             let mut any_handler = false;
             let mut non_handlers: Vec<String> = Vec::new();
             for c in &children {
-                if state_handles_event(c, event) {
+                if state_handles_event(model, c, event) {
                     any_handler = true;
                 } else {
                     non_handlers.push(c.id.clone());
@@ -332,7 +341,7 @@ fn check_declarations(
             // its siblings do, and reporting the sibling-scoped
             // staleness instead would send the author looking at the
             // wrong half of the document.
-            if state_handles_event(state, event) {
+            if state_handles_event(model, state, event) {
                 // The declaring `<state>` is the subject — the
                 // `sce:unhandled` attribute the author wrote is on it.
                 out.push(
@@ -431,7 +440,7 @@ fn report_uncovered_gaps(
             .values()
             .filter(|c| c.parent.as_deref() == Some(&parent.id))
             .filter(|c| !c.is_final && !c.transitions.is_empty())
-            .filter(|c| state_handles_event(c, &event))
+            .filter(|c| state_handles_event(model, c, &event))
             .collect();
         handling.sort_by_key(|c| c.document_order);
         let handlers: Vec<String> = handling.iter().map(|c| c.id.clone()).collect();
@@ -485,10 +494,39 @@ fn literal_event_token(tok: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Does any of `state`'s transitions match `event` per W3C SCXML
-/// §scxml-3.12.1 semantics (or via the universal wildcards `*` / `.*`)?
-fn state_handles_event(state: &State, event: &str) -> bool {
-    transitions_match_event(&state.transitions, event)
+/// Does `state` take `event` in every configuration it is active in?
+///
+/// §scxml-3.13: an event is offered to each atomic state of the
+/// configuration and then to its ancestors, so a state takes it when a
+/// transition of its own matches it (§scxml-3.12.1, or the universal
+/// wildcards `*` / `.*`), or when every configuration below it holds a
+/// state that does: for a compound `<state>`, every child takes it, since
+/// exactly one child is active; for a `<parallel>`, some region takes it,
+/// since every region is active at once. An atomic state, a `<final>`
+/// among them, takes only what its own transitions match.
+///
+/// ⚠ This read a state's own transitions alone, so a compound child whose
+/// every child takes the event was reported as leaving it unhandled
+/// (`live` of a document whose `active` and `changing` each take
+/// `service.request.user.create`), and a declaration on such a child that
+/// it leaves the event unhandled, which is untrue, was accepted.
+fn state_handles_event(model: &SCXMLModel, state: &State, event: &str) -> bool {
+    if transitions_match_event(&state.transitions, event) {
+        return true;
+    }
+    let mut children = model
+        .states
+        .values()
+        .filter(|c| c.parent.as_deref() == Some(state.id.as_str()))
+        .peekable();
+    if children.peek().is_none() {
+        return false;
+    }
+    if state.is_parallel {
+        children.any(|c| state_handles_event(model, c, event))
+    } else {
+        children.all(|c| state_handles_event(model, c, event))
+    }
 }
 
 /// Does any transition in the slice match `event`?
@@ -648,6 +686,119 @@ mod tests {
             "scxml/non-exhaustive-event-handling"
         );
         assert_eq!(diags[0].actual.as_deref(), Some("cmd.start"));
+    }
+
+    /// §scxml-3.13: a compound child takes an event its every child takes,
+    /// whether or not a transition of its own matches it. `active` has a
+    /// transition of its own (so it is compared) and leaves `cmd.start` to
+    /// `running` and `paused`, which both take it: no gap.
+    #[test]
+    fn a_compound_child_whose_every_child_takes_the_event_takes_it() {
+        let mut model = SCXMLModel {
+            initial: "dispatch".to_string(),
+            ..Default::default()
+        };
+        let dispatch = state("dispatch", 0);
+        let mut idle = child("idle", "dispatch", 1);
+        idle.transitions.push(transition("cmd.start", "active"));
+        idle.transitions.push(transition("cmd.stop", "idle"));
+        let mut active = child("active", "dispatch", 2);
+        active.transitions.push(transition("cmd.stop", "idle"));
+        let mut running = child("running", "active", 3);
+        running.transitions.push(transition("cmd.start", "running"));
+        let mut paused = child("paused", "active", 4);
+        paused.transitions.push(transition("cmd.start", "running"));
+        insert_states(&mut model, vec![dispatch, idle, active, running, paused]);
+        assert!(validate(&model, "test.scxml").is_ok());
+    }
+
+    /// The same compound child with one child that does not take the event
+    /// leaves a configuration in which nothing takes it: the gap stands, and
+    /// names the compound child.
+    #[test]
+    fn a_compound_child_one_of_whose_children_misses_the_event_is_a_gap() {
+        let mut model = SCXMLModel {
+            initial: "dispatch".to_string(),
+            ..Default::default()
+        };
+        let dispatch = state("dispatch", 0);
+        let mut idle = child("idle", "dispatch", 1);
+        idle.transitions.push(transition("cmd.start", "active"));
+        idle.transitions.push(transition("cmd.stop", "idle"));
+        let mut active = child("active", "dispatch", 2);
+        active.transitions.push(transition("cmd.stop", "idle"));
+        let mut running = child("running", "active", 3);
+        running.transitions.push(transition("cmd.start", "running"));
+        let paused = child("paused", "active", 4);
+        insert_states(&mut model, vec![dispatch, idle, active, running, paused]);
+        let err = validate(&model, "test.scxml").expect_err("the gap in 'paused' stands");
+        match &err.error {
+            ForgeError::Scxml(boxed) => match boxed.as_ref() {
+                ScxmlSemanticError::NonExhaustiveEventHandling {
+                    event,
+                    non_handlers,
+                    ..
+                } => {
+                    assert_eq!(event, "cmd.start");
+                    assert_eq!(non_handlers, &vec!["active".to_string()]);
+                }
+                other => panic!("expected NonExhaustiveEventHandling, got {other:?}"),
+            },
+            other => panic!("expected ForgeError::Scxml, got {other:?}"),
+        }
+    }
+
+    /// A `<parallel>` child takes an event one of its regions takes, since
+    /// every region is active at once.
+    #[test]
+    fn a_parallel_child_takes_what_one_region_takes() {
+        let mut model = SCXMLModel {
+            initial: "dispatch".to_string(),
+            ..Default::default()
+        };
+        let dispatch = state("dispatch", 0);
+        let mut idle = child("idle", "dispatch", 1);
+        idle.transitions.push(transition("cmd.start", "both"));
+        idle.transitions.push(transition("cmd.stop", "idle"));
+        let mut both = child("both", "dispatch", 2);
+        both.is_parallel = true;
+        both.transitions.push(transition("cmd.stop", "idle"));
+        let mut left = child("left", "both", 3);
+        left.transitions.push(transition("cmd.start", "left"));
+        let right = child("right", "both", 4);
+        insert_states(&mut model, vec![dispatch, idle, both, left, right]);
+        assert!(validate(&model, "test.scxml").is_ok());
+    }
+
+    /// A declaration that a compound child leaves an event unhandled, when
+    /// its every child takes it, is untrue, and refused as a contradiction.
+    #[test]
+    fn a_declaration_on_a_compound_child_whose_children_take_the_event_contradicts_them() {
+        let mut model = SCXMLModel {
+            initial: "dispatch".to_string(),
+            ..Default::default()
+        };
+        let dispatch = state("dispatch", 0);
+        let mut idle = child("idle", "dispatch", 1);
+        idle.transitions.push(transition("cmd.start", "active"));
+        idle.transitions.push(transition("cmd.stop", "idle"));
+        let mut active = child("active", "dispatch", 2);
+        active.transitions.push(transition("cmd.stop", "idle"));
+        active.unhandled = vec!["cmd.start".to_string()];
+        let mut running = child("running", "active", 3);
+        running.transitions.push(transition("cmd.start", "running"));
+        insert_states(&mut model, vec![dispatch, idle, active, running]);
+        let err = validate(&model, "test.scxml").expect_err("the declaration is untrue");
+        match &err.error {
+            ForgeError::Scxml(boxed) => match boxed.as_ref() {
+                ScxmlSemanticError::ContradictoryUnhandledDeclaration { state, event } => {
+                    assert_eq!(state, "active");
+                    assert_eq!(event, "cmd.start");
+                }
+                other => panic!("expected ContradictoryUnhandledDeclaration, got {other:?}"),
+            },
+            other => panic!("expected ForgeError::Scxml, got {other:?}"),
+        }
     }
 
     /// Parent-level fallthrough absorbs the gap: even though only two

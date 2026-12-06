@@ -803,8 +803,10 @@ pub enum ScxmlSemanticError {
         /// Event name (literal token form, no wildcard) that some
         /// siblings handle and others do not.
         event: String,
-        /// Sibling ids that match `event` via direct/prefix/wildcard
-        /// matching, in document order.
+        /// Sibling ids that take `event` in every configuration they are
+        /// active in (§scxml-3.13): by a transition of their own, by
+        /// direct/prefix/wildcard matching, or, for a compound sibling, by
+        /// every child of it taking it. In document order.
         handlers: Vec<String>,
         /// Sibling ids that neither match `event` nor declare it in
         /// `sce:unhandled`, in document order. Author repair lands on

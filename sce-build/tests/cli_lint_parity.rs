@@ -76,6 +76,23 @@ fn cli_check(path: &Path, lint: bool) -> (i32, String) {
     (out.status.code().unwrap_or(-1), stderr)
 }
 
+/// `check` over the document set `paths` (one `--document` each): the
+/// verdict `orchestrate` reaches on the set, its exit code and stderr.
+fn cli_check_set(paths: &[&Path], lint: bool) -> (i32, String) {
+    let mut cmd = Command::new(sce_codegen_bin());
+    cmd.arg("check");
+    for path in paths {
+        cmd.arg("--document").arg(path);
+    }
+    cmd.arg("-l").arg("rust");
+    if lint {
+        cmd.arg("--lint");
+    }
+    let out = cmd.output().expect("run sce-codegen check");
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    (out.status.code().unwrap_or(-1), stderr)
+}
+
 /// The wire `code` the CLI emits, read from the NDJSON stream so the
 /// comparison is against the same string the library produces rather
 /// than against prose.
@@ -388,6 +405,71 @@ fn a_false_declaration_is_refused_without_the_flag() {
         none_code, 0,
         "a document with no declaration was refused: {none_stderr}"
     );
+
+    // A set is judged as one document is: the compile of a set holds no
+    // statechart to the lints without the flag, and judges its declarations
+    // all the same.
+    let (set_code, set_stderr) = cli_check_set(&[&stale, &none], false);
+    assert_ne!(
+        set_code, 0,
+        "a set holding a declaration its document contradicts built clean without --lint"
+    );
+    assert!(
+        set_stderr.contains("cmd.nobody.handles"),
+        "the set's refusal does not name the declared event: {set_stderr}"
+    );
+    let (true_set_code, true_set_stderr) = cli_check_set(&[&true_declaration, &none], false);
+    assert_eq!(
+        true_set_code, 0,
+        "a set holding a true declaration was refused without --lint: {true_set_stderr}"
+    );
+}
+
+/// A set asks the lints when the flag does, as one document does: a gap the
+/// exhaustiveness lint reports is accepted without `--lint`, on one document
+/// and in a set alike, and refused under it, on both alike.
+///
+/// The compile of a set linted every statechart whatever the flag said, so
+/// `orchestrate --deploy` refused documents `generate --deploy` accepted.
+#[test]
+fn a_set_asks_the_lints_when_one_document_does() {
+    let scratch = ScratchDir::new("set-lint-parity");
+    let gap = scratch.write(
+        "gap.scxml",
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="gap" initial="dispatch">
+  <state id="dispatch" initial="idle">
+    <state id="idle">
+      <transition event="cmd.start" target="active"/>
+      <transition event="cmd.stop" target="idle"/>
+    </state>
+    <state id="active">
+      <transition event="cmd.stop" target="idle"/>
+    </state>
+  </state>
+</scxml>
+"#,
+    );
+
+    let (one_code, one_stderr) = cli_check(&gap, false);
+    assert_eq!(
+        one_code, 0,
+        "one document was linted without --lint: {one_stderr}"
+    );
+    let (set_code, set_stderr) = cli_check_set(&[&gap], false);
+    assert_eq!(set_code, 0, "a set was linted without --lint: {set_stderr}");
+
+    let (one_linted, one_linted_stderr) = cli_check(&gap, true);
+    assert_ne!(one_linted, 0, "one document passed --lint with a gap");
+    let (set_linted, set_linted_stderr) = cli_check_set(&[&gap], true);
+    assert_ne!(set_linted, 0, "a set passed --lint with a gap");
+    for stderr in [&one_linted_stderr, &set_linted_stderr] {
+        assert!(
+            stderr.contains("cmd.start"),
+            "the refusal does not name the gap's event: {stderr}"
+        );
+    }
 }
 
 /// …and the always-on entry runs pass 1 ONLY: it judges declarations and

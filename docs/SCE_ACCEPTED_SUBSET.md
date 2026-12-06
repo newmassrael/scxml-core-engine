@@ -11236,6 +11236,20 @@ zero across the W3C IRP, conformance, and downstream-consumer corpora:
   does not, and the parent itself has no transition matching `E`,
   the validator emits `scxml/non-exhaustive-event-handling`.
 
+A sibling handles `E` when it takes `E` in every configuration it is
+active in (§scxml-3.13): by a transition of its own, or, for a compound
+sibling, because every child of it takes `E` (exactly one child is
+active), or, for a `<parallel>` sibling, because one of its regions
+does (every region is active). A compound sibling whose own transitions
+miss `E` but whose every child takes it is a handler, and a
+`sce:unhandled="E"` on it is refused as a contradiction.
+
+The report is a design-time lint: asked by `--lint`, on one document
+(`generate`, `check`) and on a document set (`orchestrate`, `check`
+over `--document`s) alike. The library entry points ask it by default
+(`ForgeCompileOptions::design_lints`). Whether an `sce:unhandled`
+declaration is true is judged on every route, flag or not.
+
 Author escape hatch: `sce:unhandled="E1 E2"` on **the child that
 leaves the events unhandled** — not on the compound parent. The
 declaration exempts exactly the (child, event) pairs it names.

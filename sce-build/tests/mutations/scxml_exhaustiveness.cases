@@ -29,7 +29,8 @@ mutation_tests -p sce-build --features cli --test scxml_exhaustiveness --lib \
 # from it and which switched the reach check off entirely.
 mutation_targets sce-build/src/scxml_exhaustiveness.rs \
     sce-build/src/parser.rs \
-    sce-build/src/cli/mod.rs
+    sce-build/src/cli/mod.rs \
+    sce-build/src/lib.rs
 mutation_oracles sce-build/tests/cli_lint_parity.rs
 
 # ── The grain of the exemption ─────────────────────────────────────
@@ -42,16 +43,16 @@ PY
 
 mutation_case "the gap set consults declarations, so a declaration justifies itself" <<'PY'
 edit("sce-build/src/scxml_exhaustiveness.rs",
-     "if state_handles_event(c, event) {\n                    any_handler = true;",
-     "if state_handles_event(c, event) || c.unhandled.iter().any(|e| e == event) {\n                    any_handler = true;")
+     "if state_handles_event(model, c, event) {\n                    any_handler = true;",
+     "if state_handles_event(model, c, event) || c.unhandled.iter().any(|e| e == event) {\n                    any_handler = true;")
 PY
 
 # ── Both directions the declaration is checked in ──────────────────
 
 mutation_case "a declaration the state's own transitions contradict is accepted" <<'PY'
 edit("sce-build/src/scxml_exhaustiveness.rs",
-     "if state_handles_event(state, event) {",
-     "if false && state_handles_event(state, event) {")
+     "if state_handles_event(model, state, event) {",
+     "if false && state_handles_event(model, state, event) {")
 PY
 
 mutation_case "a declaration that exempts nothing is accepted" <<'PY'
@@ -243,4 +244,37 @@ edit("sce-build/src/scxml_exhaustiveness.rs",
     out.extend(report_uncovered_gaps(model, &found.reportable, source));
     out
 }""")
+PY
+
+# ── What a child takes, and what a set asks ────────────────────────
+#
+# §scxml-3.13: a compound child takes an event its every child takes. Read as
+# its own transitions alone, a compound child whose children all take the
+# event was reported as a gap (zenoh-analyzer's `user`/`product`/
+# `environment` documents, 2026-12-06).
+
+mutation_case "a compound child is judged by its own transitions alone" <<'PY'
+edit("sce-build/src/scxml_exhaustiveness.rs",
+     "        children.all(|c| state_handles_event(model, c, event))",
+     "        false && children.all(|c| state_handles_event(model, c, event))")
+PY
+
+# The compile of a set is handed the flag's answer. Linting whatever the flag
+# said is the defect that made `orchestrate --deploy` refuse what
+# `generate --deploy` accepted; the oracle is `cli_lint_parity.rs`'s
+# `a_set_asks_the_lints_when_one_document_does`.
+
+mutation_case "the compile of a set lints whatever the flag says" <<'PY'
+edit("sce-build/src/lib.rs",
+     "            options.design_lints,\n        )?;",
+     "            crate::DesignLints::Refuse,\n        )?;")
+PY
+
+# Not asking the lints must not stop judging the declarations, which is not a
+# lint: `a_false_declaration_is_refused_without_the_flag` checks it on a set.
+
+mutation_case "a set judges no declaration when the lints are not asked" <<'PY'
+edit("sce-build/src/lib.rs",
+     "} else if let Some(untrue) = unhandled_declaration_findings(model, source)",
+     "} else if let Some(untrue) = Vec::<CompileError>::new()")
 PY

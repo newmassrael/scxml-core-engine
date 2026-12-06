@@ -5794,6 +5794,9 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
         source_hash: Some(drift_ctx.header.source_hex()),
         // docs/adr/0166, D6: each instance the set imports, a unit of its own.
         set_instances: reach.instances(),
+        // The lints are asked by `--lint`, as `generate` asks them of one
+        // document: without the flag the compile holds no statechart to them.
+        design_lints: crate::DesignLints::of_flag(lint),
         ..Default::default()
     };
 
@@ -6956,10 +6959,14 @@ fn document_set_drift_context(
 /// pass that follows reads the same file and raises the parse error with its
 /// own code and exit status, as [`scxml_host_requirement_facts`] leaves it.
 ///
-/// ⚠ Not what makes a set linted: the compile pass that follows lints every
-/// statechart anyway and refuses on its first finding. This is what makes the
-/// flag mean, on a set, what it means on one document — every finding, and
-/// the refused expressions.
+/// The compile pass that follows is handed the same answer
+/// ([`crate::DesignLints`]) and holds every statechart to the lints only under
+/// the flag. This is what makes the flag mean, on a set, what it means on one
+/// document: every finding, and the refused expressions, before anything is
+/// compiled.
+///
+/// ⚠ The compile pass used to lint every statechart whatever the flag said,
+/// so `orchestrate --deploy` refused documents `generate --deploy` accepted.
 ///
 /// ⚠ A set with no statechart is refused. The flag judges statecharts, so
 /// over a set of forge documents it would have judged nothing and reported
@@ -7152,6 +7159,8 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
         source_hash,
         // docs/adr/0166, D6: the instances `orchestrate` generates of the set.
         set_instances: reach.instances(),
+        // The lints `orchestrate` asks under the same flag.
+        design_lints: crate::DesignLints::of_flag(lint),
         ..Default::default()
     };
 
