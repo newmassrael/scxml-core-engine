@@ -31,6 +31,10 @@
   in its foundations, cost ignored), in building order step 2a: Apalache validates the behaviour TLC printed of a
   recorded run TLC accepts, in place of searching for a behaviour of its own ("Decided in order step 2a (D17)", item
   16).
+- Amended 2026-12-06 by the main session under the owner's standing rule (the most long-term correct structure, textbook
+  in its foundations, cost ignored): the recorded runs are judged in parts, a part every run of one model under one of
+  its configurations, so it holds every lane's run of its document and validates it once ("Decided in order step 2a
+  (D17)", item 17).
 - Amended (2026-11-29), and accepted the same day: the `sce-static` data model is translated (D17, and order steps 2a
   to 2c). Four independent reviews found that ADR 0151 D7 (a model per document, `<sce:noninterference>`), ADR 0162
   (a decimal), ADR 0164 (recursive types), ADR 0165 (graphs) and ADR 0167 (a value as an internal event's data, an
@@ -1230,6 +1234,30 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     Apalache finding the invariant holding are each the two checkers disagreeing, reported as such and never as an
     acceptance. A run that holds an integer TLC cannot hold has no behaviour of TLC's, and Apalache alone still searches
     it by the place of the cursor, as before.
+17. **The recorded runs are judged in parts.** Amends item 16 where the lane runs it. Apalache's validation, not TLC, is
+    the time of a judgement of `docs/formal/traces.json`. Measured 2026-12-06 on build machines (Apalache 0.63.0, one
+    run of a document per manifest, eight at a time on twelve cores): `W3CTest388` about 400 s alone and 700 s beside
+    another run, and its heap of 3600 megabytes (a total of 6000) ran out where 8400 (a total of 14000) passed;
+    `W3CTest570` 530 to 1300 s and about 6 GB resident; `W3CTest403c` 180 to 290 s and 3.4 GB; `StaticOverflow` 93 to
+    125 s and 2.5 to 3.2 GB; `StaticWrappingCounter` 296 to 407 s and 4.5 GB; `StaticHostCall` about 150 to 210 s, its
+    heap run out at 3600 megabytes and passing at 8400; a run of TLC takes a second or two. The seven lanes' runs of a
+    document are the same run, each a declaration of its own, and one judgement makes each run of a checker once for
+    everything that decides it (`Answers` in `sce-build/src/formal/traces.rs`), so a judgement whole validates each
+    document once: six validations, 46 to 51 minutes at the upper figures, beside the generator's build, past the 45
+    minutes the lane's one job had. So `sce-codegen formal traces --shard k/N` judges the k-th of N parts, as the models
+    judge does (ADR 0120, D3), by the same plan (`sce-build/src/formal/shards.rs`, which both judges call). The parts
+    follow the memo: a unit is every run, recorded or observed, of one model under one of its configurations, with its
+    altered runs, so a part holds every lane's run of its document and validates the document once, as the judgement
+    whole does. Each unit weighs one, since its cost is Apalache's and follows no count the manifest records; every
+    part checks the declaration of the whole manifest before it judges, and its report says which part it judged and
+    how many of the manifest's runs. A plan that parted the lanes' runs of one document would validate it once in each
+    part, seven times in all. Today's manifest has eight units: the six documents, the run of `StaticOverflow` declared
+    without `AdditionChecked`, and the observed runs of `ObservedCalls`; the lane `formal-traces.yml` runs them as
+    eight jobs of 75 minutes, one unit each, the longest about 22 minutes of Apalache beside the generator's build, and
+    `the_parts_of_this_repositorys_traces_manifest_hold_every_run_once` (`sce-build/tests/formal_judge.rs`) turns red
+    when the manifest gains a unit the eight cannot give a part of its own. The gate gives the judge 14000 megabytes,
+    an Apalache heap of 8400, and not `auto`, which on a hosted runner of 16 GB after the build can leave less than 8 GB
+    of heap.
 
 ## Amended for delayed sends and their cancellation (2026-12-04)
 

@@ -510,6 +510,14 @@ that gives that constant another value than the holding run's and every other co
 altered run and no `symbolic`, and one with no holding run beside it is refused as `formal/declaration`, since its
 refusal would show nothing the part does.
 
+`--shard k/N` judges the k-th of N parts of the runs (ADR 0120, D3, by the plan of `formal models --shard`), after the
+declaration of the whole manifest. A unit of the parts is every run, recorded or observed, of one model under one
+of its configurations, each weighing one: the seven lanes' runs of a document ask the checkers the same runs, which one
+judgement makes once, so a part holds every lane's run of its document and Apalache validates it once there (ADR 0156,
+"Decided in order step 2a (D17)", item 17). Apalache's validation is the judgement's time, up to about 1300 s for
+`W3CTest570`, so the gate `formal-traces` runs in one job of `formal-traces.yml` per unit, eight today, and gives the
+judge 14000 megabytes, an Apalache heap of 8400.
+
 A run seen from outside is `traces.json`'s `observed` (ADR 0190): a file of the observed run format
 (`schemas/sce-observed-run.v1.schema.json`, `sce-build/src/observed_run.rs`) that states only what was seen at the
 chart's boundary, the events it received, the calls of its host it made (an `<sce:action>`) and the events it sent
