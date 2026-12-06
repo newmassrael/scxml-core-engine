@@ -372,6 +372,7 @@ pub fn check_run(
         next: "Next",
         invariants: &asked.invariants,
         length,
+        disabled: apalache::Disabled::Kept,
     })?;
     Ok(judged(symbolic, answer.status).map(|why| (why, answer.output)))
 }

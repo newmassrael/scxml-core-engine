@@ -89,7 +89,9 @@ pub struct Tools<'a> {
 /// judge carries (`super::stage_modules`) and `extra` written beside them, `module` read with the CONSTANTS of `constants` (a TLC
 /// configuration that holds nothing else), and `invariants` checked in every
 /// state of every execution of at most `length` steps of `next` from a state
-/// that satisfies `init`, by `tools`, with the `memory` the judge was given.
+/// that satisfies `init`, by `tools`, with the `memory` the judge was given,
+/// a transition of a step that cannot be taken kept or left out as
+/// `disabled` says.
 pub struct Run<'a> {
     pub tools: Tools<'a>,
     pub memory: Memory,
@@ -101,6 +103,26 @@ pub struct Run<'a> {
     pub next: &'a str,
     pub invariants: &'a [String],
     pub length: u32,
+    pub disabled: Disabled,
+}
+
+/// What a run does with a transition of a step that cannot be taken from the
+/// state the step is taken from (`--discard-disabled`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Disabled {
+    /// Every transition of every step stays in the one formula, and the
+    /// solver chooses among them where a state is asked about
+    /// (`--discard-disabled=false`): a search for states the run is not
+    /// given asks no query of its own for each transition.
+    Kept,
+    /// Each transition of a step is asked first whether it can be taken, and
+    /// one that cannot is left out (`--discard-disabled=true`). Where every
+    /// state is given, as a witness gives it, each such query is the step
+    /// relation at two known states, and a state is asked about in a formula
+    /// that holds the transitions taken alone; kept, the transitions of every
+    /// step are chosen together in the last query, whose cost grows with the
+    /// number of them to the power of the steps.
+    Discarded,
 }
 
 /// The name of the configuration of a run, in its directory.
@@ -387,7 +409,10 @@ fn command(
     command
         .arg(format!("--inv={}", run.invariants.join(",")))
         .arg(format!("--length={}", run.length))
-        .arg("--discard-disabled=false")
+        .arg(format!(
+            "--discard-disabled={}",
+            run.disabled == Disabled::Discarded
+        ))
         .arg("--no-deadlock")
         .arg(setting("out-dir", &work.join("out")))
         .arg(format!("{module}.tla"));
@@ -411,7 +436,7 @@ pub fn exhausted(answer: &Answer) -> bool {
 
 /// Run Apalache as `run` says, in a directory of its own.
 ///
-/// Deadlock is not checked (`--discard-disabled=false --no-deadlock`): a state
+/// Deadlock is not checked (`--no-deadlock`): a state
 /// with no step is no counterexample to an invariant, and a state the start
 /// predicate allows that no execution reaches may have none.
 pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
@@ -503,6 +528,7 @@ mod tests {
             next: "Step",
             invariants: &[],
             length: 1,
+            disabled: Disabled::Kept,
         };
         let (constants, moved) = split_constants(run.constants).expect("no model value");
         assert!(moved.is_empty());
@@ -621,6 +647,7 @@ mod tests {
             next: "Next",
             invariants: &[],
             length: 1,
+            disabled: Disabled::Kept,
         });
         match refused {
             Err(FormalError::Declaration { manifest, problems }) => {
@@ -656,7 +683,9 @@ mod tests {
     /// `JAVA_HOME` names another, a jar or a collector named from outside
     /// reaches it, or its heap (`JVM_ARGS`) is not the heap of the memory the
     /// judge gave the run, alone: a `JVM_ARGS` the run inherited and kept, or
-    /// none, which leaves the launcher its own 4096 megabytes.
+    /// none, which leaves the launcher its own 4096 megabytes; or if a run
+    /// that keeps a transition that cannot be taken is told to discard it,
+    /// or one that discards it to keep it.
     #[test]
     fn the_launcher_finds_the_pinned_runtime_first_and_is_told_its_home() {
         let run = Run {
@@ -673,6 +702,7 @@ mod tests {
             next: "Next",
             invariants: &["Safe".to_string()],
             length: 1,
+            disabled: Disabled::Kept,
         };
         let inherited = std::env::join_paths(["/usr/bin", "/bin"]).expect("a search path");
         let search =
@@ -740,6 +770,25 @@ mod tests {
             "{plain:?}"
         );
         assert_eq!(plain.last().map(String::as_str), Some("M.tla"));
+        assert!(
+            plain.iter().any(|arg| arg == "--discard-disabled=false"),
+            "{plain:?}"
+        );
+        let discarding = Run {
+            disabled: Disabled::Discarded,
+            ..larger
+        };
+        let pruned = args(&command(
+            &discarding,
+            "M",
+            false,
+            Path::new("/work"),
+            &search,
+        ));
+        assert!(
+            pruned.iter().any(|arg| arg == "--discard-disabled=true"),
+            "{pruned:?}"
+        );
         let started = args(&command(
             &run,
             "M_Constants",
