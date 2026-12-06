@@ -88,7 +88,8 @@ on:
       - 'tools/ci-images/host/**'
       - '.github/actions/gate-image/**'
       # The runs of the door of host handles the Rust arm's
-      # `tests/forge_link_events.rs` holds its trace to, byte for byte.
+      # `tests/forge_link_events.rs` holds its trace to, and the run of a link
+      # table its `tests/forge_link_dials.rs` holds its own to, byte for byte.
       - 'docs/formal/traces/**'
   pull_request:
     branches: [ main ]
@@ -159,7 +160,8 @@ on:
       - 'tools/ci-images/host/**'
       - '.github/actions/gate-image/**'
       # The runs of the door of host handles the Rust arm's
-      # `tests/forge_link_events.rs` holds its trace to, byte for byte.
+      # `tests/forge_link_events.rs` holds its trace to, and the run of a link
+      # table its `tests/forge_link_dials.rs` holds its own to, byte for byte.
       - 'docs/formal/traces/**'
   workflow_dispatch:
 

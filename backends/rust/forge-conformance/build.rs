@@ -676,6 +676,19 @@ fn main() {
         &rust_templates,
         &out_dir,
     );
+
+    // Step 13: a machine that dials the links it imports (docs/adr/0111, D1,
+    // as amended 2026-12-06). `link_events_dialer` asks for instances of the
+    // stream `link_events_dialed` and the datagram link
+    // `link_events_datagram`, and `forge_link_dials.rs` answers each dial as
+    // its host: it completes, fails or lets pass the deadline of each, opens
+    // and closes instances of its own, and saves and restores the machine.
+    generate_statechart_module(
+        "link_events_dialer",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
 }
 
 /// Generate the statechart `name` of `dir` to Rust into
