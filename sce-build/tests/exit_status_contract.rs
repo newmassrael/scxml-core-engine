@@ -639,6 +639,25 @@ fn probes(fx: &Fixtures) -> Vec<(String, Vec<String>, Option<String>)> {
         None,
     );
 
+    // ── a check that found the files on disk not as the run leaves them ──
+    //
+    // `--check` read the document and the tree and the answer is no: the
+    // files the run would write are absent from a directory it never wrote.
+    // Row `1`, as `diff` exits 1 (docs/adr/0111, D6), and nothing written.
+    add(
+        "forge/generated-output-changed",
+        vec![
+            s("--check"),
+            s("generate"),
+            fx.path("valid.scxml"),
+            s("-o"),
+            fx.path("never-written"),
+            s("-l"),
+            s("rust"),
+        ],
+        None,
+    );
+
     // ── a trace that does not fit its suite: the inputs read, the answer no ──
     //
     // Row `1` is not the query commands' alone: `check-trace` read the suite

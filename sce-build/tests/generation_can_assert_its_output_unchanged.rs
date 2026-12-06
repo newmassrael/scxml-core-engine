@@ -199,7 +199,7 @@ fn a_hand_edit_fails_the_run_is_named_and_survives_it() {
 
     let check = generate(tmp.path(), &["--assert-unchanged"]);
 
-    assert_eq!(check.status.code(), Some(20), "{}", stderr(&check));
+    assert_eq!(check.status.code(), Some(1), "{}", stderr(&check));
     let rec = record(&check);
     assert_eq!(rec["code"], "forge/generated-output-changed", "{rec}");
     assert!(
@@ -222,7 +222,7 @@ fn a_deleted_file_fails_the_run_as_absent_and_stays_deleted() {
 
     let check = generate(tmp.path(), &["--assert-unchanged"]);
 
-    assert_eq!(check.status.code(), Some(20), "{}", stderr(&check));
+    assert_eq!(check.status.code(), Some(1), "{}", stderr(&check));
     let rec = record(&check);
     assert_eq!(rec["code"], "forge/generated-output-changed", "{rec}");
     assert_eq!(rec["actual"], "changed=1 missing=1 stale=0", "{rec}");
@@ -246,7 +246,7 @@ fn a_changed_input_fails_the_run() {
 
     let check = generate(tmp.path(), &["--assert-unchanged"]);
 
-    assert_eq!(check.status.code(), Some(20), "{}", stderr(&check));
+    assert_eq!(check.status.code(), Some(1), "{}", stderr(&check));
     assert_eq!(
         record(&check)["code"],
         "forge/generated-output-changed",
@@ -313,7 +313,7 @@ fn a_file_the_generation_would_remove_fails_the_run_and_is_not_removed() {
 
     let check = generate_w3c("kotlin", &registry, out.path(), &["--assert-unchanged"]);
 
-    assert_eq!(check.status.code(), Some(20), "{}", stderr(&check));
+    assert_eq!(check.status.code(), Some(1), "{}", stderr(&check));
     let rec = record(&check);
     assert_eq!(rec["code"], "forge/generated-output-changed", "{rec}");
     assert_eq!(rec["actual"], "changed=1 missing=0 stale=1", "{rec}");
@@ -380,7 +380,7 @@ fn a_child_document_the_generation_copies_is_compared_not_copied() {
 
     let check = run(&["--assert-unchanged"]);
 
-    assert_eq!(check.status.code(), Some(20), "{}", stderr(&check));
+    assert_eq!(check.status.code(), Some(1), "{}", stderr(&check));
     let rec = record(&check);
     assert_eq!(rec["code"], "forge/generated-output-changed", "{rec}");
     assert_eq!(rec["actual"], "changed=1 missing=1 stale=0", "{rec}");
@@ -417,7 +417,7 @@ fn the_runs_own_checks_read_what_it_produced_not_the_disk() {
 
     let check = generate(tmp.path(), &["--assert-unchanged"]);
 
-    assert_eq!(check.status.code(), Some(20), "{}", stderr(&check));
+    assert_eq!(check.status.code(), Some(1), "{}", stderr(&check));
     let rec = record(&check);
     assert_eq!(rec["code"], "forge/generated-output-changed", "{rec}");
     assert_eq!(rec["actual"], "changed=1 missing=0 stale=0", "{rec}");

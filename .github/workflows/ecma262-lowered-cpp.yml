@@ -90,6 +90,7 @@ on:
       - 'backends/rust/regexp/**'
       - 'backends/rust/json-text/**'
       - 'backends/rust/contract-observer/**'
+      - 'sce-codegen-build/**'
       - 'backends/rust/runtime/**'
       - 'backends/rust/tests/src/harness.rs'
       - 'backends/go/tests/go.sum'

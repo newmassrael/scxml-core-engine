@@ -4028,30 +4028,112 @@ pub fn generate_rust_module_index(
 /// own. Two independent consumers reached that same workaround
 /// byte-for-byte. Through this shim they delete nothing and the budget
 /// arrives as SCE audited it.
+///
+/// `unit` is the machine's text, whose own `SCE-MAP:` marker the declaration
+/// carries ([`declared_marker`]).
 pub fn generate_rust_include_shim(
     template_dir: &Path,
     module_stem: &str,
     module_file: &Path,
+    unit: &str,
+) -> Result<String, GenerateError> {
+    render_path_shim(
+        template_dir,
+        "module_index.rs.jinja2",
+        unit,
+        minijinja::context! {
+            module_stem => module_stem,
+            module_path => rust_path_literal(module_file),
+        },
+    )
+}
+
+/// The declaration `generate --emit include` writes beside a unit that is
+/// no statechart's machine (docs/adr/0111, D6): `#[path = "<module_file>"]
+/// pub mod <module_name>;`, which a consumer `include!`s where it would
+/// declare the module. It is read for the reason
+/// [`generate_rust_include_shim`] gives: the unit is loaded as a module
+/// file, its inner attributes intact. A unit is declared as its module rather
+/// than re-exported as a machine is, so two units that name an item alike
+/// stay apart where both are included. `unit` is the unit's text, whose own
+/// `SCE-MAP:` marker the declaration carries ([`declared_marker`]).
+pub fn generate_rust_module_shim(
+    template_dir: &Path,
+    module_name: &str,
+    module_file: &Path,
+    unit: &str,
+) -> Result<String, GenerateError> {
+    render_path_shim(
+        template_dir,
+        "module_shim.rs.jinja2",
+        unit,
+        minijinja::context! {
+            module_name => module_name,
+            module_path => rust_path_literal(module_file),
+        },
+    )
+}
+
+/// The marker a declaration of `unit` carries: the first `SCE-MAP:` marker
+/// the unit carries, read back ([`crate::forge::sourcemap::read_marker`]),
+/// as the arguments of the marker macro (`marker_loc`, `marker_state`,
+/// `marker_artifact`). A declaration is generated code, and every generated
+/// file carries a marker (ARCHITECTURE.md, "Traceability Ownership
+/// Boundary"); the one it carries names the symbol it declares, at the
+/// location the unit states for it, so there is no second derivation of
+/// that location to drift. A unit that carries none gives none.
+fn declared_marker(unit: &str) -> minijinja::Value {
+    let marker = unit
+        .lines()
+        .find_map(|line| crate::forge::sourcemap::read_marker(line).and_then(Result::ok));
+    let Some(marker) = marker else {
+        return minijinja::context! {};
+    };
+    let mut attribution = marker.attribution;
+    // The artifact is the last field and the state, when there is one, the
+    // field before it (`crate::forge::sourcemap::SourceMarker`).
+    let artifact = attribution.pop().unwrap_or_default();
+    let state = attribution.pop().unwrap_or_default();
+    minijinja::context! {
+        marker_loc => minijinja::context! {
+            file => marker.scxml_file,
+            line => marker.scxml_line,
+        },
+        marker_state => state,
+        marker_artifact => artifact,
+    }
+}
+
+/// A declaration of a module by its file's path, rendered from the Rust
+/// template `template` with `context` and the marker of `unit`
+/// ([`declared_marker`]): the one environment the declarations of
+/// [`generate_rust_include_shim`] and [`generate_rust_module_shim`] are
+/// rendered in.
+fn render_path_shim(
+    template_dir: &Path,
+    template: &str,
+    unit: &str,
+    context: minijinja::Value,
 ) -> Result<String, GenerateError> {
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::Rust)?;
-    // No document, and none is needed: `module_index.rs.jinja2` renders
-    // two items naming a path, and the one thing a scope decides — which
-    // identifiers an authored expression may read — has no expression
-    // here to decide it for.
+    // No document, and none is needed: a declaration renders items naming a
+    // path, and the one thing a scope decides — which identifiers an
+    // authored expression may read — has no expression here to decide it
+    // for.
     filters::register_filters(&mut env, &Arc::new(DocumentScope::installed()));
     let tmpl = env
-        .get_template("module_index.rs.jinja2")
+        .get_template(template)
         .map_err(|e| GenerateError::TemplateLoad(e.to_string()))?;
-    // Rust's own `Debug` for `str` is the escaper here: it produces a
-    // valid Rust string literal for any path the filesystem can name,
-    // including the backslashes a Windows `OUT_DIR` carries.
-    let module_path = format!("{:?}", module_file.to_string_lossy());
-    tmpl.render(minijinja::context! {
-        module_stem => module_stem,
-        module_path => module_path,
-    })
-    .map_err(|e| GenerateError::TemplateRender(e.to_string()))
+    tmpl.render(minijinja::context! { ..context, ..declared_marker(unit) })
+        .map_err(|e| GenerateError::TemplateRender(e.to_string()))
+}
+
+/// `module_file` as a Rust string literal. Rust's own `Debug` for `str` is
+/// the escaper: it produces a valid literal for any path the filesystem can
+/// name, including the backslashes a Windows `OUT_DIR` carries.
+fn rust_path_literal(module_file: &Path) -> String {
+    format!("{:?}", module_file.to_string_lossy())
 }
 
 /// The files a document declaring `sce:transition-function="emit"` is

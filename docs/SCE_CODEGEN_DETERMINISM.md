@@ -366,11 +366,13 @@ sce-codegen generate path/to/machine.scxml \
     -o generated/ -l cpp --assert-unchanged
 ```
 
-`--assert-unchanged` runs the same generation, writes nothing, and fails
-if the tree on disk is not the one that generation would leave: a file it
-would write that differs or is absent, or a file it would remove that is
-still there — `forge/generated-output-changed`, exit 20, naming every such
-file. Pass exactly the arguments and environment that produced the tree:
+`--assert-unchanged` (also spelled `--check`) runs the same generation,
+writes nothing, and fails if the tree on disk is not the one that generation
+would leave: a file it would write that differs or is absent, or a file it
+would remove that is still there — `forge/generated-output-changed`, exit 1
+as `diff` exits, naming every such file, with nothing on stdout. A run that
+could not be made exits with its own status instead, so the status alone
+tells a changed tree from a failed run. Pass exactly the arguments and environment that produced the tree:
 the check is whether *this* invocation would change anything. It is the
 gate to use when you commit generated output. Because it compares content,
 it catches a hand edit to a generated file, a changed template and a changed

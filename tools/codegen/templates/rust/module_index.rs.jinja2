@@ -31,11 +31,17 @@
    pub use x_sm::*;` is the shape a consumer's names resolve through, and
    a second emitter would be a second copy of it.
 
-   The `#[path]` form carries no SCE-MAP marker. The module-level marker
-   is an INNER attribute (`#![doc = …]`), which is exactly what an
-   `include!` of this file would reject — and it would be a second
-   declaration of a location the module file already declares, which the
-   consumer now receives intact.
+   The `#[path]` form carries the marker of the machine it declares, in the
+   item form: an outer `#[doc = …]` on the `mod` and its `//` line, which an
+   `include!` takes. The module-level form is an INNER attribute
+   (`#![doc = …]`), which is exactly what an `include!` of this file would
+   reject. The location is the one the machine's file states for itself
+   (`marker_loc`, `marker_state` and `marker_artifact`, read from it by
+   `generator::declared_marker`), so the declaration repeats a location and
+   does not derive a second one. It carries one because it is generated code:
+   `generate --emit include` writes it under a drift header, and every file so
+   written carries a marker (ARCHITECTURE.md, "Traceability Ownership
+   Boundary").
 #}
 {#
    The head is built as a value rather than as two template blocks. A
@@ -47,7 +53,8 @@
 #}
 {%- import '_macros/sce_map_marker.jinja2' as sce_map -%}
 {%- if module_path -%}
-{%- set head = "#[path = " ~ module_path ~ "]\n" -%}
+{%- set marker = sce_map.source_marker(marker_loc, "rust", symbol_state=marker_state, symbol_artifact=marker_artifact) | trim -%}
+{%- set head = (marker ~ "\n" if marker else "") ~ "#[path = " ~ module_path ~ "]\n" -%}
 {%- else -%}
 {%- set head = sce_map.source_marker(model.source_location, "rust", module_level=true, symbol_artifact=sce_artifact.machine) ~ "\n\n" -%}
 {%- endif -%}

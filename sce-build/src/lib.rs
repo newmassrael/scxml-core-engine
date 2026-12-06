@@ -1844,13 +1844,21 @@ fn compile_scxml_configured(
             std::fs::write(&path, generator::with_trailing_newline(code).as_ref())
                 .unwrap_or_else(|e| panic!("Cannot write {}: {e}", path.display()));
         }
-        let out_path = Path::new(&out_dir).join(format!("{stem}_sm.rs"));
+        let machine_file = format!("{stem}_sm.rs");
+        let out_path = Path::new(&out_dir).join(&machine_file);
+        // The machine's text, whose own marker its declaration carries.
+        let machine = output
+            .files
+            .iter()
+            .find(|(filename, _)| *filename == machine_file)
+            .map(|(_, code)| code.as_str())
+            .unwrap_or_default();
 
         // The consumption route, written beside the artifact because
         // `build.rs` is the only place that knows `OUT_DIR` as a value.
         // See this function's documentation for what it is for.
         let include_path = Path::new(&out_dir).join(format!("{stem}_sm.include.rs"));
-        let shim = generator::generate_rust_include_shim(&template_dir, &stem, &out_path)
+        let shim = generator::generate_rust_include_shim(&template_dir, &stem, &out_path, machine)
             .unwrap_or_else(|e| panic!("Cannot render the include shim for {stem}: {e}"));
         std::fs::write(
             &include_path,

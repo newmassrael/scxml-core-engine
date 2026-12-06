@@ -238,6 +238,11 @@ struct PendingTree {
     /// the run writes ([`GenerateReport::machine`]), handed over beside
     /// [`Self::requires`].
     machine: Option<String>,
+    /// In an `--assert-unchanged` run, the manifest a run that writes would
+    /// print ([`emit_generate_manifest`]), held until the run is judged:
+    /// printed when nothing differs, and dropped when the run fails, whose
+    /// stdout is empty (SCE_ERROR_CONTRACT.md §10.2).
+    manifest: Vec<String>,
 }
 
 /// One generation a `--plan-children` run planned beside the run's own: the
@@ -261,6 +266,7 @@ impl PendingTree {
             generations: Vec::new(),
             requires: BTreeSet::new(),
             machine: None,
+            manifest: Vec::new(),
         }
     }
 
@@ -535,7 +541,12 @@ fn finish_generated_output() {
         }
         paths.push(path.display().to_string());
     }
+    // A run that passed answers as a run that writes would have; one that
+    // failed leaves stdout empty, its answer the record below.
     if paths.is_empty() {
+        for line in &tree.manifest {
+            out_line(line);
+        }
         return;
     }
     cli_exit(CliError::GeneratedOutputChanged {
@@ -1819,17 +1830,19 @@ fn emit_generate_manifest(report: &GenerateReport) {
         tree.machine.clone_from(&report.machine);
         return;
     }
-    outln!(
-        "{}",
-        build_manifest(
-            report,
-            ManifestKind::Generate,
-            None,
-            report.target_language,
-            &crate::forge::page::EN,
-        )
-        .to_line()
-    );
+    let manifest = build_manifest(
+        report,
+        ManifestKind::Generate,
+        None,
+        report.target_language,
+        &crate::forge::page::EN,
+    )
+    .to_line();
+    if output_mode() == OutputMode::AssertUnchanged {
+        pending_tree().manifest.push(manifest);
+        return;
+    }
+    out_line(&manifest);
 }
 
 // ── CLI Definition ──────────────────────────────────────────────
@@ -1843,11 +1856,18 @@ fn emit_generate_manifest(report: &GenerateReport) {
 /// attribution has to be recorded by hand, which drifts. It is the value
 /// every wire surface carries as `generator`, and `unavailable` when the
 /// build could not read its sources (vendored crate, release tarball).
+///
+/// The second line is the interface version of this command line
+/// (docs/adr/0111, D6), `interface <N>`, which a build outside this
+/// repository reads before it runs the program and refuses when it does not
+/// know it. The line is spelled by `sce-codegen-build`, the client that
+/// reads it, so the program and its client state one number.
 const VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (",
     env!("SCE_GENERATOR_SOURCE_DIGEST"),
-    ")"
+    ")\n",
+    sce_codegen_build::interface_line!()
 );
 
 #[derive(Parser)]
@@ -1892,7 +1912,12 @@ struct Cli {
     /// Accepted by `generate`, `orchestrate`, `generate-w3c`,
     /// `generate-conformance` and `diagram`. `generate-w3c --clean` and
     /// `--list` refuse it, since they generate nothing.
-    #[arg(long, global = true)]
+    ///
+    /// Also spelled `--check` (docs/adr/0111, D6). The answer is the exit
+    /// status, as `diff`'s is: 0 when the files are as the run leaves them,
+    /// 1 with `forge/generated-output-changed` naming each file that is not,
+    /// and the run's own status when the run is refused.
+    #[arg(long, global = true, visible_alias = "check")]
     assert_unchanged: bool,
 
     /// Write nothing: run the whole generation in memory, and print the path
@@ -2583,6 +2608,26 @@ struct GenerateArgs {
         conflicts_with_all = ["as_child", "parent_stem", "emit_ast", "deploy"]
     )]
     with_imports: bool,
+    /// The form the files are written in (docs/adr/0111, D6). `module`, the
+    /// default, writes the files of a module tree a crate holds in its
+    /// sources. `include`, Rust only, writes what a build places outside the
+    /// crate that compiles it (Cargo's `OUT_DIR`): each unit's file, and
+    /// beside it `<unit>.include.rs`, which declares the unit by its absolute
+    /// path for the crate to `include!`; no tests and no `mod.rs`. The unit's
+    /// file is written whole, its inner attributes with it, since it is read
+    /// as a module file and never through `include!` itself.
+    #[arg(long, value_enum, default_value_t = EmitForm::Module, value_name = "FORM")]
+    emit: EmitForm,
+}
+
+/// The form `generate` writes its files in (`--emit`, docs/adr/0111, D6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum EmitForm {
+    /// The files of a module tree a crate holds in its sources.
+    Module,
+    /// The files a build places outside the crate that compiles them, each
+    /// unit declared for `include!` by its absolute path (Rust only).
+    Include,
 }
 
 /// `--registry`'s long help, formatted from the constant the loader
@@ -3156,6 +3201,27 @@ enum Commands {
     /// it, which makes "is this system valid?" cost a tree of artifacts;
     /// the document-set route answers it and writes nothing.
     Check(Box<CheckArgs>),
+    /// Check documents against the grammar and generate nothing
+    /// (docs/adr/0111, D6).
+    ///
+    /// Each document is read as `generate` reads it: its `<xi:include>` and
+    /// `<sce:use>` fragments expanded, validated against the schema of its
+    /// kind and parsed, a forge document with every document it imports. A
+    /// document that is refused is refused as `generate` refuses it, with
+    /// the same diagnostic and exit status, and the documents after it are
+    /// not read; when none is, nothing is written and the run exits 0.
+    ///
+    /// The grammar alone: whether a backend can lower what a document
+    /// writes is `check`'s question, which asks the backends.
+    Validate {
+        /// The documents, each a path.
+        #[arg(required = true, value_name = "DOCUMENT")]
+        documents: Vec<String>,
+        /// Directories searched for `<xi:include>` and `<sce:use>`
+        /// fragments by name, as `generate --include-dir` searches them.
+        #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
+        include_dir: Vec<String>,
+    },
     /// Multi-doc generate with cross-doc registry — wires
     /// `validate_on_sample_link_references` into production
     /// (SCE Protocol-Synthesis RFC §synth-5-D).
@@ -5143,6 +5209,10 @@ pub fn main() {
     match cli.command {
         Commands::Generate(args) => run_generate(*args, error_format),
         Commands::Check(args) => cmd_check(*args, error_format),
+        Commands::Validate {
+            documents,
+            include_dir,
+        } => cmd_validate(&documents, &include_dir, error_format),
         Commands::Orchestrate(args) => cmd_orchestrate(*args, error_format),
         Commands::GenerateW3c(args) => cmd_generate_w3c(*args),
         Commands::ReadMetadata { metadata_file } => cmd_read_metadata(&metadata_file),
@@ -5616,6 +5686,7 @@ fn assert_unchanged_refusal(command: &Commands) -> Option<String> {
         | Commands::ExportTtcn3 { .. }
         | Commands::Surface { .. } => None,
         Commands::Check(_)
+        | Commands::Validate { .. }
         | Commands::ReadMetadata { .. }
         | Commands::Manifest { .. }
         | Commands::Requirements { .. }
@@ -7820,6 +7891,22 @@ fn parse_platform_class(text: &str) -> Result<crate::mesh::deploy::PlatformClass
 
 fn run_generate(args: GenerateArgs, error_format: ErrorFormat) {
     let _identifiers = identifiers_of(args.deploy.as_deref());
+    // docs/adr/0111, D6: the include form is a form of Rust's units, which a
+    // crate declares by `#[path]`; no other language has one.
+    if args.emit == EmitForm::Include
+        && !matches!(
+            parse_served_language(LanguageRoute::Generate, &args.language),
+            Language::Rust
+        )
+    {
+        cli_exit(CliError::Usage {
+            detail: format!(
+                "--emit include writes the declarations a Rust crate includes, and this run \
+                 generates {}, which is written in its one form, --emit module",
+                args.language
+            ),
+        });
+    }
     if args.with_imports {
         if args.children {
             cli_exit(CliError::Usage {
@@ -8682,6 +8769,7 @@ fn cmd_generate(
         include_dir,
         externs,
         timings,
+        emit,
         // Decided by `run_generate`, which calls this once per document.
         with_imports: _,
         children: _,
@@ -8963,6 +9051,7 @@ fn cmd_generate(
                     report.runtime_requires.extend(output.requires);
                     let formatting = crate::timings::phase("format");
                     let files = maybe_format_files(output.files, &cpp_formatter);
+                    let files = in_emit_form(files, emit, Path::new(output_dir), &[]);
                     drop(formatting);
                     let writing = crate::timings::phase("write");
                     let out = Path::new(output_dir);
@@ -9320,6 +9409,7 @@ fn cmd_generate(
             }
         };
 
+        let stubs = in_emit_form(stubs, emit, out, &[input_stem]);
         for (filename, content) in &stubs {
             let path = out.join(filename);
             write_drift_aware(&path, content, &drift_ctx);
@@ -9751,6 +9841,7 @@ fn cmd_generate(
 
         let formatting = crate::timings::phase("format");
         let files = maybe_format_files(output.files, &cpp_formatter);
+        let files = in_emit_form(files, emit, out_path, &[model.name.as_str()]);
         drop(formatting);
         pending.extend(
             files
@@ -9801,6 +9892,8 @@ fn cmd_generate(
             artifact_deps.extend(output.deps);
             report.runtime_requires.extend(output.requires);
             let child_files = maybe_format_files(output.files, &cpp_formatter);
+            let child_files =
+                in_emit_form(child_files, emit, out_path, &[child.model.name.as_str()]);
             pending.extend(
                 child_files
                     .into_iter()
@@ -9925,6 +10018,7 @@ fn cmd_generate(
                 artifact_deps.extend(result.output.deps);
                 report.runtime_requires.extend(result.output.requires);
                 let mesh_files = maybe_format_files(result.output.files, &cpp_formatter);
+                let mesh_files = in_emit_form(mesh_files, emit, out_path, &[]);
                 pending.extend(
                     mesh_files
                         .into_iter()
@@ -15763,6 +15857,72 @@ fn cmd_provenance_roster() {
     }
 }
 
+// ── Subcommand: validate ────────────────────────────────────────
+//
+// The grammar alone (docs/adr/0111, D6): the read `generate` makes of a
+// document before any backend is asked, and nothing after it.
+
+fn cmd_validate(documents: &[String], include_dirs: &[String], error_format: ErrorFormat) {
+    let include_dirs: Vec<PathBuf> = include_dirs.iter().map(PathBuf::from).collect();
+    for document in documents.iter().map(String::as_str) {
+        let content = fs::read_to_string(document).unwrap_or_else(|e| {
+            error_format.emit_and_exit(
+                &CliError::ReadInput {
+                    path: document.to_string(),
+                    source: e,
+                },
+                "",
+            )
+        });
+        match crate::classify_document(&content) {
+            crate::Pipeline::Forge => {
+                let doc_label = crate::DocumentLabel::for_input_path(document);
+                let base_dir = Path::new(document)
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."));
+                // Expanded first, as `generate` and `check` expand it, so a
+                // refusal of the expanded text is placed where it was written.
+                let positions = match crate::parser::expand_preprocessors(
+                    &content,
+                    document,
+                    Some(base_dir),
+                    &include_dirs,
+                ) {
+                    Ok((expanded, map, _deps)) => {
+                        crate::model::AuthoredPositions::new(document, expanded, map)
+                    }
+                    Err(e) => error_format.emit_forge_and_exit(&e),
+                };
+                match crate::forge::parser::parse_forge_with_imports(&positions.expanded, doc_label)
+                {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        error_format.emit_forge_and_exit(&crate::forge::error::Located::new(
+                            crate::forge::error::ValidationError::WrongPipeline {
+                                kind: crate::forge::model::ForgeKind::Statechart,
+                                pipeline: crate::Pipeline::Forge,
+                            }
+                            .into(),
+                            doc_label.diagnostic_label,
+                            None,
+                            None,
+                        ));
+                    }
+                    Err(e) => error_format.emit_forge_and_exit(&positions.authored(e)),
+                }
+            }
+            crate::Pipeline::Scxml => {
+                if let Err(e) = SCXMLParser::new()
+                    .with_include_dirs(include_dirs.clone())
+                    .parse_file(document)
+                {
+                    error_format.emit_and_exit(&e, "");
+                }
+            }
+        }
+    }
+}
+
 fn cmd_expand(scxml_path: &str, include_dirs: &[String]) {
     let content = fs::read_to_string(scxml_path).unwrap_or_else(|e| {
         cli_exit(CliError::ReadInput {
@@ -18858,6 +19018,78 @@ fn maybe_format_files(
             detail: failure.detail,
         })
     })
+}
+
+/// The files of one write of a run in the form `--emit` asks (docs/adr/0111,
+/// D6), `out` the directory they are written into and `machines` the
+/// statecharts whose machines they hold.
+///
+/// The module form is the files as generated. The include form is for a tree
+/// a build writes outside the crate that compiles it (Cargo's `OUT_DIR`): it
+/// leaves out what a module tree holds for the crate's own sources, a
+/// `mod.rs` and a unit's tests (`<unit>_test.rs` beside `<unit>.rs`), and
+/// writes beside each unit's file `<unit>.include.rs`, which declares the
+/// unit by its absolute path for the crate to `include!`. A machine,
+/// `<machine>_sm.rs`, is declared as `compile_scxml` declares one
+/// ([`crate::generator::generate_rust_include_shim`]), and every other unit
+/// as its module ([`crate::generator::generate_rust_module_shim`]). Each
+/// declaration carries the `SCE-MAP:` marker of the unit it declares, as every
+/// file written under a drift header carries one. A file that is no Rust unit
+/// is written as it is.
+fn in_emit_form(
+    files: Vec<(String, String)>,
+    emit: EmitForm,
+    out: &Path,
+    machines: &[&str],
+) -> Vec<(String, String)> {
+    if emit == EmitForm::Module {
+        return files;
+    }
+    let units: BTreeSet<String> = files
+        .iter()
+        .filter_map(|(name, _)| name.strip_suffix(".rs").map(str::to_string))
+        .collect();
+    let template_dir = template_dir_for(Language::Rust);
+    let mut emitted = Vec::with_capacity(files.len() * 2);
+    for (name, code) in files {
+        let Some(unit) = name.strip_suffix(".rs").map(str::to_string) else {
+            emitted.push((name, code));
+            continue;
+        };
+        let module = Path::new(&unit)
+            .file_name()
+            .and_then(|module| module.to_str())
+            .unwrap_or(&unit)
+            .to_string();
+        let tests_of_a_unit = unit
+            .strip_suffix("_test")
+            .is_some_and(|tested| units.contains(tested));
+        if module == "mod" || tests_of_a_unit {
+            continue;
+        }
+        let module_file = plain_absolute(&out.join(&name));
+        let machine = machines
+            .iter()
+            .find(|machine| module.strip_suffix("_sm") == Some(**machine));
+        let shim = match machine {
+            Some(machine) => crate::generator::generate_rust_include_shim(
+                &template_dir,
+                machine,
+                &module_file,
+                &code,
+            ),
+            None => crate::generator::generate_rust_module_shim(
+                &template_dir,
+                &module,
+                &module_file,
+                &code,
+            ),
+        }
+        .unwrap_or_else(|e| current_error_format().emit_and_exit(&ForgeError::from(e), ""));
+        emitted.push((name, code));
+        emitted.push((format!("{unit}.include.rs"), shim));
+    }
+    emitted
 }
 
 /// Write file only if content differs (preserves timestamps).

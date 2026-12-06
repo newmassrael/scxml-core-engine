@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+// Another repository builds through the `sce-codegen` command line
+// (docs/adr/0111, D6), and every part of that interface is asked of the
+// program itself here:
+//   - `--version` states the interface version `sce-codegen-build` knows;
+//   - `validate` reads a document as `generate` reads it and writes nothing;
+//   - `--emit include` writes each unit with its declaration beside it, and
+//     leaves out what a module tree holds for a crate's own sources;
+//   - `--check` answers 1 for a changed tree with stdout empty, 0 for one the
+//     run leaves as it is, and writes nothing either way;
+//   - `sce-codegen-build` runs this program as a build script would.
+
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use sce_codegen_build::{
+    judge_interface, Checked, Generation, Generator, Version, DEFAULT_DIRECTORY, INTERFACE_VERSION,
+};
+
+fn codegen() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// A codec of this repository's forge fixtures, which `generate` writes as a
+/// Rust unit.
+fn codec() -> PathBuf {
+    repo_root().join("tests/forge/resources/codec_simple_frame.scxml")
+}
+
+/// A directory of the target's own, removed when the test ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(label: &str) -> Self {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a scratch directory");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const DOOR: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" version=\"1.0\" name=\"door\" initial=\"closed\">\n\
+  <state id=\"closed\"><transition event=\"open\" target=\"opened\"/></state>\n\
+  <state id=\"opened\"><transition event=\"close\" target=\"closed\"/></state>\n\
+</scxml>\n";
+
+const MALFORMED: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" version=\"1.0\" name=\"bad\" initial=\"s0\">\n\
+  <state id=\"s0\"><transition event=\"go\" target=\"s1\"\n\
+</scxml>\n";
+
+/// `sce-codegen --error-format json <args>`, run from the repository's root.
+fn run<S: AsRef<OsStr>>(args: &[S]) -> Output {
+    Command::new(codegen())
+        .args(["--error-format", "json"])
+        .args(args)
+        .current_dir(repo_root())
+        .output()
+        .expect("run sce-codegen")
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// The code of the first diagnostic record the run wrote.
+fn first_code(output: &Output) -> String {
+    stderr(output)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find_map(|record| record["code"].as_str().map(str::to_string))
+        .unwrap_or_else(|| panic!("no diagnostic record: {}", stderr(output)))
+}
+
+/// The files a `--plan` run names, by their names in `dir`.
+fn planned(args: &[&str], dir: &Path) -> BTreeSet<String> {
+    let mut line: Vec<String> = vec!["--plan".to_string()];
+    line.extend(args.iter().map(|arg| arg.to_string()));
+    line.extend(["--output-dir".to_string(), dir.display().to_string()]);
+    let plan = run(&line);
+    assert!(plan.status.success(), "the plan failed: {}", stderr(&plan));
+    String::from_utf8_lossy(&plan.stdout)
+        .lines()
+        .filter(|line| !line.is_empty() && !line.contains('\t'))
+        .map(|line| {
+            Path::new(line)
+                .strip_prefix(dir)
+                .unwrap_or_else(|_| panic!("{line} is planned outside {}", dir.display()))
+                .display()
+                .to_string()
+        })
+        .collect()
+}
+
+/// The version states the interface version on a line of its own, and it is
+/// the one `sce-codegen-build` knows: the client takes this program.
+#[test]
+fn the_version_states_the_interface_the_build_crate_knows() {
+    let output = run(&["--version"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let version = Version::parse(&String::from_utf8_lossy(&output.stdout));
+    assert!(
+        version.revision.starts_with(env!("CARGO_PKG_VERSION")),
+        "{version:?}"
+    );
+    assert_eq!(version.interface, Some(INTERFACE_VERSION), "{version:?}");
+    assert_eq!(
+        judge_interface(&codegen(), &version).ok(),
+        Some(INTERFACE_VERSION)
+    );
+}
+
+/// `validate` takes a statechart and a forge document as `generate` reads
+/// them and writes nothing; a malformed document is refused as `generate`
+/// refuses it, wherever it stands among the documents named.
+#[test]
+fn validate_reads_each_document_and_writes_nothing() {
+    let scratch = Scratch::new("validate");
+    let door = scratch.path().join("door.scxml");
+    let malformed = scratch.path().join("malformed.scxml");
+    fs::write(&door, DOOR).expect("write the statechart");
+    fs::write(&malformed, MALFORMED).expect("write the malformed document");
+
+    let valid = run(&[
+        OsString::from("validate"),
+        door.clone().into_os_string(),
+        codec().into_os_string(),
+    ]);
+    assert_eq!(valid.status.code(), Some(0), "{}", stderr(&valid));
+    assert!(valid.stdout.is_empty(), "validate wrote to stdout");
+    let entries: BTreeSet<String> = fs::read_dir(scratch.path())
+        .expect("list the scratch directory")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        BTreeSet::from(["door.scxml".to_string(), "malformed.scxml".to_string()]),
+        "validate wrote beside its documents"
+    );
+
+    let refused = run(&[
+        OsString::from("validate"),
+        door.clone().into_os_string(),
+        malformed.clone().into_os_string(),
+    ]);
+    assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
+    assert!(
+        first_code(&refused).starts_with("xml/"),
+        "{}",
+        stderr(&refused)
+    );
+}
+
+/// The include form plans the module form's files less the ones a module
+/// tree holds for a crate's own sources (a `mod.rs`, a unit's tests), and a
+/// declaration beside each unit; the declaration of a machine names its file
+/// by its absolute path. Another language has no include form.
+#[test]
+fn the_include_form_declares_each_unit_and_leaves_out_its_tests() {
+    let scratch = Scratch::new("include-form");
+    let codec = codec().display().to_string();
+    let out = scratch.path().join("out");
+
+    let module = planned(&["generate", &codec, "-l", "rust"], &out);
+    let include = planned(
+        &["generate", &codec, "-l", "rust", "--emit", "include"],
+        &out,
+    );
+    let units: BTreeSet<String> = module
+        .iter()
+        .filter_map(|file| file.strip_suffix(".rs").map(str::to_string))
+        .collect();
+    let mut expected: BTreeSet<String> = BTreeSet::new();
+    for file in &module {
+        let Some(unit) = file.strip_suffix(".rs") else {
+            expected.insert(file.clone());
+            continue;
+        };
+        let tests = unit
+            .strip_suffix("_test")
+            .is_some_and(|tested| units.contains(tested));
+        if unit == "mod" || tests {
+            continue;
+        }
+        expected.insert(file.clone());
+        expected.insert(format!("{unit}.include.rs"));
+    }
+    assert!(
+        expected.iter().any(|file| file.ends_with(".include.rs")),
+        "the codec plans no Rust unit: {module:?}"
+    );
+    assert_eq!(include, expected, "module form: {module:?}");
+
+    // A machine's declaration, written: the file by its absolute path, read
+    // as a module and its items re-exported, as `compile_scxml` declares one.
+    let door = scratch.path().join("door.scxml");
+    fs::write(&door, DOOR).expect("write the statechart");
+    let written = run(&[
+        OsString::from("generate"),
+        door.clone().into_os_string(),
+        "-l".into(),
+        "rust".into(),
+        "--emit".into(),
+        "include".into(),
+        "--output-dir".into(),
+        out.clone().into_os_string(),
+    ]);
+    assert!(written.status.success(), "{}", stderr(&written));
+    let declaration =
+        fs::read_to_string(out.join("door_sm.include.rs")).expect("the machine's declaration");
+    let machine = out.join("door_sm.rs");
+    assert!(machine.is_file(), "the machine is not written");
+    assert!(
+        declaration.contains(&format!("#[path = {:?}]", machine.to_string_lossy())),
+        "{declaration}"
+    );
+    assert!(declaration.contains("mod door_sm;"), "{declaration}");
+    assert!(declaration.contains("pub use door_sm::*;"), "{declaration}");
+    assert!(
+        !declaration
+            .lines()
+            .any(|line| line.trim_start().starts_with("#!")),
+        "an include! cannot take an inner attribute: {declaration}"
+    );
+    // Generated code carries a marker, and the declaration's is the one the
+    // machine states for itself.
+    let marker_of = |text: &str| {
+        text.lines()
+            .find(|line| line.starts_with("// SCE-MAP: "))
+            .map(str::to_string)
+    };
+    let machine_text = fs::read_to_string(&machine).expect("the machine");
+    assert!(marker_of(&machine_text).is_some(), "{machine_text}");
+    assert_eq!(
+        marker_of(&declaration),
+        marker_of(&machine_text),
+        "{declaration}"
+    );
+
+    let out_text = out.display().to_string();
+    let refused = run(&[
+        "generate",
+        codec.as_str(),
+        "-l",
+        "cpp",
+        "--emit",
+        "include",
+        "--output-dir",
+        out_text.as_str(),
+    ]);
+    assert_eq!(refused.status.code(), Some(20), "{}", stderr(&refused));
+    assert_eq!(first_code(&refused), "cli/usage", "{}", stderr(&refused));
+}
+
+/// `--check` over the tree the same run wrote answers 0 with the manifest a
+/// writing run prints; over a tree with a file edited it answers 1, names the
+/// change, leaves stdout empty and the edit in place.
+#[test]
+fn a_check_answers_one_for_a_changed_tree_and_writes_nothing() {
+    let scratch = Scratch::new("check");
+    let door = scratch.path().join("door.scxml");
+    fs::write(&door, DOOR).expect("write the statechart");
+    let out = scratch.path().join("out");
+    let generate = |mode: &[&str]| {
+        let mut line: Vec<OsString> = mode.iter().map(OsString::from).collect();
+        line.extend([
+            "generate".into(),
+            door.clone().into_os_string(),
+            "-l".into(),
+            "rust".into(),
+            "--output-dir".into(),
+            out.clone().into_os_string(),
+        ]);
+        run(&line)
+    };
+    let written = generate(&[]);
+    assert!(written.status.success(), "{}", stderr(&written));
+
+    let unchanged = generate(&["--check"]);
+    assert_eq!(unchanged.status.code(), Some(0), "{}", stderr(&unchanged));
+    assert!(
+        !unchanged.stdout.is_empty(),
+        "a check that passed prints the manifest a writing run prints"
+    );
+
+    let machine = out.join("door_sm.rs");
+    let mut edited = fs::read_to_string(&machine).expect("read the machine");
+    edited.push_str("// edited by hand\n");
+    fs::write(&machine, &edited).expect("edit the machine");
+    let changed = generate(&["--check"]);
+    assert_eq!(changed.status.code(), Some(1), "{}", stderr(&changed));
+    assert_eq!(
+        first_code(&changed),
+        "forge/generated-output-changed",
+        "{}",
+        stderr(&changed)
+    );
+    assert!(
+        changed.stdout.is_empty(),
+        "a check that failed printed to stdout: {}",
+        String::from_utf8_lossy(&changed.stdout)
+    );
+    assert_eq!(
+        fs::read_to_string(&machine).expect("reread the machine"),
+        edited,
+        "the check wrote over the edit it reported"
+    );
+}
+
+/// The build crate runs this program as a consumer's build script would: it
+/// takes its interface, plans and makes the run into `OUT_DIR`, lists what
+/// the run read beside it, declares the machine it placed, and checks the
+/// tree it made.
+#[test]
+fn the_build_crate_runs_this_program_as_a_build_script_would() {
+    let scratch = Scratch::new("build-crate");
+    let door = scratch.path().join("door.scxml");
+    fs::write(&door, DOOR).expect("write the statechart");
+    let out_dir = scratch.path().join("out");
+    fs::create_dir_all(&out_dir).expect("an OUT_DIR");
+
+    let generator = Generator::at(codegen()).expect("this program's interface is known");
+    assert_eq!(generator.interface(), INTERFACE_VERSION);
+    let generation = Generation::new().document(&door);
+    let built = generation
+        .build_with(&generator, &out_dir)
+        .expect("the run is built");
+    let output_dir = out_dir.join(DEFAULT_DIRECTORY);
+    assert_eq!(built.output_dir, output_dir);
+    for file in &built.files {
+        assert!(
+            file.is_file(),
+            "{} is planned and not written",
+            file.display()
+        );
+        assert!(
+            !file.to_string_lossy().ends_with("_test.rs"),
+            "a build declares no tests: {}",
+            file.display()
+        );
+    }
+    let modules: Vec<(String, PathBuf)> = built
+        .modules()
+        .into_iter()
+        .map(|module| (module.name, module.path))
+        .collect();
+    assert!(
+        modules.contains(&("door_sm".to_string(), output_dir.join("door_sm.rs"))),
+        "{modules:?}"
+    );
+
+    let reads: Vec<PathBuf> = fs::read_dir(&out_dir)
+        .expect("list OUT_DIR")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "reads")
+        })
+        .collect();
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    let listed = fs::read_to_string(&reads[0]).expect("read the list");
+    let document = fs::canonicalize(&door).expect("the document");
+    assert!(
+        listed
+            .lines()
+            .any(|line| fs::canonicalize(line).is_ok_and(|read| read == document)),
+        "the run's reads do not list its document: {listed}"
+    );
+
+    assert_eq!(
+        generation.check(&generator, &output_dir).ok(),
+        Some(Checked::Unchanged)
+    );
+    let machine = output_dir.join("door_sm.rs");
+    let mut edited = fs::read_to_string(&machine).expect("read the machine");
+    edited.push_str("// edited by hand\n");
+    fs::write(&machine, edited).expect("edit the machine");
+    assert!(matches!(
+        generation.check(&generator, &output_dir),
+        Ok(Checked::Changed(_))
+    ));
+}

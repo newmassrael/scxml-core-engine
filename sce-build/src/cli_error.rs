@@ -33,10 +33,12 @@ use crate::forge::diagnostic::{
 /// over-fitting — the user-visible distinctions (unknown language
 /// vs missing file) aren't pipeline stages in the forge/mesh sense.
 ///
-/// [`CliError::QueryNoMatch`] is the one exception, and it is an
-/// exception about what happened rather than about how loudly to
-/// complain: nothing failed there, so collapsing it into the
-/// driver-failure status would erase the distinction a shell consumer
+/// [`CliError::QueryNoMatch`] and [`CliError::GeneratedOutputChanged`]
+/// are the exceptions, and they are exceptions about what happened rather
+/// than about how loudly to complain: nothing failed there — a query
+/// matched nothing, a check (`--check`, `--assert-unchanged`) found the
+/// files on disk not as the run leaves them — so collapsing either into
+/// the driver-failure status would erase the distinction a shell consumer
 /// branches on. `SCE_ERROR_CONTRACT.md` §6 registers both statuses.
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
@@ -475,12 +477,22 @@ impl CliError {
     /// subcommands document this so a build gate can assert symbol
     /// presence without parsing JSON.
     pub const EXIT_QUERY_NO_MATCH: i32 = 1;
+
+    /// Exit status for a check that ran and found the files on disk not as
+    /// the run leaves them (`--check`, docs/adr/0111, D6).
+    ///
+    /// The answer of `diff` and `rustfmt --check`: the inputs were read and
+    /// the answer is no. Separate from [`CliError::EXIT_CODE`] so a build
+    /// that checks its committed output tells a changed file (1) from a run
+    /// that could not be made (20) by the status alone.
+    pub const EXIT_OUTPUT_CHANGED: i32 = 1;
 }
 
 impl ToDiagnostics for CliError {
     fn exit_code(&self) -> i32 {
         match self {
             CliError::QueryNoMatch { .. } => Self::EXIT_QUERY_NO_MATCH,
+            CliError::GeneratedOutputChanged { .. } => Self::EXIT_OUTPUT_CHANGED,
             _ => Self::EXIT_CODE,
         }
     }

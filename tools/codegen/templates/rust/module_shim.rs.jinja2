@@ -1,0 +1,26 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#-
+   The declaration `generate --emit include` writes beside a generated Rust
+   unit that is no statechart's machine (docs/adr/0111, D6). A machine is
+   declared by `module_index.rs.jinja2`, which re-exports its items; a unit
+   is declared as its module, so two units that name an item alike stay apart
+   where a consumer includes both.
+
+   `module_path` is a Rust string literal naming the unit's file absolutely,
+   for the reason `module_index.rs.jinja2` gives: `#[path]` takes a literal,
+   and the build that writes into `OUT_DIR` is the one place that knows that
+   directory as a value. Every line is an item or an outer attribute, so
+   `include!` takes the file, and the unit is read as a module file, where
+   its inner attributes are legal.
+
+   The declaration carries the marker of the unit it declares, in the item
+   form `module_index.rs.jinja2` gives the reason for, at the location the
+   unit's file states for itself (`marker_loc`, `marker_state`,
+   `marker_artifact`).
+-#}
+{%- import '_macros/sce_map_marker.jinja2' as sce_map -%}
+{%- set marker = sce_map.source_marker(marker_loc, "rust", symbol_state=marker_state, symbol_artifact=marker_artifact) | trim -%}
+{%- set head = (marker ~ "\n" if marker else "") ~ "#[path = " ~ module_path ~ "]\n" -%}
+// GENERATED -- DO NOT EDIT (sce-codegen)
+{{ head }}pub mod {{ module_name }};

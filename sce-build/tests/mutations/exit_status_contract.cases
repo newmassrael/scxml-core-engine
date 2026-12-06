@@ -60,6 +60,12 @@ edit("sce-build/src/cli_error.rs",
      "")
 PY
 
+mutation_case "a check that found a change collapses into the CLI-boundary status" <<'PY'
+edit("sce-build/src/cli_error.rs",
+     "            CliError::GeneratedOutputChanged { .. } => Self::EXIT_OUTPUT_CHANGED,\n",
+     "")
+PY
+
 mutation_case "a query miss stops carrying a record" <<'PY'
 edit("sce-build/src/cli/mod.rs",
      """    let Some(entry) = map.symbols.get(symbol) else {

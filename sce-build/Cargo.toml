@@ -104,6 +104,10 @@ prost = "0.13"
 toml = "0.8"
 # CLI argument parsing (for sce-codegen binary)
 clap = { version = "4", features = ["derive"], optional = true }
+# The interface version `sce-codegen --version` states (docs/adr/0111, D6), written once in
+# the crate that reads it, so the program and its build-script client state one number. It
+# depends on nothing, and only the `cli` feature takes it.
+sce-codegen-build = { path = "../sce-codegen-build", optional = true }
 # ELF symbol-table reader for `addr2sce --pc` / `--hardfault`
 # (SCE Protocol-Synthesis RFC §synth-5-O). The spec's
 # resolution contract is PC -> function symbol -> sourcemap; the
@@ -165,7 +169,7 @@ sha2 = { workspace = true }
 # success as a validating one.
 default = ["xsd", "swift-reader"]
 xsd = ["libxml"]
-cli = ["clap", "object"]
+cli = ["clap", "object", "sce-codegen-build"]
 # The Swift output for every build of a product line (ADR 0057 §10).
 swift-reader = ["tree-sitter", "tree-sitter-swift"]
 # The client of the fleet's REAPI action cache (`action::store::RemoteStore`)
@@ -332,6 +336,14 @@ required-features = ["cli"]
 [[test]]
 name = "generation_can_be_planned"
 path = "tests/generation_can_be_planned.rs"
+required-features = ["cli"]
+
+# Another repository's build through the command line (docs/adr/0111, D6): `--version`'s
+# interface, `validate`, `--emit include`, `--check` and the `sce-codegen-build` crate, each
+# asked of `sce-codegen`. It spawns the binary, so it carries the `cli` gate.
+[[test]]
+name = "another_repository_builds_through_the_command_line"
+path = "tests/another_repository_builds_through_the_command_line.rs"
 required-features = ["cli"]
 
 # `--reads` and `plan-batch`, which let a configure keep each plan per

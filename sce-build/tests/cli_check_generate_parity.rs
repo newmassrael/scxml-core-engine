@@ -246,6 +246,16 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
          mirrored",
     ),
     f(
+        "--emit",
+        Reach::Emission,
+        Some(&["--emit", "include"]),
+        "rust",
+        "the form the files are written in (docs/adr/0111, D6): the include \
+         form leaves out a unit's tests and writes a declaration beside each \
+         unit, and what is accepted does not change, so `check` needs no \
+         counterpart",
+    ),
+    f(
         "--emit-ast",
         Reach::Emission,
         Some(&["--emit-ast", "{probe_file}"]),

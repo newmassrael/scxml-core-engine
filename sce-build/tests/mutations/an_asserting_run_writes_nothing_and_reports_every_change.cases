@@ -43,8 +43,8 @@ PY
 
 mutation_case "the findings are dropped and the run passes" <<'PY'
 edit("sce-build/src/cli/mod.rs",
-     "    if paths.is_empty() {\n        return;\n    }\n    cli_exit(CliError::GeneratedOutputChanged {",
-     "    if paths.is_empty() || !paths.is_empty() {\n        return;\n    }\n    cli_exit(CliError::GeneratedOutputChanged {")
+     "    if paths.is_empty() {\n        for line in &tree.manifest {",
+     "    if paths.is_empty() || !paths.is_empty() {\n        for line in &tree.manifest {")
 PY
 
 mutation_case "a command the flag cannot reach runs anyway" <<'PY'

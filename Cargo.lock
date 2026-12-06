@@ -3937,6 +3937,7 @@ dependencies = [
  "quote",
  "regex",
  "roxmltree",
+ "sce-codegen-build",
  "sce-decimal",
  "sce-rust-lua",
  "sce-rust-regexp",

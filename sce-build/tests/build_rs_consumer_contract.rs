@@ -359,10 +359,24 @@ fn the_route_preserves_the_provenance_marker_a_strip_would_delete() {
         "the marker names no source line: {marker}"
     );
 
-    // The shim carries no marker of its own, and must not: an inner
-    // attribute there is exactly what `include!` refuses.
+    // The shim carries the machine's marker, and only in the item form: an
+    // inner attribute there is exactly what `include!` refuses.
     let shim =
         fs::read_to_string(artifacts.join(format!("{STEM}_sm.include.rs"))).expect("read shim");
+    let comment = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("// SCE-MAP: "))
+            .map(str::to_string)
+    };
+    assert!(
+        comment(&machine).is_some(),
+        "the machine carries no SCE-MAP comment"
+    );
+    assert_eq!(
+        comment(&shim),
+        comment(&machine),
+        "the shim does not carry the machine's marker:\n{shim}"
+    );
     assert!(
         !shim.contains("#!["),
         "the shim carries an inner attribute, which is the thing it \
