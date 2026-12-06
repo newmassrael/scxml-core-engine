@@ -17,8 +17,10 @@
 //!    manifest judged whole as the judge of models judges it, and each
 //!    theorem's names held to the definitions of the modules it reads
 //!    ([`super::theorems::declared`]), with a recorded count of obligations;
-//! 3. runs tlapm once for each module, the skeleton's and each module of the
-//!    person's the skeleton reads, at most `--jobs` at once, each process and
+//! 3. runs tlapm once for each module, the skeleton's, each module of the
+//!    person's the skeleton reads and each module of the semantics it reads
+//!    that states a theorem (the equations of the folds of `Iteration`, as
+//!    tlapm reads it), at most `--jobs` at once, each process and
 //!    every back end it starts under the bound of data `--memory` sets, and
 //!    reads the status of every obligation;
 //! 4. refuses any obligation not proved, or a proof left missing or omitted
@@ -68,6 +70,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::discharge::{self, Discharger, Key, KeyInputs, Record, Store};
+use super::document_model::semantics_read_by;
 use super::imports;
 use super::iteration::Reader;
 use super::models::{self, Model, Report};
@@ -928,6 +931,18 @@ fn key_of(
     inputs.key()
 }
 
+/// Whether `module` is a module of the semantics, as tlapm reads it, that
+/// states a theorem: the text of `Iteration` tlapm reads proves the equations
+/// Apalache's definitions state of its folds, which every theorem that reads it
+/// rests on, so a run of a theorem proves them with it.
+fn proves_semantics(library: &Library, module: &str) -> bool {
+    semantics_read_by(Reader::Prover).any(|(name, _)| name == module)
+        && library
+            .read
+            .get(module)
+            .is_some_and(|read| !read.facts.is_empty())
+}
+
 /// Whether a module `module` reads extends or instantiates a standard module
 /// of Apalache's (`toolchain::APALACHE_LIBRARY`) the manifest's directory
 /// does not hold: a run of it is given the pinned Apalache's standard modules,
@@ -1126,7 +1141,9 @@ pub fn check(
                 modules.extend(
                     tla_lex::closure(&theorem.module, &with.read)
                         .into_iter()
-                        .filter(|name| library.beside.contains(name)),
+                        .filter(|name| {
+                            library.beside.contains(name) || proves_semantics(&library, name)
+                        }),
                 );
             }
             let label = |module: &str| {
@@ -2208,6 +2225,29 @@ mod tests {
             &semantics,
             crate::formal::iteration::MODULE
         ));
+    }
+
+    /// The text of `Iteration` tlapm reads states the equations of its folds,
+    /// which a run of a theorem that reads it proves. Turns red if that module
+    /// is not taken for one to prove, or a module of the semantics that states
+    /// no theorem, or a module of the person's, is.
+    #[test]
+    fn the_equations_of_the_folds_are_proved_with_a_theorem_that_reads_them() {
+        let mut library = Library::default();
+        for (module, text) in semantics_read_by(Reader::Prover) {
+            library.add(module, text);
+        }
+        assert!(proves_semantics(&library, crate::formal::iteration::MODULE));
+        assert!(!proves_semantics(&library, "Values"));
+        assert!(!proves_semantics(
+            &library,
+            crate::formal::iteration::DEFINED_MODULE
+        ));
+        library.add(
+            "Lemmas",
+            "---- MODULE Lemmas ----\nTHEOREM Holds == TRUE\n====\n",
+        );
+        assert!(!proves_semantics(&library, "Lemmas"));
     }
 
     /// Turns red if a module whose every obligation was proved is not read

@@ -120,15 +120,25 @@ pub const SEMANTICS_MODULES: [(&str, &str); 9] = [
 
 /// The modules of the semantics as `reader` reads them: each of
 /// [`SEMANTICS_MODULES`], `Iteration` in the text `reader` is given
-/// ([`iteration::text`]).
+/// ([`iteration::text`]), and the definitions of the folds tlapm reads as a
+/// module of their own ([`iteration::DEFINED`]), which a model of TLC holds to
+/// the folds the checkers read (docs/formal/IterationLaws.tla). That module is
+/// no module of the semantics a model extends: it defines the two folds again,
+/// under the names `Iteration` gives them.
 pub fn semantics_read_by(reader: Reader) -> impl Iterator<Item = (&'static str, &'static str)> {
-    SEMANTICS_MODULES.into_iter().map(move |(module, text)| {
-        if module == iteration::MODULE {
-            (module, iteration::text(reader))
-        } else {
-            (module, text)
-        }
-    })
+    SEMANTICS_MODULES
+        .into_iter()
+        .map(move |(module, text)| {
+            if module == iteration::MODULE {
+                (module, iteration::text(reader))
+            } else {
+                (module, text)
+            }
+        })
+        .chain(std::iter::once((
+            iteration::DEFINED_MODULE,
+            iteration::DEFINED,
+        )))
 }
 
 /// The parts of Appendix D, each a constant a model of the semantics takes
@@ -198,10 +208,11 @@ pub const UNIT_VALUE: &str = "U_OF_UNIT";
 pub const DOCUMENT_PREFIX: &str = "Doc";
 
 /// The modules a document's model may not be named as: the semantics, and the
-/// standard modules TLC and Apalache find before any module beside it.
-pub(super) const TAKEN_MODULE_NAMES: [&str; 16] = [
+/// standard modules TLC, Apalache and tlapm find before any module beside it.
+pub(super) const TAKEN_MODULE_NAMES: [&str; 20] = [
     SEMANTICS,
     iteration::MODULE,
+    iteration::DEFINED_MODULE,
     "DocumentTables",
     "Values",
     "Checked",
@@ -216,6 +227,9 @@ pub(super) const TAKEN_MODULE_NAMES: [&str; 16] = [
     "Sequences",
     "FiniteSets",
     "TLC",
+    "NaturalsInduction",
+    "SequenceTheorems",
+    "TLAPS",
 ];
 
 /// The words TLA+ keeps, which no name of a module or a field may be.

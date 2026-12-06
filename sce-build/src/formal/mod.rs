@@ -481,9 +481,12 @@ pub(crate) fn stage_modules(
     // One module of the semantics, `Iteration`, has two texts of one
     // interface, and the reader of the run chooses which is staged: TLC and
     // Apalache read Apalache's own folds, which Apalache unrolls as built-ins
-    // and refuses of a recursive operator, and tlapm reads the same two
-    // definitions copied as core TLA+, since it cannot read Apalache.tla
-    // (docs/adr/0179, "Amended 2026-12-06: the proof side reads core TLA+").
+    // and refuses of a recursive operator, and tlapm reads each defined by a
+    // function defined by recursion over the naturals, since it reads neither
+    // Apalache.tla nor an operator declared RECURSIVE (docs/adr/0179, "Amended
+    // 2026-12-06: the proof side reads core TLA+"). Every run is given those
+    // definitions as a module of their own too, `IterationDefined`, which a
+    // model of TLC holds to the folds the checkers read.
     for (module, text) in carried_modules(reader) {
         std::fs::write(into.join(format!("{module}.tla")), text).map_err(copy_failed)?;
     }
@@ -698,10 +701,11 @@ mod tests {
     }
 
     /// The checkers and the prover are staged one module of the semantics,
-    /// `Iteration`, in a text of their own, and every other module alike.
+    /// `Iteration`, in a text of their own, and every other module alike,
+    /// with the definitions of the prover's folds as a module of their own.
     /// Turns red if the prover is given the text that reads Apalache, the
-    /// checkers the copy Apalache refuses, or another module differs between
-    /// them.
+    /// checkers the text Apalache refuses, another module differs between
+    /// them, or either is not given the definitions the prover reads.
     #[test]
     fn the_prover_is_staged_the_folds_in_core_tla() {
         let sources = WorkDir::new("test-stage-reader").expect("a working directory");
@@ -725,6 +729,15 @@ mod tests {
             if module != iteration::MODULE {
                 assert_eq!(&proved[module], text, "{module}");
             }
+        }
+        for reader in [Reader::Checker, Reader::Prover] {
+            let into = WorkDir::new("test-stage-reader-defined").expect("a working directory");
+            stage_modules(sources.path(), into.path(), &[], reader).expect("staged");
+            let path = into
+                .path()
+                .join(format!("{}.tla", iteration::DEFINED_MODULE));
+            let defined = std::fs::read_to_string(path).expect("the defined folds are staged");
+            assert_eq!(defined, iteration::DEFINED, "{reader:?}");
         }
     }
 

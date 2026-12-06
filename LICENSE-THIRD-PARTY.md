@@ -208,21 +208,6 @@ licensing record, each statement with its basis, is in `docs/SCE_TTCN3_LANE.md` 
 
 ---
 
-## Apalache's folds in the formal judge
-
-The formal judge (`sce-codegen formal`, `sce-build/src/formal/iteration.rs`) carries two definitions of TLA+ copied,
-renamed, from the standard module `Apalache.tla` of Apalache 0.63.0 (https://github.com/apalache-mc/apalache):
-`ApaFoldSeqLeft` and `Repeat`, written `FoldSeqLeft` and `FoldUpTo` in the text of the module `Iteration` the
-judge gives tlapm (docs/adr/0179, "Amended 2026-12-06: the proof side reads core TLA+").
-
-- **License:** Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
-- **Copyright:** Igor Konnov, Jure Kukovec, Informal Systems 2020-2022; Igor Konnov, konnov.phd, 2026
-- **Used in:** the module text the judge writes for tlapm, which carries this attribution and the licence's notice
-
-Apalache itself is not distributed with SCE: `sce-codegen formal install` fetches the pinned release.
-
----
-
 ## Scope
 
 ⚠ **What checks this document, and what does not.**

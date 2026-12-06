@@ -2306,22 +2306,6 @@ fn the_skeleton_is_written_and_nothing_is_proved() {
     assert!(!home.join("discharge").exists(), "nothing was proved");
 }
 
-/// The folds tlapm reads are the pinned Apalache's: each definition the
-/// prover's text of `Iteration` copies reads as Apalache.tla's does, so the
-/// checkers and the prover read one fold. Turns red if the pin moves to an
-/// Apalache whose folds say otherwise, or the copy is edited apart.
-#[test]
-#[ignore = "needs the pinned Apalache's modules: sce-codegen formal install"]
-fn the_folds_the_prover_reads_are_the_pinned_apalaches() {
-    use sce_build::formal::{iteration, toolchain};
-    let pins = toolchain::pinned();
-    let modules = toolchain::admitted_apalache_modules(&pins.apalache)
-        .expect("the pinned Apalache's modules: sce-codegen formal install");
-    let apalache =
-        std::fs::read_to_string(modules.join("Apalache.tla")).expect("the pinned Apalache.tla");
-    assert_eq!(iteration::unlike_apalache(&apalache), Vec::<String>::new());
-}
-
 /// The release of tlapm the pin names, its admitted program, and the
 /// directory of its library, which holds `TLAPS.tla`.
 fn pinned_tlaps() -> (PathBuf, PathBuf) {
