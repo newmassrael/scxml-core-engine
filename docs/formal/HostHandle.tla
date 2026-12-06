@@ -18,7 +18,10 @@
 (* has not ended (StartRun), the check and the latch one word. An end that *)
 (* finds the inbox full is held in its entry and posted when there is      *)
 (* room, before any later end of the entry. A host value dropped without   *)
-(* its end ends the handle too, marked dropped (HostDropHandle).           *)
+(* its end ends the handle too, marked dropped (HostDropHandle). The run's *)
+(* end (RunEnd) ends every handle the machine holds and posts nothing: the *)
+(* machine lets go of every entry, each live value answers ended, and the  *)
+(* ends in the inbox and those held are never taken.                       *)
 (*                                                                         *)
 (* Taken as given:                                                         *)
 (*   HostEndsExplicitly: the host ends every handle by an explicit input;  *)
@@ -219,7 +222,20 @@ FinishRun(e) ==
 \* The host's value dropped without its end: the end is made and marked dropped.
 HostDropHandle(e) == ~HostEndsExplicitly /\ host[e] = "live" /\ HostEnd(e, "dropped")
 
+\* The run ends: the machine lets go of every entry and takes no end again, the
+\* delivery of every entry a holder holds ends, every live value answers ended,
+\* and what the inbox and the entries hold is never taken. A run of an output
+\* in progress finishes as it would.
+RunEnd ==
+    /\ mach' = [x \in Entries |-> FALSE]
+    /\ dlv' = [x \in Entries |-> dlv[x] \/ host[x] # "none" \/ mach[x]]
+    /\ host' = [x \in Entries |-> IF host[x] = "live" THEN "ended" ELSE host[x]]
+    /\ inbox' = <<>>
+    /\ held' = [x \in Entries |-> <<>>]
+    /\ UNCHANGED <<scope, runs, checked, told, late, lost, twice, dropped>>
+
 Next == \/ TakeEnd
+        \/ RunEnd
         \/ \E e \in Entries : \/ Take(e) \/ Release(e) \/ LetGo(e) \/ EndDelivery(e)
                               \/ MachineEnd(e) \/ Flush(e) \/ StartRun(e) \/ Latch(e)
                               \/ FinishRun(e) \/ HostDropHandle(e)
