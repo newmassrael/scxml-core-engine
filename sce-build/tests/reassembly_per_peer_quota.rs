@@ -83,6 +83,7 @@ fn link_model_with_rx_pool(name: &str, rx_pool: &str) -> LinkModel {
         stage_pool: None,
         accept_stage_copy_rate: false,
         tx: Default::default(),
+        instances: Default::default(),
         source_location: None,
     }
 }

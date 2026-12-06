@@ -72,6 +72,7 @@ fn link_model_with_class(name: &str, class: LinkClass) -> LinkModel {
         stage_pool: None,
         accept_stage_copy_rate: false,
         tx: Default::default(),
+        instances: Default::default(),
         source_location: None,
     }
 }

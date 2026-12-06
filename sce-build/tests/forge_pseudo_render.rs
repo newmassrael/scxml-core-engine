@@ -20,8 +20,8 @@ use sce_build::forge::model::{
     DecodedField, DecodedFieldValue, DecodedValue, Direction, Endian, EnumModel, EnumVariant,
     EventSchemaModel, FilterModel, FilterType, FlagDef, FlagInput, FoldBody, ForgeDocument,
     ForgeField, InboxConfig, InterpolationAxis, InterpolationMethod, InterpolationModel, LinkClass,
-    LinkInboundEvent, LinkModel, LinkOutboundEvent, LinkTransmit, LookupEntry, LookupModel,
-    MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PeekByteSpec, PoolSharing,
+    LinkInboundEvent, LinkInstances, LinkModel, LinkOutboundEvent, LinkTransmit, LookupEntry,
+    LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PeekByteSpec, PoolSharing,
     PresentIfPredicate, PresentIfScope, ProcedureAssign, ProcedureDoneParam, ProcedureHelper,
     ProcedureModel, ProcedureSendAction, ProcedureState, ProcedureTransition, RangeRule,
     RateOfChangeRule, ReassemblyConfig, SceType, TestVector, TestVectorValue, ThresholdMonitor,
@@ -1311,6 +1311,7 @@ fn each_mcu_kind_renders_every_field_it_can_carry() {
         stage_pool: Some("sp".to_string()),
         accept_stage_copy_rate: true,
         tx: Default::default(),
+        instances: Default::default(),
         source_location: None,
     };
     assert_eq!(
@@ -1347,6 +1348,10 @@ fn a_batching_link_renders_its_transmit_side_and_reads_back() {
             tx_idle: Some("link.idle".to_string()),
             closed: Some("link.closed".to_string()),
         },
+        instances: LinkInstances {
+            capacity: Some(2),
+            opened: Some("link.opened".to_string()),
+        },
         source_location: None,
     });
     let page = render(&lk).unwrap();
@@ -1354,7 +1359,8 @@ fn a_batching_link_renders_its_transmit_side_and_reads_back() {
         page,
         "link batched class tcp framer frame backpressure drop\n  \
          tx-pool tp\n  headroom 4\n  stages 2\n  tx-room link.room\n  \
-         tx-idle link.idle\n  closed link.closed\n  outbound send encode enc\n"
+         tx-idle link.idle\n  closed link.closed\n  instances 2\n  \
+         opened link.opened\n  outbound send encode enc\n"
     );
     let back = unpseudo::parse(&page).expect("the page reads back");
     assert_eq!(

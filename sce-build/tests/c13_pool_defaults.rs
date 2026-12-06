@@ -39,6 +39,7 @@ fn link_model(name: &str, rx_pool: Option<&str>, accept_opt_out: bool) -> LinkMo
         stage_pool: None,
         accept_stage_copy_rate: accept_opt_out,
         tx: Default::default(),
+        instances: Default::default(),
         source_location: None,
     }
 }

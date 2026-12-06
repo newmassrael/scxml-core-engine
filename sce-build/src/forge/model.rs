@@ -6971,6 +6971,32 @@ impl LinkTransmit {
     }
 }
 
+/// What a link declares of the table a machine keeps of its instances
+/// (docs/adr/0111, D1): how many it holds at once, and the event the host's own
+/// open of one posts. A machine that imports the link keeps one table of it,
+/// whose handles are of the type `link:<alias>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct LinkInstances {
+    /// `<sce:instances capacity="N"/>`: how many instances of the link a machine
+    /// holds open at once, the number of entries of its table (a positive `u32`).
+    /// `None` for a link that declares none, which no machine imports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<u32>,
+    /// `<sce:opened event="E"/>`: posted for an instance the host opened on its
+    /// own, with the record `sce:std/link/opened.scxml`, before any other event of
+    /// the instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<String>,
+}
+
+impl LinkInstances {
+    /// The link declares nothing of a machine's table of its instances.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
@@ -7050,6 +7076,11 @@ pub struct LinkModel {
     /// frame.
     #[serde(default, skip_serializing_if = "LinkTransmit::is_empty")]
     pub tx: LinkTransmit,
+    /// The table a machine keeps of the link's instances (docs/adr/0111, D1): its
+    /// bound and the event the host's own open posts. Empty for a link that declares
+    /// neither.
+    #[serde(default, skip_serializing_if = "LinkInstances::is_empty")]
+    pub instances: LinkInstances,
     /// SCE Protocol-Synthesis RFC §synth-5-O: post-preprocessor source
     /// position of the `<scxml sce:kind="link">` root element.
     /// Drives the per-kind body function's SCE-MAP marker.
