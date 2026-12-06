@@ -52,6 +52,36 @@
       ]
     },
     {
+      "seam": "stdlib/link/link_lend.scxml",
+      "lane": "rust",
+      "crate": "backends/rust/link-runtime",
+      "type": "LoopbackLinkLend",
+      "file": "backends/rust/link-runtime/src/link_lend_bodies.rs",
+      "interface": "crate::generated::link_lend",
+      "mutants": [
+        {
+          "breaks": "a slot the world still reads is returned to the pool",
+          "from": "        let outcome = world.finished(slot, generation);\n        if outcome != LendOutcome::Held {\n            world.tx_complete(slot, generation);\n",
+          "to": "        let outcome = world.finished(slot, generation);\n        world.tx_complete(slot, generation);\n        if outcome != LendOutcome::Held {\n"
+        },
+        {
+          "breaks": "the newest range held is asked about, not the oldest",
+          "from": "        let at = self.first as usize;\n",
+          "to": "        let at = ((self.first + self.busy - 1) % LEND_RING) as usize;\n"
+        },
+        {
+          "breaks": "a range the world is done with at once never returns to the pool",
+          "from": "        } else {\n            world.tx_complete(slot, generation);\n        }\n        outcome\n",
+          "to": "        }\n        outcome\n"
+        },
+        {
+          "breaks": "the body decides on its own state, which no bounded proof covers",
+          "from": "        if outcome == LendOutcome::Held {\n",
+          "to": "        if outcome == LendOutcome::Held && self.busy < LEND_RING {\n"
+        }
+      ]
+    },
+    {
       "seam": "backends/rust/seam-conformance/documents/stock.scxml",
       "lane": "rust",
       "crate": "backends/rust/seam-conformance",
@@ -175,6 +205,39 @@
           "breaks": "the world is handed the frame staged before, not this one",
           "from": "    self->staged = *frame;\n    return link_tx_world_transmit(world, &self->staged);\n",
           "to": "    TxResult_t answer = link_tx_world_transmit(world, &self->staged);\n    self->staged = *frame;\n    return answer;\n"
+        }
+      ]
+    },
+    {
+      "seam": "stdlib/link/link_lend.scxml",
+      "lane": "c11",
+      "prefix": "link_lend",
+      "file": "backends/c/runtime/seams/link_lend_loopback.c",
+      "interface": "backends/c/runtime/seams/generated/link_lend.h",
+      "include": [
+        "backends/c/forge-runtime/include",
+        "backends/c/runtime/include"
+      ],
+      "mutants": [
+        {
+          "breaks": "a slot the world still reads is returned to the pool",
+          "from": "    LendCompletionPayload_t completion;\n    if (outcome != LEND_OUTCOME_HELD) {\n        link_lend_world_tx_complete(world, slot, generation);\n",
+          "to": "    LendCompletionPayload_t completion;\n    link_lend_world_tx_complete(world, slot, generation);\n    if (outcome != LEND_OUTCOME_HELD) {\n"
+        },
+        {
+          "breaks": "the newest range held is asked about, not the oldest",
+          "from": "    uint32_t slot = self->slots.items[self->first];\n    uint64_t generation = self->generations.items[self->first];\n",
+          "to": "    uint32_t newest = (self->first + self->busy - 1u) % LINK_LEND_RING;\n    uint32_t slot = self->slots.items[newest];\n    uint64_t generation = self->generations.items[newest];\n"
+        },
+        {
+          "breaks": "a range the world is done with at once never returns to the pool",
+          "from": "    } else {\n        link_lend_world_tx_complete(world, slot, generation);\n    }\n    return outcome;\n",
+          "to": "    }\n    return outcome;\n"
+        },
+        {
+          "breaks": "the body decides on its own state, which no bounded proof covers",
+          "from": "    if (outcome == LEND_OUTCOME_HELD) {\n",
+          "to": "    if (outcome == LEND_OUTCOME_HELD && self->busy < LINK_LEND_RING) {\n"
         }
       ]
     },
