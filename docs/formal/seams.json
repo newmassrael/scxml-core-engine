@@ -172,6 +172,36 @@
       ]
     },
     {
+      "seam": "backends/rust/seam-conformance/documents/tx_slot.scxml",
+      "lane": "rust",
+      "crate": "backends/rust/seam-conformance",
+      "type": "LentTxSlot",
+      "file": "backends/rust/seam-conformance/src/tx_slot_bodies.rs",
+      "interface": "crate::generated::tx_slot",
+      "mutants": [
+        {
+          "breaks": "the slot held is the one held before, not the one the pool lent",
+          "from": "        self.held = world.which();\n",
+          "to": ""
+        },
+        {
+          "breaks": "a send hands the stack a slot other than the one held",
+          "from": "        if world.transmit(self.held, length) {\n",
+          "to": "        if world.transmit(0, length) {\n"
+        },
+        {
+          "breaks": "an abort answers done for a slot the pool kept",
+          "from": "        if returned {\n            SlotOutcome::Done\n        } else {\n            SlotOutcome::Refused\n        }\n",
+          "to": "        let _ = returned;\n        SlotOutcome::Done\n"
+        },
+        {
+          "breaks": "the driver refuses an abort by a book of its own, a decision on its state",
+          "from": "        let returned = world.release(self.held);\n",
+          "to": "        let returned = self.held != 0 && world.release(self.held);\n"
+        }
+      ]
+    },
+    {
       "seam": "stdlib/clock/monotonic_clock.scxml",
       "lane": "c11",
       "prefix": "monotonic_clock",
