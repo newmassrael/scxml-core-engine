@@ -981,3 +981,48 @@ what D6 left open. Each decision is recorded here, and D6's text above is read w
   generates a standard algorithm and the one it imports through an installed SCE's `sce_add_forge`, and
   `tests/codegen_build_consumer` is a crate of its own workspace whose build script generates through
   `sce-codegen-build`. `scripts/gate install-consumer` builds and runs both.
+
+## Amendment, 2026-12-06: the door is written, and its runs are judged
+
+Order step 3's (a)-(e), named in the amendment of 2026-12-05, are written. Writing them decided what that amendment left
+open. Each decision is recorded here, and D3 and that amendment are read with them.
+
+- **The door is generated per machine and attached to its engine.** A machine that declares kinds generates, in Rust,
+  `<Machine>HostHandleStorage` (the entries of every kind, every one empty, made in a constant) and
+  `<Machine>HostHandles` (a table per kind over them, the tables of the kinds scoped in each held by it), both of which
+  a deployment declares in `static`s; `Engine::attach_host_handles` gives the engine the door. In C11 the entries and
+  tables are held beside the inbox in the machine's struct and built with it, and a machine that keeps host handles
+  refuses to compile without an inbox. Either way the engine tells the table each end it takes off its external queue,
+  flushes the held ends once it has drained its inbox, and ends every handle still held when the run ends. A lane
+  whose machine keeps no table (Go, Kotlin, Python, Swift, C++) refuses a document that declares a kind, by name.
+- **Each step of a table is told to the contract observer.** `ContractObserver::stepped` (a default that does nothing)
+  is told a `DoorStep`: a step of one handle (`HandleStep`: the action of `HostHandle.tla` it is, the kind's name and
+  the handle's index) or the run's end (`RunEnd`), which the generated door tells before its tables end their
+  handles. A run the adapter did not start is the step `RunRefused`, which is no action of the model: it is where the
+  model has no `StartRun` enabled. `close_delivery` tells no step, and the C11 tables tell none.
+- **The steps go into the one run trace.** `Tracing<P, O>` sends each step to its port and passes each report to the
+  observer it wraps. Version 3 of the run trace format adds a top-level `handles`, one entry per step, each with
+  `after`, the count of the run's steps that were over when it was taken. Every lane's writer moved to version 3; the
+  Rust lane alone writes door steps.
+- **The model ends the run.** `HostHandle.tla` gains `RunEnd`: the machine lets go of every entry, every live value
+  answers ended, and the inbox and the held ends are never taken. `HostHandle.cfg`'s count of distinct states in
+  `docs/formal/models.json` changes with it and is recorded again by `sce-codegen formal models --record`.
+- **A door's runs are judged by the traces judge.** The traces manifest's `doors` names a recorded run, the model and
+  the configuration, the model's kinds the door's kinds stand for (`sessions`, `subscribers`), the configuration's
+  invariants checked at every state, and its altered runs; or `refused_at`, the step a configuration refuses it at.
+  Slot `s` of the sessions' kind is entry `s + 1` and of the subscribers' kind entry `Cs + s + 1`. The judge holds the
+  generations itself (a slot's first take at 0, each next at one more, every other step at the last take's) and
+  refuses a run whose steps the model cannot name before any checker runs. TLC alone judges a door's run, in a second
+  or two, so its units weigh nothing in the parts of the plan and ride beside a document's. An altered run changes one
+  field of one step, and may change a step into another that says the same fields: a `run-refused` made a
+  `start-run` is refused there, as an output run after its delivery ended. `after` is not judged: the door's steps
+  are judged apart from the machine's.
+- **The recorded runs.** `tests/forge_link_events.rs` writes two runs of `link_events_subscribers` through
+  `Tracing` and holds them byte for byte to `HostHandle.explicit.rust.json`, which holds under `HostHandle.cfg` with
+  `NoRunAfterDeliveryEnded` among its invariants, and `HostHandle.dropped.rust.json`, which holds under
+  `HostHandle_with_drops.cfg` and is refused at its drop under `HostHandle.cfg` (`HostEndsExplicitly`).
+- **What remains.**
+  - A run refused between a `close_delivery` and the `end_delivery` after it is a correct run the judge refuses,
+    the model having no closed delivery that is not yet told; and the model has no `end_delivery` of a session's
+    kind. Each waits on the model's next change.
+  - Then step 3a.
