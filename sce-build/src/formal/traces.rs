@@ -110,14 +110,19 @@
 //! the invariants of the configuration the declaration names. A door's run may
 //! be declared to be no behaviour of the model, refused at the step it names:
 //! a run whose host dropped a handle without its end, under the assumption
-//! `HostEndsExplicitly`.
+//! `HostEndsExplicitly`. The steps of a machine's link tables a run says
+//! among its `handles` (docs/adr/0111, D1) are judged so against the model of
+//! the link, `docs/formal/LinkChannel.tla` ([`link`]): a run the manifest's
+//! `links` declares names the tables whose steps the model takes, and the
+//! judge numbers the model's dials and instances in the order the run makes
+//! them.
 //!
 //! In shards (ADR 0120, D3), `--shard k/N` judges the k-th of N parts of the
 //! runs ([`shard_runs`]), and every part checks the manifest whole first. A
-//! unit of the parts is every run, recorded, observed or of a door, of one
-//! model under one of its configurations: every lane's run of a document is in
-//! one part, so the checkers' runs they ask alike are made once there, as in a
-//! judgement whole.
+//! unit of the parts is every run, recorded, observed, of a door or of a link
+//! table, of one model under one of its configurations: every lane's run of a
+//! document is in one part, so the checkers' runs they ask alike are made once
+//! there, as in a judgement whole.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -146,6 +151,7 @@ use crate::observed_run::{Observed, ObservedRun};
 use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Said, Step};
 
 pub mod door;
+pub mod link;
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
 /// header of `schemas/sce-formal-traces.v1.schema.json` repeats.
@@ -203,6 +209,9 @@ pub struct Manifest {
     /// The runs of a door's tables of host handles (docs/adr/0111, D3).
     #[serde(default)]
     pub doors: Vec<door::DoorDecl>,
+    /// The runs of a machine's link tables (docs/adr/0111, D1).
+    #[serde(default)]
+    pub links: Vec<link::LinkDecl>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -1253,7 +1262,11 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             "the manifest names {key:?}, which it does not declare: a tool is pinned by the judge (docs/adr/0146, D3)"
         ));
     }
-    if manifest.traces.is_empty() && manifest.observed.is_empty() && manifest.doors.is_empty() {
+    if manifest.traces.is_empty()
+        && manifest.observed.is_empty()
+        && manifest.doors.is_empty()
+        && manifest.links.is_empty()
+    {
         problems.push("the manifest declares no run, which judges nothing".to_string());
     }
     problems.extend(super::semantics_problems(dir));
@@ -1399,6 +1412,27 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
         }
         problems.extend(
             door::door_problems(dir, decl)
+                .into_iter()
+                .map(|problem| format!("{}: {problem}", decl.trace)),
+        );
+    }
+    // A link table's run likewise, under each configuration it is judged
+    // under.
+    let mut declared_links: BTreeSet<(PathBuf, &str)> = BTreeSet::new();
+    for decl in &manifest.links {
+        let path = beside(dir, &decl.trace);
+        if !declared_links.insert((path.clone(), decl.config.as_str())) {
+            problems.push(format!(
+                "{}: declared twice under {}",
+                decl.trace, decl.config
+            ));
+        }
+        declared_runs.insert(path.clone());
+        if let Some(parent) = path.parent() {
+            run_dirs.insert(parent.to_path_buf());
+        }
+        problems.extend(
+            link::link_problems(dir, decl)
                 .into_iter()
                 .map(|problem| format!("{}: {problem}", decl.trace)),
         );
@@ -2828,7 +2862,11 @@ fn runs_declared(manifest: &Manifest) -> impl Iterator<Item = (&str, &str, u64)>
         .doors
         .iter()
         .map(|decl| (decl.module.as_str(), decl.config.as_str(), 0));
-    recorded.chain(observed).chain(doors)
+    let links = manifest
+        .links
+        .iter()
+        .map(|decl| (decl.module.as_str(), decl.config.as_str(), 0));
+    recorded.chain(observed).chain(doors).chain(links)
 }
 
 /// Every unit of `manifest` once, each with its weight, the most any of its
@@ -2978,6 +3016,11 @@ pub fn check(
             door::check_door(checkers, decl, &shown, report, &mut tally)?;
         }
     }
+    for decl in &manifest.links {
+        if taken(&decl.module, &decl.config) {
+            link::check_link(checkers, decl, &shown, report, &mut tally)?;
+        }
+    }
     if !tally.failures.is_empty() {
         return Err(FormalError::Verdict {
             manifest: shown,
@@ -2987,8 +3030,8 @@ pub fn check(
     }
     (report.out)(
         "every run is a behaviour of its model, every observed run is made by one or refused \
-         where it is declared to be, every door's run is one or refused where it is declared \
-         to be, and every altered run is refused",
+         where it is declared to be, every door's and every link table's run is one or refused \
+         where it is declared to be, and every altered run is refused",
     );
     Ok(())
 }

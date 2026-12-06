@@ -1,0 +1,27 @@
+{
+  "version": 3,
+  "lane": "rust",
+  "steps": [],
+  "handles": [
+    {"after": 0, "op": "host-open", "table": "dialed", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "claim", "table": "dialed", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "start-dial", "table": "dialed", "dial": "dial"},
+    {"after": 0, "op": "end-dial", "table": "dialed", "dial": "dial", "ended": "failed"},
+    {"after": 0, "op": "start-dial", "table": "dialed", "dial": "dial"},
+    {"after": 0, "op": "complete-dial", "table": "dialed", "dial": "dial", "handle": {"slot": 1, "generation": 0}},
+    {"after": 0, "op": "claim", "table": "dialed", "handle": {"slot": 1, "generation": 0}},
+    {"after": 0, "op": "host-close", "table": "dialed", "handle": {"slot": 0, "generation": 0}, "cause": "peer"},
+    {"after": 0, "op": "start-dial", "table": "dialed", "dial": "unheeded"},
+    {"after": 0, "op": "complete-dial", "table": "dialed", "dial": "unheeded", "handle": {"slot": 0, "generation": 1}},
+    {"after": 0, "op": "unclaim", "table": "dialed", "handle": {"slot": 0, "generation": 1}},
+    {"after": 0, "op": "start-dial", "table": "datagram", "dial": "first"},
+    {"after": 0, "op": "complete-dial", "table": "datagram", "dial": "first", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "claim", "table": "datagram", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "start-dial", "table": "dialed", "dial": "second"},
+    {"after": 0, "op": "end-dial", "table": "dialed", "dial": "second", "ended": "failed"},
+    {"after": 0, "op": "start-dial", "table": "dialed", "dial": "dial"},
+    {"after": 0, "op": "end-dial", "table": "dialed", "dial": "dial", "ended": "expired"},
+    {"after": 0, "op": "start-dial", "table": "dialed", "dial": "dial"},
+    {"after": 0, "op": "end-dial", "table": "dialed", "dial": "dial", "ended": "cancelled"}
+  ]
+}

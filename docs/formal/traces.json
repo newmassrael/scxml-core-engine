@@ -659,5 +659,23 @@
       "subscribers": "subscriber",
       "refused_at": 2
     }
+  ],
+  "links": [
+    {
+      "trace": "traces/LinkChannel.dials.rust.json",
+      "module": "LinkChannel",
+      "config": "LinkChannel.cfg",
+      "tables": ["dialed", "datagram"],
+      "invariants": ["PoolKept", "EndIsLast", "NoDroppedEnd", "DialAddsOnce", "OpenIsHeld", "RestoreLeavesNoneOpen"],
+      "altered": [
+        {"step": 0, "op": "host-open", "field": "op", "value": "claim"},
+        {"step": 2, "op": "start-dial", "field": "table", "value": "query"},
+        {"step": 6, "op": "claim", "field": "handle", "value": {"slot": 0, "generation": 0}},
+        {"step": 7, "op": "host-close", "field": "handle", "value": {"slot": 0, "generation": 1}},
+        {"step": 9, "op": "complete-dial", "field": "dial", "value": "dial"},
+        {"step": 10, "op": "unclaim", "field": "handle", "value": {"slot": 1, "generation": 0}},
+        {"step": 17, "op": "end-dial", "field": "dial", "value": "unheeded"}
+      ]
+    }
   ]
 }
