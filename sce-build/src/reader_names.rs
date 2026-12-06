@@ -1080,6 +1080,20 @@ fn scan_code(language: Language, code: &str, into: &mut Reserved) {
     }
 }
 
+/// A C tag, the name after `struct`, `union` or `enum`, is in a name space of
+/// its own (C11 6.2.3), apart from the ordinary identifiers a reader function
+/// is one of: `struct m_links` and a reader `m_links` are two names, while the
+/// typedef `m_links_t` is one a reader meets. A tag is spelled through template
+/// tags in a template and as a plain name once rendered, and both are blanked.
+static C_TAG: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"\b(struct|union|enum)\s+(?:\{\{[^}]*\}\}|[A-Za-z0-9_])+"));
+
+/// `code` with the name each C tag declares or refers to removed, keeping the
+/// keyword, so a C11 scan reads the ordinary identifiers alone.
+fn without_c_tags(code: &str) -> std::borrow::Cow<'_, str> {
+    C_TAG.replace_all(code, "$1")
+}
+
 /// Scan one template of `language`'s for the names its generated type
 /// carries.
 fn scan_template(language: Language, template: &str, into: &mut Reserved) {
@@ -1103,7 +1117,7 @@ fn scan_template(language: Language, template: &str, into: &mut Reserved) {
                 r"\{{\{{\s*(?:{})\s*\}}\}}_([A-Za-z0-9_]+)",
                 spellings.join("|")
             ));
-            into.scrape(&code, &pattern);
+            into.scrape(&without_c_tags(&code), &pattern);
         }
         Language::Cpp => {
             scan_code(language, &code, into);
@@ -1156,7 +1170,7 @@ pub fn rendered_members(language: Language, source: &str, c11_symbols: &str) -> 
     let mut found = Reserved::default();
     if language == Language::C11 {
         let pattern = regex(&format!(r"\b{}([A-Za-z0-9_]+)", regex::escape(c11_symbols)));
-        found.scrape(&code, &pattern);
+        found.scrape(&without_c_tags(&code), &pattern);
     } else {
         scan_code(language, &code, &mut found);
     }
@@ -1635,6 +1649,21 @@ mod tests {
         assert!(reserved(Language::C11).covers("transition_function_transition", m));
         // The prefix alone is no symbol of the function, which are all longer.
         assert!(!reserved(Language::C11).covers("transition_function", m));
+    }
+
+    /// A C tag takes no name a reader could be given, in the templates or in
+    /// what they render: a variable `links` keeps its reader `m_links` beside the
+    /// link table's `struct m_links`, and the typedef beside it stays reserved.
+    #[test]
+    fn a_c11_tag_takes_no_readers_name() {
+        let rendered = rendered_members(
+            Language::C11,
+            "typedef struct m_links { int n; } m_links_t;\nunion m_cell *next;\nenum m_side_e side;\n",
+            "m_",
+        );
+        assert_eq!(rendered, BTreeSet::from(["links_t".to_string()]));
+        assert!(!reserved(Language::C11).covers("links", "m"));
+        assert!(reserved(Language::C11).covers("links_t", "m"));
     }
 
     /// `_` binds nothing where it is written as a name in Rust, Kotlin and Go,
