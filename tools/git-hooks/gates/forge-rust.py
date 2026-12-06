@@ -6,7 +6,9 @@
 {
     "workflows": ["forge-conformance.yml"],
     "runner_workflow": True,
-    "extra": ["backends/rust/**", "tools/ci-images/host/**"],
+    # The runs of the door of host handles `tests/forge_link_events.rs` holds
+    # its trace to are read from docs/formal/traces at test time.
+    "extra": ["backends/rust/**", "tools/ci-images/host/**", "docs/formal/traces/**"],
     # The host image (ADR 0145, family `host`): the toolchains of the arm and
     # the packages the generator links against, the same wherever the gate
     # runs. The runner pulls the image its Containerfile's digest names and

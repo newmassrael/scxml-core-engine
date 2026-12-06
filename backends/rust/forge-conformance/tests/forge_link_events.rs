@@ -22,7 +22,14 @@
 //! host takes from the machine's door, and each output the host runs for a
 //! subscriber is a frame sent over `link_events_direct`. The host ends each
 //! handle by saying so, or drops it, and the machine counts each end it is
-//! told.
+//! told. Two of those runs write each step of the door into the run trace
+//! (`Tracing`) and hold it, byte for byte, to the runs
+//! `docs/formal/traces.json` declares of the door, which
+//! `sce-codegen formal traces` judges behaviours of `HostHandle.tla`.
+//! Recording them again, after a change that moves a run on purpose:
+//!   UPDATE_EXPECT=1 cargo test -p sce-forge-conformance --features alloc --test forge_link_events
+//! then `sce-codegen formal traces --manifest docs/formal/traces.json`, and
+//! read the diff of the recorded runs.
 
 mod link_modules {
     // The generated modules open with `#![allow(...)]`, which `build.rs` strips
@@ -68,8 +75,10 @@ mod machine_modules {
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 
 use link_modules::link_events_batching::{
     event_name, LinkEventsBatchingLend, LinkEventsBatchingOutbound,
@@ -88,13 +97,16 @@ use machine_modules::link_events_subscribers_sm::{
     LinkEventsSubscribersPolicy,
 };
 use sce_link_runtime::batch::{Lending, LinkEvent, LinkLend, Opened, Stage};
-use sce_link_runtime::contract::{ContractObserver, Counting, Report, REPORTS};
+use sce_link_runtime::contract::{ContractObserver, Counting, DoorStep, Report, REPORTS};
 use sce_link_runtime::link_tx_bodies::{BlockingLinkTx, CopyingLinkTx, BLOCKING_TRIES};
 use sce_link_runtime::{
     CloseCause, CloseReason, ClosedPayload, Driver, Link, LinkError, LinkTxBytesFrameMax,
     LinkTxWorld, RxFrame, TxOutcome, TxResult,
 };
-use sce_rust_runtime::host_handle::{EndAnswer, EndSink, HostHandle, RunRefused, ScopedKind};
+use sce_rust_runtime::host_handle::{
+    EndAnswer, EndSink, HostHandle, HostHandleDoor, RunRefused, ScopedKind,
+};
+use sce_rust_runtime::trace_port::{RunTrace, Tracing};
 use sce_rust_runtime::{Engine, EngineInbox};
 
 /// The wire a [`Loopback`] world stands on: the frames waiting to be read,
@@ -572,19 +584,23 @@ impl ContractObserver for Tally {
 }
 
 /// The door of `link_events_subscribers`, posting into its engine's inbox and
-/// reporting to a [`Tally`].
-type SubscribersDoor = LinkEventsSubscribersHostHandles<
-    'static,
-    &'static EngineInbox<LinkEventsSubscribersPolicy>,
-    &'static Tally,
->;
+/// reporting to `O`: a [`Tally`], or a [`Recording`] over one.
+type SubscribersDoor<O> =
+    LinkEventsSubscribersHostHandles<'static, &'static EngineInbox<LinkEventsSubscribersPolicy>, O>;
+
+/// Where a [`Recording`] writes each step of the door: a run's trace.
+type DoorPort = Box<dyn Fn(&DoorStep) + Send + Sync>;
+
+/// The observer that writes each step of the door into a run's trace and
+/// passes each report on to a [`Tally`].
+type Recording = Tracing<DoorPort, &'static Tally>;
 
 /// The machine `link_events_subscribers`, started, with its door attached:
 /// the storage, the inbox, the observer and the door are leaked, as a
 /// deployment declares them in `static`s.
-struct Subscribers {
+struct Subscribers<O: ContractObserver + 'static = &'static Tally> {
     engine: Engine<LinkEventsSubscribersPolicy>,
-    door: &'static SubscribersDoor,
+    door: &'static SubscribersDoor<O>,
     tally: &'static Tally,
 }
 
@@ -601,7 +617,38 @@ struct Counted {
 }
 
 impl Subscribers {
+    /// The machine, its door reporting to a [`Tally`].
     fn started() -> Self {
+        Self::observed(|tally| tally)
+    }
+}
+
+impl Subscribers<&'static Recording> {
+    /// The machine, its door writing each step into the trace returned with
+    /// it and passing each report on to a [`Tally`].
+    fn recorded() -> (Self, &'static Mutex<RunTrace>) {
+        let trace: &'static Mutex<RunTrace> = Box::leak(Box::default());
+        let machine = Self::observed(|tally| -> &'static Recording {
+            let port: DoorPort = Box::new(move |step: &DoorStep| {
+                trace
+                    .lock()
+                    .expect("the trace is not poisoned")
+                    .push_door(step);
+            });
+            Box::leak(Box::new(Tracing::with(port, tally)))
+        });
+        (machine, trace)
+    }
+}
+
+impl<O> Subscribers<O>
+where
+    O: ContractObserver + Copy + 'static,
+    SubscribersDoor<O>: HostHandleDoor + Sync,
+{
+    /// The machine, its door reporting to the observer `observe` makes of
+    /// the machine's [`Tally`].
+    fn observed(observe: impl FnOnce(&'static Tally) -> O) -> Self {
         let mut engine = Engine::new(LinkEventsSubscribersPolicy::new());
         let Ok(()) = engine.initialize();
         let storage: &'static LinkEventsSubscribersHostHandleStorage =
@@ -609,8 +656,8 @@ impl Subscribers {
         let inbox: &'static EngineInbox<LinkEventsSubscribersPolicy> =
             Box::leak(Box::new(engine.inbox()));
         let tally: &'static Tally = Box::leak(Box::default());
-        let door: &'static SubscribersDoor = Box::leak(Box::new(
-            LinkEventsSubscribersHostHandles::new(storage, inbox, tally),
+        let door: &'static SubscribersDoor<O> = Box::leak(Box::new(
+            LinkEventsSubscribersHostHandles::new(storage, inbox, observe(tally)),
         ));
         engine.attach_host_handles(door);
         Self {
@@ -670,15 +717,47 @@ fn deliver<S: EndSink, O: ContractObserver, C: ScopedKind>(
     Ok(())
 }
 
+/// The run of the door `docs/formal/traces` records as `name`.
+fn recorded_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../docs/formal/traces")
+        .join(format!("{name}.rust.json"))
+}
+
+/// Hold the steps of the door `trace` kept to the run `docs/formal/traces`
+/// records as `name`, which `sce-codegen formal traces` judges a behaviour of
+/// `HostHandle.tla`, or record it again when `UPDATE_EXPECT` is set.
+fn holds_to_the_recorded_run(name: &str, trace: &Mutex<RunTrace>) {
+    let text = trace.lock().expect("the trace is not poisoned").to_json();
+    let path = recorded_path(name);
+    if std::env::var_os("UPDATE_EXPECT").is_some() {
+        std::fs::write(&path, &text).expect("the recorded run is writable");
+        return;
+    }
+    let recorded = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "{} cannot be read ({e}): record it with `UPDATE_EXPECT=1 cargo test -p \
+             sce-forge-conformance --features alloc --test forge_link_events`",
+            path.display()
+        )
+    });
+    assert_eq!(
+        text, recorded,
+        "the run of the door {name} is not the recorded one that `sce-codegen formal traces` judges"
+    );
+}
+
 /// The fixture that ends explicitly: the host runs a subscriber's output over
 /// the link, ends its delivery, whereupon an output for it is not run and is
 /// reported, and releases it; the machine is told each end once, as made by
-/// the host, and lets go of the handle when it takes the release.
+/// the host, and lets go of the handle when it takes the release. The steps
+/// of its door are the run `HostHandle.explicit`, in which the model checks
+/// that no run starts after the delivery ended (`NoRunAfterDeliveryEnded`).
 #[test]
 fn a_subscriber_ended_by_its_host_is_told_once_and_runs_no_output_after_its_delivery() {
     let wire = Rc::new(RefCell::new(Wire::default()));
     let mut link = LinkEventsDirect::new(copying(&wire));
-    let mut machine = Subscribers::started();
+    let (mut machine, trace) = Subscribers::recorded();
     let door = machine.door;
     let peer = door.peer.take().expect("a peer's handle");
     let sub = door
@@ -723,6 +802,52 @@ fn a_subscriber_ended_by_its_host_is_told_once_and_runs_no_output_after_its_deli
         }
     );
     assert_eq!(machine.tally.count(Report::HandleDropped), 0);
+    machine.raise("stop");
+    holds_to_the_recorded_run("HostHandle.explicit", trace);
+}
+
+/// A peer's handle dropped without its end: the runtime makes its release in
+/// its place, told as dropped with the subscriber that ended with it, and the
+/// drop is reported; the subscriber's value, its end come with its scope's,
+/// is let go of. The steps of its door are the run `HostHandle.dropped`,
+/// which the model accepts where it admits a dropped end and refuses where it
+/// does not (`NoDroppedEnd`).
+#[test]
+fn a_peer_dropped_by_its_host_ends_its_subscribers_as_dropped() {
+    let (mut machine, trace) = Subscribers::recorded();
+    let door = machine.door;
+    let peer = door.peer.take().expect("a peer's handle");
+    let sub = door
+        .subscriber
+        .take_in(&peer)
+        .expect("a subscriber's handle in the peer's");
+    let index = sub.index();
+    machine.subscribe(index);
+
+    drop(peer);
+    assert_eq!(machine.tally.count(Report::HandleDropped), 1);
+    machine.step();
+    assert!(
+        !door.subscriber.holds(index),
+        "the subscriber ended with its peer"
+    );
+    assert_eq!(sub.release(), EndAnswer::Ended);
+    assert_eq!(
+        machine.tally.count(Report::HandleDropped),
+        1,
+        "a value whose end came with its scope is let go of"
+    );
+    assert_eq!(
+        machine.counted(),
+        Counted {
+            peers: 1,
+            scoped: 1,
+            ..Counted::default()
+        },
+        "the peer's end was told with the subscriber that ended with it"
+    );
+    machine.raise("stop");
+    holds_to_the_recorded_run("HostHandle.dropped", trace);
 }
 
 /// The fixture that drops: a subscriber's handle dropped without its end

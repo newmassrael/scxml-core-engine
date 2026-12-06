@@ -64,8 +64,11 @@ sce-link-runtime = { path = "../link-runtime" }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # The runtime's record codec (`record-cbor`), which
 # `tests/forge_cbor_payload_record.rs` holds byte for byte to the codec printed
-# for the same record (docs/adr/0109, D9).
-sce-rust-runtime = { path = "../runtime", default-features = false, features = ["record-cbor"] }
+# for the same record (docs/adr/0109, D9); and its run trace (`trace-port`),
+# which `tests/forge_link_events.rs` writes the steps of a machine's door of
+# host handles into and holds to the runs `docs/formal/traces` records of
+# `HostHandle.tla` (docs/adr/0111, D3).
+sce-rust-runtime = { path = "../runtime", default-features = false, features = ["record-cbor", "trace-port"] }
 # The reference evaluator of a view (docs/adr/0151, D11), which
 # `tests/forge_view.rs` holds the value of each maintained circuit to.
 sce-view-reference = { path = "../view-reference" }

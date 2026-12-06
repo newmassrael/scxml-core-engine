@@ -87,6 +87,9 @@ on:
       # the registry it is pulled from.
       - 'tools/ci-images/host/**'
       - '.github/actions/gate-image/**'
+      # The runs of the door of host handles the Rust arm's
+      # `tests/forge_link_events.rs` holds its trace to, byte for byte.
+      - 'docs/formal/traces/**'
   pull_request:
     branches: [ main ]
     paths:
@@ -155,6 +158,9 @@ on:
       # the registry it is pulled from.
       - 'tools/ci-images/host/**'
       - '.github/actions/gate-image/**'
+      # The runs of the door of host handles the Rust arm's
+      # `tests/forge_link_events.rs` holds its trace to, byte for byte.
+      - 'docs/formal/traces/**'
   workflow_dispatch:
 
 # Re-measured 2026-09-02 over this lane's own last 25 runs: a 25.5 min median
