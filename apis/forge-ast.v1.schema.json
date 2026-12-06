@@ -4030,6 +4030,14 @@
               },
               "type": "array"
             },
+            "instances": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/LinkInstances"
+                }
+              ],
+              "description": "The table a machine keeps of the link's instances (docs/adr/0111, D1): its bound and the event the host's own open posts. Empty for a link that declares neither."
+            },
             "kind": {
               "enum": [
                 "link"
@@ -7212,6 +7220,28 @@
       "required": [
         "event"
       ],
+      "type": "object"
+    },
+    "LinkInstances": {
+      "description": "What a link declares of the table a machine keeps of its instances (docs/adr/0111, D1): how many it holds at once, and the event the host's own open of one posts. A machine that imports the link keeps one table of it, whose handles are of the type `link:<alias>`.",
+      "properties": {
+        "capacity": {
+          "description": "`<sce:instances capacity=\"N\"/>`: how many instances of the link a machine holds open at once, the number of entries of its table (a positive `u32`). `None` for a link that declares none, which no machine imports.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "opened": {
+          "description": "`<sce:opened event=\"E\"/>`: posted for an instance the host opened on its own, with the record `sce:std/link/opened.scxml`, before any other event of the instance.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "LinkOutboundEvent": {

@@ -16128,6 +16128,7 @@ fn parse_link(
     let accept_stage_copy_rate = find_sce_child(root, "accept-stage-copy-rate").is_some();
 
     let tx = parse_link_transmit(root, label, headroom)?;
+    let instances = parse_link_instances(root, label)?;
 
     Ok(LinkModel {
         name: doc_name.to_string(),
@@ -16141,8 +16142,52 @@ fn parse_link(
         stage_pool,
         accept_stage_copy_rate,
         tx,
+        instances,
         source_location: forge_source_location_of(root, label.diagnostic_label),
     })
+}
+
+/// What a link declares of the table a machine keeps of its instances
+/// (docs/adr/0111, D1): `<sce:instances capacity>`, the table's bound, a
+/// positive `u32`, and `<sce:opened event>`, the event the host's own open of
+/// an instance posts. Whether a machine that imports the link has the bound it
+/// needs is judged where the machine reads its imports.
+fn parse_link_instances(
+    root: &roxmltree::Node,
+    label: DocumentLabel<'_>,
+) -> Result<LinkInstances, Located<ForgeError>> {
+    let doc_name = label.identifier;
+    let capacity = match find_sce_child(root, "instances") {
+        Some(node) => {
+            let written = require_attr(&node, "capacity", "<sce:instances>", doc_name)?;
+            let capacity = written
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|capacity| *capacity > 0)
+                .ok_or_else(|| {
+                    located(
+                        &node,
+                        label.diagnostic_label,
+                        ValidationError::AttributeRuleViolated {
+                            element: "<sce:instances>".into(),
+                            attr: "capacity".into(),
+                            value: written.clone(),
+                            rule: "an integer from 1 to 4294967295: how many instances a \
+                                   machine holds open at once"
+                                .into(),
+                        },
+                    )
+                })?;
+            Some(capacity)
+        }
+        None => None,
+    };
+    let opened = match find_sce_child(root, "opened") {
+        Some(node) => Some(require_attr(&node, "event", "<sce:opened>", doc_name)?),
+        None => None,
+    };
+    Ok(LinkInstances { capacity, opened })
 }
 
 /// `headroom="H"` of `<sce:tx-pool>`, 0 where it is not written.

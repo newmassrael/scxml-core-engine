@@ -273,6 +273,7 @@
 //!       [accept-stage-copy-rate]
 //!     rx-pool <p> / tx-pool <p> / headroom <h> / stage-pool <p>
 //!     stages <n> / tx-room <e> / tx-idle <e> / closed <e>
+//!     instances <n> / opened <e>
 //!     inbound <event> [when <expr>]
 //!     outbound <event> encode <e>
 //!
@@ -5301,6 +5302,12 @@ fn render_link(m: &LinkModel) -> Vec<Node> {
             if let Some(e) = event {
                 out.line(&format!("{word} {}", text(e)));
             }
+        }
+        if let Some(n) = m.instances.capacity {
+            out.line(&format!("instances {n}"));
+        }
+        if let Some(e) = &m.instances.opened {
+            out.line(&format!("opened {}", text(e)));
         }
         for e in &m.inbound {
             let mut line = format!("inbound {}", text(&e.event));

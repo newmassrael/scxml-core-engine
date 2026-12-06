@@ -3420,6 +3420,27 @@
   </xs:element>
 
   <!--
+    The table a machine keeps of a link's instances (docs/adr/0111, D1).
+    `<sce:instances capacity="N"/>`: a machine that imports the link holds at
+    most N of its instances open at once, the entries of its table, whose
+    handles are of the type link:<alias>. `<sce:opened event="E"/>`: the event
+    the host's own open of an instance posts, carrying
+    sce:std/link/opened.scxml before any other event of the instance.
+  -->
+  <xs:element name="instances">
+    <xs:complexType>
+      <!-- A bound of 0 is refused by the parser, which names the rule. -->
+      <xs:attribute name="capacity" type="xs:unsignedInt" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="opened">
+    <xs:complexType>
+      <xs:attribute name="event" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
     SCE Protocol-Synthesis RFC §synth-5-E sample-callback surface: link-side `<sce:stage-pool>`
     references a `<scxml sce:kind="buffer-pool">` sibling document by
     name. Single source of truth for `Sample::take()`'s stage-copy

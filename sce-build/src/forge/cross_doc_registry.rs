@@ -314,6 +314,7 @@ mod tests {
             stage_pool: Some("scout_stage_pool".to_string()),
             accept_stage_copy_rate: false,
             tx: Default::default(),
+            instances: Default::default(),
             source_location: None,
         });
         reg.record_document(&doc);
@@ -343,6 +344,7 @@ mod tests {
             stage_pool: None,
             accept_stage_copy_rate: false,
             tx: Default::default(),
+            instances: Default::default(),
             source_location: None,
         });
         reg.record_document(&doc);
