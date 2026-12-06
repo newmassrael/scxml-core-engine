@@ -12,11 +12,13 @@ use sce_build::forge::model::ForgeDocument;
 use sce_build::model::SCXMLModel;
 use sce_build::parser::SCXMLParser;
 
-/// A document whose root carries `declarations`.
+/// A document whose root carries `declarations`, under the one data model a
+/// kind is declared in (`a_host_handle_is_held_by_a_variable_of_its_kind`
+/// holds the refusal of any other).
 fn document(declarations: &str) -> String {
     format!(
         r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" datamodel="ecmascript" initial="s0">
+       version="1.0" datamodel="sce-static" initial="s0">
   {declarations}
   <state id="s0"/>
 </scxml>"#

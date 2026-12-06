@@ -1315,6 +1315,7 @@ impl Action {
             "sce_append" => &["location", "expr", "on_full", "limit", "outcome"],
             "sce_call" => &["expr", "location"],
             "sce_clear" => &["location"],
+            "sce_handle_end" => &["location"],
             "sce_put" => &["location", "key", "expr", "outcome"],
             "sce_remove" => &["location", "key", "expr", "outcome"],
             "sce_lift" => &[
@@ -1389,7 +1390,7 @@ impl Action {
         }
     }
 
-    /// The twenty tags an `action_type` can hold, in the order the parser
+    /// The twenty-one tags an `action_type` can hold, in the order the parser
     /// and the template branches list them. `sce_append` / `sce_clear` are a
     /// `sce-static` list's statements (`<sce:append>` / `<sce:clear>`), the
     /// second a map's too, `sce_put` / `sce_remove` a map's or a set's
@@ -1402,7 +1403,9 @@ impl Action {
     /// that prints a value as the JSON text of its schema or keeps why it could
     /// not (`<sce:print>`, docs/adr/0185), `sce_render` the
     /// statement that renders a text template into a string variable
-    /// (`<sce:render>`, docs/adr/0087), and `sce_setverdict`,
+    /// (`<sce:render>`, docs/adr/0087), `sce_handle_end` the statement that
+    /// ends the host handle a variable names from the machine's side
+    /// (`<sce:handle-end>`, docs/adr/0111, D3), and `sce_setverdict`,
     /// `sce_start_timer` and `sce_stop_timer` a test component's statements
     /// ([`crate::test_component::TestStatement::ACTION_TYPES`]), each prefixed
     /// so no reader mistakes it for an SCXML element's name.
@@ -1417,6 +1420,7 @@ impl Action {
         "sce_append",
         "sce_call",
         "sce_clear",
+        "sce_handle_end",
         "sce_lift",
         "sce_print",
         "sce_put",
@@ -1857,6 +1861,16 @@ pub struct Variable {
     /// not part of the IR.
     #[serde(skip)]
     pub from_journal: bool,
+    /// `sce:type="handle:<kind>"` under `datamodel="sce-static"`
+    /// (docs/adr/0111, D3): the kind of host handle whose index the variable
+    /// holds. Its [`Self::value_type`] is the record
+    /// `sce:std/collection/slot_index.scxml` under the alias the document
+    /// imports it by ([`SCXMLModel::host_handle_record`]), and it starts as
+    /// an index that names no entry ([`HOST_HANDLE_NO_ENTRY`]). Only a
+    /// handle of this kind is stored in it, and only `<sce:handle-end>` ends
+    /// the handle it names. `None` for every other variable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_handle: Option<String>,
     /// §scxml-5.3: each backend's name for this variable's typed reader.
     /// Set only on the entries of [`SCXMLModel::readable_variables`], by
     /// [`crate::reader_names::assign`]; templates spell the reader from
@@ -3826,6 +3840,39 @@ pub struct HostHandleKind {
     /// a handle it still holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_ended: Option<String>,
+    /// The `<sce:host-handle>` element's position, where a refusal of the
+    /// kind is placed. Not part of the IR.
+    #[serde(skip)]
+    pub source_location: Option<SourceLocation>,
+}
+
+/// The prefix of the datamodel type `handle:<kind>` (docs/adr/0111, D3): the
+/// index of a handle of the kind the rest names.
+pub const HOST_HANDLE_TYPE_PREFIX: &str = "handle:";
+
+/// The record a host handle's `released` and `delivery-ended` events carry
+/// (docs/adr/0111, D3), which a document that declares a kind imports by this
+/// name whether its text does or not.
+pub const HOST_HANDLE_END_SRC: &str = "sce:std/host/handle_end.scxml";
+
+/// The record of a host handle's index, the type of a `handle:<kind>`
+/// variable and of the `handle` field of [`HOST_HANDLE_END_SRC`].
+pub const SLOT_INDEX_SRC: &str = "sce:std/collection/slot_index.scxml";
+
+/// The fields a `handle:<kind>` variable starts as, `slot` and then
+/// `generation`: the index whose generation is the one no entry is ever
+/// taken at (`SlotIndex::RETIRED` in Rust, `SCE_SLOT_GENERATION_RETIRED` in
+/// C11), so an end the machine makes of a variable it was never told a handle
+/// in ends nothing.
+pub const HOST_HANDLE_NO_ENTRY: [(&str, &str); 2] =
+    [("slot", "0"), ("generation", "18446744073709551615")];
+
+impl HostHandleKind {
+    /// The events a handle of this kind ends by: `released`, then
+    /// `delivery-ended` where the kind names one.
+    pub fn end_events(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.released.as_str()).chain(self.delivery_ended.as_deref())
+    }
 }
 
 /// Closed-set vocabulary for the cross-document session-FSM role
@@ -6405,6 +6452,42 @@ impl SCXMLModel {
                     .iter()
                     .map(|(name, record)| (name.as_str(), &record.schema)),
             )
+    }
+
+    /// The alias this document imports the standard record `src` by: one of
+    /// [`HOST_HANDLE_END_SRC`] and [`SLOT_INDEX_SRC`], which a document that
+    /// declares a kind of host handle imports whether its text does or not
+    /// (docs/adr/0111, D3). `None` where it imports neither.
+    pub fn host_handle_record(&self, src: &str) -> Option<&str> {
+        self.forge_imports
+            .iter()
+            .find(|import| {
+                import.kind == crate::forge::model::ForgeKind::EventSchema && import.src == src
+            })
+            .map(|import| import.alias.as_str())
+    }
+
+    /// The kind of host handle whose end `event` is, by its position in
+    /// [`Self::host_handles`]: the kind whose `released` or `delivery-ended`
+    /// it is (docs/adr/0111, D3). No two kinds name one event, which the parser
+    /// refuses.
+    pub fn host_handle_ended_by(&self, event: &str) -> Option<usize> {
+        self.host_handles
+            .iter()
+            .position(|kind| kind.end_events().any(|end| end == event))
+    }
+
+    /// Every variable of a host handle's type, document-wide and in each
+    /// state's datamodel, with the kind it holds (docs/adr/0111, D3).
+    pub fn host_handle_variables(&self) -> impl Iterator<Item = (&Variable, &str)> {
+        self.variables
+            .iter()
+            .chain(
+                self.states
+                    .values()
+                    .flat_map(|state| state.datamodel.iter()),
+            )
+            .filter_map(|var| var.host_handle.as_deref().map(|kind| (var, kind)))
     }
 
     /// Every enum [`Self::held_enum`] answers, by the name it answers it for.

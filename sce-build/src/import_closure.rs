@@ -904,6 +904,31 @@ fn statechart_references(text: &str) -> Vec<Reference> {
             }
         }
     }
+    // docs/adr/0111, D3: a kind of host handle declared on the root reads the
+    // records its index and its ends are typed by, imported by the document's
+    // parse where its text does not import them
+    // (`crate::forge::host_handle::derive_imports`).
+    if let Some(declared) = document.root_element().children().find(|node| {
+        node.tag_name().name() == "host-handle"
+            && node.tag_name().namespace() == Some(crate::template::SCE_EXT_NS)
+    }) {
+        let line = Some(document.text_pos_at(declared.range().start).row);
+        for src in [
+            crate::model::SLOT_INDEX_SRC,
+            crate::model::HOST_HANDLE_END_SRC,
+        ] {
+            if found.iter().any(|r| r.by == By::Import && r.src == src) {
+                continue;
+            }
+            found.push(Reference {
+                src: src.to_string(),
+                line,
+                by: By::Import,
+                read: None,
+                arguments: Arguments::default(),
+            });
+        }
+    }
     found
 }
 

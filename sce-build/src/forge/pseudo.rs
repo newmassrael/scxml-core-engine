@@ -3609,7 +3609,17 @@ fn render_variable_body(v: &crate::model::Variable, out: &mut Out<'_>) {
     // spelling, though a map's holds a space (`map<K, T>`): the reader ends
     // the type at the first space outside its angle brackets, so the page
     // shows the type as the author wrote it rather than an escaped one.
-    if let Some(t) = &v.value_type {
+    // A host handle's variable is written as its author wrote it,
+    // `handle:<kind>` (docs/adr/0111, D3): the record of its index and the
+    // index no entry is taken at, which the parser gives it, are no clause of
+    // the page.
+    if let Some(kind) = &v.host_handle {
+        let _ = write!(
+            line,
+            " sce-type {}",
+            text(&format!("{}{kind}", crate::model::HOST_HANDLE_TYPE_PREFIX))
+        );
+    } else if let Some(t) = &v.value_type {
         let _ = write!(
             line,
             " sce-type {}",
@@ -3648,7 +3658,7 @@ fn render_variable_body(v: &crate::model::Variable, out: &mut Out<'_>) {
     out.line_of(vec![Part::Word(Word::Data), Part::Text(line)]);
     // A record variable is built whole, one nested `<field> = <expr>` line
     // per field — the lines an algorithm's record local nests.
-    if !v.record_fields.is_empty() {
+    if !v.record_fields.is_empty() && v.host_handle.is_none() {
         out.nested(|out| {
             for f in &v.record_fields {
                 out.line(&format!("{} = {}", text(&f.name), text(&f.expr)));
@@ -4246,6 +4256,11 @@ fn render_scxml_action_body(a: &crate::model::Action, traced: &Traced<'_>, out: 
         }
         "sce_clear" => out.line_of(vec![
             Part::Word(Word::Clear),
+            Part::Text(text(&a.location).into_owned()),
+        ]),
+        // docs/adr/0111, D3: the handle is one name, a variable of its type.
+        "sce_handle_end" => out.line_of(vec![
+            Part::Word(Word::HandleEnd),
             Part::Text(text(&a.location).into_owned()),
         ]),
         // docs/adr/0108, D3 and D4: the map is one name; the key, the value and

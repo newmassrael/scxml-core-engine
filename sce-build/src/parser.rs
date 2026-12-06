@@ -1197,6 +1197,63 @@ fn enforce_static_datamodel(
                     (!written.is_empty()).then(|| written.to_string()),
                 ));
             }
+            // docs/adr/0111, D3: a variable of a host handle's type holds the
+            // index of a handle the host took and told the machine of in an
+            // event. It starts naming no entry, so it takes no initial value of
+            // the document's, no other source and no bound, and the host
+            // hands it in no input.
+            let handle_type = crate::sce_attr::read(&node, "type")
+                .map(str::trim)
+                .filter(|written| written.starts_with(crate::model::HOST_HANDLE_TYPE_PREFIX));
+            if let Some(handle_type) = handle_type {
+                const HANDLE: &str = "a host handle's variable starts naming no entry and \
+                                      holds only an index the host took and told the machine of \
+                                      in an event: it takes no expr, no sce:from, no bound, no \
+                                      <sce:set> and no in-line content, and is no input \
+                                      (docs/adr/0111, D3)";
+                if let Some(written) = attribute_as_written(&node, "expr") {
+                    return Err(refused(
+                        format!("expr=\"{written}\""),
+                        HANDLE,
+                        &node,
+                        (!written.is_empty()).then(|| written.to_string()),
+                    ));
+                }
+                for attribute in ["from", "capacity", "limit"] {
+                    if let Some(written) =
+                        attribute_as_written_ns(&node, Some(SCE_NAMESPACE), attribute)
+                    {
+                        return Err(refused(
+                            format!("sce:{attribute}=\"{written}\""),
+                            HANDLE,
+                            &node,
+                            (!written.is_empty()).then(|| written.to_string()),
+                        ));
+                    }
+                }
+                if input {
+                    return Err(refused(
+                        "sce:direction=\"in\"".to_string(),
+                        HANDLE,
+                        &node,
+                        Some("in".to_string()),
+                    ));
+                }
+                let builds = node.children().any(|n| {
+                    n.is_element()
+                        && n.tag_name().namespace() == Some(SCE_NAMESPACE)
+                        && n.tag_name().name() == "set"
+                });
+                if builds || !character_data(&node).trim().is_empty() {
+                    return Err(refused(
+                        format!("<data id=\"{id}\" sce:type=\"{handle_type}\"> with content"),
+                        HANDLE,
+                        &node,
+                        Some(name.to_string()),
+                    ));
+                }
+                continue;
+            }
             // docs/adr/0109, D12: a value the deployment supplies. The
             // deployment is the one source a `<data>` names; the value has no
             // initial value of the document's, so it takes no expr, no
@@ -3940,6 +3997,11 @@ impl SCXMLParser {
             diag_label,
         )?;
 
+        // docs/adr/0111, D3: the kinds of handle the host holds of what the
+        // machine keeps for it, each a table of the machine's door. Read
+        // before the datamodel, whose `handle:<kind>` variables name them.
+        self.parse_sce_host_handles(&root, &mut model, diag_label)?;
+
         // Parse datamodel
         self.parse_datamodel(&root, &mut model, diag_label)?;
 
@@ -3968,10 +4030,6 @@ impl SCXMLParser {
         // outside the v1 vocabulary) and `scxml/duplicate-session-
         // role-declaration` (same kind declared twice on one doc).
         self.parse_sce_session_roles(&root, &mut model, diag_label)?;
-
-        // docs/adr/0111, D3: the kinds of handle the host holds of what the
-        // machine keeps for it, each a table of the machine's door.
-        self.parse_sce_host_handles(&root, &mut model, diag_label)?;
 
         // docs/adr/0109, D11: the steps a state an earlier version of this
         // document saved is carried to this one by, each shape file read from
@@ -4143,6 +4201,10 @@ impl SCXMLParser {
                 &model,
                 &schemas_by_stem,
             );
+            // The ends of each kind of host handle carry the record the
+            // standard library gives them, under each end event's own name
+            // (docs/adr/0111, D3), before anything reads the event map.
+            crate::forge::host_handle::type_ends(&mut model, diag_label)?;
             // Each record with the scope its own document names types in, so a
             // place inside a record a field holds is typed at any depth
             // (docs/adr/0086, section 6.2). The marks of every record it reaches
@@ -4297,6 +4359,11 @@ impl SCXMLParser {
             // It reads the same map, so it belongs to the same seam.
             crate::forge::native_action::validate(&model, &entry_schemas, diag_label)?;
         }
+
+        // docs/adr/0111, D3: what a statement does with a host handle, judged
+        // by every route that parses a document, whether its imports resolve
+        // or not.
+        crate::forge::host_handle::check(&model, diag_label)?;
 
         // SCE Accepted Subset §2.15 — under `datamodel="sce-static"` every
         // expression is judged against the typed scope here, after the
@@ -4507,12 +4574,71 @@ impl SCXMLParser {
         // (`crate::limits`), here and in every document that names the same bound,
         // so a list the machine holds and the algorithm that returns it grow
         // together.
-        let value_type = crate::sce_attr::read(data, "type")
+        // docs/adr/0111, D3: `handle:<kind>` is the index of a handle of a
+        // kind the document declares, held in the record the document imports
+        // `sce:std/collection/slot_index.scxml` by, and starting as the index
+        // no entry is taken at. `enforce_static_datamodel` has already refused
+        // a value of the document's beside it.
+        let host_handle = crate::sce_attr::read(data, "type")
             .filter(|_| model.datamodel == Datamodel::SceStatic)
-            .map(|text| {
-                crate::forge::parser::read_static_variable_type(data, source_name, &element, text)
-            })
-            .transpose()?;
+            .map(str::trim)
+            .and_then(|text| {
+                text.strip_prefix(crate::model::HOST_HANDLE_TYPE_PREFIX)
+                    .map(|kind| (text, kind))
+            });
+        let value_type = match host_handle {
+            Some((written, kind)) => {
+                let refused = |detail: String| {
+                    crate::forge::parser::located(
+                        data,
+                        source_name,
+                        crate::forge::error::ValidationError::HostHandleType {
+                            construct: element.clone(),
+                            written: written.to_string(),
+                            detail,
+                        },
+                    )
+                };
+                if !model
+                    .host_handles
+                    .iter()
+                    .any(|declared| declared.kind == kind)
+                {
+                    let declared: Vec<&str> =
+                        model.host_handles.iter().map(|h| h.kind.as_str()).collect();
+                    return Err(refused(format!(
+                        "the type names a kind of handle this document does not declare; {}",
+                        if declared.is_empty() {
+                            "it declares none".to_string()
+                        } else {
+                            format!("it declares {}", declared.join(", "))
+                        }
+                    )));
+                }
+                let alias = model
+                    .host_handle_record(crate::model::SLOT_INDEX_SRC)
+                    .ok_or_else(|| {
+                        refused(format!(
+                            "the document imports no record {} for the index to be held in",
+                            crate::model::SLOT_INDEX_SRC
+                        ))
+                    })?;
+                Some(crate::forge::model::AlgorithmValueType::Record {
+                    alias: alias.to_string(),
+                })
+            }
+            None => crate::sce_attr::read(data, "type")
+                .filter(|_| model.datamodel == Datamodel::SceStatic)
+                .map(|text| {
+                    crate::forge::parser::read_static_variable_type(
+                        data,
+                        source_name,
+                        &element,
+                        text,
+                    )
+                })
+                .transpose()?,
+        };
         // A `union:<alias>` variable is built the same way: one `<sce:set>` for
         // the tag and one for each field of its case (docs/adr/0092, section
         // 6.1 item 5), judged where the union's document is read.
@@ -4539,7 +4665,17 @@ impl SCXMLParser {
                             | crate::forge::model::AlgorithmValueType::Inductive { .. }
                     )
             });
-        let record_fields = if built_whole {
+        let record_fields = if host_handle.is_some() {
+            crate::model::HOST_HANDLE_NO_ENTRY
+                .iter()
+                .map(|(name, expr)| crate::forge::model::RecordFieldInit {
+                    name: (*name).to_string(),
+                    name_spelling: None,
+                    expr: (*expr).to_string(),
+                    expr_spelling: None,
+                })
+                .collect()
+        } else if built_whole {
             crate::forge::parser::read_record_fields(data, source_name, element)?
         } else {
             Vec::new()
@@ -4614,6 +4750,7 @@ impl SCXMLParser {
             input_range,
             from_deployment,
             from_journal,
+            host_handle: host_handle.map(|(_, kind)| kind.to_string()),
             // The analyzer names readers, once it knows which variables
             // have one (`reader_names::assign`).
             reader: None,
@@ -6107,6 +6244,28 @@ impl SCXMLParser {
                 action.key = child.attribute("key").unwrap_or("").to_string();
                 action.expr = child.attribute("expr").unwrap_or("").to_string();
                 action.outcome = child.attribute("outcome").unwrap_or("").to_string();
+            }
+            // docs/adr/0111, D3: the machine ends the host handle the variable
+            // `handle` names, from its side. Which variable it names is judged
+            // with the document's handles (`crate::forge::host_handle::check`).
+            (false, "handle-end") => {
+                if model.datamodel != Datamodel::SceStatic {
+                    return Err(crate::forge::parser::located(
+                        child,
+                        source_name,
+                        ScxmlSemanticError::StaticDatamodelRule {
+                            construct: "<sce:handle-end>".to_string(),
+                            datamodel: model.datamodel.as_str().to_string(),
+                            rule: "a host handle, and so the statement that ends one, exists \
+                                   only under datamodel=\"sce-static\""
+                                .to_string(),
+                            state: owning_state(child),
+                            observed: Some("handle-end".to_string()),
+                        },
+                    ));
+                }
+                action.action_type = "sce_handle_end".to_string();
+                action.location = child.attribute("handle").unwrap_or("").to_string();
             }
             // docs/adr/0108, D6 item 2: call an imported algorithm that writes a
             // map in place, as a statement: `expr` the call whole, and
@@ -7909,7 +8068,16 @@ impl SCXMLParser {
     /// - no two declarations name one kind ([`ValidationError::DuplicateId`]);
     /// - each `scope` names a declared kind, and following the scopes from
     ///   any kind never comes back to a kind already passed, so they form a
-    ///   tree ([`ValidationError::HostHandleScope`]).
+    ///   tree ([`ValidationError::HostHandleScope`]);
+    /// - the document declares `datamodel="sce-static"`, where a handle's
+    ///   index and its ends are typed values
+    ///   ([`ScxmlSemanticError::StaticDatamodelRule`]);
+    /// - no event ends two kinds, and a kind's `released` is not its own
+    ///   `delivery-ended`, so an end event names the kind and the way its
+    ///   handle ended ([`ValidationError::HostHandleType`]).
+    ///
+    /// Each end event is one of the machine's events, and the records its
+    /// data is of are imported (`derive_host_handle_imports`).
     ///
     /// As with `<sce:driver>`, a stray under a non-root element is not read.
     fn parse_sce_host_handles(
@@ -7932,6 +8100,24 @@ impl SCXMLParser {
             // Placed where the refusal's `actual` begins (SCE_ERROR_CONTRACT.md §2.2).
             let refused =
                 |err: ValidationError| crate::forge::parser::located(&child, source_name, err);
+            if model.datamodel != Datamodel::SceStatic {
+                return Err(crate::forge::parser::located(
+                    &child,
+                    source_name,
+                    ScxmlSemanticError::StaticDatamodelRule {
+                        construct: ELEMENT.to_string(),
+                        datamodel: model.datamodel.as_str().to_string(),
+                        rule: "a host handle's index is a value of the record \
+                               sce:std/collection/slot_index.scxml and its ends are events \
+                               of the record sce:std/host/handle_end.scxml, so its kinds are \
+                               declared where every value has a type: under \
+                               datamodel=\"sce-static\""
+                            .to_string(),
+                        state: String::new(),
+                        observed: Some("host-handle".to_string()),
+                    },
+                ));
+            }
             let required = |attr: &str| {
                 child.attribute(attr).ok_or_else(|| {
                     refused(ValidationError::MissingAttribute {
@@ -7969,13 +8155,49 @@ impl SCXMLParser {
                     id: kind.to_string(),
                 }));
             }
-            model.host_handles.push(HostHandleKind {
+            let declared = HostHandleKind {
                 kind: kind.to_string(),
                 capacity,
                 scope: child.attribute("scope").map(str::to_string),
                 released: released.to_string(),
                 delivery_ended: child.attribute("delivery-ended").map(str::to_string),
-            });
+                source_location: source_location_of(&child, source_name),
+            };
+            // An end event names the kind whose handle ended and how: the
+            // machine's door posts it for that kind's table alone, and the
+            // machine tells a release from the end of a delivery by it.
+            let end_refused = |written: &str, detail: String| {
+                refused(ValidationError::HostHandleType {
+                    construct: format!("<sce:host-handle kind=\"{kind}\">"),
+                    written: written.to_string(),
+                    detail,
+                })
+            };
+            if declared.delivery_ended.as_deref() == Some(released) {
+                return Err(end_refused(
+                    released,
+                    "released and delivery-ended name one event, and the machine tells the \
+                     release of a handle from the end of its delivery by the event"
+                        .to_string(),
+                ));
+            }
+            for end in declared.end_events() {
+                if let Some(other) = model
+                    .host_handles
+                    .iter()
+                    .find(|other| other.end_events().any(|e| e == end))
+                {
+                    return Err(end_refused(
+                        end,
+                        format!(
+                            "the event already ends a handle of the kind {}, and an end event \
+                             names the one kind whose handle it ends",
+                            other.kind
+                        ),
+                    ));
+                }
+            }
+            model.host_handles.push(declared);
             elements.push(child);
         }
         for (handle, element) in model.host_handles.iter().zip(&elements) {
@@ -7994,6 +8216,15 @@ impl SCXMLParser {
                 ));
             }
         }
+        // The door posts each end into the machine's queue, so each is an
+        // event of the machine whether or not a transition takes it.
+        let ends: Vec<String> = model
+            .host_handles
+            .iter()
+            .flat_map(|kind| kind.end_events().map(str::to_string))
+            .collect();
+        model.events.extend(ends);
+        crate::forge::host_handle::derive_imports(model);
         Ok(())
     }
 
@@ -8517,8 +8748,17 @@ fn document_positions(
 
 /// The SCE elements the reader of executable content takes as actions, beside
 /// every element of the SCXML namespace.
-const SCE_EXECUTABLE_CONTENT: [&str; 9] = [
-    "action", "append", "call", "clear", "lift", "print", "put", "remove", "render",
+const SCE_EXECUTABLE_CONTENT: [&str; 10] = [
+    "action",
+    "append",
+    "call",
+    "clear",
+    "handle-end",
+    "lift",
+    "print",
+    "put",
+    "remove",
+    "render",
 ];
 
 /// The statements of docs/SCE_TEST_PROFILE.md §4.4 a test component's

@@ -4032,6 +4032,15 @@ pub trait StaticTarget {
     fn map_clear(&self, target: &str) -> String {
         self.clear(target)
     }
+    /// End, from the machine's side, the host handle whose index is `slot` and
+    /// `generation` in the table of the document's `kind`th declared kind
+    /// (`<sce:handle-end>`, docs/adr/0111, D3): a statement that cannot fail,
+    /// and ends nothing for an index of an entry the machine no longer holds.
+    /// `None` for a target whose machine keeps no table of host handles, which
+    /// refuses the statement by name.
+    fn host_handle_end(&self, _kind: usize, _slot: &str, _generation: &str) -> Option<String> {
+        None
+    }
     /// The value a map or a set variable starts as, empty (docs/adr/0108, D3).
     /// `None` for a target whose machine holds no map yet (D10): its row of
     /// [`crate::forge::event_schema_check::ComposedLowering::maps`] refuses a
@@ -8541,6 +8550,15 @@ impl StaticTarget for RustTarget {
     fn clear(&self, target: &str) -> String {
         format!("{target}.clear();")
     }
+    // The door's tables are the policy's (`rust/state_machine.rs.jinja2`), each
+    // named by the kind's position, and the index is the runtime's one
+    // generational index, which a `slot_index` record holds field for field.
+    fn host_handle_end(&self, kind: usize, slot: &str, generation: &str) -> Option<String> {
+        Some(format!(
+            "self.host_handle_end({kind}, ::sce_rust_runtime::portable::SlotIndex::new({slot}, \
+             {generation}));"
+        ))
+    }
     // A map or a set starts empty under the next of the seeds its machine draws
     // its maps' from where it is built ([`RUST_MAP_SEEDS`]): one spelling for
     // either, whose type is the variable's.
@@ -12185,6 +12203,16 @@ pub fn lower(
         deadline_text: std::cell::Cell::new(None),
         view_feeds,
         view_rebuilds,
+        host_handles: model
+            .host_handle_variables()
+            .filter_map(|(var, kind)| {
+                model
+                    .host_handles
+                    .iter()
+                    .position(|declared| declared.kind == kind)
+                    .map(|at| (var.id.clone(), at))
+            })
+            .collect(),
     };
 
     let refused = |what: &str, text: &str, refusal: Refusal| {
@@ -16257,6 +16285,10 @@ struct Rewrites<'m> {
     /// a table of it: what every other statement that writes the variable is
     /// followed by ([`Rewrites::rebuild_views`]).
     view_rebuilds: BTreeMap<String, Vec<String>>,
+    /// The kind each variable of a host handle's type holds, by its id, as the
+    /// kind's position among the document's declarations (docs/adr/0111, D3):
+    /// the table a `<sce:handle-end>` of the variable ends its handle in.
+    host_handles: BTreeMap<String, usize>,
 }
 
 impl Rewrites<'_> {
@@ -30039,6 +30071,42 @@ fn lower_action(
             };
             (action.native_code, action.native_fails) =
                 statement(&value, InferredType::Str, &write, construct);
+        }
+        // docs/adr/0111, D3: the machine ends the host handle the variable names,
+        // through the door's table of the variable's kind, which ends nothing
+        // for an index of an entry the machine no longer holds. The index is
+        // read field by field, as the target names a slot of its table by them.
+        "sce_handle_end" => {
+            let var = action.location.trim();
+            let kind = *rewrites.host_handles.get(var).ok_or_else(|| {
+                GenerateError::unsupported(format!(
+                    "<sce:handle-end handle=\"{var}\">: the handle names no variable of a \
+                     host handle's type"
+                ))
+            })?;
+            let slot = lower(
+                &format!("{var}.slot"),
+                InferredType::Int {
+                    signed: false,
+                    bits: 32,
+                },
+            )?;
+            let generation = lower(
+                &format!("{var}.generation"),
+                InferredType::Int {
+                    signed: false,
+                    bits: 64,
+                },
+            )?;
+            action.native_code = target
+                .host_handle_end(kind, &slot.text, &generation.text)
+                .ok_or_else(|| {
+                    GenerateError::unsupported(format!(
+                        "<sce:handle-end handle=\"{var}\"> has no {lang} lowering: the {lang} \
+                         machine keeps no table of host handles (docs/adr/0111, D3)"
+                    ))
+                })?;
+            rewrites.note_element(action.spellings.get("handle"), &action.native_code);
         }
         "sce_clear" => {
             let list = action.location.trim();

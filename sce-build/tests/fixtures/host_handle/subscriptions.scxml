@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that keeps a subscriber for its host (docs/adr/0111, D3), read by
+  `a_host_handle_is_held_by_a_variable_of_its_kind`:
+
+    * `sub`, a variable of the type handle:subscriber, takes the index the
+      host passes in `subscribe` and starts naming no entry;
+    * `unsubscribe` ends the handle from the machine's side;
+    * each kind's end events carry sce:std/host/handle_end.scxml, which the
+      document's text does not import: `subscriber.released` reads how many
+      handles ended with it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="subscriptions" initial="serving">
+  <sce:import kind="event-schema" src="subscribed.scxml" as="subscribed"/>
+  <sce:host-handle kind="session" capacity="4" released="session.released"/>
+  <sce:host-handle kind="subscriber" capacity="8" scope="session"
+                   released="subscriber.released"
+                   delivery-ended="subscriber.delivery-ended"/>
+  <datamodel>
+    <data id="sub" sce:type="handle:subscriber"/>
+    <data id="ended_with_it" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="serving">
+    <transition event="subscribe" target="serving">
+      <assign location="sub" expr="_event.data.sub"/>
+    </transition>
+    <transition event="unsubscribe" target="serving">
+      <sce:handle-end handle="sub"/>
+    </transition>
+    <transition event="subscriber.released" target="serving">
+      <assign location="ended_with_it" expr="_event.data.scoped"/>
+    </transition>
+    <transition event="subscriber.delivery-ended" target="serving"/>
+    <transition event="session.released" target="serving"/>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

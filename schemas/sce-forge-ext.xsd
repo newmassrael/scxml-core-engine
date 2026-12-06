@@ -232,7 +232,10 @@
        docs/adr/0086). One global attribute cannot be narrowed by where it sits
        in XSD 1.0, so each position's parser holds it to that position's
        grammar (`read_type_attr`, `read_entry_type`, and the one grammar's
-       readers of a field, a variable and an algorithm's slot). -->
+       readers of a field, a variable and an algorithm's slot). A `sce-static`
+       statechart's variable may also be `handle:<kind>`, the index of a host
+       handle of a kind the document declares (docs/adr/0111, D3), which its
+       variable reader holds to the declared kinds. -->
   <xs:simpleType name="dataValueType">
     <xs:union memberTypes="sce:sceTypeOrEnumRef sce:valueTypeExpression"/>
   </xs:simpleType>
@@ -3059,6 +3062,22 @@
   <xs:element name="clear">
     <xs:complexType>
       <xs:attribute name="target" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
+    End, from the machine's side, the host handle a `sce-static` statechart's
+    variable of type `handle:<kind>` names (docs/adr/0111, D3): its delivery
+    ends, the host's value answers ended from then on, every handle taken in it
+    ends with it, and the machine lets go of all of them. Nothing is posted. A
+    variable that names no entry the machine holds (never told one, or one
+    already ended) ends nothing. `handle` names the variable; the parser
+    refuses a name that is no variable of a handle's type
+    (`validation/host-handle-type`).
+  -->
+  <xs:element name="handle-end">
+    <xs:complexType>
+      <xs:attribute name="handle" type="xs:string" use="required"/>
     </xs:complexType>
   </xs:element>
 

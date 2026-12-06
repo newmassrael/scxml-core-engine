@@ -746,11 +746,14 @@ fn present_wherever(
 /// Whether `action` may raise an error that ends the block it is in
 /// (docs/adr/0132 decision 2). Only what cannot is answered `false`: a `<raise>`, a
 /// `<cancel>` of an id it names or computes with nothing that fails, a host
-/// call (`<sce:action>`, whose error does not end its block), and a statement
+/// call (`<sce:action>`, whose error does not end its block), the end of a host
+/// handle (`<sce:handle-end>`, docs/adr/0111, D3), and a statement
 /// the static lowering wrote and marked as one that cannot fail.
 fn may_end_block(action: &Action) -> bool {
     match action.action_type.as_str() {
-        "raise" | "native_action" => false,
+        // The end of a host handle from the machine's side cannot fail
+        // (docs/adr/0111, D3).
+        "raise" | "native_action" | "sce_handle_end" => false,
         "cancel" => {
             if action.native_sendid.is_empty() {
                 !action.sendidexpr.is_empty()

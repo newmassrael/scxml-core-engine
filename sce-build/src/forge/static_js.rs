@@ -1163,6 +1163,14 @@ impl StaticTarget for JsTarget {
         if !model.global_scripts.is_empty() {
             return Some("a top-level <script>".to_string());
         }
+        // docs/adr/0111, D3: the Interpreter's engine keeps no door, so no
+        // table a host could take a handle of, and posts no end.
+        if let Some(kind) = model.host_handles.first() {
+            return Some(format!(
+                "a <sce:host-handle kind=\"{}\">, whose table the Interpreter keeps none of",
+                kind.kind
+            ));
+        }
         let blocks = model.content_blocks();
         for state in model.states.values() {
             for invoke in &state.invokes {
@@ -1980,6 +1988,11 @@ fn unsupported_action(action: &Action) -> Option<String> {
         // A host operation: the Interpreter performs it through its host, and
         // the arguments are expressions the walk lowers.
         "native_action" => None,
+        // docs/adr/0111, D3: a document that declares a kind of host handle is
+        // refused whole (`JsTarget::unsupported`); one that ends a handle it
+        // declares no kind of names no variable of a handle's type, which the
+        // parser refuses before this.
+        "sce_handle_end" => Some("a <sce:handle-end>".to_string()),
         other => Some(format!("a <{other}> action")),
     }
 }

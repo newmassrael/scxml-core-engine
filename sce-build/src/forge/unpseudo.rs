@@ -3880,6 +3880,7 @@ fn parse_variable(
         input_range: None,
         from_deployment: false,
         from_journal: false,
+        host_handle: None,
         // Named by the analyzer, which a rendering has not been through.
         reader: None,
         req: Vec::new(),
@@ -3909,16 +3910,23 @@ fn parse_variable(
     if let Some(after) = tail.strip_prefix("sce-type ") {
         let (t, more) = split_type_word(after);
         let t = undo(t, line.number)?;
-        // Any type of the one grammar, as the document's parser reads a
-        // variable's `sce:type`: a map, a set or a union is held by the model
-        // and written on the page, and which of them a lowering holds is the
-        // lowering's to refuse, not the reader's.
-        v.value_type = Some(crate::forge::model::AlgorithmValueType::read(&t).map_err(
-            |refusal| ParseError {
-                line: line.number,
-                why: format!("`{t}` is not a value type: {}", refusal.rule()),
-            },
-        )?);
+        // A host handle's index is of the kind the type names
+        // (docs/adr/0111, D3); the record it is held in is the document's
+        // import, which a page does not carry.
+        if let Some(kind) = t.strip_prefix(crate::model::HOST_HANDLE_TYPE_PREFIX) {
+            v.host_handle = Some(kind.to_string());
+        } else {
+            // Any type of the one grammar, as the document's parser reads a
+            // variable's `sce:type`: a map, a set or a union is held by the
+            // model and written on the page, and which of them a lowering holds
+            // is the lowering's to refuse, not the reader's.
+            v.value_type = Some(crate::forge::model::AlgorithmValueType::read(&t).map_err(
+                |refusal| ParseError {
+                    line: line.number,
+                    why: format!("`{t}` is not a value type: {}", refusal.rule()),
+                },
+            )?);
+        }
         tail = more;
     }
     if let Some(after) = tail.strip_prefix("capacity ") {
@@ -4785,6 +4793,13 @@ fn parse_scxml_action_body(
     {
         a.action_type = "sce_clear".to_string();
         a.location = undo(target, line.number)?;
+    } else if let Some(handle) = t
+        .strip_prefix("handle-end ")
+        .filter(|handle| !handle.is_empty() && !handle.contains(' '))
+    {
+        // docs/adr/0111, D3: the variable whose host handle the machine ends.
+        a.action_type = "sce_handle_end".to_string();
+        a.location = undo(handle, line.number)?;
     } else if let Some((tag, target)) = ["put", "remove"].into_iter().find_map(|word| {
         // `put <map>:` / `remove <map>:`, the map one name with no space in
         // it (docs/adr/0108, D3), so `put = x`, an assignment to a variable

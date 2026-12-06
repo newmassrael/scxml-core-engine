@@ -683,6 +683,9 @@ impl<'m> Analysis<'m> {
             // its writes and the store into its location happen together when
             // it returns (docs/adr/0108, D6 item 2).
             "sce_call" => Ok(Cost::NONE),
+            // The end of a host handle from the machine's side posts nothing
+            // and cannot fail (docs/adr/0111, D3).
+            "sce_handle_end" => Ok(Cost::NONE),
             // A test component's statements raise nothing: a verdict is the
             // component's own, and a timer's expiry is seen on a snapshot of
             // a later round, not on the internal queue

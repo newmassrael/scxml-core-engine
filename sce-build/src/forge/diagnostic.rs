@@ -4605,6 +4605,9 @@ pub enum DiagnosticCode {
     /// See [`ValidationError::HostHandleScope`].
     #[serde(rename = "validation/host-handle-scope")]
     ValidationHostHandleScope,
+    /// See [`ValidationError::HostHandleType`].
+    #[serde(rename = "validation/host-handle-type")]
+    ValidationHostHandleType,
 }
 
 /// Canonical enumeration of every `DiagnosticCode` variant.
@@ -5459,6 +5462,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationMigrationChainBroken,
         // ── docs/adr/0111, D3: the door's host handles ──
         ValidationHostHandleScope,
+        ValidationHostHandleType,
     ]
 };
 
@@ -5732,7 +5736,7 @@ impl DiagnosticCode {
             | ValidationMigrationTypeChange
             | ValidationMigrationShapeUnreadable
             | ValidationMigrationChainBroken => Some("ADR 0109 D11"),
-            ValidationHostHandleScope => Some("ADR 0111 D3"),
+            ValidationHostHandleScope | ValidationHostHandleType => Some("ADR 0111 D3"),
             ValidationMapInWirePosition => Some("ADR 0108 D7"),
 
             // ── A value the deployment supplies (docs/adr/0109, D12) ──
@@ -7383,7 +7387,8 @@ impl DiagnosticCode {
             | ValidationSeamCall
             | ValidationSeamBelowCycle
             | ValidationMigrationChainBroken
-            | ValidationHostHandleScope => DerivationClass::ProductOnly,
+            | ValidationHostHandleScope
+            | ValidationHostHandleType => DerivationClass::ProductOnly,
         }
     }
 
@@ -8221,6 +8226,7 @@ impl DiagnosticCode {
             ValidationMigrationShapeUnreadable => "validation/migration-shape-unreadable",
             ValidationMigrationChainBroken => "validation/migration-chain-broken",
             ValidationHostHandleScope => "validation/host-handle-scope",
+            ValidationHostHandleType => "validation/host-handle-type",
         }
     }
 }
@@ -13912,6 +13918,19 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(scope.clone()),
             fix: None,
             key_fragments: vec![kind.clone(), scope.clone()],
+        },
+        // Which kind a handle should be of, or which variable an end should
+        // name, is the author's to choose, so no candidate list stands as a
+        // fix.
+        ValidationError::HostHandleType {
+            construct, written, ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationHostHandleType,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(written.clone()),
+            fix: None,
+            key_fragments: vec![construct.clone(), written.clone()],
         },
     }
 }
@@ -22113,6 +22132,18 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:b99c27d736e3a247","code":"validation/host-handle-scope","stage":"validation","spec":"ADR 0111 D3","message":"<sce:host-handle kind=\"subscriber\" scope=\"sesion\">: the scope names no kind this document declares; it declares session, subscriber","actual":"sesion"}"#,
             ),
+            (
+                "validation/host-handle-type",
+                ValidationError::HostHandleType {
+                    construct: "<data id=\"s\">".into(),
+                    written: "handle:sesion".into(),
+                    detail: "the type names a kind of handle this document does not declare; \
+                             it declares session"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:368ceacd34110442","code":"validation/host-handle-type","stage":"validation","spec":"ADR 0111 D3","message":"<data id=\"s\">: the type names a kind of handle this document does not declare; it declares session","actual":"handle:sesion"}"#,
+            ),
         ]
     }
 
@@ -25159,6 +25190,9 @@ mod tests {
             // docs/adr/0111, D3: which kind a scope should name is the
             // author's to choose.
             | ValidationHostHandleScope
+            // docs/adr/0111, D3: which kind a handle is of, and which variable
+            // an end names, are the author's to choose.
+            | ValidationHostHandleType
             | AlgorithmUndeclaredIntegerFailure
             | AlgorithmRequireWithoutMayFail
             | AlgorithmInoutOnMayFail
@@ -26935,6 +26969,7 @@ mod tests {
                 | ValidationMigrationChainBroken
                 // docs/adr/0111, D3
                 | ValidationHostHandleScope
+                | ValidationHostHandleType
                 | ViewResultKeyNotUnique
                 | ViewBoundWithoutOrder
                 | ViewCycle
@@ -26972,9 +27007,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            674,
+            675,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 674 distinct variants to match the DiagnosticCode \
+             expected 675 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -28274,6 +28309,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // while the document is parsed, as `validation/duplicate-id` is
             // (which a run placed below); no scenario raises one yet.
             ValidationHostHandleScope => Registered(NoAnchor::NotYetMeasured),
+            // docs/adr/0111, D3: raised on the element refused while the
+            // document is parsed, as `validation/host-handle-scope` is; no
+            // scenario raises one yet.
+            ValidationHostHandleType => Registered(NoAnchor::NotYetMeasured),
 
             // ── Registered(CoordinateNotThreaded, RaisedBeforeAnyResolvingStage) ──
             // Measured, and each here for its OWN reason.

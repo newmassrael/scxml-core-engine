@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/adr/0111, D3: end, from the machine's side, the host handle a variable
+   of type handle:<kind> names, lowered ahead of the template by
+   `forge::static_lowering` (`RustTarget::host_handle_end`) and stored on
+   `action.native_code`: a call of the door's table of the variable's kind,
+   which ends nothing for an index of an entry the machine no longer holds and
+   cannot fail. #}
+{% import 'actions/_native_statement.rs.jinja2' as native %}
+// docs/adr/0111, D3: <sce:handle-end handle="{{ action.location }}">
+{{ native.emit(action, in_action_block is defined and in_action_block) }}

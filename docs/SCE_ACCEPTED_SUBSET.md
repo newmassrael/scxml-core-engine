@@ -12467,14 +12467,57 @@ The runtimes keep the table: Rust `sce_rust_runtime::host_handle`, C11
 `sce/host_handle.h`, each over storage its caller may lend, with one atomic
 word per entry.
 
+A kind is declared under `datamodel="sce-static"`, where a handle's index and
+its ends are typed values. The document imports `sce:std/collection/slot_index.scxml`
+and `sce:std/host/handle_end.scxml` whether its text does or not (under the
+aliases `slot_index` and `handle_end` where its text imports neither), and
+each end event's data is the record `handle_end`.
+
+A variable holds a handle's index by the type `handle:<kind>`:
+
+```xml
+<data id="sub" sce:type="handle:subscriber"/>
+...
+<transition event="subscribe" target="serving">
+  <assign location="sub" expr="_event.data.sub"/>
+</transition>
+<transition event="unsubscribe" target="serving">
+  <sce:handle-end handle="sub"/>
+</transition>
+```
+
+- Its value is the record `slot_index`, and it starts as the index no entry is
+  taken at (`slot` 0, `generation` 18446744073709551615): it takes no `expr`,
+  no `sce:from`, no bound, no `<sce:set>` and no in-line content, and is no
+  input. It is written whole, from another handle variable of its kind or from
+  a record of the index an event carries.
+- `<sce:handle-end handle="v"/>` ends, from the machine's side, the handle `v`
+  names: its delivery ends, the host's value answers ended from then on, every
+  handle taken in it ends with it, and the machine lets go of all of them.
+  Nothing is posted, and it cannot fail; an index of an entry the machine no
+  longer holds ends nothing.
+- **Accepted** on the Rust and C11 backends, whose door keeps a table per kind.
+  **Refused by name** on every other backend and on the Interpreter:
+  `generate/unsupported-feature`. A machine that declares a kind is printed
+  over its tables, never as a compiled body.
+
 - **Validation**: a missing attribute is `validation/missing-attribute`; a
   `kind` that is no identifier or a `capacity` that is no such number is
   `validation/attribute-rule-violated`; two declarations of one kind are
   `validation/duplicate-id`; a `scope` that names no declared kind, or scopes
   that lead back to a kind already on the way, are
-  `validation/host-handle-scope`.
+  `validation/host-handle-scope`. A kind under any other data model, a
+  `<sce:handle-end>` under any other data model, and a handle variable with a
+  value or a source of the document's, are `scxml/static-datamodel-rule`.
+  `validation/host-handle-type` refuses a `handle:<kind>` of a kind the
+  document does not declare; an end event that ends two kinds, a kind whose
+  `released` is its `delivery-ended`, or an end event an imported schema
+  already types; a `<sce:handle-end>` whose `handle` names no handle
+  variable; an `<assign>` to a field of a handle variable; and an `<assign>`
+  to a handle variable of one kind from a handle variable of another, or from
+  `_event.data.handle` of another kind's end event.
 
-## Appendix — `DiagnosticCode` index (674 codes)
+## Appendix — `DiagnosticCode` index (675 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12662,6 +12705,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/migration-shape-unreadable` | Validation |
 | `validation/migration-chain-broken` | Validation |
 | `validation/host-handle-scope` | Validation |
+| `validation/host-handle-type` | Validation |
 | `mesh/event-schema-mismatch` | Validation |
 | `algorithm/local-shadows-param` | Validation |
 | `algorithm/lvalue-unsupported` | Validation |

@@ -6755,6 +6755,21 @@ pub enum ValidationError {
         scope: String,
         detail: String,
     },
+
+    /// A use of the datamodel type `handle:<kind>` the kinds a document
+    /// declares do not admit (docs/adr/0111, D3): a type that names no
+    /// declared kind, a `<sce:handle-end>` whose `handle` names no variable of
+    /// a handle's type, a handle of one kind stored where another kind's is
+    /// held, or an end event of a kind that another kind or an imported schema
+    /// already names. `construct` is the element as written, `written` the
+    /// value refused, and `detail` which rule it breaks. Wire code:
+    /// `validation/host-handle-type`.
+    #[error("{construct}: {detail}")]
+    HostHandleType {
+        construct: String,
+        written: String,
+        detail: String,
+    },
 }
 
 /// [`ValidationError::ReservedCodeIdentifier`]'s message. Names the spelling

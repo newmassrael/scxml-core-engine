@@ -14,10 +14,13 @@
       `delivery-ended` beside `released`;
     * `query`: a second kind in the same scope, so the tree has a node
       with two children rather than a chain.
+
+  A kind is declared under `datamodel="sce-static"`, where each end event
+  carries the record sce:std/host/handle_end.scxml.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
-       version="1.0" datamodel="ecmascript"
+       version="1.0" datamodel="sce-static"
        name="sce_host_handle_kinds" initial="serving">
   <sce:host-handle kind="session" capacity="4" released="session.released"/>
   <sce:host-handle kind="subscriber" capacity="64" scope="session"
