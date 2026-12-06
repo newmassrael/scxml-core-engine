@@ -599,6 +599,91 @@ fn statement<'a>(
     None
 }
 
+/// One link a machine imports, as a lane's template writes the table of its
+/// instances (docs/adr/0111, D1).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LinkKindContext {
+    /// The alias the document imports it as.
+    pub alias: String,
+    /// Its position among the links the document imports.
+    pub index: usize,
+    /// The entries of its table.
+    pub capacity: u32,
+    /// The event the host's own open of an instance posts, if any.
+    pub opened: Option<String>,
+    /// The event an instance's close posts, if any.
+    pub closed: Option<String>,
+    /// The name the lane gives what the host names the link by: a Rust type,
+    /// or the suffix of a C11 function.
+    pub name: String,
+}
+
+/// A dial a machine asks for, as a lane's template writes it: its
+/// `<invoke>`'s id and the position of the link it dials.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LinkDialContext {
+    /// The `<invoke>`'s id.
+    pub id: String,
+    /// The position of its link among the links the document imports.
+    pub kind: usize,
+}
+
+/// The table of a machine's links, as a lane's template writes it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LinkTableContext {
+    /// Each link the document imports, in the order it imports them.
+    pub kinds: Vec<LinkKindContext>,
+    /// Each dial the document asks for, in document order.
+    pub dials: Vec<LinkDialContext>,
+}
+
+/// The table of `model`'s links as `lane` writes it, each link named by
+/// `name` from its alias; none for a document that imports no link. Two links
+/// whose aliases the lane names alike are refused by those names, since the
+/// host could not tell them apart.
+pub fn table_context(
+    model: &SCXMLModel,
+    lane: &str,
+    name: impl Fn(&str) -> String,
+) -> Result<Option<LinkTableContext>, crate::forge::error::GenerateError> {
+    if model.link_kinds.is_empty() {
+        return Ok(None);
+    }
+    let kinds: Vec<LinkKindContext> = model
+        .link_kinds
+        .iter()
+        .enumerate()
+        .map(|(index, kind)| LinkKindContext {
+            alias: kind.alias.clone(),
+            index,
+            capacity: kind.capacity,
+            opened: kind.opened.clone(),
+            closed: kind.closed.clone(),
+            name: name(&kind.alias),
+        })
+        .collect();
+    for (at, kind) in kinds.iter().enumerate() {
+        if let Some(other) = kinds[..at].iter().find(|other| other.name == kind.name) {
+            return Err(crate::forge::error::GenerateError::unsupported(format!(
+                "<sce:import kind=\"link\" as=\"{}\"> and <sce:import kind=\"link\" as=\"{}\">: \
+                 a {lane} machine names both links {}, so its host could not tell them apart; \
+                 import one under another alias (docs/adr/0111, D1)",
+                other.alias, kind.alias, kind.name
+            )));
+        }
+    }
+    let dials = model
+        .link_dials()
+        .filter_map(|(info, dial)| {
+            Some(LinkDialContext {
+                id: info.base.invoke_id.clone(),
+                kind: model.link_kind(&dial.link)?,
+            })
+        })
+        .collect();
+    Ok(Some(LinkTableContext { kinds, dials }))
+}
+
 fn located(
     at: Option<&SourceLocation>,
     diag_label: &str,
