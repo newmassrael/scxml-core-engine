@@ -15,8 +15,10 @@
 //! each state, and that search grows with the steps. It is asked whether
 //! TLC's is one. The module holds every variable to the state TLC printed at
 //! each place of the behaviour, the steps of the environment among them, and
-//! takes the trace module's own `TraceInit` and `TraceNext` between them:
-//! every query is the step relation evaluated at given states, under
+//! takes the trace module's own `TraceInit` and `TraceNext` between them, and
+//! the run leaves out at each step a transition that cannot be taken between
+//! the two (`super::apalache::Disabled::Discarded`): every query is the step
+//! relation evaluated at given states, under
 //! Apalache's own semantics of the one text both checkers read (D12), and
 //! the cost is linear in the length of the run.
 //!
