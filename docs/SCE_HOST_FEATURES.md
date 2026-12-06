@@ -81,7 +81,9 @@
   section 12, a tag is the whole tag of its key's algorithm, HMAC-SHA-1 for a
   key imported for it and HMAC-SHA-256 for every other; section 11, a draw
   answers bytes marked secret; section 10, no configured key's id begins
-  `imported:`; section 7, a request field the library marks secret is handed
+  `imported:` and a derivation's start is recorded with its secret written
+  `sce-secret`; section 8, a scenario's `host_invokes` holds each field the
+  library marks secret as `sce-secret`, on every host; section 7, a request field the library marks secret is handed
   from a place that marks it, and the lanes; section 9, the lanes that do not
   serve the import
   (`docs/adr/0193-a-document-imports-a-mac-key-into-its-hosts-key-ring-under-the-algorithm-it-names-from-a-field-it-marks-secret-and-sha-1-serves-only-as-the-hash-of-hmac.md`).
@@ -561,7 +563,7 @@ was asked:
 | `event`, `data` | an external event and its payload |
 | `expect.state` | the atomic state the machine is in |
 | `expect.variables` | what the machine published |
-| `expect.host_invokes` | the operations the host was started with in this step, refused ones included, oldest first: `{"type", "id", "request"}`, the request as the record |
+| `expect.host_invokes` | the operations the host was started with in this step, refused ones included, oldest first: `{"type", "id", "request"}`, the request as the record the host recorded, each field the library's request marks secret written `sce-secret` by every host that serves the operation (docs/adr/0193, D6) |
 | `expect.host_state` | what the host holds afterwards, for the members named: `store` (key to value), `waiting` and `shown` (the notification ids, in the order posted), `http` (what the transport was given in all: method, URL, request header lines as name and value, body), `cancelled` (the invocations the host was told to stop), `credentials` (each name the host issued a token for, to its tokens as `issued_ms`, `expires_ms` and `revoked`, in the order of those three; a token's own bytes depend on the session's id, which differs by lane, section 14), `audit` (for each stream named, its rows as `sequence`, `at_ms` and `entry`, the sequences of its checkpoints, and whether a reader verifies it under the host's audit key, section 15) |
 
 **The reference stores' versions.** Every lane's store numbers versions from one
@@ -1143,7 +1145,10 @@ keeps one key under it; a `derived:` id a saved session holds names the same
 key in any process that shares the key store. A derivation that is refused or
 fails keeps nothing. A derived key is a symmetric key from then on: sealing,
 opening and a further derivation take it by its id, and no configured key has an
-id beginning `derived:`, `generated:` or `imported:`.
+id beginning `derived:`, `generated:` or `imported:`. `secret` is marked
+secret (section 7): the Rust and C++ hosts record a derivation's start with it
+written `sce-secret` (Rust's `ReferenceHost::take_starts`, C++'s
+`ReferenceHost::takeStarts`), so neither keeps the secret past the start.
 
 Signing, verifying and opening change nothing, and repeated give the same
 answer. A seal draws a new nonce each time, so two seals of one plaintext are two

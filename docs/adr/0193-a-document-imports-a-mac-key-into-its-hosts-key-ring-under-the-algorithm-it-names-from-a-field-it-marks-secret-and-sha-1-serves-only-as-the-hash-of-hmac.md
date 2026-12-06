@@ -227,9 +227,12 @@ takes it, so no `<log>` writes it and no lane is handed it as an unmarked value.
   key's material keeps it in a field of its own record that marks it, from the draw's completion to the import; a
   document that draws a nonce, a salt or an id assigns it to a place of no mark, which is the downgrade, written
   where the reader sees it.
-- **What the host keeps of it.** The host records each start it was given (`take_starts`, which a scenario reads)
-  with `material` written `sce-secret`, as ADR 0183 D8 writes a password, and copies the material into memory wiped
-  when it is dropped before it wraps it.
+- **What the host keeps of it.** Every host that serves an operation records each start it was given
+  (`take_starts`, which a scenario reads) with every field the library's request marks secret written `sce-secret`:
+  an import's `material`, a derivation's `secret`, a password and a stored hash, as ADR 0183 D8 writes a password.
+  Each host reads one table of the library's marks (Rust's `SECRET_FIELDS`, C++'s `SECRET_FIELDS` of
+  `host/StandardHost.h`), which a test holds to the library, so one scenario judges every host. The host copies the
+  material into memory wiped when it is dropped before it wraps it.
 
 The rule checks the one boundary every secret of a host operation crosses. It is not a flow analysis of the whole
 document: a value carried out of a marked field into a place of no mark is still unmarked from there on, as ADR 0109
@@ -433,3 +436,15 @@ Step 7, the documents (2026-12-05).
 20. **ADR 0109's and ADR 0183's amendment lines say the record is built**, in place of "not yet built"; the other
     documents each step moved (`docs/SCE_HOST_FEATURES.md`, `docs/SCE_ACCEPTED_SUBSET.md`) carry their own line.
     `SCE_ERROR_CONTRACT.md` keeps no amendment lines; its catalog row names this record.
+
+The record of a start, found in verification (2026-12-06).
+
+21. **Every host that serves an operation records each field its library request marks secret as `sce-secret`**,
+    not `material` alone (D6, "What the host keeps of it"). Step 5's table made the Rust host record a
+    derivation's `secret` so, while the C++ host recorded every field as given and the scenario of
+    `static_host_cose` expected the raw secret, so one scenario could not judge both hosts. The C++ host now reads
+    one table, `SECRET_FIELDS` of `host/StandardHost.h`, through `recordedParams`; it names every mark of the
+    library, an operation C++ does not serve included, so the test that holds it to the library
+    (`AStandardHostStarts`, `tests/integration/AStandardHostStartsTest.cpp`) asks for equality, as the Rust test
+    does. The audit log's marker is the same constant (`AUDIT_SECRET_MARKER` is `SECRET_MARKER`), so a secret has
+    one spelling in a start and in a log.
