@@ -101,8 +101,8 @@ vars == <<inst, asked, lim, bid, blen, armed, made, busy, free, unsent, last, ro
           posted, rose, broken, dial, held, by, born, restores>>
 
 RECURSIVE SumOver(_, _)
-SumOver(f, D) == IF D = {} THEN 0
-                 ELSE LET x == CHOOSE x \in D : TRUE IN f[x] + SumOver(f, D \ {x})
+SumOver(f, Xs) == IF Xs = {} THEN 0
+                  ELSE LET x == CHOOSE x \in Xs : TRUE IN f[x] + SumOver(f, Xs \ {x})
 
 Lent(i) == Cardinality({s \in Stages : bid[i][s] # 0})
 Armed(i) == SumOver([s \in Stages |-> Len(armed[i][s])], Stages)
