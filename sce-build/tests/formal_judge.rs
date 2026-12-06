@@ -141,6 +141,48 @@ fn this_repositorys_traces_manifest_is_declared_whole() {
     assert_eq!(problems, Vec::<String>::new());
 }
 
+/// The parts of the lane `formal-traces.yml`, whose matrix names as many.
+const TRACES_LANE_PARTS: usize = 8;
+
+/// The parts the gate `formal-traces` judges this repository's traces
+/// manifest in (ADR 0120, D3; `SCE_FORMAL_TRACES_SHARD`): every run of one
+/// model under one configuration, each lane's run of a document among them,
+/// in one part, and every such unit in one part and no other. Turns red if a
+/// plan loses a unit or places one twice, or if the manifest gains a model or
+/// a configuration the lane's parts cannot give a part of its own: an
+/// Apalache validation of a document takes up to 1300 s (docs/adr/0156, item
+/// 16), and the matrix of `formal-traces.yml` is to grow with it.
+#[test]
+fn the_parts_of_this_repositorys_traces_manifest_hold_every_run_once() {
+    let manifest = repo_root().join("docs/formal/traces.json");
+    let text = std::fs::read_to_string(&manifest).expect("the traces manifest");
+    let parsed = sce_build::formal::traces::parse(&text).expect("a manifest");
+    let every: std::collections::BTreeSet<(String, String)> = parsed
+        .traces
+        .iter()
+        .map(|decl| (decl.module.clone(), decl.config.clone()))
+        .chain(
+            parsed
+                .observed
+                .iter()
+                .map(|decl| (decl.module.clone(), decl.config.clone())),
+        )
+        .collect();
+    for count in [1, 2, 3, TRACES_LANE_PARTS, every.len() + 1] {
+        let parts = sce_build::formal::traces::shard_runs(&parsed, count).expect("a plan");
+        assert_eq!(parts.len(), count);
+        let held: Vec<(String, String)> = parts.iter().flatten().cloned().collect();
+        let once: std::collections::BTreeSet<(String, String)> = held.iter().cloned().collect();
+        assert_eq!(held.len(), once.len(), "{count}: a unit in two parts");
+        assert_eq!(once, every, "{count}");
+    }
+    let lane = sce_build::formal::traces::shard_runs(&parsed, TRACES_LANE_PARTS).expect("a plan");
+    assert!(
+        lane.iter().all(|part| part.len() <= 1),
+        "a part of formal-traces.yml holds two documents' runs: {lane:?}"
+    );
+}
+
 #[test]
 fn the_traces_judge_whose_tool_is_not_there_says_so_with_exit_15() {
     let missing = repo_root().join("target/no-such-tla2tools.jar");

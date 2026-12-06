@@ -17348,6 +17348,12 @@ enum FormalCommand {
         /// The traces manifest (`schemas/sce-formal-traces.v1.schema.json`).
         #[arg(long)]
         manifest: PathBuf,
+        /// `k/N`: judge the k-th of N parts of the runs (ADR 0120, D3), a
+        /// unit of the parts every run of one model under one of its
+        /// configurations, every lane's run of a document in one part; the
+        /// declaration of the whole manifest is checked in every part.
+        #[arg(long, value_parser = crate::formal::shards::spec)]
+        shard: Option<(usize, usize)>,
         /// The processors the judge is given, a count or `auto` (every one
         /// this process may run on): TLC's `-workers` and the processors its
         /// virtual machine sees, one run at a time.
@@ -17861,6 +17867,7 @@ fn cmd_formal(judge: FormalCommand) {
         }
         FormalCommand::Traces {
             manifest,
+            shard,
             workers,
             memory,
         } => {
@@ -17868,6 +17875,7 @@ fn cmd_formal(judge: FormalCommand) {
                 crate::formal::traces::check(
                     &manifest,
                     crate::formal::tlc::Resources { workers, memory },
+                    shard,
                     report,
                 )
             }) {

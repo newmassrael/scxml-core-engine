@@ -5,9 +5,11 @@
 //! `--shard k/N` names the k-th of N parts ([`spec`]), and the parts are
 //! planned from the units the judge weighs ([`plan`]), every unit in one part
 //! and in no other. The models judge weighs the runs of a models manifest
-//! (`super::models::shard_runs`); the reading of `k/N` and the rule that
-//! spreads the units are this module's alone, so every judge that runs in
-//! parts, and the lanes that run it so, split a manifest one way.
+//! (`super::models::shard_runs`), and the traces judge the runs of a traces
+//! manifest of each model under each of its configurations
+//! (`super::traces::shard_runs`); the reading of `k/N` and the rule that
+//! spreads the units are this module's alone, so the two judges, and the lanes
+//! that run them in parts, split a manifest one way.
 
 /// Parse `k/N` with `1 <= k <= N`.
 pub fn spec(text: &str) -> Result<(usize, usize), String> {

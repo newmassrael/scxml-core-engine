@@ -100,6 +100,12 @@
 //! lane is not, and each run's line goes to the report's `detail` as soon as
 //! it is judged, with the time each run of a checker took or that an identical
 //! run answered it, so a judgement cut off shows how far it came.
+//!
+//! In shards (ADR 0120, D3), `--shard k/N` judges the k-th of N parts of the
+//! runs ([`shard_runs`]), and every part checks the manifest whole first. A
+//! unit of the parts is every run, recorded or observed, of one model under one
+//! of its configurations: every lane's run of a document is in one part, so the
+//! checkers' runs they ask alike are made once there, as in a judgement whole.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,9 +121,10 @@ use serde_json::Value;
 use super::apalache;
 use super::document_flat::NO_OVERFLOW;
 use super::document_model::{self, CUT_TO_TLC, DATA_SAVED, DOCUMENT_PREFIX};
-use super::models::{constants_of, files_with, listed, unknown_keys, Report};
+use super::models::{constants_of, files_with, listed, unknown_keys, Report, UnitName};
 use super::observed;
 use super::properties::ARRIVAL_SETTLED;
+use super::shards;
 use super::snowcat::{self, Snowcat};
 use super::tlc;
 use super::toolchain;
@@ -2648,13 +2655,97 @@ fn check_observed(
     Ok(())
 }
 
+/// The unit of a judgement in parts that holds the runs of `module` judged
+/// under `config` ([`shard_runs`]).
+fn unit_of(module: &str, config: &str) -> UnitName {
+    (module.to_string(), config.to_string())
+}
+
+/// The model and the configuration of every run `manifest` declares, recorded
+/// and observed, one pair per run in the manifest's order.
+fn runs_declared(manifest: &Manifest) -> impl Iterator<Item = (&str, &str)> {
+    let recorded = manifest
+        .traces
+        .iter()
+        .map(|decl| (decl.module.as_str(), decl.config.as_str()));
+    let observed = manifest
+        .observed
+        .iter()
+        .map(|decl| (decl.module.as_str(), decl.config.as_str()));
+    recorded.chain(observed)
+}
+
+/// Every unit of `manifest` once, each with its weight and the key that orders
+/// units of one weight ([`shard_runs`] says what a unit is and why each weighs
+/// one).
+fn units_of(manifest: &Manifest) -> Vec<(u64, String, UnitName)> {
+    runs_declared(manifest)
+        .map(|(module, config)| unit_of(module, config))
+        .collect::<BTreeSet<UnitName>>()
+        .into_iter()
+        .map(|unit| (1, format!("{}/{}", unit.0, unit.1), unit))
+        .collect()
+}
+
+/// The units each of `count` parts of a judgement of `manifest` takes, each
+/// the module of a model and one of its configurations ([`UnitName`]), spread
+/// by [`shards::plan`] as the parts of a models manifest are.
+///
+/// A unit is every run, recorded or observed, of that model judged under that
+/// configuration, each with its altered runs. The lanes record the same run of
+/// a document, each a declaration of its own, and a judgement makes each run of
+/// a checker once for everything that decides it (`Answers`): a plan that put
+/// the lanes' runs of one document in parts of their own would make the same
+/// runs of TLC and of Apalache once in each. So a part makes them once, as a
+/// judgement whole does. Each unit weighs one: what it costs is Apalache's
+/// validation of the behaviour TLC printed of its run, which follows no count
+/// the manifest records. Measured 2026-12-06 on build machines (Apalache
+/// 0.63.0), one run of a document alone, it took about 400 s for
+/// `W3CTest388`, 530 to 1300 s for `W3CTest570`, 180 to 290 s for
+/// `W3CTest403c`, 93 to 125 s for `StaticOverflow`, 296 to 407 s for
+/// `StaticWrappingCounter` and 150 to 210 s for `StaticHostCall`, where a run
+/// of TLC takes a second or two.
+pub fn shard_runs(manifest: &Manifest, count: usize) -> Result<Vec<Vec<UnitName>>, String> {
+    shards::plan(units_of(manifest), count)
+}
+
+/// The units a judgement takes: every unit where `shard` names no part
+/// (`None`), or else the units of the part `shard` (`(k, N)`) names.
+fn taken_units(
+    manifest: &Manifest,
+    shard: Option<(usize, usize)>,
+) -> Result<Option<BTreeSet<UnitName>>, String> {
+    let Some((index, count)) = shard else {
+        return Ok(None);
+    };
+    let part = shards::part(shard_runs(manifest, count)?, (index, count))?;
+    Ok(Some(part.into_iter().collect()))
+}
+
+/// The line of the report that says which part a judgement took: the part, and
+/// how many of the runs `manifest` declares are of its units `part`.
+fn shard_shown(
+    manifest: &Manifest,
+    (index, count): (usize, usize),
+    part: &BTreeSet<UnitName>,
+) -> String {
+    let taken = runs_declared(manifest)
+        .filter(|&(module, config)| part.contains(&unit_of(module, config)))
+        .count();
+    let declared = runs_declared(manifest).count();
+    format!("shard {index} of {count}, {taken} of {declared} run(s)")
+}
+
 /// Check every run `manifest_path` declares, against the models beside it, as
 /// it declares them. Each run's line goes to `report` as it is judged. Each
 /// run of TLC is given the `resources` the judge was, and each run of
-/// Apalache their memory, one run after another.
+/// Apalache their memory, one run after another. Where `shard` names a part
+/// (`(k, N)`), the runs of that part alone are judged ([`shard_runs`]), after
+/// the whole manifest's declaration.
 pub fn check(
     manifest_path: &Path,
     resources: tlc::Resources,
+    shard: Option<(usize, usize)>,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
     let shown = manifest_path.display().to_string();
@@ -2680,6 +2771,17 @@ pub fn check(
             problems,
         });
     }
+    let mine = taken_units(&manifest, shard).map_err(|problem| FormalError::Declaration {
+        manifest: shown.clone(),
+        problems: vec![problem],
+    })?;
+    if let (Some(named), Some(part)) = (shard, &mine) {
+        (report.out)(&shard_shown(&manifest, named, part));
+    }
+    let taken = |module: &str, config: &str| {
+        mine.as_ref()
+            .is_none_or(|part| part.contains(&unit_of(module, config)))
+    };
     let pins = toolchain::pinned();
     // A model beside the traces that extends Apalache is read with the pinned
     // Apalache's module, as the models judge reads it.
@@ -2701,10 +2803,14 @@ pub fn check(
     };
     let mut tally = Tally::default();
     for decl in &manifest.traces {
-        check_recorded(checkers, decl, &shown, report, &mut tally)?;
+        if taken(&decl.module, &decl.config) {
+            check_recorded(checkers, decl, &shown, report, &mut tally)?;
+        }
     }
     for decl in &manifest.observed {
-        check_observed(checkers, decl, &shown, report, &mut tally)?;
+        if taken(&decl.module, &decl.config) {
+            check_observed(checkers, decl, &shown, report, &mut tally)?;
+        }
     }
     if !tally.failures.is_empty() {
         return Err(FormalError::Verdict {
@@ -4300,5 +4406,81 @@ mod tests {
         assert_eq!(detail.len(), 3, "{detail:?}");
         assert_eq!(tally.runs, 2);
         assert_eq!(tally.failures, ["traces/M.c11.json: refused"]);
+    }
+
+    /// A manifest of the shapes a plan of parts meets: two lanes' runs of one
+    /// document, the same run declared without a part under another
+    /// configuration, a run of another document, and two observed runs of one
+    /// model.
+    fn manifest_in_parts() -> Manifest {
+        serde_json::from_value(json!({"v": 1, "traces": [
+            {"trace": "traces/A.rust.json", "module": "A", "config": "A.cfg"},
+            {"trace": "traces/B.rust.json", "module": "B", "config": "B.cfg"},
+            {"trace": "traces/A.c11.json", "module": "A", "config": "A.cfg"},
+            {"trace": "traces/A.rust.json", "module": "A", "config": "A_without.cfg",
+             "without": "Part", "refused_at": 1},
+        ], "observed": [
+            {"trace": "observed/O.host.json", "module": "O", "config": "O.cfg"},
+            {"trace": "observed/O.early.json", "module": "O", "config": "O.cfg", "refused_at": 0},
+        ]}))
+        .expect("a manifest")
+    }
+
+    /// ADR 0120, D3: the parts of a traces manifest. Turns red if a unit is
+    /// not every run of one model under one configuration (the lanes' runs of
+    /// `A` under `A.cfg` parted, or a run under another configuration taken
+    /// with them), a part misses a unit or holds one twice, a part is not the
+    /// one its index names, a part that does not exist is answered, or the
+    /// report does not say which part was judged and how many runs of how many.
+    #[test]
+    fn the_parts_hold_every_run_of_a_model_under_a_configuration_together_and_once() {
+        let manifest = manifest_in_parts();
+        let every: BTreeSet<UnitName> = [
+            unit_of("A", "A.cfg"),
+            unit_of("A", "A_without.cfg"),
+            unit_of("B", "B.cfg"),
+            unit_of("O", "O.cfg"),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            taken_units(&manifest, None),
+            Ok(None),
+            "no part is every run"
+        );
+        for count in 1..=5 {
+            let parts = shard_runs(&manifest, count).expect("a plan");
+            assert_eq!(parts.len(), count);
+            let held: Vec<UnitName> = parts.iter().flatten().cloned().collect();
+            let once: BTreeSet<UnitName> = held.iter().cloned().collect();
+            assert_eq!(held.len(), once.len(), "{count}: a unit in two parts");
+            assert_eq!(once, every, "{count}");
+            for index in 1..=count {
+                let part = taken_units(&manifest, Some((index, count)))
+                    .expect("a part")
+                    .expect("a part is named");
+                assert_eq!(
+                    part,
+                    parts[index - 1].iter().cloned().collect::<BTreeSet<_>>(),
+                    "{index}/{count}"
+                );
+            }
+        }
+        let one_each = shard_runs(&manifest, 4).expect("a plan");
+        assert!(one_each.iter().all(|part| part.len() == 1), "{one_each:?}");
+        assert!(taken_units(&manifest, Some((5, 4))).is_err());
+        assert!(taken_units(&manifest, Some((0, 4))).is_err());
+        let lanes: BTreeSet<UnitName> = [unit_of("A", "A.cfg")].into_iter().collect();
+        assert_eq!(
+            shard_shown(&manifest, (2, 4), &lanes),
+            "shard 2 of 4, 2 of 6 run(s)"
+        );
+        let observed: BTreeSet<UnitName> = [unit_of("O", "O.cfg"), unit_of("B", "B.cfg")]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            shard_shown(&manifest, (1, 2), &observed),
+            "shard 1 of 2, 3 of 6 run(s)"
+        );
     }
 }
