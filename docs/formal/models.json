@@ -1581,7 +1581,7 @@
         {
           "module": "DoorFlat",
           "config": "DoorFlat.cfg",
-          "types": "AnyState",
+          "gen": 2,
           "actions": [
             {
               "name": "Start"
