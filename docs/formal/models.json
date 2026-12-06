@@ -3029,7 +3029,7 @@
         {
           "config": "HostHandle.cfg",
           "expect": "holds",
-          "states": 30515
+          "states": 39831
         },
         {
           "config": "HostHandle_live_without_fairness.cfg",
