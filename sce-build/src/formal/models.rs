@@ -1074,10 +1074,30 @@ fn refined_by<'a>(
     chain
 }
 
+/// What a judgement does with what the manifest records: the distinct
+/// states and the depth of each holding run's search, and the subsets of
+/// each Houdini entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Records {
+    /// Holds each to what the judge finds: one the manifest does not record
+    /// is a problem of the declaration.
+    Read,
+    /// Writes each anew (`--record`): one absent or no longer the judge's is
+    /// what the judgement writes, and no problem of the declaration, which is
+    /// still refused, before any run, for anything else.
+    Written,
+}
+
 /// What is wrong with the declaration itself, each as one line: that of the
 /// manifest beside the modules in `formal`, which imports `imported`, as
-/// [`imports::resolve`] resolved them (nothing where it imports nothing).
-pub fn declared(manifest: &Manifest, formal: &Path, imported: &Imported) -> Vec<String> {
+/// [`imports::resolve`] resolved them (nothing where it imports nothing),
+/// the records held to as `records` says.
+pub fn declared(
+    manifest: &Manifest,
+    formal: &Path,
+    imported: &Imported,
+    records: Records,
+) -> Vec<String> {
     let mut problems = Vec::new();
     if manifest.v != Some(Value::from(1)) {
         let given = manifest
@@ -1154,7 +1174,7 @@ pub fn declared(manifest: &Manifest, formal: &Path, imported: &Imported) -> Vec<
             problems.push(format!("{name}: no run says the whole protocol holds"));
         }
         problems.extend(inductive::declared(model, formal));
-        problems.extend(symbolic::declared(model, formal));
+        problems.extend(symbolic::declared(model, formal, records));
         let module_text = super::outside::module_text(formal, name);
         named_configs.extend(inductive::configs(model).map(str::to_string));
         named_configs.extend(symbolic::configs(model).map(str::to_string));
@@ -1262,7 +1282,7 @@ pub fn declared(manifest: &Manifest, formal: &Path, imported: &Imported) -> Vec<
                         ));
                     }
                 }
-                if run.recorded_states().is_none() {
+                if records == Records::Read && run.recorded_states().is_none() {
                     problems.push(format!(
                         "{config}: a run that holds records its distinct states"
                     ));
@@ -1455,7 +1475,7 @@ pub fn declared(manifest: &Manifest, formal: &Path, imported: &Imported) -> Vec<
         })
         .collect();
     problems.extend(theorems::declared(manifest, formal));
-    problems.extend(houdini::declared(manifest, formal));
+    problems.extend(houdini::declared(manifest, formal, records));
     let declared_modules: BTreeSet<&str> = modules.iter().copied().collect();
     // The assumptions and the lemmas of a theorem are declared by the theorem
     // that names them; a module of its skeleton is generated, never beside the
@@ -1479,7 +1499,12 @@ pub fn declared(manifest: &Manifest, formal: &Path, imported: &Imported) -> Vec<
         .iter()
         .flat_map(|module| tla_lex::closure(module, &on_disk_texts))
         .collect();
-    problems.extend(imports::declared(manifest, imported, &on_disk_texts));
+    problems.extend(imports::declared(
+        manifest,
+        imported,
+        &on_disk_texts,
+        records,
+    ));
     for stem in &on_disk_stems {
         if !declared_modules.contains(stem.as_str())
             && !read_by_declared.contains(stem)
@@ -1967,7 +1992,8 @@ pub struct Options<'a> {
     /// Write what the judgement measured into the manifest: the distinct
     /// states and the depth of each holding run's search, and the largest
     /// inductive subset of each Houdini entry and of each of its runs without
-    /// a candidate ([`houdini::record_subsets`]).
+    /// a candidate ([`houdini::record_subsets`]). Every other problem of the
+    /// declaration is refused as it is without it ([`Records::Written`]).
     pub record: bool,
 }
 
@@ -2356,8 +2382,15 @@ pub fn check(
     if !options.record {
         imported.unchanged(&shown, report)?;
     }
-    let problems = declared(&manifest, formal, &imported);
-    if !problems.is_empty() && !options.record {
+    // A judgement that records refuses every problem of the declaration but
+    // the records it writes, as one that reads them does, before any run.
+    let records = if options.record {
+        Records::Written
+    } else {
+        Records::Read
+    };
+    let problems = declared(&manifest, formal, &imported, records);
+    if !problems.is_empty() {
         for problem in &problems {
             (report.out)(&format!("FAIL {problem}"));
         }
@@ -2872,10 +2905,20 @@ mod tests {
         }
 
         fn declared_importing(&self, manifest: &Value, imported: &Imported) -> Vec<String> {
+            self.declared_as(manifest, imported, Records::Read)
+        }
+
+        fn declared_as(
+            &self,
+            manifest: &Value,
+            imported: &Imported,
+            records: Records,
+        ) -> Vec<String> {
             declared(
                 &serde_json::from_value(manifest.clone()).expect("a manifest"),
                 self.formal(),
                 imported,
+                records,
             )
         }
 
@@ -2961,6 +3004,33 @@ mod tests {
 
     fn run(value: Value) -> RunDecl {
         serde_json::from_value(value).expect("a run")
+    }
+
+    /// A judgement that writes the records (`--record`) answers a run that
+    /// records no count, and nothing else. Turns red if such a judgement
+    /// refuses the record it writes, or lets through a problem no record
+    /// answers, or one that reads the records lets an absent count through.
+    #[test]
+    fn a_judgement_that_writes_the_records_refuses_every_other_problem() {
+        let f = Fixture::new();
+        let mut manifest = f.manifest();
+        manifest["models"][0]["runs"][0]
+            .as_object_mut()
+            .expect("a run")
+            .remove("states");
+        assert_eq!(
+            f.declared_as(&manifest, &Imported::default(), Records::Read),
+            ["M.cfg: a run that holds records its distinct states"]
+        );
+        assert_eq!(
+            f.declared_as(&manifest, &Imported::default(), Records::Written),
+            Vec::<String>::new()
+        );
+        manifest["models"][0]["stray"] = json!(1);
+        assert_eq!(
+            f.declared_as(&manifest, &Imported::default(), Records::Written),
+            ["M: unknown keys ['stray']"]
+        );
     }
 
     /// A module of the semantics (`document_model::SEMANTICS_MODULES`) is the

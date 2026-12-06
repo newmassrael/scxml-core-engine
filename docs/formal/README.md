@@ -1061,7 +1061,9 @@ cache it cannot use is `formal/tool-unavailable` (exit 15). A repository whose g
 writes declares those files as a tree, or exempts them with its reason.
 
 After a change that moves a count on purpose, `--record` writes the counts TLC found, and the depth of the search of
-each run a symbolic run names, and the diff is read.
+each run a symbolic run names, and the diff is read. A judgement that records refuses every other problem of the
+declaration before any run, as one that reads the records does: only a count, a depth, a Houdini subset or an import's
+digest it writes may be absent or stale.
 
 The JANI models are `quantities.json`'s, judged by `sce-codegen formal quantities --manifest docs/formal/quantities.json`
 (ADR 0119, D4), with the pinned TLC and the pinned Storm. A JANI model is the same document's model as its TLA+ module, in
@@ -1335,7 +1337,8 @@ directory, the modules it takes from it, and the digest of what it takes:
   that a module of this manifest, a module it declares or another import's module holds too
   (`formal/import-clash`), and an import that leads back to a manifest on the way to it (`formal/import-cycle`): an
   assumption that rests on itself proves nothing. A malformed import, one no module reads or refines, or one that
-  records no digest is a problem of the declaration (`formal/declaration`).
+  records no digest where the judgement does not write it (`--record`) is a problem of the declaration
+  (`formal/declaration`).
 - **A caller that confines the judge confines its imports.** Every import is read through the folder `SCE_FILE_ROOT`
   names, where a caller names one; an import outside it is answered as a file that is not there. A repository that
   confines the judge and imports another repository's models names a folder that holds both checkouts.

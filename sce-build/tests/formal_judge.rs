@@ -60,6 +60,7 @@ fn the_consumer_fixture_is_declared_whole() {
         &parsed,
         manifest.parent().expect("its directory"),
         &sce_build::formal::imports::Imported::default(),
+        sce_build::formal::models::Records::Read,
     );
     assert_eq!(problems, Vec::<String>::new());
 }
@@ -81,6 +82,7 @@ fn the_houdini_fixture_is_declared_whole() {
         &parsed,
         manifest.parent().expect("its directory"),
         &sce_build::formal::imports::Imported::default(),
+        sce_build::formal::models::Records::Read,
     );
     assert_eq!(problems, Vec::<String>::new());
 }
@@ -279,6 +281,7 @@ fn the_imports_fixture_is_declared_whole() {
         &parsed,
         service.parent().expect("its directory"),
         &imports::Imported::default(),
+        models::Records::Read,
     );
     assert_eq!(problems, Vec::<String>::new());
 
@@ -300,6 +303,7 @@ fn the_imports_fixture_is_declared_whole() {
         &parsed,
         consumer.parent().expect("its directory"),
         &imported,
+        models::Records::Read,
     );
     assert_eq!(problems, Vec::<String>::new());
     assert_eq!(
@@ -1683,7 +1687,8 @@ fn the_theorems_fixture_is_declared_whole_and_takes_nothing_on_trust() {
         models::declared(
             &parsed,
             &formal,
-            &sce_build::formal::imports::Imported::default()
+            &sce_build::formal::imports::Imported::default(),
+            models::Records::Read,
         ),
         Vec::<String>::new()
     );

@@ -590,14 +590,17 @@ fn is_digest(digest: &str) -> bool {
 /// What is wrong with the imports `manifest` declares, each as one line
 /// (`formal/declaration`): an import with a key the judge does not know, one
 /// that takes no module or one module twice, a manifest imported twice, a
-/// module two imports take, an import that records no digest or one that is
-/// none, and a module imported that no module of the manifest reads or
-/// refines, since an import is there to be read or refined (D1). `beside` is
-/// each module beside the manifest, as `tla_lex` reads it.
+/// module two imports take, an import that records no digest, where
+/// `records` reads it, or one that is none, and a module imported that no
+/// module of the manifest reads or refines, since an import is there to be
+/// read or refined (D1). `beside` is each module beside the manifest, as
+/// `tla_lex` reads it. A judgement that writes the digests (`--record`)
+/// writes one absent.
 pub(crate) fn declared(
     manifest: &Manifest,
     imported: &Imported,
     beside: &BTreeMap<String, tla_lex::Module>,
+    records: models::Records,
 ) -> Vec<String> {
     let mut problems = Vec::new();
     let mut paths: BTreeSet<&str> = BTreeSet::new();
@@ -631,6 +634,7 @@ pub(crate) fn declared(
             }
         }
         match import.sha256.as_deref() {
+            None if records == models::Records::Written => {}
             None => problems.push(format!(
                 "import {named}: records no digest of what it takes: run formal models \
                  --record and read the diff"
@@ -1197,12 +1201,16 @@ mod tests {
     }
 
     fn problems(manifest: Value, imported: &Imported) -> Vec<String> {
+        problems_as(manifest, imported, models::Records::Read)
+    }
+
+    fn problems_as(manifest: Value, imported: &Imported, records: models::Records) -> Vec<String> {
         let manifest: Manifest = serde_json::from_value(manifest).expect("a manifest");
         let beside = BTreeMap::from([(
             "Client".to_string(),
             tla_lex::read("---- MODULE Client ----\nS == INSTANCE Svc\n====\n"),
         )]);
-        declared(&manifest, imported, &beside)
+        declared(&manifest, imported, &beside, records)
     }
 
     fn client(imports: Value) -> Value {
@@ -1260,6 +1268,35 @@ mod tests {
                 "{expected}: {found:?}"
             );
         }
+    }
+
+    /// A judgement that writes the digests (`--record`) writes one an import
+    /// does not record, and still refuses what no record answers. Turns red if
+    /// it refuses the digest it writes, or lets an import that takes no module
+    /// through, or one that reads the digests lets an absent one through.
+    #[test]
+    fn a_judgement_that_writes_the_digests_refuses_every_other_problem() {
+        let unrecorded = json!([{"manifest": "../service/models.json", "modules": ["Svc"]}]);
+        let absent = "import ../service/models.json: records no digest of what it takes: run \
+                      formal models --record and read the diff";
+        assert!(
+            problems(client(unrecorded.clone()), &svc_imported()).contains(&absent.to_string()),
+            "a judgement that reads the digests refuses one absent"
+        );
+        assert_eq!(
+            problems_as(
+                client(unrecorded),
+                &svc_imported(),
+                models::Records::Written
+            ),
+            Vec::<String>::new()
+        );
+        let empty = json!([{"manifest": "../service/models.json", "modules": []}]);
+        assert!(
+            problems_as(client(empty), &svc_imported(), models::Records::Written)
+                .contains(&"import ../service/models.json: takes no module".to_string()),
+            "a judgement that writes the digests still refuses an import of no module"
+        );
     }
 
     /// Turns red if one module taken by two imports is not refused.

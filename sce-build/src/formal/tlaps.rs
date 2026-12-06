@@ -1057,7 +1057,7 @@ pub fn check(
     }
 
     // The declaration, the whole manifest's, and the counts it records.
-    let mut problems = models::declared(&manifest, formal, &imported);
+    let mut problems = models::declared(&manifest, formal, &imported, models::Records::Read);
     if !options.record && options.emit_skeleton.is_none() {
         for judging in &judged {
             if judging.theorem.recorded_obligations().is_none() {

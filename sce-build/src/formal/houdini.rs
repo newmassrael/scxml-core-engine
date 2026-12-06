@@ -54,7 +54,7 @@ use serde_json::Value;
 
 use super::apalache;
 use super::inductive::is_name;
-use super::models::{self, Manifest, Model};
+use super::models::{self, Manifest, Model, Records};
 use super::theorems::{Action, Library};
 use super::tla_lex;
 use super::tlc;
@@ -639,8 +639,9 @@ fn twice<'a>(names: impl Iterator<Item = &'a str> + Clone) -> BTreeSet<String> {
         .collect()
 }
 
-/// What is wrong with the Houdini entries of `manifest`, each as one line.
-pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
+/// What is wrong with the Houdini entries of `manifest`, each as one line,
+/// the subsets they record held to as `records` says.
+pub fn declared(manifest: &Manifest, formal: &Path, records: Records) -> Vec<String> {
     if manifest.models.iter().all(|model| model.houdini.is_empty()) {
         return Vec::new();
     }
@@ -648,7 +649,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
     manifest
         .models
         .iter()
-        .flat_map(|model| declared_one(model, formal, &library))
+        .flat_map(|model| declared_one(model, formal, &library, records))
         .collect()
 }
 
@@ -659,8 +660,10 @@ pub fn configs(model: &Model) -> impl Iterator<Item = &str> {
 }
 
 /// What is wrong with the Houdini entries `model` declares, each as one
-/// line, the modules beside the manifest read into `library`.
-fn declared_one(model: &Model, formal: &Path, library: &Library) -> Vec<String> {
+/// line, the modules beside the manifest read into `library`. A subset an
+/// entry records, or does not, is judged only where `records` reads it: a
+/// judgement that writes it writes the fixed point it reaches.
+fn declared_one(model: &Model, formal: &Path, library: &Library, records: Records) -> Vec<String> {
     let mut problems = Vec::new();
     let checked = models::checked_by_holding_runs(model, formal);
     let mut units = BTreeSet::new();
@@ -777,15 +780,18 @@ fn declared_one(model: &Model, formal: &Path, library: &Library) -> Vec<String> 
         } else {
             say("declared, and no such file".to_string());
         }
-        match &entry.subset {
-            None => say(
-                "records no subset: `formal models --record` writes the fixed point the \
-                 judge reaches"
-                    .to_string(),
-            ),
-            Some(subset) => {
-                for problem in listed_problems("its subset", subset, &entry.candidates) {
-                    say(problem);
+        let read = records == Records::Read;
+        if read {
+            match &entry.subset {
+                None => say(
+                    "records no subset: `formal models --record` writes the fixed point the \
+                     judge reaches"
+                        .to_string(),
+                ),
+                Some(subset) => {
+                    for problem in listed_problems("its subset", subset, &entry.candidates) {
+                        say(problem);
+                    }
                 }
             }
         }
@@ -801,15 +807,19 @@ fn declared_one(model: &Model, formal: &Path, library: &Library) -> Vec<String> 
             let what = format!("the run without {without}");
             if !entry.candidates.contains(without) {
                 say(format!("{what}: {without} is no candidate"));
-            } else if entry
-                .subset
-                .as_ref()
-                .is_some_and(|subset| !subset.contains(without))
+            } else if read
+                && entry
+                    .subset
+                    .as_ref()
+                    .is_some_and(|subset| !subset.contains(without))
             {
                 say(format!(
                     "{what}: {without} is not in the subset, so taking it out shows nothing \
                      needed"
                 ));
+            }
+            if !read {
+                continue;
             }
             let Some(rest) = &run.subset else {
                 say(format!(
@@ -1887,6 +1897,10 @@ mod tests {
         ====\n";
 
     fn counter_problems(houdini: Value) -> Vec<String> {
+        counter_problems_as(houdini, Records::Read)
+    }
+
+    fn counter_problems_as(houdini: Value, records: Records) -> Vec<String> {
         let dir = WorkDir::new("test-houdini").expect("a working directory");
         std::fs::write(dir.path().join("Counter.tla"), COUNTER).expect("written");
         std::fs::write(
@@ -1900,7 +1914,7 @@ mod tests {
             "houdini": [houdini]
         }]}))
         .expect("a manifest");
-        declared(&manifest, dir.path())
+        declared(&manifest, dir.path(), records)
     }
 
     /// Turns red if an entry the judge can run is refused, or one it cannot
@@ -1969,5 +1983,41 @@ mod tests {
             "declared, and no such file",
         );
         refused(|v| v["stray"] = json!(1), "unknown keys ['stray']");
+    }
+
+    /// A judgement that writes the subsets (`--record`) still refuses what no
+    /// record answers. Turns red if it refuses a subset absent or stale, which
+    /// it writes, or lets through a property no holding run checks, which the
+    /// judgement of theorems refuses.
+    #[test]
+    fn a_judgement_that_writes_the_subsets_refuses_every_other_problem() {
+        let mut unrecorded = counter();
+        unrecorded
+            .as_object_mut()
+            .expect("an object")
+            .remove("subset");
+        unrecorded["needed"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("subset");
+        assert!(
+            counter_problems_as(unrecorded.clone(), Records::Read)
+                .iter()
+                .any(|said| said.contains("records no subset")),
+            "a judgement that reads the subsets refuses one absent"
+        );
+        assert_eq!(
+            counter_problems_as(unrecorded.clone(), Records::Written),
+            Vec::<String>::new()
+        );
+        let mut unchecked = unrecorded;
+        unchecked["properties"] = json!(["Same"]);
+        assert_eq!(
+            counter_problems_as(unchecked, Records::Written),
+            [
+                "Counter: Counter.cfg [Houdini of Counter]: the property Same is checked by no \
+              holding run of Counter"
+            ]
+        );
     }
 }

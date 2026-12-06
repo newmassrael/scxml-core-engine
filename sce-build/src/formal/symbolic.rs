@@ -199,8 +199,8 @@ pub fn length_of(depth: u64) -> Option<u32> {
 /// that is not there, one that gives other constants than the run's, and an
 /// invariant the run does not check; and of a module Apalache reads that
 /// defines `NoOverflow` (a document's flat module), a run that does not check
-/// it.
-pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
+/// it. A depth is no problem where `records` says the judgement writes it.
+pub fn declared(model: &Model, formal: &Path, records: models::Records) -> Vec<String> {
     let mut problems = Vec::new();
     let name = &model.module;
     if model.is_abstract && !model.symbolic.is_empty() {
@@ -240,7 +240,7 @@ pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
             ));
             continue;
         }
-        if length(run).is_none() {
+        if records == models::Records::Read && length(run).is_none() {
             problems.push(format!(
                 "{name}: {unit}: the run records no depth of its search, which bounds the \
                  executions Apalache checks"
@@ -459,13 +459,23 @@ mod tests {
         std::fs::write(dir.path().join("P.cfg"), "SPECIFICATION Spec\n").expect("written");
         let whole = model(json!({"module": "M", "symbolic": ["M.cfg"], "runs": [
             {"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}]}));
-        assert_eq!(declared(&whole, dir.path()), Vec::<String>::new());
+        assert_eq!(
+            declared(&whole, dir.path(), models::Records::Read),
+            Vec::<String>::new()
+        );
         let wrong = model(json!({"module": "M", "abstract": true,
             "symbolic": ["X.cfg", "V.cfg", "N.cfg", "P.cfg", "P.cfg"], "runs": [
             {"config": "V.cfg", "expect": "violates", "invariant": "Safe"},
             {"config": "N.cfg", "expect": "holds", "states": 5},
             {"config": "P.cfg", "expect": "holds", "states": 3, "depth": 2}]}));
-        let problems = declared(&wrong, dir.path());
+        let problems = declared(&wrong, dir.path(), models::Records::Read);
+        let unrecorded = model(json!({"module": "M", "symbolic": ["M.cfg"], "runs": [
+            {"config": "M.cfg", "expect": "holds", "states": 7}]}));
+        assert_eq!(
+            declared(&unrecorded, dir.path(), models::Records::Written),
+            Vec::<String>::new(),
+            "a judgement that writes the depth needs none recorded"
+        );
         for expected in [
             "M: an abstract module has no step for Apalache to take",
             "M: X.cfg [symbolic]: no run of the model has that configuration",
@@ -582,11 +592,14 @@ mod tests {
         let runs = json!([{"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}]);
         let whole = model(json!({"module": "M", "runs": runs,
             "symbolic": [{"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}]}));
-        assert_eq!(declared(&whole, dir.path()), Vec::<String>::new());
+        assert_eq!(
+            declared(&whole, dir.path(), models::Records::Read),
+            Vec::<String>::new()
+        );
         let wrong = model(json!({"module": "M", "runs": runs, "symbolic": [
             {"run": "M.cfg", "module": "MFlat", "config": "MOther.cfg"},
             {"run": "M.cfg", "module": "MFlat", "config": "Absent.cfg", "note": "x"}]}));
-        let problems = declared(&wrong, dir.path());
+        let problems = declared(&wrong, dir.path(), models::Records::Read);
         for expected in [
             "M: MOther.cfg [symbolic]: the configuration gives other constants than M.cfg",
             "M: MOther.cfg [symbolic]: M.cfg checks no Fresh, so Apalache would be asked",
@@ -632,11 +645,14 @@ mod tests {
         let checks = model(json!({"module": "M",
             "runs": [{"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}],
             "symbolic": [{"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"}]}));
-        assert_eq!(declared(&checks, dir.path()), Vec::<String>::new());
+        assert_eq!(
+            declared(&checks, dir.path(), models::Records::Read),
+            Vec::<String>::new()
+        );
         let bare = model(json!({"module": "M",
             "runs": [{"config": "MBare.cfg", "expect": "holds", "states": 7, "depth": 4}],
             "symbolic": [{"run": "MBare.cfg", "module": "MFlat", "config": "MFlat.cfg"}]}));
-        let problems = declared(&bare, dir.path());
+        let problems = declared(&bare, dir.path(), models::Records::Read);
         assert_eq!(problems.len(), 1, "{problems:#?}");
         assert!(
             problems[0].starts_with(
