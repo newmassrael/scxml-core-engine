@@ -96,6 +96,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::iteration::Reader;
 use super::toolchain::{self, Toolchain};
 use super::{ending, progress, stage_modules, FormalError, MemoryLimit, WorkDir};
 
@@ -1280,7 +1281,7 @@ pub fn run_reading<T: Send>(
     let work = WorkDir::new("tlc")?;
     let mut staged = run.extra.to_vec();
     staged.push((run.config_name.to_string(), run.config_text.to_string()));
-    stage_modules(run.sources, work.path(), &staged)?;
+    stage_modules(run.sources, work.path(), &staged, Reader::Checker)?;
     let temporary = work.path().join(TEMPORARY_DIR);
     std::fs::create_dir(&temporary).map_err(|e| FormalError::ToolUnavailable {
         tool: "a working directory".to_string(),

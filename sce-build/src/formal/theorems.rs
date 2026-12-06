@@ -43,9 +43,10 @@ use std::path::Path;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::document_model::SEMANTICS_MODULES;
+use super::document_model::semantics_read_by;
 use super::houdini::Houdini;
 use super::inductive::is_name;
+use super::iteration::Reader;
 use super::models::{
     constants_config, files_with, listed, read, unknown_keys, Manifest, Model, Records,
 };
@@ -553,8 +554,8 @@ impl Theorem {
 }
 
 /// The modules a theorem may read whose text the judge holds: each `.tla`
-/// beside the manifest, the judge's own modules of the semantics, and the
-/// modules of a skeleton once it is printed.
+/// beside the manifest, the judge's own modules of the semantics as tlapm
+/// reads them, and the modules of a skeleton once it is printed.
 #[derive(Debug, Clone, Default)]
 pub struct Library {
     pub texts: BTreeMap<String, String>,
@@ -564,10 +565,11 @@ pub struct Library {
 }
 
 impl Library {
-    /// The modules of `formal` and of the semantics.
+    /// The modules of `formal` and of the semantics, the semantics as tlapm
+    /// reads it (`document_model::semantics_read_by`).
     pub fn of(formal: &Path) -> Self {
         let mut library = Self::default();
-        for (module, text) in SEMANTICS_MODULES {
+        for (module, text) in semantics_read_by(Reader::Prover) {
             library.add(module, text);
         }
         for path in files_with(formal, "tla") {

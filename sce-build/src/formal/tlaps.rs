@@ -69,6 +69,7 @@ use serde_json::Value;
 
 use super::discharge::{self, Discharger, Key, KeyInputs, Record, Store};
 use super::imports;
+use super::iteration::Reader;
 use super::models::{self, Model, Report};
 use super::theorems::{self, Library, Resolved, Theorem};
 use super::tla_lex;
@@ -839,7 +840,7 @@ impl Prover<'_> {
     /// whole of it, which a record digests.
     fn prove(&self, job: &Job) -> Proved {
         let dir = WorkDir::new("tlaps")?;
-        stage_modules(self.formal, dir.path(), &job.extra)?;
+        stage_modules(self.formal, dir.path(), &job.extra, Reader::Prover)?;
         let file = format!("{}.tla", job.module);
         let runs = runs(self.pin.output);
         let mut asked: Vec<String> = runs.summary.iter().map(|a| a.to_string()).collect();
@@ -927,19 +928,21 @@ fn key_of(
     inputs.key()
 }
 
-/// Whether a module `module` reads extends or instantiates `Apalache`,
-/// which the manifest's directory does not hold: a run of it is given the
-/// pinned Apalache's standard modules, as TLC's is.
+/// Whether a module `module` reads extends or instantiates a standard module
+/// of Apalache's (`toolchain::APALACHE_LIBRARY`) the manifest's directory
+/// does not hold: a run of it is given the pinned Apalache's standard modules,
+/// as TLC's is. The value modules of the semantics extend `Variants`, which
+/// tlapm reads; a theorem that reads `Apalache` is refused before
+/// (`theorems::declared`).
 fn reads_apalache(library: &Library, module: &str) -> bool {
-    !library.read.contains_key("Apalache")
-        && tla_lex::closure(module, &library.read).iter().any(|name| {
-            library.read.get(name).is_some_and(|read| {
-                read.extends
-                    .iter()
-                    .chain(&read.instances)
-                    .any(|named| named == "Apalache")
+    tla_lex::closure(module, &library.read).iter().any(|name| {
+        library.read.get(name).is_some_and(|read| {
+            read.extends.iter().chain(&read.instances).any(|named| {
+                toolchain::APALACHE_LIBRARY.contains(&named.as_str())
+                    && !library.read.contains_key(named)
             })
         })
+    })
 }
 
 /// One theorem judged: its declaration, its skeletons, and the jobs of each
@@ -2177,16 +2180,34 @@ mod tests {
         }
     }
 
-    /// Turns red if a module that reads Apalache through another is not
-    /// given its standard modules, or one that does not is.
+    /// Turns red if a module that reads a standard module of Apalache's
+    /// through another, `Apalache` or `Variants`, is not given its standard
+    /// modules, or one that reads neither, or a copy of one beside the
+    /// manifest, is.
     #[test]
     fn a_module_reading_apalache_is_given_its_modules() {
         let mut library = Library::default();
         library.add("Typed", "---- MODULE Typed ----\nEXTENDS Apalache\n====\n");
         library.add("Proof", "---- MODULE Proof ----\nEXTENDS Typed\n====\n");
+        library.add(
+            "Tagged",
+            "---- MODULE Tagged ----\nEXTENDS Variants\n====\n",
+        );
         library.add("Plain", "---- MODULE Plain ----\nEXTENDS Naturals\n====\n");
         assert!(reads_apalache(&library, "Proof"));
+        assert!(reads_apalache(&library, "Tagged"));
         assert!(!reads_apalache(&library, "Plain"));
+        library.add("Variants", "---- MODULE Variants ----\n====\n");
+        assert!(!reads_apalache(&library, "Tagged"));
+        let mut semantics = Library::default();
+        for (module, text) in crate::formal::document_model::semantics_read_by(Reader::Prover) {
+            semantics.add(module, text);
+        }
+        assert!(reads_apalache(&semantics, "Values"));
+        assert!(!reads_apalache(
+            &semantics,
+            crate::formal::iteration::MODULE
+        ));
     }
 
     /// Turns red if a module whose every obligation was proved is not read

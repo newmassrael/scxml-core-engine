@@ -40,6 +40,8 @@
 //!   D6).
 //! - [`isolation`]: the judge of what changes a check, commit by commit over
 //!   the ranges it is given (ADR 0115, D11).
+//! - [`iteration`]: the folds the semantics computes with, one module in a
+//!   text for the checkers and a text for the prover (docs/adr/0179).
 //! - [`document_model`]: the model of one document over Appendix D, which
 //!   `sce-codegen model` writes (ADR 0115, D7).
 //! - [`seam_model`]: the contract module of a seam, its promise as a TLA+
@@ -169,6 +171,7 @@ pub mod houdini;
 pub mod imports;
 pub mod inductive;
 pub mod isolation;
+pub mod iteration;
 #[cfg(feature = "cli")]
 pub mod judge;
 pub mod kani;
@@ -405,7 +408,9 @@ fn written_against_problems(sources: &std::path::Path) -> Vec<String> {
 /// read the other, and a module written over the semantics must have been
 /// written over the judge's.
 pub(crate) fn semantics_problems(sources: &std::path::Path) -> Vec<String> {
-    let mut problems: Vec<String> = carried_modules()
+    // A copy is held to the text the checkers read: the prover's text of a
+    // module of the semantics is the judge's to stage, never a directory's.
+    let mut problems: Vec<String> = carried_modules(iteration::Reader::Checker)
         .into_iter()
         .filter_map(|(module, text)| {
             let name = format!("{module}.tla");
@@ -425,30 +430,30 @@ pub(crate) fn semantics_problems(sources: &std::path::Path) -> Vec<String> {
 }
 
 /// The modules the judge carries and stages into every run, by name and
-/// text: the semantics ([`document_model::SEMANTICS_MODULES`]), then the
-/// meaning of a view's plan ([`view_model::MODULE`], docs/adr/0151, step 4 of
-/// its order), which a module that reads it extends by name and which is no
-/// part of the semantics' digest.
-fn carried_modules() -> Vec<(&'static str, &'static str)> {
-    document_model::SEMANTICS_MODULES
-        .iter()
-        .copied()
+/// text: the semantics as `reader` reads it
+/// ([`document_model::semantics_read_by`]), then the meaning of a view's plan
+/// ([`view_model::MODULE`], docs/adr/0151, step 4 of its order), which a
+/// module that reads it extends by name and which is no part of the
+/// semantics' digest.
+fn carried_modules(reader: iteration::Reader) -> Vec<(&'static str, &'static str)> {
+    document_model::semantics_read_by(reader)
         .chain([view_model::MODULE])
         .collect()
 }
 
 /// Copy every module of `sources` (each `.tla` there) into `into`, where a
 /// tool reads them, then the judge's own copy of each module of the semantics
-/// ([`document_model::SEMANTICS_MODULES`]), and write `extra` (name, text)
-/// beside them. Both runners stage a run so: each reads the modules of one
-/// directory, the semantics the judge carries and the files the judge writes
-/// for that run. A module of the semantics in `sources` that is not the
-/// judge's is refused ([`semantics_problems`]), never staged over, and so is
-/// a module there written over other semantics than the judge's.
+/// it carries as `reader` reads it ([`carried_modules`]), and write `extra`
+/// (name, text) beside them. Every runner stages a run so: each reads the
+/// modules of one directory, the semantics the judge carries and the files
+/// the judge writes for that run. A module of the semantics in `sources` that
+/// is not the judge's is refused ([`semantics_problems`]), never staged over,
+/// and so is a module there written over other semantics than the judge's.
 pub(crate) fn stage_modules(
     sources: &std::path::Path,
     into: &std::path::Path,
     extra: &[(String, String)],
+    reader: iteration::Reader,
 ) -> Result<(), FormalError> {
     let problems = semantics_problems(sources);
     if !problems.is_empty() {
@@ -473,7 +478,13 @@ pub(crate) fn stage_modules(
             }
         }
     }
-    for (module, text) in carried_modules() {
+    // One module of the semantics, `Iteration`, has two texts of one
+    // interface, and the reader of the run chooses which is staged: TLC and
+    // Apalache read Apalache's own folds, which Apalache unrolls as built-ins
+    // and refuses of a recursive operator, and tlapm reads the same two
+    // definitions copied as core TLA+, since it cannot read Apalache.tla
+    // (docs/adr/0179, "Amended 2026-12-06: the proof side reads core TLA+").
+    for (module, text) in carried_modules(reader) {
         std::fs::write(into.join(format!("{module}.tla")), text).map_err(copy_failed)?;
     }
     for (name, text) in extra {
@@ -630,6 +641,7 @@ pub(crate) fn unsubstituted_placeholders(text: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
+    use super::iteration::Reader;
     use super::*;
 
     /// Turns red if a placeholder left in a generated module is not found
@@ -671,7 +683,7 @@ mod tests {
         std::fs::write(sources.path().join("M.tla"), "---- MODULE M ----\n====\n")
             .expect("written");
         let extra = [("M.cfg".to_string(), "INIT Init\n".to_string())];
-        stage_modules(sources.path(), into.path(), &extra).expect("staged");
+        stage_modules(sources.path(), into.path(), &extra, Reader::Checker).expect("staged");
         for (module, text) in document_model::SEMANTICS_MODULES {
             let staged = std::fs::read_to_string(into.path().join(format!("{module}.tla")))
                 .expect("the semantics is staged");
@@ -683,6 +695,37 @@ mod tests {
         assert_eq!(staged, text);
         assert!(into.path().join("M.tla").is_file());
         assert!(into.path().join("M.cfg").is_file());
+    }
+
+    /// The checkers and the prover are staged one module of the semantics,
+    /// `Iteration`, in a text of their own, and every other module alike.
+    /// Turns red if the prover is given the text that reads Apalache, the
+    /// checkers the copy Apalache refuses, or another module differs between
+    /// them.
+    #[test]
+    fn the_prover_is_staged_the_folds_in_core_tla() {
+        let sources = WorkDir::new("test-stage-reader").expect("a working directory");
+        let staged = |reader: Reader| {
+            let into = WorkDir::new("test-stage-reader-into").expect("a working directory");
+            stage_modules(sources.path(), into.path(), &[], reader).expect("staged");
+            document_model::SEMANTICS_MODULES
+                .iter()
+                .map(|(module, _)| {
+                    let path = into.path().join(format!("{module}.tla"));
+                    let text = std::fs::read_to_string(path).expect("the semantics is staged");
+                    (module.to_string(), text)
+                })
+                .collect::<std::collections::BTreeMap<String, String>>()
+        };
+        let checked = staged(Reader::Checker);
+        let proved = staged(Reader::Prover);
+        assert_eq!(checked[iteration::MODULE], iteration::CHECKED);
+        assert_eq!(proved[iteration::MODULE], iteration::PROVED);
+        for (module, text) in &checked {
+            if module != iteration::MODULE {
+                assert_eq!(&proved[module], text, "{module}");
+            }
+        }
     }
 
     /// Turns red if two runs, made at once from many threads, are given one
@@ -788,14 +831,15 @@ mod tests {
         let into = WorkDir::new("test-stage-stale-into").expect("a working directory");
         std::fs::write(sources.path().join("M.tla"), current.as_str()).expect("written");
         assert_eq!(semantics_problems(sources.path()), Vec::<String>::new());
-        stage_modules(sources.path(), into.path(), &[]).expect("a current module is staged");
+        stage_modules(sources.path(), into.path(), &[], Reader::Checker)
+            .expect("a current module is staged");
         std::fs::write(sources.path().join("M.tla"), stale.as_str()).expect("written");
         std::fs::write(sources.path().join("A.tla"), unmarked.as_str()).expect("written");
         let found = semantics_problems(sources.path());
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].starts_with("A.tla was written by sce-codegen model and does not"));
         assert_eq!(found[1], refused);
-        match stage_modules(sources.path(), into.path(), &[]) {
+        match stage_modules(sources.path(), into.path(), &[], Reader::Checker) {
             Err(FormalError::Declaration { problems, .. }) => assert_eq!(problems, found),
             other => panic!("a stale module is refused, got {other:?}"),
         }
@@ -812,7 +856,8 @@ mod tests {
             std::fs::write(sources.path().join(format!("{module}.tla")), text).expect("written");
         }
         assert_eq!(semantics_problems(sources.path()), Vec::<String>::new());
-        stage_modules(sources.path(), into.path(), &[]).expect("an identical copy is accepted");
+        stage_modules(sources.path(), into.path(), &[], Reader::Checker)
+            .expect("an identical copy is accepted");
         let (module, text) = document_model::SEMANTICS_MODULES[0];
         std::fs::write(
             sources.path().join(format!("{module}.tla")),
@@ -826,7 +871,7 @@ mod tests {
             semantics_problems(sources.path()),
             std::slice::from_ref(&expected)
         );
-        match stage_modules(sources.path(), into.path(), &[]) {
+        match stage_modules(sources.path(), into.path(), &[], Reader::Checker) {
             Err(FormalError::Declaration { problems, .. }) => assert_eq!(problems, [expected]),
             other => panic!("a copy that differs is refused, got {other:?}"),
         }

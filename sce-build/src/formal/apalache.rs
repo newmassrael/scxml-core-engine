@@ -56,6 +56,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::iteration::Reader;
 use super::signals;
 use super::tlc::Memory;
 use super::{ending, stage_modules, FormalError, MemoryLimit, WorkDir};
@@ -509,7 +510,7 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
         config(run.init, run.next, &constants),
     ));
     staged.push((SETTINGS_FILE.to_string(), "{}\n".to_string()));
-    stage_modules(run.sources, work.path(), &staged)?;
+    stage_modules(run.sources, work.path(), &staged, Reader::Checker)?;
     let search = search_path(run.tools.java_home, std::env::var_os("PATH").as_deref())?;
     let ran = ending::output(
         &mut command(run, &module, starts_from_constants, work.path(), &search),

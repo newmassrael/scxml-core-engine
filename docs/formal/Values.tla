@@ -25,7 +25,7 @@
 (*   BoundInBytes   a text's bound counts its UTF-8 bytes, else its code   *)
 (*                  points                                                 *)
 (***************************************************************************)
-EXTENDS Integers, Sequences, FiniteSets, Apalache, Variants
+EXTENDS Integers, Sequences, FiniteSets, Iteration, Apalache, Variants
 
 CONSTANTS
     \* @type: Bool;
@@ -33,9 +33,9 @@ CONSTANTS
     \* @type: Bool;
     BoundInBytes
 
-\* The folds of the semantics and of every model written over it: Apalache's
-\* Repeat and ApaFoldSeqLeft, whose step is given the value of the fold
-\* before it, read once. TLC binds what an operator is given without
+\* The folds of the semantics and of every model written over it:
+\* Iteration's FoldUpTo and FoldSeqLeft, whose step is given the value of the
+\* fold before it, read once. TLC binds what an operator is given without
 \* evaluating it, and keeps the value once it is evaluated only where the
 \* evaluation has a next state; it evaluates the operand of a prime with
 \* none, so there a step that read its accumulator k times would evaluate
@@ -44,21 +44,21 @@ CONSTANTS
 \* record of one field, which the step replaces by EXCEPT: the record is
 \* read once, and the field's value is @, which TLC binds to the value
 \* itself, so the step given @ reads the value as often as it likes. Apalache
-\* reads the same text as the fold it is. A fold of the semantics is one of
-\* these, never Repeat or ApaFoldSeqLeft given a step that reads its
-\* accumulator more than once (document_model's
-\* every_fold_step_reads_its_accumulator_once).
+\* reads the same text as the fold it is, and tlapm the fold Iteration defines
+\* for it. A fold of the semantics is one of these, never FoldUpTo or
+\* FoldSeqLeft given a step that reads its accumulator more than once
+\* (document_model's every_fold_step_reads_its_accumulator_once).
 \* @type: ((a, Int) => a, Int, a) => a;
 RepeatStrict(StrictStep(_, _), n, start) ==
-    Repeat(LAMBDA strictHeld, strictPass:
-               [strictHeld EXCEPT !.value = StrictStep(@, strictPass)],
-           n, [value |-> start]).value
+    FoldUpTo(LAMBDA strictHeld, strictPass:
+                 [strictHeld EXCEPT !.value = StrictStep(@, strictPass)],
+             n, [value |-> start]).value
 
 \* @type: ((a, b) => a, a, Seq(b)) => a;
 FoldSeqLeftStrict(StrictStep(_, _), start, items) ==
-    ApaFoldSeqLeft(LAMBDA strictHeld, strictItem:
-                       [strictHeld EXCEPT !.value = StrictStep(@, strictItem)],
-                   [value |-> start], items).value
+    FoldSeqLeft(LAMBDA strictHeld, strictItem:
+                    [strictHeld EXCEPT !.value = StrictStep(@, strictItem)],
+                [value |-> start], items).value
 
 \* The integers TLC holds, a signed 32-bit integer's range. The least is no
 \* literal TLC can read, so it is formed from one it can.

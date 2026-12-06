@@ -80,6 +80,7 @@ use super::document_model::SEMANTICS_MODULES;
 use super::houdini;
 use super::imports::{self, Imported};
 use super::inductive::{self, Inductive};
+use super::iteration::Reader;
 use super::shards;
 use super::symbolic;
 use super::theorems::{self, Theorem};
@@ -679,9 +680,10 @@ pub fn extends_apalache(text: &str) -> bool {
 }
 
 /// Whether a module of the semantics a judge stages into every run extends a
-/// standard module of Apalache's. The value modules of the semantics extend
-/// it (docs/adr/0156, D17), so every run that stages them is given the pinned
-/// Apalache's.
+/// standard module of Apalache's. The folds of the semantics, as TLC reads
+/// them, instantiate `Apalache` (`iteration::CHECKED`), and the value
+/// modules extend `Variants` (docs/adr/0156, D17), so every run that stages
+/// them is given the pinned Apalache's.
 pub fn semantics_extend_apalache() -> bool {
     SEMANTICS_MODULES
         .iter()
@@ -2215,7 +2217,7 @@ pub(crate) fn read_roots(
     let memory = memory_share(resources, at_once);
     let answers = read_at_once(roots, at_once, |root| {
         let work = WorkDir::new("sany")?;
-        stage_modules(root.sources, work.path(), &root.beside)?;
+        stage_modules(root.sources, work.path(), &root.beside, Reader::Checker)?;
         tlc::parse(tools, work.path(), &root.module, memory)
     });
     let shown: Vec<String> = roots.iter().map(|root| root.shown.clone()).collect();
@@ -2239,7 +2241,7 @@ fn parse_modules(
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
     let work = WorkDir::new("sany")?;
-    stage_modules(formal, work.path(), imported)?;
+    stage_modules(formal, work.path(), imported, Reader::Checker)?;
     let modules: Vec<String> = files_with(work.path(), "tla")
         .iter()
         .filter(|path| {

@@ -17,7 +17,7 @@
 
 LOCAL INSTANCE Integers
 LOCAL INSTANCE Sequences
-LOCAL INSTANCE Apalache
+LOCAL INSTANCE Iteration
 
 (*
   @typeAlias: row = {source: Str, kind: Str, events: Set(Seq(Str)), cond: Str,
@@ -87,10 +87,10 @@ HistoryDefault(history, target, content) ==
 StructureOf(states, parent, order, rows, root) ==
     LET \* @type: (Str -> Seq(Str), Str) => Str -> Seq(Str);
         PathStep(sofar, s) == [sofar EXCEPT ![s] = <<parent[s]>> \o sofar[parent[s]]]
-        paths == ApaFoldSeqLeft(PathStep, [s \in states \cup {root} |-> <<>>], order)
+        paths == FoldSeqLeft(PathStep, [s \in states \cup {root} |-> <<>>], order)
         \* @type: (Seq(Int), $row) => Seq(Int);
         NumberRow(numbers, row) == Append(numbers, Len(numbers) + 1)
-        numbered == ApaFoldSeqLeft(NumberRow, <<>>, rows)
+        numbered == FoldSeqLeft(NumberRow, <<>>, rows)
         \* @type: (Str, Str) => Int;
         FirstRow(s, k) ==
             LET \* @type: ({seen: Int, found: Int}, $row) => {seen: Int, found: Int};
@@ -98,7 +98,7 @@ StructureOf(states, parent, order, rows, root) ==
                     [seen |-> acc.seen + 1,
                      found |-> IF acc.found = 0 /\ row.kind = k /\ row.source = s
                                THEN acc.seen + 1 ELSE acc.found]
-            IN ApaFoldSeqLeft(LookRow, [seen |-> 0, found |-> 0], rows).found
+            IN FoldSeqLeft(LookRow, [seen |-> 0, found |-> 0], rows).found
         \* @type: Str => Seq(Int);
         WrittenRows(s) ==
             LET \* @type: Int => Bool;

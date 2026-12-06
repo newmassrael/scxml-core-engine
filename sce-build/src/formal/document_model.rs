@@ -68,6 +68,7 @@ use crate::model::{Action, BlockRole, Invoke, SCXMLModel, Variable};
 
 use super::algorithm_terms::{self, Callees};
 use super::document_flat;
+use super::iteration::{self, Reader};
 use super::lift_text;
 use super::static_terms::{
     self, At, Computation, Local, Locals, Operation, Payload, Printed, Printer, Unheld,
@@ -92,12 +93,16 @@ pub const EXTENDED: [&str; 2] = ["DocumentTables", "Effects"];
 /// The modules of the semantics, each by its name and its text, compiled in:
 /// the semantics the models this module writes extend is the generator's, so
 /// a judge that runs one stages the modules it was written against, wherever
-/// it runs. Appendix D first, then the words of the tables and the value
-/// modules in the order each extends the one before (docs/adr/0156, D17),
-/// then Appendix D with a clock, which extends Appendix D, and last the
+/// it runs. Appendix D first, then the folds the words of the tables and the
+/// value modules compute with, as the checkers read them
+/// ([`iteration::CHECKED`]; the prover reads them as
+/// [`semantics_read_by`] gives them), then the words of the tables and the
+/// value modules in the order each extends the one before (docs/adr/0156,
+/// D17), then Appendix D with a clock, which extends Appendix D, and last the
 /// clock it and every document's timed module read (docs/adr/0115, D15).
-pub const SEMANTICS_MODULES: [(&str, &str); 8] = [
+pub const SEMANTICS_MODULES: [(&str, &str); 9] = [
     (SEMANTICS, checkout_file!("docs/formal/AppendixD.tla")),
+    (iteration::MODULE, iteration::CHECKED),
     (
         "DocumentTables",
         checkout_file!("docs/formal/DocumentTables.tla"),
@@ -112,6 +117,19 @@ pub const SEMANTICS_MODULES: [(&str, &str); 8] = [
     ),
     ("Clock", checkout_file!("docs/formal/Clock.tla")),
 ];
+
+/// The modules of the semantics as `reader` reads them: each of
+/// [`SEMANTICS_MODULES`], `Iteration` in the text `reader` is given
+/// ([`iteration::text`]).
+pub fn semantics_read_by(reader: Reader) -> impl Iterator<Item = (&'static str, &'static str)> {
+    SEMANTICS_MODULES.into_iter().map(move |(module, text)| {
+        if module == iteration::MODULE {
+            (module, iteration::text(reader))
+        } else {
+            (module, text)
+        }
+    })
+}
 
 /// The parts of Appendix D, each a constant a model of the semantics takes
 /// out by giving it FALSE, and each TRUE in the recommendation as
@@ -181,8 +199,9 @@ pub const DOCUMENT_PREFIX: &str = "Doc";
 
 /// The modules a document's model may not be named as: the semantics, and the
 /// standard modules TLC and Apalache find before any module beside it.
-pub(super) const TAKEN_MODULE_NAMES: [&str; 15] = [
+pub(super) const TAKEN_MODULE_NAMES: [&str; 16] = [
     SEMANTICS,
+    iteration::MODULE,
     "DocumentTables",
     "Values",
     "Checked",
@@ -4068,12 +4087,13 @@ fn texts_held(
     };
     // The texts each element of the sequence at `path` holds, appended in
     // the sequence's order: `inner` those of the element `item` names. Its
-    // step names its accumulator once, so it is Apalache's fold itself and no
-    // strict one of Values.tla's (docs/adr/0115, D15, "Labelled by the alias").
+    // step names its accumulator once, so it is Iteration's fold itself and
+    // no strict one of Values.tla's (docs/adr/0115, D15, "Labelled by the
+    // alias").
     let folded = |item: &str, inner: &[(Option<String>, Texts)]| {
         let texts = format!("held_texts{depth}");
         Texts::Many(format!(
-            "ApaFoldSeqLeft(LAMBDA {texts}, {item}: {texts} \\o {}, <<>>, {path})",
+            "FoldSeqLeft(LAMBDA {texts}, {item}: {texts} \\o {}, <<>>, {path})",
             texts_sequence(inner)
         ))
     };
@@ -14527,19 +14547,23 @@ topology:
     /// docs/adr/0115, D15, "Labelled by the alias": every fold of the
     /// semantics gives its step the value of the folds before it once, so
     /// where TLC keeps no value it evaluates (under a prime) a fold of n
-    /// passes whose step reads its accumulator k times costs no k^n. Apalache's
-    /// `Repeat` and `ApaFoldSeqLeft` are called by their own names only in
-    /// Values.tla's `RepeatStrict` and `FoldSeqLeftStrict`, whose step names
-    /// its accumulator once and gives the step it wraps the value as `@`; and
-    /// in DocumentTables.tla's `StructureOf`, which a module of a document
-    /// defines its structure by, a constant TLC evaluates once before it
-    /// explores and never under a prime. Turns red if a fold of the semantics
-    /// calls Apalache's directly anywhere else, or if a strict fold's step
-    /// reads its accumulator a second time.
+    /// passes whose step reads its accumulator k times costs no k^n. The
+    /// folds Iteration.tla gives, `FoldUpTo` and `FoldSeqLeft` (Apalache's
+    /// `Repeat` and `ApaFoldSeqLeft` to a checker), are called by their own
+    /// names only in Values.tla's `RepeatStrict` and `FoldSeqLeftStrict`,
+    /// whose step names its accumulator once and gives the step it wraps the
+    /// value as `@`; and in DocumentTables.tla's `StructureOf`, which a
+    /// module of a document defines its structure by, a constant TLC
+    /// evaluates once before it explores and never under a prime. Iteration
+    /// itself, which defines them, is where Apalache's are called. Turns red
+    /// if a fold of the semantics calls one directly anywhere else, or if a
+    /// strict fold's step reads its accumulator a second time.
     #[test]
     fn every_fold_step_reads_its_accumulator_once() {
-        let raw = regex::Regex::new(r"(?:^|[^A-Za-z0-9_])(?:Repeat|ApaFoldSeqLeft)\(")
-            .expect("a pattern");
+        let raw = regex::Regex::new(
+            r"(?:^|[^A-Za-z0-9_])(?:Repeat|ApaFoldSeqLeft|FoldUpTo|FoldSeqLeft)\(",
+        )
+        .expect("a pattern");
         let top = regex::Regex::new(
             r"(?m)^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*==",
         )
@@ -14553,6 +14577,9 @@ topology:
         ];
         let mut seen: BTreeSet<(&str, String)> = BTreeSet::new();
         for (module, text) in SEMANTICS_MODULES {
+            if module == iteration::MODULE {
+                continue;
+            }
             let code = code_of_module(text);
             let tops: Vec<(usize, String)> = top
                 .captures_iter(&code)
@@ -17377,7 +17404,7 @@ topology:
             "{}",
             written.text
         );
-        for word in ["RECURSIVE", "CHOOSE", "ApaFoldSeqLeft", "FoldSeqLeftStrict"] {
+        for word in ["RECURSIVE", "CHOOSE", "ApaFoldSeqLeft", "FoldSeqLeft"] {
             assert!(!written.flat.contains(word), "{word} in\n{}", written.flat);
         }
     }
@@ -20598,7 +20625,7 @@ topology:
                 key: Box::new(text()),
                 bound: 3
             }),
-            "ApaFoldSeqLeft(LAMBDA held_texts0, held_item0: held_texts0 \\o <<held_item0>>, \
+            "FoldSeqLeft(LAMBDA held_texts0, held_item0: held_texts0 \\o <<held_item0>>, \
              <<>>, d.c)"
         );
         assert_eq!(
@@ -20610,8 +20637,8 @@ topology:
                 }),
                 bound: 3
             }),
-            "ApaFoldSeqLeft(LAMBDA held_texts0, held_item0: held_texts0 \\o <<held_item0[1]>> \
-             \\o ApaFoldSeqLeft(LAMBDA held_texts1, held_item1: held_texts1 \\o \
+            "FoldSeqLeft(LAMBDA held_texts0, held_item0: held_texts0 \\o <<held_item0[1]>> \
+             \\o FoldSeqLeft(LAMBDA held_texts1, held_item1: held_texts1 \\o \
              <<held_item1>>, <<>>, held_item0[2]), <<>>, d.c)"
         );
         assert_eq!(

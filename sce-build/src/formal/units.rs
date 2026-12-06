@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use super::discharge::{sha256_hex, KeyInputs};
 use super::imports::{self, Imported, Source};
+use super::iteration::Reader;
 use super::models::{self, Manifest, Report, UnitName, Units};
 use super::verdicts::{self, Reads};
 use super::{houdini, inductive, tla_lex, FormalError};
@@ -249,7 +250,9 @@ impl Sources {
                 Some((module.to_string(), tla_lex::read(&source.text)))
             })
             .collect();
-        for (module, text) in super::carried_modules() {
+        // A unit is judged by the checkers, TLC and Apalache, so a module of
+        // the semantics is read as they read it.
+        for (module, text) in super::carried_modules(Reader::Checker) {
             modules.insert(module.to_string(), tla_lex::read(text));
         }
         Self { files, modules }
@@ -261,7 +264,7 @@ impl Sources {
     /// with whether TLC is given Apalache's standard modules ([`Reads`]), as
     /// it is where a module read, carried or not, extends one.
     pub fn reads(&self, unit: &Unit) -> UnitReads<'_> {
-        let carried = super::carried_modules();
+        let carried = super::carried_modules(Reader::Checker);
         let mut read: Vec<String> = Vec::new();
         for root in &unit.roots {
             for module in tla_lex::closure(root, &self.modules) {

@@ -708,7 +708,10 @@ module `Apalache` where a sequence is built from a set (`MkSeq`), a sequence var
 recursion is written as a fold (`ApaFoldSeqLeft`, `ApaFoldSet`: Apalache reads no `RECURSIVE`), and the standard
 module `Variants` where a value is one of several shapes (an event: `Variant`, `VariantTag`, `VariantGetOrElse`); TLC
 reads both from the pinned Apalache, and `sce-codegen formal install` refuses a place that holds the release without
-them. Two rules of the fragment hold every module a document's model is flattened with: no
+them. The semantics reads its two folds through the module `Iteration` the judge writes (`FoldSeqLeft`, `FoldUpTo`):
+TLC and Apalache read Apalache's own, and tlapm the same two definitions copied in core TLA+, since it cannot read
+`Apalache.tla` (ADR 0179, "Amended 2026-12-06: the proof side reads core TLA+"), so no module a theorem reads extends
+`Apalache`. Two rules of the fragment hold every module a document's model is flattened with: no
 numeral past TLC's range, which TLC refuses as it reads the module even where it is never evaluated (a larger value is
 a product of numerals TLC reads, formed only where it is evaluated), and no two definitions, a `LET`'s among them,
 of one name, which Apalache refuses once it flattens the modules into one specification

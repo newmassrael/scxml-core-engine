@@ -14,12 +14,12 @@
 //! has returned, what it returned, and the value of each parameter and local.
 //! Each statement answers the state after it (`Ok`), or the failure or
 //! `Beyond` of what it computed, which ends the body; a `<sce:while>` is a
-//! bounded fold (Apalache's `Repeat`) of at most one pass more than its
-//! `max-iter`, the pass past it failing `loop-passes` (docs/adr/0169, D2), a
-//! `<sce:foreach>` over a byte string a fold of as many passes as the bound
-//! of the string, and one over a list or a map a parameter takes a fold over
-//! the sequence it is (Apalache's `ApaFoldSeqLeft`), as long as its argument
-//! is, a map's entries in the order their keys were first put. A record
+//! bounded fold (Values.tla's `RepeatStrict`) of at most one pass more than
+//! its `max-iter`, the pass past it failing `loop-passes` (docs/adr/0169,
+//! D2), a `<sce:foreach>` over a byte string a fold of as many passes as the
+//! bound of the string, and one over a list or a map a parameter takes a fold
+//! over the sequence it is (Values.tla's `FoldSeqLeftStrict`), as long as its
+//! argument is, a map's entries in the order their keys were first put. A record
 //! local is the record its `<sce:set>` children build or a call answers, and a
 //! text field of one is written as every lane's route judges the write. A
 //! constant (`<sce:const>`) is a definition of the value the build folds it
@@ -1409,7 +1409,7 @@ impl<'b> Body<'b, '_> {
     }
 
     /// A `<sce:foreach>` over the list or the map `source`, a parameter, holds:
-    /// a fold over the sequence it is (Apalache's `ApaFoldSeqLeft`), a map's
+    /// a fold over the sequence it is (Values.tla's `FoldSeqLeftStrict`), a map's
     /// entries in the order their keys were first put (docs/adr/0108, D1), each
     /// pass binding what `walked` names to the next element or entry, of the
     /// type `elem`, and running the body, a pass after one that failed or
@@ -1813,9 +1813,10 @@ mod tests {
     }
 
     /// A fold a body is written with that is no strict one of Values.tla:
-    /// Apalache's `Repeat` or `ApaFoldSeqLeft` called by its own name.
+    /// Apalache's `Repeat` or `ApaFoldSeqLeft`, or Iteration's `FoldUpTo` or
+    /// `FoldSeqLeft`, called by its own name.
     fn raw_fold(text: &str) -> Option<String> {
-        regex::Regex::new(r"(?:^|[^A-Za-z0-9_])(Repeat|ApaFoldSeqLeft)\(")
+        regex::Regex::new(r"(?:^|[^A-Za-z0-9_])(Repeat|ApaFoldSeqLeft|FoldUpTo|FoldSeqLeft)\(")
             .expect("a pattern")
             .captures(text)
             .map(|found| found[1].to_string())
@@ -1825,7 +1826,7 @@ mod tests {
     /// Values.tla's `RepeatStrict`, which gives each pass the value of the
     /// passes before it once, so a pass that reads its accumulator several
     /// times costs no power of the count of passes where TLC keeps no value.
-    /// Turns red if `Body::folded` writes Apalache's `Repeat` again, or
+    /// Turns red if `Body::folded` writes a fold that is not strict again, or
     /// drops the passes or the start it was given.
     #[test]
     fn a_bounded_loop_is_a_strict_fold() {
