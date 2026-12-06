@@ -41,6 +41,7 @@
               "backends/rust/view-reference/src/page.rs",
               "backends/rust/formal-spec/**",
               "stdlib/link/link_tx.scxml",
+              "stdlib/link/link_lend.scxml",
               "stdlib/clock/monotonic_clock.scxml",
               "backends/rust/seam-conformance/documents/stock.scxml",
               "backends/rust/seam-conformance/documents/sender.scxml",
