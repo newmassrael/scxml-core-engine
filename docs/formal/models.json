@@ -1576,6 +1576,167 @@
           "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
           "promise": "broken"
         }
+      ],
+      "houdini": [
+        {
+          "module": "DoorFlat",
+          "config": "DoorFlat.cfg",
+          "types": "AnyState",
+          "actions": [
+            {
+              "name": "Start"
+            },
+            {
+              "name": "Macrostep"
+            },
+            {
+              "name": "External"
+            },
+            {
+              "name": "Stop"
+            },
+            {
+              "name": "Call"
+            },
+            {
+              "name": "Due",
+              "params": [
+                {
+                  "name": "i",
+                  "set": "1..DelayedCapacity"
+                }
+              ]
+            },
+            {
+              "name": "Arrive",
+              "params": [
+                {
+                  "name": "e",
+                  "set": "Outside"
+                }
+              ]
+            }
+          ],
+          "candidates": [
+            "TypedActive",
+            "TypedRecorded",
+            "TypedData",
+            "TypedInternalQueue",
+            "TypedExternalQueue",
+            "TypedDelayed",
+            "TypedCurrentEvent",
+            "TypedPhase",
+            "TypedExited",
+            "TypedFired",
+            "TypedEntered",
+            "TypedCalled",
+            "TypedArrived",
+            "TypedOutcome",
+            "TypedInvoking",
+            "TypedServices",
+            "QueueBound",
+            "DelayedBound",
+            "NoOverflow",
+            "InactiveBeforeAndAfter",
+            "OneChildOfScxml",
+            "OneChildOfCompound",
+            "EveryChildOfParallel",
+            "AncestorsClosed",
+            "NoPseudoState",
+            "ChildrenExitFirst",
+            "ParentsEnterFirst",
+            "NeverFails"
+          ],
+          "properties": [
+            "QueueBound",
+            "NoOverflow",
+            "NeverFails"
+          ],
+          "needed": [
+            {
+              "without": "InactiveBeforeAndAfter"
+            }
+          ]
+        }
+      ],
+      "theorems": [
+        {
+          "module": "DoorFlatProof",
+          "spec": {
+            "name": "Spec",
+            "init": "Init",
+            "next": "Next",
+            "vars": "vars"
+          },
+          "invariant": {
+            "name": "Inv",
+            "houdini": "DoorFlat.cfg"
+          },
+          "type_invariant": {
+            "name": "InvTyped",
+            "parts": [
+              "TypedActive",
+              "TypedRecorded",
+              "TypedData",
+              "TypedInternalQueue",
+              "TypedExternalQueue",
+              "TypedDelayed",
+              "TypedCurrentEvent",
+              "TypedPhase",
+              "TypedExited",
+              "TypedFired",
+              "TypedEntered",
+              "TypedCalled",
+              "TypedArrived",
+              "TypedOutcome",
+              "TypedInvoking",
+              "TypedServices"
+            ]
+          },
+          "actions": [
+            {
+              "name": "Start"
+            },
+            {
+              "name": "Macrostep"
+            },
+            {
+              "name": "External"
+            },
+            {
+              "name": "Stop"
+            },
+            {
+              "name": "Call"
+            },
+            {
+              "name": "Due",
+              "params": [
+                {
+                  "name": "i",
+                  "set": "1..DelayedCapacity"
+                }
+              ]
+            },
+            {
+              "name": "Arrive",
+              "params": [
+                {
+                  "name": "e",
+                  "set": "Outside"
+                }
+              ]
+            }
+          ],
+          "assumptions": {
+            "module": "DoorAssumptions"
+          },
+          "implies": [
+            "OneChildOfScxml"
+          ],
+          "without": "InactiveBeforeAndAfter",
+          "obligations": 0
+        }
       ]
     },
     {
