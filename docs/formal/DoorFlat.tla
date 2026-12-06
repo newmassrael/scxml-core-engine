@@ -938,25 +938,76 @@ DelayedTyped(q) ==
     /\ q.over \in BOOLEAN
     /\ PendingTyped(q.s1)
 
+\* Each variable holds a value of its type: a part a variable, and one a
+\* sequence of what a step tells, each a candidate invariant Houdini may
+\* drop alone (docs/adr/0156, D9).
+\* @type: Bool;
+TypedActive == active \in FlatConfigurations
+
+\* @type: Bool;
+TypedRecorded == recorded \in FlatHistoryValues
+
+\* @type: Bool;
+TypedData == DocDataOK(datamodel)
+
+\* @type: Bool;
+TypedInternalQueue == QueueTyped(internalQueue)
+
+\* @type: Bool;
+TypedExternalQueue == QueueTyped(externalQueue)
+
+\* @type: Bool;
+TypedDelayed == DelayedTyped(delayed)
+
+\* @type: Bool;
+TypedCurrentEvent == DocEventOK(currentEvent)
+
+\* @type: Bool;
+TypedPhase == phase \in {"start", "loop", "exit", "end"}
+
+\* @type: Bool;
+TypedExited == \A i \in DOMAIN told.exited : told.exited[i] \in FlatStates
+
+\* @type: Bool;
+TypedFired == \A i \in DOMAIN told.fired : told.fired[i] \in 1..Len(DocTransitions)
+
+\* @type: Bool;
+TypedEntered == \A i \in DOMAIN told.entered : told.entered[i] \in FlatStates
+
+\* @type: Bool;
+TypedCalled == \A i \in DOMAIN told.called : DocCallOK(told.called[i])
+
+\* @type: Bool;
+TypedArrived == arrived \in 0..MaxOutside
+
+\* @type: Bool;
+TypedOutcome == outcome \in {None, "pass", "fail"}
+
+\* @type: Bool;
+TypedInvoking == invoking \subseteq DocInvokers
+
+\* @type: Bool;
+TypedServices == services \in DocServices
+
 \* Every variable holds a value of its type.
 \* @type: Bool;
 VariablesTyped ==
-    /\ active \in FlatConfigurations
-    /\ recorded \in FlatHistoryValues
-    /\ DocDataOK(datamodel)
-    /\ QueueTyped(internalQueue)
-    /\ QueueTyped(externalQueue)
-    /\ DelayedTyped(delayed)
-    /\ DocEventOK(currentEvent)
-    /\ phase \in {"start", "loop", "exit", "end"}
-    /\ \A i \in DOMAIN told.exited : told.exited[i] \in FlatStates
-    /\ \A i \in DOMAIN told.fired : told.fired[i] \in 1..Len(DocTransitions)
-    /\ \A i \in DOMAIN told.entered : told.entered[i] \in FlatStates
-    /\ \A i \in DOMAIN told.called : DocCallOK(told.called[i])
-    /\ arrived \in 0..MaxOutside
-    /\ outcome \in {None, "pass", "fail"}
-    /\ invoking \subseteq DocInvokers
-    /\ services \in DocServices
+    /\ TypedActive
+    /\ TypedRecorded
+    /\ TypedData
+    /\ TypedInternalQueue
+    /\ TypedExternalQueue
+    /\ TypedDelayed
+    /\ TypedCurrentEvent
+    /\ TypedPhase
+    /\ TypedExited
+    /\ TypedFired
+    /\ TypedEntered
+    /\ TypedCalled
+    /\ TypedArrived
+    /\ TypedOutcome
+    /\ TypedInvoking
+    /\ TypedServices
 
 \* No queue of events holds more than its capacity.
 \* @type: Bool;
@@ -969,6 +1020,29 @@ DelayedBound == delayed.len <= DelayedCapacity
 \* The type invariant: every variable typed, and every bound held.
 \* @type: Bool;
 TypeOK == VariablesTyped /\ QueueBound /\ DelayedBound
+
+\* Each variable any value of its type, for Apalache to start a step of
+\* Houdini from (docs/adr/0156, D9), conjoined with the candidates
+\* assumed. It narrows nothing the types do not: Gen gives every value of
+\* a type whose sequences and sets are no longer than 2, the longest
+\* text of the data, of an event's data and of a call's arguments, and the
+\* states that invoke; a value past that is one the type invariant's parts
+\* exclude. A step reads no sequence of told, which it writes anew.
+\* @type: Bool;
+AnyState ==
+    /\ active = Gen(2)
+    /\ recorded = Gen(2)
+    /\ datamodel = Gen(2)
+    /\ internalQueue = Gen(2)
+    /\ externalQueue = Gen(2)
+    /\ delayed = Gen(2)
+    /\ currentEvent = Gen(2)
+    /\ phase = Gen(2)
+    /\ told = Gen(2)
+    /\ arrived = Gen(2)
+    /\ outcome = Gen(2)
+    /\ invoking = Gen(2)
+    /\ services = Gen(2)
 
 \* The test's verdict: the session never ends in fail, and it ends in pass.
 NeverFails == outcome # "fail"
