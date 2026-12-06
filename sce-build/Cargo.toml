@@ -2443,6 +2443,12 @@ name = "a_byte_string_is_written_as_base64url_and_hex_text"
 path = "tests/a_byte_string_is_written_as_base64url_and_hex_text.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen` on a set that imports instances of a generic, so it carries the `cli` gate.
+[[test]]
+name = "an_instance_is_generated_once_per_set_and_names_no_parameter"
+path = "tests/an_instance_is_generated_once_per_set_and_names_no_parameter.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen` on a machine that holds a view, so it carries the `cli` gate.
 [[test]]
 name = "a_machine_holds_a_view"
