@@ -46049,16 +46049,30 @@ pub(crate) enum TextSource<'r> {
         record: String,
         field: &'r RecordField,
     },
+    /// The present value of the `optional<string>` field of the record named
+    /// `record`, read as `<record>.<field>.value` where a test proves the field
+    /// present (docs/adr/0055).
+    PresentField {
+        record: String,
+        field: &'r RecordField,
+    },
     /// `null`, the absent value, written to a field of `optional<string>`
     /// (docs/adr/0055): it holds no text, so there is nothing to bound.
     Absent,
 }
 
+/// What a refusal of a write to a record's text field says v1 writes one from
+/// ([`judge_text_write`]): every route that lowers the write names the same
+/// sources.
+pub(crate) const TEXT_WRITE_SOURCES: &str = "v1 writes a record's text from a string literal, \
+     from the string field of a record, or from the present value of a record's \
+     optional<string> field where a test proves it present";
+
 /// Why a value cannot be written to a record's `string` field.
 pub(crate) enum TextRefusal {
     /// The expression does not parse.
     Unreadable(crate::forge::expr::Refusal),
-    /// It is neither a string literal nor the string field of a record.
+    /// It is neither a string literal nor the text field of a record.
     Shape(&'static str),
     /// Its bound is larger than the field's: `held` bytes where the field fits
     /// fewer.
@@ -46066,26 +46080,43 @@ pub(crate) enum TextRefusal {
 }
 
 /// Judge the value written to the `string` field `dest` of a record
-/// (SCE_FORGE.md §4.12). v1 writes a record's text from two things only — a
-/// string literal and the string field of another record — because each has
-/// a bound the validator can read, and a copy into a field with a smaller
-/// bound is refused where the write is, so no backend and no engine holds a
-/// text past its field's bound:
+/// (SCE_FORGE.md §4.12). v1 writes a record's text from three things only — a
+/// string literal, the string field of another record, and the present value of
+/// another record's `optional<string>` field — because each has a bound the
+/// validator can read, and a copy into a field with a smaller bound is refused
+/// where the write is, so no backend and no engine holds a text past its field's
+/// bound:
 ///
 /// - a literal counts the bytes between its quotes, before an escape is read,
 ///   which is never fewer than the string it spells;
-/// - a field's bound is the `sce:max-size` its own schema declares.
+/// - a field's bound is the `sce:max-size` its own schema declares, whether the
+///   field is a `string` (`r.f`) or an `optional<string>` read where it is
+///   present (`r.f.value`): a present value holds at most what the field does.
 ///
-/// A field of `optional<string>` takes the same two, which are present values of
-/// it, and `null`, which is absent and holds no text to bound (docs/adr/0055); the
-/// bound it is held to is the field's `sce:max-size` all the same.
+/// `r.f.value` is judged here by its shape alone. Where it stands is the
+/// narrowing's to judge ([`crate::forge::narrowing::check_algorithm`]), which
+/// every route runs over the whole body before any value is lowered
+/// (`judge_algorithm_body`): a read that no `r.f !== null` proves is refused there
+/// (`expression/optional-read-unproven`), and `r.f` itself, a value that may be
+/// absent, where a `string` is expected. So no second judgement of presence is
+/// made here.
+///
+/// A field of `optional<string>` takes the same three, which are present values
+/// of it, and `null`, which is absent and holds no text to bound
+/// (docs/adr/0055); the bound it is held to is the field's `sce:max-size` all the
+/// same.
 ///
 /// Every other value is refused, a choice between two of those values among them
-/// (`n === 0 ? 'a' : 'b'`): SCE_FORGE.md §4.12 ("A string field has one write,
-/// one comparison and one loan") admits the two values alone and refuses "a write
-/// from any value but those two", because v1 has no operation whose result has a
-/// bound the validator reads, and the bound of a choice, the larger of its arms',
-/// would be one. Admitting it is a change to that rule, not to this judge.
+/// (`n === 0 ? 'a' : 'b'`) and a default of one for another (`p.f ?? s.g`):
+/// SCE_FORGE.md §4.12 ("A string field has one write, one comparison and one
+/// loan") admits those values alone and refuses "a write from any value but
+/// those", because v1 has no operation whose result has a bound the validator
+/// reads, and the bound of a choice or of a default, the larger of its two
+/// values', would be one. The default alone is not admitted either: `??` and
+/// `?:` are one operation over two bounds, and admitting one of them would make
+/// the two disagree, while an overlay of a present value on another is written
+/// with the test, `<sce:if cond="p.f !== null">` around a write of `p.f.value`.
+/// Admitting either is a change to that rule, not to this judge.
 ///
 /// `record_of` answers the schema a record name is typed by: every record
 /// parameter, local and foreach item of the body.
@@ -46113,13 +46144,8 @@ pub(crate) fn judge_text_write<'r>(
             Ok(TextSource::Literal)
         }
         expr::ExprKind::Member { .. } => {
-            let (record, field) = expr::dotted_path(&ast)
-                .and_then(|path| {
-                    let (record, field) = path.split_once('.')?;
-                    let field = record_of(record)?.field(field)?;
-                    matches!(field.ty, EntryType::Scalar(SceType::String))
-                        .then(|| (record.to_string(), field))
-                })
+            let (record, field, present) = expr::dotted_path(&ast)
+                .and_then(|path| text_field_read(&path, record_of))
                 .ok_or(TextRefusal::Shape(
                     "a value that is no text field of a record",
                 ))?;
@@ -46129,13 +46155,48 @@ pub(crate) fn judge_text_write<'r>(
             if held > bound {
                 return Err(TextRefusal::TooLong {
                     held,
-                    what: format!("the string field `{}`", field.id),
+                    what: if present {
+                        format!(
+                            "the present value of the optional<string> field `{}`",
+                            field.id
+                        )
+                    } else {
+                        format!("the string field `{}`", field.id)
+                    },
                 });
             }
-            Ok(TextSource::Field { record, field })
+            Ok(if present {
+                TextSource::PresentField { record, field }
+            } else {
+                TextSource::Field { record, field }
+            })
         }
         _ => Err(TextRefusal::Shape("an expression")),
     }
+}
+
+/// The record and the field the dotted `path` reads a text from
+/// ([`judge_text_write`]): `r.f`, the `string` field `f` of the record `r`, and
+/// `r.f.value`, the present value of its `optional<string>` field `f`, which the
+/// `bool` says. `None` for any other path, and for a name `record_of` types no
+/// record by.
+fn text_field_read<'r>(
+    path: &str,
+    record_of: &dyn Fn(&str) -> Option<&'r RecordImport>,
+) -> Option<(String, &'r RecordField, bool)> {
+    let (record, read) = path.split_once('.')?;
+    let schema = record_of(record)?;
+    let (field, present) = match read.split_once('.') {
+        None => (schema.field(read)?, false),
+        Some((id, expr::OPTIONAL_VALUE)) => (schema.field(id)?, true),
+        Some(_) => return None,
+    };
+    let holds_text = if present {
+        matches!(field.ty.optional_elem(), Some(SceType::String))
+    } else {
+        matches!(field.ty, EntryType::Scalar(SceType::String))
+    };
+    holds_text.then(|| (record.to_string(), field, present))
 }
 
 /// The value written to the text field `dest` of a record, whether the field is
@@ -46193,7 +46254,9 @@ fn lower_field_text_write(
 /// the runtime's bounded text, built from a literal by a macro that compares
 /// the two lengths at build time and from a field by a copy whose widening is
 /// a build error; C11 the bounded buffer of the field's bound, filled by the
-/// bound's own helper; every other backend the language's string.
+/// bound's own helper; every other backend the language's string. The present
+/// value of a field of `optional<string>` is read by the backend's proven read
+/// ([`present_text_of`]) and widened as the bare field is ([`widened_text`]).
 ///
 /// A field of `optional<string>` (docs/adr/0055) is written from the same texts, a
 /// present value of it, and from `null`. Kotlin's `String?` takes a `String` as it
@@ -46239,8 +46302,7 @@ fn lower_text_write(
             let at = site.locate(Some(0..rhs.trim().len()));
             let refusal: ForgeError = ExprError::UnsupportedConstruct {
                 construct: format!(
-                    "{what} written to the string field `{}` (v1 writes a record's text from a \
-                     string literal or from the string field of a record)",
+                    "{what} written to the string field `{}` ({TEXT_WRITE_SOURCES})",
                     dest.id
                 ),
                 observed: at.observed(),
@@ -46296,31 +46358,27 @@ fn lower_text_write(
             }
         }
         TextSource::Field { record, field } => {
-            let member = format!(
-                "{}.{}",
-                ctx.l.local_id(&record),
-                event_schema_field_ident(&field.id, lang)
-            );
-            match lang {
-                Language::Rust => {
-                    format!(
-                        "::sce_portable_bytes::SceString::<{bound}, {}>::widened(&{member})",
-                        crate::forge::composed_lowering::RUST_STORAGE
-                    )
-                }
-                Language::C11 => format!(
-                    "{}({member}.data)",
-                    crate::forge::static_lowering::c_string_storage_of(bound)
-                ),
-                // Widened into the field's `OwnedText<N>`, the source's bound
-                // at most `N` as the build judged it, which the widening
-                // asserts again by its bounds.
-                Language::Cpp => format!(
-                    "{}({member})",
-                    crate::forge::composed_lowering::cpp_text_type(bound)
-                ),
-                Language::Go | Language::Python | Language::Kotlin | Language::Swift => member,
-            }
+            let member = record_text_member(ctx, &record, field);
+            // The text as the widening takes it: Rust a borrow of the bounded
+            // text, C11 the characters of its buffer, every other backend the
+            // text itself.
+            let text = match lang {
+                Language::Rust => format!("&{member}"),
+                Language::C11 => format!("{member}.data"),
+                Language::Cpp
+                | Language::Go
+                | Language::Python
+                | Language::Kotlin
+                | Language::Swift => member,
+            };
+            widened_text(lang, bound, &text)
+        }
+        // The present value, read where a test proves it present, as the bare
+        // field is read: one widening, from the bound of the field it is the
+        // value of.
+        TextSource::PresentField { record, field } => {
+            let member = record_text_member(ctx, &record, field);
+            widened_text(lang, bound, &present_text_of(lang, &member))
         }
         // `null`: Kotlin's and Python's absent value. Every other backend was refused
         // above, for a field of `optional<string>` is the only one `null` is written to.
@@ -46337,6 +46395,68 @@ fn lower_text_write(
             Language::Swift => no_swift_emitter("lower_text_write"),
         },
     })
+}
+
+/// The member `field` of the record `record` an algorithm's body names (a
+/// parameter, a local or a loop item), as the backend reads it: the local's
+/// identifier and the identifier the payload struct was emitted with
+/// ([`event_schema_field_ident`]).
+fn record_text_member(ctx: &AlgorithmLowerCtx<'_>, record: &str, field: &RecordField) -> String {
+    format!(
+        "{}.{}",
+        ctx.l.local_id(record),
+        event_schema_field_ident(&field.id, ctx.lang)
+    )
+}
+
+/// The present value of `member`, a record's field of `optional<string>`, read
+/// where a test proves it present (docs/adr/0055), as [`widened_text`] takes a
+/// text: each backend's own proven read of an optional value, as its expression
+/// emitter spells `.value`. Rust borrows the bounded text the `Option` holds
+/// through the runtime's `proven_ref` ([`crate::forge::rust_optional::proven_ref`]),
+/// since the text is not `Copy`; C11 reads the characters of the buffer its
+/// optional struct holds ([`expr::c_present_read`]); C++ the `OwnedText<M>` its
+/// `std::optional` holds; Go the value `Proven()` answers; Kotlin and Swift the
+/// runtime's `SceOptional.proven`; Python the `str` itself.
+fn present_text_of(lang: crate::generator::Language, member: &str) -> String {
+    use crate::forge::types::{InferredType, OptionalElem};
+    use crate::generator::Language;
+    match lang {
+        Language::Rust => crate::forge::rust_optional::proven_ref(member),
+        Language::C11 => expr::c_present_read(member, InferredType::Optional(OptionalElem::Str)),
+        Language::Cpp => format!("*{member}"),
+        Language::Go => format!("{member}.Proven()"),
+        Language::Kotlin => format!("{}({member})", expr::KOTLIN_PROVEN),
+        Language::Swift => format!("SceOptional.proven({member})"),
+        Language::Python => member.to_string(),
+    }
+}
+
+/// `text`, a text of a record's field whose bound the build judged at most
+/// `bound` ([`judge_text_write`]), as a field of `bound` holds it. Rust the
+/// runtime's bounded text, widened from a borrow of the source's, a copy whose
+/// widening is a build error where it does not fit; C11 the bounded buffer of
+/// the bound, filled by the bound's own helper from the characters; C++ the
+/// field's `OwnedText<N>`, widened, the source's bound at most `N` as the build
+/// judged it, which the widening asserts again by its bounds; every other
+/// backend the language's string as it is.
+fn widened_text(lang: crate::generator::Language, bound: u32, text: &str) -> String {
+    use crate::generator::Language;
+    match lang {
+        Language::Rust => format!(
+            "::sce_portable_bytes::SceString::<{bound}, {}>::widened({text})",
+            crate::forge::composed_lowering::RUST_STORAGE
+        ),
+        Language::C11 => format!(
+            "{}({text})",
+            crate::forge::static_lowering::c_string_storage_of(bound)
+        ),
+        Language::Cpp => format!(
+            "{}({text})",
+            crate::forge::composed_lowering::cpp_text_type(bound)
+        ),
+        Language::Go | Language::Python | Language::Kotlin | Language::Swift => text.to_string(),
+    }
 }
 
 /// The statement that writes `rhs` into `target`, a field of the present value of

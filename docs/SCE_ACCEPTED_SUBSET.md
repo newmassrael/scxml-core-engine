@@ -5593,7 +5593,12 @@ name there; the Interpreter spells all but a byte string. A backend refuses an e
 it does not spell by name where it renders the slot, the local or the record's field.
 A text field of such a record is written, in an algorithm, only
 from a literal or a record's text field that the build bounds by the field's
-`sce:max-size`, and from `null`: an optional text is held to the bound of its field as a
+`sce:max-size`, and from `null`; the present value of a record's optional text field,
+`r.f.value` where a test proves `r.f` present, is a text the build bounds by that
+field's `sce:max-size`, and is written to a record's text field as a text field is
+(`<sce:if cond="p.name !== null">` around `<sce:assign target="out.name"
+expr="p.name.value"/>`; `p.name ?? held.name` stays refused, as a choice of two texts
+is): an optional text is held to the bound of its field as a
 text is. A statechart's call crosses a record's optional text as it is and its optional
 value of an enum by the declared name of its variant, in a slot of an imported algorithm
 as in a record's field; an optional byte string in a slot of an imported algorithm is

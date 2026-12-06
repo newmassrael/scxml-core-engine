@@ -93,7 +93,7 @@ use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};
 use crate::forge::generator::{
     judge_text_write, AlgorithmTypes, ImportContext, RecordField, RecordImport, TextRefusal,
-    TextSource,
+    TextSource, TEXT_WRITE_SOURCES,
 };
 use crate::forge::model::{
     AlgorithmBinding, AlgorithmConstType, AlgorithmModel, AlgorithmStmt, AlgorithmValueType,
@@ -586,8 +586,7 @@ impl Body<'_> {
             TextRefusal::Shape(what) => refuse(
                 self.algorithm,
                 format!(
-                    "{what} written to the string field `{}` (v1 writes a record's text from a \
-                     string literal or from the string field of a record)",
+                    "{what} written to the string field `{}` ({TEXT_WRITE_SOURCES})",
                     dest.id
                 ),
             ),
@@ -605,7 +604,10 @@ impl Body<'_> {
             // `null`, and nothing is bounded (docs/adr/0055).
             TextSource::Absent => return Ok("null".to_string()),
             TextSource::Literal => self.slot(rhs, InferredType::Str)?,
-            TextSource::Field { record, field } => {
+            // A record is a plain object, and a field that may be absent holds
+            // `null` or its text: the present value a test proved is the member
+            // itself, as a proven `.value` reads anywhere (docs/adr/0055).
+            TextSource::Field { record, field } | TextSource::PresentField { record, field } => {
                 format!("{record}[{}]", quoted(&field.id))
             }
         };

@@ -1,7 +1,8 @@
 # Mutation cases for "an algorithm's record may hold a string the schema bounds with
 # `sce:max-size`, and writes it only from a literal that fits or from a field of the
-# same or a smaller bound" (SCE_FORGE.md §4.12, "Records"; docs/SCE_ACCEPTED_SUBSET.md
-# §2.15, "A record's string field").
+# same or a smaller bound, a string field or the present value of an optional one"
+# (SCE_FORGE.md §4.12, "Records"; docs/SCE_ACCEPTED_SUBSET.md §2.15, "A record's string
+# field").
 #
 # Run with
 # `scripts/mutate sce-build/tests/mutations/an_algorithm_record_holds_bounded_text.cases`.
@@ -11,14 +12,18 @@
 # `an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it`, whose cases write a
 # record schema with no bound, with a byte string, a text of eight bytes copied into a
 # field of four, a literal of five bytes into a field of four, a text field read as a
-# value and a text written from an expression. The mutants take one decision away each:
+# value and a text written from an expression, and the overlay of a proposal's text that
+# may be absent: written where a test proves it present, refused without the test, past
+# the bound and whole. The mutants take one decision away each:
 #
 #   a string field the schema does not bound is let through;
 #   a byte string field is let through;
 #   a copy into a smaller bound is let through;
 #   a literal one byte past the bound is let through;
 #   a text field is read where no backend lowers the read alike;
-#   a text written from an expression is taken as a literal.
+#   a text written from an expression is taken as a literal;
+#   the present value of an optional text field is taken for no text field;
+#   the present value is read as the field that may be absent.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
@@ -64,4 +69,20 @@ mutation_case "a text written from an expression is taken as a literal" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      "        _ => Err(TextRefusal::Shape(\"an expression\")),",
      "        _ => Ok(TextSource::Literal),")
+PY
+
+# The present value of a record's optional text, `r.f.value`, is a text of its field's
+# bound (docs/adr/0055): the overlay is refused by the shape rule once it is not.
+mutation_case "the present value of an optional text field is taken for no text field" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "        Some((id, expr::OPTIONAL_VALUE)) => (schema.field(id)?, true),",
+     "        Some((id, expr::OPTIONAL_VALUE)) => (schema.field(id)?, false),")
+PY
+
+# Each backend reads the present value by its proven read of the optional value, and
+# the generated overlay names it; the bare field is the optional value itself.
+mutation_case "the present value is read as the field that may be absent" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "            widened_text(lang, bound, &present_text_of(lang, &member))",
+     "            widened_text(lang, bound, &member)")
 PY

@@ -888,6 +888,144 @@ const RECORD_TEXT_USED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// The schema of the record an overlay is written into: one text, bounded at 128
+/// UTF-8 bytes.
+const SCHEMA_TERMS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="probe_schema_terms" sce:event-name="terms.thing">
+  <datamodel>
+    <data id="name" sce:type="string" sce:max-size="128" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// The schema of a proposal whose text may be absent, bounded at 128 bytes where
+/// it is present.
+const SCHEMA_PROPOSAL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="probe_schema_proposal" sce:event-name="proposal.thing">
+  <datamodel>
+    <data id="name" sce:type="optional&lt;string&gt;" sce:max-size="128" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// [`SCHEMA_PROPOSAL`] with a present text of up to 256 bytes: more than the
+/// field of [`SCHEMA_TERMS`] holds.
+const SCHEMA_PROPOSAL_LONG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="probe_schema_proposal_long" sce:event-name="proposal.long">
+  <datamodel>
+    <data id="name" sce:type="optional&lt;string&gt;" sce:max-size="256" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// An algorithm that overlays a proposal on held terms: the text of the terms is
+/// copied, and the proposal's text written over it where a test proves it
+/// present (SCE_FORGE.md §4.12, docs/adr/0055). `{proposal}` names the schema of
+/// the proposal and `{write}` is the statement that writes it.
+fn overlay(name: &str, proposal: &str, write: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="{name}" version="1.0">
+  <sce:import kind="event-schema" src="probe_schema_terms.scxml" as="Terms"/>
+  <sce:import kind="event-schema" src="{proposal}" as="Proposal"/>
+  <sce:signature>
+    <sce:param name="held" type="record:Terms"/>
+    <sce:param name="proposal" type="record:Proposal"/>
+    <sce:return type="record:Terms"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="record:Terms">
+      <sce:set name="name" expr="held.name"/>
+    </sce:var>
+    {write}
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// The write of the overlay: the present value of the proposal's text, under the
+/// test that proves it present.
+const OVERLAY_PROVEN: &str = r#"<sce:if cond="proposal.name !== null">
+      <sce:assign target="out.name" expr="proposal.name.value"/>
+    </sce:if>"#;
+
+/// A statechart that holds terms and a proposal whose text is absent, and hands
+/// both to the overlay: the route the Interpreter lowers an algorithm by.
+const OVERLAY_MACHINE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="probe_record_text_overlay_machine">
+  <sce:import kind="event-schema" src="probe_schema_terms.scxml" as="Terms"/>
+  <sce:import kind="event-schema" src="probe_schema_proposal.scxml" as="Proposal"/>
+  <sce:import kind="algorithm" src="probe_record_text_overlay.scxml" as="Overlay"/>
+  <datamodel>
+    <data id="held" sce:type="record:Terms">
+      <sce:set name="name" expr="'held'"/>
+    </data>
+    <data id="proposal" sce:type="record:Proposal">
+      <sce:set name="name" expr="null"/>
+    </data>
+  </datamodel>
+  <state id="open">
+    <transition event="overlay" type="internal">
+      <assign location="held" expr="Overlay(held, proposal)"/>
+    </transition>
+  </state>
+</scxml>
+"#;
+
+/// The overlay documents, written into the fixture directory beside [`SUPPORT`]:
+/// the accepted overlay, its machine, and the three writes the rule refuses — the
+/// present value where no test proves it, the present value of a text longer
+/// than the field it lands in, and the text that may be absent written whole.
+fn overlay_documents() -> Vec<(&'static str, String)> {
+    vec![
+        ("probe_schema_terms.scxml", SCHEMA_TERMS.to_string()),
+        ("probe_schema_proposal.scxml", SCHEMA_PROPOSAL.to_string()),
+        (
+            "probe_schema_proposal_long.scxml",
+            SCHEMA_PROPOSAL_LONG.to_string(),
+        ),
+        (
+            "probe_record_text_overlay.scxml",
+            overlay(
+                "probe_record_text_overlay",
+                "probe_schema_proposal.scxml",
+                OVERLAY_PROVEN,
+            ),
+        ),
+        (
+            "probe_record_text_overlay_machine.scxml",
+            OVERLAY_MACHINE.to_string(),
+        ),
+        (
+            "probe_record_text_overlay_unproven.scxml",
+            overlay(
+                "probe_record_text_overlay_unproven",
+                "probe_schema_proposal.scxml",
+                r#"<sce:assign target="out.name" expr="proposal.name.value"/>"#,
+            ),
+        ),
+        (
+            "probe_record_text_overlay_too_long.scxml",
+            overlay(
+                "probe_record_text_overlay_too_long",
+                "probe_schema_proposal_long.scxml",
+                OVERLAY_PROVEN,
+            ),
+        ),
+        (
+            "probe_record_text_overlay_whole.scxml",
+            overlay(
+                "probe_record_text_overlay_whole",
+                "probe_schema_proposal.scxml",
+                r#"<sce:assign target="out.name" expr="proposal.name"/>"#,
+            ),
+        ),
+    ]
+}
+
 const SUPPORT: &[(&str, &str)] = &[
     ("probe_record_text_used.scxml", RECORD_TEXT_USED),
     ("probe_list_callee.scxml", LIST_CALLEE),
@@ -1231,6 +1369,9 @@ fn fixture() -> tempfile::TempDir {
     for (file, document) in SUPPORT {
         std::fs::write(dir.path().join(file), document).expect("write support document");
     }
+    for (file, document) in overlay_documents() {
+        std::fs::write(dir.path().join(file), document).expect("write an overlay document");
+    }
     dir
 }
 
@@ -1357,9 +1498,233 @@ fn a_choice_of_texts_is_no_write_of_a_records_text_on_any_backend() {
         );
         assert!(
             stderr.contains("written to the string field `label`")
-                && stderr.contains("from a string literal or from the string field of a record"),
+                && stderr.contains("from a string literal, from the string field of a record"),
             "{language}: {stderr}"
         );
+    }
+}
+
+/// `sce-codegen <args…> <file> -l <language>` in the fixture directory `dir`, with
+/// JSON diagnostics, and Go's module prefix where the language is Go: `(exit_ok,
+/// stderr)`.
+fn codegen_for(dir: &Path, args: &[&str], file: &str, language: Language) -> (bool, String) {
+    let mut command = Command::new(codegen_bin());
+    command
+        .current_dir(dir)
+        .arg("--error-format=json")
+        .args(args)
+        .args([file, "-l", language.canonical_name()]);
+    if language == Language::Go {
+        command.args(["--go-module-prefix", "example.com/probe"]);
+    }
+    let output = command.output().expect("run sce-codegen");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// The text of every file under `dir`, at any depth.
+fn written_under(dir: &Path) -> String {
+    let mut written = String::new();
+    for entry in std::fs::read_dir(dir).expect("the output directory") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            written.push_str(&written_under(&path));
+        } else {
+            written.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+            written.push('\n');
+        }
+    }
+    written
+}
+
+/// The read of the proposal's present text each backend writes the overlay
+/// with, widened into the field of the terms as a text field is: Rust borrows
+/// the bounded text through the runtime's proven read, C11 reads the buffer the
+/// optional struct holds, C++ the text its `std::optional` holds, Go the value
+/// `Proven()` answers, Kotlin the runtime's `SceOptional.proven`. Python reads
+/// the `str` itself, as it reads the bare field, so no spelling tells the two
+/// apart there.
+fn present_read(language: Language) -> Option<&'static str> {
+    match language {
+        Language::Rust => {
+            Some("::widened(sce_forge_runtime::optional::proven_ref(&proposal.name))")
+        }
+        Language::C11 => Some("(proposal.name.value.data)"),
+        Language::Cpp => Some("OwnedText<128>(*proposal.name)"),
+        Language::Go => Some("proposal.Name.Proven()"),
+        Language::Kotlin => Some("com.sce.forge.runtime.SceOptional.proven(proposal.name)"),
+        Language::Python | Language::Swift => None,
+    }
+}
+
+/// The present value of a record's `optional<string>` field, read where a test
+/// proves it present, is written to a record's `string` field on every backend
+/// that generates algorithms, by the backend's proven read widened as the bare
+/// field is (SCE_FORGE.md §4.12). Turns red where `text_field_read`
+/// (`sce-build/src/forge/generator.rs`) takes `proposal.name.value` for no text
+/// field of a record, which refuses the write with the shape rule, or where
+/// `lower_text_write` spells the present value as the bare field it may be absent
+/// in.
+#[test]
+fn a_proven_optional_text_is_written_to_a_records_text_on_every_backend() {
+    let dir = fixture();
+    for language in emitting(ForgeKind::Algorithm) {
+        let name = language.canonical_name();
+        let (ok, stderr) = codegen_for(
+            dir.path(),
+            &["check"],
+            "probe_record_text_overlay.scxml",
+            language,
+        );
+        assert!(ok, "{name}: the overlay is refused:\n{stderr}");
+        let out = tempfile::tempdir().expect("tempdir");
+        let out_dir = out.path().to_str().expect("a UTF-8 path");
+        let (ok, stderr) = codegen_for(
+            dir.path(),
+            &["generate", "-o", out_dir],
+            "probe_record_text_overlay.scxml",
+            language,
+        );
+        assert!(ok, "{name}: the overlay is not generated:\n{stderr}");
+        if let Some(read) = present_read(language) {
+            let written = written_under(out.path());
+            assert!(
+                written.contains(read),
+                "{name}: the overlay reads the present text as `{read}`:\n{written}"
+            );
+        }
+    }
+}
+
+/// The Interpreter's lowering writes the present value as it writes a record's
+/// text field, held to the bound of the field it lands in, from the same judge
+/// (`judge_text_write`). Turns red where `text_field_read` takes
+/// `proposal.name.value` for no text field of a record.
+#[test]
+fn the_interpreter_writes_a_proven_optional_text_to_a_records_text() {
+    let dir = fixture();
+    let out = tempfile::tempdir().expect("tempdir");
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent");
+    let output = Command::new(codegen_bin())
+        .current_dir(dir.path())
+        .arg("--workspace-root")
+        .arg(workspace)
+        .arg("lower")
+        .arg(dir.path().join("probe_record_text_overlay_machine.scxml"))
+        .arg("-o")
+        .arg(out.path())
+        .output()
+        .expect("run sce-codegen");
+    assert!(
+        output.status.success(),
+        "lower must accept the machine:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // The script engine is handed the attributes as a reader decodes them: the
+    // document writes `'` as `&apos;`.
+    let lowered = written_under(out.path()).replace("&apos;", "'");
+    for needle in [
+        "SceStatic.bounded(held['name'], 128)",
+        "SceStatic.bounded(proposal['name'], 128)",
+    ] {
+        assert!(
+            lowered.contains(needle),
+            "the lowered overlay holds `{needle}`:\n{lowered}"
+        );
+    }
+}
+
+/// The first JSON record `sce-codegen check` prints for `file` on `language`,
+/// which must refuse it.
+fn refused_on(dir: &Path, file: &str, language: Language) -> (serde_json::Value, String) {
+    let (ok, stderr) = codegen_for(dir, &["check"], file, language);
+    let language = language.canonical_name();
+    assert!(!ok, "{language}: accepted {file}");
+    let record = stderr
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .and_then(|line| serde_json::from_str(line).ok())
+        .unwrap_or_else(|| panic!("{language}: no record for {file}:\n{stderr}"));
+    (record, stderr)
+}
+
+/// The present value is written only where a test proves it present: without
+/// the test, the narrowing refuses the read on every backend, with its own code
+/// and repair, before any backend lowers the write. Turns red where
+/// `judge_text_write` is made to admit the read on its own, or where the
+/// narrowing (`crate::forge::narrowing::check_algorithm`) stops judging a value
+/// written to a record's field.
+#[test]
+fn an_unproven_optional_text_is_no_write_of_a_records_text_on_any_backend() {
+    let dir = fixture();
+    for language in emitting(ForgeKind::Algorithm) {
+        let (record, stderr) = refused_on(
+            dir.path(),
+            "probe_record_text_overlay_unproven.scxml",
+            language,
+        );
+        let language = language.canonical_name();
+        assert_eq!(
+            record["code"], "expression/optional-read-unproven",
+            "{language}: {record}"
+        );
+        assert!(
+            stderr.contains("`proposal.name !== null`"),
+            "{language}: {stderr}"
+        );
+    }
+}
+
+/// The present value of a text of up to 256 bytes is refused where it is written
+/// to a field of 128, at the value, as a copy of a longer string field is. Turns
+/// red where `judge_text_write` reads the bound of the present value from
+/// anything but its field's `sce:max-size`.
+#[test]
+fn a_longer_optional_text_is_no_write_of_a_shorter_records_text_on_any_backend() {
+    let dir = fixture();
+    for language in emitting(ForgeKind::Algorithm) {
+        let (record, stderr) = refused_on(
+            dir.path(),
+            "probe_record_text_overlay_too_long.scxml",
+            language,
+        );
+        let language = language.canonical_name();
+        assert_eq!(
+            record["code"], "expression/type-mismatch",
+            "{language}: {record}"
+        );
+        assert!(
+            stderr.contains(
+                "the present value of the optional<string> field `name` of up to 256 bytes"
+            ),
+            "{language}: {stderr}"
+        );
+    }
+}
+
+/// A text that may be absent is no text a record's `string` field takes whole: it
+/// is refused as a value that may be absent where a `string` is expected, and
+/// only its present value is written. Turns red where the narrowing admits an
+/// optional value in a slot of its present type.
+#[test]
+fn an_optional_text_written_whole_is_no_write_of_a_records_text_on_any_backend() {
+    let dir = fixture();
+    for language in emitting(ForgeKind::Algorithm) {
+        let (record, stderr) = refused_on(
+            dir.path(),
+            "probe_record_text_overlay_whole.scxml",
+            language,
+        );
+        let language = language.canonical_name();
+        assert_eq!(
+            record["code"], "expression/type-mismatch",
+            "{language}: {record}"
+        );
+        assert!(stderr.contains("optional"), "{language}: {stderr}");
     }
 }
 
