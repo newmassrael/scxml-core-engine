@@ -717,6 +717,24 @@ pub fn declared_modules(manifest: &Manifest) -> BTreeSet<String> {
 /// its folds through `Iteration`, whose text for tlapm reads it not.
 const UNPROVABLE_MODULE: &str = "Apalache";
 
+/// The word that declares an operator recursive, which tlapm cannot read: the
+/// pinned tlapm ends with `Expr.Anon: Recursive` on every module that reads a
+/// module holding one (docs/adr/0179, "Amended 2026-12-06: the proof side
+/// reads core TLA+"). A recursion tlapm reads is a function defined by
+/// recursion, as the folds of `Iteration` are in the text tlapm reads.
+const UNPROVABLE_WORD: &str = "RECURSIVE";
+
+/// The line of the first word of `text` that declares an operator recursive,
+/// its comments and its strings left out; none where it declares none.
+fn declared_recursion(text: &str) -> Option<usize> {
+    tla_lex::lex(text)
+        .into_iter()
+        .find(
+            |lexeme| matches!(&lexeme.token, tla_lex::Token::Word(word) if word == UNPROVABLE_WORD),
+        )
+        .map(|lexeme| lexeme.line)
+}
+
 /// A theorem as the judge proves it: the module it is of, and the theorem
 /// with what rests on a Houdini record read from the record.
 #[derive(Debug, Clone)]
@@ -1356,6 +1374,18 @@ fn declared_one(
                  semantics is read through Iteration"
             ));
         }
+        if let Some(line) = library
+            .texts
+            .get(module)
+            .map(String::as_str)
+            .and_then(declared_recursion)
+        {
+            say(format!(
+                "{module}.tla:{line} declares an operator {UNPROVABLE_WORD}, which tlapm cannot \
+                 read: a module a theorem reads defines a recursion as a function defined by \
+                 recursion, as the folds of Iteration are"
+            ));
+        }
     }
     let mut definitions: Vec<(&str, &str, usize)> = vec![
         ("the specification", spec.name.as_str(), 0),
@@ -1779,6 +1809,33 @@ mod tests {
             !found
                 .iter()
                 .any(|problem| problem.contains("reads Apalache's module")),
+            "{found:#?}"
+        );
+    }
+
+    /// The pinned tlapm cannot read an operator declared `RECURSIVE`, and the
+    /// semantics, as tlapm reads it, declares none. Turns red if a theorem whose
+    /// model reads one through a module it extends is let through to tlapm, a
+    /// comment that names the word is taken for one, or one whose model reads
+    /// the folds of the semantics is refused for it.
+    #[test]
+    fn a_theorem_whose_model_reads_a_recursive_operator_is_refused() {
+        let dir = formal(&MUTEX.replacen("EXTENDS Naturals", "EXTENDS Naturals, Summed", 1));
+        std::fs::write(
+            dir.path().join("Summed.tla"),
+            "---- MODULE Summed ----\nEXTENDS Naturals\n\\* RECURSIVE in a comment is none\n\
+             RECURSIVE Sum(_)\nSum(n) == IF n = 0 THEN 0 ELSE n + Sum(n - 1)\n====\n",
+        )
+        .expect("written");
+        let refused = "MutexProof: Summed.tla:4 declares an operator RECURSIVE, which tlapm \
+                       cannot read: a module a theorem reads defines a recursion as a function \
+                       defined by recursion, as the folds of Iteration are";
+        let found = problems(&dir, theorem());
+        assert!(found.contains(&refused.to_string()), "{found:#?}");
+        let dir = formal(&MUTEX.replacen("EXTENDS Naturals", "EXTENDS Naturals, Values", 1));
+        let found = problems(&dir, theorem());
+        assert!(
+            !found.iter().any(|problem| problem.contains("RECURSIVE")),
             "{found:#?}"
         );
     }
