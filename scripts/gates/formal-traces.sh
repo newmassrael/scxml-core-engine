@@ -25,11 +25,32 @@
 # Without a pinned tool or its runtime the judge exits 15
 # (`formal/tool-unavailable`), which is "could not run" and no verdict about
 # the runs.
+#
+# Apalache's validation of each run TLC accepts, not TLC, is the gate's time.
+# Measured 2026-12-06 on build machines (Apalache 0.63.0), one document's run
+# alone: about 400 s for W3CTest388 (700 s beside another run), 530 to 1300 s
+# for W3CTest570, 180 to 290 s for W3CTest403c, 93 to 125 s for
+# StaticOverflow, 296 to 407 s for StaticWrappingCounter and 150 to 210 s for
+# StaticHostCall, where a run of TLC takes a second or two. So the lane judges
+# the manifest in parts.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # `target/debug/sce-codegen` is built by `codegen-build`, which the registry
 # names as this gate's dependency.
+# In parts (ADR 0120, D3): when SCE_FORMAL_TRACES_SHARD names `k/N`, as the
+# lane's jobs and a landing's units do, the k-th part of the recorded runs
+# (`shard_runs` in sce-build/src/formal/traces.rs, whose unit test holds the
+# parts to every unit once). A unit is every run of one model under one of its
+# configurations, so the seven lanes' runs of a document, which ask the
+# checkers the same runs, are judged in one part and each run of a checker is
+# made once there. Every part checks the manifest's declaration whole. Unset,
+# every run.
+SHARD_ARGS=()
+if [[ -n "${SCE_FORMAL_TRACES_SHARD:-}" ]]; then
+    SHARD_ARGS=(--shard "$SCE_FORMAL_TRACES_SHARD")
+fi
+
 for tool in java tlc apalache; do
     install=0
     target/debug/sce-codegen formal install --tool "$tool" || install=$?
@@ -44,9 +65,20 @@ done
 # grant, `BX_GRANT_CORES`, before anything the machine reads of itself), each
 # run of TLC given them one after another, never TLC's `auto`
 # (sce-build/src/formal/tlc.rs says why).
+#
+# The memory, 14000 megabytes and not `auto`: each virtual machine the judge
+# runs, one at a time, may use that much, of which Apalache's heap is 8400
+# (`Memory::of_total` in sce-build/src/formal/tlc.rs: a tenth kept back, two
+# thirds of the rest). Measured 2026-12-06, the heap of 3600 megabytes a total
+# of 6000 gives ran out validating W3CTest388 and StaticHostCall, and the heap
+# of 8400 a total of 14000 gives validated both. `auto` is what the process may use when the judge
+# starts, which on a hosted runner of 16 GB, after the generator's build, can
+# leave Apalache a heap under 8 GB; 14000 leaves the runner's system and Docker
+# the rest. The registry's `peak_gb` asks a build machine for as much.
 status=0
 target/debug/sce-codegen formal traces --workers "$(sce_build_jobs)" \
-    --manifest docs/formal/traces.json || status=$?
+    --memory 14000 --manifest docs/formal/traces.json \
+    ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"} || status=$?
 case "$status" in
     0) ;;
     15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;

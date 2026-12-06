@@ -16,9 +16,37 @@ name: Formal Traces
 # sce-build/src/formal/toolchain.json pins, into the image's home, which is
 # cached under a key made of that file.
 #
+# ## Why in parts
+#
+# Every run TLC accepts is validated again by Apalache, which reads the
+# behaviour TLC printed (docs/adr/0156, item 16), and that validation, not TLC,
+# is the lane's time. Measured 2026-12-06 on build machines (Apalache 0.63.0),
+# one document's run alone: about 400 s for W3CTest388, 530 to 1300 s for
+# W3CTest570 (6 GB resident), 180 to 290 s for W3CTest403c, 93 to 125 s for
+# StaticOverflow, 296 to 407 s for StaticWrappingCounter and 150 to 210 s for
+# StaticHostCall. The seven lanes' runs of a document are the same run, and one
+# judgement makes each run of a checker once, so the judge's parts
+# (`shard_runs` in sce-build/src/formal/traces.rs) keep every run of one model
+# under one configuration in one part: eight units today, the six documents,
+# the run of StaticOverflow declared without `AdditionChecked` and the observed
+# runs of ObservedCalls, one job each. In one job the six validations alone
+# come to 46 to 51 minutes at the upper figures above (W3CTest388 took 700 s
+# beside another run), beside the generator's build, past the 45 minutes that
+# job was given.
+#
 # ## Why `ci_only` in the registry
 #
-# The push set's machine need not carry the pinned Java runtime or TLC.
+# The push set's machine need not carry the pinned Java runtime or TLC, and
+# one Apalache validation takes longer than a push has for everything.
+#
+# ## Duration
+#
+# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# has no run of its own in parts yet. Its parts run at once, and the longest,
+# W3CTest570, is up to about 22 minutes of Apalache beside the generator's
+# build, so the row reads a 35.0 min median until the lane has 25 runs of its
+# own. That is above a 17.6 min median gap between pushes to `main`, so
+# `cancel-in-progress: false` keeps the run in flight, as on every lane.
 
 on:
   push:
@@ -52,16 +80,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The recorded runs of docs/formal/traces.json in eight parts, one job each:
+  # `shard_runs` in sce-build/src/formal/traces.rs gives each model under each
+  # of its configurations a part of its own when there are as many parts as
+  # those, and `the_parts_of_this_repositorys_traces_manifest_hold_every_run_once`
+  # in sce-build/tests/formal_judge.rs holds the manifest to that count. A
+  # hosted runner has 4 cores and 16 GB; the gate gives the judge 14000 MB, an
+  # Apalache heap of 8400 (scripts/gates/formal-traces.sh says why). The
+  # ceiling is about twice the longest part with the generator's build, as
+  # `every_job_declares_how_long_it_may_run` in
+  # sce-build/tests/ci_supersession_policy.rs asks of a job of 20 minutes or
+  # more; it is read again from the lane's own runs.
   formal-traces:
-    name: Formal Traces
+    name: Formal Traces (part ${{ matrix.shard }} of 8)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     # `packages: write` for the image a run on main builds and pushes
     # (.github/actions/gate-image says why the permission cannot follow the
     # event); `contents: read` is what checkout needs.
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
       - name: Checkout Repository
@@ -95,6 +139,8 @@ jobs:
           key: tlc-apalache-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh') }}
 
       - name: Formal traces gate
+        env:
+          SCE_FORMAL_TRACES_SHARD: ${{ matrix.shard }}/8
         run: scripts/gate formal-traces
 
       # What the compile cache answered of this job, and what it could not

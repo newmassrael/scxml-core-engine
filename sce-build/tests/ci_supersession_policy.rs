@@ -379,11 +379,11 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // minimal Rust release, so the median is a few minutes at the most and below the gap either way.
     // Replace it after 25 runs of its own and delete this paragraph.
     ("formal-proofs.yml", 2.0, 0, 0, 0),
-    // ⚠ STAND-IN, 2026-11-27, for a lane of no history: the gate builds the generator and runs TLC
-    // eighteen times over three small models, beside which a hosted runner fetches TLC and Apalache
-    // into a cached home, so the median is a few minutes and below the gap either way. Replace it
-    // after 25 runs of its own and delete this paragraph.
-    ("formal-traces.yml", 4.0, 0, 0, 0),
+    // ⚠ STAND-IN, 2026-12-06, for a lane of no history in parts: its eight parts run at once, and
+    // the longest, Apalache's validation of W3CTest570's run, took up to about 22 minutes on a build
+    // machine, beside which a hosted runner builds the generator, so the median is about 35 minutes
+    // and above the gap. Replace it after 25 runs of its own and delete this paragraph.
+    ("formal-traces.yml", 35.0, 0, 0, 0),
     // ⚠ STAND-IN, 2026-12-02, for a lane of no history: the judge alone took 1400 s on a build
     // machine with one core busy (three bodies of one seam and four mutants under Kani), beside
     // which a hosted runner builds the generator and installs the nightly Kani runs on, so the
