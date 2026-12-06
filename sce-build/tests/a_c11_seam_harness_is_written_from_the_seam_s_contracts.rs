@@ -15,12 +15,18 @@
 //! - Its functions are the init's, where the seam has an init, then each
 //!   operation's, each named by what its verdict names it and with the covers
 //!   CBMC numbers in the order the function holds them.
-//! - Every loop is unwound to one more than the longest byte string or fixed
-//!   array the seam holds.
+//! - Every loop is unwound to one more than the longest buffer the seam holds:
+//!   a byte string's bound, a text's bound and its terminator's byte, a fixed
+//!   array's length.
+//! - What the body hands a world call is asserted to be a value of its type.
+//! - A text is a buffer a NUL ends within its bound: one the harness chooses
+//!   is assumed to hold one, one the body gives is asserted to, and a contract
+//!   reads, measures and compares it by the bytes before its terminator alone,
+//!   in a parameter, a result, the world state and the abstract state alike.
+//! - The abstract state a state of the invariant stands for is assumed to be a
+//!   value of its type, and the one an operation leaves asserted to be.
 //! - A seam above another is refused, since its world holds the checked caller
 //!   of the seam below, which the C11 interface does not have.
-//! - A seam that holds a text is refused, since the harness makes no value of
-//!   a text.
 
 use std::path::{Path, PathBuf};
 
@@ -67,8 +73,9 @@ fn holds(text: &str, lines: &[&str]) {
 
 /// Turns red if the harness of `link_tx` stops including the header and the
 /// body by their paths, defines the world call under another signature than
-/// the header's, names its functions or their covers otherwise, or unwinds a
-/// loop to another bound than one past the frame of 64 bytes.
+/// the header's, stops asserting that the frame the body hands the world is
+/// within its bound, names its functions or their covers otherwise, or unwinds
+/// a loop to another bound than one past the frame of 64 bytes.
 #[test]
 fn the_harness_of_link_tx_proves_its_init_and_its_operation() {
     let written = harness(
@@ -86,6 +93,7 @@ fn the_harness_of_link_tx_proves_its_init_and_its_operation() {
             "void sce_seam_proof_init(void) {",
             "void sce_seam_proof_operation_tx(void) {",
             "__CPROVER_assume(link_tx_invariant(&body));",
+            "__CPROVER_assert((((*bytes)).len <= 64u), \"the body hands the world call `transmit` a value of its type as `bytes`\");",
         ],
     );
     assert_eq!(
@@ -162,15 +170,42 @@ fn a_seam_above_another_is_refused_in_c11() {
     assert!(refusal.contains("C11"), "{refusal}");
 }
 
-/// Turns red if a body of a seam whose operations take or answer a text is
-/// given a C11 harness, which makes no value of a text.
+/// Turns red if a seam whose operations and world calls take and answer a
+/// text is refused a C11 harness, if a text is passed otherwise than by a
+/// pointer to the caller's buffer, if a text the harness chooses is not
+/// assumed to end within its bound, one the body answers or hands the world
+/// not asserted to, `len` of a text measures other than the bytes before its
+/// terminator, or the loops are unwound short of a text's whole buffer: a
+/// `string[16]` is `char data[17]`, so the bound is 18 (`buffers` in
+/// `seam_harness_c11` counting a text as its bound alone gives 17).
 #[test]
-fn a_seam_that_holds_a_text_is_refused_in_c11() {
-    let refusal = harness(
+fn the_harness_of_a_seam_that_takes_a_text_reads_it_by_its_terminator() {
+    let written = harness(
         &repo_root().join("backends/rust/seam-conformance/documents/label.scxml"),
         &target("label.h", "label.c"),
     )
-    .expect_err("a seam that holds a text has no C11 harness");
-    assert!(refusal.contains("holds a text"), "{refusal}");
-    assert!(refusal.contains("proved in Rust"), "{refusal}");
+    .expect("a seam whose operations take and answer a text has a C11 harness");
+    holds(
+        &written.text,
+        &[
+            "static bool sce_seam_proof_text_holds(const char *data, size_t bound) {",
+            "sce_static_string_16_t label_world_print(label_world_t *world, const sce_static_string_8_t *name, const sce_static_bytes_4_t *code) {",
+            "__CPROVER_assert(sce_seam_proof_text_holds(((*name)).data, sizeof (((*name)).data) - 1u), \"the body hands the world call `print` a value of its type as `name`\");",
+            "__CPROVER_assume(sce_seam_proof_text_holds((result).data, sizeof ((result).data) - 1u));",
+            "__CPROVER_assume((((__int128)(sce_seam_proof_text((result).data, sizeof ((result).data) - 1u)).len) >= ((__int128)(sce_seam_proof_text(((*name)).data, sizeof (((*name)).data) - 1u)).len)));",
+            "    sce_static_string_8_t name;\n    __CPROVER_assume(sce_seam_proof_text_holds((name).data, sizeof ((name).data) - 1u));",
+            "sce_static_string_16_t result = label_title(&body, &world, &name, &code);",
+            "__CPROVER_assert(sce_seam_proof_text_holds((result).data, sizeof ((result).data) - 1u), \"the operation `title` answers a value of its type\");",
+            "label_file(&body, &world, &title, &code);",
+        ],
+    );
+    assert_eq!(
+        functions(&written),
+        [
+            ("sce_seam_proof_operation_title", "step title"),
+            ("sce_seam_proof_operation_scan", "step scan"),
+            ("sce_seam_proof_operation_file", "step file"),
+        ]
+    );
+    assert_eq!(written.unwind, 18);
 }

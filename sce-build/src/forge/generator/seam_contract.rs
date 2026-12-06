@@ -21,8 +21,9 @@
 //! The CBMC harness of a C11 body (`seam_harness_c11`, docs/adr/0170, the
 //! amendment of order step 4) reads the same contracts in C11 as CBMC reads it:
 //! an integer as `__int128`, a byte string as a view of its bytes and its
-//! length, two byte strings or two fixed arrays compared element by element,
-//! since C compares neither by `==`.
+//! length, a text as a view of the bytes before its terminator, and two byte
+//! strings, two texts or two fixed arrays compared element by element, since C
+//! compares none of them by `==`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,6 +55,37 @@ const C_SAME_BYTES: &str = "sce_seam_proof_same_bytes";
 /// The harness's function in C11 that answers the view of a part of a view,
 /// asserting that the part lies within it.
 const C_SLICE: &str = "sce_seam_proof_slice";
+/// The harness's function in C11 that answers the view of a text: the bytes
+/// of its buffer before the first NUL, read no further than its bound.
+const C_TEXT: &str = "sce_seam_proof_text";
+/// The harness's function in C11 that answers whether a buffer holds a text
+/// of its bound: a NUL ends it within the buffer.
+#[cfg(not(target_arch = "wasm32"))]
+const C_TEXT_HOLDS: &str = "sce_seam_proof_text_holds";
+
+/// The bound of the text a C11 buffer at `place` holds, the bytes of its
+/// buffer but the one its terminator takes: the buffer of a `string[N]` is
+/// `char data[N + 1]` (`static_lowering::c_string_storage_def`), so the C
+/// type gives the bound and no second spelling of it is written.
+fn c_text_bound(place: &str) -> String {
+    format!("sizeof (({place}).data) - 1u")
+}
+
+/// The view of the text a C11 buffer at `place` holds (docs/adr/0170, the
+/// amendment for a C11 body that holds a text): its bytes before the first
+/// NUL, as a contract reads a text, a byte string of its bytes.
+fn c_text_view(place: &str) -> String {
+    format!("{C_TEXT}(({place}).data, {})", c_text_bound(place))
+}
+
+/// The C11 condition that the buffer at `place` holds a text of its bound:
+/// a NUL within it ends the text. A local CBMC is given no value of holds any
+/// bytes, so a text assumed so is of any length up to its bound and of any
+/// bytes before its terminator, CBMC's model of a bounded string.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn c_text_holds(place: &str) -> String {
+    format!("{C_TEXT_HOLDS}(({place}).data, {})", c_text_bound(place))
+}
 
 /// The language a contract is translated into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,8 +103,9 @@ pub(super) enum Dialect {
     Verus,
     /// C11 as CBMC reads it, for the harness of a C11 body (docs/adr/0170, the
     /// amendment of order step 4): an integer read as `__int128`, a byte
-    /// string as the harness's view of it, and two byte strings or two fixed
-    /// arrays compared element by element, since C compares neither by `==`.
+    /// string and a text as the harness's view of their bytes, and two byte
+    /// strings, two texts or two fixed arrays compared element by element,
+    /// since C compares none of them by `==`.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     C11,
 }
@@ -114,12 +147,13 @@ impl Shape {
     }
 
     /// The place `place` read as a value of this shape in `dialect`: in Rust a
-    /// text as its UTF-8 bytes, so that it is measured, sliced and compared as
-    /// the contract module explores it, a byte string of them. None where the
-    /// dialect has no translation of the shape.
+    /// text as its UTF-8 bytes, and in C11 as the bytes before its terminator,
+    /// so that it is measured, sliced and compared as the contract module
+    /// explores it, a byte string of them. None where the dialect has no
+    /// translation of the shape.
     fn read(&self, place: String, dialect: Dialect) -> Option<String> {
         match (self, dialect) {
-            (_, Dialect::C11) => self.read_c11(place),
+            (_, Dialect::C11) => Some(self.read_c11(place)),
             (Shape::Int, Dialect::Rust) => Some(format!("({place} as i128)")),
             (Shape::Int, Dialect::Verus) => Some(format!("({place} as int)")),
             (Shape::Bytes, Dialect::Rust) => Some(format!("{place}.as_slice()")),
@@ -131,63 +165,52 @@ impl Shape {
         }
     }
 
-    /// The place `place` read as a value of this shape in C11; None for a
-    /// text, which C11 holds in a buffer its text begins and the harness makes
-    /// no value of (`render_seam_harness_c11` refuses a seam that holds one).
-    fn read_c11(&self, place: String) -> Option<String> {
+    /// The place `place` read as a value of this shape in C11: a byte string
+    /// as the view of its bytes and its length, and a text, which C11 holds in
+    /// a buffer its text begins and a NUL ends, as the view of the bytes before
+    /// the NUL, so that no byte past its length is read.
+    fn read_c11(&self, place: String) -> String {
         match self {
-            Shape::Int => Some(format!("((__int128)({place}))")),
-            Shape::Bytes => Some(format!("{C_VIEW}(({place}).data, ({place}).len)")),
-            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle => Some(place),
-            Shape::Text => None,
-        }
-    }
-
-    /// Whether a value of this shape holds a text, itself or as an element.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn holds_text(&self) -> bool {
-        match self {
-            Shape::Text => true,
-            Shape::List(element) => element.holds_text(),
-            Shape::Bool | Shape::Int | Shape::Enum | Shape::Bytes | Shape::Handle => false,
+            Shape::Int => format!("((__int128)({place}))"),
+            Shape::Bytes => format!("{C_VIEW}(({place}).data, ({place}).len)"),
+            Shape::Text => c_text_view(&place),
+            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle => place,
         }
     }
 }
 
-/// Whether the C11 values `a` and `b` of `shape` are equal, each read as its
-/// shape is: a byte string by its bytes, a fixed array element by element, by
-/// a loop of its length whose index is named for `depth`, every other value
-/// by `==`. None where a text is compared, which C11 reads no value of
-/// ([`Shape::read_c11`]).
-fn c_equal(shape: &Shape, a: &str, b: &str, depth: usize) -> Option<String> {
+/// Whether the C11 values `a` and `b` of `shape`, each read as its shape is
+/// ([`Shape::read_c11`]), are equal: a byte string and a text by their
+/// lengths and the bytes within them, a fixed array element by element, by a
+/// loop of its length whose index is named for `depth`, every other value by
+/// `==`.
+fn c_equal(shape: &Shape, a: &str, b: &str, depth: usize) -> String {
     match shape {
-        Shape::Bytes => Some(format!("{C_SAME_BYTES}({a}, {b})")),
+        Shape::Bytes | Shape::Text => format!("{C_SAME_BYTES}({a}, {b})"),
         Shape::List(element) => {
             let index = format!("sce_seam_proof_i{depth}");
             let same = format!("sce_seam_proof_same{depth}");
-            let left = element.read_c11(format!("({a}).items[{index}]"))?;
-            let right = element.read_c11(format!("({b}).items[{index}]"))?;
-            Some(format!(
+            let left = element.read_c11(format!("({a}).items[{index}]"));
+            let right = element.read_c11(format!("({b}).items[{index}]"));
+            format!(
                 "({{ bool {same} = true; for (size_t {index} = 0; {index} < sizeof ({a}).items / \
                  sizeof ({a}).items[0]; ++{index}) {{ {same} = {same} && {}; }} {same}; }})",
-                c_equal(element, &left, &right, depth + 1)?
-            ))
+                c_equal(element, &left, &right, depth + 1)
+            )
         }
-        Shape::Bool | Shape::Int | Shape::Enum | Shape::Handle => Some(format!("({a} == {b})")),
-        Shape::Text => None,
+        Shape::Bool | Shape::Int | Shape::Enum | Shape::Handle => format!("({a} == {b})"),
     }
 }
 
 /// Whether the C11 places `a` and `b`, each a value of `shape`, hold the same
 /// value: what the harness of a C11 body asserts of a field its frame leaves
-/// out, and of the abstract state an init must make. None where they hold a
-/// text, which C11 reads no value of ([`Shape::read_c11`]).
+/// out, and of the abstract state an init must make.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn c_same(shape: &Shape, a: &str, b: &str) -> Option<String> {
+pub(super) fn c_same(shape: &Shape, a: &str, b: &str) -> String {
     c_equal(
         shape,
-        &shape.read_c11(a.to_string())?,
-        &shape.read_c11(b.to_string())?,
+        &shape.read_c11(a.to_string()),
+        &shape.read_c11(b.to_string()),
         0,
     )
 }
@@ -579,25 +602,21 @@ impl<'t> Translator<'t> {
                 };
                 let left = self.term(left, reading, now, cond)?;
                 let right = self.term(right, reading, now, cond)?;
-                // C11 compares neither two byte strings nor two fixed arrays by
-                // `==`, and orders neither.
-                let whole = matches!(left.shape, Shape::Bytes | Shape::List(_));
+                // C11 compares no two byte strings, texts or fixed arrays by
+                // `==`, and orders none of them.
+                let whole = matches!(left.shape, Shape::Bytes | Shape::Text | Shape::List(_));
                 let code = match (dialect, op) {
                     (Dialect::C11, BinOp::StrictEq) if whole => {
                         c_equal(&left.shape, &left.code, &right.code, 0)
-                            .ok_or_else(|| self.untranslated(node, cond, "a comparison of texts"))?
                     }
-                    (Dialect::C11, BinOp::StrictNeq) if whole => format!(
-                        "(!{})",
-                        c_equal(&left.shape, &left.code, &right.code, 0).ok_or_else(
-                            || self.untranslated(node, cond, "a comparison of texts")
-                        )?
-                    ),
+                    (Dialect::C11, BinOp::StrictNeq) if whole => {
+                        format!("(!{})", c_equal(&left.shape, &left.code, &right.code, 0))
+                    }
                     (Dialect::C11, BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq) if whole => {
                         return Err(self.untranslated(
                             node,
                             cond,
-                            "the order of two byte strings or two fixed arrays",
+                            "the order of two byte strings, two texts or two fixed arrays",
                         ));
                     }
                     _ => format!("({} {symbol} {})", left.code, right.code),

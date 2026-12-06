@@ -57,6 +57,30 @@ static sce_seam_proof_view_t sce_seam_proof_slice(sce_seam_proof_view_t bytes, _
     return sce_seam_proof_view(bytes.data + (size_t)from, (size_t)(to - from));
 }
 
+/* The length of the text a buffer of `bound` bytes and a terminator's holds:
+ * the bytes before its first NUL, and no byte past `bound` is read. */
+static size_t sce_seam_proof_text_len(const char *data, size_t bound) {
+    size_t len = 0;
+    while (len < bound && data[len] != '\0') {
+        ++len;
+    }
+    return len;
+}
+
+/* A text as a contract reads it: the bytes before its terminator, a byte
+ * string of them. */
+static sce_seam_proof_view_t sce_seam_proof_text(const char *data, size_t bound) {
+    return sce_seam_proof_view((const uint8_t *)data, sce_seam_proof_text_len(data, bound));
+}
+
+/* Whether a buffer of `bound` bytes and a terminator's holds a text of its
+ * bound: a NUL ends it within the buffer. A buffer CBMC is given no value of
+ * holds any bytes, so a text assumed to hold is of any length up to its bound
+ * and of any bytes before its terminator. */
+static bool sce_seam_proof_text_holds(const char *data, size_t bound) {
+    return data[sce_seam_proof_text_len(data, bound)] == '\0';
+}
+
 /* The world state the seam's contracts read, which the harness completes the
  * world with. */
 struct {{ prefix }}_world {
@@ -74,6 +98,9 @@ struct {{ prefix }}_world {
  * and assumes its postcondition (the amendment of order step 3, item 4). A
  * local left uninitialised is any value of its type to CBMC. */
 {{ c.returns }} {{ c.ident }}({{ prefix }}_world_t *world{{ c.params }}) {
+{% for h in c.handed %}
+    __CPROVER_assert({{ h.c }}, {{ h.message }});
+{% endfor %}
 {% for r in c.requires %}
     __CPROVER_assert({{ r.c }}, {{ r.message }});
 {% endfor %}
@@ -135,6 +162,9 @@ void sce_seam_proof_init(void) {
 {% if has_state %}
         {{ prefix }}_state_t after = {{ prefix }}_abstract(&body);
         {{ prefix }}_state_t initial = {{ prefix }}_initial_state();
+{% for s in init.state_made %}
+        __CPROVER_assert({{ s }}, "the init makes an abstract state of its type");
+{% endfor %}
         __CPROVER_assert({{ init.state_same }},
                          "the init's state stands for the initial abstract state");
 {% endif %}
@@ -154,6 +184,9 @@ void {{ op.function }}(void) {
     __CPROVER_assume({{ prefix }}_invariant(&body));
 {% if has_state %}
     {{ prefix }}_state_t before = {{ prefix }}_abstract(&body);
+{% for s in state_assumed %}
+    __CPROVER_assume({{ s }});
+{% endfor %}
 {% endif %}
     struct {{ prefix }}_world world_before = world;
 {% for p in op.params %}
@@ -177,6 +210,9 @@ void {{ op.function }}(void) {
     __CPROVER_assert({{ prefix }}_invariant(&body), {{ op.invariant }});
 {% if has_state %}
     {{ prefix }}_state_t after = {{ prefix }}_abstract(&body);
+{% for s in state_after %}
+    __CPROVER_assert({{ s }}, {{ op.state_kept }});
+{% endfor %}
 {% endif %}
 {% for e in op.ensures %}
     __CPROVER_assert({{ e.c }}, {{ e.message }});

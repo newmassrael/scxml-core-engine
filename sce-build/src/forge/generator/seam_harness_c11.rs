@@ -30,13 +30,25 @@
 //! A C11 body is no member of a crate, so nothing is generic over its world
 //! and no field list is read of it: the body's own `struct` is left as CBMC
 //! finds it, any value of each field, and `inv` is assumed of it.
+//!
+//! C11 holds a value no tighter than its type: a byte string's length and a
+//! text's terminator are bytes of its buffer, and an enumeration is an
+//! integer. So the harness holds each value to its type where the type does
+//! not: a value it chooses (an argument, the world state, what a world call
+//! answers, the abstract state a state of the invariant stands for) is assumed
+//! to be one of its type, and a value the body gives (what it answers, what it
+//! hands a world call, the abstract state its init or an operation leaves) is
+//! asserted to be one. A text is a buffer a NUL ends within its bound:
+//! one CBMC chooses is of any length up to its bound and any bytes before its
+//! terminator, and it is read, measured and compared by the bytes before its
+//! terminator alone (docs/adr/0170, the amendment for a C11 body that holds a
+//! text).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use super::seam_contract::{c_same, quoted, Named, Reading, Shape, Translator};
-use super::seam_harness::lengths;
+use super::seam_contract::{c_same, c_text_holds, quoted, Named, Reading, Shape, Translator};
 use super::seam_interface::{refused, snake, variant, CNames, Scope};
 use super::seam_world::shapes;
 use super::*;
@@ -70,6 +82,12 @@ const UNIT_NAMES: &[(&str, &str)] = &[
     (
         "sce_seam_proof_slice",
         "the harness's part of a byte string",
+    ),
+    ("sce_seam_proof_text_len", "the harness's length of a text"),
+    ("sce_seam_proof_text", "the harness's view of a text"),
+    (
+        "sce_seam_proof_text_holds",
+        "the harness's reading of a text's terminator",
     ),
     (C11_HARNESS_INIT, "the harness of the init"),
 ];
@@ -122,10 +140,10 @@ pub struct C11HarnessFunction {
 pub struct C11Harness {
     /// The translation unit.
     pub text: String,
-    /// The bound every loop is unwound to: one more than the longest byte
-    /// string or fixed array the seam holds, so a loop of the body longer than
-    /// any of them fails its unwinding assertion (the amendment of order step
-    /// 4).
+    /// The bound every loop is unwound to: one more than the longest buffer of
+    /// a byte string, a text or a fixed array the seam holds, so a loop of the
+    /// body longer than any of them fails its unwinding assertion (the
+    /// amendment of order step 4).
     pub unwind: u64,
     /// Its functions: the init's, then each operation's.
     pub functions: Vec<C11HarnessFunction>,
@@ -176,9 +194,31 @@ fn include_line(m: &SeamModel, path: &Path, what: &str) -> Result<String, ForgeE
 }
 
 /// Whether a value of `ty` is passed by a pointer to the caller's: a byte
-/// string and a fixed array.
+/// string, a text and a fixed array, as the seam's header passes them
+/// (`CNames::param`).
 fn by_pointer(ty: &SeamType) -> bool {
-    matches!(ty.value(), Some(TypeOf::Bytes { .. } | TypeOf::List { .. }))
+    matches!(
+        ty.value(),
+        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::List { .. })
+    )
+}
+
+/// The lengths of the buffers a value of `ty` holds in C11, each a loop of
+/// that length in what copies, clears or compares it whole: a byte string's
+/// bound, a text's bound and the byte of its terminator (`char data[N + 1]`,
+/// `static_lowering::c_string_storage_def`), and a fixed array's length with
+/// those of its elements.
+fn buffers(ty: &ValueType) -> Vec<u64> {
+    match ty {
+        TypeOf::Bytes { max } => vec![u64::from(max.max)],
+        TypeOf::Text { max } => vec![u64::from(max.max) + 1],
+        TypeOf::List { elem, max } => {
+            let mut all = buffers(elem);
+            all.push(u64::from(max.max));
+            all
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Refuse a name of the seam's that a name of the harness's would shadow.
@@ -244,6 +284,7 @@ impl WellFormed<'_> {
     ) -> Result<Option<String>, ForgeError> {
         match ty {
             TypeOf::Bytes { max } => Ok(Some(format!("(({place}).len <= {}u)", max.max))),
+            TypeOf::Text { .. } => Ok(Some(c_text_holds(place))),
             TypeOf::Scalar(SceType::Enum(reference)) => {
                 let Some(enumeration) = self.enums.get(&reference.alias) else {
                     return Err(refused(
@@ -332,81 +373,45 @@ fn frame(
     now: &str,
     then: &str,
     what: &str,
-    m: &SeamModel,
-) -> Result<Vec<serde_json::Value>, ForgeError> {
+) -> Vec<serde_json::Value> {
     fields
         .iter()
         .filter(|f| !named.contains(&f.name))
         .map(|f| {
-            Ok(serde_json::json!({
-                "c": same_field(m, f, now, then)?,
+            serde_json::json!({
+                "c": same_field(f, now, then),
                 "message": c_string(&format!("{what} leaves `{}` as it was", f.name)),
-            }))
+            })
         })
         .collect()
 }
 
 /// The C11 condition that the field `f` is at `now` as it is at `then`.
-fn same_field(m: &SeamModel, f: &SeamField, now: &str, then: &str) -> Result<String, ForgeError> {
+fn same_field(f: &SeamField, now: &str, then: &str) -> String {
     let ident = snake(&f.name);
     c_same(
         &Shape::of_value(&f.sce_type),
         &format!("{now}.{ident}"),
         &format!("{then}.{ident}"),
     )
-    .ok_or_else(|| refused(m, text_refusal(&format!("the field `{}`", f.name))))
 }
 
-/// Why the harness refuses a seam where `what` holds a text: C11 holds a text
-/// in a buffer its text begins, which the harness makes no value of.
-fn text_refusal(what: &str) -> String {
-    format!(
-        "{what} holds a text, which the C11 harness does not make a value of; a body of a seam \
-         that holds a text is proved in Rust"
-    )
-}
-
-/// The first place of `m` whose value holds a text: a field of its state or
-/// its world's, or a parameter or result of its init, an operation or a
-/// world call.
-fn held_text(m: &SeamModel) -> Option<String> {
-    let fields = m
-        .state
-        .iter()
-        .chain(&m.world.state)
-        .find(|f| Shape::of_value(&f.sce_type).holds_text())
-        .map(|f| format!("the field `{}`", f.name));
-    let signatures = m
-        .init
-        .iter()
-        .map(|init| ("the init".to_string(), &init.params, Some(&init.result)))
-        .chain(m.operations.iter().map(|op| {
-            (
-                format!("the operation `{}`", op.name),
-                &op.params,
-                op.result.as_ref(),
-            )
-        }))
-        .chain(m.world.calls.iter().map(|call| {
-            (
-                format!("the world call `{}`", call.name),
-                &call.params,
-                call.result.as_ref(),
-            )
-        }));
-    fields.or_else(|| {
-        signatures.into_iter().find_map(|(what, params, result)| {
-            params
-                .iter()
-                .find(|p| Shape::of(&p.sce_type).holds_text())
-                .map(|p| format!("the parameter `{}` of {what}", p.name))
-                .or_else(|| {
-                    result
-                        .filter(|ty| Shape::of(ty).holds_text())
-                        .map(|_| format!("the result of {what}"))
-                })
-        })
-    })
+/// The conditions that each field of `fields` at `whole`, a value of the
+/// record they make, is one of its type: what the harness assumes of the
+/// abstract state before an operation and asserts of it after one.
+fn fields_well_formed(
+    well_formed: &WellFormed<'_>,
+    fields: &[SeamField],
+    whole: &str,
+) -> Result<Vec<String>, ForgeError> {
+    let mut conditions = Vec::new();
+    for f in fields {
+        let place = format!("{whole}.{}", snake(&f.name));
+        if let Some(condition) = well_formed.value(&f.sce_type, &place, 0)? {
+            conditions.push(condition);
+        }
+    }
+    Ok(conditions)
 }
 
 /// `clause` read by `reading`, with the message that quotes it as `said` says
@@ -444,9 +449,6 @@ pub(super) fn render_seam_harness_c11(
                 below.alias
             ),
         ));
-    }
-    if let Some(what) = held_text(m) {
-        return Err(refused(m, text_refusal(&what)));
     }
     let l = LangCtx::new(Language::C11, imports);
     let names = CNames::of(m);
@@ -533,6 +535,27 @@ pub(super) fn render_seam_harness_c11(
             .iter()
             .map(|clause| translator.condition(clause, &reading))
             .collect::<Result<Vec<_>, ForgeError>>()?;
+        // What the body hands the call is a value of each parameter's type,
+        // which the C type of a byte string, a text or an enumeration does not
+        // hold it to: a precondition of every call (D1).
+        let mut handed = Vec::new();
+        for p in &call.params {
+            let ident = snake(&p.name);
+            let place = if by_pointer(&p.sce_type) {
+                format!("(*{ident})")
+            } else {
+                ident
+            };
+            if let Some(condition) = well_formed.slot(&p.sce_type, &place)? {
+                handed.push(serde_json::json!({
+                    "c": condition,
+                    "message": c_string(&format!(
+                        "the body hands {what} a value of its type as `{}`",
+                        p.name
+                    )),
+                }));
+            }
+        }
         let (named, _) = translator.named(&call.ensures, &world_names, &call.params)?;
         let chosen = m
             .world
@@ -562,6 +585,7 @@ pub(super) fn render_seam_harness_c11(
                 .as_ref()
                 .map_or_else(|| "void".to_string(), |ty| names.slot(&l, ty)),
             "params": spelled,
+            "handed": handed,
             "requires": requires,
             "chosen": chosen,
             "result": result,
@@ -638,11 +662,11 @@ pub(super) fn render_seam_harness_c11(
                 .collect::<Result<Vec<_>, ForgeError>>()?;
             let (_, named_world) =
                 translator.named(&init.ensures, &BTreeSet::new(), &init.params)?;
-            let state_same = m
+            let state_same: Vec<String> = m
                 .state
                 .iter()
-                .map(|f| same_field(m, f, "after", "initial"))
-                .collect::<Result<Vec<_>, ForgeError>>()?;
+                .map(|f| same_field(f, "after", "initial"))
+                .collect();
             let state_same = if state_same.is_empty() {
                 "true".to_string()
             } else {
@@ -661,7 +685,8 @@ pub(super) fn render_seam_harness_c11(
                 "succeeded": succeeded,
                 "declared": format!("({declared})"),
                 "ensures": ensures,
-                "world_frame": frame(&m.world.state, &named_world, "world", "world_before", what, m)?,
+                "world_frame": frame(&m.world.state, &named_world, "world", "world_before", what),
+                "state_made": fields_well_formed(&well_formed, &m.state, "after")?,
                 "state_same": state_same,
             }))
         }
@@ -716,15 +741,14 @@ pub(super) fn render_seam_harness_c11(
             .map(|clause| asserted(&translator, clause, &post, &format!("{what} ensures")))
             .collect::<Result<Vec<_>, ForgeError>>()?;
         let (named_state, named_world) = translator.named(&op.ensures, &state_names, &op.params)?;
-        let mut unchanged = frame(&m.state, &named_state, "after", "before", &what, m)?;
+        let mut unchanged = frame(&m.state, &named_state, "after", "before", &what);
         unchanged.extend(frame(
             &m.world.state,
             &named_world,
             "world",
             "world_before",
             &what,
-            m,
-        )?);
+        ));
         let result = match &op.result {
             None => None,
             Some(ty) => Some(serde_json::json!({
@@ -759,6 +783,7 @@ pub(super) fn render_seam_harness_c11(
             "requires": requires,
             "result": result,
             "invariant": c_string(&format!("{what} keeps the invariant")),
+            "state_kept": c_string(&format!("{what} leaves an abstract state of its type")),
             "ensures": ensures,
             "unchanged": unchanged,
             "covers": cover_conditions,
@@ -766,14 +791,15 @@ pub(super) fn render_seam_harness_c11(
     }
 
     // The unwinding bound (the amendment of order step 4): one more than the
-    // longest byte string or fixed array the seam holds.
+    // longest buffer the seam holds, so a loop over a text's whole buffer, its
+    // terminator's byte with it, is unwound in full.
     let seam_bound = m
         .value_types()
         .into_iter()
-        .flat_map(lengths)
+        .flat_map(buffers)
         .max()
         .unwrap_or(0);
-    let unwind = u64::from(seam_bound) + 1;
+    let unwind = seam_bound + 1;
 
     let mut ctx = serde_json::Map::new();
     ctx.insert("seam_name".into(), m.name.clone().into());
@@ -791,6 +817,18 @@ pub(super) fn render_seam_harness_c11(
     );
     ctx.insert("calls".into(), serde_json::json!(calls));
     ctx.insert("has_state".into(), (!m.state.is_empty()).into());
+    // The abstract state the body's state stands for is a value of the abstract
+    // state's type (D3): assumed of a state the invariant admits, as a fact of
+    // every state a run reaches, and asserted of the state an operation leaves,
+    // so the induction closes over the invariant and it together.
+    ctx.insert(
+        "state_assumed".into(),
+        serde_json::json!(fields_well_formed(&well_formed, &m.state, "before")?),
+    );
+    ctx.insert(
+        "state_after".into(),
+        serde_json::json!(fields_well_formed(&well_formed, &m.state, "after")?),
+    );
     ctx.insert("init".into(), serde_json::json!(init));
     ctx.insert("operations".into(), serde_json::json!(operations));
     let template = env.get_template(TEMPLATE).map_err(|e| {
