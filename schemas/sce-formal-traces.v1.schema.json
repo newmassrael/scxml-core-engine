@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-traces.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal traces manifest (wire schema v1)",
-  "description": "What a repository declares of the recorded runs of its code, judged by `sce-codegen formal traces --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D4 and D8). Written by the repository beside the models the runs are of, which are read relative to this file's directory, as the runs are; never emitted by SCE. Each run is a file of the run trace format (`tests/forge/conformance/run_trace.schema.json`) a lane's trace port wrote, and must be a behaviour of the module it names under the constants of the configuration it names. Each altered run gives one field of one step another value and must be refused at that step; every kind of step a run holds has one, and every file of the directory of a declared run is declared. A run declared with `without` and `refused_at` is the same run under a configuration that takes one part of the model out, and must be refused at the step it names (docs/adr/0156, D17). Beside them, `observed` declares runs seen from outside (docs/adr/0190): files of the observed run format (`schemas/sce-observed-run.v1.schema.json`), each of which some behaviour of the module it names must make, or, declared with `refused_at`, no behaviour may make past the observation it names. Beside both, `doors` declares runs of a door's tables of host handles (docs/adr/0111, D3): run trace files whose `handles` must be a behaviour of the model of the door they name, each state of it held to the invariants named, or, declared with `refused_at`, no behaviour may make past the step of the door it names. A manifest declares at least one run of some kind. No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/traces.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a repository declares of the recorded runs of its code, judged by `sce-codegen formal traces --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D4 and D8). Written by the repository beside the models the runs are of, which are read relative to this file's directory, as the runs are; never emitted by SCE. Each run is a file of the run trace format (`tests/forge/conformance/run_trace.schema.json`) a lane's trace port wrote, and must be a behaviour of the module it names under the constants of the configuration it names. Each altered run gives one field of one step another value and must be refused at that step; every kind of step a run holds has one, and every file of the directory of a declared run is declared. A run declared with `without` and `refused_at` is the same run under a configuration that takes one part of the model out, and must be refused at the step it names (docs/adr/0156, D17). Beside them, `observed` declares runs seen from outside (docs/adr/0190): files of the observed run format (`schemas/sce-observed-run.v1.schema.json`), each of which some behaviour of the module it names must make, or, declared with `refused_at`, no behaviour may make past the observation it names. Beside both, `doors` declares runs of a door's tables of host handles (docs/adr/0111, D3): run trace files whose `handles` must be a behaviour of the model of the door they name, each state of it held to the invariants named, or, declared with `refused_at`, no behaviour may make past the step of the door it names. Beside them, `links` declares runs of a machine's link tables (docs/adr/0111, D1): run trace files whose `handles` say the steps of the tables it names, which must be a behaviour of the model of the link it names, each state of it held to the invariants named, or, declared with `refused_at`, no behaviour may make past the step it names. A manifest declares at least one run of some kind. No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/traces.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v"
@@ -22,6 +22,11 @@
     {
       "required": [
         "doors"
+      ]
+    },
+    {
+      "required": [
+        "links"
       ]
     }
   ],
@@ -50,6 +55,13 @@
       "minItems": 1,
       "items": {
         "$ref": "#/definitions/door"
+      }
+    },
+    "links": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/link"
       }
     }
   },
@@ -382,6 +394,130 @@
             "scoped"
           ],
           "description": "The field given another value, one the step's op says; or `op`, given another op that says the same fields, as a run started where the step says one was refused."
+        },
+        "value": {
+          "description": "The value it is given, as the run trace format writes that field."
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": [
+        "trace",
+        "module",
+        "config",
+        "tables"
+      ],
+      "if": {
+        "required": [
+          "refused_at"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "altered"
+              ]
+            },
+            {
+              "required": [
+                "invariants"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "altered"
+        ]
+      },
+      "additionalProperties": false,
+      "description": "A run of a machine's link tables and the model of the link it is a behaviour of (docs/adr/0111, D1), `docs/formal/LinkChannel.tla` or one of its shape: the steps of the run's `handles` of the tables named, each the action of the model its op names, judged by TLC alone; a step of a door's tables is one where the model stays as it was. The model numbers its dials `1..D` and its instances `1..N`; the judge numbers them in the order the run makes them (each `start-dial` a new dial, each `complete-dial` and `host-open` a new instance), gives the configuration's `D` and `N` the dials and the instances the run has, and holds each step to what a table gives, which the model has none of: an instance enters a slot no open instance holds, at a generation past the ones the slot held, and every other step names the handle the slot's last entry made. Every op of the run has an altered run. Declared with `refused_at`, the run is no behaviour of the model and must be refused at that step; it takes no altered run and is held to no invariant.",
+      "properties": {
+        "trace": {
+          "type": "string",
+          "pattern": "\\.json$",
+          "description": "The run, a file of the run trace format whose `handles` say the steps of its link tables."
+        },
+        "module": {
+          "$ref": "#/definitions/name",
+          "description": "The model of the link, `<module>.tla` beside the manifest."
+        },
+        "config": {
+          "type": "string",
+          "pattern": "\\.cfg$",
+          "description": "A configuration of that module, whose constants the run is judged under: it gives `N` and `D`, which the judge replaces by the instances and the dials the run has."
+        },
+        "tables": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/name"
+          },
+          "description": "The link tables whose steps the model judges, each as the alias of the document's `<sce:import kind=\"link\">` names it; a step of another link table refuses the run."
+        },
+        "invariants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/name"
+          },
+          "description": "Invariants the configuration lists, each of which every state of the run is held to: a run that breaks one is refused at the step that broke it."
+        },
+        "altered": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/alteredLink"
+          }
+        },
+        "refused_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The place, from 0, of the step in the run's `handles` no behaviour of the model explains: the run must be refused there."
+        }
+      }
+    },
+    "alteredLink": {
+      "type": "object",
+      "required": [
+        "step",
+        "op",
+        "field",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "step": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The step's place in the run's `handles`, from 0."
+        },
+        "op": {
+          "enum": [
+            "start-dial",
+            "complete-dial",
+            "end-dial",
+            "host-open",
+            "claim",
+            "unclaim",
+            "host-close"
+          ],
+          "description": "The step's op, which the step at that place must be."
+        },
+        "field": {
+          "enum": [
+            "op",
+            "table",
+            "dial",
+            "handle",
+            "ended",
+            "cause"
+          ],
+          "description": "The field given another value, one the step's op says; or `op`, given another op that says the same fields, as an instance claimed where the step says the host opened it."
         },
         "value": {
           "description": "The value it is given, as the run trace format writes that field."

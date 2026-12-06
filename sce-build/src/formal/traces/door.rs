@@ -38,7 +38,10 @@
 //! a field given another value or the op another that says the same fields
 //! (a run started where it was refused), and each must be refused at the step
 //! altered. A step's `after`, its place among the machine's steps, is no
-//! state of the door's model, and the judge reads none.
+//! state of the door's model, and the judge reads none. A step of a link
+//! table beside the door's, which the door's model has no action of, is a step
+//! where the door stays as it was ([`OTHER`]): its own judge holds it to the
+//! link's model ([`super::link`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -52,7 +55,7 @@ use super::{
 };
 use crate::formal::models::{constants_of, invariants_of, listed, unknown_keys, Report};
 use crate::formal::{tlc, FormalError};
-use crate::run_trace::{handle_fields_of, DoorStep, HandleOp, RunTrace};
+use crate::run_trace::{handle_fields_of, DoorStep, HandleOp, RunTrace, HANDLE_OPS};
 
 const DOOR_KEYS: &[&str] = &[
     "trace",
@@ -75,6 +78,39 @@ pub const SUBSCRIBERS: &str = "Cb";
 
 /// The suffix of the name of a door's trace module, after the model's.
 pub const DOOR_SUFFIX: &str = "Door";
+
+/// The op of a row of a trace module for a step of the run's `handles` that
+/// is no action of the model it extends (a step of a link table, for the
+/// door's; a step of a door, for a link's): a step where that model stays as
+/// it was, so each row stays at the place of its step.
+pub const OTHER: &str = "other";
+
+/// What a declaration of a run's `handles` says whichever model judges them
+/// (a door's, [`DoorDecl`]; a link table's, [`super::link::LinkDecl`]).
+pub(super) struct Handles<'a> {
+    pub trace: &'a str,
+    pub module: &'a str,
+    pub config: &'a str,
+    pub invariants: &'a [String],
+    pub altered: &'a [AlteredDoor],
+    pub refused_at: Option<usize>,
+    pub other: &'a BTreeMap<String, Value>,
+}
+
+/// The model a run's `handles` are judged against as its declaration and its
+/// report name it: the keys the declaration has, the ops of the steps the
+/// model takes, and what those steps are of (`door`, `link table`).
+pub(super) struct HandlesModel<'a> {
+    pub keys: &'a [&'a str],
+    pub ops: &'a [&'a str],
+    pub what: &'a str,
+}
+
+const DOOR_MODEL: HandlesModel<'static> = HandlesModel {
+    keys: DOOR_KEYS,
+    ops: HANDLE_OPS,
+    what: "door",
+};
 
 /// One run of a door's tables, the model of the door it is a behaviour of, and
 /// its altered runs; or, for a run declared to be no behaviour of the model,
@@ -107,8 +143,23 @@ pub struct DoorDecl {
     pub other: BTreeMap<String, Value>,
 }
 
-/// One altered run of a door: the run with one field of one step of its door
-/// given another value, or the step's op another that says the same fields.
+impl DoorDecl {
+    fn handles(&self) -> Handles<'_> {
+        Handles {
+            trace: &self.trace,
+            module: &self.module,
+            config: &self.config,
+            invariants: &self.invariants,
+            altered: &self.altered,
+            refused_at: self.refused_at,
+            other: &self.other,
+        }
+    }
+}
+
+/// One altered run of a run's `handles`, a door's or a link table's: the run
+/// with one field of one step given another value, or the step's op another
+/// that says the same fields.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AlteredDoor {
     /// The step's place in the run's `handles`, from 0.
@@ -133,15 +184,7 @@ pub fn entries_of(config_text: &str) -> Option<(u32, u32)> {
 
 /// What is wrong with a door's declaration, each as one line.
 pub fn door_problems(dir: &Path, decl: &DoorDecl) -> Vec<String> {
-    let mut problems = Vec::new();
-    let unknown = unknown_keys(&decl.other, DOOR_KEYS);
-    if !unknown.is_empty() {
-        problems.push(format!(
-            "unknown keys {}",
-            listed(&unknown.into_iter().collect())
-        ));
-    }
-    problems.extend(model_problems(dir, &decl.module, &decl.config, None, None));
+    let mut problems = handles_problems(dir, &decl.handles(), &DOOR_MODEL);
     let config_text = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
     if entries_of(&config_text).is_none() {
         problems.push(format!(
@@ -150,8 +193,39 @@ pub fn door_problems(dir: &Path, decl: &DoorDecl) -> Vec<String> {
             decl.config
         ));
     }
+    if decl.sessions == decl.subscribers {
+        problems.push(format!(
+            "the kind {} is named both the sessions and the subscribers",
+            decl.sessions
+        ));
+    }
+    problems
+}
+
+/// What is wrong with a declaration of a run's `handles` whichever `model`
+/// judges them, each as one line: a key the model's declaration does not
+/// have, a model or a configuration that cannot be read, an invariant the
+/// configuration does not list, a run that cannot be read or says no step the
+/// model takes, a step declared refused that the run does not have or with
+/// altered runs or invariants beside it, an op of the model's that says a
+/// field and has no altered run, and an altered run that is none.
+pub(super) fn handles_problems(
+    dir: &Path,
+    decl: &Handles<'_>,
+    model: &HandlesModel<'_>,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    let unknown = unknown_keys(decl.other, model.keys);
+    if !unknown.is_empty() {
+        problems.push(format!(
+            "unknown keys {}",
+            listed(&unknown.into_iter().collect())
+        ));
+    }
+    problems.extend(model_problems(dir, decl.module, decl.config, None, None));
+    let config_text = std::fs::read_to_string(beside(dir, decl.config)).unwrap_or_default();
     let lists = invariants_of(&config_text);
-    for invariant in &decl.invariants {
+    for invariant in decl.invariants {
         if !lists.contains(invariant) {
             problems.push(format!(
                 "{} lists no invariant {invariant}, which the run is held to",
@@ -159,13 +233,7 @@ pub fn door_problems(dir: &Path, decl: &DoorDecl) -> Vec<String> {
             ));
         }
     }
-    if decl.sessions == decl.subscribers {
-        problems.push(format!(
-            "the kind {} is named both the sessions and the subscribers",
-            decl.sessions
-        ));
-    }
-    let text = match std::fs::read_to_string(beside(dir, &decl.trace)) {
+    let text = match std::fs::read_to_string(beside(dir, decl.trace)) {
         Ok(text) => text,
         Err(e) => {
             problems.push(format!("cannot be read: {e}"));
@@ -179,14 +247,19 @@ pub fn door_problems(dir: &Path, decl: &DoorDecl) -> Vec<String> {
             return problems;
         }
     };
-    if trace.handles.is_empty() {
-        problems.push("the run says no step of a door, which judges nothing".to_string());
+    let taken = |op: &str| model.ops.contains(&op);
+    if !trace.handles.iter().any(|told| taken(told.step.op())) {
+        problems.push(format!(
+            "the run says no step of a {}, which judges nothing",
+            model.what
+        ));
     }
     match decl.refused_at {
         Some(at) => {
             if at >= trace.handles.len() {
                 problems.push(format!(
-                    "refused_at {at} names no step of the door: the run has {}",
+                    "refused_at {at} names no step of the {}: the run has {}",
+                    model.what,
                     trace.handles.len()
                 ));
             }
@@ -211,7 +284,9 @@ pub fn door_problems(dir: &Path, decl: &DoorDecl) -> Vec<String> {
                 .handles
                 .iter()
                 .map(|told| told.step.op())
-                .filter(|op| handle_fields_of(op).is_some_and(|fields| !fields.is_empty()))
+                .filter(|&op| {
+                    taken(op) && handle_fields_of(op).is_some_and(|fields| !fields.is_empty())
+                })
                 .collect();
             let altered_ops: BTreeSet<&str> = decl
                 .altered
@@ -226,7 +301,7 @@ pub fn door_problems(dir: &Path, decl: &DoorDecl) -> Vec<String> {
             }
         }
     }
-    for altered in &decl.altered {
+    for altered in decl.altered {
         let unknown = unknown_keys(&altered.other, ALTERED_DOOR_KEYS);
         if !unknown.is_empty() {
             problems.push(format!(
@@ -296,6 +371,19 @@ pub struct DoorRow {
 }
 
 impl DoorRow {
+    /// The row of a step that names no entry: the run's end, or a step that
+    /// is no action of the door's.
+    fn of_no_entry(op: &'static str) -> Self {
+        Self {
+            op,
+            entry: 0,
+            scope: 0,
+            end: "",
+            how: "",
+            scoped: 0,
+        }
+    }
+
     /// The row as a record of the trace module's `TraceSteps`.
     fn tla(&self) -> String {
         format!(
@@ -346,16 +434,18 @@ pub fn door_rows(
     let mut taken: BTreeMap<(&str, u32), u64> = BTreeMap::new();
     let mut rows = Vec::with_capacity(trace.handles.len());
     for (at, told) in trace.handles.iter().enumerate() {
-        let DoorStep::Handle { table, handle, op } = &told.step else {
-            rows.push(DoorRow {
-                op: told.step.op(),
-                entry: 0,
-                scope: 0,
-                end: "",
-                how: "",
-                scoped: 0,
-            });
-            continue;
+        let (table, handle, op) = match &told.step {
+            DoorStep::Handle { table, handle, op } => (table, handle, op),
+            DoorStep::RunEnd => {
+                rows.push(DoorRow::of_no_entry(told.step.op()));
+                continue;
+            }
+            // A step of a link table is an action of LinkChannel.tla, which
+            // the link's judge holds the run to: the door stays as it was.
+            DoorStep::Link { .. } => {
+                rows.push(DoorRow::of_no_entry(OTHER));
+                continue;
+            }
         };
         let refused = |why: String| (at, why);
         let entry = entry_of(decl, entries, table, handle.slot).map_err(refused)?;
@@ -468,6 +558,8 @@ TraceStep(d) ==
        /\ HostDropHandle(d.e)
     \/ /\ d.op = "run-end"
        /\ RunEnd
+    \/ /\ d.op = "{OTHER}"
+       /\ UNCHANGED vars
 
 TraceInit == Init /\ traceCursor = 1
 
@@ -503,8 +595,8 @@ pub fn door_config(config_text: &str, invariants: &[String]) -> String {
     )
 }
 
-/// The step at `at` of `trace`'s door as a line of the report names it.
-fn door_step_named(trace: &RunTrace, at: usize) -> String {
+/// The step at `at` of `trace`'s `handles` as a line of the report names it.
+pub(super) fn door_step_named(trace: &RunTrace, at: usize) -> String {
     let Some(told) = trace.handles.get(at) else {
         return format!("handles[{at}]");
     };
@@ -516,6 +608,19 @@ fn door_step_named(trace: &RunTrace, at: usize) -> String {
             handle.generation
         ),
         DoorStep::RunEnd => format!("handles[{at}] ({})", told.step.op()),
+        DoorStep::Link { table, op } => match op.handle() {
+            Some(handle) => format!(
+                "handles[{at}] ({} of {table} {}/{})",
+                op.name(),
+                handle.slot,
+                handle.generation
+            ),
+            None => format!(
+                "handles[{at}] ({} of {table} dial {})",
+                op.name(),
+                op.dial().unwrap_or_default()
+            ),
+        },
     }
 }
 
@@ -537,16 +642,32 @@ fn judge_door(
         Ok(rows) => rows,
         Err((at, why)) => return Ok((Judged::RefusedAt(at), why, false)),
     };
-    let carried = format!("{}{DOOR_SUFFIX}", decl.module);
-    let extra = vec![(format!("{carried}.tla"), door_module(&decl.module, &rows))];
+    judge_rows(
+        checkers,
+        &format!("{}{DOOR_SUFFIX}", decl.module),
+        &door_module(&decl.module, &rows),
+        &door_config(config_text, &decl.invariants),
+    )
+}
+
+/// The verdict of TLC on the trace module `carried`, whose text is
+/// `module_text`, under the configuration whose text is `config`, and what
+/// it printed: the last part of the judgement of a run's `handles`, a
+/// door's or a link table's.
+pub(super) fn judge_rows(
+    checkers: Checkers<'_>,
+    carried: &str,
+    module_text: &str,
+    config: &str,
+) -> Result<(Judged, String, bool), FormalError> {
+    let extra = vec![(format!("{carried}.tla"), module_text.to_string())];
     let config_name = format!("{carried}.cfg");
-    let config = door_config(config_text, &decl.invariants);
     let run = tlc::Run {
         tools: checkers.tools,
         sources: checkers.dir,
-        module: &carried,
+        module: carried,
         config_name: &config_name,
-        config_text: &config,
+        config_text: config,
         extra: &extra,
         resources: checkers.resources,
         write_graph: true,
@@ -574,16 +695,46 @@ pub(super) fn check_door(
     report: &mut Report<'_>,
     tally: &mut Tally,
 ) -> Result<(), FormalError> {
+    let judge =
+        |config_text: &str, trace: &RunTrace| judge_door(checkers, decl, config_text, trace);
+    check_handles(
+        checkers,
+        &decl.handles(),
+        DOOR_MODEL.what,
+        manifest,
+        report,
+        tally,
+        &judge,
+    )
+}
+
+/// How a run's `handles` are judged: the configuration's text and the run,
+/// to the verdict, what was printed and whether a checker judged it.
+pub(super) type JudgeHandles<'a> =
+    dyn Fn(&str, &RunTrace) -> Result<(Judged, String, bool), FormalError> + 'a;
+
+/// Judge one run's `handles` by `judge`, the steps of a `what` (`door`,
+/// `link table`) and their altered runs, or the run declared to be refused;
+/// each line to `report` and `tally`, the manifest shown as `manifest`.
+pub(super) fn check_handles(
+    checkers: Checkers<'_>,
+    decl: &Handles<'_>,
+    what: &str,
+    manifest: &str,
+    report: &mut Report<'_>,
+    tally: &mut Tally,
+    judge: &JudgeHandles<'_>,
+) -> Result<(), FormalError> {
     let dir = checkers.dir;
-    let name = &decl.trace;
+    let name = decl.trace;
     let declaration = |problem: String| FormalError::Declaration {
         manifest: manifest.to_string(),
         problems: vec![format!("{name}: {problem}")],
     };
     let trace_text = std::fs::read_to_string(beside(dir, name)).unwrap_or_default();
-    let config_text = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
+    let config_text = std::fs::read_to_string(beside(dir, decl.config)).unwrap_or_default();
     let trace = RunTrace::from_json(&trace_text).map_err(|e| declaration(e.to_string()))?;
-    let (verdict, output, checked) = judge_door(checkers, decl, &config_text, &trace)?;
+    let (verdict, output, checked) = judge(&config_text, &trace)?;
     let named = |at: usize| door_step_named(&trace, at);
     let shown = format!("{name} under {}", decl.config);
     let (wrong, ok) = match decl.refused_at {
@@ -595,47 +746,47 @@ pub(super) fn check_door(
             let wrong = match verdict {
                 Judged::Accepted => None,
                 Judged::RefusedAt(at) if !checked => Some(format!(
-                    "the door's run of the lane {} is no behaviour of {}: at {}, {output}",
+                    "the {what}'s run of the lane {} is no behaviour of {}: at {}, {output}",
                     trace.lane,
                     decl.module,
                     named(at)
                 )),
                 Judged::RefusedAt(at) => Some(format!(
-                    "the door's run of the lane {} is no behaviour of {}: no step of the model \
+                    "the {what}'s run of the lane {} is no behaviour of {}: no step of the model \
                      explains {}",
                     trace.lane,
                     decl.module,
                     named(at)
                 )),
                 Judged::Violated { invariant, at } => Some(format!(
-                    "the door's run of the lane {} breaks {invariant} of {} at {}",
+                    "the {what}'s run of the lane {} breaks {invariant} of {} at {}",
                     trace.lane,
                     decl.module,
                     named(at)
                 )),
                 Judged::ArrivalUnsettled(at) => Some(format!(
-                    "refused at {} for an arrival, which no door's run says",
+                    "refused at {} for an arrival, which no {what}'s run says",
                     named(at)
                 )),
                 Judged::NoVerdict(why) => Some(why),
             };
             let ok = format!(
-                "a behaviour of {} ({} steps of its door), to TLC, {}",
+                "a behaviour of {} ({} steps of its {what}), to TLC, {}",
                 decl.module,
                 trace.handles.len(),
-                held_shown(&decl.invariants)
+                held_shown(decl.invariants)
             );
             (wrong, ok)
         }
     };
     tally.judged(report, checkers.answers, &shown, wrong, &ok, &output);
-    for altered in &decl.altered {
+    for altered in decl.altered {
         let shown_alteration = format!(
             "{shown} with handles[{}] `{}` altered",
             altered.step, altered.field
         );
         let altered_trace = altered_door_run(&trace_text, altered).map_err(declaration)?;
-        let (verdict, output, _) = judge_door(checkers, decl, &config_text, &altered_trace)?;
+        let (verdict, output, _) = judge(&config_text, &altered_trace)?;
         let wrong = refused_where_altered(verdict, altered.step, "step", "recorded", &|at| {
             door_step_named(&altered_trace, at)
         });
@@ -753,6 +904,31 @@ mod tests {
              INVARIANTS\n    Safe\n    TraceUnfinished\nCHECK_DEADLOCK FALSE\n"
         );
         assert_eq!(entries_of(CONFIG), Some((1, 2)));
+    }
+
+    /// A run's `handles` hold a link table's steps beside the door's: each is
+    /// a row where the door stays as it was, at the place of its step, so a
+    /// refusal names the step it is at. Turns red if a step of a link table is
+    /// left out of the rows, moves the door, or the module has no step that
+    /// stays.
+    #[test]
+    fn a_step_of_a_link_table_is_a_step_where_the_door_stays() {
+        let rows = rows_of(|document| {
+            let link = json!({"after": 0, "op": "start-dial", "table": "dialed", "dial": "dial"});
+            document["handles"]
+                .as_array_mut()
+                .expect("a list")
+                .insert(1, link);
+        })
+        .expect("a run the judge writes");
+        assert_eq!(rows.len(), 11);
+        assert_eq!(rows[1], row(OTHER, 0, 0));
+        assert_eq!(rows[2], row("take", 3, 1));
+        let module = door_module("H", &rows);
+        assert!(
+            module.contains("\\/ /\\ d.op = \"other\"\n       /\\ UNCHANGED vars"),
+            "{module}"
+        );
     }
 
     /// The generations a table gives, which the model has none of. Turns red

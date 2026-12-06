@@ -432,6 +432,27 @@ fn the_traces_schema_rejects_what_the_judge_refuses() {
     refused("an alteration of a field no step of a door says", &|v| {
         v["doors"][0]["altered"][0]["field"] = serde_json::json!("after")
     });
+    refused("a link table's run that names no table", &|v| {
+        v["links"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("tables");
+    });
+    refused("a link table's run that names one table twice", &|v| {
+        v["links"][0]["tables"] = serde_json::json!(["dialed", "dialed"])
+    });
+    refused(
+        "a link table's run declared refused with altered runs",
+        &|v| v["links"][0]["refused_at"] = serde_json::json!(3),
+    );
+    refused(
+        "an alteration of a door's step in a link table's run",
+        &|v| v["links"][0]["altered"][0]["op"] = serde_json::json!("take"),
+    );
+    refused(
+        "an alteration of a field no step of a link table says",
+        &|v| v["links"][0]["altered"][0]["field"] = serde_json::json!("scope"),
+    );
 }
 
 /// A traces manifest that declares a recorded run refused without a part of its
