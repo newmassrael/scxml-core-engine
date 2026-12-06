@@ -102,15 +102,13 @@ mutation_case "the c11 machine counts the events it did handle" <<'PY'
 edit("tools/codegen/templates/c/main_event_loop.jinja2",
      """        if ({{ walk.fn }}select_transitions(sm, evt.event, enabled, &count)) {
             {{ walk.fn }}microstep(sm, enabled, count);
-        }
-{% if event_payload_active %}""",
+{% if links %}""",
      """        if ({{ walk.fn }}select_transitions(sm, evt.event, enabled, &count)) {
             {{ walk.fn }}microstep(sm, enabled, count);
             sm->discarded_external_events++;
             sm->last_discarded_event = evt.event;
             sm->has_discarded_event = true;
-        }
-{% if event_payload_active %}""")
+{% if links %}""")
 PY
 
 # ── C11: naming an event that was never discarded ──────────────────

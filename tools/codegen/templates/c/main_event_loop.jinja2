@@ -235,6 +235,12 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
         sm->macrostep_truncated = false;
         sm->macrostep_microsteps_taken = 0u;
         sce_copy_bounded_id(sm->current_event_invoke_id, evt.invoke_id);
+        {% if links %}
+        /* docs/adr/0111, D1: a link's handle event is known by the token it was
+           stamped with, and the one taken now is the one a transition claims;
+           every way out of this event settles it. */
+        take_link_claim(sm, &evt);
+        {% endif %}
         {% if event_payload_active %}
         /* NL→IR Item C1 Path A: bind the dequeued event's typed payload so
            native transition guards read `sm->pending_payload.as.<event>`,
@@ -258,6 +264,9 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
             sm->discarded_external_events++;
             sm->last_discarded_event = evt.event;
             sm->has_discarded_event = true;
+            {% if links %}
+            settle_link_claim(sm, false);
+            {% endif %}
             return true;
         }
         const bool _in_place = _door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_IN_PLACE;
@@ -289,6 +298,9 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
         if ({{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
             /* The event was removed from the queue, so report it consumed;
                the caller's loop stops on the final-state check either way. */
+            {% if links %}
+            settle_link_claim(sm, false);
+            {% endif %}
             return true;
         }
 
@@ -373,8 +385,14 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
         sce_trace_begin(&sm->trace, SCE_TRACE_EXTERNAL, trace_port_event_name(&evt));
         sce_trace_data(&sm->trace, trace_port_event_data(&evt));
 #endif
+{% if links %}
+        bool _claimed = false;
+{% endif %}
         if ({{ walk.fn }}select_transitions(sm, evt.event, enabled, &count)) {
             {{ walk.fn }}microstep(sm, enabled, count);
+{% if links %}
+            _claimed = true;
+{% endif %}
         }
 {% if event_payload_active %}
         else if (_in_place) {
@@ -402,6 +420,12 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
         }
 {% if event_payload_active and error_events %}
         sm->handling_error_event = false;
+{% endif %}
+{% if links %}
+        /* docs/adr/0111, D1: the handle a link's event carried is claimed only
+           by a transition that took that event; the `error.execution` its door
+           took in its place claims nothing. */
+        settle_link_claim(sm, _claimed{% if event_payload_active %} && !_in_place{% endif %});
 {% endif %}
 #if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
         trace_port_end(sm);

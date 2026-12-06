@@ -4604,6 +4604,42 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, D1, as amended 2026-12-06: a machine that dials the links it
+    # imports and keeps the table of their instances, saved and restored. The
+    # document is shared with the Rust arm
+    # (backends/rust/forge-conformance/tests/forge_link_dials.rs), in
+    # tests/forge/conformance/link_events/, beside the links it imports and the
+    # codec they carry. It runs on a manual clock, so it links
+    # `integration/no_wall_clock.c` in place of the runtime's clock.
+    sce_generate_static_integration_c_test(link_events_dialer "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/forge/conformance/link_events/link_events_dialer.scxml"
+        STAGE_ALSO link_events_dialed.scxml link_events_datagram.scxml link_events_frame.scxml
+    )
+    add_executable(sce_c_integration_a_machine_dials_the_links_it_imports
+        integration/test_a_machine_dials_the_links_it_imports.c
+        ${INTEGRATION_C_TEST_link_events_dialer_SOURCES}
+    )
+    target_link_libraries(sce_c_integration_a_machine_dials_the_links_it_imports PRIVATE sce_c_test_no_wall_clock)
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_machine_dials_the_links_it_imports PROVIDES clock EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_machine_dials_the_links_it_imports PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    set_target_properties(sce_c_integration_a_machine_dials_the_links_it_imports PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_machine_dials_the_links_it_imports
+        COMMAND sce_c_integration_a_machine_dials_the_links_it_imports
+    )
+    set_tests_properties(c11_integration_a_machine_dials_the_links_it_imports PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # SCE Accepted Subset §2.15: a delayed `<send>` the host serves, in a
     # `datamodel="sce-static"` machine — typed `<param>`s read from the machine's
     # own fields when the send is made, and carried by the wait. The document the

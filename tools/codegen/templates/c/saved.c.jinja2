@@ -609,6 +609,88 @@ SCE_SM_FN static const {{ _t }}_saved_invoke_owner_t *{{ _t }}_saved_invoke_owne
 }
 
 {% endif %}
+{% if links %}
+/* docs/adr/0111, D1: the place among the links the document imports of the one `alias` names,
+   with the entries of its table; -1 for a link it does not import. */
+typedef struct {
+    const char *alias;
+    uint32_t capacity;
+} {{ _t }}_saved_link_t;
+
+static const {{ _t }}_saved_link_t {{ _t }}_saved_links[] = {
+{% for k in links.kinds %}
+    { "{{ k.alias | escape_c }}", {{ k.capacity }}u },
+{% endfor %}
+};
+
+SCE_SM_FN static int {{ _t }}_saved_link_kind(sce_jv_t alias) {
+    for (size_t i = 0u; i < sizeof({{ _t }}_saved_links) / sizeof({{ _t }}_saved_links[0]); ++i) {
+        if (sce_jv_string_is(alias, {{ _t }}_saved_links[i].alias)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+/* Refuse the tables `s` holds unless they can be the tables of this document: each link one it
+   imports, named once, with as many entries as its table holds. */
+SCE_SM_FN static bool {{ _t }}_saved_judge_links(const sce_saved_session_t *s, sce_saved_error_t *err) {
+    bool seen[sizeof({{ _t }}_saved_links) / sizeof({{ _t }}_saved_links[0])] = {false};
+    char quoted[SCE_SAVED_QUOTE_LEN];
+    sce_jiter_t it;
+    sce_jv_t alias;
+    sce_jv_t entries;
+    if (!s->has_links) {
+        return true;
+    }
+    (void)sce_jv_iter(s->links, &it);
+    while (sce_jiter_member(&it, &alias, &entries)) {
+        const int kind = {{ _t }}_saved_link_kind(alias);
+        sce_saved_quote_(alias, quoted, sizeof(quoted));
+        if (kind < 0) {
+            return sce_saved_refuse(err, "links names '%s', a link the document does not import", quoted);
+        }
+        if (seen[kind]) {
+            return sce_saved_refuse(err, "links names '%s' twice", quoted);
+        }
+        seen[kind] = true;
+        if (sce_jv_count(entries) != (size_t){{ _t }}_saved_links[kind].capacity) {
+            return sce_saved_refuse(err, "links.%s holds %lu entries, and the document's table of it holds %lu", quoted,
+                                    (unsigned long)sce_jv_count(entries),
+                                    (unsigned long){{ _t }}_saved_links[kind].capacity);
+        }
+    }
+    return true;
+}
+
+/* Stand each table `s` holds, judged already: every entry an instance held is closed, and the
+   link's `closed` (`restored`) queued for it behind what the queue holds. */
+SCE_SM_FN static bool {{ _t }}_saved_links_apply(const sce_saved_session_t *s, {{ _t }}_t *sm, sce_saved_error_t *err) {
+    sce_jiter_t it;
+    sce_jv_t alias;
+    sce_jv_t entries;
+    if (!s->has_links) {
+        return true;
+    }
+    (void)sce_jv_iter(s->links, &it);
+    while (sce_jiter_member(&it, &alias, &entries)) {
+        const int kind = {{ _t }}_saved_link_kind(alias);
+        sce_jiter_t at;
+        sce_jv_t entry;
+        uint32_t slot = 0u;
+        (void)sce_jv_iter(entries, &at);
+        while (kind >= 0 && sce_jiter_element(&at, &entry)) {
+            sce_link_entry_t saved;
+            if (!sce_saved_link_entry_read(entry, "links", &saved, err)) {
+                return false;
+            }
+            {{ _t }}_core_restore_link(sm, (uint32_t)kind, slot++, saved);
+        }
+    }
+    return true;
+}
+
+{% endif %}
 {# ── The queues ─────────────────────────────────────────────────────────── #}
 /* The events `s` queues for this session, judged and, given the machine, queued. The name an event
    arrived under is the document's own event for it, or the one it extends (§scxml-3.12.1); one
@@ -672,7 +754,7 @@ SCE_SM_FN static bool {{ _t }}_saved_events(const sce_saved_session_t *s, {{ _t 
             return false;
         }
         (void)sce_jv_string(event.type, queued.type, sizeof(queued.type), NULL);
-{% if model.host_invoker_types %}
+{% if event_tokens %}
         queued.has_host_invoke_token = event.has_host_invoke_token;
         queued.host_invoke_token = (uint64_t)event.host_invoke_token;
 {% else %}
@@ -1421,6 +1503,20 @@ SCE_SM_FN static bool {{ _t }}_saved_judge_session(const sce_saved_session_t *s,
     if (!{{ _t }}_saved_events(s, NULL, err)) {
         return false;
     }
+{% if links %}
+    if (!{{ _t }}_saved_judge_links(s, err)) {
+        return false;
+    }
+{% else %}
+    if (s->has_links) {
+        sce_jv_t alias;
+        sce_jv_t entries;
+        (void)sce_jv_iter(s->links, &it);
+        (void)sce_jiter_member(&it, &alias, &entries);
+        sce_saved_quote_(alias, quoted, sizeof(quoted));
+        return sce_saved_refuse(err, "links names '%s', a link the document does not import", quoted);
+    }
+{% endif %}
 {% if model.needs_event_scheduler %}
     if (!{{ _t }}_saved_sends(s, NULL, 0, err)) {
         return false;
@@ -1776,6 +1872,9 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
     sce_jw_key(w, "hostinvoketoken");
 {% if model.host_invoker_types %}
     sce_saved_write_count(w, (int64_t)sm->started_host_invokes.next_token);
+{% elif links %}
+    /* docs/adr/0111, D1: the count the handle events of the host's opens take their tokens from. */
+    sce_saved_write_count(w, (int64_t)sm->links.next_token);
 {% else %}
     sce_saved_write_count(w, 0);
 {% endif %}
@@ -1812,7 +1911,7 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
             event.origin = &queued->origin;
             event.sender = sent_by_session ? sender : NULL;
             event.invoke_id = queued->invoke_id;
-{% if model.host_invoker_types %}
+{% if event_tokens %}
             event.has_host_invoke_token = queued->has_host_invoke_token;
             event.host_invoke_token = queued->host_invoke_token;
 {% endif %}
@@ -1822,6 +1921,17 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
         }
     }
     sce_jw_end_array(w);
+{% if links %}
+    /* docs/adr/0111, D1: the table of each link the document imports, by its alias, every entry of
+       it; never an instance, which no restore reopens. */
+    sce_jw_key(w, "links");
+    sce_jw_begin_object(w);
+{% for k in links.kinds %}
+    sce_jw_key(w, "{{ k.alias | escape_c }}");
+    sce_saved_write_link_entries(w, sm->links.{{ k.name }}_entries, {{ k.capacity }}u);
+{% endfor %}
+    sce_jw_end_object(w);
+{% endif %}
 {% if shape_revised.any %}
     /* The revision of each record schema and each enum past its first, whose digest list is empty
        exactly when it is in its first revision: the record schemas first, then the enums, each in
@@ -1914,6 +2024,16 @@ SCE_SM_FN static bool {{ _t }}_saved_apply({{ _t }}_t *sm, const sce_saved_sessi
     if (!{{ _t }}_saved_events(session, sm, err)) {
         return false;
     }
+{% if links %}
+    /* docs/adr/0111, D1: no instance outlives the process that saved it, so each one open at the
+       save is closed, behind what the queue holds. */
+    if (!{{ _t }}_saved_links_apply(session, sm, err)) {
+        return false;
+    }
+{% if not model.host_invoker_types %}
+    sm->links.next_token = (uint64_t)session->host_invoke_token;
+{% endif %}
+{% endif %}
 {% if model.host_invoker_types %}
     /* Each re-armed invocation starts at the top of the first macrostep the host drives; the
        token the next start receives carries on from the saved count. */

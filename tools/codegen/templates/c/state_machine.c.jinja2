@@ -2853,7 +2853,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_event_keep_
 {% if event_payload_active %}
     dst->payload = src->payload;
 {% endif %}
-{% if model.host_invoker_types %}
+{% if event_tokens %}
     dst->has_host_invoke_token = src->has_host_invoke_token;
     dst->host_invoke_token = src->host_invoke_token;
 {% endif %}
@@ -2899,7 +2899,7 @@ SCE_SM_FN static SCE_C_UNUSED {{ csym_prefix }}{{ model.name }}_event_with_meta_
 {% if event_payload_active %}
     view.payload = src->payload;
 {% endif %}
-{% if model.host_invoker_types %}
+{% if event_tokens %}
     view.has_host_invoke_token = src->has_host_invoke_token;
     view.host_invoke_token = src->host_invoke_token;
 {% endif %}
@@ -5386,6 +5386,13 @@ SCE_SM_FN static bool is_refused_host_invoke_completion(const {{ csym_prefix }}{
    the machine's own doors run; a document the C11 backend also prints as its
    own transitions runs the same loop over the printed walk under the doors
    `_compiled_*` (c/compiled_machine.c.jinja2). #}
+{% if links %}
+/* docs/adr/0111, D1: the claim of a link's handle event, which the main event
+   loop takes as it takes the event and settles once the event is over (the
+   table of the links, below). */
+SCE_SM_FN static void take_link_claim({{ csym_prefix }}{{ model.name }}_t *sm, const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *evt);
+SCE_SM_FN static void settle_link_claim({{ csym_prefix }}{{ model.name }}_t *sm, bool claimed);
+{% endif %}
 {% set tables_walk = {'fn': '', 'api': '', 'selected': csym_prefix ~ model.name ~ '_transition_info_t', 'capacity': csym_prefix | upper ~ model.name | upper ~ '_MAX_SELECTED'} %}
 {% with walk = tables_walk %}
 {% include 'c/main_event_loop.jinja2' %}
@@ -6151,21 +6158,87 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_register_mesh_rpc_invoker({{ cs
     return sce_host_invoker_register_mesh_rpc_invoker(&sm->host_invokers, router, user_data);
 }
 
+{% if links and links.dials %}
+SCE_SM_FN static void serve_link_dial(void *user_data, const sce_host_invoke_event_t *event,
+                                      sce_host_invoke_response_t *out);
+
+/* docs/adr/0111, D1: whether `processor_type` is the type of a dial, which
+   this machine serves itself while the host has registered a dialer for any
+   link it imports. */
+SCE_SM_FN static bool is_link_dial(const char *processor_type) {
+    return processor_type != NULL && sce_text_compare(processor_type, SCE_LINK_DIAL_TYPE) == 0;
+}
+
+SCE_SM_FN static bool link_dials_served(const {{ csym_prefix }}{{ model.name }}_t *sm) {
+    for (size_t kind = 0u; kind < {{ links.kinds | length }}u; ++kind) {
+        if (sm->links.dialers[kind] != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+{% endif %}
+/* What runs `processor_type`, into `*handler` and `*user_data`: the invoker the
+   host registered for it{% if links and links.dials %}, or for a dial the machine's own
+   (`serve_link_dial`){% endif %}. False when none does. */
+SCE_SM_FN static bool host_invoker_of({{ csym_prefix }}{{ model.name }}_t *sm, const char *processor_type, sce_host_invoke_handler_fn *handler,
+                                      void **user_data) {
+    const sce_host_invoker_entry_t *entry;
+{% if links and links.dials %}
+    if (is_link_dial(processor_type)) {
+        if (!link_dials_served(sm)) {
+            return false;
+        }
+        *handler = serve_link_dial;
+        *user_data = sm;
+        return true;
+    }
+{% endif %}
+    entry = sce_host_invoker_find(&sm->host_invokers, processor_type);
+    if (entry == NULL) {
+        return false;
+    }
+    *handler = entry->handler;
+    *user_data = entry->user_data;
+    return true;
+}
+
 SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_has_invoker(const {{ csym_prefix }}{{ model.name }}_t *sm, const char *processor_type) {
     if (sm == NULL) {
         return false;
     }
+{% if links and links.dials %}
+    if (is_link_dial(processor_type)) {
+        return link_dials_served(sm);
+    }
+{% endif %}
     return sce_host_invoker_find(&sm->host_invokers, processor_type) != NULL;
+}
+
+/* The `_event.data` of the failure of an invocation of `processor_type` whose deadline
+   passed: the string `"deadline"`, in the JSON spelling every other backend carries it in{% if links and links.dials %},
+   and for a dial the record dial_failed of the cause `deadline` (docs/adr/0111, D1){% endif %}. */
+SCE_SM_FN static SCE_C_UNUSED const char *host_invoke_deadline_data(const char *processor_type) {
+{% if links and links.dials %}
+    if (is_link_dial(processor_type)) {
+        return SCE_LINK_DIAL_DEADLINE_JSON;
+    }
+{% else %}
+    (void)processor_type;
+{% endif %}
+    return "\"deadline\"";
 }
 
 /* Tell the host to stop start `token` of `invoke_id`. Returns whether an
    invoker was there to tell. */
 SCE_SM_FN static bool deliver_host_invoke_cancel({{ csym_prefix }}{{ model.name }}_t *sm, const char *processor_type,
                                                  const char *invoke_id, uint64_t token) {
-    const sce_host_invoker_entry_t *entry = sce_host_invoker_find(&sm->host_invokers, processor_type);
+    sce_host_invoke_handler_fn handler = NULL;
+    void *user_data = NULL;
     sce_host_invoke_event_t event;
     sce_host_invoke_response_t out;
-    if (entry == NULL) {
+    if (!host_invoker_of(sm, processor_type, &handler, &user_data)) {
         return false;
     }
     memset(&event, 0, sizeof(event));
@@ -6178,7 +6251,7 @@ SCE_SM_FN static bool deliver_host_invoke_cancel({{ csym_prefix }}{{ model.name 
     event.params = NULL;
     event.param_count = 0;
     event.token = token;
-    entry->handler(entry->user_data, &event, &out);
+    handler(user_data, &event, &out);
     return true;
 }
 
@@ -6233,8 +6306,8 @@ SCE_SM_FN static void drop_host_invoke_deadline({{ csym_prefix }}{{ model.name }
    still running, end it: the host is told to stop, and the document receives
    `error.invoke.<id>` — or the generic `error.invoke` when it names no
    specific one — with `_event.invokeid` set and `_event.data` the string
-   "deadline". Through the same door a completion takes, so exactly one of the
-   two happens. */
+   "deadline"{% if links and links.dials %}, or a dial's record dial_failed of that cause{% endif %}. Through
+   the same door a completion takes, so exactly one of the two happens. */
 SCE_SM_FN static void expire_host_invoke({{ csym_prefix }}{{ model.name }}_t *sm,
                                          const {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *deadline) {
     char name[SCE_MAX_ID_LEN];
@@ -6260,8 +6333,7 @@ SCE_SM_FN static void expire_host_invoke({{ csym_prefix }}{{ model.name }}_t *sm
     }
     if (prefix_len + id_len < sizeof(name) &&
         {{ csym_prefix }}{{ model.name }}_arrive(name, prefix_len + id_len, &raised.event, raised.name)) {
-        /* The JSON spelling of the string, as every other backend carries it. */
-        raised.data = "\"deadline\"";
+        raised.data = host_invoke_deadline_data(deadline->deadline_processor_type);
         sce_copy_bounded_id(raised.invoke_id, deadline->deadline_invoke_id);
         {{ csym_prefix }}{{ model.name }}_raise_external(sm, &raised);
     }
@@ -6343,7 +6415,8 @@ SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_perform_host_invoke({{ c
                                                                           sce_host_invoke_event_t *start,
                                                                           sce_host_send_param_t *params,
                                                                           int param_count) {
-    const sce_host_invoker_entry_t *entry = sce_host_invoker_find(&sm->host_invokers, start->processor_type);
+    sce_host_invoke_handler_fn handler = NULL;
+    void *user_data = NULL;
     sce_host_invoke_response_t out;
 {% if model.has_host_invoke_deadline %}
     bool has_deadline = false;
@@ -6351,7 +6424,7 @@ SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_perform_host_invoke({{ c
     uint64_t deadline_ms = 0u;
     int kept = 0;
 {% endif %}
-    if (entry == NULL) {
+    if (!host_invoker_of(sm, start->processor_type, &handler, &user_data)) {
         return false;
     }
 {% if model.has_host_invoke_deadline %}
@@ -6422,7 +6495,7 @@ SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_perform_host_invoke({{ c
     out.text = sm->scratch.answer;
     out.text_cap = sizeof(sm->scratch.answer);
 {% endif %}
-    entry->handler(entry->user_data, start, &out);
+    handler(user_data, start, &out);
     if (out.oversized || out.unallocated) {
         refuse_event_data(sm, NULL);
     }
@@ -6462,11 +6535,12 @@ SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_perform_host_invoke({{ c
 
 {% if static_saved_shape %}
 /* SCE Accepted Subset §2.15: tell the document a host-run invocation a restore found failed, as
-   `error.invoke.<id>` with the reason as its data: `"deadline"` for a deadline that passed while
-   the machine was away, `"interrupted"` for a call a restore must not send again. The JSON
-   spelling of the string, as every other backend carries it. */
+   `error.invoke.<id>` with the JSON `data` as its data: what the deadline's passing says
+   (`host_invoke_deadline_data`) for a deadline that passed while the machine was away, and the
+   string `"interrupted"` for a call a restore must not send again, each as every other backend
+   carries it. */
 SCE_SM_FN static void raise_host_invoke_failure({{ csym_prefix }}{{ model.name }}_t *sm, const char *invoke_id,
-                                                const char *reason) {
+                                                const char *data) {
     char name[SCE_MAX_ID_LEN];
     const size_t prefix_len = sizeof(SCE_ERROR_INVOKE_PREFIX) - 1u;
     const size_t id_len = sce_text_length(invoke_id);
@@ -6482,10 +6556,8 @@ SCE_SM_FN static void raise_host_invoke_failure({{ csym_prefix }}{{ model.name }
     if ({{ csym_prefix }}{{ model.name }}_arrive(name, prefix_len + id_len, &raised.event, raised.name)) {
         /* docs/adr/0086, section 8.5 (d): written into the machine's scratch,
            a role of its own, since the raise below drains the inbox first. */
-        sce_text_writer_t _quoted = sce_text_writer(sm->scratch.failure, sizeof(sm->scratch.failure));
-        sce_text_put_char(&_quoted, '"');
-        sce_text_put_text(&_quoted, reason);
-        sce_text_put_char(&_quoted, '"');
+        sce_text_writer_t _failure = sce_text_writer(sm->scratch.failure, sizeof(sm->scratch.failure));
+        sce_text_put_text(&_failure, data);
         raised.data = sm->scratch.failure;
         sce_copy_bounded_id(raised.invoke_id, invoke_id);
         {{ csym_prefix }}{{ model.name }}_raise_external(sm, &raised);
@@ -6500,10 +6572,14 @@ SCE_SM_FN static void raise_host_invoke_failure({{ csym_prefix }}{{ model.name }
    the `error.invoke` the deadline raises. A request SCE sends on the document's behalf (a Mesh
    request) may already have reached its peer, which would act on it twice if it were sent again,
    and the router that carried it is gone with the process that saved it: it is not started, the
-   document is told the call was interrupted, and sends a new one if it means to ask again. An
-   invoker that is not registered by now is the same error a document's own start gets. */
+   document is told the call was interrupted, and sends a new one if it means to ask again.{% if links and links.dials %} A
+   dial is no such request: an attempt to reach a peer asks the peer for nothing, and the dial
+   starts again, restarted (docs/adr/0111, D1).{% endif %} An invoker that is not registered by now
+   is the same error a document's own start gets. */
 SCE_SM_FN static void start_restored_host_invokes({{ csym_prefix }}{{ model.name }}_t *sm) {
     const uint8_t owed = sm->restored_host_invoke_count;
+    sce_host_invoke_handler_fn handler = NULL;
+    void *user_data = NULL;
     if (owed == 0u) {
         return;
     }
@@ -6513,10 +6589,11 @@ SCE_SM_FN static void start_restored_host_invokes({{ csym_prefix }}{{ model.name
         {{ csym_prefix }}{{ model.name }}_restored_host_t *restored = &sm->restored_host_invokes[i];
         {{ csym_prefix }}{{ model.name }}_host_request_t *request = &restored->request;
         if (restored->deadline == 2u) {
-            raise_host_invoke_failure(sm, request->invoke_id, "deadline");
-        } else if (sce_is_reserved_host_type(request->processor_type)) {
-            raise_host_invoke_failure(sm, request->invoke_id, "interrupted");
-        } else if (sce_host_invoker_find(&sm->host_invokers, request->processor_type) == NULL) {
+            raise_host_invoke_failure(sm, request->invoke_id, host_invoke_deadline_data(request->processor_type));
+        } else if (sce_is_reserved_host_type(request->processor_type){% if links and links.dials %} &&
+                   !is_link_dial(request->processor_type){% endif %}) {
+            raise_host_invoke_failure(sm, request->invoke_id, "\"interrupted\"");
+        } else if (!host_invoker_of(sm, request->processor_type, &handler, &user_data)) {
 {% if 'error.execution' in model.events %}
             {{ csym_prefix }}{{ model.name }}_raise_platform_error(
                 sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_PROCESSOR_UNREGISTERED,
@@ -6664,11 +6741,26 @@ SCE_SM_FN static bool end_host_invoke({{ csym_prefix }}{{ model.name }}_t *sm, c
     return true;
 }
 
+/* A host's ending of a host-run invocation, through the body above.{% if links and links.dials %} A dial
+   (docs/adr/0111, D1) ends only through the link table's own door, which mints
+   the handle its completion carries (`_complete_link_dial_<alias>`), so an
+   ending a host reports for one is refused, as a stale one is.{% endif %} */
+SCE_SM_FN static bool end_host_invoke_by_host({{ csym_prefix }}{{ model.name }}_t *sm, const char *processor_type,
+                                              const char *invoke_id, uint64_t token, bool failed, const char *data,
+                                              const sce_event_origin_t *origin) {
+{% if links and links.dials %}
+    if (is_link_dial(processor_type)) {
+        return false;
+    }
+{% endif %}
+    return end_host_invoke(sm, processor_type, invoke_id, token, failed, data, origin);
+}
+
 SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_complete_host_invoke({{ csym_prefix }}{{ model.name }}_t *sm,
                                                                       const char *processor_type,
                                                                       const char *invoke_id, uint64_t token,
                                                                       const char *done_data) {
-    return end_host_invoke(sm, processor_type, invoke_id, token, false, done_data, NULL);
+    return end_host_invoke_by_host(sm, processor_type, invoke_id, token, false, done_data, NULL);
 }
 
 /* `_complete_host_invoke`, with the `_event.origin` and `_event.origintype` the
@@ -6681,7 +6773,7 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_complete_host_invoke_from({{ cs
                                                                            const char *invoke_id, uint64_t token,
                                                                            const char *done_data,
                                                                            const sce_event_origin_t *origin) {
-    return end_host_invoke(sm, processor_type, invoke_id, token, false, done_data, origin);
+    return end_host_invoke_by_host(sm, processor_type, invoke_id, token, false, done_data, origin);
 }
 
 /* W3C SCXML 6.4: a host-run invocation failed; raise its
@@ -6694,7 +6786,7 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_fail_host_invoke({{ csym_prefix
                                                                   const char *processor_type, const char *invoke_id,
                                                                   uint64_t token, const char *error_data,
                                                                   const sce_event_origin_t *origin) {
-    return end_host_invoke(sm, processor_type, invoke_id, token, true, error_data, origin);
+    return end_host_invoke_by_host(sm, processor_type, invoke_id, token, true, error_data, origin);
 }
 
 /* W3C SCXML 6.4: how many host-run invocations' `done.invoke` events this
@@ -6705,6 +6797,373 @@ SCE_SM_FN uint32_t {{ csym_prefix }}{{ model.name }}_refused_host_invoke_complet
     return (sm == NULL) ? 0u : sm->refused_host_invoke_completions;
 }
 
+{% endif %}
+{% if links %}
+{% set link_posts = links.dials or (links.kinds | selectattr('opened') | list) %}
+
+/* ── docs/adr/0111, D1: the table of the links this machine imports ── */
+/* The record of a link's table its events carry is written into the machine's
+   slot of `_event.data`, which holds the longest of them. */
+SCE_STATIC_ASSERT((size_t){{ data_slot.name }} >= (size_t)SCE_LINK_RECORD_CAP,
+                  "the slot of _event.data holds the record of a link's table");
+{% if links.dials %}
+
+/* Each dial the document asks for: its `<invoke>`'s id and the place of its
+   link among the links the document imports. */
+typedef struct {
+    const char *id;
+    uint32_t kind;
+} {{ csym_prefix }}{{ model.name }}_link_dial_t;
+
+static const {{ csym_prefix }}{{ model.name }}_link_dial_t {{ csym_prefix }}{{ model.name }}_link_dials[] = {
+{% for dial in links.dials %}
+    {"{{ dial.id | escape_c }}", {{ dial.kind }}u},
+{% endfor %}
+};
+
+/* The place in the table above of the dial `invoke_id` names, or -1. */
+SCE_SM_FN static int link_dial_named(const char *invoke_id) {
+    for (size_t d = 0u; d < sizeof({{ csym_prefix }}{{ model.name }}_link_dials) / sizeof({{ csym_prefix }}{{ model.name }}_link_dials[0]); ++d) {
+        if (invoke_id != NULL && sce_text_compare(invoke_id, {{ csym_prefix }}{{ model.name }}_link_dials[d].id) == 0) {
+            return (int)d;
+        }
+    }
+    return -1;
+}
+
+/* The place in the table above of the dial running under `token`, or -1. */
+SCE_SM_FN static int running_link_dial(const {{ csym_prefix }}{{ model.name }}_t *sm, uint64_t token) {
+    for (int i = 0; i < sm->started_host_invokes.count; ++i) {
+        if (sm->started_host_invokes.tokens[i] == token &&
+            sce_text_compare(sm->started_host_invokes.types[i], SCE_LINK_DIAL_TYPE) == 0) {
+            return link_dial_named(sm->started_host_invokes.ids[i]);
+        }
+    }
+    return -1;
+}
+
+/* The invoker this machine serves SCE_LINK_DIAL_TYPE by: a start goes to the
+   dialer of the link the dial names, and is refused when the host registered
+   none for it; a cancel goes to the same dialer. `user_data` is the machine. */
+SCE_SM_FN static void serve_link_dial(void *user_data, const sce_host_invoke_event_t *event,
+                                      sce_host_invoke_response_t *out) {
+    {{ csym_prefix }}{{ model.name }}_t *sm = ({{ csym_prefix }}{{ model.name }}_t *)user_data;
+    const int dial = link_dial_named(event->invoke_id);
+    const uint32_t kind = dial >= 0 ? {{ csym_prefix }}{{ model.name }}_link_dials[dial].kind : 0u;
+    sce_link_dialer_event_t told;
+    if (dial < 0 || sm->links.dialers[kind] == NULL) {
+        if (event->phase == SCE_HOST_INVOKE_START) {
+            char reason[sizeof("<invoke type=\"" SCE_LINK_DIAL_TYPE "\" id=\"\"> dials a link the host registered no dialer for") +
+                        SCE_MAX_ID_LEN];
+            sce_text_writer_t w = sce_text_writer(reason, sizeof(reason));
+            SCE_TEXT_PUT_LITERAL(&w, "<invoke type=\"" SCE_LINK_DIAL_TYPE "\" id=\"");
+            sce_text_put_text(&w, event->invoke_id != NULL ? event->invoke_id : "");
+            SCE_TEXT_PUT_LITERAL(&w, "\"> dials a link the host registered no dialer for");
+            (void)sce_host_invoke_answer_refusal(out, reason);
+        }
+        return;
+    }
+    memset(&told, 0, sizeof(told));
+    told.invoke_id = event->invoke_id;
+    told.token = event->token;
+    if (event->phase == SCE_HOST_INVOKE_START) {
+        told.kind = SCE_LINK_DIALER_DIAL;
+        told.locator = "";
+        for (int i = 0; i < event->param_count; ++i) {
+            if (sce_text_compare(event->params[i].name, SCE_LINK_LOCATOR_PARAM) == 0) {
+                told.locator = event->params[i].value;
+                break;
+            }
+        }
+        told.restarted = event->restarted;
+        told.session_id = event->session_id;
+    } else {
+        told.kind = SCE_LINK_DIALER_CANCEL;
+    }
+    sm->links.dialers[kind](sm->links.dialer_data[kind], &told);
+}
+{% endif %}
+
+/* The entries of the link at `kind`, among the links the document imports,
+   and how many into `*count`; NULL for a place no link has. */
+SCE_SM_FN static sce_link_entry_t *link_entries({{ csym_prefix }}{{ model.name }}_t *sm, uint32_t kind, uint32_t *count) {
+    switch (kind) {
+{% for k in links.kinds %}
+    case {{ k.index }}u:
+        *count = {{ k.capacity }}u;
+        return sm->links.{{ k.name }}_entries;
+{% endfor %}
+    default:
+        *count = 0u;
+        return NULL;
+    }
+}
+
+/* The `closed` of the link at `kind` for `reason`, into `*raised` with its
+   data written into `data` of SCE_LINK_RECORD_CAP bytes: false where the
+   link declares none, or the document names no event it arrives as. */
+SCE_SM_FN static bool link_closed_event(uint32_t kind, sce_link_close_reason_t reason,
+                                        {{ csym_prefix }}{{ model.name }}_event_with_meta_t *raised, char *data) {
+    static const char *const closed[{{ links.kinds | length }}] = {
+{% for k in links.kinds %}
+        {% if k.closed %}"{{ k.closed | escape_c }}"{% else %}NULL{% endif %},
+{% endfor %}
+    };
+    memset(raised, 0, sizeof(*raised));
+    if (kind >= {{ links.kinds | length }}u || closed[kind] == NULL ||
+        !sce_link_closed_json(reason, data, SCE_LINK_RECORD_CAP)) {
+        return false;
+    }
+    if (!{{ csym_prefix }}{{ model.name }}_arrive(closed[kind], sce_text_length(closed[kind]), &raised->event, raised->name)) {
+        return false;
+    }
+    raised->data = data;
+    return true;
+}
+
+/* Queue the `closed` of the link at `kind` for `reason`, where the link
+   declares one. */
+SCE_SM_FN static void post_link_closed({{ csym_prefix }}{{ model.name }}_t *sm, uint32_t kind, sce_link_close_reason_t reason) {
+    char data[SCE_LINK_RECORD_CAP];
+    {{ csym_prefix }}{{ model.name }}_event_with_meta_t raised;
+    if (link_closed_event(kind, reason, &raised, data)) {
+        {{ csym_prefix }}{{ model.name }}_raise_external(sm, &raised);
+    }
+}
+{% if link_posts %}
+
+/* Whether the newest event of the external queue carries `token`: the event
+   just raised under it, unless the queue had no room for it or refused its
+   data, which queues nothing. No other queued event carries it, since a token
+   stamps one start's ending or one handle event. */
+SCE_SM_FN static bool link_event_queued(const {{ csym_prefix }}{{ model.name }}_t *sm, uint64_t token) {
+    const {{ csym_prefix }}{{ model.name }}_event_queue_t *q = &sm->external_queue;
+    uint16_t newest;
+    if (q->count == 0u) {
+        return false;
+    }
+    newest = (uint16_t)((q->tail + (uint16_t){{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_QUEUE_DEPTH - 1u) % (uint16_t){{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_QUEUE_DEPTH);
+    return q->buf[newest].has_host_invoke_token && q->buf[newest].host_invoke_token == token;
+}
+{% endif %}
+
+/* No transition took the handle of `claim`: the instance, if the table still
+   holds it, is closed, {% if links.dials %}its dialer told, {% endif %}its `closed` queued, and
+   `link/unclaimed` reported through the seam of sce/contract.h. */
+SCE_SM_FN static void unclaim_link({{ csym_prefix }}{{ model.name }}_t *sm, {{ csym_prefix }}{{ model.name }}_link_claim_t claim) {
+    uint32_t count = 0u;
+    sce_link_entry_t *entries = link_entries(sm, claim.kind, &count);
+    if (entries == NULL || !sce_link_close(entries, count, claim.handle)) {
+        return;
+    }
+    _sce_contract_violation(SCE_CONTRACT_LINK_UNCLAIMED, (size_t)claim.handle.slot);
+{% if links.dials %}
+    if (sm->links.dialers[claim.kind] != NULL) {
+        sce_link_dialer_event_t told;
+        memset(&told, 0, sizeof(told));
+        told.kind = SCE_LINK_DIALER_CLOSE;
+        told.handle = claim.handle;
+        told.reason = SCE_LINK_CLOSE_UNCLAIMED;
+        sm->links.dialers[claim.kind](sm->links.dialer_data[claim.kind], &told);
+    }
+{% endif %}
+    post_link_closed(sm, claim.kind, SCE_LINK_CLOSE_UNCLAIMED);
+}
+{% if link_posts %}
+
+/* The handle event of `claim` was raised: one the queue took waits to be
+   taken; one it did not take, or one the document names no event for, is no
+   transition's, and its instance is closed at once as one a transition did not
+   take. A handle event waits in the external queue, so no more of them wait
+   than it holds. */
+SCE_SM_FN static void link_handle_posted({{ csym_prefix }}{{ model.name }}_t *sm, {{ csym_prefix }}{{ model.name }}_link_claim_t claim) {
+    if (link_event_queued(sm, claim.token) && sm->links.claim_count < (uint32_t){{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_QUEUE_DEPTH) {
+        sm->links.claims[sm->links.claim_count++] = claim;
+    } else {
+        unclaim_link(sm, claim);
+    }
+}
+{% endif %}
+
+/* The external event being taken is `evt`: the handle event it is, if any, is
+   the one being taken. */
+SCE_SM_FN static void take_link_claim({{ csym_prefix }}{{ model.name }}_t *sm, const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *evt) {
+    sm->links.has_taking = false;
+    if (!evt->has_host_invoke_token) {
+        return;
+    }
+    for (uint32_t i = 0u; i < sm->links.claim_count; ++i) {
+        if (sm->links.claims[i].token == evt->host_invoke_token) {
+            sm->links.taking = sm->links.claims[i];
+            sm->links.has_taking = true;
+            for (uint32_t j = i; j + 1u < sm->links.claim_count; ++j) {
+                sm->links.claims[j] = sm->links.claims[j + 1u];
+            }
+            sm->links.claim_count--;
+            return;
+        }
+    }
+}
+
+/* The external event taken is over: a handle event a transition took is
+   claimed, and one none took is unclaimed. */
+SCE_SM_FN static void settle_link_claim({{ csym_prefix }}{{ model.name }}_t *sm, bool claimed) {
+    if (!sm->links.has_taking) {
+        return;
+    }
+    sm->links.has_taking = false;
+    if (!claimed) {
+        unclaim_link(sm, sm->links.taking);
+    }
+}
+{% if links.kinds | selectattr('opened') | list %}
+
+/* The token a handle event the host's own open posts is stamped with: one no
+   start has had or will have{% if model.host_invoker_types %}, from the count every host-run start takes
+   its token from{% endif %}. */
+SCE_SM_FN static uint64_t link_next_token({{ csym_prefix }}{{ model.name }}_t *sm) {
+{% if model.host_invoker_types %}
+    return sm->started_host_invokes.next_token++;
+{% else %}
+    return sm->links.next_token++;
+{% endif %}
+}
+{% endif %}
+{% if links.dials %}
+
+/* End the running dial at `dial` in the table of dials, started under
+   `token`, with `failed`: `error.invoke.<id>` is queued with the record
+   dial_failed. */
+SCE_SM_FN static void end_link_dial({{ csym_prefix }}{{ model.name }}_t *sm, size_t dial, uint64_t token, sce_link_dial_failed_t failed) {
+    char data[SCE_LINK_RECORD_CAP];
+    /* The cause fixes whether it is retriable where it does, whoever built it. */
+    const sce_link_dial_failed_t judged = sce_link_dial_failed(failed.cause, failed.retriable);
+    if (sce_link_dial_failed_json(judged, data, sizeof(data))) {
+        (void)end_host_invoke(sm, SCE_LINK_DIAL_TYPE, {{ csym_prefix }}{{ model.name }}_link_dials[dial].id, token, true, data, NULL);
+    }
+}
+
+SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_fail_link_dial({{ csym_prefix }}{{ model.name }}_t *sm, uint64_t token, sce_link_dial_failed_t failed) {
+    const int dial = sm != NULL ? running_link_dial(sm, token) : -1;
+    if (dial < 0) {
+        return false;
+    }
+    end_link_dial(sm, (size_t)dial, token, failed);
+    return true;
+}
+{% endif %}
+{% for k in links.kinds %}
+{% if links.dials %}
+
+SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_register_link_dialer_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_link_dialer_fn dialer, void *user_data) {
+    if (sm == NULL) {
+        return;
+    }
+    sm->links.dialers[{{ k.index }}] = dialer;
+    sm->links.dialer_data[{{ k.index }}] = user_data;
+}
+
+SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_complete_link_dial_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, uint64_t token,
+                                  const sce_link_opened_t *opened, sce_slot_index_t *handle) {
+    char data[SCE_LINK_RECORD_CAP];
+    sce_slot_index_t minted;
+    {{ csym_prefix }}{{ model.name }}_link_claim_t claim;
+    const int dial = sm != NULL && opened != NULL ? running_link_dial(sm, token) : -1;
+    if (dial < 0 || {{ csym_prefix }}{{ model.name }}_link_dials[dial].kind != {{ k.index }}u) {
+        return SCE_LINK_STALE;
+    }
+    if (!sce_link_mint(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, &minted)) {
+        end_link_dial(sm, (size_t)dial, token, sce_link_dial_failed(SCE_LINK_DIAL_RESOURCES, true));
+        return SCE_LINK_FULL;
+    }
+    if (!sce_link_opened_json(minted, opened, data, sizeof(data)) ||
+        !end_host_invoke(sm, SCE_LINK_DIAL_TYPE, {{ csym_prefix }}{{ model.name }}_link_dials[dial].id, token, false, data, NULL)) {
+        /* Nothing was raised, so no handle of the entry was handed out: it is
+           let go at the generation it had. */
+        sm->links.{{ k.name }}_entries[minted.slot].open = false;
+        return SCE_LINK_STALE;
+    }
+    claim.token = token;
+    claim.kind = {{ k.index }}u;
+    claim.handle = minted;
+    link_handle_posted(sm, claim);
+    if (handle != NULL) {
+        *handle = minted;
+    }
+    return SCE_LINK_OPENED;
+}
+{% endif %}
+
+SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_open_link_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, const sce_link_opened_t *opened,
+                                  sce_slot_index_t *handle) {
+    sce_slot_index_t minted;
+    if (sm == NULL || opened == NULL) {
+        return SCE_LINK_STALE;
+    }
+    if (!sce_link_mint(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, &minted)) {
+        return SCE_LINK_FULL;
+    }
+{% if k.opened %}
+    {
+        char data[SCE_LINK_RECORD_CAP];
+        {{ csym_prefix }}{{ model.name }}_event_with_meta_t raised;
+        {{ csym_prefix }}{{ model.name }}_link_claim_t claim;
+        memset(&raised, 0, sizeof(raised));
+        claim.token = link_next_token(sm);
+        claim.kind = {{ k.index }}u;
+        claim.handle = minted;
+        if (sce_link_opened_json(minted, opened, data, sizeof(data)) &&
+            {{ csym_prefix }}{{ model.name }}_arrive("{{ k.opened | escape_c }}", sizeof("{{ k.opened | escape_c }}") - 1u, &raised.event, raised.name)) {
+            raised.data = data;
+            raised.has_host_invoke_token = true;
+            raised.host_invoke_token = claim.token;
+            {{ csym_prefix }}{{ model.name }}_raise_external(sm, &raised);
+        }
+        link_handle_posted(sm, claim);
+    }
+{% else %}
+    /* The link declares no event its host's open posts: the handle is the
+       host's to make known. */
+{% endif %}
+    if (handle != NULL) {
+        *handle = minted;
+    }
+    return SCE_LINK_OPENED;
+}
+
+SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_close_link_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t handle, sce_link_host_cause_t cause) {
+    if (sm == NULL || !sce_link_close(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, handle)) {
+        return false;
+    }
+    post_link_closed(sm, {{ k.index }}u, cause == SCE_LINK_HOST_PEER ? SCE_LINK_CLOSE_PEER : SCE_LINK_CLOSE_HOST);
+    return true;
+}
+
+SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_link_holds_{{ k.name }}(const {{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t handle) {
+    return sm != NULL && sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, handle);
+}
+{% endfor %}
+{% if static_saved_shape %}
+
+SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_core_restore_link({{ csym_prefix }}{{ model.name }}_t *sm, uint32_t kind, uint32_t slot, sce_link_entry_t saved) {
+    uint32_t count = 0u;
+    sce_link_entry_t *entries = link_entries(sm, kind, &count);
+    char data[SCE_LINK_RECORD_CAP];
+    {{ csym_prefix }}{{ model.name }}_event_with_meta_t raised;
+    if (entries == NULL || slot >= count) {
+        return;
+    }
+    entries[slot] = saved;
+    if (!saved.open) {
+        return;
+    }
+    entries[slot].open = false;
+    entries[slot].generation = sce_slot_generation_next(saved.generation);
+    if (link_closed_event(kind, SCE_LINK_CLOSE_RESTORED, &raised, data)) {
+        event_queue_push(sm, &sm->external_queue, &raised);
+    }
+}
+{% endif %}
 {% endif %}
 
 /* W3C SCXML 3.1.2: external events this machine discarded because nothing
@@ -7363,8 +7822,8 @@ SCE_SM_FN static void apply_host_invoke_ending({{ csym_prefix }}{{ model.name }}
         return;
     }
 {% if model.host_invoker_types %}
-    (void)end_host_invoke(sm, ending->processor_type, ending->invoke_id, ending->token, !ending->done, ending->data,
-                          &ending->origin);
+    (void)end_host_invoke_by_host(sm, ending->processor_type, ending->invoke_id, ending->token, !ending->done,
+                                  ending->data, &ending->origin);
 {% endif %}
 }
 
