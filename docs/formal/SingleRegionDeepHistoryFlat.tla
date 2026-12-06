@@ -33,6 +33,11 @@ EXTENDS DocumentTables, Effects, SingleRegionDeepHistoryAssumptions
 *)
 DocTypes == TRUE
 
+\* Whether every lane writes the document's variables in the saved form
+\* after each step, which a run trace of it says (docs/adr/0156, D17).
+\* @type: Bool;
+DocDataSaved == FALSE
+
 (*
   @typeAlias: fconf = {s_p: Bool, s_a: Bool, s_a1: Bool, s_a2: Bool};
   @typeAlias: fhist = {s_h: $fconf};
