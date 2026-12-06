@@ -6935,6 +6935,29 @@ fn refuse_set_transition_functions(scxml_paths: &[PathBuf], error_format: ErrorF
     binds_a_digest
 }
 
+/// The drift-header context of files generated from every document of
+/// `documents` (ADR 0094 section 4): the closure of all of them, under the
+/// options of the run. For a route whose every file reads every document it
+/// is given: a Rust deployment's files, a test suite's TTCN-3 export, a page
+/// surface. A joint compile of a set heads each output by what it read
+/// instead ([`SetHeads`]).
+fn document_set_drift_context(
+    input_root: Option<&str>,
+    deploy_path: Option<&str>,
+    include_dirs: &[PathBuf],
+    documents: &[&Path],
+) -> DriftContext {
+    DriftContext::of_documents(
+        documents,
+        drift::ClosureOptions {
+            include_dirs,
+            input_root: input_root.map(Path::new),
+            deploy_yaml: deploy_path.map(Path::new),
+            platform_class: None,
+        },
+    )
+}
+
 /// The drift-header contexts of a run over a document set (ADR 0094 section
 /// 4): one input closure per list of documents an output is generated from,
 /// each taken once, under the options of the run.
