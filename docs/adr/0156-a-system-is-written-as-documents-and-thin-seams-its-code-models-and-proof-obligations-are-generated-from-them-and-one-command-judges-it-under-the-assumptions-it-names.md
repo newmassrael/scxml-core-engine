@@ -87,6 +87,9 @@
 - Amended by: ADR 0179 (2026-12-02, the owner): D9's TLAPS half, a skeleton the judge generates, one module per action,
   from the invariant, the assumptions and the lemmas a person writes; its first theorem stays the follower. D13's row of
   TLAPS: tlapm is pinned by the source of one commit, since the release 1.5.0 cannot parse `Apalache.tla`.
+- Amended by: ADR 0179 (2026-12-06, "Amended 2026-12-06: the proof side reads core TLA+"): "Amended: D9 as built",
+  item 7: a Houdini entry gives a bound, `gen`, by which the module the judge writes starts a step from `Gen`, in place
+  of a flat module's `AnyState`; the value modules read their folds through `Iteration`, not `Apalache`.
 - Requested by: the owner, relayed the same day by a session of a downstream consumer, which is the first reference
   case and not the scope. The owner's words: "sce와 얇은 seam을 이용해 만드는걸 산업표준으로 만들고 싶어, 증명도
   최대한 쉽고 기계적으로 될수있게해야해" (I want building with SCE and thin seams to become an industry standard, and

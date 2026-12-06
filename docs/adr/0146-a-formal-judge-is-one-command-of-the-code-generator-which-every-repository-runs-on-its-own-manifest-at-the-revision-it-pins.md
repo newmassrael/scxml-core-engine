@@ -29,6 +29,8 @@
 - Amended 2026-12-05: every Java virtual machine the judge runs is sized from the one memory it is given (D4).
   Apalache's launcher gave its heap 4096 megabytes whatever the judge was given, and the symbolic runs of
   `docs/formal/traces.json` ran out of that heap on a run given 24 GB.
+- Amended by: ADR 0179 (2026-12-06, "Amended 2026-12-06: the proof side reads core TLA+"): D4's runners stage the
+  semantics as each tool reads it, the module `Iteration` in one text for TLC and Apalache and one for tlapm.
 - Amended 2026-12-07: a run of Apalache whose solver holds the larger part of its memory, a symbolic run's (ADR 0156,
   D17, item 18), is given the same total split for a virtual machine beside a solver: a third of what the overhead
   leaves is the heap, and the rest is left to Z3 (D4).

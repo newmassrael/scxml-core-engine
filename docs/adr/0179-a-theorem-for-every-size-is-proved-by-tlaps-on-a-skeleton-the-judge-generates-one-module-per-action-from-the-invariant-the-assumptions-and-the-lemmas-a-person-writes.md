@@ -28,7 +28,14 @@
   model's theorem is of its flat module"), and the risk of the folds in that module's closure is an open question.
 - Amended 2026-12-06 in building order step 5, under the owner's standing rule: a generated model's theorem rests on the
   subset its Houdini entry records, at that entry's constants, first `Door`'s ("Amended 2026-12-06: a theorem rests on
-  Houdini's record").
+  Houdini's record"); and tlapm is built with no make variable of the installer's caller ("Amended 2026-12-02: tlapm is
+  pinned by its source", "How it is built").
+- Amended 2026-12-06 in building order step 5, under the owner's standing rule: tlapm stops on `Apalache.tla` and on
+  any operator declared `RECURSIVE`, so no module a theorem reads holds either, and the semantics reads its two folds
+  through a module the judge writes in one text for the checkers and one for tlapm, in core TLA+ and by functions
+  defined by recursion, the two held to one fold by a model of TLC and the equations of each proved by tlapm ("Amended
+  2026-12-06: the proof side reads core TLA+"). It amends ADR 0156's "Amended: D9 as built" (a Houdini entry gives a
+  bound in place of `AnyState`) and ADR 0146 D4 (each runner stages the semantics as its tool reads it).
 - Amended by: ADR 0221 (2026-12-10): a part of the invariant may range over a set, proved at a new element of it
   (D2's cells), the type invariant may be declared by its parts, a cell for each (D2, D3), the invariant's definition
   is held to the conjunction the entry reads before tlapm runs (D4), and a theorem may declare a bound of z3's work,
@@ -456,6 +463,92 @@ Order of work, continued:
 
 6. The flat form of the timers and of `FreshId` in the generator of a document's flat module, the flat modules
    regenerated in a commit of their own, and `DoorFlatProof`'s first recorded count.
+
+## Amended 2026-12-06: the proof side reads core TLA+
+
+**What stopped the first proof.** `formal theorems` on `DoorFlatProof` with the pinned tlapm
+(`1.6.0-pre+8759f9cb99d3`, built on a build machine, 2026-12-06) proved no obligation. tlapm stopped on the standard
+module `Apalache.tla` of Apalache 0.63.0, which `Values.tla` extended, in every module of the skeleton and before any
+proof, at a definition whose parameter binds a tuple (`SetAsFun`, its lines 65 and 66). The defect is tlapm's, met
+twice on bound tuples:
+
+- loading the module: `M_dep.external_deps` (`src/module/m_dep.ml`, line 29), whose visitor inherits
+  `E_visit.iter` (`src/expr/e_visit.ml`, lines 503, 606 and 647), fails with
+  `Failure("use instead the class E_visit.iter_concrete")`, called from `M_save.complete_load` (line 221);
+- with that visitor made concrete (a patch tried on 2026-12-06 and never pinned), elaborating it: `E_anon.anon#expr`
+  (`src/expr/e_anon.ml`, line 308), from `E_anon.anon_sg#defn` (line 297), from `E_visit.map#defns`
+  (`src/expr/e_visit.ml`, line 404), from `M_elab.normalize.spin` (`src/module/m_elab.ml`, line 1372), from
+  `Tlapm_lib.process_module` (`src/tlapm_lib.ml`, line 325), fails with
+  `Failure("use instead the class E_visit.map_concrete")`.
+
+Both classes are as they were on tlapm's main branch at `290e5f01c849` (2026-12-05). A patch that grew until tlapm read
+`Apalache.tla` would make the pin a fork of the prover, so the patch was dropped and the pin is the unpatched commit of
+"Amended 2026-12-02: tlapm is pinned by its source". Offering the defect upstream, with the two stacks, is the owner's
+call.
+
+**What stopped the second.** With the folds read through `Iteration` (item 1 below), whose text for tlapm was at first
+the two `RECURSIVE` definitions of `Apalache.tla` copied and renamed, `formal theorems --only DoorFlatProof` still
+proved no obligation (main session, 2026-12-07): tlapm ended with `Failure("Expr.Anon: Recursive")` for every module it
+read (each module of the skeleton, `DoorFlat`, `DocumentTables`, `Effects`, `Map`, `Checked` and `Values`). The pinned
+tlapm reads no operator declared `RECURSIVE` at all, not only one it does not expand. It reads a function defined by
+recursion (`f[x \in S] == e`, which it takes for `CHOOSE f : f = [x \in S |-> e]`), and the library of TLAPS justifies
+one over the naturals (`NaturalsInduction.tla`, `NatInductiveDef`).
+
+**The decision: no module a theorem reads reads `Apalache.tla` or declares an operator `RECURSIVE`.**
+
+1. **The folds are a module of the semantics with two texts.** The semantics used two operators of `Apalache.tla`,
+   `ApaFoldSeqLeft` and `Repeat`. They are `FoldSeqLeft` and `FoldUpTo` of the module `Iteration`, which the judge
+   carries (`sce-build/src/formal/iteration.rs`) and stages with the rest of the semantics: `Values.tla` extends it and
+   `DocumentTables.tla` instantiates it, in place of `Apalache`. Its text for TLC and Apalache instantiates `Apalache`
+   and is each fold Apalache's own, which Apalache unrolls as a built-in (it refuses a recursive operator of any other
+   name) and TLC evaluates by its definition, so what the checkers read is the fold they read before. Its text for
+   tlapm defines each fold as the value, at a count, of a function defined by recursion over the naturals: the start at
+   0, and at each next count the operator applied to the value before and to the next element of the sequence, or to
+   the count. Nothing of Apalache's is copied, so the text carries no notice of Apalache's licence and
+   `LICENSE-THIRD-PARTY.md` names none. Each runner stages the text of its tool (`stage_modules` with its `Reader`),
+   and the judge of theorems reads tlapm's (`Library::of`). The module is not named `Folds`: the TLA+ Community
+   Modules, which tlapm installs into its library, hold a module of that name.
+2. **The two texts are held to one fold, by TLC and by tlapm.** The judge stages the definitions of tlapm's text as a
+   module of their own too, `IterationDefined` (one macro writes both texts of them, and a test holds both to carry
+   them), and `docs/formal/IterationLaws.tla`, a model TLC checks with the other laws of the semantics, holds its folds
+   and the checkers' equal on every sequence of at most three of three values, every count from -1 to 4 and every
+   start, under operators that tell one order of their arguments from another and keep each step: 720 states, refused
+   with either part taken out (the sequence given backwards, `InOrder`; the operator applied at each count less one,
+   `FromOne`). Apalache reads no function defined by recursion, so the model is TLC's, which reads Apalache's folds by
+   the definitions of `Apalache.tla` as every run of TLC does. tlapm's text proves, of its own definitions, the
+   equations Apalache's definitions state: a sequence with no element folds to the start (`FoldSeqLeftOfEmpty`) and one
+   with a last element to that element folded into the fold of the elements before it (`FoldSeqLeftOfLast`); no count
+   leaves the start (`FoldUpToOfNone`), and a count applies the operator, at it, to the fold up to the count below
+   (`FoldUpToOfLast`). Each rests on its function being the one its recursion defines (`SeqFoldsByRecursion`,
+   `UpToFoldsByRecursion`, from `NatInductiveDef`). `FoldSeqLeftOfLast` takes the last element where Apalache's
+   definition takes the first (`Head`, `Tail`): the last is the form a function over the count proves by induction on
+   the count, and the two forms are one fold, which `IterationLaws` checks. The judge of theorems runs tlapm on each
+   module of the semantics a theorem reads that states a theorem (`proves_semantics`), so every theorem that reads the
+   folds proves their equations too, and its count of obligations counts them.
+3. **A fold is reached through its equations.** tlapm expands the definitions of the text it reads, so a cell whose
+   action reaches a fold may rest on the equations of item 2; whether that leaves anything to order step 6's flat form
+   for the cells of `DoorFlatProof` is order step 6's to judge.
+4. **`Variants` stays.** The value modules extend `Variants.tla`, whose definitions bind no tuple; a run of tlapm is
+   given Apalache's standard modules where a module it reads extends or instantiates either one (`reads_apalache`).
+5. **A theorem whose closure reads `Apalache`, or declares an operator `RECURSIVE`, is refused** before tlapm runs
+   (`formal/declaration`), naming the module that reads it, or the module and the line of the declaration. This
+   replaces the refusal of a hint that cites `Gen` or the entry's typing operator (item 2 of "Amended 2026-12-06: a
+   theorem rests on Houdini's record"): with no `Apalache` in the closure there is no `Gen` to cite.
+6. **`Gen` is in the module the judge writes for Houdini.** A Houdini entry gives a bound, `gen`, in place of an
+   operator of the model that gives every variable a value by `Gen` (ADR 0156, "Amended: D9 as built", item 7's
+   `AnyState`). The module the judge writes for each check extends the model and `Apalache`, and a step starts from
+   `v = Gen(gen)` for each variable the model declares, then the entry's `types` where it names an operator, then the
+   candidates assumed: the state Houdini starts from is the one `AnyState` gave, and the model reads no `Apalache` for
+   it. The generator of a flat module writes no `AnyState`, and `sce-codegen model --houdini` prints the bound, the
+   longest text the document holds and the states that invoke, at least 1, as `AnyState`'s was; `Door`'s entry gives 2
+   and the Houdini fixture's counter 1. A bound of 0, which gives no sequence an element and so narrows the start, is
+   refused.
+
+**What must still hold.** The checkers read the same folds, so every run of TLC and of Apalache judges as before:
+`Door`'s runs, its Houdini record (25 of the 28 candidates) and its run without `InactiveBeforeAndAfter`, the counter's
+record, and the runs of level 3 of the other flat models; and the runs of `IterationLaws` judge as declared, 720 states
+recorded. The first proof by tlapm is the next run of `formal theorems` on `DoorFlatProof`, whose count of obligations
+now counts the equations of the folds and is recorded by `formal theorems --record`.
 
 ## Sources
 
