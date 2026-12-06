@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "lane": "rust",
+  "steps": [],
+  "handles": [
+    {"after": 0, "op": "take", "table": "peer", "handle": {"slot": 0, "generation": 0}, "scope": null},
+    {"after": 0, "op": "take", "table": "subscriber", "handle": {"slot": 0, "generation": 0}, "scope": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "drop", "table": "peer", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "take-end", "table": "peer", "handle": {"slot": 0, "generation": 0}, "end": "released", "how": "dropped", "scoped": 1},
+    {"after": 0, "op": "let-go", "table": "subscriber", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "run-end"}
+  ]
+}

@@ -101,11 +101,23 @@
 //! it is judged, with the time each run of a checker took or that an identical
 //! run answered it, so a judgement cut off shows how far it came.
 //!
+//! The steps of a door's tables of host handles a run says (its `handles`,
+//! docs/adr/0111, D3) are judged the same way against the model of the door,
+//! `docs/formal/HostHandle.tla`, and not a document's ([`door`]): a run the
+//! manifest's `doors` declares names which of its tables is the model's
+//! sessions and which its subscribers, each step is the action of the model its
+//! op names, and TLC alone judges the trace module, each of its states held to
+//! the invariants of the configuration the declaration names. A door's run may
+//! be declared to be no behaviour of the model, refused at the step it names:
+//! a run whose host dropped a handle without its end, under the assumption
+//! `HostEndsExplicitly`.
+//!
 //! In shards (ADR 0120, D3), `--shard k/N` judges the k-th of N parts of the
 //! runs ([`shard_runs`]), and every part checks the manifest whole first. A
-//! unit of the parts is every run, recorded or observed, of one model under one
-//! of its configurations: every lane's run of a document is in one part, so the
-//! checkers' runs they ask alike are made once there, as in a judgement whole.
+//! unit of the parts is every run, recorded, observed or of a door, of one
+//! model under one of its configurations: every lane's run of a document is in
+//! one part, so the checkers' runs they ask alike are made once there, as in a
+//! judgement whole.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,6 +144,8 @@ use super::witness;
 use super::FormalError;
 use crate::observed_run::{Observed, ObservedRun};
 use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Said, Step};
+
+pub mod door;
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
 /// header of `schemas/sce-formal-traces.v1.schema.json` repeats.
@@ -186,6 +200,9 @@ pub struct Manifest {
     /// The runs seen from outside (docs/adr/0190).
     #[serde(default)]
     pub observed: Vec<ObservedDecl>,
+    /// The runs of a door's tables of host handles (docs/adr/0111, D3).
+    #[serde(default)]
+    pub doors: Vec<door::DoorDecl>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -913,6 +930,10 @@ pub enum Judged {
     Accepted,
     /// No behaviour explains the step at this place of the run's `steps`.
     RefusedAt(usize),
+    /// A behaviour of the model explains the run up to the step at this place,
+    /// and the state that step leaves breaks `invariant`, an invariant of the
+    /// configuration the run is held to (a door's run, [`door`]).
+    Violated { invariant: String, at: usize },
     /// Judged with the environment that waits, no behaviour explains the step
     /// at this place, and one does where events arrive at any moment: an event
     /// came from outside, or a delayed send came due, before it while the
@@ -933,16 +954,43 @@ pub fn first_unexplained(dot: &str) -> Option<usize> {
         .map(|cursor| cursor.saturating_sub(1))
 }
 
+/// The place of the step whose state broke an invariant, from the behaviour TLC
+/// printed of the violation: the cursor of its last state, which counts the
+/// run's steps from 1 and moves on with each, is two past it.
+pub fn violated_at(output: &str) -> Option<usize> {
+    CURSOR
+        .captures_iter(output)
+        .filter_map(|found| found[1].parse::<usize>().ok())
+        .max()
+        .and_then(|cursor| cursor.checked_sub(2))
+}
+
 /// What TLC's answer to a trace module says of the run.
 pub fn judged(answer: &tlc::Answer) -> Judged {
     match answer.status {
-        tlc::SAFETY if tlc::violated_invariants(&answer.output) == [UNFINISHED] => Judged::Accepted,
-        tlc::SAFETY if tlc::violated_invariants(&answer.output) == [NO_OVERFLOW] => {
-            Judged::NoVerdict(
-                "a behaviour of the run gives a queue more events than the capacity the model \
-                 holds, past which the model is not Appendix D's"
-                    .to_string(),
-            )
+        tlc::SAFETY => {
+            let violated = tlc::violated_invariants(&answer.output);
+            match violated.as_slice() {
+                [only] if only.as_str() == UNFINISHED => Judged::Accepted,
+                [only] if only.as_str() == NO_OVERFLOW => Judged::NoVerdict(
+                    "a behaviour of the run gives a queue more events than the capacity the \
+                     model holds, past which the model is not Appendix D's"
+                        .to_string(),
+                ),
+                [invariant] => match violated_at(&answer.output) {
+                    Some(at) => Judged::Violated {
+                        invariant: invariant.clone(),
+                        at,
+                    },
+                    None => Judged::NoVerdict(format!(
+                        "TLC found {invariant} violated in no state past the run's start"
+                    )),
+                },
+                _ => Judged::NoVerdict(format!(
+                    "TLC answered {}, which judges nothing of a run",
+                    answer.status
+                )),
+            }
         }
         tlc::HOLDS => match answer.graph.as_deref().and_then(first_unexplained) {
             Some(at) => Judged::RefusedAt(at),
@@ -987,34 +1035,81 @@ pub fn under_arrival(waiting: Judged, anytime: Judged) -> Judged {
 /// altered run: a place past the run, a step of another kind, a field the kind
 /// does not say, a value that changes nothing, or one that leaves no run.
 pub fn altered_run(trace_text: &str, altered: &Altered) -> Result<RunTrace, String> {
+    let field = altered.field.as_str();
+    let alteration = Alteration {
+        list: "steps",
+        at: altered.step,
+        kind_key: "kind",
+        kind: &altered.kind,
+        field,
+        value: &altered.value,
+    };
+    altered_in(trace_text, alteration, |kind| {
+        if fields_of(kind).is_some_and(|fields| fields.contains(&field)) {
+            Ok(())
+        } else {
+            Err(format!("a {kind} step does not say `{field}`"))
+        }
+    })
+}
+
+/// One field of one step of a run given another value: the step's place in
+/// the run's list `list` (its `steps`, or its door's `handles`), the key
+/// that names what the step is (`kind`, or `op`) and what the alteration
+/// says it is, the field, and the value it is given.
+struct Alteration<'a> {
+    list: &'a str,
+    at: usize,
+    kind_key: &'a str,
+    kind: &'a str,
+    field: &'a str,
+    value: &'a Value,
+}
+
+/// `trace_text` with `alteration` applied, read back as a run; or why it is
+/// no altered run: a place past the list, a step that is not what the
+/// alteration says, a field `admits` refuses of what the step is, a value
+/// that changes nothing, or one that leaves no run.
+fn altered_in(
+    trace_text: &str,
+    alteration: Alteration<'_>,
+    admits: impl Fn(&str) -> Result<(), String>,
+) -> Result<RunTrace, String> {
+    let Alteration {
+        list,
+        at,
+        kind_key,
+        kind,
+        field,
+        value,
+    } = alteration;
     let mut document: Value =
         serde_json::from_str(trace_text).map_err(|e| format!("not a run trace: {e}"))?;
-    let at = altered.step;
     let Some(step) = document
-        .get_mut("steps")
+        .get_mut(list)
         .and_then(Value::as_array_mut)
         .and_then(|steps| steps.get_mut(at))
     else {
-        return Err(format!("the run has no steps[{at}]"));
+        return Err(format!("the run has no {list}[{at}]"));
     };
-    let kind = step.get("kind").and_then(Value::as_str).unwrap_or_default();
-    if kind != altered.kind {
+    let found = step
+        .get(kind_key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if found != kind {
         return Err(format!(
-            "steps[{at}] is a {kind} step, and the alteration is of a {} step",
-            altered.kind
+            "{list}[{at}] is a {found} step, and the alteration is of a {kind} step"
         ));
     }
-    if !fields_of(kind).is_some_and(|fields| fields.contains(&altered.field.as_str())) {
-        return Err(format!("a {kind} step does not say `{}`", altered.field));
-    }
-    let recorded = step.get(&altered.field).cloned().unwrap_or(Value::Null);
-    if recorded == altered.value || same_set(&altered.field, &recorded, &altered.value) {
+    admits(&found)?;
+    let recorded = step.get(field).cloned().unwrap_or(Value::Null);
+    if recorded == *value || same_set(field, &recorded, value) {
         return Err(format!(
-            "steps[{at}] `{}` is given what the run says: the alteration changes nothing",
-            altered.field
+            "{list}[{at}] `{field}` is given what the run says: the alteration changes nothing"
         ));
     }
-    step[altered.field.as_str()] = altered.value.clone();
+    step[field] = value.clone();
     RunTrace::from_json(&document.to_string())
         .map_err(|e| format!("the altered run is no run: {e}"))
 }
@@ -1158,7 +1253,7 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             "the manifest names {key:?}, which it does not declare: a tool is pinned by the judge (docs/adr/0146, D3)"
         ));
     }
-    if manifest.traces.is_empty() && manifest.observed.is_empty() {
+    if manifest.traces.is_empty() && manifest.observed.is_empty() && manifest.doors.is_empty() {
         problems.push("the manifest declares no run, which judges nothing".to_string());
     }
     problems.extend(super::semantics_problems(dir));
@@ -1282,6 +1377,28 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
         }
         problems.extend(
             observed_problems(dir, decl)
+                .into_iter()
+                .map(|problem| format!("{}: {problem}", decl.trace)),
+        );
+    }
+    // A door's run is declared once under each configuration it is judged
+    // under: holding under one, refused under another that holds the host to
+    // an assumption the run breaks.
+    let mut declared_doors: BTreeSet<(PathBuf, &str)> = BTreeSet::new();
+    for decl in &manifest.doors {
+        let path = beside(dir, &decl.trace);
+        if !declared_doors.insert((path.clone(), decl.config.as_str())) {
+            problems.push(format!(
+                "{}: declared twice under {}",
+                decl.trace, decl.config
+            ));
+        }
+        declared_runs.insert(path.clone());
+        if let Some(parent) = path.parent() {
+            run_dirs.insert(parent.to_path_buf());
+        }
+        problems.extend(
+            door::door_problems(dir, decl)
                 .into_iter()
                 .map(|problem| format!("{}: {problem}", decl.trace)),
         );
@@ -2072,6 +2189,18 @@ fn refused_where_altered(
              so the {what} says less than the judge needs (docs/adr/0115, D4)",
             named(found)
         )),
+        // A behaviour reaches the step altered, and the state it leaves breaks
+        // an invariant the run is held to: the judge refuses the run there.
+        Judged::Violated { at: found, .. } if found == at => None,
+        Judged::Violated {
+            invariant,
+            at: found,
+        } => Some(format!(
+            "breaks {invariant} at {} and is not refused where it was altered: the altered \
+             {what} is explained, so the {what} says less than the judge needs \
+             (docs/adr/0115, D4)",
+            named(found)
+        )),
         Judged::ArrivalUnsettled(found) => Some(format!(
             "refused at {} for an event that came while the machine was not settled, \
              and not for the alteration",
@@ -2103,6 +2232,15 @@ fn refused_as_declared(
         Judged::ArrivalUnsettled(found) => Some(format!(
             "refused at {} for an event that came while the machine was not settled, and not \
              at {} for what was seen there",
+            named(found),
+            named(at)
+        )),
+        Judged::Violated {
+            invariant,
+            at: found,
+        } => Some(format!(
+            "breaks {invariant} at {}, and it is declared to be refused at {}: a behaviour of \
+             the model makes it as far as that",
             named(found),
             named(at)
         )),
@@ -2503,6 +2641,12 @@ fn check_recorded(
             decl.module,
             step_named(&trace, at)
         )),
+        (Judged::Violated { invariant, at }, _) => Some(format!(
+            "the run of the lane {} breaks {invariant} of {} at {}",
+            trace.lane,
+            decl.module,
+            step_named(&trace, at)
+        )),
         (Judged::ArrivalUnsettled(at), _) => Some(format!(
             "the run of the lane {} breaks the assumption {ARRIVAL_SETTLED} of {}: an \
              event came from outside, or a delayed send came due, while the machine was \
@@ -2604,6 +2748,12 @@ fn check_observed(
                     named(at),
                     sent_out(&run, at)
                 )),
+                Judged::Violated { invariant, at } => Some(format!(
+                    "what {} saw breaks {invariant} of {} at {}",
+                    run.observer,
+                    decl.module,
+                    named(at)
+                )),
                 Judged::ArrivalUnsettled(at) => Some(format!(
                     "what {} saw breaks the assumption {ARRIVAL_SETTLED} of {}: an event came \
                      from outside, or a delayed send came due, while the machine was not \
@@ -2661,29 +2811,38 @@ fn unit_of(module: &str, config: &str) -> UnitName {
     (module.to_string(), config.to_string())
 }
 
-/// The model and the configuration of every run `manifest` declares, recorded
-/// and observed, one pair per run in the manifest's order.
-fn runs_declared(manifest: &Manifest) -> impl Iterator<Item = (&str, &str)> {
+/// The model and the configuration of every run `manifest` declares, recorded,
+/// observed and of a door, one triple per run in the manifest's order, with
+/// what the run weighs in a plan of parts ([`shard_runs`]): one for a run
+/// Apalache validates, none for a door's, which TLC alone judges.
+fn runs_declared(manifest: &Manifest) -> impl Iterator<Item = (&str, &str, u64)> {
     let recorded = manifest
         .traces
         .iter()
-        .map(|decl| (decl.module.as_str(), decl.config.as_str()));
+        .map(|decl| (decl.module.as_str(), decl.config.as_str(), 1));
     let observed = manifest
         .observed
         .iter()
-        .map(|decl| (decl.module.as_str(), decl.config.as_str()));
-    recorded.chain(observed)
+        .map(|decl| (decl.module.as_str(), decl.config.as_str(), 1));
+    let doors = manifest
+        .doors
+        .iter()
+        .map(|decl| (decl.module.as_str(), decl.config.as_str(), 0));
+    recorded.chain(observed).chain(doors)
 }
 
-/// Every unit of `manifest` once, each with its weight and the key that orders
-/// units of one weight ([`shard_runs`] says what a unit is and why each weighs
-/// one).
+/// Every unit of `manifest` once, each with its weight, the most any of its
+/// runs weighs, and the key that orders units of one weight ([`shard_runs`]
+/// says what a unit is and what it weighs).
 fn units_of(manifest: &Manifest) -> Vec<(u64, String, UnitName)> {
-    runs_declared(manifest)
-        .map(|(module, config)| unit_of(module, config))
-        .collect::<BTreeSet<UnitName>>()
+    let mut weights: BTreeMap<UnitName, u64> = BTreeMap::new();
+    for (module, config, weight) in runs_declared(manifest) {
+        let unit = weights.entry(unit_of(module, config)).or_default();
+        *unit = (*unit).max(weight);
+    }
+    weights
         .into_iter()
-        .map(|unit| (1, format!("{}/{}", unit.0, unit.1), unit))
+        .map(|(unit, weight)| (weight, format!("{}/{}", unit.0, unit.1), unit))
         .collect()
 }
 
@@ -2691,15 +2850,17 @@ fn units_of(manifest: &Manifest) -> Vec<(u64, String, UnitName)> {
 /// the module of a model and one of its configurations ([`UnitName`]), spread
 /// by [`shards::plan`] as the parts of a models manifest are.
 ///
-/// A unit is every run, recorded or observed, of that model judged under that
-/// configuration, each with its altered runs. The lanes record the same run of
+/// A unit is every run, recorded, observed or of a door, of that model judged
+/// under that configuration, each with its altered runs. The lanes record the same run of
 /// a document, each a declaration of its own, and a judgement makes each run of
 /// a checker once for everything that decides it (`Answers`): a plan that put
 /// the lanes' runs of one document in parts of their own would make the same
 /// runs of TLC and of Apalache once in each. So a part makes them once, as a
-/// judgement whole does. Each unit weighs one: what it costs is Apalache's
-/// validation of the behaviour TLC printed of its run, which follows no count
-/// the manifest records. Measured 2026-12-06 on build machines (Apalache
+/// judgement whole does. A unit of a document weighs one: what it costs is
+/// Apalache's validation of the behaviour TLC printed of its run, which follows
+/// no count the manifest records. A unit of a door's runs alone weighs none:
+/// TLC alone judges them, in a second or two, so they ride in a part beside a
+/// document's and take no part of their own. Measured 2026-12-06 on build machines (Apalache
 /// 0.63.0), one run of a document alone, it took about 400 s for
 /// `W3CTest388`, 530 to 1300 s for `W3CTest570`, 180 to 290 s for
 /// `W3CTest403c`, 93 to 125 s for `StaticOverflow`, 296 to 407 s for
@@ -2730,7 +2891,7 @@ fn shard_shown(
     part: &BTreeSet<UnitName>,
 ) -> String {
     let taken = runs_declared(manifest)
-        .filter(|&(module, config)| part.contains(&unit_of(module, config)))
+        .filter(|&(module, config, _)| part.contains(&unit_of(module, config)))
         .count();
     let declared = runs_declared(manifest).count();
     format!("shard {index} of {count}, {taken} of {declared} run(s)")
@@ -2812,6 +2973,11 @@ pub fn check(
             check_observed(checkers, decl, &shown, report, &mut tally)?;
         }
     }
+    for decl in &manifest.doors {
+        if taken(&decl.module, &decl.config) {
+            door::check_door(checkers, decl, &shown, report, &mut tally)?;
+        }
+    }
     if !tally.failures.is_empty() {
         return Err(FormalError::Verdict {
             manifest: shown,
@@ -2821,7 +2987,8 @@ pub fn check(
     }
     (report.out)(
         "every run is a behaviour of its model, every observed run is made by one or refused \
-         where it is declared to be, and every altered run is refused",
+         where it is declared to be, every door's run is one or refused where it is declared \
+         to be, and every altered run is refused",
     );
     Ok(())
 }
@@ -3791,6 +3958,61 @@ mod tests {
             judged(&answer(255, "", None)),
             Judged::NoVerdict(_)
         ));
+        let broken = "Error: Invariant NoRunAfterDeliveryEnded is violated.\n\
+                      State 1: <Initial predicate>\n/\\ traceCursor = 1\n\
+                      State 2: <TraceNext>\n/\\ traceCursor = 2\n\
+                      State 3: <TraceNext>\n/\\ traceCursor = 3\n";
+        assert_eq!(violated_at(broken), Some(1));
+        assert_eq!(
+            judged(&answer(tlc::SAFETY, broken, None)),
+            Judged::Violated {
+                invariant: "NoRunAfterDeliveryEnded".to_string(),
+                at: 1
+            },
+            "the state the second step left broke it"
+        );
+    }
+
+    /// ADR 0120, D3: a door's runs weigh nothing in a plan of parts. Turns red
+    /// if a unit of a door's runs alone weighs one, or a unit of a document
+    /// that a door's run shares weighs less than one, so a door's runs would
+    /// take a part a document's Apalache validation needs.
+    #[test]
+    fn the_runs_of_a_door_ride_in_a_part_beside_a_documents() {
+        let mut manifest = manifest_in_parts();
+        manifest.doors = serde_json::from_value(json!([
+            {"trace": "traces/H.rust.json", "module": "H", "config": "H.cfg",
+             "sessions": "peer", "subscribers": "subscriber"},
+            {"trace": "traces/H.rust.json", "module": "H", "config": "H_with_drops.cfg",
+             "sessions": "peer", "subscribers": "subscriber", "refused_at": 2},
+            {"trace": "traces/A.rust.json", "module": "A", "config": "A.cfg",
+             "sessions": "peer", "subscribers": "subscriber"},
+        ]))
+        .expect("doors");
+        let weights: BTreeMap<String, u64> = units_of(&manifest)
+            .into_iter()
+            .map(|(weight, key, _)| (key, weight))
+            .collect();
+        assert_eq!(weights["H/H.cfg"], 0);
+        assert_eq!(weights["H/H_with_drops.cfg"], 0);
+        assert_eq!(weights["A/A.cfg"], 1);
+        let parts = shard_runs(&manifest, 4).expect("a plan");
+        let documents: BTreeSet<UnitName> = [
+            unit_of("A", "A.cfg"),
+            unit_of("A", "A_without.cfg"),
+            unit_of("B", "B.cfg"),
+            unit_of("O", "O.cfg"),
+        ]
+        .into_iter()
+        .collect();
+        for part in &parts {
+            assert_eq!(
+                part.iter().filter(|unit| documents.contains(*unit)).count(),
+                1,
+                "{parts:?}"
+            );
+        }
+        assert_eq!(parts.iter().map(Vec::len).sum::<usize>(), 6);
     }
 
     #[test]
@@ -4228,6 +4450,25 @@ mod tests {
         let accepted =
             refused_where_altered(Judged::Accepted, 3, "step", "recorded", &named).expect("wrong");
         assert!(accepted.contains("the recorded one is not"), "{accepted}");
+        let broken = |at: usize| Judged::Violated {
+            invariant: "NoDroppedEnd".to_string(),
+            at,
+        };
+        assert_eq!(
+            refused_where_altered(broken(3), 3, "step", "recorded", &named),
+            None,
+            "a state that breaks an invariant the run is held to refuses it there"
+        );
+        let later = refused_where_altered(broken(4), 3, "step", "recorded", &named).expect("wrong");
+        assert!(
+            later.contains("breaks NoDroppedEnd at observations[4]"),
+            "{later}"
+        );
+        let made = refused_as_declared(broken(1), 1, &named).expect("wrong");
+        assert!(
+            made.contains("a behaviour of the model makes it as far as that"),
+            "{made}"
+        );
     }
 
     /// docs/adr/0190, D4: the model sends nothing out of its session. Turns

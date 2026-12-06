@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-traces.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal traces manifest (wire schema v1)",
-  "description": "What a repository declares of the recorded runs of its code, judged by `sce-codegen formal traces --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D4 and D8). Written by the repository beside the models the runs are of, which are read relative to this file's directory, as the runs are; never emitted by SCE. Each run is a file of the run trace format (`tests/forge/conformance/run_trace.schema.json`) a lane's trace port wrote, and must be a behaviour of the module it names under the constants of the configuration it names. Each altered run gives one field of one step another value and must be refused at that step; every kind of step a run holds has one, and every file of the directory of a declared run is declared. A run declared with `without` and `refused_at` is the same run under a configuration that takes one part of the model out, and must be refused at the step it names (docs/adr/0156, D17). Beside them, `observed` declares runs seen from outside (docs/adr/0190): files of the observed run format (`schemas/sce-observed-run.v1.schema.json`), each of which some behaviour of the module it names must make, or, declared with `refused_at`, no behaviour may make past the observation it names. A manifest declares at least one run of either kind. No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/traces.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a repository declares of the recorded runs of its code, judged by `sce-codegen formal traces --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D4 and D8). Written by the repository beside the models the runs are of, which are read relative to this file's directory, as the runs are; never emitted by SCE. Each run is a file of the run trace format (`tests/forge/conformance/run_trace.schema.json`) a lane's trace port wrote, and must be a behaviour of the module it names under the constants of the configuration it names. Each altered run gives one field of one step another value and must be refused at that step; every kind of step a run holds has one, and every file of the directory of a declared run is declared. A run declared with `without` and `refused_at` is the same run under a configuration that takes one part of the model out, and must be refused at the step it names (docs/adr/0156, D17). Beside them, `observed` declares runs seen from outside (docs/adr/0190): files of the observed run format (`schemas/sce-observed-run.v1.schema.json`), each of which some behaviour of the module it names must make, or, declared with `refused_at`, no behaviour may make past the observation it names. Beside both, `doors` declares runs of a door's tables of host handles (docs/adr/0111, D3): run trace files whose `handles` must be a behaviour of the model of the door they name, each state of it held to the invariants named, or, declared with `refused_at`, no behaviour may make past the step of the door it names. A manifest declares at least one run of some kind. No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/traces.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v"
@@ -17,6 +17,11 @@
     {
       "required": [
         "observed"
+      ]
+    },
+    {
+      "required": [
+        "doors"
       ]
     }
   ],
@@ -38,6 +43,13 @@
       "minItems": 1,
       "items": {
         "$ref": "#/definitions/observedRun"
+      }
+    },
+    "doors": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/door"
       }
     }
   },
@@ -244,6 +256,135 @@
           "type": "integer",
           "minimum": 0,
           "description": "The place, from 0, of the observation no behaviour of the module makes: the run must be refused there, and it takes no altered run."
+        }
+      }
+    },
+    "door": {
+      "type": "object",
+      "required": [
+        "trace",
+        "module",
+        "config",
+        "sessions",
+        "subscribers"
+      ],
+      "if": {
+        "required": [
+          "refused_at"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "altered"
+              ]
+            },
+            {
+              "required": [
+                "invariants"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "altered"
+        ]
+      },
+      "additionalProperties": false,
+      "description": "A run of a door's tables of host handles and the model of the door it is a behaviour of (docs/adr/0111, D3), `docs/formal/HostHandle.tla` or one of its shape: the run's `handles`, each step the action of the model its op names at the entry of its handle, judged by TLC alone. The model's entries are its sessions `1..Cs` and its subscribers `Cs+1..Cs+Cb`, which the configuration gives; the judge writes a handle of the kind `sessions` names at its slot among the sessions and one of the kind `subscribers` names among the subscribers, and holds each step to the generation its entry was last taken at, which the model has none of. Every op of the run that says a field has an altered run. Declared with `refused_at`, the run is no behaviour of the model and must be refused at that step of its door; it takes no altered run and is held to no invariant.",
+      "properties": {
+        "trace": {
+          "type": "string",
+          "pattern": "\\.json$",
+          "description": "The run, a file of the run trace format whose `handles` say its door's steps."
+        },
+        "module": {
+          "$ref": "#/definitions/name",
+          "description": "The model of the door, `<module>.tla` beside the manifest."
+        },
+        "config": {
+          "type": "string",
+          "pattern": "\\.cfg$",
+          "description": "A configuration of that module, whose constants the run is judged under: it gives `Cs` and `Cb`."
+        },
+        "sessions": {
+          "$ref": "#/definitions/name",
+          "description": "The kind of handle, as the document's `<sce:host-handle kind>` names it, whose table is the model's sessions."
+        },
+        "subscribers": {
+          "$ref": "#/definitions/name",
+          "description": "The kind whose table is the model's subscribers, each taken in a handle of the sessions' kind."
+        },
+        "invariants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/name"
+          },
+          "description": "Invariants the configuration lists, each of which every state of the run is held to: a run that breaks one is refused at the step that broke it."
+        },
+        "altered": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/alteredDoor"
+          }
+        },
+        "refused_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The place, from 0, of the step in the run's `handles` no behaviour of the model explains: the run must be refused there."
+        }
+      }
+    },
+    "alteredDoor": {
+      "type": "object",
+      "required": [
+        "step",
+        "op",
+        "field",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "step": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The step's place in the run's `handles`, from 0."
+        },
+        "op": {
+          "enum": [
+            "take",
+            "release",
+            "let-go",
+            "end-delivery",
+            "machine-end",
+            "take-end",
+            "flush",
+            "start-run",
+            "run-refused",
+            "finish-run",
+            "drop"
+          ],
+          "description": "The step's op, which the step at that place must be; `run-end` says no field and is altered in none."
+        },
+        "field": {
+          "enum": [
+            "op",
+            "table",
+            "handle",
+            "scope",
+            "end",
+            "how",
+            "scoped"
+          ],
+          "description": "The field given another value, one the step's op says; or `op`, given another op that says the same fields, as a run started where the step says one was refused."
+        },
+        "value": {
+          "description": "The value it is given, as the run trace format writes that field."
         }
       }
     },

@@ -29,7 +29,9 @@ name: Formal Traces
 # (`shard_runs` in sce-build/src/formal/traces.rs) keep every run of one model
 # under one configuration in one part: eight units today, the six documents,
 # the run of StaticOverflow declared without `AdditionChecked` and the observed
-# runs of ObservedCalls, one job each. In one job the six validations alone
+# runs of ObservedCalls, one job each. The runs of the door of host handles
+# (`doors`), which TLC alone judges in a second or two, weigh nothing in the
+# plan and ride in two of those jobs. In one job the six validations alone
 # come to 46 to 51 minutes at the upper figures above (W3CTest388 took 700 s
 # beside another run), beside the generator's build, past the 45 minutes that
 # job was given.

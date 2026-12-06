@@ -410,6 +410,28 @@ fn the_traces_schema_rejects_what_the_judge_refuses() {
     refused("an arrival no host drives a run in", &|v| {
         v["traces"][0]["arrival"] = serde_json::json!("anytime")
     });
+    refused("a door's run that names no kind of its sessions", &|v| {
+        v["doors"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("sessions");
+    });
+    refused("a door's run with no altered run", &|v| {
+        v["doors"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("altered");
+    });
+    refused(
+        "a door's run declared refused and held to an invariant",
+        &|v| v["doors"][2]["invariants"] = serde_json::json!(["NoDroppedEnd"]),
+    );
+    refused("an alteration of a door's step at the run's end", &|v| {
+        v["doors"][0]["altered"][0]["op"] = serde_json::json!("run-end")
+    });
+    refused("an alteration of a field no step of a door says", &|v| {
+        v["doors"][0]["altered"][0]["field"] = serde_json::json!("after")
+    });
 }
 
 /// A traces manifest that declares a recorded run refused without a part of its

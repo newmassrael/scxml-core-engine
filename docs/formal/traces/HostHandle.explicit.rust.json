@@ -1,0 +1,19 @@
+{
+  "version": 3,
+  "lane": "rust",
+  "steps": [],
+  "handles": [
+    {"after": 0, "op": "take", "table": "peer", "handle": {"slot": 0, "generation": 0}, "scope": null},
+    {"after": 0, "op": "take", "table": "subscriber", "handle": {"slot": 0, "generation": 0}, "scope": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "start-run", "table": "subscriber", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "finish-run", "table": "subscriber", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "end-delivery", "table": "subscriber", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "take-end", "table": "subscriber", "handle": {"slot": 0, "generation": 0}, "end": "delivery-ended", "how": "explicit", "scoped": 0},
+    {"after": 0, "op": "run-refused", "table": "subscriber", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "release", "table": "subscriber", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "take-end", "table": "subscriber", "handle": {"slot": 0, "generation": 0}, "end": "released", "how": "explicit", "scoped": 0},
+    {"after": 0, "op": "release", "table": "peer", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "take-end", "table": "peer", "handle": {"slot": 0, "generation": 0}, "end": "released", "how": "explicit", "scoped": 0},
+    {"after": 0, "op": "run-end"}
+  ]
+}

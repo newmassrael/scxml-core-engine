@@ -618,5 +618,46 @@
       "outside": ["go"],
       "refused_at": 0
     }
+  ],
+  "doors": [
+    {
+      "trace": "traces/HostHandle.explicit.rust.json",
+      "module": "HostHandle",
+      "config": "HostHandle.cfg",
+      "sessions": "peer",
+      "subscribers": "subscriber",
+      "invariants": ["NoRunAfterDeliveryEnded", "NoLostEnd", "EndsOnce", "ScopedEndWithScope", "NoDroppedEnd"],
+      "altered": [
+        {"step": 1, "op": "take", "field": "scope", "value": null},
+        {"step": 2, "op": "start-run", "field": "op", "value": "run-refused"},
+        {"step": 3, "op": "finish-run", "field": "table", "value": "peer"},
+        {"step": 4, "op": "end-delivery", "field": "table", "value": "peer"},
+        {"step": 5, "op": "take-end", "field": "how", "value": "dropped"},
+        {"step": 6, "op": "run-refused", "field": "op", "value": "start-run"},
+        {"step": 7, "op": "release", "field": "op", "value": "let-go"},
+        {"step": 10, "op": "take-end", "field": "scoped", "value": 1}
+      ]
+    },
+    {
+      "trace": "traces/HostHandle.dropped.rust.json",
+      "module": "HostHandle",
+      "config": "HostHandle_with_drops.cfg",
+      "sessions": "peer",
+      "subscribers": "subscriber",
+      "altered": [
+        {"step": 1, "op": "take", "field": "scope", "value": null},
+        {"step": 2, "op": "drop", "field": "op", "value": "let-go"},
+        {"step": 3, "op": "take-end", "field": "scoped", "value": 0},
+        {"step": 4, "op": "let-go", "field": "op", "value": "release"}
+      ]
+    },
+    {
+      "trace": "traces/HostHandle.dropped.rust.json",
+      "module": "HostHandle",
+      "config": "HostHandle.cfg",
+      "sessions": "peer",
+      "subscribers": "subscriber",
+      "refused_at": 2
+    }
   ]
 }

@@ -14,7 +14,7 @@ this file says what is here and how to read it.
 | Progress and what stays possible (D9) | `progress` and `possible` of `models.json` | yes |
 | 3. Theorem for every size (D3) | `inductive` of `models.json`: an inductive invariant per theorem, judged by Apalache at a configuration's parameters | for every length, at fixed sizes, for three theorems; for every size, none (below) |
 | 4. A model generated from a document (D7, D8) | `AppendixD.tla`: Appendix D once, over a document's tables; `W3CTest388.tla`, `W3CTest570.tla`, `W3CTest403c.tla`: three documents of the W3C corpus, and `Door.tla`, a chart that calls a seam (`sce-build/tests/fixtures/formal_seam_call`), written by `sce-codegen model`, each with its flat module (`W3CTest388Flat.tla`, ...), Appendix D evaluated over its tables, written by `sce-codegen model --flat`, the assumptions module the flat module extends (`W3CTest388Assumptions.tla`, ...), written by `sce-codegen model --assumptions`, and each W3C document's timed module (`W3CTest388Timed.tla`, ...), the module with a clock, written by `sce-codegen model --timed` | the semantics, the generator for the constructs these four use, and their models |
-| 5. A run read against a model (D4, D8) | `traces.json`: a run of each of the three W3C documents by the Rust, C11, C++, Go, Kotlin, Python and Swift lanes (`traces/`), each a behaviour of its model, and an altered run per kind of step that must be refused where it was altered; and a run of `documents/observed_calls.scxml` as its host sees it (`observed/`, ADR 0190), the calls it made and the event it was given, which a behaviour of `ObservedCalls` must make, an altered run per kind of observation, and a run in an order no behaviour gives, refused at its first observation; and a run of the scenario of each of three `sce-static` fixtures (`static_overflow`, `static_wrapping_counter`, `static_host_call`) by the same seven lanes, each step's variables and calls of its host with it (ADR 0156, D17), an altered run per kind of step that gives a variable, a call or a row fired a value a lane could have got wrong, and the Rust run of `static_overflow` declared once more without `AdditionChecked`, refused at its second `up` | the Rust, C11, C++, Go, Kotlin, Python and Swift lanes, for three W3C documents and three `sce-static` fixtures |
+| 5. A run read against a model (D4, D8) | `traces.json`: a run of each of the three W3C documents by the Rust, C11, C++, Go, Kotlin, Python and Swift lanes (`traces/`), each a behaviour of its model, and an altered run per kind of step that must be refused where it was altered; and a run of `documents/observed_calls.scxml` as its host sees it (`observed/`, ADR 0190), the calls it made and the event it was given, which a behaviour of `ObservedCalls` must make, an altered run per kind of observation, and a run in an order no behaviour gives, refused at its first observation; and a run of the scenario of each of three `sce-static` fixtures (`static_overflow`, `static_wrapping_counter`, `static_host_call`) by the same seven lanes, each step's variables and calls of its host with it (ADR 0156, D17), an altered run per kind of step that gives a variable, a call or a row fired a value a lane could have got wrong, and the Rust run of `static_overflow` declared once more without `AdditionChecked`, refused at its second `up`; and two runs of the door of host handles of `tests/forge/conformance/link_events/link_events_subscribers.scxml` by the Rust lane (`doors`, ADR 0111 D3), each step of its tables an action of `HostHandle`: one whose host ends each handle by saying so, a behaviour of `HostHandle.cfg` holding its invariants at every step, `NoRunAfterDeliveryEnded` among them, and one whose host drops a session's handle, a behaviour without the assumption `HostEndsExplicitly` and refused at the drop under it | the Rust, C11, C++, Go, Kotlin, Python and Swift lanes, for three W3C documents and three `sce-static` fixtures |
 | 4q. Quantity (ADR 0119) | `quantities.json`: `W3CTest403c.jani`, the second encoding of `W3CTest403c.tla`, a JANI model Storm reads, written by `sce-codegen model --jani` from the same tables; its graph held to TLC's and the recorded runs of the module replayed over it (D4.1, D4.2) | the model and its two checks, for one document; no distribution and no property yet (D3) |
 | 6. A function's contract (D10, D13) | `proofs.json`: the numbers of the `https` client, the Rust engine's drain of its inbox refining `EngineInbox` (ADR 0147, D4), the session store's lease and write rules refining the store's actions of `EventJournal` and its journal's positions refining `EventJournal`'s numbering, horizon and follower, a target's outbound side, the edge's rate limits, what a pool decides of a session's slot under its locks (the admit and its bounds, an inbox's count and when it leaves the table, the key's lease), the comparison of every value against the specification it includes (ADR 0165, C0), the arithmetic of decimals against the specification of a decimal and that comparison (ADR 0162, D13: T1, T2, T3), the viewer's rules of a view's reference evaluator with T1 (ADR 0151, D7; below), and the searches of the graph statements against the specification of a graph and of a least fixed point (ADR 0165, C1, C2, C8), by Verus | yes, for twelve modules |
 
@@ -528,12 +528,14 @@ altered run and no `symbolic`, and one with no holding run beside it is refused 
 refusal would show nothing the part does.
 
 `--shard k/N` judges the k-th of N parts of the runs (ADR 0120, D3, by the plan of `formal models --shard`), after the
-declaration of the whole manifest. A unit of the parts is every run, recorded or observed, of one model under one
-of its configurations, each weighing one: the seven lanes' runs of a document ask the checkers the same runs, which one
-judgement makes once, so a part holds every lane's run of its document and Apalache validates it once there (ADR 0156,
-"Decided in order step 2a (D17)", item 17). Apalache's validation is the judgement's time, up to about 1300 s for
-`W3CTest570`, so the gate `formal-traces` runs in one job of `formal-traces.yml` per unit, eight today, and gives the
-judge 14000 megabytes, an Apalache heap of 8400.
+declaration of the whole manifest. A unit of the parts is every run, recorded, observed or of a door, of one model
+under one of its configurations. A unit of a document weighs one: the seven lanes' runs of a document ask the
+checkers the same runs, which one judgement makes once, so a part holds every lane's run of its document and Apalache
+validates it once there (ADR 0156, "Decided in order step 2a (D17)", item 17). A unit of a door's runs alone weighs
+none, since TLC alone judges them in a second or two, and rides in a part beside a document's. Apalache's validation
+is the judgement's time, up to about 1300 s for `W3CTest570`, so the gate `formal-traces` runs in one job of
+`formal-traces.yml` per unit of a document, eight today, and gives the judge 14000 megabytes, an Apalache heap of
+8400.
 
 A run seen from outside is `traces.json`'s `observed` (ADR 0190): a file of the observed run format
 (`schemas/sce-observed-run.v1.schema.json`, `sce-build/src/observed_run.rs`) that states only what was seen at the
@@ -551,6 +553,23 @@ behaviour says, and a time under a configuration that gives the model no clock (
 `formal/declaration`; under one that does, the module is the document's timed module, and an observation's time is
 taken at the tick it falls in. Every kind of observation a run holds has an altered run, refused at the observation
 altered, and a run declared with `refused_at` must be refused at that observation and takes none.
+
+A run of a door's tables of host handles is `traces.json`'s `doors` (ADR 0111, D3, as amended 2026-12-06): a file of
+the run trace format whose `handles` say each step the door's tables took, which a lane's contract observer told its
+run's trace (the Rust lane's `Tracing`). The judge (`sce-build/src/formal/traces/door.rs`) writes each as the action of
+`HostHandle` its op names, at the entry of its handle: the declaration names which of the run's kinds is the model's
+sessions and which its subscribers, a handle's slot is its entry among them, and the configuration's `Cs` and `Cb`
+bound both. A `take` is held to the session it names, a `take-end` and a `flush` to the end at the head of the inbox
+or of the entry, a `run-refused` to a state where `StartRun` is not enabled, and `run-end` is `RunEnd`. The model has
+no generations, so the judge holds each step to the generation its entry was last taken at itself, and a step it cannot
+write as the model's refuses the run there with no checker. TLC alone judges the trace module, each of its states held
+to the invariants the declaration names (`NoRunAfterDeliveryEnded` among them for `HostHandle.cfg`), so a run that
+breaks one is refused at the step that broke it. Every op of a run that says a field has an altered run, a field given
+another value or the op another that says the same fields (an output started where the run says it was refused), each
+refused at the step altered. A door's run may be declared with `refused_at`, no behaviour of the model past that step:
+the run whose host dropped a handle is a behaviour under `HostHandle_with_drops.cfg` and refused at its drop under
+`HostHandle.cfg`, whose assumption `HostEndsExplicitly` lets no behaviour drop one. A step's `after`, its place
+among the machine's steps, is no state of the door's model, and the judge reads none.
 
 The events that may come from outside a generated document's model are its `Outside`, a set of event values, each
 the variant tagged by its name (`Variant("Ev_session_2eopen", UNIT)`, the name's bytes kept where they are a letter or

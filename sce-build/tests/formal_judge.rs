@@ -246,22 +246,33 @@ const TRACES_LANE_PARTS: usize = 8;
 /// manifest in (ADR 0120, D3; `SCE_FORMAL_TRACES_SHARD`): every run of one
 /// model under one configuration, each lane's run of a document among them,
 /// in one part, and every such unit in one part and no other. Turns red if a
-/// plan loses a unit or places one twice, or if the manifest gains a model or
-/// a configuration the lane's parts cannot give a part of its own: an
+/// plan loses a unit or places one twice, or if the manifest gains a document's
+/// model or configuration the lane's parts cannot give a part of its own: an
 /// Apalache validation of a document takes up to 1300 s (docs/adr/0156, item
-/// 16), and the matrix of `formal-traces.yml` is to grow with it.
+/// 16), and the matrix of `formal-traces.yml` is to grow with it. A door's
+/// runs, which TLC alone judges, ride in a part beside a document's.
 #[test]
 fn the_parts_of_this_repositorys_traces_manifest_hold_every_run_once() {
     let manifest = repo_root().join("docs/formal/traces.json");
     let text = std::fs::read_to_string(&manifest).expect("the traces manifest");
     let parsed = sce_build::formal::traces::parse(&text).expect("a manifest");
-    let every: std::collections::BTreeSet<(String, String)> = parsed
+    let documents: std::collections::BTreeSet<(String, String)> = parsed
         .traces
         .iter()
         .map(|decl| (decl.module.clone(), decl.config.clone()))
         .chain(
             parsed
                 .observed
+                .iter()
+                .map(|decl| (decl.module.clone(), decl.config.clone())),
+        )
+        .collect();
+    let every: std::collections::BTreeSet<(String, String)> = documents
+        .iter()
+        .cloned()
+        .chain(
+            parsed
+                .doors
                 .iter()
                 .map(|decl| (decl.module.clone(), decl.config.clone())),
         )
@@ -276,7 +287,8 @@ fn the_parts_of_this_repositorys_traces_manifest_hold_every_run_once() {
     }
     let lane = sce_build::formal::traces::shard_runs(&parsed, TRACES_LANE_PARTS).expect("a plan");
     assert!(
-        lane.iter().all(|part| part.len() <= 1),
+        lane.iter()
+            .all(|part| part.iter().filter(|unit| documents.contains(*unit)).count() <= 1),
         "a part of formal-traces.yml holds two documents' runs: {lane:?}"
     );
 }
