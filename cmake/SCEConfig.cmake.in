@@ -27,6 +27,7 @@
 # ─── Provided CMake functions ──────────────────────────────────────────────
 #   sce_add_state_machine()            — Generate SM header from one SCXML
 #   sce_add_state_machines_from_dir()  — Generate from every SCXML in a dir
+#   sce_add_forge()                    — Generate the code of forge documents
 #   sce_add_algorithm()                — Generate the header of a forge algorithm
 #   sce_create_state_machine_library() — Standalone reusable SM library
 #
@@ -216,6 +217,9 @@ else()
     endfunction()
     function(sce_add_state_machines_from_dir)
         _sce_codegen_missing_stub("sce_add_state_machines_from_dir")
+    endfunction()
+    function(sce_add_forge)
+        _sce_codegen_missing_stub("sce_add_forge")
     endfunction()
     function(sce_add_algorithm)
         _sce_codegen_missing_stub("sce_add_algorithm")

@@ -11,6 +11,7 @@
 # Usage:
 #   sce_add_state_machine(TARGET my_app SCXML_FILE state.scxml)
 #   sce_add_state_machines_from_dir(TARGET my_app SCXML_DIR scxml/)
+#   sce_add_forge(TARGET my_app DOCUMENTS clamp.scxml LANGUAGE cpp)
 #   target_link_libraries(my_app PRIVATE SCE::sce_base)
 #
 # What the generated C++ compiles against: the target links one SCE tier,
@@ -385,9 +386,109 @@ function(sce_add_state_machine)
 endfunction()
 
 #[=============================================================================[
+sce_add_forge(TARGET target DOCUMENTS file.scxml... LANGUAGE c11|cpp [OUTPUT_DIR dir] [WITH_IMPORTS])
+
+Generates the code of forge documents (an algorithm, an event schema, an enum,
+a codec, a template ...) and adds it to target.
+
+A forge document is one of its own kind, which a statechart or another forge
+document imports and does not generate: it is generated once however many
+documents import it. A C or C++ target compiles every header and C source each
+generation writes, and finds them on its include path.
+
+Arguments:
+  TARGET      - CMake target the code is added to (required)
+  DOCUMENTS   - The forge documents, each a path or a library name such as
+                sce:std/sync/sync_failure.scxml (required)
+  LANGUAGE    - c11 or cpp (required): a C or C++ target compiles what is
+                written here, and the build of another language compiles its
+                own (Rust through sce-codegen-build)
+  OUTPUT_DIR  - Output directory (optional, defaults to the one
+                sce_add_state_machine uses, so a machine finds what it imports)
+  WITH_IMPORTS - Generate every document DOCUMENTS import as well, each as it
+                is generated alone, in one run (`sce-codegen generate
+                --with-imports`). Without it, each document is a generation of
+                its own and what it imports is left to another call.
+
+The files are the generator's to name, and its plan names them when the build
+is configured: the call names documents, never files.
+
+Example:
+  sce_add_state_machine(TARGET my_app SCXML_FILE thermostat.scxml)
+  sce_add_forge(TARGET my_app DOCUMENTS clamp.scxml reading.scxml LANGUAGE cpp)
+#]=============================================================================]
+function(sce_add_forge)
+    cmake_parse_arguments(SCE "WITH_IMPORTS" "TARGET;LANGUAGE;OUTPUT_DIR" "DOCUMENTS" ${ARGN})
+
+    if(SCE_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR
+            "sce_add_forge: unexpected argument(s): ${SCE_UNPARSED_ARGUMENTS}")
+    endif()
+    foreach(_sce_required TARGET DOCUMENTS LANGUAGE)
+        if(NOT SCE_${_sce_required})
+            message(FATAL_ERROR "sce_add_forge: ${_sce_required} is required")
+        endif()
+    endforeach()
+    if(NOT SCE_LANGUAGE STREQUAL "c11" AND NOT SCE_LANGUAGE STREQUAL "cpp")
+        message(FATAL_ERROR
+            "sce_add_forge: LANGUAGE ${SCE_LANGUAGE} is not compiled by a CMake target; "
+            "it generates c11 or cpp, and another language's build generates its own")
+    endif()
+    if(NOT TARGET ${SCE_TARGET})
+        message(FATAL_ERROR "sce_add_forge: TARGET '${SCE_TARGET}' does not exist")
+    endif()
+    if(NOT SCE_OUTPUT_DIR)
+        set(SCE_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    endif()
+
+    set(_SCE_FORGE_DOCUMENTS "")
+    foreach(_sce_file IN LISTS SCE_DOCUMENTS)
+        _sce_codegen_document(_SCE_FORGE_ONE "${_sce_file}" sce_add_forge)
+        list(APPEND _SCE_FORGE_DOCUMENTS "${_SCE_FORGE_ONE}")
+    endforeach()
+
+    file(MAKE_DIRECTORY "${SCE_OUTPUT_DIR}")
+    _sce_codegen_consumer_claim(_SCE_CLAIM "${SCE_OUTPUT_DIR}")
+    if(SCE_WITH_IMPORTS)
+        # One run for the set: each document it names or reaches is generated
+        # as it is alone, and the run's plan names every file of them.
+        list(GET SCE_DOCUMENTS 0 _SCE_FIRST)
+        get_filename_component(_SCE_FORGE_NAME "${_SCE_FIRST}" NAME_WE)
+        string(JOIN " " _SCE_NAMED ${SCE_DOCUMENTS})
+        sce_codegen_generation(_SCE_FORGE
+            DOCUMENTS ${_SCE_FORGE_DOCUMENTS}
+            WITH_IMPORTS
+            OUTPUT_DIR "${SCE_OUTPUT_DIR}"
+            LANGUAGE "${SCE_LANGUAGE}"
+            CLAIM "${_SCE_CLAIM}"
+            COMMENT "SCE: Generating ${_SCE_NAMED} and what they import (${SCE_LANGUAGE})")
+        _sce_codegen_add_generation(${SCE_TARGET} _SCE_FORGE "${SCE_LANGUAGE}"
+            "${SCE_OUTPUT_DIR}" "${_SCE_FORGE_NAME}")
+        message(STATUS
+            "SCE: Added ${_SCE_NAMED} and what they import (${SCE_LANGUAGE}) to target "
+            "'${SCE_TARGET}'")
+        return()
+    endif()
+    foreach(_SCE_FORGE_DOCUMENT IN LISTS _SCE_FORGE_DOCUMENTS)
+        get_filename_component(_SCE_FORGE_NAME "${_SCE_FORGE_DOCUMENT}" NAME_WE)
+        sce_codegen_generation(_SCE_FORGE
+            DOCUMENT "${_SCE_FORGE_DOCUMENT}"
+            OUTPUT_DIR "${SCE_OUTPUT_DIR}"
+            LANGUAGE "${SCE_LANGUAGE}"
+            CLAIM "${_SCE_CLAIM}"
+            COMMENT "SCE: Generating ${_SCE_FORGE_NAME} (${SCE_LANGUAGE}) from ${_SCE_FORGE_DOCUMENT}")
+        _sce_codegen_add_generation(${SCE_TARGET} _SCE_FORGE "${SCE_LANGUAGE}"
+            "${SCE_OUTPUT_DIR}" "${_SCE_FORGE_NAME}")
+        message(STATUS
+            "SCE: Added '${_SCE_FORGE_NAME}' (${SCE_LANGUAGE}) to target '${SCE_TARGET}'")
+    endforeach()
+endfunction()
+
+#[=============================================================================[
 sce_add_algorithm(TARGET target SCXML_FILE file.scxml [OUTPUT_DIR dir])
 
-Generates the C++ header of a forge algorithm and adds it to target.
+Generates the C++ header of a forge algorithm and adds it to target: the
+sce_add_forge of one document in cpp, which it calls.
 
 A statechart that calls an imported algorithm (datamodel="sce-static")
 includes the header its own generation names, and does not generate it: the
@@ -428,28 +529,13 @@ function(sce_add_algorithm)
             message(FATAL_ERROR "sce_add_algorithm: ${_sce_required} is required")
         endif()
     endforeach()
-    if(NOT TARGET ${SCE_TARGET})
-        message(FATAL_ERROR "sce_add_algorithm: TARGET '${SCE_TARGET}' does not exist")
+    set(_SCE_OUTPUT_DIR "")
+    if(SCE_OUTPUT_DIR)
+        set(_SCE_OUTPUT_DIR OUTPUT_DIR "${SCE_OUTPUT_DIR}")
     endif()
-    if(NOT SCE_OUTPUT_DIR)
-        set(SCE_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
-    endif()
-
-    get_filename_component(_SCE_ALGORITHM_NAME "${SCE_SCXML_FILE}" NAME_WE)
-    _sce_codegen_document(_SCE_ALGORITHM_DOCUMENT "${SCE_SCXML_FILE}" sce_add_algorithm)
-
-    file(MAKE_DIRECTORY "${SCE_OUTPUT_DIR}")
-    _sce_codegen_consumer_claim(_SCE_CLAIM "${SCE_OUTPUT_DIR}")
-    sce_codegen_generation(_SCE_ALGORITHM
-        DOCUMENT "${_SCE_ALGORITHM_DOCUMENT}"
-        OUTPUT_DIR "${SCE_OUTPUT_DIR}"
-        LANGUAGE cpp
-        CLAIM "${_SCE_CLAIM}"
-        COMMENT "SCE: Generating algorithm ${_SCE_ALGORITHM_NAME} from ${SCE_SCXML_FILE}")
-    _sce_codegen_add_generation(${SCE_TARGET} _SCE_ALGORITHM cpp
-        "${SCE_OUTPUT_DIR}" "${_SCE_ALGORITHM_NAME}")
-
-    message(STATUS "SCE: Added algorithm '${_SCE_ALGORITHM_NAME}' to target '${SCE_TARGET}'")
+    # One forge document in C++, which is all this function ever generated.
+    sce_add_forge(TARGET ${SCE_TARGET} DOCUMENTS "${SCE_SCXML_FILE}" LANGUAGE cpp
+        ${_SCE_OUTPUT_DIR})
 endfunction()
 
 #[=============================================================================[

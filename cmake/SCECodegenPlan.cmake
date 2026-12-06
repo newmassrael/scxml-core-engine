@@ -145,7 +145,11 @@
 # (`generate-conformance`, MANIFEST). The generator answers `--plan` for each,
 # writes a depfile for each, and lists what each plan read. A set's or a
 # harness's step produces the first file its plan names, as a forge
-# document's does, and the rest are its byproducts.
+# document's does, and the rest are its byproducts. A set named WITH_IMPORTS
+# is not compiled together: each of its documents, and every document they
+# import, is generated as `generate` generates it alone, by one run
+# (`generate --with-imports`), which is how `sce_add_forge` declares the
+# forge documents a consumer names with what they import.
 #
 # ── Who includes this ───────────────────────────────────────────────────
 #
@@ -279,15 +283,19 @@ endfunction()
 #   exactly one of
 #     DOCUMENT  <document>      `generate <document>`
 #     DOCUMENTS <document>...   `orchestrate --document <document>...`, a set
-#                               compiled together
+#                               compiled together; with WITH_IMPORTS,
+#                               `generate --with-imports <document>...`, each
+#                               document and every one it imports generated
+#                               as it is alone
 #     MANIFEST  <catalog>       `generate-conformance --manifest <catalog>`, a
 #                               conformance harness
 #   and whether that command formats what it writes (`--no-format`,
 #   `--format-style`): a harness is C or C++ as its templates write it. The
 #   options of one document's generation alone (STEM, CHILDREN_HELD_IN,
 #   CHILD_GENERATIONS) are refused with the other two, which have no child to
-#   hold, and an input root with a harness, whose source set is its catalog's.
-#   CALLER names the call in a refusal.
+#   hold, an input root with a harness, whose source set is its catalog's, and
+#   WITH_IMPORTS with anything but DOCUMENTS. CALLER names the call in a
+#   refusal.
 function(_sce_codegen_plan_run RUN_VAR FORMATS_VAR PARSED CALLER)
     set(_FORMS "")
     foreach(_FORM DOCUMENT DOCUMENTS MANIFEST)
@@ -301,6 +309,12 @@ function(_sce_codegen_plan_run RUN_VAR FORMATS_VAR PARSED CALLER)
             "${CALLER}: a generation reads one DOCUMENT, a set of DOCUMENTS or the MANIFEST "
             "of a harness, exactly one of them (given: ${_FORMS})")
     endif()
+    if(${PARSED}_WITH_IMPORTS AND NOT _FORMS STREQUAL "DOCUMENTS")
+        message(FATAL_ERROR
+            "${CALLER}: WITH_IMPORTS generates a set of DOCUMENTS with every document "
+            "they import (`generate --with-imports`); name even one document with "
+            "DOCUMENTS (given: ${_FORMS})")
+    endif()
     set(_FORMATS TRUE)
     if(_FORMS STREQUAL "DOCUMENT")
         set(_RUN generate "${${PARSED}_DOCUMENT}")
@@ -312,7 +326,12 @@ function(_sce_codegen_plan_run RUN_VAR FORMATS_VAR PARSED CALLER)
                     "and a harness name their files themselves and start no child")
             endif()
         endforeach()
-        if(_FORMS STREQUAL "DOCUMENTS")
+        if(_FORMS STREQUAL "DOCUMENTS" AND ${PARSED}_WITH_IMPORTS)
+            set(_RUN generate --with-imports)
+            foreach(_MEMBER IN LISTS ${PARSED}_DOCUMENTS)
+                list(APPEND _RUN "${_MEMBER}")
+            endforeach()
+        elseif(_FORMS STREQUAL "DOCUMENTS")
             set(_RUN orchestrate)
             foreach(_MEMBER IN LISTS ${PARSED}_DOCUMENTS)
                 list(APPEND _RUN --document "${_MEMBER}")
@@ -689,6 +708,7 @@ endfunction()
 # sce_codegen_plan_request(
 #     STEM <stem> DOCUMENT <document> | DOCUMENTS <document>... | MANIFEST <catalog>
 #     OUTPUT_DIR <dir> LANGUAGE <language>
+#     [WITH_IMPORTS]
 #     [INPUT_ROOT <dir>]
 #     [CHILDREN_HELD_IN <dir>]
 #     [CHILD_GENERATIONS]
@@ -704,7 +724,7 @@ endfunction()
 #   request. The answer is read by `sce_codegen_plan` as any kept answer is,
 #   so a request asked ahead that the plan does not match only costs a plan.
 function(sce_codegen_plan_request)
-    cmake_parse_arguments(PARSE_ARGV 0 _SCR "CHILD_GENERATIONS"
+    cmake_parse_arguments(PARSE_ARGV 0 _SCR "CHILD_GENERATIONS;WITH_IMPORTS"
         "STEM;DOCUMENT;MANIFEST;OUTPUT_DIR;LANGUAGE;INPUT_ROOT;CHILDREN_HELD_IN;CLAIM"
         "DOCUMENTS;ARGS")
     if(_SCR_UNPARSED_ARGUMENTS)
@@ -827,6 +847,7 @@ endfunction()
 # sce_codegen_plan(<PREFIX>
 #     STEM <stem> DOCUMENT <document> | DOCUMENTS <document>... | MANIFEST <catalog>
 #     OUTPUT_DIR <dir> LANGUAGE <language>
+#     [WITH_IMPORTS]
 #     [INPUT_ROOT <dir>]
 #     [CHILDREN_HELD_IN <dir>]
 #     [CHILD_GENERATIONS]
@@ -849,6 +870,11 @@ endfunction()
 #   DOCUMENTS   A document set compiled together (`orchestrate`), each a
 #               document on disk or a library name. The step produces the
 #               first file the plan names.
+#   WITH_IMPORTS
+#               Generate DOCUMENTS, and every document they import, each as
+#               `generate` generates it alone (`generate --with-imports`),
+#               rather than compile them together: one run, one depfile, its
+#               step producing the first file the plan names, as a set's.
 #   MANIFEST    A forge fixture catalog, whose conformance harness
 #               (`generate-conformance`) is the one file the step produces.
 #   OUTPUT_DIR  Where the run writes. Every file of the answer has to land
@@ -909,6 +935,7 @@ endfunction()
 #   Sets, in the caller's scope:
 #     <PREFIX>_RUN            the command the run is and what it reads:
 #                             `generate <document>`, `orchestrate --document
+#                             <document>...`, `generate --with-imports
 #                             <document>...` or `generate-conformance
 #                             --manifest <catalog>`; for a plan FROM another,
 #                             `generate` and the child document
@@ -994,7 +1021,7 @@ endfunction()
 # one directory writes it, to the one name, so no command can own it: two
 # commands declaring one file as an output is an error of its own.
 function(sce_codegen_plan PREFIX)
-    cmake_parse_arguments(PARSE_ARGV 1 _SCP "CHILD_GENERATIONS"
+    cmake_parse_arguments(PARSE_ARGV 1 _SCP "CHILD_GENERATIONS;WITH_IMPORTS"
         "STEM;DOCUMENT;MANIFEST;OUTPUT_DIR;LANGUAGE;INPUT_ROOT;CHILDREN_HELD_IN;CLAIM;FROM;CHILD"
         "DOCUMENTS;ARGS")
     if(_SCP_UNPARSED_ARGUMENTS)
@@ -1031,6 +1058,11 @@ function(sce_codegen_plan PREFIX)
             message(FATAL_ERROR
                 "sce_codegen_plan(${PREFIX} FROM ${_SCP_FROM}): CHILD_GENERATIONS is the "
                 "plan's to state; its generations are its own to declare")
+        endif()
+        if(_SCP_WITH_IMPORTS)
+            message(FATAL_ERROR
+                "sce_codegen_plan(${PREFIX} FROM ${_SCP_FROM}): WITH_IMPORTS names a set, "
+                "and a child's generation is one document's")
         endif()
         if("${_SCP_CHILD}" STREQUAL "")
             message(FATAL_ERROR "sce_codegen_plan(${PREFIX} FROM ${_SCP_FROM}): CHILD is required")
@@ -1523,6 +1555,9 @@ function(_sce_codegen_generation_plan_options VAR PARSED CALLER)
     if(${PARSED}_CHILD_GENERATIONS)
         list(APPEND _OPTIONS CHILD_GENERATIONS)
     endif()
+    if(${PARSED}_WITH_IMPORTS)
+        list(APPEND _OPTIONS WITH_IMPORTS)
+    endif()
     foreach(_PASSED INPUT_ROOT CHILDREN_HELD_IN CLAIM)
         if(NOT "${${PARSED}_${_PASSED}}" STREQUAL "")
             list(APPEND _OPTIONS ${_PASSED} "${${PARSED}_${_PASSED}}")
@@ -1539,6 +1574,7 @@ endfunction()
 # sce_codegen_generation(<PREFIX>
 #     DOCUMENT <document> | DOCUMENTS <document>... | MANIFEST <catalog>
 #     OUTPUT_DIR <dir> LANGUAGE <language>
+#     [WITH_IMPORTS]
 #     [STEM <stem>]
 #     [DEPLOY <deploy.yaml>]
 #     [INPUT_ROOT <dir>]
@@ -1550,8 +1586,10 @@ endfunction()
 #
 #   One generation into OUTPUT_DIR, declared from its plan: of DOCUMENT
 #   (`generate`), of the document set DOCUMENTS compiled together
-#   (`orchestrate`), or of the conformance harness of the fixture catalog
-#   MANIFEST (`generate-conformance`). The command that runs it is declared
+#   (`orchestrate`) or, WITH_IMPORTS, generated with every document it
+#   imports (`generate --with-imports`), or of the conformance harness of the
+#   fixture catalog MANIFEST (`generate-conformance`). The command that runs
+#   it is declared
 #   with exactly the files the plan names as its OUTPUT and BYPRODUCTS, the
 #   depfile it asks the generator for as its DEPFILE, and what it reads before
 #   that depfile exists (the documents or the catalog, the deploy, the staged
@@ -1602,7 +1640,7 @@ endfunction()
 #                        target that has to wait for it lists as sources it
 #                        does not compile
 function(sce_codegen_generation PREFIX)
-    cmake_parse_arguments(PARSE_ARGV 1 _SCGA "CHILD_GENERATIONS"
+    cmake_parse_arguments(PARSE_ARGV 1 _SCGA "CHILD_GENERATIONS;WITH_IMPORTS"
         "STEM;DOCUMENT;MANIFEST;OUTPUT_DIR;LANGUAGE;DEPLOY;INPUT_ROOT;CHILDREN_HELD_IN;CLAIM;COMMENT"
         "DOCUMENTS;ARGS")
     if(_SCGA_UNPARSED_ARGUMENTS)
