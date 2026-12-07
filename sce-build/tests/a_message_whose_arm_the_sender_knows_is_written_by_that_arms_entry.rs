@@ -285,7 +285,7 @@ fn a_codec_with_a_variant_presents_its_fields_beside_the_arm_in_a_trait_of_their
 /// the arm's body as `body`, and are generic over nothing but the sink; the
 /// default arm's take the tag it holds. A codec a parent sets a flag of has the
 /// entry's `_in` form, and the writer and the count are hidden as
-/// `write_printed` and `count_printed` are.
+/// `write_printed` is.
 ///
 /// Turns red where `arm_entry` of `rust_source.rs` prints another signature.
 #[test]

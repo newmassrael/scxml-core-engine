@@ -8,7 +8,9 @@
    matches. Trunk lands on plain (non-variant, non-TLV-chain, non-
    parent-flags, non-repeat, non-present-if) codecs only — those
    shapes reject upstream in `render_codec_test_vector_sidecar` so
-   authors get a precise gate error rather than a broken sidecar. #}
+   authors get a precise gate error rather than a broken sidecar.
+   Each row also holds the codec's computed size to the bytes its
+   encode wrote (docs/adr/0200). #}
 
 // SCE Forge: Auto-generated codec test-vector sidecar (RFC §synth-5-B)
 // Companion to {{ name }}.rs — do not edit; regenerate from the source SCXML.
@@ -32,6 +34,17 @@ fn test_vector_{{ name }}_l{{ tv.source_line }}() {
         encoded.as_slice(), expected,
         "<sce:test-vector> at SCXML L{{ tv.source_line }}: encode produced {:?}, expected {:?}",
         encoded, expected
+    );
+{% if encode_may_fail %}
+    let sized = {{ name_pascal }}Wire::size_of(&actual)
+        .expect("<sce:test-vector> at SCXML L{{ tv.source_line }}: size_of refused the value");
+{% else %}
+    let sized = {{ name_pascal }}Wire::size_of(&actual);
+{% endif %}
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L{{ tv.source_line }}: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
     );
     let mut cursor = SceCursor::new(expected);
     let decoded = {{ name_pascal }}::decode(&mut cursor)

@@ -12817,6 +12817,28 @@ as the field counts, the header among them (`length-counts="frame"`).
   `validation/attribute-rule-violated`; an outbound row of another codec, or a
   headroom, is `generate/invalid-config`.
 
+---
+
+### §2.27 A codec's size, found without writing it — `size_of` (ADR 0200)
+
+A positional codec has a size: the bytes its encode writes for a value, found
+from the widths of its fields without writing them, and the refusal its encode
+would make. It is no attribute of the document; every positional codec has it
+on the backends that print it.
+
+- **Accepted** on the Rust backend: `{Codec}Wire::size_of(src)` of every
+  printed codec, the sum its write's own program adds (a VLE by the runtime's
+  one `vle_width`, a codec the value holds by its own `size_of`), a constant
+  where every width is fixed. A parent's encoded length, the encode's guard,
+  an arm's `count_{arm}` and `measure` run it. A codec the build writes by its
+  table counts its table's write; a CBOR or content-line codec counts its
+  write (ADR 0200, D5).
+- **Absent by name** on every other backend: C11, C++, Go, Kotlin, Python and
+  Swift print no `size_of`, and their encodes count as they did. A consumer
+  of one of them that needs a frame's size before writing it writes into its
+  runtime's counting sink.
+- **Validation**: none; nothing a document states is refused on its account.
+
 ## Appendix — `DiagnosticCode` index (686 codes)
 
 This appendix is the **drift-guarded coverage target** for the

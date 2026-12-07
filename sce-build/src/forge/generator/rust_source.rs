@@ -1749,6 +1749,7 @@ pub(super) fn measure_impl(
         lt,
         trait_name,
         ("encode_form", "Self::write_source"),
+        None,
         inline_encode,
         may_fail,
     )
@@ -1757,12 +1758,16 @@ pub(super) fn measure_impl(
 /// [`measure_impl`] of a codec whose encode is `entry` and whose write
 /// without its guard is the function `write`, called with the source and
 /// the sink: a positional codec's is the write of its form
-/// (docs/adr/0180, D5).
+/// (docs/adr/0180, D5). `size`, where there is one, is the function that
+/// answers the size of the frame for the source without writing it
+/// (docs/adr/0200), which `measure` then runs in place of the write into a
+/// sink that counts.
 fn measure_impl_of(
     name: &str,
     lt: &str,
     trait_name: &str,
     (entry, write): (&str, &str),
+    size: Option<&str>,
     inline_encode: bool,
     may_fail: bool,
 ) -> String {
@@ -1796,6 +1801,22 @@ fn measure_impl_of(
     } else {
         ("E", "K::Error")
     };
+    let size_choice = match size {
+        Some(size) => {
+            let answer = if may_fail {
+                format!("{size}(src)")
+            } else {
+                format!("Ok({size}(src))")
+            };
+            format!(
+                "\n\x20   #[inline]\n\
+                 \x20   fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {{\n\
+                 \x20       {answer}\n\
+                 \x20   }}\n"
+            )
+        }
+        None => String::new(),
+    };
     let measure = if may_fail {
         format!(
             "\x20   /// The size of the frame [`Self::{entry}`] writes for `src`, found\n\
@@ -1827,6 +1848,7 @@ fn measure_impl_of(
          \x20       {write}(src, w)\n\
          \x20   }}\n\
          {window_choice}\
+         {size_choice}\
          }}\n\n\
          #[allow(dead_code)]\n\
          impl{lt} {name}{lt} {{\n\
@@ -1976,6 +1998,11 @@ struct Plan<'a> {
     /// is set read the tag it is handed (its parameter `tag`), so that one
     /// that writes no tag of its own still takes it.
     fixed_tag_read: Cell<bool>,
+    /// While the size of the codec is printed (`size_of`, docs/adr/0200): each
+    /// write is then the width it adds to `_n`, and each codec the value holds
+    /// is its own `size_of`, so the size is the sum of the fields' widths and
+    /// no write is run to find it.
+    sizing: Cell<bool>,
 }
 
 /// Whether `m` has a source interface, given whether each codec it imports has
@@ -2328,6 +2355,36 @@ fn arm_condition(group: &GateGroup, values: &[bool]) -> String {
         .join(" and ")
 }
 
+/// `lines` of a size (docs/adr/0200) with the widths that stand next to each
+/// other in one block added into one: the `_n += 1;` of each byte of a fixed
+/// field is one `_n += 4;`. A line of another indent, or any other statement,
+/// stands between two blocks or two statements, and keeps them apart.
+fn merge_widths(lines: Vec<String>) -> Vec<String> {
+    let width = |line: &str| -> Option<(usize, u64)> {
+        let statement = line.trim_start();
+        let bytes = statement
+            .strip_prefix("_n += ")?
+            .strip_suffix(';')?
+            .parse::<u64>()
+            .ok()?;
+        Some((line.len() - statement.len(), bytes))
+    };
+    let mut out: Vec<String> = Vec::new();
+    for line in lines {
+        let here = width(&line);
+        let before = out.last().and_then(|last| width(last.as_str()));
+        match (here, before) {
+            (Some((indent, bytes)), Some((at, sum))) if indent == at => {
+                if let Some(last) = out.last_mut() {
+                    *last = format!("{}_n += {};", " ".repeat(indent), sum + bytes);
+                }
+            }
+            _ => out.push(line),
+        }
+    }
+    out
+}
+
 /// Whether `text` names the local `name`: an identifier of its own, not a
 /// member after a `.`. A `..` before it ends a range (`0..n`), which names
 /// the local as any other operand does.
@@ -2580,6 +2637,7 @@ impl<'a> Plan<'a> {
             envelope_reads: RefCell::new(None),
             fixed_arm: Cell::new(None),
             fixed_tag_read: Cell::new(false),
+            sizing: Cell::new(false),
         })
     }
 
@@ -5508,8 +5566,9 @@ impl<'a> Plan<'a> {
     /// ([`Self::lowers_to_parts`]). Each is one a printed body of the unit
     /// calls: the codec's encode writes every form by `write_form`, and its
     /// own printed write reads a form into its parts by `lowered`. A parent
-    /// that counts a body it holds counts its `write_form` into a sink that
-    /// counts (`measure_encoded`), so the trait carries no count of its own.
+    /// measures a body it holds by the `size_of` of the body's wire
+    /// (`measure_encoded`, docs/adr/0200), so the trait carries no count of
+    /// its own.
     fn form_write_items(&self) -> String {
         let params = self.input_params();
         let args = self.input_args();
@@ -6064,6 +6123,7 @@ impl<'a> Plan<'a> {
                     "",
                     form,
                     ("encode_form", write.as_str()),
+                    Some("Self::size_of"),
                     self.input.inline_encode,
                     self.may_fail(),
                 )
@@ -6088,7 +6148,7 @@ impl<'a> Plan<'a> {
             }
             (
                 format!("\x20       src.write_form(w{args})\n"),
-                String::new(),
+                self.size_functions(),
                 None,
             )
         } else {
@@ -6102,22 +6162,20 @@ impl<'a> Plan<'a> {
                 }
                 None => (self.write_body(), String::new(), None),
             };
+            // A refusal from inside a codec the value holds is found by the size,
+            // which makes every refusal the write makes (docs/adr/0200).
             let guard = if self.children_can_refuse() {
-                format!("\x20       Self::count_printed(src{args})?;\n")
+                format!("\x20       Self::size_of(src{args})?;\n")
             } else {
                 String::new()
             };
-            let count = count_function_of(
-                "count_printed",
-                "write_printed",
-                form,
-                &params,
-                &args,
-                self.may_fail(),
-            );
             (
                 format!("{guard}\x20       Self::write_printed(src, w{args})\n"),
-                format!("{}{envelope}\n{count}", self.write_functions(&body)),
+                format!(
+                    "{}{envelope}\n{}",
+                    self.write_functions(&body),
+                    self.size_functions()
+                ),
                 head,
             )
         };
@@ -6172,6 +6230,152 @@ impl<'a> Plan<'a> {
         let own = inherent_functions(&assemble(""), &wire);
         let entries = self.arm_entries(head.as_deref(), own)?;
         Ok(assemble(&entries))
+    }
+
+    /// `size_of` (docs/adr/0200): the bytes [`Self::encode_form`] writes for
+    /// `src`, found without writing them, and the refusal the encode would give
+    /// where it can refuse one. Public, so a caller reserves the exact window,
+    /// and what a parent measures a body it holds by, and what the encode's
+    /// guard and [`::sce_forge_runtime::codec::measure`] run.
+    ///
+    /// It is the program the write runs with each write replaced by the width
+    /// it adds (`Plan::sizing`): a fixed field its bytes, a VLE the runtime's one
+    /// `vle_width` out of line, a byte string or a text its length, and a codec
+    /// the value holds its own `size_of`. A codec every write of which has a
+    /// width the plan states is that constant. A codec the build writes by its
+    /// table has no printed program: its size is its table's write run into a
+    /// sink that counts, which walks the one walker of every table and copies no
+    /// writer (docs/adr/0180, D5).
+    fn size_functions(&self) -> String {
+        let form = &self.trait_name;
+        let params = self.input_params();
+        let args = self.input_args();
+        let may_fail = self.may_fail();
+        let ret = if may_fail {
+            "Result<usize, CodecError>"
+        } else {
+            "usize"
+        };
+        let doc = "\x20   /// The bytes [`Self::encode_form`] writes for `src`, found without\n\
+                   \x20   /// writing them: the sum of the widths of its fields, each codec it\n\
+                   \x20   /// holds by its own `size_of` (docs/adr/0200).\n";
+        if self.input.table_route {
+            let (_, run, out) = counted(&format!("src.write_form(&mut _c{args})"), may_fail);
+            return format!(
+                "{doc}\
+                 \x20   pub fn size_of<S: {form} + ?Sized>(src: &S{params}) -> {ret} {{\n\
+                 \x20       let mut _c = ::sce_forge_runtime::codec::CountSink::new();\n\
+                 \x20       {run}\n\
+                 \x20       {out}\n\
+                 \x20   }}\n"
+            );
+        }
+        if let Some(bytes) = self.constant_size() {
+            // Nothing a value holds moves a width: the size is the constant, and
+            // a parent that holds the codec folds it.
+            let mut used = vec!["let _ = src;".to_string()];
+            used.extend(
+                self.given_inputs()
+                    .map(|input| format!("let _ = {};", Self::input_name(input))),
+            );
+            let used: String = used.iter().map(|l| format!("\x20       {l}\n")).collect();
+            return format!(
+                "{doc}\
+                 \x20   #[inline(always)]\n\
+                 \x20   pub fn size_of<S: {form} + ?Sized>(src: &S{params}) -> {ret} {{\n\
+                 {used}\
+                 \x20       {bytes}\n\
+                 \x20   }}\n"
+            );
+        }
+        let body = indent(&self.size_lines(&self.encode.program), 8);
+        let inline = write_attribute(self.input.inline_encode);
+        // A value the write reads for its bytes alone (a carrier's bits, an
+        // input it states) is read by the prologue the size shares with the
+        // write, and the size reads it no further.
+        let allow = "\x20   #[allow(unused_variables)]\n";
+        if self.lowers_to_parts() {
+            // Every form is read into its parts, as the write reads it, and the
+            // size of the parts is one function whatever the form. No such codec
+            // takes a flag input.
+            let parts = self.parts_anon();
+            return format!(
+                "{doc}\
+                 {inline}\
+                 \x20   pub fn size_of<S: {form} + ?Sized>(src: &S) -> {ret} {{\n\
+                 \x20       src.lowered(Self::size_parts)\n\
+                 \x20   }}\n\n\
+                 \x20   /// The bytes the parts writer writes for the parts `src`.\n\
+                 {allow}\
+                 \x20   fn size_parts(src: &{parts}) -> {ret} {{\n\
+                 {body}\
+                 \x20   }}\n"
+            );
+        }
+        format!(
+            "{doc}\
+             {inline}\
+             {allow}\
+             \x20   pub fn size_of<S: {form} + ?Sized>(src: &S{params}) -> {ret} {{\n\
+             {body}\
+             \x20   }}\n"
+        )
+    }
+
+    /// The statements of a size of `program` (docs/adr/0200): the prologue the
+    /// write runs, each write as the width it adds to `_n`, and the answer.
+    fn size_lines(&self, program: &[Write<'_>]) -> Vec<String> {
+        self.sizing.set(true);
+        let mut written: Vec<String> = Vec::new();
+        self.write_wire(program, &mut written);
+        self.sizing.set(false);
+        let written = merge_widths(written);
+        let answer = |n: &str| {
+            if self.may_fail() {
+                format!("Ok({n})")
+            } else {
+                n.to_string()
+            }
+        };
+        if self.m().fields.is_empty() && self.m().variant.is_none() {
+            let mut lines = written;
+            lines.push(answer("0"));
+            return lines;
+        }
+        let mut lines = vec!["let mut _n: usize = 0;".to_string()];
+        lines.extend(written);
+        lines.push(answer("_n"));
+        lines
+    }
+
+    /// The size of the codec where every write of its program has a width
+    /// the plan states, and its encode refuses nothing: a fixed field, a byte of
+    /// a positional frame, a whole fixed field. `None` where one width depends
+    /// on what a value holds, or the encode can refuse a value, whose refusals
+    /// the size then finds.
+    fn constant_size(&self) -> Option<u64> {
+        if self.may_fail() {
+            return None;
+        }
+        let mut bytes = 0u64;
+        for write in &self.encode.program {
+            bytes += match write {
+                Write::Byte { .. } => 1,
+                Write::Whole(field) => u64::from(
+                    crate::forge::bit_layout::BitSpan::of(field, self.m().default_endian)?.bytes,
+                ),
+                Write::Streamed {
+                    field,
+                    guard: Guard::Always,
+                    list: None,
+                } => match field.bit_size {
+                    BitSize::Fixed { bits } => u64::from(bits.div_ceil(8)),
+                    _ => return None,
+                },
+                _ => return None,
+            };
+        }
+        Some(bytes)
     }
 
     /// `write_printed`: the printed body, without the guard a parent has
@@ -6378,6 +6582,10 @@ impl<'a> Plan<'a> {
         if self.m().fields.is_empty() && self.m().variant.is_none() {
             // An empty body: the surrounding wire-protocol header alone marks the
             // codec, and nothing is read or written.
+            if self.sizing.get() {
+                lines.push("let _ = src;".to_string());
+                return;
+            }
             lines.push("let _ = (src, w);".to_string());
             lines.push("Ok(())".to_string());
             return;
@@ -6387,7 +6595,11 @@ impl<'a> Plan<'a> {
                 Write::Byte { pieces, .. } => self.byte(pieces, &derived, lines),
                 Write::Whole(field) => self.whole(field, &derived, lines),
                 Write::Tail { field, pad } => {
-                    if *pad {
+                    if *pad && self.sizing.get() {
+                        // The zeros fill the frame up to the field's offset, as a
+                        // write that starts its sink does.
+                        lines.push(format!("_n = _n.max({});", field.byte_offset));
+                    } else if *pad {
                         lines.push(format!(
                             "while w.position() < {} {{\n    {}\n}}",
                             field.byte_offset,
@@ -6403,7 +6615,10 @@ impl<'a> Plan<'a> {
                 Write::Variant => self.write_variant(&derived, lines),
             }
         }
-        lines.push("Ok(())".to_string());
+        // A size is answered by the function that prints it (`size_lines`).
+        if !self.sizing.get() {
+            lines.push("Ok(())".to_string());
+        }
     }
 
     /// The place of the variant's body in the program where the writes before
@@ -6513,6 +6728,10 @@ impl<'a> Plan<'a> {
     /// arm (docs/adr/0171), the entry's body, written by that arm's codec
     /// alone.
     fn write_variant(&self, derived: &Derived, lines: &mut Vec<String>) {
+        if self.sizing.get() {
+            self.size_variant(derived, lines);
+            return;
+        }
         if let Some((_, arm)) = self.fixed() {
             lines.push(format!(
                 "{}::write_form(body, w{}){};",
@@ -6539,6 +6758,47 @@ impl<'a> Plan<'a> {
             ));
         }
         lines.push("}".to_string());
+    }
+
+    /// The size of the suffix [`Self::write_variant`] writes (docs/adr/0200):
+    /// the `size_of` of the arm's codec over the body the value holds, under
+    /// the arm's `#[cfg]` where it has one (docs/adr/0072).
+    fn size_variant(&self, derived: &Derived, lines: &mut Vec<String>) {
+        if let Some((_, arm)) = self.fixed() {
+            lines.push(format!(
+                "_n += {}::size_of(body{}){};",
+                arm.child.type_name,
+                self.thread_args(&arm.alias, derived),
+                self.size_pass(&arm.held, &arm.alias),
+            ));
+            return;
+        }
+        lines.push("_n += match src.body() {".to_string());
+        for arm in self.arms() {
+            if let Some(feature) = &arm.feature {
+                lines.push(format!("    {}", rust_feature_cfg(feature)));
+            }
+            lines.push(format!(
+                "    {} => {}::size_of(_b{}){},",
+                self.arm_pattern(&arm),
+                arm.child.type_name,
+                self.thread_args(&arm.alias, derived),
+                self.size_pass(&arm.held, &arm.alias),
+            ));
+        }
+        lines.push("};".to_string());
+    }
+
+    /// What passes on the size of a codec held at `element` (the import
+    /// `alias`): its refusal, recorded as written, where its encode can refuse,
+    /// and nothing where its size is a number.
+    fn size_pass(&self, alias: &str, element: &str) -> &'static str {
+        if self.child_may_fail(alias) {
+            self.refuse(RefusalKind::Child, element);
+            "?"
+        } else {
+            ""
+        }
     }
 
     /// The entries of the arms of the variant (docs/adr/0171): for each arm,
@@ -6768,10 +7028,12 @@ impl<'a> Plan<'a> {
                 allow_write = allow(3 + inputs),
             )
         };
-        let (ret, run, out) = counted(
-            &format!("Self::write_{name}({passed}, &mut _c{args})"),
-            self.may_fail(),
-        );
+        let ret = if self.may_fail() {
+            "Result<usize, CodecError>"
+        } else {
+            "usize"
+        };
+        let sized = indent(&self.arm_size_statements(index, arm, pair.is_some()), 8);
         format!(
             "\n\
              {doc}\
@@ -6783,18 +7045,51 @@ impl<'a> Plan<'a> {
              \x20   }}\n\n\
              {write}\n\
              \x20   /// The bytes [`Self::write_{name}`] writes for `src` and `body`,\n\
-             \x20   /// counted with nothing written.\n\
+             \x20   /// found without writing them: the sum of their widths\n\
+             \x20   /// (docs/adr/0200).\n\
+             \x20   #[allow(unused_variables)]\n\
              \x20   #[doc(hidden)]\n\
              {allow_count}\
              {cfg}\
              \x20   pub fn count_{name}({taken}{params}) -> {ret} {{\n\
-             \x20       let mut _c = ::sce_forge_runtime::codec::CountSink::new();\n\
-             \x20       {run}\n\
-             \x20       {out}\n\
+             {sized}\
              \x20   }}\n",
             allow_encode = allow(3 + inputs),
             allow_count = allow(2 + inputs),
         )
+    }
+
+    /// The statements of `count_{arm}` of the arm `arm`, at `index` among
+    /// [`Self::arms`] (docs/adr/0200): the size of the codec's program with
+    /// the arm fixed, as the entry's write writes it, or the size of the parts
+    /// the entry makes where the codec lowers its forms to its parts. `pair`
+    /// says the default arm is handed as its checked pair.
+    fn arm_size_statements(&self, index: usize, arm: &Arm, pair: bool) -> Vec<String> {
+        self.fixed_tag_read.set(false);
+        let lines = if self.lowers_to_parts() {
+            let call = format!("Self::size_parts(&{})", self.parts_of_arm(arm));
+            self.fixed_tag_read.set(true);
+            vec![call]
+        } else {
+            // Every read of the arm is the entry's, the whole program sized,
+            // the writes before the body among them.
+            self.fixed_arm.set(Some(index));
+            let lines = self.size_lines(&self.encode.program);
+            self.fixed_arm.set(None);
+            lines
+        };
+        let mut statements: Vec<String> = Vec::new();
+        if pair {
+            statements.push("let (tag, body) = (default.tag(), *default.body());".to_string());
+        }
+        if !mentions(&lines.join("\n"), "src") {
+            statements.push("let _ = src;".to_string());
+        }
+        if arm.value.is_none() && !self.fixed_tag_read.get() {
+            statements.push("let _ = tag;".to_string());
+        }
+        statements.extend(lines);
+        statements
     }
 
     /// The bits of a carrier that an embedded variant's active arm fills: the
@@ -7334,8 +7629,9 @@ impl<'a> Plan<'a> {
     }
 
     /// How many bytes the embedded `body`, of the codec imported as `codec`,
-    /// encodes to: the body written into a sink that counts, which is the length
-    /// the body's own encode gives it and cannot differ from it. A body a gate
+    /// encodes to: the body's `size_of`, the sum of its fields' widths, which
+    /// is the length its own encode writes and is found without writing it
+    /// (docs/adr/0200). A body a gate
     /// leaves out measures nothing, and the number is then what the value
     /// states, as a gated field's length is (docs/adr/0058 §1).
     fn measure_encoded(
@@ -7350,30 +7646,14 @@ impl<'a> Plan<'a> {
         let size = format!("_s_{}", self.accessor(body));
         let inputs = self.thread_arg_list(codec, derived, &|_| None);
         let args: String = inputs.iter().map(|arg| format!(", {arg}")).collect();
-        let form = &child.trait_path;
-        // The body's own write (`write_form` of its form trait) into a sink that
-        // counts. A body that cannot refuse is counted in place, with nothing to
-        // handle. One that can is counted by a function of its own, its refusal
-        // passed on: run here, inside a writer over the caller's sink `K`, the
-        // count's `CodecError: From<Infallible>` would be answered by the
-        // writer's bound `CodecError: From<K::Error>` (see [`count_function`]),
-        // and an item in a block takes no bound of the function around it.
-        let count = if refuses {
-            let refusal = self.child_write(codec, &body.id);
-            let params: String = (0..inputs.len()).map(|i| format!(", i{i}: u8")).collect();
-            let passed: String = (0..inputs.len()).map(|i| format!(", i{i}")).collect();
-            format!(
-                "{{ fn count<B: {form} + ?Sized>(v: &B{params}) -> Result<usize, CodecError> {{ \
-                 let mut _c = ::sce_forge_runtime::codec::CountSink::new(); \
-                 {form}::write_form(v, &mut _c{passed})?; Ok(_c.len()) }} \
-                 count(_v{args}){refusal} }}"
-            )
+        // A body that can refuse passes its refusal on, as its write would; the
+        // size of one that cannot is a number.
+        let pass = if refuses {
+            self.child_write(codec, &body.id)
         } else {
-            format!(
-                "{{ let mut _c = ::sce_forge_runtime::codec::CountSink::new(); \
-                 let Ok(()) = {form}::write_form(_v, &mut _c{args}); _c.len() }}"
-            )
+            ""
         };
+        let count = format!("{}::size_of(_v{args}){pass}", child.type_name);
         let read = self.read_src(body);
         lines.push(if body.present_if.is_some() {
             format!(
@@ -7816,7 +8096,6 @@ impl<'a> Plan<'a> {
                 let args = child_alias(field)
                     .map(|alias| self.thread_args_supplying(alias, derived, &supplied))
                     .unwrap_or_default();
-                let pass = self.child_write(child_alias(field).unwrap_or_default(), &field.id);
                 let updates: Vec<String> = binds
                     .iter()
                     .map(|(_, local, previous)| {
@@ -7831,14 +8110,54 @@ impl<'a> Plan<'a> {
                 // identifier is all of it, written from the kind's entry. The
                 // identifier the named entry has is the key, which a bind of
                 // the entry after it reads.
-                if let Some(key) = list.slots {
-                    let named = format!("{}::named()", key_type(self.name(), &field.id, key));
-                    let named_updates: Vec<String> = binds
+                let named_updates = |key: u64| -> Vec<String> {
+                    binds
                         .iter()
                         .map(|(_, local, previous)| {
                             format!("{local} = u8::from({key}u64 == {previous}u64);")
                         })
-                        .collect();
+                        .collect()
+                };
+                if self.sizing.get() {
+                    // Each entry's size, the inputs the chain hands the next one
+                    // updated as the write updates them; the flag a chain sets on
+                    // an entry is a bit of it and no width.
+                    let pass = self.size_pass(child_alias(field).unwrap_or_default(), &field.id);
+                    let size = |entry: &str| {
+                        format!("_n += {}::size_of({entry}{args}){pass};", child.type_name)
+                    };
+                    match list.slots {
+                        Some(key) => {
+                            let named =
+                                format!("&{}::named()", key_type(self.name(), &field.id, key));
+                            body.push(format!("for _s in {value} {{"));
+                            body.push("    match _s {".to_string());
+                            body.push(format!("        {RUNTIME_CODEC}::Slot::Entry(_e) => {{"));
+                            body.push(format!("            {}", size("&_e")));
+                            body.extend(updates.iter().map(|u| format!("        {u}")));
+                            body.push("        }".to_string());
+                            body.push(format!("        {RUNTIME_CODEC}::Slot::Named => {{"));
+                            body.push(format!("            {}", size(&named)));
+                            body.extend(
+                                named_updates(key)
+                                    .iter()
+                                    .map(|u| format!("            {u}")),
+                            );
+                            body.push("        }".to_string());
+                            body.push("    }".to_string());
+                            body.push("}".to_string());
+                        }
+                        None => {
+                            body.push(format!("for _e in {value} {{"));
+                            body.push(format!("    {}", size("&_e")));
+                            body.extend(updates);
+                            body.push("}".to_string());
+                        }
+                    }
+                } else if let Some(key) = list.slots {
+                    let pass = self.child_write(child_alias(field).unwrap_or_default(), &field.id);
+                    let named = format!("{}::named()", key_type(self.name(), &field.id, key));
+                    let named_updates = named_updates(key);
                     let (head, overrides) = match self.chain_end_flag(list) {
                         Some(member) => (
                             format!("for (_i, _s) in {value}.enumerate() {{"),
@@ -7874,6 +8193,7 @@ impl<'a> Plan<'a> {
                     body.push("    }".to_string());
                     body.push("}".to_string());
                 } else {
+                    let pass = self.child_write(child_alias(field).unwrap_or_default(), &field.id);
                     match self.chain_end_flag(list) {
                         // Every entry but the last says another follows: the flag is
                         // derived from where the entry stands, and set as it is
@@ -7912,11 +8232,19 @@ impl<'a> Plan<'a> {
                 let args = child_alias(field)
                     .map(|alias| self.thread_args(alias, derived))
                     .unwrap_or_default();
-                body.push(format!(
-                    "{}::write_form({value}, w{args}){};",
-                    child.trait_path,
-                    self.child_write(child_alias(field).unwrap_or_default(), &field.id)
-                ));
+                if self.sizing.get() {
+                    body.push(format!(
+                        "_n += {}::size_of({value}{args}){};",
+                        child.type_name,
+                        self.size_pass(child_alias(field).unwrap_or_default(), &field.id)
+                    ));
+                } else {
+                    body.push(format!(
+                        "{}::write_form({value}, w{args}){};",
+                        child.trait_path,
+                        self.child_write(child_alias(field).unwrap_or_default(), &field.id)
+                    ));
+                }
             }
         }
         match guard {
@@ -7960,6 +8288,15 @@ impl<'a> Plan<'a> {
     /// writes each slice through the runtime's write out of line
     /// (docs/adr/0173 decision 3).
     fn bytes_write(&self, field: &CodecField, value: &str) -> Vec<String> {
+        if self.sizing.get() {
+            // The bytes of a text are the UTF-8 bytes of the `str` it holds,
+            // and those of a byte string the run its source presents.
+            return vec![if field.is_string() {
+                format!("_n += {value}.into_inner().len();")
+            } else {
+                format!("_n += {value}.len();")
+            }];
+        }
         match (field.is_string(), self.input.site) {
             (true, ReadSite::Cold) => vec![format!(
                 "{RUNTIME_COLD}::put_slice(w, {value}.into_inner().as_bytes())?;"
@@ -7980,6 +8317,9 @@ impl<'a> Plan<'a> {
     /// runtime's write out of line in a cold body (docs/adr/0173 decision 3),
     /// and by the sink's own write at every other.
     fn put_u8(&self, byte: &str) -> String {
+        if self.sizing.get() {
+            return "_n += 1;".to_string();
+        }
         match self.input.site {
             ReadSite::Cold => format!("{RUNTIME_COLD}::put_u8(w, {byte})?;"),
             ReadSite::Entry | ReadSite::Hot => format!("w.write_u8({byte})?;"),
@@ -7991,6 +8331,15 @@ impl<'a> Plan<'a> {
     /// field's width (docs/adr/0173 decision 3), and by the sink's own write of
     /// that width at every other.
     fn put_vle(&self, value: &str, width_bits: u32) -> String {
+        if self.sizing.get() {
+            // One width function out of line for every codec (docs/adr/0200).
+            let wide = if width_bits == 64 {
+                value.to_string()
+            } else {
+                format!("u64::from({value})")
+            };
+            return format!("_n += {RUNTIME_CODEC}::vle_width({wide}, {width_bits});");
+        }
         match self.input.site {
             ReadSite::Cold if width_bits == 64 => {
                 format!("{RUNTIME_COLD}::put_vle(w, {value}, 64)?;")
@@ -8008,6 +8357,14 @@ impl<'a> Plan<'a> {
     /// width at every other. A 64-bit value is held to the sixty-two bits the
     /// encoding carries before the first byte ([`Self::varint_checks`]).
     fn put_quic_varint(&self, value: &str, width_bits: u32) -> String {
+        if self.sizing.get() {
+            let wide = if width_bits == 64 {
+                value.to_string()
+            } else {
+                format!("u64::from({value})")
+            };
+            return format!("_n += {RUNTIME_CODEC}::quic_varint_len({wide});");
+        }
         match self.input.site {
             ReadSite::Cold if width_bits == 64 => {
                 format!("{RUNTIME_COLD}::put_quic_varint(w, {value})?;")

@@ -1378,6 +1378,16 @@ pub const fn vle_len(value: u64, max_bits: u32) -> usize {
     (if groups < cap { groups } else { cap }) as usize
 }
 
+/// The bytes [`SceSink::write_vle_inner`] writes for `value` at `max_bits`, as
+/// [`vle_len`] answers, out of line: the one width a generated codec's
+/// `size_of` adds for each VLE field it holds, so no codec holds a copy of the
+/// count (docs/adr/0200). A codec's size is a sum of its fields' widths, and a
+/// call per VLE is smaller than the count written in place.
+#[inline(never)]
+pub fn vle_width(value: u64, max_bits: u32) -> usize {
+    vle_len(value, max_bits)
+}
+
 /// The bytes of a `vle_u16` field (1-3).
 #[inline(always)]
 pub const fn vle_len_u16(v: u16) -> usize {
@@ -1469,6 +1479,18 @@ pub trait SourceWrite<S: ?Sized> {
     where
         CodecError: From<K::Error>;
 
+    /// The bytes [`Self::write`] writes for `src`, or the refusal it would
+    /// give, with nothing written: by default the write run into a
+    /// [`CountSink`]. A codec whose size is the sum of its fields' widths
+    /// (`{Codec}Wire::size_of`, docs/adr/0200) answers that instead, so
+    /// [`measure`] does not run its write twice.
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<core::convert::Infallible>> {
+        let mut count = CountSink::new();
+        Self::write(src, &mut count)?;
+        Ok(count.len())
+    }
+
     /// The skeleton run into `window` through the sink the codec chooses, and the
     /// bytes it wrote. A codec generated to fold its writes into the caller
     /// (`--inline-encode`) chooses the sink that does the same; any other writes
@@ -1546,19 +1568,18 @@ pub fn write_window<C: SourceWrite<S>, S: ?Sized>(
     C::write_window(src, window)
 }
 
-/// Count `src` as codec `C` writes it: the size of the frame, or the refusal the
-/// encode would give, with nothing written anywhere. The count cannot refuse, so
-/// a codec whose encode is total has no error here at all
-/// (`C::Error<Infallible>` is `Infallible`, docs/adr/0065 §4).
+/// Count `src` as codec `C` writes it ([`SourceWrite::size`]): the size of the
+/// frame, or the refusal the encode would give, with nothing written anywhere.
+/// The count cannot refuse, so a codec whose encode is total has no error here
+/// at all (`C::Error<Infallible>` is `Infallible`, docs/adr/0065 §4).
 #[inline(always)]
 pub fn measure<C: SourceWrite<S>, S: ?Sized>(
     src: &S,
 ) -> Result<Measured<'_, C, S>, C::Error<core::convert::Infallible>> {
-    let mut count = CountSink::new();
-    C::write(src, &mut count)?;
+    let len = C::size(src)?;
     Ok(Measured {
         src,
-        len: count.len(),
+        len,
         codec: core::marker::PhantomData,
     })
 }
@@ -3540,6 +3561,29 @@ mod tests {
             ),
             (1, 9, 9)
         );
+    }
+
+    #[test]
+    fn the_width_a_size_adds_is_what_the_sink_writes_at_every_boundary() {
+        for bits in [16u32, 32, 64] {
+            // Each value the width holds: the sink is handed no wider one.
+            let held = [
+                0u64,
+                0x7F,
+                0x80,
+                0x3FFF,
+                0x4000,
+                u64::from(u32::MAX),
+                u64::MAX,
+            ]
+            .into_iter()
+            .filter(|value| bits == 64 || *value < 1u64 << bits);
+            for value in held {
+                let mut count = CountSink::new();
+                let Ok(()) = count.write_vle_inner(value, bits);
+                assert_eq!(vle_width(value, bits), count.len(), "{value} at {bits}");
+            }
+        }
     }
 
     /// A codec by hand: a `vle_u32`, then a byte string with a `vle_u16` length

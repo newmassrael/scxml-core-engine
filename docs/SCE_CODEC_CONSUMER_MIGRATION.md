@@ -5672,3 +5672,19 @@ none of what follows reads as it read.
   `Maybe` of the chain. `placed_entries`, `PlacedEntries`, `BoundedIter::present` and
   `Bounded::<FrameSlice<_>, _>::empty` are new in the runtime. A codec with a placed chain is written printed under
   every build of cold codecs. Only a document that states `place` changes.
+
+## A Rust codec's size is found without writing it: `{Codec}Wire::size_of` (ADR 0200)
+
+Landing: the commit that adds this section. No byte any codec writes or reads changes.
+
+- **Every printed Rust positional codec's wire has `size_of(src)`**, public, taking the flag inputs `encode_form`
+  takes: the bytes `encode_form` writes for `src`, a `usize` where the encode refuses no value and a
+  `Result<usize, CodecError>` with the encode's own refusal where it can refuse one. A consumer that reserved a
+  window by `{Codec}Wire::measure(&parts).len()` keeps doing so, and now finds the same number without a write; one
+  that wants the number alone calls `size_of`.
+- **`count_printed` is gone.** It was hidden from the documentation; a call of `{Codec}Wire::count_printed(src)` is
+  `{Codec}Wire::size_of(src)`, with the same type. `count_{arm}` of an arm's entry keeps its name and signature.
+- **`SourceWrite` has a provided method `size(src)`**, by default the write run into a `CountSink`, which
+  `codec::measure` now asks. A consumer's own impl of `SourceWrite` compiles unchanged, and may answer `size` itself.
+- **The runtime gains `codec::vle_width(value, bits)`**, the width of a VLE out of line, which a generated `size_of`
+  calls.

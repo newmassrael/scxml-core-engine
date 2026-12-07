@@ -407,17 +407,15 @@ fn every_method_a_form_trait_declares_is_called_in_its_unit() {
     }
 }
 
-/// A parent counts a body it holds that can refuse by a function of its own,
-/// declared in a block of the write and generic over the body's form, and
-/// passes the refusal on: run in place in the write over the caller's sink
-/// `K`, the count's `CodecError: From<Infallible>` is answered by the
-/// write's own bound `CodecError: From<K::Error>`, which Rust cannot unify
-/// with the counting sink's error.
+/// A parent measures a body it holds that can refuse by the body's own
+/// `size_of`, the sum of its fields' widths, and passes the refusal on, as its
+/// write would (docs/adr/0200): the body is not written into a sink that
+/// counts, in place or in a function of its own.
 ///
-/// Turns red where `measure_encoded` of `rust_source.rs` counts a body that
-/// can refuse in place again.
+/// Turns red where `measure_encoded` of `rust_source.rs` counts a body by its
+/// write again.
 #[test]
-fn a_parent_counts_a_body_that_can_refuse_by_a_function_of_its_own() {
+fn a_parent_measures_a_body_that_can_refuse_by_its_size_and_passes_the_refusal_on() {
     let code = rust_with(
         "codec_encoded_length_checked",
         &ForgeCompileOptions::default(),
@@ -425,15 +423,11 @@ fn a_parent_counts_a_body_that_can_refuse_by_a_function_of_its_own() {
     let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
     let form = "super::codec_length_shared::CodecLengthSharedForm";
     assert!(
-        flat.contains(&format!(
-            "{{ fn count<B: {form} + ?Sized>(v: &B) -> Result<usize, CodecError> {{ \
-             let mut _c = ::sce_forge_runtime::codec::CountSink::new(); \
-             {form}::write_form(v, &mut _c)?; Ok(_c.len()) }} count(_v)? }}"
-        )),
-        "codec_encoded_length_checked does not count its body by a function of its own:\n{code}"
+        flat.contains("super::codec_length_shared::CodecLengthSharedWire::size_of(_v)?"),
+        "codec_encoded_length_checked does not measure its body by its size:\n{code}"
     );
     assert!(
-        !flat.contains(&format!("{form}::write_form(_v, &mut _c)")),
-        "codec_encoded_length_checked counts its body in place:\n{code}"
+        !flat.contains(&format!("{form}::write_form(_v, &mut _c")),
+        "codec_encoded_length_checked counts its body by its write:\n{code}"
     );
 }
