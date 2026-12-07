@@ -6216,6 +6216,9 @@ included one declared each, and a crate that declared `sce-forge-runtime` alone 
 - **A machine crate that includes a forge unit**, a schema unit it holds or an algorithm it calls, depends on
   `sce-forge-runtime` beside `sce-rust-runtime`; a machine names its own bounded types through
   `sce_rust_runtime::portable` as before. The types are one type whichever path names them.
-- **`sce-link-runtime` depends on `sce-forge-runtime` and declares Rust 1.85**, the forge runtime's number, because
-  the seam units it holds name the runtime. A world of the link built with an older Rust moves to 1.85, which a crate
-  that includes any generated forge unit needs already.
+- **`sce-rust-runtime`, `sce-rust-lua` and `sce-link-runtime` declare Rust 1.85**, the forge runtime's number:
+  the runtime and the link runtime hold generated units (the engine's error reasons, the link's seams), which name
+  `sce-forge-runtime`, so both depend on it, the runtime with no feature in every profile. A crate built with an
+  older Rust moves to 1.85. `record-cbor` still asks for `std` and now turns on the forge runtime's `alloc`
+  rather than the dependency, which the runtime has in every build; the entry above that calls the feature
+  optional because of the forge runtime's newer Rust no longer holds.

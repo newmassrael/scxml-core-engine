@@ -321,15 +321,6 @@ install = "RUSTUP_HOME={scratch}/rh CARGO_HOME={scratch}/ch bash scripts/install
 install_inputs = ["scripts/install_rust.sh"]
 needed_by = ["rust-version"]
 
-[platform.linux.tools.rust-msrv-1-79]
-version = "1.79.0"
-path = "~/.local/rust/{version}/bin/cargo"
-check = "cargo {version}"
-prefix_link = "~/.local/rust/{version}"
-install = "RUSTUP_HOME={scratch}/rh CARGO_HOME={scratch}/ch bash scripts/install_rust.sh {version} {prefix}"
-install_inputs = ["scripts/install_rust.sh"]
-needed_by = ["rust-version"]
-
 [platform.linux.tools.rust-msrv-1-85]
 version = "1.85.0"
 path = "~/.local/rust/{version}/bin/cargo"
