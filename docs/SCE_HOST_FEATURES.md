@@ -566,6 +566,12 @@ was asked:
 | `expect.host_invokes` | the operations the host was started with in this step, refused ones included, oldest first: `{"type", "id", "request"}`, the request as the record the host recorded, each field the library's request marks secret written `sce-secret` by every host that serves the operation (docs/adr/0193, D6) |
 | `expect.host_state` | what the host holds afterwards, for the members named: `store` (key to value), `waiting` and `shown` (the notification ids, in the order posted), `http` (what the transport was given in all: method, URL, request header lines as name and value, body), `cancelled` (the invocations the host was told to stop), `credentials` (each name the host issued a token for, to its tokens as `issued_ms`, `expires_ms` and `revoked`, in the order of those three; a token's own bytes depend on the session's id, which differs by lane, section 14), `audit` (for each stream named, its rows as `sequence`, `at_ms` and `entry`, the sequences of its checkpoints, and whether a reader verifies it under the host's audit key, section 15) |
 
+A byte string a machine holds or a host is asked with, in `data`, `expect.variables`
+and `expect.host_invokes`, is written `{"hex": "<digits>"}`, two hexadecimal digits a
+byte (SCE Accepted Subset §2.18, "A replay scenario"), and every driver reads it into the
+Latin-1 text the wire spells it as; a directive's hexadecimal (`cose_keys`, `random`,
+`body_hex`) is the host's, written as a plain text, and stays one.
+
 **The reference stores' versions.** Every lane's store numbers versions from one
 counter of the store, which starts at `0`: each put, each put-if that wrote and
 each delete that removed a key takes the counter's next number, and a write gives

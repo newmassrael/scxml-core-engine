@@ -355,14 +355,6 @@ fn bytes_literal(bytes: &[u8]) -> String {
     literal
 }
 
-/// The bytes of a byte string stated as its Latin-1 text, the form a saved state
-/// writes one in: each character one byte, none past U+00FF.
-fn latin1_bytes(text: &str) -> Option<Vec<u8>> {
-    text.chars()
-        .map(|c| u8::try_from(u32::from(c)).ok())
-        .collect()
-}
-
 /// The first of `scopes` that declares the enum `alias`.
 fn enum_in<'s>(scopes: &[&'s TypeScope], alias: &str) -> Option<&'s ScopedEnum> {
     scopes.iter().find_map(|scope| scope.enums.get(alias))
@@ -450,9 +442,12 @@ impl Table<'_> {
                 (Some(resolved), false) => {
                     let data = match step.get("data") {
                         None => String::new(),
-                        Some(data) => {
-                            format!("        meta.data = {};\n", c_literal(&data.to_string()))
-                        }
+                        // A byte string the step states is handed to the machine as
+                        // its wire writes one, the text of its bytes.
+                        Some(data) => format!(
+                            "        meta.data = {};\n",
+                            c_literal(&crate::scenario_replay::bytes_as_wire(data).to_string())
+                        ),
                     };
                     let _ = write!(
                         body,
@@ -1060,12 +1055,12 @@ fn text_check(place: &str, read: &str, held: bool, value: &Value) -> Result<Line
 }
 
 /// The check of a byte string read by `read` (its `data` and its `len`), stated
-/// as its Latin-1 text `value`.
+/// as a scenario writes one, `{"hex": "<digits>"}`
+/// ([`crate::scenario_replay::hex_bytes`]).
 fn bytes_check(place: &str, read: &str, value: &Value) -> Result<Line, String> {
-    let bytes = value
-        .as_str()
-        .and_then(latin1_bytes)
-        .ok_or_else(|| format!("{place}: {value} is not the Latin-1 text of a byte string"))?;
+    let bytes = crate::scenario_replay::hex_bytes(value).ok_or_else(|| {
+        format!("{place}: {value} is not a byte string written `{{\"hex\": \"<digits>\"}}`")
+    })?;
     Ok(Line::Check {
         condition: format!(
             "!sce_mcu_bytes_are({read}.data, {read}.len, (const uint8_t *){}, {}u)",
@@ -1261,8 +1256,8 @@ mod tests {
             condition,
             "!sce_mcu_text_is(m_get_name(m), \"\\141\\303\\251\", 3u)"
         );
-        let bytes =
-            bytes_check("`raw`", "m_get_raw(m)", &Value::from("\u{0}\u{ff}")).expect("bytes");
+        let bytes = bytes_check("`raw`", "m_get_raw(m)", &serde_json::json!({"hex": "00FF"}))
+            .expect("bytes");
         let Line::Check { condition, .. } = bytes else {
             panic!("bytes are a check")
         };
@@ -1271,8 +1266,12 @@ mod tests {
             "!sce_mcu_bytes_are(m_get_raw(m).data, m_get_raw(m).len, (const uint8_t *)\"\\000\\377\", 2u)"
         );
         assert!(
-            bytes_check("`raw`", "r", &Value::from("\u{100}")).is_err(),
-            "a character past U+00FF is no byte"
+            bytes_check("`raw`", "r", &Value::from("\u{0}\u{ff}")).is_err(),
+            "a text is no byte string"
+        );
+        assert!(
+            bytes_check("`raw`", "r", &serde_json::json!({"hex": "0"})).is_err(),
+            "an odd digit is no byte"
         );
         assert_eq!(
             number_differs("e", 3, true).expect("a number"),

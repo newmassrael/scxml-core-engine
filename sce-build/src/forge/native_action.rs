@@ -371,25 +371,36 @@ pub fn validate(
     check_host_operations(scxml, &signatures, diag_label)
 }
 
-/// For each host operation `scxml` declares, whether each of its arguments may
-/// be absent, in the document's order (docs/adr/0055, step 10): what a scenario
-/// that records the calls its machine made of its host reads to know where an
-/// absent argument is written as `null`. Empty for a document [`validate`]
-/// refuses, and for one that declares no action.
-pub fn arguments_that_may_be_absent(scxml: &SCXMLModel) -> BTreeMap<String, Vec<bool>> {
+/// For each host operation `scxml` declares, the type of each of its arguments,
+/// in the document's order, as [`canonical_argument_type`] writes it (`bytes`,
+/// `optional<int64>`): what a scenario that records the calls its machine made of
+/// its host reads to know where an absent argument is written as `null`
+/// (docs/adr/0055, step 10) and where a byte string is. Empty for a document
+/// [`validate`] refuses, and for one that declares no action.
+pub fn argument_types(scxml: &SCXMLModel) -> BTreeMap<String, Vec<String>> {
     match collect_signatures(scxml, &scxml.entry_event_schemas(), "") {
         Ok(signatures) => signatures
             .into_iter()
-            .map(|(name, (types, _, _))| {
-                let absent = types
-                    .iter()
-                    .map(|ty| ty.starts_with(OPTIONAL_PREFIX))
-                    .collect();
-                (name, absent)
-            })
+            .map(|(name, (types, _, _))| (name, types))
             .collect(),
         Err(_) => BTreeMap::new(),
     }
+}
+
+/// For each host operation `scxml` declares, whether each of its arguments may
+/// be absent, in the document's order (docs/adr/0055, step 10): each type of
+/// [`argument_types`] that is `optional<T>`.
+pub fn arguments_that_may_be_absent(scxml: &SCXMLModel) -> BTreeMap<String, Vec<bool>> {
+    argument_types(scxml)
+        .into_iter()
+        .map(|(name, types)| {
+            let absent = types
+                .iter()
+                .map(|ty| ty.starts_with(OPTIONAL_PREFIX))
+                .collect();
+            (name, absent)
+        })
+        .collect()
 }
 
 /// How [`canonical_argument_type`] begins the name of a type that may be absent.
@@ -6034,6 +6045,13 @@ mod tests {
         let both = r#"<sce:arg name="day" expr="due"/><sce:arg name="n" expr="plain"/>"#;
         let model = shown(both, both);
         assert!(validate(&model, &BTreeMap::new(), "t").is_ok());
+        assert_eq!(
+            argument_types(&model),
+            BTreeMap::from([(
+                "show".to_string(),
+                vec!["optional<int32>".to_string(), "int32".to_string()]
+            )])
+        );
         assert_eq!(
             arguments_that_may_be_absent(&model),
             BTreeMap::from([("show".to_string(), vec![true, false])])

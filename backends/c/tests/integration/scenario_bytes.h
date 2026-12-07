@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+// A replay scenario as the C replays read it (docs/SCE_ACCEPTED_SUBSET.md §2.18, "A replay
+// scenario"; sce-build/src/scenario_replay.rs). A byte string is written `{"hex": "<digits>"}`,
+// two hexadecimal digits a byte, either case, and a machine's wire writes one as the text of its
+// bytes, each byte the character of that code point. A C replay reads a scenario as text, so the
+// text is written into that spelling before it is read: each byte string becomes the JSON text
+// `"\u00XX..."`, an escape a byte, which every reader here reads as those characters. A replay
+// then hands a step's data to the machine, and compares what it holds, as the wire writes them,
+// with no type in hand. Shared by the replay of the static scenarios (static_scenario.h) and of
+// the host feature scenarios (test_host_features.c). No C machine is built from the values a
+// deployment supplies, so neither replay reads a scenario's `deployment`.
+
+#ifndef SCE_C_TESTS_SCENARIO_BYTES_H
+#define SCE_C_TESTS_SCENARIO_BYTES_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <string.h>
+
+// Whether `c` is a hexadecimal digit, of either case.
+static bool sce_scenario_bytes_is_hex(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+// `p` past the whitespace JSON allows between tokens.
+static const char *sce_scenario_bytes_space(const char *p) {
+    while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') {
+        p++;
+    }
+    return p;
+}
+
+// Whether the object whose `{` is at `p` is a byte string, `{"hex": "<text>"}` with nothing else
+// in it: its text and how long it is, and where the object ends. Every other object is copied as
+// it is written.
+static bool sce_scenario_bytes_object(const char *p, const char **digits, size_t *count, const char **after) {
+    p = sce_scenario_bytes_space(p + 1);
+    if (strncmp(p, "\"hex\"", 5u) != 0) {
+        return false;
+    }
+    p = sce_scenario_bytes_space(p + 5);
+    if (*p != ':') {
+        return false;
+    }
+    p = sce_scenario_bytes_space(p + 1);
+    if (*p != '"') {
+        return false;
+    }
+    const char *start = ++p;
+    while (*p != '\0' && *p != '"' && *p != '\\') {
+        p++;
+    }
+    if (*p != '"') {
+        return false;
+    }
+    const char *end = p;
+    p = sce_scenario_bytes_space(p + 1);
+    if (*p != '}') {
+        return false;
+    }
+    *digits = start;
+    *count = (size_t)(end - start);
+    *after = p + 1;
+    return true;
+}
+
+// `ch` written at `out[*n]`, false when it and the terminator do not both fit in `cap` bytes.
+static bool sce_scenario_bytes_put(char *out, size_t cap, size_t *n, char ch) {
+    if (*n + 1u >= cap) {
+        return false;
+    }
+    out[(*n)++] = ch;
+    return true;
+}
+
+// `from` copied into `out` (`cap` bytes, the terminator included), every byte string in it written
+// as the JSON text of its bytes, `"\u00XX..."`. NULL when the copy is whole, and otherwise what went
+// wrong: a byte string whose digits are not two a byte, which the vocabulary refuses
+// (`bytes-hex`) and a replay that went on would hold the machine to a value nobody meant, or an
+// `out` too small for the copy. A string is copied whole, so text that spells an object inside a
+// string is not read as one.
+static const char *sce_scenario_bytes_as_wire(const char *from, char *out, size_t cap) {
+    static const char *const too_long = "the scenario, its byte strings written out, is longer than the reader keeps";
+    size_t n = 0;
+    const char *p = from;
+    while (*p != '\0') {
+        const char *digits = NULL;
+        size_t count = 0;
+        const char *after = NULL;
+        if (*p == '"') {
+            if (!sce_scenario_bytes_put(out, cap, &n, *p++)) {
+                return too_long;
+            }
+            while (*p != '\0' && *p != '"') {
+                if (*p == '\\' && p[1] != '\0' && !sce_scenario_bytes_put(out, cap, &n, *p++)) {
+                    return too_long;
+                }
+                if (!sce_scenario_bytes_put(out, cap, &n, *p++)) {
+                    return too_long;
+                }
+            }
+            if (*p == '"' && !sce_scenario_bytes_put(out, cap, &n, *p++)) {
+                return too_long;
+            }
+            continue;
+        }
+        if (*p == '{' && sce_scenario_bytes_object(p, &digits, &count, &after)) {
+            if (count % 2u != 0u) {
+                return "a byte string's hex is two digits a byte, and one is an odd number of digits";
+            }
+            for (size_t i = 0; i < count; ++i) {
+                if (!sce_scenario_bytes_is_hex(digits[i])) {
+                    return "a byte string's hex holds a pair that is no hexadecimal byte";
+                }
+            }
+            if (!sce_scenario_bytes_put(out, cap, &n, '"')) {
+                return too_long;
+            }
+            for (size_t i = 0; i < count; i += 2u) {
+                const char escape[6] = {'\\', 'u', '0', '0', digits[i], digits[i + 1u]};
+                for (size_t k = 0; k < sizeof(escape); ++k) {
+                    if (!sce_scenario_bytes_put(out, cap, &n, escape[k])) {
+                        return too_long;
+                    }
+                }
+            }
+            if (!sce_scenario_bytes_put(out, cap, &n, '"')) {
+                return too_long;
+            }
+            p = after;
+            continue;
+        }
+        if (!sce_scenario_bytes_put(out, cap, &n, *p++)) {
+            return too_long;
+        }
+    }
+    out[n] = '\0';
+    return NULL;
+}
+
+#endif

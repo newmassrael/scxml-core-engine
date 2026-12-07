@@ -300,7 +300,7 @@ private func replayHost<Policy: StatePolicy>(
     let path = "\(hostScenarioDirectory)/\(stem).json"
     let scenario: JSONValue
     do {
-        scenario = try parseJSON(String(contentsOfFile: path, encoding: .utf8))
+        scenario = try readScenario(path)
     } catch {
         fail("scenario \(stem) is not readable: \(error)", sourceLocation)
         return

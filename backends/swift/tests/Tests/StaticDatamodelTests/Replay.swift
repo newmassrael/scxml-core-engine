@@ -390,7 +390,7 @@ func replay(
     let path = "\(scenarioDirectory)/\(name).json"
     let scenario: JSONValue
     do {
-        scenario = try parseJSON(String(contentsOfFile: path, encoding: .utf8))
+        scenario = try readScenario(path)
     } catch {
         record("scenario \(name) is not readable: \(error)", sourceLocation)
         return

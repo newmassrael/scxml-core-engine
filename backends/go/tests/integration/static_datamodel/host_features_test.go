@@ -294,9 +294,13 @@ func replayHostScenario[S interface {
 	String() string
 }, E comparable](t *testing.T, stem string, machine string, policy sce.StatePolicy[S, E], schemas []sce.AnswerSchema, variables map[string]func() any) {
 	path := filepath.Join("..", "..", "..", "..", "..", "tests", "host_features", "scenarios", stem+".json")
-	text, err := os.ReadFile(path)
+	file, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("the scenario is not readable: %v", err)
+	}
+	text, err := readScenarioText(file)
+	if err != nil {
+		t.Fatalf("the scenario %s is not a scenario: %v", stem, err)
 	}
 	var scenario map[string]any
 	if err := json.Unmarshal(text, &scenario); err != nil {

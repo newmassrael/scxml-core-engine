@@ -47,6 +47,7 @@ import com.sce.runtime.SavedState
 import com.sce.runtime.State
 import com.sce.runtime.StateMachineEngine
 import com.sce.runtime.TransitionTaken
+import com.sce.scenarios.parseScenario
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
@@ -75,9 +76,7 @@ class HostFeaturesTest {
             .first { File(it, "sce-build").isDirectory }
 
     private fun scenario(machine: String): JsonObject =
-        Json.parseToJsonElement(
-            File(repoRoot(), "tests/host_features/scenarios/$machine.json").readText(),
-        ).jsonObject
+        parseScenario(File(repoRoot(), "tests/host_features/scenarios/$machine.json").readText())
 
     /** Answers what a scenario says and keeps what it was given. */
     private class ScriptTransport : Transport {

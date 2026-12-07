@@ -36,6 +36,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "scenario_bytes.h"
+
 // One value of a flat JSON object: a bool or an integer, a string, or `null`.
 typedef struct {
     bool is_text;
@@ -1617,20 +1619,27 @@ static int sce_scenario_replay(const char *path, const sce_scenario_driver_t *d,
     // the changes it holds, thirty levels deep, are written out at every step of an
     // afternoon that schedules events as well. A file past the buffer is refused, since
     // the part of it that was read would replay as a shorter scenario that passes.
+    // What is replayed is the file's text with each byte string written as the
+    // machine's wire writes one (scenario_bytes.h), into a buffer of its own.
+    static char written[8388608];
     static char text[8388608];
     FILE *file = fopen(path, "rb");
     if (file == NULL) {
         (void)fprintf(stderr, "%s: FAIL - cannot read %s\n", d->machine, path);
         return 1;
     }
-    const size_t len = fread(text, 1, sizeof(text) - 1, file);
-    const bool whole = len < sizeof(text) - 1 || fgetc(file) == EOF;
+    const size_t len = fread(written, 1, sizeof(written) - 1, file);
+    const bool whole = len < sizeof(written) - 1 || fgetc(file) == EOF;
     (void)fclose(file);
-    text[len] = '\0';
+    written[len] = '\0';
     if (!whole) {
         (void)fprintf(stderr, "%s: FAIL - %s is longer than the %zu bytes the reader keeps of a scenario\n", d->machine,
-                      path, sizeof(text) - 1);
+                      path, sizeof(written) - 1);
         return 1;
+    }
+    const char *unread = sce_scenario_bytes_as_wire(written, text, sizeof(text));
+    if (unread != NULL) {
+        return sce_scenario_fail(d, 0, unread);
     }
 
     sce_scenario_cursor_t c = {text};

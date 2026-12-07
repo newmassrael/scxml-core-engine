@@ -1,18 +1,18 @@
 {
   "machine": "static_record_list_fields",
-  "about": "A record variable whose schema holds a list (SCE Accepted Subset, section 2.15), filled from a typed payload a field at a time, as a machine must fill it, since a payload whose schema holds a list is not taken whole: `shipment.packed` writes the byte string `code`, the text `label`, the list of texts `tags` (taken whole, docs/adr/0086, section 6.1), the number `weight` and the optional number `due` into `last`, then reads the weight back out of the record into `weighed`. A second delivery replaces every field, the list by a shorter one and the optional number by its absence. A byte string is its byte-exact Latin-1 text and a 64-bit field of a record the text of its digits. Expected values are derived from the document, not observed from a backend.",
+  "about": "A record variable whose schema holds a list (SCE Accepted Subset, section 2.15), filled from a typed payload a field at a time, as a machine must fill it, since a payload whose schema holds a list is not taken whole: `shipment.packed` writes the byte string `code`, the text `label`, the list of texts `tags` (taken whole, docs/adr/0086, section 6.1), the number `weight` and the optional number `due` into `last`, then reads the weight back out of the record into `weighed`. A second delivery replaces every field, the list by a shorter one and the optional number by its absence. A byte string is written as its bytes in hexadecimal, two digits a byte, and a 64-bit field of a record as the text of its digits. Expected values are derived from the document, not observed from a backend.",
   "steps": [
     { "note": "built whole: the fields of one entry from their <sce:set>s, the list empty and the optional number absent",
-      "expect": { "state": "waiting", "variables": { "last": { "code": "", "label": "", "tags": [], "weight": 0, "due": null }, "weighed": 0 } } },
+      "expect": { "state": "waiting", "variables": { "last": { "code": {"hex": ""}, "label": "", "tags": [], "weight": 0, "due": null }, "weighed": 0 } } },
 
     { "note": "every field written from the payload, and the weight read back out of the record",
       "event": "shipment.packed",
-      "data": { "code": "AB12", "label": "crate", "tags": ["fragile", "dry"], "weight": 1200, "due": "500" },
-      "expect": { "state": "waiting", "variables": { "last": { "code": "AB12", "label": "crate", "tags": ["fragile", "dry"], "weight": 1200, "due": "500" }, "weighed": 1200 } } },
+      "data": { "code": {"hex": "41423132"}, "label": "crate", "tags": ["fragile", "dry"], "weight": 1200, "due": "500" },
+      "expect": { "state": "waiting", "variables": { "last": { "code": {"hex": "41423132"}, "label": "crate", "tags": ["fragile", "dry"], "weight": 1200, "due": "500" }, "weighed": 1200 } } },
 
     { "note": "every field replaced: the list by a shorter one, the optional number by its absence",
       "event": "shipment.packed",
-      "data": { "code": "Z", "label": "box", "tags": ["wet"], "weight": 7, "due": null },
-      "expect": { "state": "waiting", "variables": { "last": { "code": "Z", "label": "box", "tags": ["wet"], "weight": 7, "due": null }, "weighed": 7 } } }
+      "data": { "code": {"hex": "5a"}, "label": "box", "tags": ["wet"], "weight": 7, "due": null },
+      "expect": { "state": "waiting", "variables": { "last": { "code": {"hex": "5a"}, "label": "box", "tags": ["wet"], "weight": 7, "due": null }, "weighed": 7 } } }
   ]
 }

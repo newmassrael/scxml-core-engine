@@ -45,7 +45,7 @@ fn scenario(name: &str) -> Value {
         .join("../../../tests/host_features/scenarios")
         .join(format!("{name}.json"));
     let text = std::fs::read_to_string(&path).expect("the scenario file is readable");
-    serde_json::from_str(&text).expect("a scenario is JSON")
+    sce_rust_scenarios::scenario_value(&text)
 }
 
 /// What a scenario says the transport answers, and what it was given.

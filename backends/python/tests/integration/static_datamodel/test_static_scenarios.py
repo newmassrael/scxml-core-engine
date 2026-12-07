@@ -49,6 +49,8 @@ from sce_runtime import (  # noqa: E402 -- path inserted above
 )
 from sce_runtime.saved_json import write_json  # noqa: E402 -- path inserted above
 
+from integration.scenario_bytes import read_scenario  # noqa: E402 -- path inserted above
+
 # The id a shared fixture's root session is given, and the moment on the wall clock
 # a scenario's `restore` step saves it at (docs/adr/0045, section 8).
 _ROOT_SESSION_ID = "fixture-root"
@@ -417,7 +419,7 @@ def replay(
     D17), as ``trace_port/test_a_run_is_a_behaviour_of_its_model.py`` records
     the run. A traced run is one machine's, so a scenario that restores is
     refused with one."""
-    scenario = json.loads((_SCENARIOS / f"{name}.json").read_text())
+    scenario = read_scenario(_SCENARIOS / f"{name}.json")
     steps = scenario["steps"]
     assert steps, f"scenario {name} has no steps, which judges nothing"
     module = importlib.import_module(
@@ -814,7 +816,8 @@ def test_a_record_holds_a_single_field_as_the_single_nearest_the_payload() -> No
 # A record's bytes field is held to the bytes its schema declares: an assignment
 # past the bound — from a literal or a bytes variable — writes nothing, raises
 # error.execution and ends its block, and a list of such records holds copies with
-# their bytes. A scenario states a byte string as its byte-exact Latin-1 text.
+# their bytes. A scenario writes a byte string in hexadecimal, read into the
+# byte-exact Latin-1 text the wire spells it as (integration/scenario_bytes.py).
 def test_a_record_holds_a_bytes_field_within_the_bound_its_schema_declares() -> None:
     replay("static_record_bytes")
 
@@ -836,7 +839,7 @@ def test_a_record_of_the_same_bytes_is_equal_and_cannot_be_written_into() -> Non
 # The bytes an event's payload carries are read into a bytes variable, into a record's
 # field and into a whole record, each held to its own bound: a value past it writes
 # nothing, raises error.execution and ends its block. The wire spells a byte string as
-# its byte-exact Latin-1 text, which a scenario states it as.
+# its byte-exact Latin-1 text, which a scenario's hexadecimal is read into.
 def test_the_payload_of_an_event_carries_bytes_held_within_their_bounds() -> None:
     replay("static_payload_bytes")
 
@@ -1279,7 +1282,8 @@ def test_a_string_literal_holds_the_text_its_escapes_denote() -> None:
 
 # A bytes variable is held to the bytes it declares, as a string is to its UTF-8
 # bytes: an assignment past the bound writes nothing, raises error.execution and
-# ends its block. A scenario states a byte string as its byte-exact Latin-1 text.
+# ends its block. A scenario writes a byte string in hexadecimal, read into the
+# byte-exact Latin-1 text the wire spells it as.
 def test_a_byte_string_is_held_to_its_bound() -> None:
     replay("static_bytes")
 

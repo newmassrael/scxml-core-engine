@@ -456,3 +456,102 @@ fn a_file_that_is_no_scenario_is_still_refused() {
         "refused as unusable:\n{stderr}"
     );
 }
+
+/// The problems `sce-codegen scenarios` reports of the scenario `text` held to the
+/// fixture `machine`, each as its code and its place, in the order it wrote them.
+fn findings_against(machine: &str, text: &str) -> Vec<(String, String)> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("scenario.json");
+    std::fs::write(&path, text).expect("write the scenario");
+    let document = fixtures().join(format!("{machine}.scxml"));
+    let (ok, lines, stderr) = scenarios(&[
+        path.to_str().expect("a path"),
+        "--machine",
+        document.to_str().expect("a path"),
+    ]);
+    assert!(ok, "findings are no refusal:\n{stderr}");
+    assert_eq!(lines[0]["machine"], machine, "{lines:?}");
+    lines[1..]
+        .iter()
+        .map(|line| {
+            (
+                line["code"].as_str().expect("a code").to_string(),
+                line["path"].as_str().expect("a path").to_string(),
+            )
+        })
+        .collect()
+}
+
+/// A byte string is written in hexadecimal, two digits a byte, where the machine
+/// declares one: the text the wire spells it as is refused there, naming the hex
+/// form, hex is refused where the machine declares no bytes, and digits that are
+/// not two a byte are refused wherever they stand.
+#[test]
+fn a_byte_string_is_written_in_hex_where_its_machine_declares_one() {
+    let found = findings_against(
+        "static_bytes",
+        r#"{
+  "machine": "static_bytes",
+  "steps": [
+    { "expect": { "variables": { "frame": {"hex": "6162"}, "tail": "xy", "size": {"hex": "02"} } } },
+    { "event": "fill", "expect": { "variables": { "frame": {"hex": "616"} } } }
+  ]
+}
+"#,
+    );
+    for (code, at) in [
+        ("bytes-not-hex", "/steps/0/expect/variables/tail"),
+        ("hex-not-bytes", "/steps/0/expect/variables/size"),
+        ("bytes-hex", "/steps/1/expect/variables/frame/hex"),
+    ] {
+        assert!(
+            found.contains(&(code.to_string(), at.to_string())),
+            "expected {code} at {at} among {found:?}"
+        );
+    }
+    assert!(
+        !found
+            .iter()
+            .any(|(_, at)| at.starts_with("/steps/0/expect/variables/frame")),
+        "the bytes written in hex are the machine's: {found:?}"
+    );
+}
+
+/// A scenario of a machine built from the values its deployment supplies gives
+/// them in `deployment`: one the machine declares no value of, one it declares
+/// and the scenario leaves out, and a scenario that gives none are each refused
+/// with a code of their own.
+#[test]
+fn a_deployment_is_held_to_the_values_its_machine_declares() {
+    let given = findings_against(
+        "static_deployment",
+        r#"{
+  "machine": "static_deployment",
+  "deployment": { "limits": { "max_rows": 2, "label": "main" }, "port": 8080 },
+  "steps": [ { "expect": { "state": "serving" } } ]
+}
+"#,
+    );
+    assert_eq!(
+        given,
+        vec![
+            (
+                "unknown-deployment-value".to_string(),
+                "/deployment/port".to_string()
+            ),
+            (
+                "missing-deployment-value".to_string(),
+                "/deployment".to_string()
+            ),
+        ]
+    );
+    let none = findings_against(
+        "static_deployment",
+        r#"{
+  "machine": "static_deployment",
+  "steps": [ { "expect": { "state": "serving" } } ]
+}
+"#,
+    );
+    assert_eq!(none, vec![("no-deployment".to_string(), String::new())]);
+}

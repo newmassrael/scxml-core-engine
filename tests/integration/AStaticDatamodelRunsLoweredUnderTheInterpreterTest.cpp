@@ -31,6 +31,7 @@
 #include "events/EventSchedulerImpl.h"
 #include "events/EventTargetFactoryImpl.h"
 #include "host/StandardHost.h"
+#include "integration/ScenarioBytes.h"
 #include "integration/StandardHostScenarioReplay.h"
 #include "runtime/EventRaiserImpl.h"
 #include "runtime/IChildMeshRouter.h"
@@ -833,8 +834,9 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
         }
         const std::string name = entry.path().stem().string();
         SCOPED_TRACE(name);
-        const auto scenario = nlohmann::json::parse(slurp(entry.path()), nullptr, false);
-        ASSERT_FALSE(scenario.is_discarded()) << "a scenario is JSON";
+        const auto text = nlohmann::json::parse(slurp(entry.path()), nullptr, false);
+        ASSERT_FALSE(text.is_discarded()) << "a scenario is JSON";
+        const auto scenario = ::SCE::Tests::Scenario::asReplayed(text);
         const std::string machine = scenario.at("machine").get<std::string>();
 
         // A step that restores the machine from a saved state (`restore`,
@@ -1059,8 +1061,9 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
 // the generated backends to, that a union is read back from a saved state by its tag,
 // is theirs, and the delivery it carries and what it expects after it are held here.
 TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AUnionIsReadBuiltWrittenAndLiftedAsTheWireObject) {
-    const auto scenario = nlohmann::json::parse(slurp(kFixtures / "scenarios" / "static_union.json"), nullptr, false);
-    ASSERT_FALSE(scenario.is_discarded()) << "a scenario is JSON";
+    const auto text = nlohmann::json::parse(slurp(kFixtures / "scenarios" / "static_union.json"), nullptr, false);
+    ASSERT_FALSE(text.is_discarded()) << "a scenario is JSON";
+    const auto scenario = ::SCE::Tests::Scenario::asReplayed(text);
     nlohmann::json carried = scenario;
     std::size_t restores = 0;
     for (auto &step : carried.at("steps")) {
@@ -1119,9 +1122,10 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AnAppendDoesWhatItDec
     const auto fixtures = std::filesystem::path(SCE_PROJECT_ROOT) / "sce-build/tests/fixtures/append_policy";
     for (const char *name : {"append_policy", "append_policy_at_a_key"}) {
         SCOPED_TRACE(name);
-        const auto scenario =
+        const auto text =
             nlohmann::json::parse(slurp(fixtures / "scenarios" / (std::string(name) + ".json")), nullptr, false);
-        ASSERT_FALSE(scenario.is_discarded()) << "a scenario is JSON";
+        ASSERT_FALSE(text.is_discarded()) << "a scenario is JSON";
+        const auto scenario = ::SCE::Tests::Scenario::asReplayed(text);
         ASSERT_EQ(scenario.value("machine", std::string()), name);
         const auto dir =
             std::filesystem::temp_directory_path() / ("sce-" + std::string(name) + "-" + std::to_string(::getpid()));

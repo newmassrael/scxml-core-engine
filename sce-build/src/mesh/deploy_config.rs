@@ -83,24 +83,13 @@ pub fn check_machine_config(
     // Each value the document declares, in declaration order, with its type
     // as the build bounded it. The judge refused a type that states no bound
     // before generation; one met here is refused as the configuration of it.
-    let mut declared: Vec<(&str, ValueType)> = Vec::new();
-    for variable in model.variables.iter().filter(|v| v.from_deployment) {
-        let ty = variable
-            .value_type
-            .clone()
-            .and_then(|written| written.bounded().ok())
-            .ok_or_else(|| {
-                invalid(
-                    ConfigSource::Inline,
-                    pointer_below("", &variable.id),
-                    "the document's type of it states no bound, so no value of it can be \
-                     checked"
-                        .to_string(),
-                )
-            })?;
-        declared.push((variable.id.as_str(), ty));
+    let mut declared: Vec<(String, ValueType)> = Vec::new();
+    for (id, ty) in declared_values(model) {
+        let ty =
+            ty.map_err(|reason| invalid(ConfigSource::Inline, pointer_below("", &id), reason))?;
+        declared.push((id, ty));
     }
-    let names: Vec<String> = declared.iter().map(|(id, _)| id.to_string()).collect();
+    let names: Vec<String> = declared.iter().map(|(id, _)| id.clone()).collect();
     let missing = |id: &str, ty: &ValueType| DeployError::ConfigMissing {
         machine: machine.to_string(),
         value: id.to_string(),
@@ -121,7 +110,7 @@ pub fn check_machine_config(
             (None, Some(_)) => return Ok(None),
             (None, None) => {
                 return match declared.first() {
-                    Some((id, ty)) => Err(missing(id, ty)),
+                    Some((id, ty)) => Err(missing(id.as_str(), ty)),
                     None => Ok(None),
                 }
             }
@@ -144,12 +133,55 @@ pub fn check_machine_config(
     }
     let mut members = Vec::with_capacity(declared.len());
     for (id, ty) in &declared {
-        let value = config.get(*id).ok_or_else(|| missing(id, ty))?;
+        let value = config.get(id).ok_or_else(|| missing(id.as_str(), ty))?;
         let json = conform(value, ty, &scope, &pointer_below("", id))
             .map_err(|fault| invalid(ConfigSource::Inline, fault.pointer, fault.reason))?;
         members.push(format!("{}:{json}", quoted(id)));
     }
     Ok(Some(format!("{{{}}}", members.join(","))))
+}
+
+/// Each value `model` declares its deployment supplies
+/// (`<data sce:from="deployment">`), in declaration order, by its id, with its type
+/// as the build bounds it, or why no value of it can be checked where the
+/// document's type of it states no bound. What a configuration is held to, here
+/// and in a replay scenario's `deployment` (`crate::scenario_replay`).
+pub fn declared_values(model: &SCXMLModel) -> Vec<(String, Result<ValueType, String>)> {
+    model
+        .variables
+        .iter()
+        .filter(|v| v.from_deployment)
+        .map(|variable| {
+            let ty = variable
+                .value_type
+                .clone()
+                .and_then(|written| written.bounded().ok())
+                .ok_or_else(|| {
+                    "the document's type of it states no bound, so no value of it can be checked"
+                        .to_string()
+                });
+            (variable.id.clone(), ty)
+        })
+        .collect()
+}
+
+/// Whether `value`, a value of a configuration written as JSON (a replay
+/// scenario's `deployment`, `crate::scenario_replay`), is a value of `ty` in
+/// `env` by the type's payload schema, held as [`check_machine_config`] holds a
+/// value of `config:`. The fault names the place by its strict RFC 6901 pointer
+/// from `at`, the pointer of `value` itself.
+pub fn check_json_value(
+    value: &serde_json::Value,
+    ty: &ValueType,
+    env: &dyn TypeEnv,
+    at: &str,
+) -> Result<(), Fault> {
+    let written = serde_yaml_ng::to_value(value).map_err(|e| Fault {
+        pointer: at.to_string(),
+        reason: format!("is no value a configuration holds: {e}"),
+    })?;
+    conform(&written, ty, env, at)?;
+    Ok(())
 }
 
 /// Why a machine entry that writes both `config:` and `config_file:` is
@@ -163,9 +195,11 @@ pub(crate) fn two_sources_reason() -> String {
 /// A value of the configuration refused: the strict RFC 6901 pointer to the
 /// place, from the configuration's root, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Fault {
-    pointer: String,
-    reason: String,
+pub struct Fault {
+    /// Where the value refused stands.
+    pub pointer: String,
+    /// Why it is refused, as a clause that follows the place it names.
+    pub reason: String,
 }
 
 /// `token` below the strict RFC 6901 pointer `prefix`: `/` and the token,

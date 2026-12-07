@@ -40,8 +40,12 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 const val SETTLE_TICKS: Int = 5
 
-/** The scenario [text] holds, read as the JSON object a scenario is. */
-fun parseScenario(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
+/**
+ * The scenario [text] holds, read as the JSON object a scenario is, every byte string
+ * it states outside its `deployment` written as the machine's wire writes one
+ * ([asReplayed]).
+ */
+fun parseScenario(text: String): JsonObject = asReplayed(Json.parseToJsonElement(text).jsonObject)
 
 /**
  * Whether [scenario] has its machine given a Mesh router: true unless it says
