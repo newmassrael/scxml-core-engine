@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  receipt.scxml - a second seam of the consumer's own, beside the dispenser:
+  the printer of the kiosk's receipts, whose code is a byte string
+  (docs/SCE_SEAMS.md, section 4). Its C11 header includes the C forge
+  runtime's sce/forge/bytes.h, so the C11 program in c11/ builds against an
+  installed SCE only where sce_add_forge links that runtime: the probe seam of
+  tests/install_tree_consumer builds it with the dispenser.
+
+  Below the seam is the world: a printer, which prints the bytes it is handed.
+  The operation issue hands it a code that is not empty. The code's bound is
+  named, code_max, so each deployment gives it its own number: the C11 program
+  gives it 12 by sce_add_forge's LIMITS.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="receipt">
+  <sce:world>
+    <sce:call name="print">
+      <sce:param name="bytes" type="bytes[code_max=8]"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="issue">
+    <sce:param name="code" type="bytes[code_max=8]"/>
+    <sce:require cond="len(code) &gt; 0"/>
+  </sce:operation>
+</scxml>

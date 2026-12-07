@@ -10,8 +10,10 @@ name: Install-tree consumer
 # fourth generates a statechart with the installed generator, links
 # SCE::sce_base alone, compiles at C++17 with warnings as errors, and runs, the
 # fifth does the same for forge documents through sce_add_forge, and the sixth
-# is a C project that generates the C11 header of a seam through sce_add_forge
-# and runs the seam's body against it (tests/seam_consumer/c11). That
+# is a C project that finds the C runtimes alone, generates the C11 headers of
+# seams through sce_add_forge, one of a byte string, and runs the seams' bodies
+# against them (tests/seam_consumer/c11); a target that links both forge
+# runtimes is then refused at its configure. That
 # test was opt-in and run by no lane while the install could not compile the
 # generated C++ at all; this file is the lane.
 #

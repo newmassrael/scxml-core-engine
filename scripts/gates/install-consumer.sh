@@ -33,9 +33,13 @@
 #      alone, compiles at C++17 with warnings as errors, and runs; the fifth
 #      does the same for a standard algorithm and the one it imports, through
 #      `sce_add_forge` (docs/adr/0111, D6); the sixth is a C project that
-#      generates the C11 header of the seam of `tests/seam_consumer` through
-#      `sce_add_forge` with a limit moved, compiles the seam's body and its
-#      world against it with warnings as errors, and runs them.
+#      finds the C runtimes alone, generates the C11 headers of the seams of
+#      `tests/seam_consumer` through `sce_add_forge` with their limits
+#      moved, one of them of a byte string that includes the C forge runtime,
+#      compiles the seams' bodies and worlds against them with warnings as
+#      errors, and runs them. Last, a target that links the C++ tier and the C
+#      forge runtime, whose `sce/forge/*.h` share their names, must be
+#      refused when its build is generated.
 #   4. `tests/subproject_consumer/run.sh`: a project that adds the checkout
 #      with add_subdirectory (README.md, "Method 2"), configured with the
 #      options of a project that reported it could not: SCE's CMake named its

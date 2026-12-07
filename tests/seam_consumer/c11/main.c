@@ -6,7 +6,11 @@
 // named bound label_max at 16 (LIMITS label_max=16, the probe `seam` of
 // tests/install_tree_consumer). It completes the world below the seam, a
 // hopper and a display, and makes the calls the statechart kiosk.scxml makes of
-// the body cup_dispenser.c, each held to the contract the seam declares. No
+// the body cup_dispenser.c, each held to the contract the seam declares. It
+// deploys the seam ../documents/receipt.scxml beside it the same way, a printer
+// below the body receipt_printer.c, with the named bound code_max at 12: that
+// header holds a byte string in the C forge runtime's representation, which an
+// installed SCE ships under an include root of its own. No
 // C11 machine calls a seam yet (docs/adr/0170, the amendment of order step 4,
 // item 13), so the program makes the calls itself and checks what the checked
 // caller of a Rust machine checks.
@@ -15,10 +19,14 @@
 #include <string.h>
 
 #include "cup_dispenser.h"
+#include "receipt_printer.h"
 
 // The deployment's number, not the 8 the document writes: a text of the bound
 // is its bytes and the byte of its terminator.
 _Static_assert(sizeof(dispenser_string_label_max_t) == 16 + 1, "LIMITS gives label_max 16");
+// And 12 where the receipt's document writes 8: a byte string of the bound is
+// its bytes and their count.
+_Static_assert(sizeof(((receipt_bytes_code_max_t *)0)->data) == 12, "LIMITS gives code_max 12");
 
 // The world below the seam: a hopper of cups, which releases up to what is
 // wanted of it, and a display, which keeps the last label it showed and counts
@@ -38,6 +46,18 @@ uint16_t dispenser_world_release(dispenser_world_t *world, uint16_t wanted) {
 void dispenser_world_show(dispenser_world_t *world, const dispenser_string_label_max_t *text) {
     world->shown = *text;
     world->shows += 1u;
+}
+
+// The world below the receipt: a printer, which keeps the last code it printed
+// and counts what it printed.
+struct receipt_world {
+    receipt_bytes_code_max_t printed;
+    unsigned prints;
+};
+
+void receipt_world_print(receipt_world_t *world, const receipt_bytes_code_max_t *bytes) {
+    world->printed = *bytes;
+    world->prints += 1u;
 }
 
 static int failures = 0;
@@ -76,6 +96,23 @@ int main(void) {
     check(strcmp(world.shown.data, "hot cocoa") == 0, "the display did not show the whole label");
 
     check(dispenser_invariant(&body), "the body's invariant does not hold");
+
+    // issue requires len(code) > 0. Ten bytes fit the 12 the build gave
+    // code_max, where the 8 the document wrote would have cut the code; a zero
+    // byte among them is a byte of the code, as it could not be of a text. The
+    // view is the C forge runtime's, which the generated header includes.
+    static const uint8_t receipt_code[10] = {0x52, 0x2d, 0x00, 0x31, 0x37, 0xff, 0x04, 0x09, 0x30, 0x7e};
+    sce_forge_bytes_view_t view = {.data = receipt_code, .len = sizeof receipt_code};
+    receipt_bytes_code_max_t code = receipt_bytes_code_max_of(view);
+    check(code.len == sizeof receipt_code, "the code was cut below the bound the build gave it");
+
+    receipt_t printer = {0};
+    receipt_world_t till = {.prints = 0u};
+    receipt_issue(&printer, &till, &code);
+    check(till.prints == 1, "the printer was not handed the code once");
+    check(till.printed.len == sizeof receipt_code && memcmp(till.printed.data, receipt_code, sizeof receipt_code) == 0,
+          "the printer did not print the whole code");
+    check(receipt_invariant(&printer), "the receipt body's invariant does not hold");
 
     if (failures != 0) {
         return 1;
