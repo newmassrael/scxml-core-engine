@@ -270,6 +270,12 @@ name = "error_format_json"
 path = "tests/error_format_json.rs"
 required-features = ["cli"]
 
+# Spawns sce-codegen on a document it reads from a pipe.
+[[test]]
+name = "a_document_read_from_a_pipe_is_read_once"
+path = "tests/a_document_read_from_a_pipe_is_read_once.rs"
+required-features = ["cli"]
+
 # Spawns sce-codegen with no template tree to read, so it is held to the same
 # declaration as the target above.
 [[test]]

@@ -851,9 +851,14 @@ impl ClosureReader {
             return Ok(key);
         }
         // Witnessed before the read, for the reason the directory walk
-        // witnesses first. A document held in memory has no file to stat,
-        // and nothing writes it while the run reads it.
-        let before = ReadWitness::observe(path);
+        // witnesses first. A document held in memory is not stat-ed: nothing
+        // writes it while the run reads it, and a file under its path (a pipe
+        // the run read it from, `/dev/stdin`) says nothing of it.
+        let before = if crate::confine::is_held(path) {
+            None
+        } else {
+            ReadWitness::observe(path)
+        };
         let bytes = crate::confine::read(path)?;
         self.entries.insert(key.clone(), sha256_bytes(&bytes));
         self.witnesses.extend(before);

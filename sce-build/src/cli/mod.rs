@@ -7442,7 +7442,9 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
     let profile = load_profile(profile_path.as_deref());
     let (explicit, langs) = requested_backends(&language, error_format);
 
-    let scxml_content = fs::read_to_string(scxml_path).unwrap_or_else(|e| {
+    // Read once, as `generate` reads it, and held for the rest of the run:
+    // every pass that comes back to the document by its path reads this text.
+    let scxml_content = read_named_document(scxml_path).unwrap_or_else(|e| {
         error_format.emit_and_exit(
             &CliError::ReadInput {
                 path: scxml_path.to_string(),
@@ -7451,6 +7453,7 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
             "",
         )
     });
+    let _input = crate::confine::hold_input(Path::new(scxml_path), scxml_content.clone());
 
     let mut report = GenerateReport {
         document_kind: crate::manifest::DocumentKind::of(&scxml_content),
@@ -8853,6 +8856,9 @@ fn cmd_generate(
         )
     });
     drop(reading);
+    // Held for the rest of the run: every pass that comes back to the document
+    // by its path (its input closure, its digest, its parse) reads this text.
+    let _input = crate::confine::hold_input(Path::new(scxml_path), scxml_content.clone());
     report.document_kind = crate::manifest::DocumentKind::of(&scxml_content);
 
     // Where the document's children are staged from: the `--input-root`
@@ -15866,7 +15872,10 @@ fn cmd_provenance_roster() {
 fn cmd_validate(documents: &[String], include_dirs: &[String], error_format: ErrorFormat) {
     let include_dirs: Vec<PathBuf> = include_dirs.iter().map(PathBuf::from).collect();
     for document in documents.iter().map(String::as_str) {
-        let content = fs::read_to_string(document).unwrap_or_else(|e| {
+        // Read once, as `generate` reads it, and held while the document is
+        // validated: every pass that comes back to it by its path reads this
+        // text.
+        let content = read_named_document(document).unwrap_or_else(|e| {
             error_format.emit_and_exit(
                 &CliError::ReadInput {
                     path: document.to_string(),
@@ -15875,6 +15884,7 @@ fn cmd_validate(documents: &[String], include_dirs: &[String], error_format: Err
                 "",
             )
         });
+        let _input = crate::confine::hold_input(Path::new(document), content.clone());
         match crate::classify_document(&content) {
             crate::Pipeline::Forge => {
                 let doc_label = crate::DocumentLabel::for_input_path(document);

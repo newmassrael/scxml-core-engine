@@ -165,6 +165,51 @@ pub fn hold(path: &Path, text: String) {
     });
 }
 
+/// Hold `text`, the input a command read once, under `path` for as long as the returned guard
+/// lives: every later read of `path` in the run ([`exists`], [`read_to_string`], [`read`],
+/// [`canonicalize`]) is answered from it, as a held document is, so a pass that comes back to the
+/// input by its path reads the text the command read and not the disk. A pipe (`/dev/stdin`) can be
+/// read once: opened again it holds nothing, and resolved it names no file at all. The path still
+/// names the input in what is said of it and still bases what it imports. Held beside what the
+/// innermost [`with_documents`] holds; what was held under the path before is back when the guard
+/// is dropped.
+#[must_use = "the input is held only while the guard lives"]
+pub fn hold_input(path: &Path, text: String) -> HeldInput {
+    let key = lexical(path);
+    let before = HELD.with(|held| held.borrow_mut().insert(key.clone(), text));
+    HeldInput { key, before }
+}
+
+/// The input [`hold_input`] holds, until it is dropped.
+#[derive(Debug)]
+pub struct HeldInput {
+    key: PathBuf,
+    before: Option<String>,
+}
+
+impl Drop for HeldInput {
+    fn drop(&mut self) {
+        let before = self.before.take();
+        HELD.with(|held| {
+            let mut held = held.borrow_mut();
+            match before {
+                Some(text) => {
+                    held.insert(self.key.clone(), text);
+                }
+                None => {
+                    held.remove(&self.key);
+                }
+            }
+        });
+    }
+}
+
+/// Whether a document is held under `path` ([`with_documents`], [`hold`], [`hold_input`]): one
+/// the run reads from memory, which nothing writes while the run reads it.
+pub(crate) fn is_held(path: &Path) -> bool {
+    HELD.with(|held| held.borrow().contains_key(&lexical(path)))
+}
+
 /// Whether a file a document names may be opened here.
 pub fn permits(path: &Path) -> bool {
     #[cfg(test)]
@@ -587,6 +632,45 @@ mod tests {
             canonicalize(&document).unwrap_err().kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    #[test]
+    fn an_input_held_once_is_what_every_later_read_of_its_path_finds() {
+        let folder = TempDir::new().unwrap();
+        let input = folder.path().join("input.scxml");
+        fs::write(&input, "on disk").unwrap();
+        let piped = Path::new("/held/stdin");
+
+        {
+            let _input = hold_input(&input, "read once".to_string());
+            let _piped = hold_input(piped, "from a pipe".to_string());
+            assert!(is_held(&input));
+            assert_eq!(read_to_string(&input).unwrap(), "read once");
+            assert_eq!(read(&input).unwrap(), b"read once");
+            assert!(exists(piped));
+            assert_eq!(read_to_string(piped).unwrap(), "from a pipe");
+            // A path that resolves to no file is answered as written.
+            assert!(canonicalize(piped).is_ok());
+        }
+        // Dropped, the disk answers again, and a path held nowhere is not there.
+        assert!(!is_held(&input));
+        assert_eq!(read_to_string(&input).unwrap(), "on disk");
+        assert!(!exists(piped));
+    }
+
+    #[test]
+    fn an_input_held_inside_a_scope_leaves_what_the_scope_held() {
+        let path = Path::new("/held/a.scxml");
+        with_documents([(path.to_path_buf(), "given".to_string())], || {
+            {
+                let _input = hold_input(path, "read once".to_string());
+                assert_eq!(read_to_string(path).unwrap(), "read once");
+                // Beside what the scope holds, not in place of it.
+                hold(Path::new("/held/b.scxml"), "written".to_string());
+            }
+            assert_eq!(read_to_string(path).unwrap(), "given");
+            assert!(exists(Path::new("/held/b.scxml")));
+        });
     }
 
     #[test]
