@@ -706,6 +706,43 @@ above (`a_table_is_never_opened_and_a_proof_reads_the_rows_it_reads`); and a def
 out, 127 with `Leaf` closed and 31 with `Twice` closed, so a proof cites `Twice` by its lemma and opens `Leaf`
 (`a_definition_written_out_past_the_bound_is_cited_by_its_lemma`).
 
+## Amended 2026-12-07: what the fifth run showed, and a lemma never names its subject on its right
+
+**What the run showed.** `formal theorems --only DoorFlatProof` (main session, 2026-12-07, `--jobs 2 --memory 16000`)
+ran in 2,796 s at a resident size of at most 16.3 GB, and no tlapm ended on a signal. The base's 109 obligations were
+proved, and those of `StepArrive`. 31 obligations were not, each read as "timeout". The cells that failed are the same
+in every step: `<1>1` `InvTyped` (the 16 types), `<1>2` `DelayedBound`, `<1>3` `InactiveBeforeAndAfter`, `<1>4`
+`OneChildOfScxml`, `<1>9` `ChildrenExitFirst` and `<1>10` `ParentsEnterFirst` (`Start`, `Macrostep`, `External`
+all six; `Stop` the first four; `Call` all but `<1>2` and `<1>3`; `Due` `<1>1` and `<1>2`). The cells that passed in
+every step, `<1>5` to `<1>8`, are the parts the flat writer writes `TRUE` at `Door`, which has no compound, parallel
+or history state. So no conjunct fails as such: they are the parts with content, and which of them a step proves is
+decided by what the cell needs.
+
+**What it says of the back ends.** `InitInv` proved `InactiveBeforeAndAfter`, `OneChildOfScxml`, `ChildrenExitFirst`
+and `ParentsEnterFirst`, equalities through `Init` and the rows of `Unstarted`, `Inactive` and `NoTold`, and did not
+prove `InvTyped` and `DelayedBound`, which need arithmetic (`0 <= DelayedCapacity`, `0 \in Nat`). `Due` proved its
+equalities and not `DelayedBound'`, one subtraction from its hypothesis. What was proved needs no arithmetic, which is
+what Zenon, the second back end tlapm tries, proves alone: it reads as if SMT, tried first, proved no obligation of a
+step module or of `InitInv`. The judge kept the verdict of the last back end alone, Isabelle's timeout, so the run
+does not say why SMT failed: in its 5 s, or before it, since tlapm bounds its processing of an obligation for a back
+end by that back end's time (`Util.run_with_timeout`, `src/backend/prep.ml`, reported "internal timeout").
+
+**The decision.**
+
+1. **The judge names every back end tlapm tried** for a failed obligation, in order, with why it gave up and the time it
+   was given and used (`Obligation::tried`, `sce-build/src/formal/tlaps.rs`). The next run says which back end failed
+   each cell and how.
+2. **A lemma never states the name it is about on its right.** The shape of a record was `D = [f |-> D.f, ..]` and of
+   a tuple `D = <<D[1], ..>>`: a back end that rewrites by its hypotheses (Isabelle's `auto`, the last tlapm tries)
+   can rewrite `D` by them without end, and every failure was read as Isabelle's timeout. The shape is now
+   `\E r1, .. : D = [f |-> r1, ..]` and `\E r1, .. : D = <<r1, ..>>`, the bound names apart from every name the
+   modules give.
+3. **A set of records is cited by its definition.** `[f1 : S1, ..]` has no rows: it is a type, read whole wherever it
+   is read, and its shape quantified over every value (`\A r : r \in D <=> ..`) asked SMT to instantiate it at each
+   record the obligation holds. Its lemma is now `<D>Def`, its definition, which SMT reads as a set of records.
+4. **No time is raised.** No obligation has been measured to need more than tlapm's default; the next run's verdicts
+   per back end decide it.
+
 ## Sources
 
 Lamport, *The Temporal Logic of Actions*, TOPLAS 16(3), 1994; Lamport, *Specifying Systems*, 2002; Abadi and Lamport,
