@@ -169,6 +169,23 @@ pub enum FormalError {
         manifest: String,
         refusals: Vec<String>,
     },
+
+    /// A file of a downstream checkout the allowlist does not accept
+    /// (`formal/allowlist`; docs/adr/0169, D13 and D14): a generated file
+    /// whose bytes are not what the pinned generator writes, a seam's body that
+    /// declares or calls what the generator did not write, a shared `static`,
+    /// an exemption with no reason or that the list did not have before, or a
+    /// file in a language the checker does not read. `refusals` names each
+    /// file, by its path in the checkout, and why, in the order found.
+    #[error(
+        "{manifest}: {} thing(s) the allowlist does not accept: {}",
+        refusals.len(),
+        refusals.join("; ")
+    )]
+    Allowlist {
+        manifest: String,
+        refusals: Vec<String>,
+    },
 }
 
 /// The memory a judge gave a tool, as the tool was given it.
@@ -237,7 +254,8 @@ impl ToDiagnostics for FormalError {
             | FormalError::ProofUnsound { .. }
             | FormalError::ProofIncomplete { .. }
             | FormalError::ScheduleNotABehaviour { .. }
-            | FormalError::SeamHarnessIncomplete { .. } => Self::EXIT_ANSWER_NO,
+            | FormalError::SeamHarnessIncomplete { .. }
+            | FormalError::Allowlist { .. } => Self::EXIT_ANSWER_NO,
             FormalError::ToolUnavailable { .. } | FormalError::OutOfMemory { .. } => {
                 Self::EXIT_TOOL_UNAVAILABLE
             }
@@ -320,6 +338,11 @@ impl SingleDiagnostic for FormalError {
             ),
             FormalError::SeamHarnessIncomplete { manifest, refusals } => (
                 DiagnosticCode::FormalSeamHarnessIncomplete,
+                refusals.clone(),
+                Some(manifest.clone()),
+            ),
+            FormalError::Allowlist { manifest, refusals } => (
+                DiagnosticCode::FormalAllowlist,
                 refusals.clone(),
                 Some(manifest.clone()),
             ),
