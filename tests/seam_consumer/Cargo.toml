@@ -6,7 +6,10 @@
 # the statechart documents/kiosk.scxml and the seam documents/dispenser.scxml
 # it imports by running the `sce-codegen` program through `sce-codegen-build`,
 # the crate gives the seam's body (src/cup_dispenser.rs), and its tests run the
-# machine through the seam's checked caller of that body. The same seam is
+# machine through the seam's checked caller of that body. Its second
+# statechart, documents/signer.scxml, calls the standard seam
+# sce:std/crypto/mac.scxml, whose body the crate gives too
+# (src/keystore_mac.rs). The same seam dispenser.scxml is
 # generated for C11 through `sce_add_forge` by the probe `seam` of
 # tests/install_tree_consumer, which compiles c11/ beside this crate.
 #

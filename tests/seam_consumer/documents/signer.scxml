@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  signer.scxml - a statechart that calls the standard seam
+  sce:std/crypto/mac.scxml (docs/SCE_SEAMS.md, section 3; docs/adr/0170, the
+  amendment of 2026-12-07). As it starts it asks the keystore below the seam
+  for the MAC of its message under its key through <invoke type="sce:seam">,
+  and reads the record the operation tag answers field by field: on the
+  outcome `tagged` it keeps the tag and ends in signed, and on any other
+  outcome it ends in refused. It ends in broken or late when the call broke
+  its contract or returned later than the operation allows.
+
+  The outcome is the standard enumeration sce:std/crypto/mac_outcome.scxml,
+  which the seam's record imports, so the statechart compares the completion's
+  outcome with its variants by its own alias.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="signing" datamodel="sce-static" name="signer">
+  <sce:import kind="seam" src="sce:std/crypto/mac.scxml" as="mac"/>
+  <sce:import kind="enum" src="sce:std/crypto/mac_outcome.scxml" as="outcome"/>
+  <datamodel>
+    <data id="key" sce:type="string[64]" expr="'licence'"/>
+    <data id="message" sce:type="bytes[64]" expr="'seat 1'"/>
+    <data id="code" sce:type="bytes[32]" expr="''"/>
+  </datamodel>
+  <state id="signing">
+    <invoke type="sce:seam" id="sign" sce:operation="mac.tag">
+      <param name="key_id" expr="key"/>
+      <param name="message" expr="message"/>
+    </invoke>
+    <transition event="done.invoke.sign" cond="_event.data.outcome === outcome.tagged" target="signed">
+      <assign location="code" expr="_event.data.tag"/>
+    </transition>
+    <transition event="done.invoke.sign" cond="_event.data.outcome !== outcome.tagged" target="refused"/>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="signed"/>
+  <final id="refused"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
