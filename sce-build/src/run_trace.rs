@@ -637,7 +637,9 @@ pub struct Sampled {
     /// How many steps of the run were over when the host began to hold
     /// them: from 0, the start.
     pub after: usize,
-    /// Each input by its id, with its value in the saved form.
+    /// Each input by its id, with its value in the saved form, and the
+    /// turn's instant by its name `_x.now_ms` where the model chose it
+    /// (docs/adr/0172, D6).
     pub inputs: Map<String, Value>,
 }
 

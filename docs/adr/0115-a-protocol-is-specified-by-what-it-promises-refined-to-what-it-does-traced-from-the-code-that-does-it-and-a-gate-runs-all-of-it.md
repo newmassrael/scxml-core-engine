@@ -624,20 +624,24 @@ chooses from:
   values it may hold, one chosen when the session starts and held for the whole session.
 - **An input of the host** (ADR 0172 D6): `<sce:sampled data>` names the values it may hold, one chosen anew as
   each turn opens; a `bool` or an input of a declared range named nothing takes every value.
+- **The turn's instant** (ADR 0172 D3 and D6): `<sce:sampled data="_x.now_ms">` names the moments a turn may open
+  at, one chosen as each turn opens that is not below the last turn's; a machine that reads `_x.now_ms` named no
+  moment is refused at each read by name (`INSTANT`), and moments named for a machine that reads none are a problem
+  of the exploration.
 
 A value outside its type or its bound, a set named for a `<data>` the machine does not declare so, and a set named
 for an event that never comes from outside are problems of the exploration, refused when it is read
 (`FormalError::Declaration`), never values the model holds. Each set that is not every value of its kind is a bound
 every run chooses from, so a verdict that holds *holds within* it, named as the gate reads it ("the data of the
 event `cantp.frame` the exploration names (8)", "the values of `config` the exploration names (2)"): a bound is
-not an assumption. The values given are part of a scenario's run (`run_trace::Given`); no lane's harness gives a
-deployed value or an input from a scenario yet, so a run that depends on one is judged and not replayed, and the
-fixture's violation of such a machine is judged without `--scenarios`. A byte string is held as ADR 0156 D17 holds
-it, and an algorithm a condition or a block calls is the operator its body is (ADR 0156, "Amended: D17's byte
-strings, values given and algorithms as built"), never an oracle that answers anything: what it cannot write is
-refused by name, as every construct above is. The fixture `cantp.scxml` under
-`sce-build/tests/fixtures/formal_properties` holds four guarantees of the transport within its exploration, and the
-variant built with `relay-every-request` is found to break the first.
+not an assumption. The values given are part of a scenario's run (`run_trace::Given`, the instant among the inputs
+by its name `_x.now_ms`); no lane's harness gives a deployed value, an input or the instant from a scenario yet, so
+a run that depends on one is judged and not replayed, and the fixture's violation of such a machine is judged without
+`--scenarios`. A byte string is held as ADR 0156 D17 holds it, and an algorithm a condition or a block calls is the
+operator its body is (ADR 0156, "Amended: D17's byte strings, values given and algorithms as built"), never an oracle
+that answers anything: what it cannot write is refused by name, as every construct above is. The fixture
+`cantp.scxml` under `sce-build/tests/fixtures/formal_properties` holds four guarantees of the transport within its
+exploration, and the variant built with `relay-every-request` is found to break the first.
 
 ## Sources
 

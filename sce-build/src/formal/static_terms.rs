@@ -580,6 +580,12 @@ pub fn code_points(text: &str) -> String {
     format!("<<{}>>", points.join(", "))
 }
 
+/// The field of the datamodel the model holds the turn's instant under,
+/// `_x.now_ms` (docs/adr/0172, D3 and D6), where the exploration names the
+/// moments a turn may open at: no `<data>` of a document is held under it,
+/// one declared so being refused by its id.
+pub const INSTANT_DATA: &str = "_x_now_ms";
+
 /// The type of `null` before a place gives it one: absent, of any element.
 const ABSENT_TYPE: &str = "Absent(UNIT) | Present(a)";
 
@@ -632,7 +638,8 @@ pub enum Untranslated {
     Real,
     /// It reads the input of this id (docs/adr/0172, D1).
     Input(String),
-    /// It reads the turn's instant, `_x.now_ms` (docs/adr/0172, D3).
+    /// It reads the turn's instant, `_x.now_ms` (docs/adr/0172, D3), of
+    /// which the exploration names no moment.
     Instant,
     /// What it holds that has no translation, and why.
     Why(String),
@@ -822,7 +829,14 @@ fn member(
     let data = crate::forge::event_schema_check::EVENT_DATA_PATH;
     if let Some(path) = crate::forge::expr::dotted_path(expr) {
         if path == crate::forge::expr::TURN_INSTANT {
-            return Err(Untranslated::Instant);
+            // docs/adr/0172, D6: the moment the turn opened at, chosen as it
+            // opened where the exploration names the moments, held under
+            // its own field of the datamodel.
+            return if reading.variables.contains_key(INSTANT_DATA) {
+                Ok(Computation::Data(INSTANT_DATA.to_string()))
+            } else {
+                Err(Untranslated::Instant)
+            };
         }
         if path == data {
             return match reading.payload {
