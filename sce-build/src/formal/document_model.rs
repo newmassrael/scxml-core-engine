@@ -2018,6 +2018,18 @@ pub(super) fn fitted_value(
             if ty != static_terms::BYTES_TYPE {
                 return None;
             }
+            // A text literal lands in a byte string as the bytes of its UTF-8,
+            // as every lane lands it (`expr::land_strings_in_bytes_slot`):
+            // printable ASCII the constant of its bytes, any other text the
+            // bytes of its UTF-8, never its code points.
+            let landed;
+            let value = match value {
+                Computation::Text(text) => {
+                    landed = Computation::Bytes(text.as_bytes().to_vec());
+                    &landed
+                }
+                other => other,
+            };
             // A literal of no more bytes than the bound, or the value of a
             // place or a field of a bound no larger, fits as it is; any other
             // byte string is held to the bound where it is stored.
