@@ -8074,13 +8074,15 @@ fn concat_refusal(what: &'static str, observed: String) -> ExprError {
 /// The type of `c ? a : b`.
 ///
 /// Two numeric branches join by the arithmetic lattice, as a sum of them
-/// would. Two branches of the SAME other type -- both strings, both booleans --
-/// are that type: the lattice has no place for them and answered `Unknown`, so
-/// `(flag ? 'A' : 'B') + n` was not seen to be a string at all and a conditional
-/// that returns text was opaque wherever it stood. Branches of different
-/// non-numeric types stay `Unknown`, as a numeric one mixed with a non-numeric
-/// one does: that is an expression the author has not made well typed, and it
-/// is not covered over here.
+/// would. Two branches of the SAME other type -- both strings, both byte
+/// strings, both booleans -- are that type: the lattice has no place for them
+/// and answered `Unknown`, so `(flag ? 'A' : 'B') + n` was not seen to be a
+/// string at all, and a conditional that returns text or a byte string was
+/// opaque wherever it stood (a host action's argument had no type to declare).
+/// Branches of different non-numeric types stay `Unknown`, as a numeric one
+/// mixed with a non-numeric one does: that is an expression the author has not
+/// made well typed, and it is not covered over here; a refusal names the two
+/// branches and their types ([`branches_of_no_one_type`]).
 ///
 /// A branch that may be absent makes the conditional an optional value
 /// (docs/adr/0055): branches of `optional<T>` and `T`, or of `null` and `T`,
@@ -8090,6 +8092,7 @@ fn join_branches(consequent: InferredType, alternate: InferredType) -> InferredT
     use InferredType as T;
     match (consequent, alternate) {
         (T::Str, T::Str) => T::Str,
+        (T::Bytes, T::Bytes) => T::Bytes,
         (T::Bool, T::Bool) => T::Bool,
         (T::Null, T::Null) => T::Null,
         (T::Optional(elem), T::Null) | (T::Null, T::Optional(elem)) => T::Optional(elem),
@@ -8133,6 +8136,57 @@ fn is_enum_value(node: &TypedExpr, ctx: &TypeCtx<'_>) -> bool {
         } => is_enum_value(consequent, ctx) && is_enum_value(alternate, ctx),
         _ => false,
     }
+}
+
+/// The first conditional of `expr`, read in `ctx`, whose two branches each have
+/// a type and have no one type between them ([`join_branches`]): the text of each
+/// branch with its type, so a refusal of the value names what the author wrote
+/// rather than a type the value does not have. `None` where every conditional is
+/// of its branches' type, where a branch has no type of its own (its refusal is its
+/// own), or where `expr` is refused before it is typed.
+pub(crate) fn branches_of_no_one_type(
+    expr: &str,
+    ctx: &TypeCtx<'_>,
+) -> Option<[(String, InferredType); 2]> {
+    let source = expr.trim();
+    let ast = resolve(source, ctx).ok()?;
+    first_conditional_of_no_one_type(&ast, source)
+}
+
+/// [`branches_of_no_one_type`] over the resolved tree `node` of `source`,
+/// outermost first.
+fn first_conditional_of_no_one_type(
+    node: &TypedExpr,
+    source: &str,
+) -> Option<[(String, InferredType); 2]> {
+    if let ExprKind::Conditional {
+        consequent,
+        alternate,
+        ..
+    } = &node.kind
+    {
+        if node.ty == InferredType::Unknown
+            && consequent.ty != InferredType::Unknown
+            && alternate.ty != InferredType::Unknown
+        {
+            let written = |branch: &TypedExpr| {
+                branch
+                    .span
+                    .clone()
+                    .and_then(|span| source.get(span))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string()
+            };
+            return Some([
+                (written(consequent), consequent.ty),
+                (written(alternate), alternate.ty),
+            ]);
+        }
+    }
+    node.children()
+        .into_iter()
+        .find_map(|child| first_conditional_of_no_one_type(child, source))
 }
 
 /// The type of `x ?? d` (docs/adr/0055): the present value of `x` joined with
@@ -20059,6 +20113,41 @@ mod tests {
         assert_eq!(
             made.text,
             "&(if flag { \"rc\".to_string() } else { format!(\"{}{}\", word, \"~\").to_string() })[..]"
+        );
+    }
+
+    /// A conditional of two byte strings is a byte string wherever it stands, as a
+    /// conditional of two texts is a text, so a host action's argument of one has a
+    /// type its method declares; branches of two types are of no one type, and
+    /// what a refusal names is each branch with its type. Turns red where
+    /// `join_branches` takes out its arm of two byte strings.
+    #[test]
+    fn a_conditional_of_byte_strings_is_a_byte_string() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("raw", InferredType::Bytes);
+        ctx.insert_var("other", InferredType::Bytes);
+        let count = InferredType::Int {
+            signed: false,
+            bits: 16,
+        };
+        ctx.insert_var("count", count);
+        ctx.insert_var("flag", InferredType::Bool);
+        assert_eq!(
+            judge_into(
+                "flag ? raw : other",
+                &ctx,
+                Expected::Hint(InferredType::Unknown)
+            )
+            .expect("the conditional is judged"),
+            InferredType::Bytes
+        );
+        assert_eq!(branches_of_no_one_type("flag ? raw : other", &ctx), None);
+        assert_eq!(
+            branches_of_no_one_type("flag ? raw : count", &ctx),
+            Some([
+                ("raw".to_string(), InferredType::Bytes),
+                ("count".to_string(), count),
+            ])
         );
     }
 

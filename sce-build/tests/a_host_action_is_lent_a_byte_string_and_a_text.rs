@@ -22,7 +22,10 @@
 //! per call. A C11 method declares a byte string as two parameters and was handed
 //! one value. `sce-codegen check` accepted the document, as it should: the
 //! document is sound, and the generator must write code that builds for every
-//! document `check` accepts.
+//! document `check` accepts. And a conditional of two byte strings had no type
+//! (`forge::expr`'s `join_branches` joined two texts and no two byte strings),
+//! so every target refused it as an argument, for a read of `_event.data` it does
+//! not make.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -82,6 +85,59 @@ fn arguments_after<'w>(written: &'w str, call: &str) -> Vec<&'w str> {
             rest.split('\n').next().unwrap_or(rest)
         })
         .collect()
+}
+
+/// A conditional of two byte strings is a byte string, the type the method
+/// declares; one whose branches are of two types is refused by what its branches
+/// are, and not for a read of `_event.data` it does not make.
+#[test]
+fn a_conditional_of_two_types_is_refused_by_its_branches() {
+    let dir = tempdir().expect("tempdir");
+    let document = dir.path().join("mixed_branches.scxml");
+    std::fs::write(
+        &document,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="mixed_branches">
+  <datamodel>
+    <data id="canId" sce:type="uint16" expr="7"/>
+    <data id="outgoing" sce:type="bytes[8]" expr="'ab'"/>
+    <data id="useLast" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="choice" type="internal">
+      <sce:action name="txFrame" effect="notice">
+        <sce:arg name="frame" expr="useLast ? outgoing : canId"/>
+      </sce:action>
+    </transition>
+  </state>
+</scxml>
+"#,
+    )
+    .expect("write the document");
+    let out = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "-l", "rust"])
+        .arg(&document)
+        .arg("-o")
+        .arg(dir.path().join("out"))
+        .output()
+        .expect("invoke sce-codegen");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(!out.status.success(), "the document is refused:\n{said}");
+    assert!(
+        said.contains("its branches `outgoing` and `canId` are bytes and uint16"),
+        "the refusal names the two branches and their types:\n{said}"
+    );
+    assert!(
+        !said.contains("_event.data"),
+        "the refusal names no read the argument does not make:\n{said}"
+    );
 }
 
 /// Rust: the method takes `&[u8]` and `&str`, and every call lends the value, the

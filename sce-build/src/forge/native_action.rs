@@ -1211,17 +1211,9 @@ fn static_signature(
                     arg.expr
                 ),
             ),
-            ArgumentRefusal::Untyped(_) => one_argument_err(
-                action,
-                arg,
-                diag_label,
-                format!(
-                    "argument '{}' has no type a host method could declare — \
-                     `_event.data` is typed only on a transition whose event \
-                     imports an EventSchema",
-                    arg.expr
-                ),
-            ),
+            ArgumentRefusal::Untyped(_) => {
+                one_argument_err(action, arg, diag_label, untyped_argument_reason(ctx, arg))
+            }
             ArgumentRefusal::Optional(ty) => one_argument_err(
                 action,
                 arg,
@@ -1238,6 +1230,40 @@ fn static_signature(
         sig.push(canonical_argument_type(&ty));
     }
     Ok(sig)
+}
+
+/// Why `arg`, which the expression layer accepted, has no type a host method
+/// could declare, by what the author wrote: the two branches of a conditional
+/// that are of no one type, each with its type
+/// ([`crate::forge::expr::branches_of_no_one_type`]); a read of `_event.data`,
+/// which is typed only on a transition whose event imports an EventSchema; or
+/// else a value whose type the static data model tells nowhere.
+fn untyped_argument_reason(ctx: &crate::forge::types::TypeCtx<'_>, arg: &Param) -> String {
+    if let Some([(consequent, one), (alternate, other)]) =
+        crate::forge::expr::branches_of_no_one_type(&arg.expr, ctx)
+    {
+        return format!(
+            "argument '{}' has no type a host method could declare: its branches \
+             `{consequent}` and `{alternate}` are {} and {}, and a conditional is of \
+             one type only where its branches are; make the two branches one type",
+            arg.expr,
+            one.describe(),
+            other.describe()
+        );
+    }
+    if arg.expr.contains("_event.data") {
+        return format!(
+            "argument '{}' has no type a host method could declare — \
+             `_event.data` is typed only on a transition whose event \
+             imports an EventSchema",
+            arg.expr
+        );
+    }
+    format!(
+        "argument '{}' has no type a host method could declare: the static data \
+         model tells no type of its value, so the method's parameter would have none",
+        arg.expr
+    )
 }
 
 /// Why a static argument could not be typed.
