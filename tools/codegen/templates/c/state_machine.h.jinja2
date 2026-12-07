@@ -2114,9 +2114,10 @@ SCE_WARN_UNUSED
    A child this machine begins with the table its own table answers for it is
    begun with the same opt-in.
 {% endif %}
-   Only this entry takes the opt-in. The entries that also install a clock, a
-   host processor or an invoker refuse a simulating host, because they are the
-   production wiring and a recorder is not. */
+   Only this entry and `_init_with_clock_and_simulated_actions`, which installs
+   the clock a recorder's harness moves by hand, take the opt-in. The entries
+   that also install a host processor or an invoker refuse a simulating host,
+   because they are the production wiring and a recorder is not. */
 SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_simulated_actions({{ csym_prefix }}{{ model.name }}_t *sm,
                                                                     const {{ native_actions_interface }} *actions{{ map_seed_param }}{{ deployment_param }});
@@ -2462,6 +2463,16 @@ int64_t {{ csym_prefix }}{{ model.name }}_time_until_next_scheduled_ms(const {{ 
    machine with `_advance_time_us` or `_advance_time_ms` instead of `_tick`. */
 SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock({{ csym_prefix }}{{ model.name }}_t *sm, sce_clock_t clock{% if has_native_actions %}, const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
+{% if has_native_actions and takes_simulated_host %}
+
+/* docs/adr/0038: `_init_with_clock` for a host that only simulates the duties
+   this machine states, as `_init_with_simulated_actions` is `_init_with_actions`
+   for one: a recorder whose harness owns the clock (`sce_clock_manual(0)`) and
+   moves it with `_advance_time_ms`. */
+SCE_WARN_UNUSED
+{{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock_and_simulated_actions({{ csym_prefix }}{{ model.name }}_t *sm, sce_clock_t clock,
+                                                                              const {{ native_actions_interface }} *actions{{ map_seed_param }}{{ deployment_param }});
+{% endif %}
 
 /* §scxml-6.2: Move this machine's clock forward by `us` microseconds and run
    whatever that made due.

@@ -100,4 +100,15 @@ SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init({{ 
 SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_with_clock({{ csym_prefix }}{{ model.name }}_t *sm, sce_clock_t clock{% if has_native_actions %}, const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
     return {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl(sm, clock{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
+{% if has_native_actions and takes_simulated_host %}
+
+/* docs/adr/0038: `_init_with_clock` with the refusal of a table that says
+   `SCE_ACTION_SIMULATES` lifted, as `_init_with_simulated_actions` lifts it
+   from `_init_with_actions`: a recorder started on the clock its harness
+   moves by hand. */
+SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_with_clock_and_simulated_actions({{ csym_prefix }}{{ model.name }}_t *sm, sce_clock_t clock,
+                                  const {{ native_actions_interface }} *actions{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl(sm, clock{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}, actions, true{{ map_seed_arg }}{{ deployment_arg }});
+}
+{% endif %}
 {% endif %}

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15; docs/adr/0109, D12;
+  docs/adr/0038; docs/adr/0187): a machine built from the values its deployment
+  supplies, which lends a byte string to an algorithm in a guard and in an
+  assignment and to a duty its host takes, and paces itself with delayed sends to
+  its own internal queue.
+
+  `retry_ms` and `max_rounds` are the deployment's. Each `framed.taken`
+  (schema_framed.scxml) hands a frame of at most eight bytes, which the machine
+  keeps in `frame` and judges: the guard of `judging` lends it to `HotpTruncate`
+  (algorithm_hotp_truncate.scxml), and an odd number sends the frame, with the
+  number written into `code` by an assignment that lends it again; an even one is
+  counted in `skipped`.
+
+  `sending` takes the duty `txFrame(frame)`, released by `stopTx` on its exit,
+  and sends `retry` to itself after `retry_ms` (`delayexpr`). Each `retry` counts
+  a round, and sends the frame again until `max_rounds` were made; the machine
+  then cools for two seconds (`delay`) and waits for the next frame.
+
+  Rust, C++ and C11 build the machine from the deployment and replay
+  scenarios/static_deployed_frames.json; every other backend refuses the
+  `<data sce:from="deployment">` by name.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="waiting" datamodel="sce-static" name="static_deployed_frames">
+  <sce:import kind="event-schema" src="schema_framed.scxml" as="Framed"/>
+  <sce:import kind="algorithm" src="algorithm_hotp_truncate.scxml" as="HotpTruncate"/>
+  <datamodel>
+    <data id="retry_ms" sce:type="uint32" sce:from="deployment"/>
+    <data id="max_rounds" sce:type="uint32" sce:from="deployment"/>
+    <data id="frame" sce:type="bytes[8]" expr="''"/>
+    <data id="code" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="rounds" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="skipped" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="waiting">
+    <transition event="framed.taken" target="judging">
+      <assign location="frame" expr="_event.data.frame"/>
+    </transition>
+  </state>
+  <state id="judging">
+    <transition cond="HotpTruncate(frame) % 2 === 1" target="sending">
+      <assign location="code" expr="HotpTruncate(frame)"/>
+      <assign location="rounds" expr="0"/>
+    </transition>
+    <transition target="waiting">
+      <assign location="skipped" expr="skipped + 1"/>
+    </transition>
+  </state>
+  <state id="sending">
+    <onentry>
+      <sce:action name="txFrame" effect="duty" released-by="stopTx">
+        <sce:arg name="frame" expr="frame"/>
+      </sce:action>
+      <send event="retry" target="#_internal" delayexpr="retry_ms + 'ms'"/>
+    </onentry>
+    <onexit>
+      <sce:action name="stopTx" effect="duty"/>
+    </onexit>
+    <transition event="retry" cond="rounds + 1 &lt; max_rounds" target="sending">
+      <assign location="rounds" expr="rounds + 1"/>
+    </transition>
+    <transition event="retry" target="cooling">
+      <assign location="rounds" expr="rounds + 1"/>
+    </transition>
+  </state>
+  <state id="cooling">
+    <onentry>
+      <send event="cooled" target="#_internal" delay="2s"/>
+    </onentry>
+    <transition event="cooled" target="waiting"/>
+  </state>
+</scxml>

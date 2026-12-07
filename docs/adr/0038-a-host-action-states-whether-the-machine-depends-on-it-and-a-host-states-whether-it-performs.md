@@ -157,3 +157,18 @@ here.
 - The attributes are not checked for a misspelled sibling (`releasedby`): `<sce:action>` is SCE's
   own element and carries no unknown-attribute refusal today. `schemas/sce-forge-ext.xsd` declares
   its attributes and refuses an undeclared one where a document is validated against it.
+
+## Amendment (2026-12-07): a C11 recorder is started on the clock its harness moves
+
+The C11 opt-in of decision 3 was one entry, `_init_with_simulated_actions`, and every entry that
+also installs a clock refused a simulating host. A machine that states a duty and waits on a
+delayed send could then be replayed with a recorder only on the monotonic clock, where a scenario's
+`advance_ms` moves nothing: Rust and C++ build the simulated machine and set its clock apart, and
+C11 installs the clock where the machine is built (`_init_with_clock`, since the entry walk can
+already arm a delayed send). C11 gains `_init_with_clock_and_simulated_actions(sm, clock, actions)`,
+the same start as `_init_with_clock` with the refusal lifted by name, as
+`_init_with_simulated_actions` lifts it from `_init_with_actions`. The entries that install a
+host processor or an invoker still refuse a simulating host: they are the production wiring, and a
+manual clock is a harness's. Tested by `a_c11_recorder_is_started_on_a_clock_by_name`
+(`sce-build/tests/a_host_duty_is_refused_where_the_machine_is_built.rs`) and by the C11 replay of
+`static_deployed_frames`.

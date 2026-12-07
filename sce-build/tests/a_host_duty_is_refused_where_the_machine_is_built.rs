@@ -179,6 +179,39 @@ fn a_generated_recorder_declares_that_it_simulates() {
     }
 }
 
+/// A C11 machine that states a duty and waits on a delayed send is started on a
+/// recorder, on the clock its harness moves, through the one entry that says both
+/// (docs/adr/0038, amended 2026-12-07): `_init_with_clock` still refuses a
+/// simulating host, and a machine that waits on no clock has no such entry.
+#[test]
+fn a_c11_recorder_is_started_on_a_clock_by_name() {
+    const TIMED_DUTY: &str =
+        "sce-build/tests/fixtures/static_datamodel/static_deployed_frames.scxml";
+    let text = generate(TIMED_DUTY, "c11", "host_duty_c11_clock_opt_in");
+    assert!(
+        text.contains("static_deployed_frames_init_with_clock_and_simulated_actions("),
+        "a C11 machine with a duty and a delayed send has no start on a given clock for a \
+         host that only simulates:\n{text}"
+    );
+    assert!(
+        text.contains(
+            "return static_deployed_frames_init_impl(sm, clock, actions, true, deployment);"
+        ),
+        "the start on a given clock for a simulating host does not lift the refusal:\n{text}"
+    );
+    assert!(
+        text.contains(
+            "return static_deployed_frames_init_impl(sm, clock, actions, false, deployment);"
+        ),
+        "`_init_with_clock` no longer refuses a simulating host:\n{text}"
+    );
+    let untimed = generate(DUTY, "c11", "host_duty_c11_no_clock");
+    assert!(
+        !untimed.contains("_init_with_clock_and_simulated_actions"),
+        "a machine that waits on no clock is given a start on one"
+    );
+}
+
 #[test]
 fn rust_refuses_a_simulating_host_while_it_compiles() {
     let text = generate(DUTY, "rust", "host_duty_rust_refusal");
