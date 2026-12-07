@@ -4,9 +4,10 @@
 <!--
   stamp.scxml - a seam whose operation takes a byte string and answers a text,
   which a call of a statechart carries (docs/adr/0170, the amendment for a call
-  that carries a byte string and a text) and the model of a call of a seam does
-  not hold: the model of a chart that calls it refuses the call by its
-  parameter and its result (the amendment in order step 8, item 6).
+  that carries a byte string and a text) and the model of a call of a seam
+  holds as the statechart's model holds each, the byte string as its bytes and
+  the text as its code points, explored over ByteValues and MaxBytesLength
+  (the amendment of 2026-12-08).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="seam" name="stamp">

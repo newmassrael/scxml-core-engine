@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  notary.scxml - a seam that holds a text in its abstract state and applies a
+  function of its world (docs/adr/0170, the amendment of 2026-12-07, items 2
+  and 3), which the model of a call of a seam holds as the graph of its
+  answers so far (the amendment of 2026-12-08). Its operation stamp answers the
+  seal of the words it is given, which it keeps as the last words stamped;
+  its operation check asks, as its precondition, that the seal of the words
+  is the seal of the last ones, an application the model of a call reads no
+  answer of, so a call of check is refused by the function's name.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="notary">
+  <sce:state>
+    <sce:field name="last" type="string[8]" initial=""/>
+  </sce:state>
+  <sce:world>
+    <sce:function name="seal" result="bytes[2]">
+      <sce:param name="words" type="string[8]"/>
+    </sce:function>
+  </sce:world>
+  <sce:operation name="stamp" result="bytes[2]">
+    <sce:param name="words" type="string[8]"/>
+    <sce:require cond="len(words) !== 0"/>
+    <sce:modifies field="last"/>
+    <sce:ensure cond="result === seal(words) &amp;&amp; last === words"/>
+  </sce:operation>
+  <sce:operation name="check" result="bool">
+    <sce:param name="words" type="string[8]"/>
+    <sce:require cond="seal(words) === seal(last)"/>
+  </sce:operation>
+</scxml>

@@ -57,7 +57,7 @@ use super::document_model::{
     ModelTables, QueueBound, DOCUMENT_PREFIX, EXTENDED, PARTS, SEAMS_KEEP_CONTRACTS,
 };
 use super::houdini::Houdini;
-use super::seam_model::INT_VALUES;
+use super::seam_model::{BYTE_VALUES, INT_VALUES, MAX_BYTES_LENGTH};
 use super::theorems::{Action, Param};
 
 /// The flat module's variable that holds the configuration, as the record of
@@ -1920,9 +1920,10 @@ impl<'a> Flat<'a> {
     /// The constants the calls of seams the document makes read, and what is
     /// assumed of each (docs/adr/0170, the amendment in order step 8): the
     /// part `SeamsKeepContracts`, the seams' guarantee, which a run takes out
-    /// to show what the chart's properties rest on, and the integers a call
-    /// explores where a seam it calls reads integers. Nothing where the
-    /// document calls no seam.
+    /// to show what the chart's properties rest on, the integers a call
+    /// explores where a seam it calls reads integers, and the values of a byte
+    /// and the longest byte string or text a call explores where a seam it
+    /// calls reads one. Nothing where the document calls no seam.
     fn seam_assumptions(&self) -> String {
         let tables = &self.doc.tables;
         if tables.invokers.is_empty() {
@@ -1941,11 +1942,24 @@ impl<'a> Flat<'a> {
                  \\* @type: Set(Int);\n    {INT_VALUES}"
             ));
         }
+        if tables.seam_bytes {
+            text.push_str(&format!(
+                ",\n    \\* the values of a byte a call explores (docs/adr/0170, D4)\n    \
+                 \\* @type: Set(Int);\n    {BYTE_VALUES},\n    \
+                 \\* the longest byte string or text a call explores\n    \
+                 \\* @type: Int;\n    {MAX_BYTES_LENGTH}"
+            ));
+        }
         text.push_str(&format!(
             "\n\nASSUME\n    /\\ {SEAMS_KEEP_CONTRACTS} \\in BOOLEAN\n"
         ));
         if tables.seam_integers {
             text.push_str(&format!("    /\\ {INT_VALUES} \\subseteq Int\n"));
+        }
+        if tables.seam_bytes {
+            text.push_str(&format!(
+                "    /\\ {BYTE_VALUES} \\subseteq 0..255\n    /\\ {MAX_BYTES_LENGTH} \\in Nat\n"
+            ));
         }
         text
     }

@@ -41,8 +41,8 @@ use crate::forge::contract::{fields_in, path_named, OLD, RESULT};
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{
-    parse_int_literal, ContractClause, ForgeDocument, ParsedForge, SceType, SeamField, SeamFrame,
-    SeamInit, SeamLiteral, SeamModel, SeamParam, SeamType,
+    parse_int_literal, ContractClause, ForgeDocument, ParsedForge, SceType, SeamCall, SeamField,
+    SeamFrame, SeamInit, SeamLiteral, SeamModel, SeamParam, SeamType,
 };
 use crate::forge::seam::{
     enumerations, realiased, result_records, successes, Below, Enumeration, ResultRecord, SLICE,
@@ -303,6 +303,38 @@ struct Writer<'m> {
     /// The records the seam's operations answer, by alias (docs/adr/0170, the
     /// amendment in order step 5); empty where none is read.
     records: BTreeMap<String, ResultRecord>,
+    /// Whether a statechart's model reads the contract ([`CallReader`]): a
+    /// text is then its code points, as the statechart's model holds it
+    /// (docs/adr/0156, D17), and a function of the world is applied.
+    call: bool,
+    /// The bounds of the texts read as code points.
+    texts: BTreeSet<u32>,
+    /// What a contract read for a call names as a text, by its name or its
+    /// path: a parameter, `result` or a field of it, a field of the abstract
+    /// state, or a path of the world.
+    call_texts: BTreeSet<String>,
+    /// What the value of an application of a function of the world is written
+    /// behind, `<applied>.a<k>`, where a call is read.
+    applied: String,
+    /// Each application of a function of the world the clauses read so far
+    /// for one call make, in the order read.
+    applications: Vec<Application>,
+}
+
+/// One application of a function of the world a postcondition of an
+/// operation makes, as a statechart's model reads a call of it
+/// (docs/adr/0170, the amendment of 2026-12-07, item 8): the function, its
+/// arguments as a tuple, and the set and the type its answer is of. The
+/// model holds each function as the graph of its answers so far, a partial
+/// function that an application to arguments it holds no answer of extends
+/// with an answer of any value (a random oracle sampled lazily), so equal
+/// arguments are always answered alike.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Application {
+    pub(crate) function: String,
+    pub(crate) args: String,
+    pub(crate) domain: String,
+    pub(crate) ty: String,
 }
 
 impl<'m> Writer<'m> {
@@ -327,6 +359,11 @@ impl<'m> Writer<'m> {
             remainder: false,
             prefix: String::new(),
             records: BTreeMap::new(),
+            call: false,
+            texts: BTreeSet::new(),
+            call_texts: BTreeSet::new(),
+            applied: String::new(),
+            applications: Vec::new(),
         }
     }
 
@@ -395,9 +432,16 @@ impl<'m> Writer<'m> {
                 self.scalars.insert(name.clone(), definition);
                 Ok(name)
             }
+            // A text a statechart's model reads is its code points, of at
+            // most the bound's UTF-8 bytes; in the contract module it is the
+            // byte string of its UTF-8 bytes.
+            TypeOf::Text { max } if self.call => {
+                self.texts.insert(max.max);
+                Ok(format!("{}Text{}", self.prefix, max.max))
+            }
             TypeOf::Bytes { max } | TypeOf::Text { max } => {
                 self.byte_strings.insert(max.max);
-                Ok(format!("Bytes{}", max.max))
+                Ok(format!("{}Bytes{}", self.prefix, max.max))
             }
             TypeOf::List { elem, max } => {
                 let over = self.domain(elem)?;
@@ -1006,15 +1050,32 @@ impl<'m> Writer<'m> {
                 };
                 match (function.as_str(), args.as_slice()) {
                     (OLD, [value]) => self.term(value, reading, false, cond),
+                    // A text a statechart's model reads is its code points, and
+                    // its length is of its UTF-8 bytes, as every lane measures
+                    // it (Values.tla's Utf8Length).
+                    (LEN, [text]) if self.is_text(text) => Ok(format!(
+                        "Utf8Length({})",
+                        self.term(text, reading, after, cond)?
+                    )),
                     (LEN, [bytes]) => {
                         Ok(format!("Len({})", self.term(bytes, reading, after, cond)?))
                     }
+                    // A slice of a text counts its UTF-8 bytes, and the
+                    // model of a call holds its code points.
+                    (SLICE, [text, _, _]) if self.is_text(text) => Err(untranslated(
+                        self,
+                        "a slice of a text, whose offsets count UTF-8 bytes the model of a call \
+                         does not hold",
+                    )),
                     (SLICE, [bytes, from, to]) => Ok(format!(
                         "SubSeq({}, {} + 1, {})",
                         self.term(bytes, reading, after, cond)?,
                         self.operand(from, reading, after, cond)?,
                         self.term(to, reading, after, cond)?
                     )),
+                    (name, _) if self.call && self.seam.function(name).is_some() => {
+                        self.application(name, args, reading, cond)
+                    }
                     _ => Err(untranslated(self, &format!("the call `{function}`"))),
                 }
             }
@@ -1073,6 +1134,114 @@ impl<'m> Writer<'m> {
                 self.operand(alternate, reading, after, cond)?
             )),
             _ => Err(untranslated(self, "a construct")),
+        }
+    }
+
+    /// Whether `node` is a text where a statechart's model reads the contract:
+    /// a parameter, `result` or a field of it, a field of the abstract state
+    /// or a path of the world that is one, or an application of a function
+    /// of the world that answers one.
+    fn is_text(&self, node: &TypedExpr) -> bool {
+        if !self.call {
+            return false;
+        }
+        match &node.kind {
+            ExprKind::Ident(name) => self.call_texts.contains(name.as_str()),
+            ExprKind::Member { .. } => {
+                dotted_path(node).is_some_and(|path| self.call_texts.contains(&path))
+            }
+            ExprKind::Call { callee, .. } => match &callee.kind {
+                ExprKind::Ident(name) => self.seam.function(name).is_some_and(|function| {
+                    matches!(
+                        function.result.as_ref().and_then(SeamType::value),
+                        Some(TypeOf::Text { .. })
+                    )
+                }),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// An application of the function of the world `name` to `args` where a
+    /// statechart's model reads a call (docs/adr/0170, the amendment of
+    /// 2026-12-07, item 8): its answer is a value the outcome of the call
+    /// chooses, `<applied>.a<k>`, which the memo of the function the seam
+    /// holds then answers alike for equal arguments ([`Application`]).
+    fn application(
+        &mut self,
+        name: &str,
+        args: &[TypedExpr],
+        reading: &Reading<'_>,
+        cond: &str,
+    ) -> Result<String, ForgeError> {
+        let seam = self.seam;
+        let Some(function) = seam.function(name) else {
+            return Err(self.refused(format!("declares no function `{name}` of the world")));
+        };
+        if self.applied.is_empty() {
+            return Err(self.refused(format!(
+                "applies the function `{name}` in `{cond}`, where the model of a call reads \
+                 no answer of it: a precondition, or the init's contract"
+            )));
+        }
+        if args.len() != function.params.len() {
+            return Err(self.refused(format!(
+                "applies the function `{name}` to {} arguments, and it takes {}",
+                args.len(),
+                function.params.len()
+            )));
+        }
+        let Some(result) = &function.result else {
+            return Err(self.refused(format!("declares the function `{name}` of no result")));
+        };
+        let mut written = Vec::with_capacity(args.len());
+        for arg in args {
+            written.push(self.term(arg, reading, false, cond)?);
+        }
+        let domain = self.value_domain(result)?;
+        let Some(value) = result.value() else {
+            return Err(self.refused(format!("has no domain of the type `{result}`")));
+        };
+        let ty = self.snowcat_of(value)?;
+        self.applications.push(Application {
+            function: name.to_string(),
+            args: format!("<<{}>>", written.join(", ")),
+            domain,
+            ty,
+        });
+        Ok(format!("{}.a{}", self.applied, self.applications.len()))
+    }
+
+    /// The type of a value of `ty` a statechart's model of a call holds, as
+    /// Apalache's type system writes it: a `bool`, an integer, an
+    /// enumeration's variant by its name, a byte string or a text as a
+    /// sequence of integers, and a record an operation answers as the record
+    /// of its fields' types.
+    fn snowcat_of(&self, ty: &ValueType) -> Result<String, ForgeError> {
+        match ty {
+            TypeOf::Scalar(SceType::Bool) => Ok("Bool".to_string()),
+            TypeOf::Scalar(SceType::Enum(_)) => Ok("Str".to_string()),
+            TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Ok("Int".to_string()),
+            TypeOf::Bytes { max } | TypeOf::Text { max } if max.expr.is_none() => {
+                Ok("Seq(Int)".to_string())
+            }
+            TypeOf::Record { alias } => {
+                let Some(record) = self.records.get(alias) else {
+                    return Err(self.refused(format!("cannot read the record `{alias}`")));
+                };
+                let mut fields = Vec::with_capacity(record.fields.len());
+                for (field, ty) in &record.fields {
+                    fields.push(format!("{field}: {}", self.snowcat_of(ty)?));
+                }
+                // One record type has one spelling, its fields in the order
+                // of their names, as the statechart's model writes it.
+                fields.sort();
+                Ok(format!("{{{}}}", fields.join(", ")))
+            }
+            other => Err(self.refused(format!(
+                "has no domain of the type `{other}` the model of a call of the seam holds"
+            ))),
         }
     }
 
@@ -1547,28 +1716,57 @@ pub(crate) struct CallContract {
     pub(crate) frame: Vec<String>,
     /// The set the result is a value of.
     pub(crate) results: String,
+    /// Each application of a function of the world the postconditions make,
+    /// in the order read: the `k`-th is answered by `<applied>.a<k>`
+    /// ([`CallPlaces::applied`]).
+    pub(crate) applications: Vec<Application>,
 }
 
 /// Where a call's contract is read ([`CallReader::call`]): the record of the
 /// arguments, by the parameters' names; the records of the seam's state before
 /// the call and after it, each of the field `state` where the seam has an
-/// abstract state and `world` where it has a world state; and the result.
+/// abstract state and `world` where it has a world state; the result; and the
+/// record of the answers of the functions of the world the postconditions
+/// apply, each by its place among them (`a1`, `a2`, ..).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CallPlaces<'p> {
     pub(crate) args: &'p str,
     pub(crate) before: &'p str,
     pub(crate) after: &'p str,
     pub(crate) result: &'p str,
+    pub(crate) applied: &'p str,
+}
+
+/// Whether a value of `ty` is one the model of a statechart's call holds in a
+/// seam's state, its world or a parameter: a scalar, a byte string, or a text
+/// of a stated bound (the amendment for a call that carries a byte string and
+/// a text, as built on 2026-12-08). A fixed array is held by none.
+fn held_in_a_call(ty: &ValueType) -> bool {
+    match ty {
+        TypeOf::Scalar(_) => true,
+        TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
+        _ => false,
+    }
 }
 
 /// A seam a statechart calls, as the statechart's model reads it
 /// (docs/adr/0170, the amendment in order step 8, items 3 and 4): its states,
 /// the states it starts in and each operation's contract, translated by this
 /// module's one translation of a contract, each operator the translation
-/// defines named after a prefix of the seam's own. A seam whose state or world
-/// holds a seam below, a byte string, a text or a fixed array is refused: the
-/// model of a statechart's call holds a value of none (the amendment for a call
-/// that carries a byte string and a text).
+/// defines named after a prefix of the seam's own.
+///
+/// A byte string is the sequence of its bytes and a text the sequence of its
+/// code points, as the statechart's model holds each (docs/adr/0156, D17),
+/// each explored over `ByteValues` and lengths up to `MaxBytesLength`, the
+/// constants of the document's assumptions; an operation may answer a record,
+/// which the call's completion carries field by field. Each function of the
+/// world is held as the graph of its answers so far, a set of pairs of a tuple
+/// of arguments and an answer, empty as the seam starts: a postcondition that
+/// applies one is answered by a value the outcome chooses, held to agree with
+/// every answer the graph holds for the same arguments, and the graph then
+/// holds it too, so the function is fixed at its first application to each
+/// argument and never changes (a random oracle sampled lazily). A seam whose
+/// state or world holds a seam below or a fixed array is refused.
 pub(crate) struct CallReader<'m> {
     writer: Writer<'m>,
     /// The definitions of the initial values, `<prefix>StateInitial` and
@@ -1578,15 +1776,19 @@ pub(crate) struct CallReader<'m> {
 
 impl<'m> CallReader<'m> {
     /// The reader of `seam`, whose enumerations `enums` holds by the aliases
-    /// the seam imports them under, each operator it defines named after
+    /// the seam imports them under and the records its operations answer
+    /// `records` holds by alias, each operator it defines named after
     /// `prefix`.
     pub(crate) fn new(
         seam: &'m SeamModel,
         enums: &'m BTreeMap<String, Enumeration>,
+        records: &BTreeMap<String, ResultRecord>,
         prefix: &str,
     ) -> Result<Self, ForgeError> {
         let mut writer = Writer::new(seam, enums, &[]);
         writer.prefix = prefix.to_string();
+        writer.records = records.clone();
+        writer.call = true;
         if let Some(below) = seam.below.first() {
             return Err(writer.refused(format!(
                 "holds the seam `{}` below it, whose state the model of a call of the seam \
@@ -1596,12 +1798,36 @@ impl<'m> CallReader<'m> {
         }
         for field in seam.state.iter().chain(&seam.world.state) {
             writer.hold_field(&field.name)?;
-            if !matches!(field.sce_type, TypeOf::Scalar(_)) {
+            if !held_in_a_call(&field.sce_type) {
                 return Err(writer.refused(format!(
                     "holds the field `{}` of the type `{}`, which the model of a call of the \
                      seam does not hold",
                     field.name, field.sce_type
                 )));
+            }
+        }
+        for function in seam.functions() {
+            writer.hold_field(&function.name)?;
+            if function.params.is_empty() {
+                return Err(writer.refused(format!(
+                    "declares the function `{}` of the world of no parameter, whose graph the \
+                     model of a call of the seam does not hold",
+                    function.name
+                )));
+            }
+            for ty in function
+                .params
+                .iter()
+                .map(|p| &p.sce_type)
+                .chain(&function.result)
+            {
+                if !ty.value().is_some_and(held_in_a_call) {
+                    return Err(writer.refused(format!(
+                        "declares the function `{}` of the world over the type `{ty}`, which \
+                         the model of a call of the seam does not hold",
+                        function.name
+                    )));
+                }
             }
         }
         Ok(Self {
@@ -1625,9 +1851,42 @@ impl<'m> CallReader<'m> {
         !self.writer.seam.world.state.is_empty()
     }
 
+    /// Whether the seam's world declares a function, whose graph the record
+    /// of the seam's state holds.
+    pub(crate) fn has_functions(&self) -> bool {
+        self.writer.seam.functions().next().is_some()
+    }
+
     /// The type of the record of the seam's state, as Apalache's type system
-    /// writes it: `{state: {..}, world: {..}}`, each where the seam has one.
+    /// writes it: `{state: {..}, world: {..}, functions: {..}}`, each where
+    /// the seam has one.
     pub(crate) fn record_type(&self) -> Result<String, ForgeError> {
+        let mut parts = self.move_parts()?;
+        if self.has_functions() {
+            let mut graphs = Vec::new();
+            for function in self.writer.seam.functions() {
+                graphs.push(format!(
+                    "{}: Set({})",
+                    function.name,
+                    self.graph_type(function)?
+                ));
+            }
+            parts.push(format!("functions: {{{}}}", graphs.join(", ")));
+        }
+        Ok(format!("{{{}}}", parts.join(", ")))
+    }
+
+    /// The type of the record of the abstract state and the world state an
+    /// outcome of a call leaves, as Apalache's type system writes it, or none
+    /// where the seam has neither.
+    pub(crate) fn move_type(&self) -> Result<Option<String>, ForgeError> {
+        let parts = self.move_parts()?;
+        Ok((!parts.is_empty()).then(|| format!("{{{}}}", parts.join(", "))))
+    }
+
+    /// The parts of the abstract state and the world state, each with its
+    /// type, where the seam has one.
+    fn move_parts(&self) -> Result<Vec<String>, ForgeError> {
         let seam = self.writer.seam;
         let mut parts = Vec::with_capacity(2);
         for (name, fields) in [("state", &seam.state), (WORLD, &seam.world.state)] {
@@ -1635,7 +1894,38 @@ impl<'m> CallReader<'m> {
                 parts.push(format!("{name}: {}", self.fields_type(fields)?));
             }
         }
-        Ok(format!("{{{}}}", parts.join(", ")))
+        Ok(parts)
+    }
+
+    /// The type of a pair of the graph of the function `function`: the tuple
+    /// of its arguments and its answer.
+    fn graph_type(&self, function: &SeamCall) -> Result<String, ForgeError> {
+        let mut args = Vec::with_capacity(function.params.len());
+        for param in &function.params {
+            args.push(self.value_type(&param.sce_type)?);
+        }
+        let Some(result) = &function.result else {
+            return Err(self.writer.refused(format!(
+                "declares the function `{}` of the world of no result",
+                function.name
+            )));
+        };
+        Ok(format!(
+            "<<<<{}>>, {}>>",
+            args.join(", "),
+            self.value_type(result)?
+        ))
+    }
+
+    /// The type of a value of the seam type `ty`, as Apalache's type system
+    /// writes it.
+    fn value_type(&self, ty: &SeamType) -> Result<String, ForgeError> {
+        match ty.value() {
+            Some(value) => self.writer.snowcat_of(value),
+            None => Err(self
+                .writer
+                .refused(format!("has no domain of the type `{ty}`"))),
+        }
     }
 
     /// The type of the record of `fields`, as Apalache's type system writes it.
@@ -1645,27 +1935,61 @@ impl<'m> CallReader<'m> {
             typed.push(format!(
                 "{}: {}",
                 field.name,
-                self.snowcat(&field.sce_type)?
+                self.writer.snowcat_of(&field.sce_type)?
             ));
         }
         Ok(format!("{{{}}}", typed.join(", ")))
     }
 
-    /// The type of a value of `ty`, as Apalache's type system writes it.
-    fn snowcat(&self, ty: &ValueType) -> Result<String, ForgeError> {
-        match ty {
-            TypeOf::Scalar(SceType::Bool) => Ok("Bool".to_string()),
-            TypeOf::Scalar(SceType::Enum(_)) => Ok("Str".to_string()),
-            TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Ok("Int".to_string()),
-            other => Err(self.writer.refused(format!(
-                "has no domain of the type `{other}` the model of a call of the seam holds"
-            ))),
+    /// The set of the records of every state of the seam: each field any
+    /// value of its type, and the graph of each function of the world any
+    /// set of pairs of its arguments and its answers that holds one answer
+    /// of each tuple of arguments.
+    pub(crate) fn states(&mut self) -> Result<String, ForgeError> {
+        let mut parts = self.move_sets()?;
+        if self.has_functions() {
+            let seam = self.writer.seam;
+            let mut graphs = Vec::new();
+            for function in seam.functions() {
+                let mut args = Vec::with_capacity(function.params.len());
+                for param in &function.params {
+                    args.push(self.writer.value_domain(&param.sce_type)?);
+                }
+                let Some(result) = &function.result else {
+                    return Err(self.writer.refused(format!(
+                        "declares the function `{}` of the world of no result",
+                        function.name
+                    )));
+                };
+                // A tuple of one argument is no product of sets: it is the
+                // tuple of each value of its domain.
+                let tuples = match args.as_slice() {
+                    [one] => format!("{{<<v>> : v \\in {one}}}"),
+                    many => format!("({})", many.join(" \\X ")),
+                };
+                let answers = self.writer.value_domain(result)?;
+                graphs.push(format!(
+                    "{}: {{g \\in SUBSET ({tuples} \\X {answers}) : \
+                     \\A x, y \\in g : x[1] = y[1] => x[2] = y[2]}}",
+                    function.name
+                ));
+            }
+            parts.push(format!("functions: [{}]", graphs.join(", ")));
         }
+        Ok(format!("[{}]", parts.join(", ")))
     }
 
-    /// The set of the records of every state of the seam: each field any
-    /// value of its type.
-    pub(crate) fn states(&mut self) -> Result<String, ForgeError> {
+    /// The set of the records of the abstract state and the world state an
+    /// outcome of a call may leave, each field any value of its type, or none
+    /// where the seam has neither.
+    pub(crate) fn moves(&mut self) -> Result<Option<String>, ForgeError> {
+        let parts = self.move_sets()?;
+        Ok((!parts.is_empty()).then(|| format!("[{}]", parts.join(", "))))
+    }
+
+    /// The parts of the abstract state and the world state, each over the
+    /// records of its fields' domains, where the seam has one.
+    fn move_sets(&mut self) -> Result<Vec<String>, ForgeError> {
         let seam = self.writer.seam;
         let mut parts = Vec::with_capacity(2);
         for (name, fields) in [("state", &seam.state), (WORLD, &seam.world.state)] {
@@ -1682,17 +2006,64 @@ impl<'m> CallReader<'m> {
             }
             parts.push(format!("{name}: [{}]", written.join(", ")));
         }
-        Ok(format!("[{}]", parts.join(", ")))
+        Ok(parts)
+    }
+
+    /// What a contract read for a call names as a text: each parameter of
+    /// `params` and the field of the abstract state that is one, by its name;
+    /// each field of the world that is one, by its path; and `result`, or each
+    /// field of the record `result` is that is one, by its path.
+    fn texts(&self, params: &[SeamParam], result: Option<&SeamType>) -> BTreeSet<String> {
+        let seam = self.writer.seam;
+        let is_text = |ty: &ValueType| matches!(ty, TypeOf::Text { .. });
+        let mut texts: BTreeSet<String> = seam
+            .state
+            .iter()
+            .filter(|field| is_text(&field.sce_type))
+            .map(|field| field.name.clone())
+            .collect();
+        texts.extend(
+            seam.world
+                .state
+                .iter()
+                .filter(|field| is_text(&field.sce_type))
+                .map(|field| format!("{WORLD}.{}", field.name)),
+        );
+        texts.extend(
+            params
+                .iter()
+                .filter(|param| param.sce_type.value().is_some_and(is_text))
+                .map(|param| param.name.clone()),
+        );
+        match result.and_then(SeamType::value) {
+            Some(ty) if is_text(ty) => {
+                texts.insert(RESULT.to_string());
+            }
+            Some(TypeOf::Record { alias }) => {
+                if let Some(record) = self.writer.records.get(alias) {
+                    texts.extend(
+                        record
+                            .fields
+                            .iter()
+                            .filter(|(_, ty)| is_text(ty))
+                            .map(|(field, _)| format!("{RESULT}.{field}")),
+                    );
+                }
+            }
+            _ => {}
+        }
+        texts
     }
 
     /// The set of the records of the states the seam starts in: its abstract
-    /// state its declared initial values, and its world state its declared
-    /// ones or, where it has an init, one the init's contract admits on its
-    /// success from them, as the contract module's `Init` states.
+    /// state its declared initial values, its world state its declared ones
+    /// or, where it has an init, one the init's contract admits on its
+    /// success from them, as the contract module's `Init` states, and the
+    /// graph of each function of the world empty.
     pub(crate) fn starts(&mut self) -> Result<String, ForgeError> {
         let seam = self.writer.seam;
         let prefix = self.writer.prefix.clone();
-        let mut parts = Vec::with_capacity(2);
+        let mut parts = Vec::with_capacity(3);
         if !seam.state.is_empty() {
             let name = format!("{prefix}StateInitial");
             let record = self.writer.initial(&seam.state)?;
@@ -1751,6 +2122,10 @@ impl<'m> CallReader<'m> {
                     };
                     parts.push(format!("{WORLD}: {over}"));
                 }
+                // The init's contract applies no function of the world: its
+                // answers are no part of the states the seam starts in.
+                self.writer.call_texts = self.texts(&init.params, Some(&init.result));
+                self.writer.applied.clear();
                 let mut conjuncts = Vec::new();
                 for clause in &init.requires {
                     conjuncts.push(format!("({})", self.clause(clause, &reading, false)?));
@@ -1760,7 +2135,7 @@ impl<'m> CallReader<'m> {
                 }
                 let mut bound = Vec::with_capacity(init.params.len());
                 for param in &init.params {
-                    if !matches!(param.sce_type.value(), Some(TypeOf::Scalar(_))) {
+                    if !param.sce_type.value().is_some_and(held_in_a_call) {
                         return Err(self.writer.refused(format!(
                             "has an init whose parameter `{}` is of the type `{}`, which the \
                              model of a call of the seam does not hold",
@@ -1790,6 +2165,13 @@ impl<'m> CallReader<'m> {
                 None
             }
         };
+        if self.has_functions() {
+            let empty: Vec<String> = seam
+                .functions()
+                .map(|function| format!("{} |-> {{}}", function.name))
+                .collect();
+            parts.push(format!("functions: {{[{}]}}", empty.join(", ")));
+        }
         let records = format!("[{}]", parts.join(", "));
         Ok(match condition {
             Some(condition) => format!("{{{begun} \\in {records} : {condition}}}"),
@@ -1829,13 +2211,32 @@ impl<'m> CallReader<'m> {
                 "has no result of the operation `{operation}`, which a call answers"
             )));
         };
-        for ty in op.params.iter().map(|p| &p.sce_type).chain([result]) {
-            if !matches!(ty.value(), Some(TypeOf::Scalar(_))) {
-                return Err(self.writer.refused(format!(
-                    "has the operation `{operation}` over the type `{ty}`, which the model of a \
-                     call of the seam does not hold"
-                )));
-            }
+        // A parameter is a value the model holds, and the result one or a
+        // record of them, which the call's completion carries field by field.
+        let record = result
+            .record_alias()
+            .and_then(|alias| self.writer.records.get(alias));
+        let unheld = op
+            .params
+            .iter()
+            .map(|p| &p.sce_type)
+            .chain(record.is_none().then_some(result))
+            .find(|ty| !ty.value().is_some_and(held_in_a_call))
+            .map(ToString::to_string)
+            .or_else(|| {
+                record.and_then(|record| {
+                    record
+                        .fields
+                        .iter()
+                        .find(|(_, ty)| !held_in_a_call(ty))
+                        .map(|(_, ty)| ty.to_string())
+                })
+            });
+        if let Some(ty) = unheld {
+            return Err(self.writer.refused(format!(
+                "has the operation `{operation}` over the type `{ty}`, which the model of a call \
+                 of the seam does not hold"
+            )));
         }
         let args = format!("{}.", places.args);
         let state_before = format!("{}.state", places.before);
@@ -1852,14 +2253,22 @@ impl<'m> CallReader<'m> {
             world_after: &world_after,
             result: places.result,
         };
+        self.writer.call_texts = self.texts(&op.params, Some(result));
+        self.writer.applications.clear();
+        // A precondition is read where no outcome is chosen: it applies no
+        // function of the world.
+        self.writer.applied.clear();
         let mut requires = Vec::with_capacity(op.requires.len());
         for clause in &op.requires {
             requires.push(self.read_clause(clause, &reading, false)?);
         }
+        self.writer.applied = places.applied.to_string();
         let mut ensures = Vec::with_capacity(op.ensures.len());
         for clause in &op.ensures {
             ensures.push(self.read_clause(clause, &reading, true)?);
         }
+        self.writer.applied.clear();
+        let applications = std::mem::take(&mut self.writer.applications);
         let SeamFrame {
             bare: named_state,
             world: named_world,
@@ -1887,12 +2296,15 @@ impl<'m> CallReader<'m> {
             ensures,
             frame,
             results: self.writer.value_domain(result)?,
+            applications,
         })
     }
 
     /// `clause` as a call reads it: its translation, and whether the checked
     /// caller checks it at the call, which it does where the clause reads no
-    /// field of the abstract state or the world, inside `old` or outside it.
+    /// field of the abstract state or the world, inside `old` or outside it,
+    /// and applies no function of the world, which the checked caller does
+    /// not hold (docs/adr/0170, the amendment of 2026-12-07).
     fn read_clause(
         &mut self,
         clause: &ContractClause,
@@ -1900,9 +2312,13 @@ impl<'m> CallReader<'m> {
         after: bool,
     ) -> Result<CallClause, ForgeError> {
         let (state, world) = self.writer.fields(std::slice::from_ref(clause), reading)?;
+        let applied = self.writer.applications.len();
+        let text = self.clause(clause, reading, after)?;
         Ok(CallClause {
-            text: self.clause(clause, reading, after)?,
-            checked: state.is_empty() && world.is_empty(),
+            checked: state.is_empty()
+                && world.is_empty()
+                && self.writer.applications.len() == applied,
+            text,
         })
     }
 
@@ -1912,10 +2328,20 @@ impl<'m> CallReader<'m> {
         self.writer.ints
     }
 
+    /// Whether a translation explored a byte string or a text, over the
+    /// constants [`BYTE_VALUES`] and [`MAX_BYTES_LENGTH`].
+    pub(crate) fn explores_bytes(&self) -> bool {
+        !self.writer.byte_strings.is_empty() || !self.writer.texts.is_empty()
+    }
+
     /// The definitions the translations read, each before what reads it,
     /// each with its type as Apalache's type system writes it and as
     /// `name == value`: the domains of the types, the quotient and the
-    /// remainder of the expression language, and the initial values.
+    /// remainder of the expression language, and the initial values. A byte
+    /// string of at most `n` bytes is a sequence of at most `n` and at most
+    /// `MaxBytesLength` values of `ByteValues`, and a text of at most `n`
+    /// UTF-8 bytes such a sequence of code points that is one (Values.tla's
+    /// `IsText`).
     pub(crate) fn definitions(&self) -> Vec<(String, String)> {
         let prefix = &self.writer.prefix;
         let mut written: Vec<(String, String)> = self
@@ -1934,6 +2360,30 @@ impl<'m> CallReader<'m> {
                 (ty.to_string(), format!("{name} == {definition}"))
             })
             .collect();
+        if self.explores_bytes() {
+            written.push((
+                "Int => Set(Seq(Int))".to_string(),
+                format!(
+                    "{prefix}BytesUpTo(n) ==\n    \
+                     UNION {{{{FunAsSeq(f, k, k) : f \\in [1..k -> {BYTE_VALUES}]}} :\n        \
+                     k \\in 0..(IF n < {MAX_BYTES_LENGTH} THEN n ELSE {MAX_BYTES_LENGTH})}}"
+                ),
+            ));
+        }
+        for bound in &self.writer.byte_strings {
+            written.push((
+                "Set(Seq(Int))".to_string(),
+                format!("{prefix}Bytes{bound} == {prefix}BytesUpTo({bound})"),
+            ));
+        }
+        for bound in &self.writer.texts {
+            written.push((
+                "Set(Seq(Int))".to_string(),
+                format!(
+                    "{prefix}Text{bound} == {{t \\in {prefix}BytesUpTo({bound}) : IsText(t, {bound})}}"
+                ),
+            ));
+        }
         if self.writer.quotient {
             written.push((
                 "(Int, Int) => Int".to_string(),
