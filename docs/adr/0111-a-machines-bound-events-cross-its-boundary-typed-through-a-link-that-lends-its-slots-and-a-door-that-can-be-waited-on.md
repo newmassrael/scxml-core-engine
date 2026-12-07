@@ -819,6 +819,7 @@ The supported way for a build outside this repository to generate code is the `s
    and is running when the machine is saved, and a document that walks two locators of two link kinds.
 4. A machine imports a link (D1): the grammar, link handles (their table from step 3a), record views as event types,
    `decode`, `each`, row inputs, and the refusals.
+   Written (2026-12-07): the decisions it made are the amendment of that date at the end of this record.
 5. The receive coupling (D2): one event at a time under the drive, typed posts otherwise, rx slots lent to events,
    the refusal record and its latch; `<send type="sce:link">`; held end to end by a machine that talks to itself over
    a loopback link in Rust and C11, with the same scenario's trace compared between them.
@@ -1072,3 +1073,64 @@ them. Nothing of step 4 is written.
   a report goes through the contract seam (`SCE_CONTRACT_LINK_UNCLAIMED`). A machine with no host invokers counts the
   tokens of its handle events itself, saved as `hostinvoketoken`.
 - **What remains.** Step 4.
+
+## Amendment, 2026-12-07: a machine imports a link
+
+Order step 4, D1, is written in Rust and C11 over the loopback fixtures of `tests/forge/conformance/link_events/`:
+`link_events_session`, whose rows decode a greeting (`link_events_greeting`) and a list of items
+(`link_events_batch` of `link_events_item`) behind the framer, and the machine `link_events_sessions`, which imports
+it. Writing it decided what D1 left open. Each decision is recorded here, and D1 is read with them. Nothing of step 5
+is written, and nothing of the lending transmit side (`batch.rs`, `link_batch.h`) or of `LinkChannel.tla` changed:
+the model's deliveries carry no type, so typing them takes no step of its own.
+
+- **The grammar.** An `<sce:inbound>` row takes `decode="C"`, the codec its value is decoded by, `each="F"`, a list
+  field each entry of which is an event of its own, and `<sce:input name expr>` children, each the value of a flag
+  input of the row's codec (ADR 0100 §1.4), read from the framer's decoded frame as `when` is. An input of a row that
+  names no codec is refused at parse (`validation/attribute-rule-violated`), since the framer's value is decoded from
+  the bytes alone, and an input bound twice is `validation/duplicate-id`. The rows round-trip through the page, the
+  xsd and the forge-ast schema.
+- **One judge, two readers.** `forge::link_rows::judge` holds a row to its codec: a codec that takes its variant's tag
+  from its caller is refused, since a row hands its decode the bytes and its inputs alone; every flag input the codec
+  takes is bound, and no input names one it does not; and `each` names an `<sce:repeat>` field that every value holds
+  (no `sce:present-if`). The link's generation and a machine's import read the row through it and refuse in its
+  words, `generate/invalid-config`, prefixed by the link's name; so do a codec the link does not import and rows of
+  one event that decode values of two codecs. Each input is a flag input's width, a `uint8`.
+- **A row's value is decoded behind the framer's.** `decode` reads the bytes after those the framer read, the header
+  and the body of a layered protocol, and a row that names no codec carries the framer's own value. A value its codec
+  refuses is the link's refusal, as a frame the framer refuses is, and raises nothing. A row that names `each` raises
+  its event once for each entry, in the list's order, all of one frame. The codec of an entry is spelled from its own
+  document's name, so the link imports the codec it decodes by and not the codecs that one holds.
+- **The pump hands each event its value, typed.** The inject callback a link's pump calls takes the event and its
+  value together: in Rust `&<Link>Received<'_>`, an enum with a variant for each value a row carries and
+  `event()`; in C11 `const <link>_received_t *`, the event and a union of the values, each member `ev_` and the
+  event's constant in lower case. Every pump's callback moved to it; the receive coupling (step 5) is its reader.
+- **A row's event carries the record view of its value.** The event's data is a record the build derives (ADR 0102
+  §1.1): `link`, the handle of the instance it came from (the record `slot_index`, as a dial's `link` is); `header`,
+  the framer's view, where the row names `decode` or `each` and the framer says a field; then each field the value
+  says, flattened into the data, and none its encoding derives (a count, a length, a flag a gated field is announced
+  by). A field a value may not hold is an `optional`, a nested codec a record of its own, a list a list of those
+  records under its `max-count`, a run of text or bytes held to its declared bound. A value of a codec that is not
+  positional or is a variant, and a field of an enumeration, a chain of entries, a list a value may not hold, or a run
+  of no bound, is not held yet: `generate/unsupported-feature`, naming the field and the import. The records are
+  named `<Codec>View` and `<Event>Row` (identities `<codec>#record-view` and `sce:link-row#<link>#<event>`), and
+  one the document already holds a record under is `validation/duplicate-id`.
+- **The handle is `_event.data.link`, not `_event.origin`.** D1 named the origin. A typed machine holds
+  `_event.origin` as text for every event, where a handle is a record its table minted; and every other event of a
+  link (`done.invoke.<id>`, `opened`, `closed`) carries its handle as `link`. A row's does too, so every event of a
+  link names its instance one way, and step 3a's rules hold it: `_event.data.link` is stored only in a variable of
+  the type `link:<alias>` (`SCXMLModel::link_carried_by`).
+- **Rows of one event carry one value.** Rows may share an event, as a greeting's narrow and wide forms do, chosen
+  apart by `when` and decoded by inputs of their own, when their values are of one codec and each holds the header or
+  none does. Rows of one event whose values differ are refused by the judge's reader.
+- **A row's event is an event of the link's table.** It has no inject seam in either lane, as `opened` and
+  `closed` have none: the receive coupling raises it, for an instance the table holds. A row's event another link, a
+  link's table or a host handle's end posts too is `validation/duplicate-id`.
+- **One event, one type, by a code of its own.** A row's event an imported event schema types too is
+  `validation/link-row-typed-twice`, the code D1 asked for. The derived records are bound into the map the imported
+  schemas are read from, so the receive and send checks and `sce:interface="closed"` read a row's event as an
+  imported schema's.
+- **The lanes are step 3a's.** Rust and C11 import a link and type its rows; every other lane, a no_std Rust machine
+  and the Interpreter refuse the import by name (`generate/unsupported-feature`), as step 3a decided in place of D1's
+  `codegen/mcu-class-kind-on-non-mcu-language`.
+- **What remains.** Step 5: the coupling hands each value the pump decodes to the machine as its row's event, with the
+  handle of the instance it came from, and `link_events_sessions` is run over the loopback link.
