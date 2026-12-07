@@ -3,7 +3,7 @@
 \* `sce-codegen contract-module stdlib/link/link_tx.scxml`, never by hand. Its
 \* states are the abstract states and world states the contract reaches,
 \* each operation an action of its precondition that chooses its result and
-\* the fields its postcondition names and leaves every other field unchanged.
+\* the fields its frame lists and leaves every other field unchanged.
 EXTENDS Integers, Sequences
 
 CONSTANTS ByteValues, MaxBytesLength, IntValues
