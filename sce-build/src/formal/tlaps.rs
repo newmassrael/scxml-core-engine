@@ -135,10 +135,12 @@ pub const PROCESS_FLOOR_MB: u64 = 1024;
 pub const AUTO_MB_PER_JOB: u64 = 4096;
 
 /// What a run of tlapm prints when it ran out of the memory it was given:
-/// OCaml's runtime, the C library and the C++ one of a back end.
-const OUT_OF_MEMORY: [&str; 4] = [
+/// OCaml's runtime, as the exception it raises or as the abort of its
+/// collector, the C library and the C++ one of a back end.
+const OUT_OF_MEMORY: [&str; 5] = [
     "Out of memory",
     "Out_of_memory",
+    "allocation failure during minor GC",
     "Cannot allocate memory",
     "std::bad_alloc",
 ];
@@ -1989,8 +1991,9 @@ mod tests {
         assert_eq!(reading.proved(), 0);
     }
 
-    /// Turns red if a run that ran out of the memory it was given is not
-    /// told from one that failed.
+    /// Turns red if a run that ran out of the memory it was given, by the
+    /// exception OCaml raises or by the abort of its collector, is not told
+    /// from one that failed.
     #[test]
     fn a_run_out_of_memory_is_told_apart() {
         let printed = format!(
@@ -1999,6 +2002,12 @@ mod tests {
         );
         assert!(read(SUMMARY, &printed, Some(2)).out_of_memory);
         assert!(!read(SUMMARY, &messages("failed"), Some(0)).out_of_memory);
+        let aborted = format!(
+            "Fatal error: allocation failure during minor GC\n{}",
+            messages("proved")
+        );
+        // OCaml's runtime aborts, so a signal (SIGABRT) ends the run.
+        assert!(read(SUMMARY, &aborted, None).out_of_memory);
     }
 
     /// Turns red if --jobs or --memory takes what is not a count, a count of
