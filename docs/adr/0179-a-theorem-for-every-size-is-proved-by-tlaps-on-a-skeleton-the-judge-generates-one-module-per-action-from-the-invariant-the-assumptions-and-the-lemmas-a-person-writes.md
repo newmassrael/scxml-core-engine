@@ -36,6 +36,11 @@
   defined by recursion, the two held to one fold by a model of TLC and the equations of each proved by tlapm ("Amended
   2026-12-06: the proof side reads core TLA+"). It amends ADR 0156's "Amended: D9 as built" (a Houdini entry gives a
   bound in place of `AnyState`) and ADR 0146 D4 (each runner stages the semantics as its tool reads it).
+- Amended 2026-12-07 in building order step 5, under the owner's standing rule: tlapm writes out every `LET` of every
+  definition a module reads before a back end runs, hidden ones too, so a chain of stages each read twice costs memory
+  exponential in its depth; each stage of a flat module's chains is an operator of its own, and a proof opens each by a
+  lemma of the skeleton's base ("Amended 2026-12-07: a stage of a chain is an operator of its own"). Changing tlapm is
+  the owner's call, recorded there as an open question.
 - Amended by: ADR 0221 (2026-12-10): a part of the invariant may range over a set, proved at a new element of it
   (D2's cells), the type invariant may be declared by its parts, a cell for each (D2, D3), the invariant's definition
   is held to the conjunction the entry reads before tlapm runs (D4), and a theorem may declare a bound of z3's work,
@@ -549,6 +554,75 @@ one over the naturals (`NaturalsInduction.tla`, `NatInductiveDef`).
 record, and the runs of level 3 of the other flat models; and the runs of `IterationLaws` judge as declared, 720 states
 recorded. The first proof by tlapm is the next run of `formal theorems` on `DoorFlatProof`, whose count of obligations
 now counts the equations of the folds and is recorded by `formal theorems --record`.
+
+## Amended 2026-12-07: a stage of a chain is an operator of its own
+
+**What stopped the third.** With the folds read through `Iteration`, `formal theorems --only DoorFlatProof` (main
+session, 2026-12-07, one tlapm at a time, 48,000 MB of data and 32 threads each) proved no obligation: each module of
+the skeleton but the base ended after about a minute and 45 seconds on `SIGABRT`, tlapm's last line `Fatal error:
+allocation failure during minor GC`, at a resident size of about 49 GB. The judge now names the signal that ended a run
+and keeps the last lines tlapm printed, and reads that abort of OCaml's collector as tlapm out of memory.
+
+**What tlapm does with a chain of stages.** Read in the source of the pin (`8759f9cb`):
+
+- Each obligation is prepared before a back end sees it (`Tlapm_lib.process_obs`, `Prep.make_task` and `ship`,
+  `prepare_obligation_with_effects`, `normalize_expand`, `normalize_expr` at `src/backend/prep.ml` line 1194), by
+  `Expr.Elab.normalize` (`src/expr/e_elab.ml`): `let_normalize` writes each name a `LET` defines as its
+  definition where it is read, then `except_normalize` writes out each `@` and each nested path of an `EXCEPT`.
+- Both passes are `Visit.map` visitors, whose `hyp` (`src/expr/e_visit.ml`, lines 439 to 458) maps the body of every
+  definition of the obligation's context, one the proof keeps hidden as much as one it opens (`map_visible_hyp`, line
+  1333, maps only those it opens, and these passes do not use it). So every obligation normalizes every definition of
+  every module it reads, cited or not.
+- A substitution rebuilds every node it passes (`app_expr`, `src/expr/e_subst.ml` line 30): a name read k times is
+  written out k times. The `@` of an `EXCEPT` reads its base again, and `except_normalize` copies the base for each
+  nested path (`!.conf.s_a`).
+- A flat module's `Microstep` was one `LET` whose stages each read the stage before at least twice (`IF c THEN [prev
+  EXCEPT !.conf.s = IF ExitOneByOne THEN FALSE ELSE @] ELSE prev`), so its text grew by a factor with every stage, and
+  so did `StartFrom`'s, `StopResult`'s and `InvokeAnswers`'s. The encoders of the back ends skip a hidden definition
+  (`src/encode/n_axiomatize.ml`, lines 111 and 175): the whole cost is the preparation's.
+- Measured by the main session on a build machine, a chain of K such stages in one `LET`: 36 MB at K = 4 and 6,
+  128 MB in 0.6 s at 8, 1.6 GB in 9.3 s at 10, about 3.5 times as much for each stage more.
+
+**The decision: no `LET` a flat module writes holds a chain whose stage reads the stage before it more than once.**
+
+1. **A stage is a top-level operator of what it reads.** Each stage of a chain the flat writer builds
+   (`sce-build/src/formal/document_flat.rs`, `Lets::stage`): the machine after one state is exited (`xr`, `xo`),
+   with the exit set taken out (`left`), after one row's content has run (`c`), after one state is entered (`nd`,
+   `nr`, its own steps, the state joining the configuration, its `<onentry>`, the content of its initial transition
+   and of a history's default, the events a final state raises, kept in the operator's own `LET`), and the answers of
+   one more state's calls (`ia`), is the operator `<Owner>_<stage>` of the owner's parameters and the names of the
+   `LET` it reads, in that order, with the Apalache type its parameters give it, printed before the owner. The
+   `LET` defines the stage as that operator applied to those names: it reads the stage before once. A definition is
+   shared by its name, as every reader of TLA+ keeps one: TLC evaluates the operator at each call, its arguments the
+   values the `LET` holds, Apalache inlines the operator, its arguments the names the `LET` defined, which is the
+   text it read before, and tlapm keeps the definition opaque until a proof opens it, so what it normalizes in every
+   obligation is the size of one stage.
+2. **What stays.** A condition stays in the `LET`: it is no chain, and it is read where its stages read it. The texts
+   the flat module writes whatever the document (`RunBlock`, `TakeEvent`, `NextInMacrostep`, `MacrostepDone`,
+   `Becomes`, `Init`) stay as they are: each reads a name of its own `LET` a fixed number of times, so its text does
+   not grow with the document.
+3. **A proof opens one stage at a time.** The skeleton's base states the definition of each stage as a lemma,
+   `<stage>Def == \A params : <stage>(params) = (definition)`, proved `BY DEF <stage>` alone; a stage is a definition
+   `<O>_<s>` of the model's module that its definition `<O>` reads (`Stages`, `sce-build/src/formal/tlaps_skeleton.rs`).
+   Every proof of the skeleton that opens a definition, each cell of a step or of `InitInv` among them, cites the lemma
+   of every stage the definitions it opens reach (the action or `Init`, the part, the type invariant, the definitions
+   a hint names), so the cells of `Macrostep` and `External` reach `Microstep`'s stages each by its lemma.
+4. **The definitions are equal, so every check judges as before.** The operators are the stages' definitions, and every
+   checker reads them as it read the `LET`: `Door`'s runs and their counts of states, its Houdini record (25 of the
+   28 candidates) and its run without `InactiveBeforeAndAfter`, the counter's record, the runs of level 3 of the other
+   flat models and the symbolic runs. A count that moves when the flat modules are written again is a defect of this
+   change, never a record. ADR 0156 D17 is not amended: a symbolic run reads what it read.
+5. **The flat modules are written again.** They are generated output (`bx --action regen-formal-models`, which runs
+   `scripts/regen_all_committed_trees.sh formal-models`), committed apart from the writer, and judged then: the
+   models, the symbolic runs, and `DoorFlatProof`.
+
+**Open question: tlapm itself (A, not taken).** tlapm could prepare an obligation in memory linear in its text: the two
+passes could map only the definitions a proof opens (`map_visible_hyp`), or keep a name a `LET` defines shared in
+place of writing it out. Changing tlapm is the owner's call, and the pin stays the unpatched commit. The finding is
+offered upstream as a report: `let_normalize` and `except_normalize` (`src/expr/e_elab.ml`) inherit
+`Visit.map`, whose `hyp` (`src/expr/e_visit.ml`) maps hidden definitions too, so a hidden definition whose `LET`
+chains stages each read twice costs, in every obligation of every module that reads it, memory exponential in the
+depth of the chain; the chain of K stages above reproduces it.
 
 ## Sources
 
