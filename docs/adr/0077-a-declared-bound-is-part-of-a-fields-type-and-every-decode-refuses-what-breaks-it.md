@@ -4,7 +4,7 @@
   of 2026-10-26 and 2026-10-27: the most long-term correct structure, textbook in its foundations, cost ignored.
   Amended by the owner on 2026-11-02 (§7): the wire bound and the storage capacity are two facts. Steps 1 to 4 of §7
   have landed on every backend that stores, a heap node's policy limit with them (2026-11-03); step 5 is the
-  consumer's. Amended on 2026-12-07 (§8): a positional codec's bound may name a limit a deployment moves.
+  consumer's. Amended on 2026-12-07 (§8): a codec's bound may name, in its own attribute, a limit a deployment moves.
 - Date: 2026-11-01
 - Amended by: ADR 0086 section 16 (2026-11-28, accepted 2026-11-29), section 7: a field with neither a bound nor a
   capacity has no storing form on any lane, and `GrowBytes`, `GrowStr` and `GrowVec` retire; a heap node that keeps
@@ -649,38 +649,47 @@ carries a block whose largest size the deployment chooses: its largest block plu
 256 KiB. Until this amendment a codec field's bound was a number only (`xs:nonNegativeInteger`), and a deployment that
 needed another number had to copy the document.
 
-- **A bound is an expression of named limits** (ADR 0118, D2). On a positional codec, `sce:limit="<name>"` beside a
-  field's `sce:max-size`, a `<sce:repeat>`'s `max-count` or a `<sce:tlv-chain>`'s `max-depth` names that bound.
-  The number written is its default. A build gives the name a number as it gives one to a statechart's bound:
-  `sce-codegen --limit <name>=N`, or `Generation::limit` of `sce-codegen-build`. The numbers a build was given are
-  part of the `source-hash` of every file it writes.
+- **A bound is an expression of named limits** (ADR 0118, D2). A codec's bound attribute names the limit it is in its
+  own value, in the form a type's bracket writes a named bound (`bytes[frame_max=64]`, ADR 0086): a positional
+  field's `sce:max-size="payload_max=4100"`, a `<sce:repeat>`'s `max-count="items_max=8"`, a `<sce:tlv-chain>`'s
+  `max-depth="depth_max=4"`, and each of a content-line entry's `sce:max-size`, `sce:max-count` and
+  `sce:max-values` (`SCE_FORGE.md` §4.6.4). The number after `=` is the default; a bare number stays the unnamed
+  form. A build gives the name a number as it gives one to a statechart's bound: `sce-codegen --limit <name>=N`, or
+  `Generation::limit` of `sce-codegen-build`. The numbers a build was given are part of the `source-hash` of every
+  file it writes.
+- **One grammar for the name and the number.** The parser reads `name=N` with the bracket's own reader
+  (`Bound::named_in_attribute`): a name that starts with a letter or `_` and holds letters, digits, `_`, `-` and
+  `.`, and a whole number of at least one within 32 bits. A text with `=` that is not that is refused as
+  `validation/attribute-rule-violated` on the attribute that writes it. The grammar's type of each bound attribute is a
+  union of the number it took before and the pattern `name=N` (`sce:boundType`, `sce:positiveBoundType`), so the
+  grammar takes what the parser reads and the parser says why a number in it is refused.
 - **Resolved once, at the parse.** The parser reads the bound through `crate::limits::resolve`, the one accessor of a
   build's limits, so the model holds the build's number. Every rule of §1 to §7 judges that number: the intersection
   with what the length field can say, the decode's refusal, the storage of §7. Every analysis (`codec_size`,
-  `codec_totality`) and every generator reads it too, and none reads the name. The name is kept beside the number
-  (`CodecField::limit`), so the AST and the review page show which bound a deployment moves, and ADR 0118's D2 has
-  its variables.
-- **The spelling is the attribute beside the bound, not a bracket.** ADR 0086 made the bracket `[name=N]` the
-  spelling of a value type's bound, and `sce:limit` beside a bound attribute its legacy synonym. A positional codec's
-  bound is not a value type: it describes a foreign frame (§1; `forge::bound_spelling` keeps it), and each of the
-  three elements writes one bound. So `sce:limit` beside it is that bound's one spelling, as it is for a queue's
-  `capacity`.
-- **Refused where it names nothing.** `sce:limit` on an element that writes none of the three bounds is refused as
-  `validation/attribute-rule-violated`, on the attribute.
-- **Not here.** An entry of a content-line codec (`SCE_FORGE.md` §4.6.4) may write `sce:max-size`, `sce:max-count`
-  and `sce:max-values` on one element, so a name beside them could not say which one it names. Its bounds stay
-  numbers until a spelling that names each one is decided. A CBOR codec's entry bounds a value type, which names its
-  bound with the bracket already (ADR 0101). A refinement (`sce:range-min`, `sce:range-max`) limits a value, not a
-  size, and is not a bound in this sense. The bound parameters of ADR 0166 are not extended to a codec here.
+  `codec_totality`) and every generator reads it too, and none reads the name. The name is kept beside the number,
+  one field for each bound (`CodecField::max_size_limit`, `max_count_limit`, `max_depth_limit`;
+  `ContentLineEntry::max_size_limit`, `max_count_limit`, `max_values_limit`), so the AST and the review page show
+  which bound a deployment moves, written there as it is in the document (`max-size frame=1024`), and ADR 0118's D2
+  has its variables.
+- **One spelling for one idea.** A codec's bound is not a value type (§1; `forge::bound_spelling` keeps it), but a
+  named bound is the same idea wherever it is written, so it is written the one way a type writes it. A legacy bound
+  attribute of a value type (ADR 0086 section 1.3) takes the same form and moves into the bracket with its name, as
+  `sce:limit` beside it does; the two together are refused (`validation/incompatible-attributes`).
+- **Not here.** A CBOR codec's entry bounds a value type, which names its bound with the bracket already (ADR 0101).
+  A refinement (`sce:range-min`, `sce:range-max`) limits a value, not a size, and is not a bound in this sense. The
+  bound parameters of ADR 0166 are not extended to a codec here.
 
 The tests: `a_name_moves_the_bound_of_a_codec_field_and_the_size_read_from_it` and
-`a_codec_limit_beside_no_bound_is_refused` (`sce-build/tests/a_limit_moves_every_bound_that_names_it.rs`) run the
-command line; `the_build_crate_moves_a_codec_bound_by_its_name`
+`a_malformed_named_bound_is_refused` (`sce-build/tests/a_limit_moves_every_bound_that_names_it.rs`) run the command
+line; `the_build_crate_moves_a_codec_bound_by_its_name`
 (`sce-build/tests/another_repository_builds_through_the_command_line.rs`) runs the build crate;
-`a_named_max_size_is_counted_at_the_number_the_build_gives_it` and
-`a_named_count_and_depth_are_counted_at_the_numbers_the_build_gives_them` (`sce-build/src/forge/codec_size.rs`) hold
-the size analysis to the resolved number; `forge_codec_limit_beside_no_bound_rejects`
-(`sce-build/tests/forge_conformance.rs`) holds the refusal.
+`a_named_max_size_is_counted_at_the_number_the_build_gives_it`,
+`a_named_count_and_depth_are_counted_at_the_numbers_the_build_gives_them` and
+`a_content_line_entry_bound_is_counted_at_the_number_the_build_gives_it` (`sce-build/src/forge/codec_size.rs`) hold
+the size analysis to the resolved number; `forge_codec_malformed_named_bound_rejects`
+(`sce-build/tests/forge_conformance.rs`) holds the refusal; `a_named_codec_bound_is_a_document_the_grammar_accepts`
+(`sce-build/tests/the_grammar_accepts_what_the_parser_accepts.rs`) holds the grammar to the parser; and
+`a_codec_bound_reads_back_with_the_limit_it_names` (`sce-build/tests/forge_pseudo_render.rs`) holds the review page.
 
 ## Alternatives
 
@@ -694,6 +703,12 @@ the size analysis to the resolved number; `forge_codec_limit_beside_no_bound_rej
 - **Keep `BYTES_DEFAULT_MAX` as the bound of an undeclared codec field everywhere.** This makes the six backends agree
   by giving every document a bound its author did not write, and a consumer with a larger payload would fail at
   decode with no build-time sign. Refused for codec fields. The default stays where ADR 0005 put it.
+- **A separate `sce:limit="<name>"` beside the bound (§8).** It is the legacy spelling of a value type's named bound,
+  and the first text of §8 took it for a codec. It cannot say which bound it names on an element that writes several:
+  a content-line entry may write `sce:max-size`, `sce:max-count` and `sce:max-values` on one element, so it would
+  either name one of them by a rule the reader has to know or leave the entry's bounds unnamed. It also gives one
+  idea, a bound a deployment moves, a second spelling beside the bracket's `name=N`. Refused: the name is written in
+  the bound's own attribute, as the bracket writes it.
 
 ## Order of work
 

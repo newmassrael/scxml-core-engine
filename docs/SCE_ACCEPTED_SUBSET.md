@@ -7767,11 +7767,12 @@ leave the other behind: a list may not be smaller than what the algorithm that
 returns it may return, and the two are written in two documents. `sce:limit="name"`
 beside a list's or a string's `sce:capacity`, an algorithm buffer's `capacity`, an
 algorithm's `returns-max-size` or a schema field's `sce:max-size` (the text a record of
-the schema holds, and an event of it carries into one), or, on a positional codec, a
-field's `sce:max-size`, a `<sce:repeat>`'s `max-count` or a `<sce:tlv-chain>`'s
-`max-depth` (the bound of a foreign frame, docs/adr/0077 section 8, which the parser
-resolves once, so the codec's size and every backend read the build's number) names
-the bound, and
+the schema holds, and an event of it carries into one) names the bound, and so does a
+codec's bound attribute that writes the name in its own value, `name=N` as a type's
+bracket writes it (a field's `sce:max-size="frame=1024"`, a `<sce:repeat>`'s
+`max-count`, a `<sce:tlv-chain>`'s `max-depth` and each bound of a content-line
+entry: the bound of a foreign frame, docs/adr/0077 section 8, which the parser
+resolves once, so the codec's size and every backend read the build's number), and
 `sce-codegen --limit name=N`
 (repeatable; a positive whole number that fits 32 bits, the name a lower-case
 letter, then lower-case letters, digits and underscores) gives it a number: every

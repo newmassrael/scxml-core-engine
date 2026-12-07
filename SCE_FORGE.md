@@ -1040,26 +1040,27 @@ count of an `<sce:repeat>`, the `sce:length-from` of an `<sce:embed>` and a vari
 A `tail` or `length-ref` field without `sce:max-size`, and a `<sce:repeat>` without `max-count`, are refused as
 `validation/missing-attribute` (docs/adr/0077 §5): the bound is the codec's to state.
 
-**A bound a deployment chooses** (docs/adr/0077 §8). `sce:limit="<name>"` beside a field's `sce:max-size`, a
-`<sce:repeat>`'s `max-count` or a `<sce:tlv-chain>`'s `max-depth` names that bound for the deployment, as it
-names a list's capacity (docs/SCE_ACCEPTED_SUBSET.md, "A bound a deployment chooses"). The number written is the
-bound of a build that gives the name no number, and `sce-codegen --limit <name>=N`, or a build script's
-`Generation::limit`, gives it another. The parser resolves the name once, so the codec's model holds the build's
-number: every rule that judges a bound judges that number, and the codec's largest size, its totality and every
-backend read it. The name is kept beside the number, in the AST (`limit`) and on the review page (`limit <name>`).
-A payload sized by the largest block a deployment sends is written once, with its default, and moved per
-deployment:
+**A bound a deployment chooses** (docs/adr/0077 §8). A codec's bound attribute may name the limit it is, in its own
+value, in the form a type's bracket writes a named bound (`bytes[frame_max=64]`): `sce:max-size="frame=1024"` on a
+field, `max-count="items_max=8"` on a `<sce:repeat>`, `max-depth="depth_max=4"` on a `<sce:tlv-chain>`, and each
+of a content-line entry's `sce:max-size`, `sce:max-count` and `sce:max-values` (§4.6.4) apart. A bare number is the
+unnamed form. The number after `=` is the bound of a build that gives the name no number, and
+`sce-codegen --limit <name>=N`, or a build script's `Generation::limit`, gives it another, as it gives one to a
+list's capacity (docs/SCE_ACCEPTED_SUBSET.md, "A bound a deployment chooses"). The name holds to the bracket's
+grammar (a letter or `_` first, then letters, digits, `_`, `-` and `.`) and the number is at least one and fits
+32 bits; anything else after an `=` is refused as `validation/attribute-rule-violated` on the attribute. The parser
+resolves the name once, so the codec's model holds the build's number: every rule that judges a bound judges that
+number, and the codec's largest size, its totality and every backend read it. The name is kept beside the number,
+in the AST (`max_size_limit`, `max_count_limit`, `max_depth_limit`, `max_values_limit`) and on the review page,
+written as the document writes it (`max-size frame=1024`). A payload sized by the largest block a deployment sends
+is written once, with its default, and moved per deployment:
 
 ```xml
 <sce:field id="payload_len" sce:type="uint32" sce:byte="0" sce:bit-size="32"/>
 <sce:field id="payload" sce:type="bytes" sce:byte="4" sce:bit-size="length-ref"
-           sce:length-field="payload_len" sce:max-size="1024" sce:limit="frame"/>
+           sce:length-field="payload_len" sce:max-size="frame=1024"/>
 <!-- 1024 bytes as written; sce-codegen --limit frame=262148 builds it at 262148 -->
 ```
-
-`sce:limit` on an element that writes none of the three is refused (`validation/attribute-rule-violated`). An entry
-of a content-line codec (§4.6.4) may write three bounds on one element, so a name beside them could not say which
-one it names, and its bounds stay the numbers written.
 
 **Where a fixed field's bits lie** (docs/adr/0095). A field of `sce:bit-size` `N` at `sce:byte` `B` with
 `sce:bit-offset` `O` (0 when absent) and byte order `E` (its `sce:endian`, else the codec's
@@ -1811,11 +1812,11 @@ of its `<datamodel>` that names a property:
 | `sce:type` | `string`, an integer (`uint8`–`uint64`, `int8`–`int64`), `bool` (`TRUE`/`FALSE`) or `enum:<alias>`, or `optional<T>` over one of them. A parameter is a `string` or an `enum:<alias>`, or `optional<T>` of one. A bare type is an entry a decode of a component without the property, or whose property lacks the parameter, refuses; `optional<T>` is an entry that may be absent, in every language, and for a parameter of a repeated property, absent from each line that exists (docs/adr/0055, section 8). A parameter of a bare type belongs to a property of a bare type, except on a repeated property, where it is required of each line that exists. An enum entry is written and read by the text its variant declares (`docs/adr/0015`; below), and takes none of a string's `sce:max-size`, `sce:value="text"`, `sce:separator` and `sce:max-values`. |
 | `sce:value="text"` | On a `string` value: an RFC 5545 TEXT, so `\\`, `\;`, `\,` and `\n` are escapes on both sides. Without it the value is carried as written — a date-time, an `RRULE` and a URI are not TEXT. |
 | `sce:param` | The entry is the named parameter of the property `sce:property` names, not its value. It follows the entry of that property. On a repeated property it is a field of the record each line becomes, optional or required per line (`docs/adr/0014`). |
-| `sce:max-size` | On a `string`: the most bytes it holds, after unescaping, where the protocol states one. Without it the text is as long as its sender writes it (docs/adr/0077 §7). |
+| `sce:max-size` | On a `string`: the most bytes it holds, after unescaping, where the protocol states one. Without it the text is as long as its sender writes it (docs/adr/0077 §7). Written as a number, or as `name=N` where a deployment moves it (§4.6, "A bound a deployment chooses"). |
 | `sce:repeated="true"` | On a `string` or enum value: the property may occur on several lines of a component, and the entry is a list of them in line order, or of line records when the property declares a parameter or a separator (`docs/adr/0014`). |
-| `sce:max-count` | Beside `sce:repeated="true"`, at least 2: the most lines of the property a component holds, where the protocol states one. Written alone it is refused, naming `sce:repeated`. |
+| `sce:max-count` | Beside `sce:repeated="true"`, at least 2: the most lines of the property a component holds, where the protocol states one. Written alone it is refused, naming `sce:repeated`. Written as `sce:max-size` is. |
 | `sce:separator` | On a `string` value: `,` or `;`, the character that cuts the value of one line into a list of values. Not on a parameter, an integer or a `bool`. (`docs/adr/0014`) |
-| `sce:max-values` | With `sce:separator`, at least 2: the most values one line holds, where the protocol states one. `sce:max-count` counts lines and this counts the values of one; neither stands for the other. |
+| `sce:max-values` | With `sce:separator`, at least 2: the most values one line holds, where the protocol states one. `sce:max-count` counts lines and this counts the values of one; neither stands for the other. Written as `sce:max-size` is. |
 
 A bound the protocol states is the language: past it a line is refused on every
 backend (`line-too-long`, `line-too-many`). Where it states none, a backend whose
