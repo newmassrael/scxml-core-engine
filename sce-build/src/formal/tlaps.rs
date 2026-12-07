@@ -298,6 +298,11 @@ pub struct Obligation {
     /// The work z3 spent on it, its `:rlimit-count`, where z3 said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rlimit_count: Option<u64>,
+    /// Each back end that failed it, in the order tlapm tried them: its name,
+    /// why it gave up, and the time it was given and used. A reading's alone:
+    /// how long a back end ran is the machine's, so a record keeps it not.
+    #[serde(skip)]
+    pub tried: Vec<String>,
 }
 
 impl Obligation {
@@ -322,6 +327,17 @@ impl Obligation {
     /// a failure the proof, and not the machine, decided.
     pub fn refuted(&self) -> bool {
         self.status == "failed" && !self.clock_ended()
+    }
+
+    /// Why it was not proved, as a line names it: each back end tlapm tried
+    /// with why it gave up, or the reason tlapm gave where it named no back
+    /// end that failed it.
+    fn why(&self) -> Option<String> {
+        if self.tried.is_empty() {
+            self.reason.clone()
+        } else {
+            Some(self.tried.join("; "))
+        }
     }
 
     /// What z3 spent on it against its bound, where z3 said both.
@@ -428,7 +444,7 @@ impl Reading {
                     place(module, text, o.line),
                     o.line,
                     o.status,
-                    o.reason.as_deref().unwrap_or_default()
+                    o.why().unwrap_or_default()
                 )
             })
             .collect()
@@ -522,8 +538,7 @@ impl Reading {
             .filter(|o| !o.proved() && !o.clock_ended())
         {
             let reason = obligation
-                .reason
-                .as_deref()
+                .why()
                 .map(|why| format!(" ({why})"))
                 .unwrap_or_default();
             let work = obligation
@@ -702,15 +717,30 @@ fn take_block(reading: &mut Reading, fields: &[(String, String)]) {
             let reason = field("reason")
                 .filter(|why| !why.is_empty())
                 .map(str::to_string);
+            let status = field("status").unwrap_or_default().to_string();
+            let mut tried = reading
+                .obligations
+                .get(&id)
+                .map(|known| known.tried.clone())
+                .unwrap_or_default();
+            if status == "failed" {
+                let prover = field("prover").unwrap_or("a back end");
+                let why = reason.as_deref().unwrap_or("failed");
+                tried.push(match field("meth").filter(|meth| !meth.is_empty()) {
+                    Some(meth) => format!("{prover}: {why} [{meth}]"),
+                    None => format!("{prover}: {why}"),
+                });
+            }
             reading.obligations.insert(
                 id,
                 Obligation {
                     id,
                     line,
-                    status: field("status").unwrap_or_default().to_string(),
+                    status,
                     reason,
                     rlimit: None,
                     rlimit_count: None,
+                    tried,
                 },
             );
         }
@@ -1761,7 +1791,8 @@ mod tests {
         assert_eq!(
             reading.failures("MutexProofStepAcquire", STEP),
             vec![
-                "MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 6): failed (false)"
+                "MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 6): failed \
+                 (zenon: false)"
                     .to_string()
             ]
         );
@@ -1770,6 +1801,84 @@ mod tests {
             reading.undecided("MutexProofStepAcquire", STEP),
             Vec::<String>::new()
         );
+    }
+
+    /// Turns red if the line of an obligation not proved keeps the verdict
+    /// of the last back end alone: each back end tlapm tried is named, in the
+    /// order tried, with why it gave up and the time it was given and used,
+    /// so a run tells an obligation no back end could finish in its time from
+    /// one a back end gave up on; whether a clock ended it is still the last
+    /// back end's to say (docs/adr/0217, D3).
+    #[test]
+    fn an_obligation_not_proved_names_every_back_end_tlapm_tried() {
+        let failed = |prover: &str, reason: &str, meth: Option<&str>| {
+            let mut fields = vec![
+                ("type", "obligation"),
+                ("id", "2"),
+                ("loc", "6:1:7:12"),
+                ("status", "failed"),
+                ("prover", prover),
+                ("reason", reason),
+            ];
+            fields.extend(meth.map(|meth| ("meth", meth)));
+            block(&fields)
+        };
+        let tried = |last: &str| {
+            [
+                block(&[("type", "obligationsnumber"), ("count", "1")]),
+                failed(
+                    "smt",
+                    "timeout",
+                    Some("time-limit: 5; time-used: 5.0 (100%)"),
+                ),
+                block(&[
+                    ("type", "obligation"),
+                    ("id", "2"),
+                    ("loc", "6:1:7:12"),
+                    ("status", "being proved"),
+                    ("prover", "zenon"),
+                ]),
+                failed("zenon", "false", None),
+                failed(
+                    "isabelle",
+                    last,
+                    Some("time-limit: 30; time-used: 30.1 (100%)"),
+                ),
+            ]
+            .concat()
+        };
+        let named = |last: &str| {
+            format!(
+                "MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 6): failed (smt: \
+                 timeout [time-limit: 5; time-used: 5.0 (100%)]; zenon: false; isabelle: {last} \
+                 [time-limit: 30; time-used: 30.1 (100%)])"
+            )
+        };
+        let reading = read(SUMMARY, &tried("false"), Some(0));
+        assert_eq!((reading.failed(), reading.refuted()), (1, 1));
+        assert_eq!(
+            reading.failures("MutexProofStepAcquire", STEP),
+            vec![named("false")]
+        );
+        assert_eq!(
+            reading.undecided("MutexProofStepAcquire", STEP),
+            Vec::<String>::new()
+        );
+        let reading = read(SUMMARY, &tried("timeout"), Some(0));
+        assert_eq!((reading.failed(), reading.refuted()), (1, 0));
+        assert_eq!(
+            reading.failures("MutexProofStepAcquire", STEP),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            reading.undecided("MutexProofStepAcquire", STEP),
+            vec![format!(
+                "{}: a clock ended it, so it is undecided",
+                named("timeout")
+            )]
+        );
+        let kept = serde_json::to_value(&reading.obligations[&2]).expect("serialized");
+        assert!(kept.get("tried").is_none(), "{kept}");
     }
 
     /// Turns red if an obligation a clock ended (tlapm's timeout of a back
@@ -1793,7 +1902,7 @@ mod tests {
                 reading.undecided("MutexProofStepAcquire", STEP),
                 vec![format!(
                     "MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 6): failed \
-                     ({reason}): a clock ended it, so it is undecided"
+                     (zenon: {reason}): a clock ended it, so it is undecided"
                 )]
             );
         }
@@ -1804,7 +1913,7 @@ mod tests {
                 "M: tlapm ended with status 1; it printed no word of running out of memory; it \
                  printed nothing outside the toolbox's messages"
                     .to_string(),
-                "M, theorem StepAcquire, step <1>2 (line 6): failed (false)".to_string()
+                "M, theorem StepAcquire, step <1>2 (line 6): failed (zenon: false)".to_string()
             ]
         );
         assert_eq!(reading.undecided("M", STEP), Vec::<String>::new());
@@ -1874,8 +1983,8 @@ mod tests {
         let failures = reading.failures("M", STEP);
         assert!(
             failures.contains(
-                &"M, theorem StepAcquire, step <1>2 (line 6): failed (false); z3's rlimit-count \
-                  30000004 of its rlimit 30000000"
+                &"M, theorem StepAcquire, step <1>2 (line 6): failed (zenon: false); z3's \
+                  rlimit-count 30000004 of its rlimit 30000000"
                     .to_string()
             ),
             "{failures:#?}"

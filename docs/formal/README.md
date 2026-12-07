@@ -909,7 +909,9 @@ obligation against its bound. A theorem may declare its bound once, `"budget": {
 prints as `USE SMTT("rN"), Zenon` in every module it writes, so it is a part of each module's key (docs/adr/0221,
 D3). The default methods are `smt,zenon`, each ended by a bound of its own; Isabelle is tried where a proof names it. A wall-clock guard
 (`--guard <seconds>`, 4 hours by default) ends a run that never ends, and a run it ends, like an obligation a clock of
-tlapm's own ended, is undecided (`formal/tool-undecided`, exit 15), never a failure of a proof. A module whose every obligation was
+tlapm's own ended, is undecided (`formal/tool-undecided`, exit 15), never a failure of a proof. An obligation not proved, failed or
+undecided, is named with every back end tlapm tried, why each gave up, and the time each was given and used; a record
+keeps none of it. A module whose every obligation was
 proved is kept in the discharge cache (`$SCE_DISCHARGE_CACHE`, else `~/.cache/sce-formal/discharge`) under the digest of
 everything it reads and is not run again.
 
