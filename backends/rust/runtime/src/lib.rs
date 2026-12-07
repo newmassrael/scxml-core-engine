@@ -113,8 +113,8 @@
 //! - `record-cbor`: `record_cbor`, the codec a machine writes a record a COSE
 //!   operation signs or seals by name with, as its deterministic CBOR, and
 //!   reads one it verified or opened back with (docs/adr/0109, D9). It asks
-//!   for `std` and for `sce-forge-runtime`, whose CBOR items it writes and
-//!   reads.
+//!   for `std` and for the allocator of `sce-forge-runtime`, whose CBOR
+//!   items it writes and reads.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 #![deny(clippy::undocumented_unsafe_blocks)]

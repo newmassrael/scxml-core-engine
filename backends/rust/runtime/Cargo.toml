@@ -5,7 +5,11 @@
 name = "sce-rust-runtime"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# The forge runtime's number: the standard documents this crate is built on are
+# generated units, which name the forge runtime (below), and a package builds
+# with no Rust older than a dependency asks (docs/adr/0053, amendment of
+# 2026-12-07).
+rust-version = "1.85"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
@@ -211,10 +215,10 @@ test-component = ["std"]
 # back from it, both under the description of the record's type the build
 # writes (docs/adr/0109, D9; docs/adr/0101, section 2). It writes and reads
 # CBOR with the forge runtime's items (`sce_forge_runtime::cbor`), the one
-# writer and reader of each item, so asking for it asks for that crate, which
-# declares a newer Rust than this one: the feature is not a default, and a
-# crate that generates a machine whose invoke names `sce:payload` names it.
-record-cbor = ["std", "dep:sce-forge-runtime"]
+# writer and reader of each item, so asking for it asks for that crate's
+# allocator: the feature is not a default, and a crate that generates a machine
+# whose invoke names `sce:payload` names it.
+record-cbor = ["std", "sce-forge-runtime/alloc"]
 
 [dependencies]
 # The facade of the `log` feature above; optional, so a build without the
@@ -258,9 +262,14 @@ portable-atomic = { version = "1", default-features = false, features = ["fallba
 # delegate to it, writing into a `String`. Optional, and asked for by `std`, the profile that
 # holds the `json` module.
 sce-json-text = { path = "../json-text", optional = true }
-# The CBOR items the record codec writes and reads (`record-cbor` above);
-# optional, so a build that does not ask for the codec does not compile it.
-sce-forge-runtime = { path = "../forge-runtime", default-features = false, features = ["alloc"], optional = true }
+# The runtime of the generated units this crate holds (`generated`, the
+# standard engine documents), which name their portable types through it: a
+# generated unit names no crate but its runtime (docs/adr/0053, amendment of
+# 2026-12-07). Not optional, for the reason `heapless` is not: the bare-metal
+# profile holds the units too. With no feature it is `no_std` with no heap;
+# `record-cbor` adds its allocator for the CBOR items the record codec writes
+# and reads.
+sce-forge-runtime = { path = "../forge-runtime", default-features = false }
 
 # The id of a root session its host gives none for is drawn from the operating
 # system's randomness, a UUID version 4 (`helpers::session_id`; docs/adr/0045,
