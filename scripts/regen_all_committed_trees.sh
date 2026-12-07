@@ -491,6 +491,18 @@ FORMAL_JANI=(
     "W3CTest403c resources/403/test403c.scxml 1 1"
 )
 
+# The contract modules of seams committed beside the models (docs/adr/0170,
+# D4 and the amendment of order step 2, item 10): the module of each seam and
+# the configuration of the run that explores it, written by
+# `sce-codegen contract-module` and `sce-codegen contract-module --config`.
+# docs/formal/models.json declares their runs, and
+# sce-build/tests/a_seam_has_the_contract_module_tlc_explores.rs holds the
+# committed files to what the generator writes, so a change of a seam
+# document, of its frame or of the generator moves them here.
+FORMAL_CONTRACT_MODULES=(
+    "LinkTx stdlib/link/link_tx.scxml"
+)
+
 # Write the module of DOCUMENT as MODULE into docs/formal, its flat module and
 # the assumptions module the flat module extends (docs/adr/0156, D4),
 # its queues held in QUEUE_SLOTS and its delayed sends in DELAYED_SLOTS, each
@@ -559,6 +571,23 @@ step_formal_models() {
         done
         write_formal_model "$module" "$document" "$queue_slots" "$delayed_slots" \
             "${flags[@]}" || return 1
+    done
+
+    stage "The contract modules of seams"
+    local flag suffix
+    for entry in "${FORMAL_CONTRACT_MODULES[@]}"; do
+        read -r module document <<<"$entry"
+        for flag in "" --config; do
+            if [ -n "$flag" ]; then suffix=cfg; else suffix=tla; fi
+            written="$(mktemp)"
+            if ! "$CODEGEN" contract-module ${flag:+"$flag"} "$document" >"$written"; then
+                rm -f "$written"
+                echo "regen_all_committed_trees.sh: sce-codegen contract-module ${flag:+$flag }refused $document" >&2
+                return 1
+            fi
+            cp "$written" "docs/formal/$module.$suffix"
+            rm -f "$written"
+        done
     done
 
     stage "The JANI models of documents over Appendix D"

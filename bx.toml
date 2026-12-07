@@ -2571,8 +2571,9 @@ outputs = [
 # model of one of them (docs/adr/0119, D2), the model of the document whose runs are judged as
 # seen from outside (docs/adr/0190, D9), the models of the three charts whose steps enter no
 # active state (docs/adr/0191, D5), and the models of the `sce-static` fixtures whose lanes' runs
-# are judged with their data (docs/adr/0156, D17): its outputs name the files, and its inputs the
-# generator's block, whose sce-build/** holds the chart and its seam
+# are judged with their data (docs/adr/0156, D17), and the contract module of the seam `link_tx`
+# and the configuration of its run (docs/adr/0170, D4), read from stdlib/**: its outputs name the
+# files, and its inputs the generator's block, whose sce-build/** holds the chart and its seam
 # (sce-build/tests/fixtures/formal_seam_call) and the fixtures
 # (sce-build/tests/fixtures/static_datamodel), the documents' directories of resources/ and
 # docs/formal/documents.
@@ -2674,6 +2675,8 @@ outputs = [
     "docs/formal/StaticHostCall.tla",
     "docs/formal/StaticHostCallFlat.tla",
     "docs/formal/StaticHostCallAssumptions.tla",
+    "docs/formal/LinkTx.tla",
+    "docs/formal/LinkTx.cfg",
 ]
 
 # THE CBOR PIN (docs/adr/0101, Landing order step 0 and section 8.3), the one action that is no step
