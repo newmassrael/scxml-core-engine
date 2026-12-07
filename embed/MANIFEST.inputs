@@ -11,7 +11,7 @@ a6e87ffd55102493bd362ee39c85293a35846362 backends/cpp/forge-runtime/include/sce/
 af0a10b9f2ae3cb8206baf2c3768071fd70b9c39 backends/cpp/forge-runtime/include/sce/forge/broadcast_log.h
 c89db24e1b5a3ae9d1137faa7c51f453c6c5259e backends/cpp/forge-runtime/include/sce/forge/broadcast_log_narrow.h
 6971319e774cf47389520a77e1ca81174a4cfd62 backends/cpp/forge-runtime/include/sce/forge/cbor.h
-7c942a6fd18b2aaa5d4d7484d41b98bd0014962e backends/cpp/forge-runtime/include/sce/forge/codec.h
+8a1147943f072ff576cd049bbf5c3023b77e1abb backends/cpp/forge-runtime/include/sce/forge/codec.h
 08ab6c0575ff13911cc6289749c2ce70be41d419 backends/cpp/forge-runtime/include/sce/forge/content_line.h
 f90a6703548dfa558d7559f82b5001233ab27405 backends/cpp/forge-runtime/include/sce/forge/filter.h
 6683e655359f8961350c44f99a8168755da9e95f backends/cpp/forge-runtime/include/sce/forge/interpolation.h

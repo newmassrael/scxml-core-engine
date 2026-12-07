@@ -317,7 +317,54 @@ public:
         return read_vle_inner(64);
     }
 
+    /// Read a `quic_varint_u<N>` field: one QUIC variable-length integer
+    /// (RFC 9000 §16, docs/adr/0198), whose first byte's two highest bits
+    /// name a length of 1, 2, 4 or 8 bytes and whose remaining bits hold the
+    /// value, most significant first, and then the value held to the field's
+    /// width. Every length is read, a longer one than the value needs
+    /// included. A buffer that ends inside the integer is refused as
+    /// `NeedMoreBytes` and the cursor stays where it was; a value past the
+    /// width is refused as `VleWidthOverflow`, the cursor past the integer.
+    Decoded<std::uint64_t> read_quic_varint_u8() noexcept {
+        return read_quic_varint_inner(8);
+    }
+
+    Decoded<std::uint64_t> read_quic_varint_u16() noexcept {
+        return read_quic_varint_inner(16);
+    }
+
+    Decoded<std::uint64_t> read_quic_varint_u32() noexcept {
+        return read_quic_varint_inner(32);
+    }
+
+    Decoded<std::uint64_t> read_quic_varint_u64() noexcept {
+        return read_quic_varint_inner(64);
+    }
+
 private:
+    /// One QUIC integer whatever the width, then the value held to
+    /// `max_bits`: past `2^max_bits - 1` it is refused as `VleWidthOverflow`.
+    Decoded<std::uint64_t> read_quic_varint_inner(std::uint32_t max_bits) noexcept {
+        const std::uint8_t *first = peek_slice(1);
+        if (first == nullptr) {
+            return CodecError::NeedMoreBytes;
+        }
+        const std::size_t len = std::size_t{1} << (*first >> 6);
+        const std::uint8_t *bytes = peek_slice(len);
+        if (bytes == nullptr) {
+            return CodecError::NeedMoreBytes;
+        }
+        std::uint64_t value = static_cast<std::uint64_t>(bytes[0] & 0x3F);
+        for (std::size_t i = 1; i < len; ++i) {
+            value = (value << 8) | static_cast<std::uint64_t>(bytes[i]);
+        }
+        (void)advance(len);
+        if (max_bits < 64 && (value >> max_bits) != 0) {
+            return CodecError::VleWidthOverflow;
+        }
+        return value;
+    }
+
     /// The bytes of a ZInt that carry a continuation flag: a chain of this
     /// many flagged bytes ends with a ninth that holds a full 8 data bits,
     /// so no ZInt is longer than nine bytes, whatever the width of the field
@@ -514,6 +561,56 @@ public:
 
     [[nodiscard]] std::optional<CodecError> write_vle_u64(std::uint64_t v) noexcept {
         return write_vle_inner(v, 64);
+    }
+
+    /// The largest value a QUIC variable-length integer holds, `2^62 - 1`
+    /// (RFC 9000 §16, docs/adr/0198).
+    static constexpr std::uint64_t kQuicVarintMax = 0x3FFFFFFFFFFFFFFFULL;
+
+    /// Append `value` as a QUIC variable-length integer of the shortest
+    /// length that holds it: one byte below 2^6, two below 2^14, four below
+    /// 2^30, eight from there (RFC 9000 §16, docs/adr/0198). The write-side
+    /// counterpart of SceCursor::read_quic_varint_inner. A value past
+    /// `2^62 - 1` has no encoding and is refused as `VleWidthOverflow`,
+    /// writing nothing; the integer is handed to `write_bytes` whole.
+    [[nodiscard]] std::optional<CodecError> write_quic_varint_inner(std::uint64_t value) noexcept {
+        if (value > kQuicVarintMax) {
+            return CodecError::VleWidthOverflow;
+        }
+        std::size_t len = 8;
+        std::uint8_t prefix = 0xC0;
+        if (value < (std::uint64_t{1} << 6)) {
+            len = 1;
+            prefix = 0x00;
+        } else if (value < (std::uint64_t{1} << 14)) {
+            len = 2;
+            prefix = 0x40;
+        } else if (value < (std::uint64_t{1} << 30)) {
+            len = 4;
+            prefix = 0x80;
+        }
+        std::uint8_t buf[8] = {};
+        for (std::size_t i = 0; i < len; ++i) {
+            buf[i] = static_cast<std::uint8_t>(value >> (8 * (len - 1 - i)));
+        }
+        buf[0] = static_cast<std::uint8_t>(buf[0] | prefix);
+        return write_bytes(buf, len);
+    }
+
+    [[nodiscard]] std::optional<CodecError> write_quic_varint_u8(std::uint8_t v) noexcept {
+        return write_quic_varint_inner(v);
+    }
+
+    [[nodiscard]] std::optional<CodecError> write_quic_varint_u16(std::uint16_t v) noexcept {
+        return write_quic_varint_inner(v);
+    }
+
+    [[nodiscard]] std::optional<CodecError> write_quic_varint_u32(std::uint32_t v) noexcept {
+        return write_quic_varint_inner(v);
+    }
+
+    [[nodiscard]] std::optional<CodecError> write_quic_varint_u64(std::uint64_t v) noexcept {
+        return write_quic_varint_inner(v);
     }
 };
 
