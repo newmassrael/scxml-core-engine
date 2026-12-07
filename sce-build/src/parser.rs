@@ -8952,10 +8952,10 @@ fn is_scxml_ns(node: &roxmltree::Node<'_, '_>) -> bool {
 /// element whose local name collides with a W3C element (e.g.
 /// `<framework:onentry>`) is correctly skipped. Lenient on missing
 /// namespace via [`is_scxml_ns`].
-fn scxml_children<'a>(
-    parent: &'a roxmltree::Node<'a, 'a>,
+fn scxml_children<'a, 'input: 'a>(
+    parent: &roxmltree::Node<'a, 'input>,
     tag: &'a str,
-) -> impl Iterator<Item = roxmltree::Node<'a, 'a>> {
+) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> + 'a {
     parent
         .children()
         .filter(move |c| c.is_element() && c.tag_name().name() == tag && is_scxml_ns(c))
@@ -8973,10 +8973,10 @@ const STATE_ELEMENT_TAGS: &[&str] = &["state", "final", "parallel"];
 /// groups siblings by element name, which is not document order for a
 /// mixed set. See [`SCXMLParser::assign_document_order`] for why that
 /// distinction is observable.
-fn scxml_children_any_of<'a>(
-    parent: &'a roxmltree::Node<'a, 'a>,
+fn scxml_children_any_of<'a, 'input: 'a>(
+    parent: &roxmltree::Node<'a, 'input>,
     tags: &'a [&'a str],
-) -> impl Iterator<Item = roxmltree::Node<'a, 'a>> {
+) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> + 'a {
     parent
         .children()
         .filter(move |c| c.is_element() && is_scxml_ns(c) && tags.contains(&c.tag_name().name()))
