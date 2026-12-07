@@ -1293,12 +1293,21 @@ here.
   after it, is discarded where the engine takes it, as a delivery its door refused is, and counted among the
   discarded external events. That is what a generational index is for: a handle outlives its instance, and every
   read of it is checked.
-- **Rust copies a text and a byte string of a row's value into the record, for now.** The record is lent by
-  reference, and its numbers, optional values, records and lists are made of the link's value field by field. A text
-  or a byte string is copied into the record's own, of the bound the codec states, so the codec's decode refuses a
-  longer one first. Every reader of a row's data is written against the owned record the typed channel holds, so
-  the borrowed form of ADR 0124's amendment of 2026-12-07, where a text borrows the rx slot, lands with a row
-  variant of `<Machine>EventData` that is that form, and changes no host call.
+- **A row's text and byte string are lent borrowed from the rx slot**, as ADR 0124's amendment of 2026-12-07 writes.
+  The record of a row that holds a text or a byte string is read through its borrowed form, `<Machine><Event>Ref<'e>`,
+  the row's variant of `<Machine>EventData`: each text is a `&'e str` and each byte string a `&'e [u8]`, present or
+  optional, and every other member is copied as it is read. Under the drive the coupling makes it of the slices the
+  codec decoded in the slot, copying neither, for the one call that processes the event, and the slot returns when
+  the pump's call does (D4). An assignment copies what the machine keeps into the variable's own type under its
+  bound. A post makes the owned record, as every queued event carries one, and the owned record reads itself as the
+  borrowed form (`data()`), so every reader reads one type. A row whose record holds no text or byte string is lent
+  as the owned record by reference: each of its values is copied as it is read, and there is nothing of the slot to
+  borrow.
+- **The borrowed form holds a number, a truth value, a text, a byte string, an optional one of them, and a record
+  of numbers and truth values.** A row whose record holds a text or a byte string beside a list, a union, or a
+  record that holds a text or a byte string of its own is refused where the coupling is written, by name: a list
+  lent as a slice needs elements of one type whether a slot or a queue lends them, and a nested record that borrows
+  needs a copy of it whole into a variable, which the walks over a composed type do not spell yet.
 - **A machine whose own readers read the wire gets the wire too.** A script engine or an autoforwarded child reads
   `_event.data` as JSON, so for such a machine the coupling writes it beside the typed data, lent
   (`process_event_with_wire`) or posted (`InboxInput::external_typed_with_data`).
