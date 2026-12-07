@@ -22,6 +22,13 @@
  * header is refused, by the framer or because it states a frame shorter than
  * itself (SCE_LINK_READ_LOST): no boundary is known to read on from, so the
  * stream is lost and nothing more of it is read, until the instance is closed.
+ *
+ * What can lose the boundary is a fact of the document. A header no framer
+ * judges is read with no judgment (`header_ok` NULL), and where its length
+ * also counts what follows, every header states a frame: the reader then ends
+ * no frame SCE_LINK_READ_LOST but where its caller breaks its contract. A slot
+ * that cannot hold a header is the caller's to refuse before it takes a piece
+ * of the stream: a piece taken and not read is lost with it.
  */
 
 #ifndef SCE_FORGE_LINK_STREAM_H
@@ -74,7 +81,9 @@ typedef struct {
     size_t length;
 } sce_link_read_t;
 
-/* Judges a whole header: false is the framer's refusal of it. */
+/* Judges a whole header: false is the framer's refusal of it. A reader handed
+ * none (NULL) judges no header, as for a framer that reads past its header or
+ * whose decode of one refuses none. */
 typedef bool (*sce_link_header_ok_fn)(void *ctx, const uint8_t *header, size_t len);
 
 /* Where a frame, an oversize frame or a lost header is handed. */
@@ -135,8 +144,8 @@ static inline void sce_link_deframe_lose(sce_link_deframe_t *stream) {
 /* Read `piece`, the next bytes of the stream, into `slot`, the room the
  * instance receives into, whose length is the most a frame holds. Each whole
  * frame, each oversize frame and a lost header are handed to `each`, in the
- * stream's order. `header_ok` judges each header once it is whole. Nothing
- * of a lost stream is read. */
+ * stream's order. `header_ok` judges each header once it is whole, or none
+ * where it is NULL. Nothing of a lost stream is read. */
 static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_link_header_length_t *length,
                                          uint8_t *slot, size_t slot_len, const uint8_t *piece, size_t piece_len,
                                          sce_link_header_ok_fn header_ok, sce_link_read_fn each, void *ctx) {
@@ -171,7 +180,7 @@ static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_l
         }
         if (goal == header && stream->want == 0u) {
             size_t total = 0u;
-            if (!sce_link_frame_length(length, slot, &total) || !header_ok(ctx, slot, header)) {
+            if (!sce_link_frame_length(length, slot, &total) || (header_ok != NULL && !header_ok(ctx, slot, header))) {
                 sce_link_deframe_lose(stream);
                 read.kind = SCE_LINK_READ_LOST;
                 read.bytes = slot;
