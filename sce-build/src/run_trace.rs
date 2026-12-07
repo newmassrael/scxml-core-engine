@@ -66,6 +66,14 @@
 //! ends in a cycle the model takes again and again, the place of the step the
 //! `cycle` starts at, which a lane replays once. A lane's trace port writes
 //! neither: what came to it is the harness's, and is not the run's to say.
+//! A scenario of a machine that reads a value the deployment supplies or an
+//! input of the host's says too what its environment gave them
+//! (docs/adr/0115, D15): `deployed`, the object of each value the deployment
+//! supplies by its `<data>`'s id, and `sampled`, each set of the inputs the
+//! host holds from a moment of the run on, with the count of steps over then
+//! (`after`, from 0, the start) and the object of each input by its id
+//! (`inputs`); a turn reads the set held as it opens (docs/adr/0172, D2).
+//! Each value is in the saved form.
 //!
 //! Beside its steps a run may say the steps of a door's tables of host handles
 //! (docs/adr/0111, D3), the actions `docs/formal/HostHandle.tla` names, in its
@@ -606,6 +614,33 @@ pub struct Input {
     pub data: Option<Map<String, Value>>,
 }
 
+/// The values a scenario's environment gave the machine's data
+/// (docs/adr/0115, D15), each `<data>` by its id with its value in the saved
+/// form, which a lane replaying the scenario gives it as its deployment and
+/// its host do.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Given {
+    /// The values the deployment supplies (`sce:from="deployment"`,
+    /// docs/adr/0109, D12), read once as the session starts.
+    pub deployed: Map<String, Value>,
+    /// The values the host holds for the machine's inputs
+    /// (`sce:direction="in"`, docs/adr/0172, D1), each set from the moment
+    /// it says on, in the order of the steps; a turn reads the set held as
+    /// it opens (D2).
+    pub sampled: Vec<Sampled>,
+}
+
+/// The values the host holds for the machine's inputs from a moment of a
+/// scenario on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sampled {
+    /// How many steps of the run were over when the host began to hold
+    /// them: from 0, the start.
+    pub after: usize,
+    /// Each input by its id, with its value in the saved form.
+    pub inputs: Map<String, Value>,
+}
+
 /// One run of one machine by one lane, or by the model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunTrace {
@@ -624,6 +659,10 @@ pub struct RunTrace {
     /// What came from the environment, in the order it came; none in a run a
     /// lane's trace port wrote.
     pub inputs: Vec<Input>,
+    /// The values the environment gave the machine's data; none in a run a
+    /// lane's trace port wrote, and in a scenario of a machine that reads no
+    /// value the deployment supplies and no input.
+    pub given: Given,
     /// The place of the step a cycle the run takes again and again starts at:
     /// the steps from there to the end, and the inputs that came after the
     /// step before it, are the cycle, replayed once. `None` for a run that
@@ -646,8 +685,20 @@ struct TraceDocument {
     handles: Vec<HandleStepWire>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     inputs: Vec<InputWire>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    deployed: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sampled: Vec<SampledWire>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cycle: Option<usize>,
+}
+
+/// The values the host holds for the inputs from a moment of a scenario on.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct SampledWire {
+    after: usize,
+    inputs: Map<String, Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -945,6 +996,7 @@ impl RunTrace {
         }
         let handles = handles_read(document.handles, steps.len())?;
         let inputs = inputs_read(document.inputs, steps.len())?;
+        let given = given_read(document.deployed, document.sampled, steps.len())?;
         if let Some(cycle) = document.cycle.filter(|cycle| *cycle >= steps.len()) {
             return Err(TraceError(format!(
                 "`cycle` starts at step {cycle}, and the run has {} steps",
@@ -957,6 +1009,7 @@ impl RunTrace {
             said,
             handles,
             inputs,
+            given,
             cycle: document.cycle,
         })
     }
@@ -995,6 +1048,16 @@ impl RunTrace {
                     after: input.after,
                     event: input.event.clone(),
                     data: Some(object_or_null(input.data.as_ref())),
+                })
+                .collect(),
+            deployed: self.given.deployed.clone(),
+            sampled: self
+                .given
+                .sampled
+                .iter()
+                .map(|sampled| SampledWire {
+                    after: sampled.after,
+                    inputs: sampled.inputs.clone(),
                 })
                 .collect(),
             cycle: self.cycle,
@@ -1067,6 +1130,49 @@ fn inputs_read(inputs: Vec<InputWire>, steps: usize) -> Result<Vec<Input>, Trace
         });
     }
     Ok(read)
+}
+
+/// The values a scenario of `steps` steps says its environment gave the
+/// data, each held to the run: no value by an empty name, and each set of
+/// the inputs held from a moment of the run on, later than the one before
+/// it, and never after the run is over.
+fn given_read(
+    deployed: Map<String, Value>,
+    sampled: Vec<SampledWire>,
+    steps: usize,
+) -> Result<Given, TraceError> {
+    if deployed.keys().any(String::is_empty) {
+        return Err(TraceError(
+            "`deployed` names a value by an empty name".to_string(),
+        ));
+    }
+    let mut read: Vec<Sampled> = Vec::with_capacity(sampled.len());
+    for (at, wire) in sampled.into_iter().enumerate() {
+        let refuse = |reason: String| TraceError(format!("sampled[{at}]: {reason}"));
+        if wire.after > steps {
+            return Err(refuse(format!(
+                "is held from step {}, and the run has {steps} steps",
+                wire.after
+            )));
+        }
+        if let Some(before) = read.last().filter(|before| before.after >= wire.after) {
+            return Err(refuse(format!(
+                "is held from step {}, not after the set ahead of it, held from step {}",
+                wire.after, before.after
+            )));
+        }
+        if wire.inputs.keys().any(String::is_empty) {
+            return Err(refuse("names an input by an empty name".to_string()));
+        }
+        read.push(Sampled {
+            after: wire.after,
+            inputs: wire.inputs,
+        });
+    }
+    Ok(Given {
+        deployed,
+        sampled: read,
+    })
 }
 
 /// The steps of a door's tables of a run of `steps` steps, each held to the

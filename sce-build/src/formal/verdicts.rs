@@ -800,8 +800,10 @@ impl Runner<'_> {
     /// where a step can be withheld at it ([`Runner::integer_range`]).
     pub(super) fn bounds(&self) -> Result<(Verdict, Option<Verdict>), FormalError> {
         let range = self.integer_range()?;
+        let named = &self.written.machine.tables.bounds;
         if !self.written.arrives_settled {
-            return Ok((within_integer_range(self.holding()?, range), None));
+            let holding = within_named(self.holding()?, named);
+            return Ok((within_integer_range(holding, range), None));
         }
         let mut reached = Vec::new();
         let mut unanswered = None;
@@ -840,7 +842,7 @@ impl Runner<'_> {
             None if reached.is_empty() => Verdict::HoldsOfTheWholeSpace,
             None => Verdict::HoldsWithin { bounds: reached },
         };
-        let holding = within_integer_range(holding, range);
+        let holding = within_integer_range(within_named(holding, named), range);
         let declared = self
             .written
             .capacities
@@ -1053,6 +1055,26 @@ impl Runner<'_> {
                 possible_verdict(possible, holding)
             }
         })
+    }
+}
+
+/// `holding` within the sets of values the exploration names that are not
+/// every value of their kind (`named`): every run chooses from each, so a
+/// verdict that holds holds within them (docs/adr/0115, D15, "A bound is not
+/// an assumption").
+fn within_named(holding: Verdict, named: &[String]) -> Verdict {
+    if named.is_empty() {
+        return holding;
+    }
+    match holding {
+        Verdict::HoldsOfTheWholeSpace => Verdict::HoldsWithin {
+            bounds: named.to_vec(),
+        },
+        Verdict::HoldsWithin { mut bounds } => {
+            bounds.extend(named.iter().cloned());
+            Verdict::HoldsWithin { bounds }
+        }
+        other => other,
     }
 }
 
@@ -1760,6 +1782,44 @@ mod tests {
                 why: "no graph".to_string()
             }
         );
+    }
+
+    /// docs/adr/0115, D15: a set of values the exploration names that is not
+    /// every value of its kind is a bound every run chooses from, named
+    /// beside the bounds the search reached, and a verdict that does not
+    /// hold is left as it is. Turns red if the named sets are dropped, named
+    /// in place of a bound reached, or turn a violation into a verdict that
+    /// holds.
+    #[test]
+    fn a_verdict_that_holds_holds_within_the_values_the_exploration_names() {
+        let named = vec!["the values of `ready` the exploration names (1)".to_string()];
+        let most = || "the most events from outside (2)".to_string();
+        assert_eq!(
+            within_named(Verdict::HoldsOfTheWholeSpace, &[]),
+            Verdict::HoldsOfTheWholeSpace
+        );
+        assert_eq!(
+            within_named(Verdict::HoldsOfTheWholeSpace, &named),
+            Verdict::HoldsWithin {
+                bounds: named.clone()
+            }
+        );
+        assert_eq!(
+            within_named(
+                Verdict::HoldsWithin {
+                    bounds: vec![most()]
+                },
+                &named
+            ),
+            Verdict::HoldsWithin {
+                bounds: vec![most(), named[0].clone()]
+            }
+        );
+        let violated = Verdict::Violated {
+            run: "a run".to_string(),
+            scenario: None,
+        };
+        assert_eq!(within_named(violated.clone(), &named), violated);
     }
 
     /// docs/adr/0156, D17: a search that withheld a step at TLC's integers

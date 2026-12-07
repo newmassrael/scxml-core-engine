@@ -591,6 +591,7 @@ fn generated(dir: &Path, decl: &ModelDecl) -> Result<Result<JaniModel, String>, 
             events: decl.queue_slots,
             delayed: decl.delayed_slots,
         },
+        given: document_model::Given::default(),
     };
     match document_jani::write(&model, &decl.document, options, &decl.environment()) {
         Ok(written) => Ok(Ok(written)),
@@ -952,6 +953,7 @@ mod tests {
             said: vec![crate::run_trace::Said::default(); 3],
             handles: Vec::new(),
             inputs: Vec::new(),
+            given: crate::run_trace::Given::default(),
             cycle: None,
         }
     }

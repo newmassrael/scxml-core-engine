@@ -34,7 +34,8 @@ EXTENDS ExitMomentFlat
 DocStructure == StructureOf(DocStates, DocParent, DocOrder, DocTransitions, Root)
 
 \* Appendix D's Guard, Execute and Invoke, which read the configuration as a
-\* set, over the document's, which read it as the flat module holds it.
+\* set, over the document's, which read it as the flat module holds it, and
+\* its Sample, the document's, which reads none.
 \* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
 RefGuard(cond, data, event, conf) ==
     DocGuard(cond, data, event, [s \in FlatStates |-> s \in conf])
@@ -46,6 +47,9 @@ RefExecute(block, data, event, conf, pending) ==
 \* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
 RefInvoke(state, data, event, conf, sv) ==
     DocInvoke(state, data, event, [s \in FlatStates |-> s \in conf], sv)
+
+\* @type: (Bool, $data) => Set($data);
+RefSample(start, data) == DocSample(start, data)
 
 \* Appendix D over the tables (docs/adr/0156, D17): the reference each step
 \* of the flat module is checked against.
@@ -68,7 +72,8 @@ Ref == INSTANCE AppendixD WITH
     ServicesStart <- DocServicesStart,
     Guard <- RefGuard,
     Execute <- RefExecute,
-    Invoke <- RefInvoke
+    Invoke <- RefInvoke,
+    Sample <- RefSample
 
 ASSUME Ref!TablesHold
 
@@ -94,6 +99,7 @@ Promise == INSTANCE AppendixD WITH
     Guard <- RefGuard,
     Execute <- RefExecute,
     Invoke <- RefInvoke,
+    Sample <- RefSample,
     ExitOrder <- TRUE,
     EntryOrder <- TRUE,
     RemoveConflicts <- TRUE,

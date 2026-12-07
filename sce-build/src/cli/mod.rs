@@ -5436,6 +5436,7 @@ pub fn main() {
                         events: queue_slots,
                         delayed: delayed_slots,
                     },
+                    given: crate::formal::document_model::Given::default(),
                 },
                 text,
                 error_format,
