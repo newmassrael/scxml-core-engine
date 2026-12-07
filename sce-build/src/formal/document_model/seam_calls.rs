@@ -24,16 +24,16 @@
 use std::collections::BTreeMap;
 
 use crate::filters::to_pascal_case;
+use crate::forge::error::ForgeError;
 use crate::forge::seam::Enumeration;
 use crate::forge::seam_call::{SeamCallInvoke, CONTRACT_EVENT, RESULT_FIELD, TIMEOUT_EVENT};
-use crate::forge::value_type::ValueType;
 use crate::model::{Invoke, Param};
 
 use super::super::seam_model::{CallClause, CallContract, CallPlaces, CallReader};
 use super::super::static_terms::{self, Computation, Printed, Printer};
 use super::{
-    case_text, event_tag, event_value, expression_refusal, fitted, tla_string, Construct, Role,
-    Writer,
+    case_text, event_tag, event_value, expression_refusal, fitted, is_tla_identifier, record_type,
+    tla_string, Construct, Role, Writer,
 };
 
 /// The part that the seams a document calls keep their contracts: each
@@ -63,12 +63,18 @@ struct Site<'m> {
 }
 
 /// A seam the document calls, as its calls read it: its reader, the prefix
-/// of the operators the reader defines, and the type of its record in
-/// `services` where it holds a state.
+/// of the operators the reader defines, the type of its record in
+/// `services` where it holds a state or the graph of a function of its
+/// world, the parts of that record an outcome of a call leaves (`state`,
+/// `world`) with the type of the record of them, and whether it holds the
+/// graph of a function.
 struct Called<'r> {
     reader: CallReader<'r>,
     prefix: String,
     record: Option<String>,
+    parts: Vec<&'static str>,
+    moves: Option<String>,
+    memo: bool,
 }
 
 /// One call as its operators are written ([`call_text`]).
@@ -77,16 +83,21 @@ struct CallText<'a> {
     base: &'a str,
     /// The comment that heads the call's operators.
     head: String,
-    /// The alias of the seam's import, where it holds a state.
+    /// The alias of the seam's import, where it holds a state or the graph
+    /// of a function.
     stateful: Option<&'a str>,
-    /// The set of the seam's states, where it holds one.
-    states: Option<String>,
     /// The type of the record of the arguments, where the operation has a
     /// parameter, and the arguments: a value, or an answer of `Checked.tla`.
     args: Option<(String, Printed)>,
-    /// The type of the result, and of the record of the seam's state.
+    /// The parts of the seam's record an outcome leaves (`state`, `world`),
+    /// and the type and the set of the record of them, where it has one.
+    parts: &'a [&'static str],
+    after: Option<(String, String)>,
+    /// Whether the seam holds the graph of a function of its world, which an
+    /// outcome's applications of it extend.
+    memo: bool,
+    /// The type of the result.
     result_type: String,
-    seam_type: Option<String>,
     contract: CallContract,
     /// Each tag of an outcome of the call, with the event it answers on the
     /// external queue, none where the machine declares no such event.
@@ -188,28 +199,39 @@ impl<'m> Writer<'m> {
                 continue;
             };
             let seam_prefix = format!("{prefix}Seam{}", to_pascal_case(alias.to_string()));
-            match CallReader::new(&imported.seam, enums, &seam_prefix) {
+            match CallReader::new(&imported.seam, enums, &imported.records, &seam_prefix) {
                 Ok(reader) => {
-                    let record = if reader.has_state() || reader.has_world() {
-                        match reader.record_type() {
-                            Ok(record) => Some(record),
-                            Err(why) => {
-                                self.refuse(
-                                    format!("the seam `{alias}`"),
-                                    Construct::SeamCall(why.to_string()),
-                                );
-                                continue;
-                            }
-                        }
+                    let memo = reader.has_functions();
+                    let typed = if reader.has_state() || reader.has_world() || memo {
+                        reader.record_type().and_then(|record| {
+                            reader.move_type().map(|moves| (Some(record), moves))
+                        })
                     } else {
-                        None
+                        Ok((None, None))
                     };
+                    let (record, moves) = match typed {
+                        Ok(typed) => typed,
+                        Err(why) => {
+                            self.refuse(
+                                format!("the seam `{alias}`"),
+                                Construct::SeamCall(why.to_string()),
+                            );
+                            continue;
+                        }
+                    };
+                    let parts = [("state", reader.has_state()), ("world", reader.has_world())]
+                        .into_iter()
+                        .filter_map(|(part, held)| held.then_some(part))
+                        .collect();
                     called.insert(
                         *alias,
                         Called {
                             reader,
                             prefix: seam_prefix,
                             record,
+                            parts,
+                            moves,
+                            memo,
                         },
                     );
                 }
@@ -245,9 +267,9 @@ impl<'m> Writer<'m> {
             // Its states and the states it starts in are read first: what
             // they define is among the definitions written before them.
             let held = match &seam.record {
-                Some(record) => match (seam.reader.states(), seam.reader.starts()) {
-                    (Ok(states), Ok(start)) => Some((record.clone(), states, start)),
-                    (Err(why), _) | (_, Err(why)) => {
+                Some(record) => match held_sets(&mut seam.reader, seam.memo) {
+                    Ok((states, start, moves)) => Some((record.clone(), states, start, moves)),
+                    Err(why) => {
                         self.refuse(
                             format!("the seam `{alias}`"),
                             Construct::SeamCall(why.to_string()),
@@ -260,7 +282,7 @@ impl<'m> Writer<'m> {
             for (ty, written) in seam.reader.definitions() {
                 seams.push_str(&format!("\\* @type: {ty};\n{written}\n\n"));
             }
-            let Some((record, states, start)) = held else {
+            let Some((record, states, start, moves)) = held else {
                 continue;
             };
             seams.push_str(&format!(
@@ -269,6 +291,14 @@ impl<'m> Writer<'m> {
                  \\* @type: Set({record});\n{prefix}Starts == {start}\n\n",
                 prefix = seam.prefix
             ));
+            if let (Some(set), Some(ty)) = (moves, &seam.moves) {
+                seams.push_str(&format!(
+                    "\\* The records of its abstract state and its world state an outcome of a\n\
+                     \\* call leaves, beside the graphs of its functions.\n\
+                     \\* @type: Set({ty});\n{prefix}Moves == {set}\n\n",
+                    prefix = seam.prefix
+                ));
+            }
             services.push(format!("{alias}: {record}"));
             starts.push(format!("{alias}: {}Starts", seam.prefix));
             every.push(format!("{alias}: {}States", seam.prefix));
@@ -276,6 +306,7 @@ impl<'m> Writer<'m> {
         // The constants the calls read, SeamsKeepContracts and the integers
         // they explore, are the assumptions module's (docs/adr/0156, D4).
         self.values.seam_integers = called.values().any(|seam| seam.reader.explores_integers());
+        self.values.seam_bytes = called.values().any(|seam| seam.reader.explores_bytes());
         let mut text = seams;
         text.push_str(&operators);
         self.services = if services.is_empty() {
@@ -362,35 +393,6 @@ impl<'m> Writer<'m> {
             return None;
         };
         let scope = &model.imported_type_scope;
-        // A byte string or a text a call carries (the amendment for a call that
-        // carries a byte string and a text) is no value the model of a call
-        // holds: refused by name, at the parameter or the result that is one.
-        let sequences: Vec<String> = call
-            .params
-            .iter()
-            .map(|(name, ty)| (format!("the parameter `{name}`"), ty))
-            .chain(
-                call.result_type
-                    .iter()
-                    .map(|ty| ("its result".to_string(), ty)),
-            )
-            .filter_map(|(what, ty)| {
-                let kind = match ty {
-                    ValueType::Bytes { .. } => "a byte string",
-                    ValueType::Text { .. } => "a text",
-                    _ => return None,
-                };
-                Some(format!(
-                    "{what} is `{ty}`, {kind}, which the model of a call of a seam does not hold"
-                ))
-            })
-            .collect();
-        if !sequences.is_empty() {
-            for refused in sequences {
-                self.refuse(place.as_str(), Construct::SeamCall(refused));
-            }
-            return None;
-        }
         let mut values: Vec<(String, Computation)> = Vec::with_capacity(call.params.len());
         let mut types: Vec<String> = Vec::with_capacity(call.params.len());
         let mut whole = true;
@@ -442,11 +444,26 @@ impl<'m> Writer<'m> {
                 }
             }
         }
-        let result_type = call
-            .result_type
-            .as_ref()
-            .and_then(|ty| static_terms::held(ty, scope).ok())
-            .map(|held| held.snowcat());
+        // A result is a value the model holds, or the record of the fields of
+        // the record the operation answers, which the completion carries one
+        // by one (docs/adr/0170, the amendment of 2026-12-07).
+        let result_type = match &call.result_type {
+            Some(ty) => static_terms::held(ty, scope)
+                .ok()
+                .map(|held| held.snowcat()),
+            None if !call.result_fields.is_empty() => call
+                .result_fields
+                .iter()
+                .map(|(name, ty)| {
+                    static_terms::held(ty, scope)
+                        .ok()
+                        .filter(|_| is_tla_identifier(name))
+                        .map(|held| (name.clone(), held))
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(|fields| record_type(&fields)),
+            None => None,
+        };
         let Some(result_type) = result_type else {
             self.refuse(
                 place.as_str(),
@@ -455,15 +472,29 @@ impl<'m> Writer<'m> {
             return None;
         };
         let done_event = format!("done.invoke.{}", site.id);
+        // The fields the completion carries: `result`, or each field of the
+        // record the operation answers, which is then the completion's data.
+        let mut carries: Vec<&str> = match call.result_type {
+            Some(_) => vec![RESULT_FIELD],
+            None => call
+                .result_fields
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect(),
+        };
+        carries.sort_unstable();
         let done = if model.events.contains(&done_event) {
             let carried = self
                 .statics
                 .as_ref()
                 .and_then(|statics| statics.payloads.get(&done_event))
                 .and_then(Option::as_ref)
-                .is_some_and(
-                    |fields| matches!(fields.as_slice(), [(field, _)] if field == RESULT_FIELD),
-                );
+                .is_some_and(|fields| {
+                    let mut named: Vec<&str> =
+                        fields.iter().map(|(field, _)| field.as_str()).collect();
+                    named.sort_unstable();
+                    named == carries
+                });
             if !carried {
                 self.refuse(
                     place.as_str(),
@@ -475,8 +506,12 @@ impl<'m> Writer<'m> {
                 return None;
             }
             self.named_event(&place, &done_event);
+            let data = match call.result_type {
+                Some(_) => format!("[{RESULT_FIELD} |-> o.result]"),
+                None => "o.result".to_string(),
+            };
             Some(format!(
-                "Variant({}, [{RESULT_FIELD} |-> o.result])",
+                "Variant({}, {data})",
                 tla_string(&event_tag(&done_event))
             ))
         } else {
@@ -510,6 +545,7 @@ impl<'m> Writer<'m> {
             before: &before,
             after: "o.after",
             result: "o.result",
+            applied: "o.applied",
         };
         let contract = match seam.reader.call(&call.operation, places) {
             Ok(contract) => contract,
@@ -527,6 +563,13 @@ impl<'m> Writer<'m> {
         }
         let errors = self.errors();
         let stateful = seam.record.as_ref().map(|_| call.alias.as_str());
+        // An outcome leaves the abstract state and the world state: the
+        // seam's states where it holds no graph of a function, and otherwise
+        // the records of those parts alone, the graphs extended apart.
+        let after = seam.moves.as_ref().map(|ty| {
+            let set = if seam.memo { "Moves" } else { "States" };
+            (ty.clone(), format!("{}{set}", seam.prefix))
+        });
         Some(call_text(&CallText {
             base,
             head: format!(
@@ -535,10 +578,11 @@ impl<'m> Writer<'m> {
                 site.id, call.alias, call.operation, site.state
             ),
             stateful,
-            states: stateful.map(|_| format!("{}States", seam.prefix)),
+            parts: &seam.parts,
+            after,
+            memo: seam.memo,
             args,
             result_type,
-            seam_type: seam.record.clone(),
             contract,
             tags,
             breach: contract_event,
@@ -557,6 +601,20 @@ impl<'m> Writer<'m> {
             None
         }
     }
+}
+
+/// The sets of the states of the seam `reader` reads and of the states it
+/// starts in, and, where it holds the graph of a function of its world
+/// (`memo`), of the records of its abstract state and world state an outcome
+/// of a call leaves, none where it has neither.
+fn held_sets(
+    reader: &mut CallReader<'_>,
+    memo: bool,
+) -> Result<(String, String, Option<String>), ForgeError> {
+    let states = reader.states()?;
+    let start = reader.starts()?;
+    let moves = if memo { reader.moves()? } else { None };
+    Ok((states, start, moves))
 }
 
 /// `name` defined as `value` after its type where `typed` says so.
@@ -625,9 +683,26 @@ fn call_text(call: &CallText<'_>) -> String {
         format!("tag: {{{}}}", tags.join(", ")),
         format!("result: {}", call.contract.results),
     ];
-    if let (Some(states), Some(seam_type)) = (&call.states, &call.seam_type) {
-        outcome_fields.push(format!("after: {seam_type}"));
-        outcome_sets.push(format!("after: {states}"));
+    if let Some((ty, set)) = &call.after {
+        outcome_fields.push(format!("after: {ty}"));
+        outcome_sets.push(format!("after: {set}"));
+    }
+    // The answer of each application of a function of the world the
+    // postconditions make, chosen with the outcome.
+    let applications = &call.contract.applications;
+    if !applications.is_empty() {
+        let typed: Vec<String> = applications
+            .iter()
+            .enumerate()
+            .map(|(k, applied)| format!("a{}: {}", k + 1, applied.ty))
+            .collect();
+        let sets: Vec<String> = applications
+            .iter()
+            .enumerate()
+            .map(|(k, applied)| format!("a{}: {}", k + 1, applied.domain))
+            .collect();
+        outcome_fields.push(format!("applied: {{{}}}", typed.join(", ")));
+        outcome_sets.push(format!("applied: [{}]", sets.join(", ")));
     }
     let outcome = format!("{{{}}}", outcome_fields.join(", "));
     let mut text = call.head.clone();
@@ -663,6 +738,34 @@ fn call_text(call: &CallText<'_>) -> String {
     let mut guaranteed: Vec<&str> = call.contract.frame.iter().map(String::as_str).collect();
     guaranteed.extend(ensures.iter().map(|clause| clause.text.as_str()));
     let mut ran = Vec::new();
+    // A function of the world answers alike for equal arguments: an
+    // application agrees with each answer the graph holds and with each other
+    // application of the same function in the call, whether or not the seam
+    // keeps its contracts.
+    if let Some(alias) = call.stateful {
+        for (k, applied) in applications.iter().enumerate() {
+            ran.push(format!(
+                "\\A q \\in sv.{alias}.functions.{} : q[1] = {} => q[2] = o.applied.a{}",
+                applied.function,
+                applied.args,
+                k + 1
+            ));
+            for (j, other) in applications
+                .iter()
+                .enumerate()
+                .skip(k + 1)
+                .filter(|(_, other)| other.function == applied.function)
+            {
+                ran.push(format!(
+                    "{} = {} => o.applied.a{} = o.applied.a{}",
+                    applied.args,
+                    other.args,
+                    k + 1,
+                    j + 1
+                ));
+            }
+        }
+    }
     if !guaranteed.is_empty() {
         ran.push(format!(
             "({SEAMS_KEEP_CONTRACTS} /\\ {base}Kept(sv{p})) => {}",
@@ -714,7 +817,39 @@ fn call_text(call: &CallText<'_>) -> String {
         }
     };
     let services = match call.stateful {
-        Some(alias) => format!("[sv EXCEPT !.{alias} = o.after]"),
+        Some(alias) if !call.memo => format!("[sv EXCEPT !.{alias} = o.after]"),
+        // The parts the outcome leaves, and each graph extended by the
+        // answers of the applications of its function.
+        Some(alias) => {
+            let mut updates: Vec<String> = call
+                .parts
+                .iter()
+                .map(|part| format!("!.{alias}.{part} = o.after.{part}"))
+                .collect();
+            let mut extended: Vec<&str> = Vec::new();
+            for applied in applications {
+                if extended.contains(&applied.function.as_str()) {
+                    continue;
+                }
+                extended.push(&applied.function);
+                let pairs: Vec<String> = applications
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, other)| other.function == applied.function)
+                    .map(|(k, other)| format!("<<{}, o.applied.a{}>>", other.args, k + 1))
+                    .collect();
+                updates.push(format!(
+                    "!.{alias}.functions.{} = @ \\cup {{{}}}",
+                    applied.function,
+                    pairs.join(", ")
+                ));
+            }
+            if updates.is_empty() {
+                "sv".to_string()
+            } else {
+                format!("[sv EXCEPT {}]", updates.join(", "))
+            }
+        }
         None => "sv".to_string(),
     };
     text.push_str(

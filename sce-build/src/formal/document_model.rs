@@ -1624,6 +1624,10 @@ pub struct ModelTables {
     /// A seam the document calls explores integers: its calls read the
     /// constant `IntValues`, which the assumptions module declares.
     pub seam_integers: bool,
+    /// A seam the document calls explores byte strings or texts: its calls
+    /// read the constants `ByteValues` and `MaxBytesLength`, which the
+    /// assumptions module declares.
+    pub seam_bytes: bool,
     /// Each `<data>` of a `sce-static` document whose value the environment
     /// gives (`DocSample`, docs/adr/0115, D15), by its id, in document
     /// order: a scenario says it apart from the data a step writes.
@@ -7177,7 +7181,7 @@ mod tests {
 
     /// docs/adr/0170, the amendment in order step 8, item 6: a call of a seam
     /// whose contract the model cannot read is refused by the seam's name and
-    /// why, here a state of a byte string, which the model of a call does not
+    /// why, here a state of a fixed array, which the model of a call does not
     /// hold. Turns red if the reader's refusal is dropped and the call written
     /// without the seam's operators.
     #[test]
@@ -7206,25 +7210,164 @@ mod tests {
         );
     }
 
-    /// docs/adr/0170, the amendment for a call that carries a byte string and a
-    /// text: a call whose parameter is a byte string and whose result is a text
-    /// is refused by each of them, by name, as a value the model of a call of a
-    /// seam does not hold. Turns red if `site_text` stops asking the types of
-    /// the call and holds a sequence as a scalar, or refuses it unnamed.
+    /// The model of `text`, a chart among the fixtures formal_seam_call, both
+    /// modules' text, the document's first.
+    fn seam_call_written(text: &str) -> DocumentModel {
+        write(
+            &fixture_text("formal_seam_call", text),
+            "doc.scxml",
+            Options::default(),
+        )
+        .expect("a model")
+    }
+
+    /// docs/adr/0170, the amendment of 2026-12-08, item 1: a call that
+    /// carries a byte string and answers a text is modelled, the byte string
+    /// as its bytes and the text as its code points, each explored over the
+    /// constants `ByteValues` and `MaxBytesLength` the assumptions module
+    /// declares. Turns red if `site_text` refuses a byte string or a text
+    /// again, if a text is explored as the byte string of its UTF-8 bytes
+    /// (`Writer::domain`), or if the constants are not declared.
     #[test]
-    fn a_call_that_carries_a_byte_string_and_a_text_is_refused_by_each() {
+    fn a_call_that_carries_a_byte_string_and_a_text_is_modelled() {
+        let written = seam_call_written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="seam" src="stamp.scxml" as="stamp"/>
+                <datamodel>
+                    <data id="raw" sce:type="bytes[4]" expr="'ab'"/>
+                    <data id="label" sce:type="string[8]" expr="''"/>
+                </datamodel>
+                <state id="a">
+                    <invoke type="sce:seam" id="look" sce:operation="stamp.mark">
+                        <param name="frame" expr="raw"/>
+                    </invoke>
+                    <transition event="done.invoke.look" target="b">
+                        <assign location="label" expr="_event.data.result"/>
+                    </transition>
+                </state>
+                <final id="b"/>
+            </scxml>"#,
+        );
+        assert!(written.tables.seam_bytes);
+        assert!(!written.tables.seam_integers);
+        for expected in [
+            "    \\* @type: Set(Int);\n    ByteValues,\n",
+            "    \\* @type: Int;\n    MaxBytesLength\n",
+            "    /\\ ByteValues \\subseteq 0..255\n    /\\ MaxBytesLength \\in Nat\n",
+        ] {
+            assert!(
+                written.assumptions.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.assumptions
+            );
+        }
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "DocSeamStampBytesUpTo(n) ==\n    UNION {{FunAsSeq(f, k, k) : f \\in [1..k -> ByteValues]} :\n        \
+             k \\in 0..(IF n < MaxBytesLength THEN n ELSE MaxBytesLength)}",
+            "DocSeamStampBytes4 == DocSeamStampBytesUpTo(4)",
+            "DocSeamStampText8 == {t \\in DocSeamStampBytesUpTo(8) : IsText(t, 8)}",
+            "DocInvoke1Outcomes == [tag: {\"done\"}, result: DocSeamStampText8]",
+            "Set({tag: Str, result: Seq(Int)})",
+            "[frame |-> ",
+            "[result |-> o.result]",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        // The parameter is the byte string of 4 the seam declares, not a
+        // text of 8.
+        assert!(!text.contains("DocSeamStampText4"), "{text}");
+        assert!(!text.contains("DocSeamStampBytes8"), "{text}");
+    }
+
+    /// docs/adr/0170, the amendment of 2026-12-08, items 2 and 3: a seam whose
+    /// abstract state holds a text and whose operation applies a function of
+    /// the world holds the graph of the function beside its state. The seam
+    /// starts with the graph empty; an outcome chooses the answer of each
+    /// application, agrees with every answer the graph holds for the same
+    /// arguments, and leaves the graph holding it; the state an outcome leaves
+    /// is a record of the state alone (`Moves`). The precondition on the text
+    /// is measured in its UTF-8 bytes and checked by the call. Turns red if the
+    /// agreement with the graph (`call_text`'s `ran`) or the extension of the
+    /// graph (its `services`) is lost, or a text is measured by its code
+    /// points.
+    #[test]
+    fn a_function_of_the_world_is_held_as_the_graph_of_its_answers() {
+        let written = seam_call_written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="seam" src="notary.scxml" as="notary"/>
+                <datamodel>
+                    <data id="said" sce:type="string[8]" expr="'hi'"/>
+                    <data id="sealed" sce:type="bytes[2]" expr="''"/>
+                </datamodel>
+                <state id="a">
+                    <invoke type="sce:seam" id="first" sce:operation="notary.stamp">
+                        <param name="words" expr="said"/>
+                    </invoke>
+                    <transition event="done.invoke.first" target="b">
+                        <assign location="sealed" expr="_event.data.result"/>
+                    </transition>
+                    <transition event="error.seam.contract" target="b"/>
+                </state>
+                <final id="b"/>
+            </scxml>"#,
+        );
+        assert!(written.tables.seam_bytes);
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "@typeAlias: services = {notary: {state: {last: Seq(Int)}, functions: {seal: \
+             Set(<<<<Seq(Int)>>, Seq(Int)>>)}}};",
+            "DocSeamNotaryStateInitial == [last |-> <<>>]",
+            "DocSeamNotaryStates == [state: [last: DocSeamNotaryText8], functions: [seal: \
+             {g \\in SUBSET ({<<v>> : v \\in DocSeamNotaryText8} \\X DocSeamNotaryBytes2) : \
+             \\A x, y \\in g : x[1] = y[1] => x[2] = y[2]}]]",
+            "DocSeamNotaryStarts == [state: {DocSeamNotaryStateInitial}, functions: {[seal |-> {}]}]",
+            "\\* @type: Set({state: {last: Seq(Int)}});\nDocSeamNotaryMoves == [state: [last: \
+             DocSeamNotaryText8]]",
+            "after: DocSeamNotaryMoves",
+            "applied: [a1: DocSeamNotaryBytes2]",
+            "applied: {a1: Seq(Int)}",
+            "\\A q \\in sv.notary.functions.seal : q[1] = <<p.words>> => q[2] = o.applied.a1",
+            "(o.result = o.applied.a1) /\\ (o.after.state.last = p.words)",
+            "services |-> [sv EXCEPT !.notary.state = o.after.state, \
+             !.notary.functions.seal = @ \\cup {<<<<p.words>>, o.applied.a1>>}]",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        let checked = text
+            .split("DocInvoke1Checked(sv, p) ==")
+            .nth(1)
+            .and_then(|rest| rest.split("\n\n").next())
+            .unwrap_or_default();
+        assert!(checked.contains("Utf8Length(p.words) # 0"), "{checked}");
+        // The postcondition applies the function, which the checked caller
+        // does not hold: no breach of it is an outcome.
+        assert!(
+            !text.contains("DocInvoke1Outcomes == [tag: {\"done\", \"contract\"}"),
+            "{text}"
+        );
+    }
+
+    /// docs/adr/0170, the amendment of 2026-12-08, item 3: a precondition is
+    /// read where no outcome is chosen, so one that applies a function of the
+    /// world is refused by the function's name. Turns red if the application
+    /// is written over an answer no outcome chooses.
+    #[test]
+    fn a_precondition_that_applies_a_function_of_the_world_is_refused_by_its_name() {
         let found = refused(
             &fixture_text(
                 "formal_seam_call",
                 r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                         version="1.0" datamodel="sce-static" initial="a">
-                    <sce:import kind="seam" src="stamp.scxml" as="stamp"/>
+                    <sce:import kind="seam" src="notary.scxml" as="notary"/>
                     <datamodel>
-                        <data id="raw" sce:type="bytes[4]" expr="'ab'"/>
+                        <data id="said" sce:type="string[8]" expr="'hi'"/>
                     </datamodel>
                     <state id="a">
-                        <invoke type="sce:seam" id="look" sce:operation="stamp.mark">
-                            <param name="frame" expr="raw"/>
+                        <invoke type="sce:seam" id="look" sce:operation="notary.check">
+                            <param name="words" expr="said"/>
                         </invoke>
                         <transition event="done.invoke.look" target="b"/>
                     </state>
@@ -7235,18 +7378,78 @@ mod tests {
         );
         let prefix = "the <invoke> `look` of state `a`: a call of a seam whose contract the \
                       model cannot read: ";
-        for said in [
-            "the parameter `frame` is `bytes[4]`, a byte string, which the model of a call \
-             of a seam does not hold",
-            "its result is `string[8]`, a text, which the model of a call of a seam does \
-             not hold",
+        assert!(
+            found.iter().any(|refusal| refusal.starts_with(prefix)
+                && refusal.contains("applies the function `seal` in `seal(words) === seal(last)`")),
+            "missing {prefix:?} in {found:#?}"
+        );
+    }
+
+    /// docs/adr/0170, the amendment of 2026-12-08, items 2 and 4: a call of the
+    /// standard seam `mac`, whose operation answers a record and applies the
+    /// function `hmac` of the world, is modelled: the completion carries the
+    /// record's fields as its data, the record's text and byte string are
+    /// explored as the call's own, and the tag is the answer of the
+    /// application, which agrees with the graph of `hmac`. Turns red if a
+    /// record result is refused again (`site_text`), the completion carries
+    /// `[result |-> ..]` for a record, or the tag is no answer of the graph.
+    #[test]
+    fn a_call_that_answers_a_record_and_applies_a_function_is_modelled() {
+        let written = seam_call_written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="signing">
+                <sce:import kind="seam" src="sce:std/crypto/mac.scxml" as="mac"/>
+                <sce:import kind="enum" src="sce:std/crypto/mac_outcome.scxml" as="outcome"/>
+                <datamodel>
+                    <data id="key" sce:type="string[64]" expr="'licence'"/>
+                    <data id="message" sce:type="bytes[64]" expr="'seat 1'"/>
+                    <data id="code" sce:type="bytes[32]" expr="''"/>
+                </datamodel>
+                <state id="signing">
+                    <invoke type="sce:seam" id="sign" sce:operation="mac.tag">
+                        <param name="key_id" expr="key"/>
+                        <param name="message" expr="message"/>
+                    </invoke>
+                    <transition event="done.invoke.sign" cond="_event.data.outcome === outcome.tagged"
+                                target="signed">
+                        <assign location="code" expr="_event.data.tag"/>
+                    </transition>
+                    <transition event="done.invoke.sign" target="refused"/>
+                    <transition event="error.seam.contract" target="broken"/>
+                </state>
+                <final id="signed"/>
+                <final id="refused"/>
+                <final id="broken"/>
+            </scxml>"#,
+        );
+        assert!(written.tables.seam_bytes);
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "@typeAlias: services = {mac: {functions: {hmac: \
+             Set(<<<<Seq(Int), Seq(Int)>>, Seq(Int)>>)}}};",
+            "DocSeamMacStarts == [functions: {[hmac |-> {}]}]",
+            "result: [outcome : DocSeamMacMacOutcomeValues, tag : DocSeamMacBytes32]",
+            "result: {outcome: Str, tag: Seq(Int)}",
+            "applied: [a1: DocSeamMacBytes32]",
+            "\\A q \\in sv.mac.functions.hmac : q[1] = <<p.key_id, p.message>> => \
+             q[2] = o.applied.a1",
+            "(o.result.outcome # \"tagged\") \\/ (o.result.tag = o.applied.a1)",
+            "Len(o.result.tag) = 0",
+            "Utf8Length(p.key_id) # 0",
+            "services |-> [sv EXCEPT !.mac.functions.hmac = @ \\cup \
+             {<<<<p.key_id, p.message>>, o.applied.a1>>}]",
         ] {
-            let expected = format!("{prefix}{said}");
-            assert!(
-                found.iter().any(|refusal| refusal.starts_with(&expected)),
-                "missing {expected:?} in {found:#?}"
-            );
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
+        let done = format!(
+            "Variant({}, o.result)",
+            tla_string(&event_tag("done.invoke.sign"))
+        );
+        assert!(text.contains(&done), "missing {done:?} in\n{text}");
+        // The seam holds no abstract state and no world state: an outcome
+        // leaves none.
+        assert!(!text.contains("DocSeamMacMoves"), "{text}");
+        assert!(!text.contains("o.after"), "{text}");
     }
 
     /// docs/adr/0170, the amendment in order step 8, item 6: each refusal of a
