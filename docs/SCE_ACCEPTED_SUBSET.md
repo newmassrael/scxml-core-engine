@@ -12631,26 +12631,36 @@ the entry's fields.
 
 A stream carries bytes, not frames, and a link finds where each of its frames
 ends one of two ways, which it states on its framer (ADR 0111, amendment of
-2026-12-07). Under `framing="prefix"`, the default, the link writes a length of
-its own in front of each frame, in the headroom its transmit pool keeps. Under
-`framing="codec"` the framer's header states the frame's length, as a protocol
-whose header carries the length of the payload after it does, and the link
-writes nothing of its own: the frame is the framer's bytes.
+2026-12-07). Unless it says otherwise the link writes a length of its own in
+front of each frame, in the headroom its transmit pool keeps. A link that names
+its framer's `length-field` frames a stream by the framer's header instead, as
+a protocol whose header carries the length of the payload after it does, and
+writes nothing of its own: a frame is the framer's header and as many bytes as
+the field counts (`length-counts="following"`, the default), or as many bytes
+as the field counts, the header among them (`length-counts="frame"`).
 
 ```xml
-<sce:framer ref="stream_header_frame" framing="codec"/>
+<sce:framer ref="stream_header_frame" length-field="payload_length"/>
 ```
 
-- A framer frames a stream by its header when its fields are of fixed width up
-  to the last, and the last is of fixed width too (a frame of one length) or a
-  run of bytes (`sce:bit-size="length-ref"`) whose length an unsigned header
-  field of one to four whole bytes carries, in a byte order the document
-  states, and whose bound the field states (`sce:max-size`, met with what the
-  length field can say).
+- The header is the run of the framer's fields from its first byte each of
+  fixed width and present in every frame. The length field is one of them, an
+  unsigned integer of one to four whole bytes in a byte order the document
+  states. A row that names a codec decodes the bytes after the header.
+- A frame is held to the length of the slot the instance receives into, which
+  the deployment chooses, and not to a bound of the framer: a longer frame is
+  read past without being stored and refused as `oversize`, and the instance
+  stays open. A frame whose header the framer refuses, or whose length under
+  `length-counts="frame"` is shorter than the header, leaves no boundary to
+  read on from, and the instance is closed.
+- Under that framing an outbound row encodes by the framer, whose bytes are a
+  frame, and the transmit pool keeps no headroom.
 - **Validation** where the link's imports resolve and at its generation: a
-  framer that is not positional, is a variant, holds a field a predicate gates,
-  holds a field of no fixed width before its last, or ends in anything else
-  is `link/codec-framing-unbounded`, naming what of the framer breaks it.
+  `length-field` that names no field of the framer, a field the header does not
+  place, or a field that is no unsigned integer of whole bytes is
+  `link/framing-length-field`; a `length-counts` with no `length-field` is
+  `validation/attribute-rule-violated`; an outbound row of another codec, or a
+  headroom, is `generate/invalid-config`.
 
 ## Appendix — `DiagnosticCode` index (678 codes)
 
@@ -12912,7 +12922,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `link/link-class-unknown` | Validation |
 | `link/backpressure-undeclared` | Validation |
 | `link/class-unsupported-on-target` | Validation |
-| `link/codec-framing-unbounded` | Validation |
+| `link/framing-length-field` | Validation |
 | `link/pool-slot-smaller-than-framer-max` | Validation |
 | `link/pool-ref-not-declared` | Validation |
 | `link/framer-ref-not-declared` | Validation |

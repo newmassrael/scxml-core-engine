@@ -6905,45 +6905,57 @@ impl std::fmt::Display for BackpressurePolicy {
     }
 }
 
-/// How a stream link finds where one frame ends and the next begins
-/// (`<sce:framer framing="...">`, docs/adr/0111, amendment of 2026-12-07).
-/// A datagram link reads one frame per datagram under either.
+/// Where a stream link its framer's header frames reads the frame's length
+/// (`<sce:framer length-field="F" length-counts="...">`, docs/adr/0111,
+/// amendment of 2026-12-07). A link that names none frames a stream by a
+/// prefix of its own; a datagram link reads one frame per datagram either way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct FramerLength {
+    /// The framer's field whose value states the frame's length: an unsigned
+    /// integer of whole bytes its header alone places.
+    pub field: String,
+    /// What the length counts.
+    #[serde(default, skip_serializing_if = "LengthCounts::is_following")]
+    pub counts: LengthCounts,
+}
+
+/// What a framer's length field counts (`length-counts`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
-pub enum LinkFraming {
-    /// The link writes a length prefix of its own in front of each frame and
-    /// reads it back: the framer's bytes follow the prefix.
+pub enum LengthCounts {
+    /// The bytes that follow the framer's header: the frame is the header and
+    /// that many bytes more.
     #[default]
-    Prefix,
-    /// The framer's own header states the frame's length: the link writes no
-    /// prefix, and the frame is the framer's bytes.
-    Codec,
+    Following,
+    /// The whole frame, the header among them, as an IPv4 total length does.
+    Frame,
 }
 
-impl LinkFraming {
-    /// Every legal `framing` value, in declaration order.
-    pub const ALL_NAMES: &'static [&'static str] = &["prefix", "codec"];
+impl LengthCounts {
+    /// Every legal `length-counts` value, in declaration order.
+    pub const ALL_NAMES: &'static [&'static str] = &["following", "frame"];
 
     pub fn from_attr(s: &str) -> Option<Self> {
         match s {
-            "prefix" => Some(Self::Prefix),
-            "codec" => Some(Self::Codec),
+            "following" => Some(Self::Following),
+            "frame" => Some(Self::Frame),
             _ => None,
         }
     }
 
     /// Whether this is the default, which the AST leaves out.
-    pub fn is_prefix(&self) -> bool {
-        *self == Self::Prefix
+    pub fn is_following(&self) -> bool {
+        *self == Self::Following
     }
 }
 
-impl std::fmt::Display for LinkFraming {
+impl std::fmt::Display for LengthCounts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Prefix => write!(f, "prefix"),
-            Self::Codec => write!(f, "codec"),
+            Self::Following => write!(f, "following"),
+            Self::Frame => write!(f, "frame"),
         }
     }
 }
@@ -7088,10 +7100,11 @@ pub struct LinkModel {
     /// wire bytes. Required; absence raises
     /// `link/framer-missing` (parser).
     pub framer: String,
-    /// `<sce:framer framing="...">`: whether a stream link's frames are bounded
-    /// by a prefix of the link's own or by the framer's header.
-    #[serde(default, skip_serializing_if = "LinkFraming::is_prefix")]
-    pub framing: LinkFraming,
+    /// `<sce:framer length-field length-counts>`: the framer's field that states
+    /// a frame's length, where the link frames a stream by its framer's header;
+    /// `None` for a link that frames a stream by a prefix of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framer_length: Option<FramerLength>,
     /// `<sce:backpressure>` policy. Required; absence raises the
     /// `link/backpressure-undeclared` diagnostic at parse time so
     /// authors declare `drop` / `block` / `signal-event` explicitly.

@@ -14,8 +14,8 @@
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
-use sce_build::forge::link_framing::{frame_length, FrameLength, LengthField};
-use sce_build::forge::model::{CodecModel, ForgeDocument, LinkFraming, LinkModel};
+use sce_build::forge::link_framing::{frame_length, FrameLength};
+use sce_build::forge::model::{CodecModel, ForgeDocument, FramerLength, LengthCounts, LinkModel};
 use sce_build::forge::parser::parse_forge;
 use sce_build::generator::Language;
 use sce_build::DocumentLabel;
@@ -52,18 +52,6 @@ fn link(text: &str) -> LinkModel {
     }
 }
 
-/// The framer with its payload field's line replaced by `payload`.
-fn framer_with_payload(payload: &str) -> String {
-    let committed = read("stream_header_frame.scxml");
-    let line = r#"<sce:field id="payload" sce:type="bytes" sce:byte="8" sce:bit-size="length-ref"
-               sce:length-field="payload_length" sce:max-size="4100"/>"#;
-    assert!(
-        committed.contains(line),
-        "the committed framer declares its payload so"
-    );
-    committed.replace(line, payload)
-}
-
 /// The documents of the committed link, each replaced where `edited` names it,
 /// written to a directory of their own, and the link generated for `language`.
 fn generate_link(
@@ -91,129 +79,126 @@ fn generate_link(
     .map_err(|located| located.error)
 }
 
+/// The link's length field, counting what follows the header.
+fn following(field: &str) -> FramerLength {
+    FramerLength {
+        field: field.to_string(),
+        counts: LengthCounts::Following,
+    }
+}
+
 /// The consumer's framer states its frame's length in its header: eight bytes,
-/// the length of the payload a big-endian 32-bit field at byte 4, the payload
-/// held to its bound. Red if the judge reads the length field's offset, width
-/// or byte order wrong, or takes the payload's bound from the field's width.
+/// the length of the payload a big-endian 32-bit field at byte 4. Red if the
+/// judge reads the header's length, the field's offset, width or byte order
+/// wrong.
 #[test]
 fn the_consumer_s_framer_states_its_frame_length_in_its_header() {
-    let frame = frame_length(&codec(&read("stream_header_frame.scxml")))
-        .expect("the framer frames a stream by its header");
+    let frame = frame_length(
+        &codec(&read("stream_header_frame.scxml")),
+        &following("payload_length"),
+    )
+    .expect("the framer's header states the length");
     assert_eq!(
         frame,
         FrameLength {
             header: 8,
-            length: Some(LengthField {
-                field: "payload_length".to_string(),
-                offset: 4,
-                width: 4,
-                big_endian: true,
-                adjust: 0,
-            }),
-            body_max: 4100,
-            body: Some("payload".to_string()),
-        }
-    );
-    assert_eq!(frame.max_frame(), 4108);
-}
-
-/// A framer whose every field is of fixed width frames one length: the frame
-/// is its header, and no field carries a length.
-#[test]
-fn a_framer_of_fixed_fields_frames_one_length() {
-    let frame = frame_length(&codec(&read("link_events_frame.scxml")))
-        .expect("a framer of fixed fields frames a stream");
-    assert_eq!(
-        frame,
-        FrameLength {
-            header: 3,
-            length: None,
-            body_max: 0,
-            body: None,
+            field: "payload_length".to_string(),
+            offset: 4,
+            width: 4,
+            big_endian: true,
+            counts: LengthCounts::Following,
         }
     );
 }
 
-/// A length field in little-endian order is read so, and its
-/// `sce:length-arith` is the adjustment of the body's length.
+/// A framer of a header alone states its frame's length by a field of it, in
+/// the document's byte order.
 #[test]
-fn a_little_endian_length_field_and_its_adjustment_are_read() {
-    let text = framer_with_payload(
-        r#"<sce:field id="payload" sce:type="bytes" sce:byte="8" sce:bit-size="length-ref"
-               sce:length-field="payload_length" sce:length-arith="1" sce:max-size="4100"/>"#,
+fn a_header_only_framer_states_its_length_by_a_field_of_it() {
+    let frame = frame_length(
+        &codec(&read("link_events_frame.scxml")),
+        &following("payload_len"),
     )
-    .replace(
-        r#"sce:default-endian="big""#,
-        r#"sce:default-endian="little""#,
-    );
-    let frame = frame_length(&codec(&text)).expect("the framer frames a stream");
-    let length = frame.length.expect("a field carries the length");
-    assert!(!length.big_endian, "the document's order is little-endian");
-    assert_eq!(length.adjust, 1);
+    .expect("the framer's header states the length");
+    assert_eq!(frame.header, 3);
+    assert_eq!(frame.offset, 1);
+    assert_eq!(frame.width, 2);
+    assert!(!frame.big_endian, "the document's order is little-endian");
 }
 
-/// A payload that runs to the end of the frame has no length the header
-/// states: a stream has no end of frame to run to.
+/// A field the header does not place states no length: the payload follows a
+/// field of no fixed width, the payload itself.
 #[test]
-fn a_payload_that_runs_to_the_end_is_no_frame_a_header_bounds() {
-    let text = framer_with_payload(
-        r#"<sce:field id="payload" sce:type="bytes" sce:byte="8" sce:bit-size="tail"
-               sce:max-size="4100"/>"#,
-    );
-    let why = frame_length(&codec(&text)).expect_err("a tail is not framed by the header");
-    assert!(why.contains("last field 'payload'"), "{why}");
+fn a_field_the_header_does_not_place_is_refused() {
+    let why = frame_length(
+        &codec(&read("stream_header_frame.scxml")),
+        &following("payload"),
+    )
+    .expect_err("the payload is not placed by the header");
+    assert!(why.contains("not placed by the header alone"), "{why}");
 }
 
-/// A payload that states no bound is refused, though its 32-bit length field
-/// bounds it: no buffer is made to the width of a length field.
+/// A field the framer does not have is refused by its name.
 #[test]
-fn a_payload_of_no_stated_bound_is_refused() {
-    let text = framer_with_payload(
-        r#"<sce:field id="payload" sce:type="bytes" sce:byte="8" sce:bit-size="length-ref"
-               sce:length-field="payload_length"/>"#,
-    );
-    let why = frame_length(&codec(&text)).expect_err("an unbounded payload is refused");
-    assert!(why.contains("states no bound"), "{why}");
+fn a_field_the_framer_does_not_have_is_refused() {
+    let why = frame_length(
+        &codec(&read("stream_header_frame.scxml")),
+        &following("length"),
+    )
+    .expect_err("no such field");
+    assert!(why.contains("no field 'length'"), "{why}");
 }
 
 /// A length carried by a signed field is refused: a length is a count.
 #[test]
 fn a_length_carried_by_a_signed_field_is_refused() {
     let text = read("stream_header_frame.scxml").replace(
-        r#"<sce:field id="payload_length" sce:type="uint32""#,
-        r#"<sce:field id="payload_length" sce:type="int32""#,
+        r#"<sce:field id="payload_type" sce:type="uint16""#,
+        r#"<sce:field id="payload_type" sce:type="int16""#,
     );
-    let why = frame_length(&codec(&text)).expect_err("a signed length is refused");
-    assert!(why.contains("'payload_length'"), "{why}");
+    let why = frame_length(&codec(&text), &following("payload_type"))
+        .expect_err("a signed length is refused");
+    assert!(why.contains("no unsigned integer"), "{why}");
 }
 
-/// The framing is read from the framer's element: `codec` where the link
-/// says so, `prefix` where it says nothing.
+/// The length field is read from the framer's element, counting what follows
+/// the header unless it says it counts the frame; a link that names none
+/// frames by a prefix of its own.
 #[test]
-fn the_framing_is_read_from_the_framer_s_element() {
+fn the_length_field_is_read_from_the_framer_s_element() {
     assert_eq!(
-        link(&read("link_events_stream.scxml")).framing,
-        LinkFraming::Codec
+        link(&read("link_events_stream.scxml")).framer_length,
+        Some(following("payload_length"))
+    );
+    assert_eq!(link(&read("link_events_session.scxml")).framer_length, None);
+    let frame = read("link_events_stream.scxml").replace(
+        r#"length-field="payload_length""#,
+        r#"length-field="payload_length" length-counts="frame""#,
     );
     assert_eq!(
-        link(&read("link_events_session.scxml")).framing,
-        LinkFraming::Prefix
+        link(&frame).framer_length.map(|length| length.counts),
+        Some(LengthCounts::Frame)
     );
 }
 
-/// A framing the grammar does not name is refused at parse, by the schema or
-/// by the reader of the element, whichever reads it first; either names the
-/// value written.
+/// What a length counts, written with no length field, is refused.
 #[test]
-fn a_framing_the_grammar_does_not_name_is_refused() {
-    let text =
-        read("link_events_stream.scxml").replace(r#"framing="codec""#, r#"framing="length""#);
+fn a_count_with_no_length_field_is_refused() {
+    let text = read("link_events_stream.scxml").replace(
+        r#"length-field="payload_length""#,
+        r#"length-counts="frame""#,
+    );
     match parse_forge(&text, label("link")) {
-        Err(located) => {
-            let said = located.error.to_string();
-            assert!(said.contains("length"), "{said}");
-        }
-        Ok(other) => panic!("the framing 'length' is refused, got {other:?}"),
+        Err(located) => match located.error {
+            ForgeError::Validation(refused) => match *refused {
+                ValidationError::AttributeRuleViolated { attr, .. } => {
+                    assert_eq!(attr, "length-counts");
+                }
+                other => panic!("refused, but not by the attribute's rule: {other:?}"),
+            },
+            other => panic!("refused, but not by validation: {other:?}"),
+        },
+        Ok(other) => panic!("a count with no field is refused, got {other:?}"),
     }
 }
 
@@ -227,27 +212,30 @@ fn the_committed_stream_link_generates() {
     }
 }
 
-/// A link that frames by a framer whose header states no length is refused by
-/// its own code, naming the link, the framer and what breaks it.
+/// A link that names a length field its framer's header does not place is
+/// refused by its own code, naming the link, the framer, the field and what
+/// breaks it.
 #[test]
-fn a_link_framed_by_a_header_that_states_no_length_is_refused() {
-    let framer = framer_with_payload(
-        r#"<sce:field id="payload" sce:type="bytes" sce:byte="8" sce:bit-size="tail"
-               sce:max-size="4100"/>"#,
+fn a_link_framed_by_a_field_the_header_does_not_place_is_refused() {
+    let edited = read("link_events_stream.scxml").replace(
+        r#"length-field="payload_length""#,
+        r#"length-field="payload""#,
     );
-    let refused = generate_link(&[("stream_header_frame.scxml", framer)], Language::Rust)
+    let refused = generate_link(&[("link_events_stream.scxml", edited)], Language::Rust)
         .map(|_| ())
         .expect_err("the link is refused");
     match refused {
         ForgeError::Validation(refused) => match *refused {
-            ValidationError::LinkCodecFramingUnbounded {
+            ValidationError::LinkFramingLengthField {
                 link_name,
                 framer_alias,
+                length_field,
                 why,
             } => {
                 assert_eq!(link_name, "link_events_stream");
                 assert_eq!(framer_alias, "stream_header_frame");
-                assert!(why.contains("last field 'payload'"), "{why}");
+                assert_eq!(length_field, "payload");
+                assert!(why.contains("not placed by the header alone"), "{why}");
             }
             other => panic!("refused, but not for its framing: {other:?}"),
         },

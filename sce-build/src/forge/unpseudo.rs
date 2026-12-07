@@ -52,11 +52,11 @@ use crate::forge::model::{
 use crate::forge::model::{
     CapacitySource, CollectionOrdering, ConcurrencyMode, ConditionModel, Direction, EntryType,
     EnumModel, EnumVariant, EventSchemaModel, FilterModel, FilterType, ForgeDocument, ForgeField,
-    InboxConfig, InterpolationAxis, InterpolationMethod, InterpolationModel, LinkClass,
-    LinkFraming, LinkInboundEvent, LinkModel, LinkOutboundEvent, LinkRowInput, LinkTransmit,
-    LookupEntry, LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, RangeRule,
-    RateOfChangeRule, ReassemblyConfig, SceType, SchemaField, ThresholdMonitor, TimerModel,
-    TransformModel, ValidatorModel, ValidatorRules, WorkerModel,
+    FramerLength, InboxConfig, InterpolationAxis, InterpolationMethod, InterpolationModel,
+    LengthCounts, LinkClass, LinkInboundEvent, LinkModel, LinkOutboundEvent, LinkRowInput,
+    LinkTransmit, LookupEntry, LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy,
+    RangeRule, RateOfChangeRule, ReassemblyConfig, SceType, SchemaField, ThresholdMonitor,
+    TimerModel, TransformModel, ValidatorModel, ValidatorRules, WorkerModel,
 };
 use crate::forge::value_type::ValueType;
 use crate::provenance::RequirementId;
@@ -1371,14 +1371,15 @@ fn parse_buffer_pool(head: &Line<'_>, body: &[&Line<'_>]) -> Result<BufferPoolMo
 /// lines of a batching transmit side: `headroom <h>` (of the transmit
 /// pool), `stages <n>`, `tx-room <e>` and `tx-idle <e>`; and the lines of a
 /// machine's table of its instances, `instances <n>`, `opened <e>` and
-/// `closed <e>`; and `framing codec` for a link its framer's header frames.
+/// `closed <e>`; and `length-field <f> [counts frame]` for a link its framer's
+/// header frames.
 fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseError> {
     let w: Vec<&str> = head.text.split_whitespace().collect();
     let mut m = LinkModel {
         name: undo(w.get(1).copied().unwrap_or(""), head.number)?,
         class: LinkClass::Udp,
         framer: String::new(),
-        framing: Default::default(),
+        framer_length: None,
         backpressure: BackpressurePolicy::Drop,
         inbound: Vec::new(),
         outbound: Vec::new(),
@@ -1440,12 +1441,24 @@ fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseErr
     for l in body {
         let lw: Vec<&str> = l.text.split_whitespace().collect();
         match lw.first().copied() {
-            Some("framing") => {
-                let value = lw.get(1).copied().unwrap_or("");
-                m.framing = LinkFraming::from_attr(value).ok_or_else(|| ParseError {
-                    line: l.number,
-                    why: format!("`{value}` is not a link framing"),
-                })?
+            Some("length-field") => {
+                let field = undo(lw.get(1).copied().unwrap_or(""), l.number)?;
+                let counts = match (lw.get(2).copied(), lw.get(3).copied()) {
+                    (None, _) => LengthCounts::Following,
+                    (Some("counts"), Some(value)) => {
+                        LengthCounts::from_attr(value).ok_or_else(|| ParseError {
+                            line: l.number,
+                            why: format!("`{value}` is not what a length counts"),
+                        })?
+                    }
+                    (Some(other), _) => {
+                        return Err(ParseError {
+                            line: l.number,
+                            why: format!("`{other}` is not a word of a length field"),
+                        })
+                    }
+                };
+                m.framer_length = Some(FramerLength { field, counts });
             }
             Some("rx-pool") => m.rx_pool = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?),
             Some("tx-pool") => m.tx_pool = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?),

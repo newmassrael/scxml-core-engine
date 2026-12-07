@@ -16017,22 +16017,47 @@ fn parse_link(
         )
     })?;
     let framer = require_attr(&framer_node, "ref", "<sce:framer>", doc_name)?;
-    // `framing="prefix|codec"`: what bounds a stream link's frames
-    // (docs/adr/0111, amendment of 2026-12-07). Absent reads as `prefix`.
-    let framing = match framer_node.attribute("framing") {
-        None => LinkFraming::Prefix,
-        Some(value) => LinkFraming::from_attr(value).ok_or_else(|| {
+    // `length-field="F" length-counts="following|frame"`: the framer's field that
+    // states a frame's length, where the link frames a stream by its framer's
+    // header (docs/adr/0111, amendment of 2026-12-07). Unwritten, a prefix of
+    // the link's own frames it, and a count with no field counts nothing.
+    let counts = match framer_node.attribute("length-counts") {
+        None => None,
+        Some(value) => Some(LengthCounts::from_attr(value).ok_or_else(|| {
             located(
                 &framer_node,
                 label.diagnostic_label,
                 ValidationError::InvalidAttribute {
                     element: "<sce:framer>".into(),
-                    attr: "framing".into(),
+                    attr: "length-counts".into(),
                     value: value.to_string(),
-                    allowed: LinkFraming::ALL_NAMES.iter().map(|s| (*s).into()).collect(),
+                    allowed: LengthCounts::ALL_NAMES
+                        .iter()
+                        .map(|s| (*s).into())
+                        .collect(),
                 },
             )
-        })?,
+        })?),
+    };
+    let framer_length = match (framer_node.attribute("length-field"), counts) {
+        (Some(field), counts) => Some(FramerLength {
+            field: field.trim().to_string(),
+            counts: counts.unwrap_or_default(),
+        }),
+        (None, None) => None,
+        (None, Some(counts)) => {
+            return Err(located(
+                &framer_node,
+                label.diagnostic_label,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:framer>".into(),
+                    attr: "length-counts".into(),
+                    value: counts.to_string(),
+                    rule: "counts the length a length-field states, and the framer names none"
+                        .into(),
+                },
+            ))
+        }
     };
 
     // `<sce:backpressure>` body text — required per RFC §synth-5-C body.
@@ -16142,7 +16167,7 @@ fn parse_link(
         name: doc_name.to_string(),
         class,
         framer,
-        framing,
+        framer_length,
         backpressure,
         inbound,
         outbound,

@@ -18,7 +18,7 @@
   <sce:import as="stream_header_frame" src="stream_header_frame.scxml" kind="codec"/>
   <sce:import as="stream_header_message" src="stream_header_message.scxml" kind="codec"/>
   <sce:link-class>tcp</sce:link-class>
-  <sce:framer ref="stream_header_frame" framing="codec"/>
+  <sce:framer ref="stream_header_frame" length-field="payload_length"/>
   <sce:backpressure>drop</sce:backpressure>
   <sce:instances capacity="1"/>
   <sce:events>

@@ -4030,13 +4030,16 @@
               "description": "`<sce:framer ref=\"...\">` — the §synth-5-B codec that decodes/encodes wire bytes. Required; absence raises `link/framer-missing` (parser).",
               "type": "string"
             },
-            "framing": {
-              "allOf": [
+            "framer_length": {
+              "anyOf": [
                 {
-                  "$ref": "#/definitions/LinkFraming"
+                  "$ref": "#/definitions/FramerLength"
+                },
+                {
+                  "type": "null"
                 }
               ],
-              "description": "`<sce:framer framing=\"...\">`: whether a stream link's frames are bounded by a prefix of the link's own or by the framer's header."
+              "description": "`<sce:framer length-field length-counts>`: the framer's field that states a frame's length, where the link frames a stream by its framer's header; `None` for a link that frames a stream by a prefix of its own."
             },
             "inbound": {
               "description": "`<sce:events><sce:inbound .../></sce:events>` rows.",
@@ -5848,6 +5851,27 @@
         }
       ]
     },
+    "FramerLength": {
+      "description": "Where a stream link its framer's header frames reads the frame's length (`<sce:framer length-field=\"F\" length-counts=\"...\">`, docs/adr/0111, amendment of 2026-12-07). A link that names none frames a stream by a prefix of its own; a datagram link reads one frame per datagram either way.",
+      "properties": {
+        "counts": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/LengthCounts"
+            }
+          ],
+          "description": "What the length counts."
+        },
+        "field": {
+          "description": "The framer's field whose value states the frame's length: an unsigned integer of whole bytes its header alone places.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "type": "object"
+    },
     "GrammarCase": {
       "description": "`<sce:case name>`: the alternative of one case of a union or one variant of an enum.",
       "properties": {
@@ -7177,6 +7201,25 @@
       ],
       "type": "object"
     },
+    "LengthCounts": {
+      "description": "What a framer's length field counts (`length-counts`).",
+      "oneOf": [
+        {
+          "description": "The bytes that follow the framer's header: the frame is the header and that many bytes more.",
+          "enum": [
+            "following"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The whole frame, the header among them, as an IPv4 total length does.",
+          "enum": [
+            "frame"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "LinkClass": {
       "description": "`<sce:link-class>` enumeration — RFC §synth-5-C \"Link-class enumeration\" table. Five strings shipped today; OS-specific classes (e.g. `unix_socket`, `qnx_msg`) land additively when wired.",
       "oneOf": [
@@ -7212,25 +7255,6 @@
           "description": "L2 frames, target-plugin only (RFC §synth-5-C row 5; C MCU plugin).",
           "enum": [
             "raw_eth"
-          ],
-          "type": "string"
-        }
-      ]
-    },
-    "LinkFraming": {
-      "description": "How a stream link finds where one frame ends and the next begins (`<sce:framer framing=\"...\">`, docs/adr/0111, amendment of 2026-12-07). A datagram link reads one frame per datagram under either.",
-      "oneOf": [
-        {
-          "description": "The link writes a length prefix of its own in front of each frame and reads it back: the framer's bytes follow the prefix.",
-          "enum": [
-            "prefix"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "The framer's own header states the frame's length: the link writes no prefix, and the frame is the framer's bytes.",
-          "enum": [
-            "codec"
           ],
           "type": "string"
         }

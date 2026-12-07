@@ -2519,12 +2519,12 @@ pub enum DiagnosticCode {
     LinkPoolSlotSmallerThanFramerMax,
 
     /// docs/adr/0111, amendment of 2026-12-07: a link that frames a stream by
-    /// its framer (`framing="codec"`) names a framer whose header does not
-    /// state its frame's length. See
-    /// [`ValidationError::LinkCodecFramingUnbounded`]. The repair, a prefix of
-    /// the link's own or another framer, is the author's choice: `Fix::None`.
-    #[serde(rename = "link/codec-framing-unbounded")]
-    LinkCodecFramingUnbounded,
+    /// its framer's header names a length field by which the header states no
+    /// frame length. See [`ValidationError::LinkFramingLengthField`]. The
+    /// repair, another field, another framer or a prefix of the link's own, is
+    /// the author's choice: `Fix::None`.
+    #[serde(rename = "link/framing-length-field")]
+    LinkFramingLengthField,
 
     /// RFC §synth-5-C / §synth-5-E cross-resolution: a
     /// `<sce:rx-pool ref>` / `<sce:tx-pool ref>` / `<sce:stage-pool
@@ -5094,7 +5094,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         LinkPoolRefNotDeclared,
         LinkFramerRefNotDeclared,
         // docs/adr/0111, amendment of 2026-12-07: a stream framed by its framer
-        LinkCodecFramingUnbounded,
+        LinkFramingLengthField,
         // BufferPool §synth-5-E DMA-aligned slot table (SCE Protocol-Synthesis RFC §synth-5-E, item B7)
         MemPoolSectionConflict,
         MemPoolTooLarge,
@@ -6068,7 +6068,7 @@ impl DiagnosticCode {
             | LinkPoolSlotSmallerThanFramerMax
             | LinkPoolRefNotDeclared
             | LinkFramerRefNotDeclared => Some("SCE Protocol-Synthesis RFC §5.C"),
-            LinkCodecFramingUnbounded => Some("ADR 0111 D2"),
+            LinkFramingLengthField => Some("ADR 0111 D2"),
 
             // ── BufferPool §synth-5-E DMA-aligned slot table + the
             //    ownership pull-through + sample-callback Sample API
@@ -7088,7 +7088,7 @@ impl DiagnosticCode {
             | LinkPoolSlotSmallerThanFramerMax
             | LinkPoolRefNotDeclared
             | LinkFramerRefNotDeclared
-            | LinkCodecFramingUnbounded
+            | LinkFramingLengthField
             | MemPoolSectionConflict
             | MemPoolTooLarge
             | MemInterPoolPaddingNotEmitted
@@ -7758,7 +7758,7 @@ impl DiagnosticCode {
             LinkPoolSlotSmallerThanFramerMax => "link/pool-slot-smaller-than-framer-max",
             LinkPoolRefNotDeclared => "link/pool-ref-not-declared",
             LinkFramerRefNotDeclared => "link/framer-ref-not-declared",
-            LinkCodecFramingUnbounded => "link/codec-framing-unbounded",
+            LinkFramingLengthField => "link/framing-length-field",
             MemPoolSectionConflict => "mem/pool-section-conflict",
             MemPoolTooLarge => "mem/pool-too-large",
             MemInterPoolPaddingNotEmitted => "mem/inter-pool-padding-not-emitted",
@@ -12009,21 +12009,27 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             }),
             key_fragments: vec![link_name.clone(), framer_ref.clone()],
         },
-        // docs/adr/0111, amendment of 2026-12-07: a link frames by one framer,
-        // so the link and the framer name the site; what of the framer breaks
-        // the framing is prose, kept out of the id so a reworded reason keeps
-        // it. The repair is the author's choice of framing or framer.
-        ValidationError::LinkCodecFramingUnbounded {
+        // docs/adr/0111, amendment of 2026-12-07: a link frames by one framer
+        // and one length field of it, which name the site; what of the framer
+        // breaks the framing is prose, kept out of the id so a reworded reason
+        // keeps it. The repair is the author's choice of field, framer or
+        // framing.
+        ValidationError::LinkFramingLengthField {
             link_name,
             framer_alias,
+            length_field,
             ..
         } => DiagnosticPayload {
-            code: DiagnosticCode::LinkCodecFramingUnbounded,
+            code: DiagnosticCode::LinkFramingLengthField,
             stage: Stage::Validation,
             expected: None,
-            actual: Some(framer_alias.clone()),
+            actual: Some(length_field.clone()),
             fix: None,
-            key_fragments: vec![link_name.clone(), framer_alias.clone()],
+            key_fragments: vec![
+                link_name.clone(),
+                framer_alias.clone(),
+                length_field.clone(),
+            ],
         },
         ValidationError::BufferPoolSectionConflict {
             name,
@@ -21632,14 +21638,15 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:297ea44f013980b0","code":"link/pool-ref-not-declared","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.C","message":"link 'udp_scout': <sce:rx-pool ref=\"rx_pool_sram\"/> names no `sce:kind=\"buffer-pool\"` document in this build — declare the pool document and pass it to the build, or correct the ref to one of [\"rx_pool_sram1\", \"tx_pool_sram1\"]","actual":"rx_pool_sram","fix":{"kind":"replace_one_of","candidates":["rx_pool_sram1","tx_pool_sram1"]}}"#,
             ),
             (
-                "forge/link-codec-framing-unbounded",
-                ValidationError::LinkCodecFramingUnbounded {
+                "forge/link-framing-length-field",
+                ValidationError::LinkFramingLengthField {
                     link_name: "stream_link".into(),
                     framer_alias: "frame".into(),
-                    why: "its last field 'payload' states no bound (sce:max-size), so no buffer is made to hold the longest frame a header may state".into(),
+                    length_field: "length".into(),
+                    why: "it has no field 'length'".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:949e4648a10c3a4f","code":"link/codec-framing-unbounded","stage":"validation","spec":"ADR 0111 D2","message":"link 'stream_link': <sce:framer ref=\"frame\" framing=\"codec\"/> frames the stream by the framer's header, and the framer frames no stream by its header: its last field 'payload' states no bound (sce:max-size), so no buffer is made to hold the longest frame a header may state; frame it by a prefix of the link's own (framing=\"prefix\") or by a framer whose header states its frame's length (docs/adr/0111, amendment of 2026-12-07)","actual":"frame"}"#,
+                r#"{"v":1,"id":"fnv1a:9e848ce7f8d7534c","code":"link/framing-length-field","stage":"validation","spec":"ADR 0111 D2","message":"link 'stream_link': <sce:framer ref=\"frame\" length-field=\"length\"/> frames the stream by the framer's header, and the header states no frame length by that field: it has no field 'length'; name an unsigned field of whole bytes the header places, or frame the stream by a prefix of the link's own by naming no length-field (docs/adr/0111, amendment of 2026-12-07)","actual":"length"}"#,
             ),
             (
                 "forge/link-framer-ref-not-declared",
@@ -25762,7 +25769,7 @@ mod tests {
             | LinkFramerMissing
             | LinkBackpressureUndeclared
             | LinkPoolSlotSmallerThanFramerMax
-            | LinkCodecFramingUnbounded
+            | LinkFramingLengthField
             | IoFilesystem
             | CliReadInput
             | CliWriteOutput
@@ -26761,7 +26768,7 @@ mod tests {
                 | LinkPoolSlotSmallerThanFramerMax
                 | LinkPoolRefNotDeclared
                 | LinkFramerRefNotDeclared
-                | LinkCodecFramingUnbounded
+                | LinkFramingLengthField
                 | MemPoolSectionConflict
                 | MemPoolTooLarge
                 | MemInterPoolPaddingNotEmitted
@@ -28002,7 +28009,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | LinkPoolSlotSmallerThanFramerMax
             | LinkPoolRefNotDeclared
             | LinkFramerRefNotDeclared
-            | LinkCodecFramingUnbounded
+            | LinkFramingLengthField
             | MemPoolSectionConflict
             | MemPoolTooLarge
             | MemInterPoolPaddingNotEmitted

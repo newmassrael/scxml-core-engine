@@ -24,7 +24,7 @@ use crate::filters;
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};
 use crate::forge::expression_site::ExpressionSite;
-use crate::forge::model::{LinkFraming, LinkModel, SceType};
+use crate::forge::model::{LinkModel, SceType};
 use crate::forge::types::InferredType;
 use crate::generator::Language;
 
@@ -423,12 +423,12 @@ pub(super) fn resolve(
         // docs/adr/0111, amendment of 2026-12-07: under codec framing the
         // frame is the framer's bytes and the link writes nothing of its own,
         // so a peer finds where a value ends only if the framer wrote it.
-        if m.framing == LinkFraming::Codec && row.encode != m.framer {
+        if m.framer_length.is_some() && row.encode != m.framer {
             return Err(refused(
                 m,
                 format!(
-                    "it frames the stream by its framer's header (framing=\"codec\"), and its \
-                     outbound event '{event}' is encoded by '{codec}', not by the framer \
+                    "it frames the stream by its framer's header (<sce:framer length-field>), and \
+                     its outbound event '{event}' is encoded by '{codec}', not by the framer \
                      '{framer}': a frame is the framer's bytes, so each value it sends is one",
                     event = row.event,
                     codec = row.encode,
@@ -529,12 +529,12 @@ pub(super) fn resolve(
 fn transmit_side_is_whole(m: &LinkModel) -> Result<(), ForgeError> {
     // docs/adr/0111, amendment of 2026-12-07: under codec framing the link
     // writes nothing in front of a frame, so a slot keeps no room for it.
-    if m.framing == LinkFraming::Codec && m.tx.headroom != 0 {
+    if m.framer_length.is_some() && m.tx.headroom != 0 {
         return Err(refused(
             m,
             format!(
-                "it frames the stream by its framer's header (framing=\"codec\") and declares \
-                 <sce:tx-pool headroom=\"{}\">: under that framing the link writes nothing \
+                "it frames the stream by its framer's header (<sce:framer length-field>) and \
+                 declares <sce:tx-pool headroom=\"{}\">: under that framing the link writes nothing \
                  in front of a frame, so a slot keeps no headroom",
                 m.tx.headroom
             ),

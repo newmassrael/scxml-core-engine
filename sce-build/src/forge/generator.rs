@@ -627,14 +627,13 @@ pub struct ImportContext {
     #[serde(skip)]
     pub codec_lists: Vec<CodecList>,
 
-    /// docs/adr/0111, amendment of 2026-12-07: for a codec import, the frame
-    /// length its header states, or why it states none
-    /// ([`crate::forge::link_framing::frame_length`]), which a link that frames
-    /// a stream by this codec (`framing="codec"`) reads. `None` for non-codec
-    /// imports and for codec imports whose model failed to parse during
-    /// enrichment.
+    /// docs/adr/0111, amendment of 2026-12-07: for a codec import, the codec's
+    /// model as parsed, which a link that frames a stream by this codec's header
+    /// reads its length field from ([`crate::forge::link_framing::frame_length`]).
+    /// `None` for non-codec imports and for codec imports whose model failed to
+    /// parse during enrichment.
     #[serde(skip)]
-    pub codec_frame: Option<Result<crate::forge::link_framing::FrameLength, String>>,
+    pub codec_model: Option<std::sync::Arc<crate::forge::model::CodecModel>>,
 
     /// RFC variant-default-uniformity Go `NewT()` contract: `true` when
     /// the imported codec emits a `NewT()` constructor — either because
@@ -2118,7 +2117,7 @@ fn resolve_single_import(
         codec_empty_arms: Vec::new(),
         codec_arm_documents: Vec::new(),
         codec_lists: Vec::new(),
-        codec_frame: None,
+        codec_model: None,
         codec_emits_default_ctor: false,
         codec_is_borrowed: false,
         codec_inline_holds: false,
@@ -57807,7 +57806,7 @@ mod tests {
             codec_empty_arms: Vec::new(),
             codec_arm_documents: Vec::new(),
             codec_lists: Vec::new(),
-            codec_frame: None,
+            codec_model: None,
             codec_emits_default_ctor: false,
             codec_is_borrowed: false,
             codec_inline_holds: false,
@@ -58769,7 +58768,7 @@ mod tests {
                 codec_empty_arms: Vec::new(),
                 codec_arm_documents: Vec::new(),
                 codec_lists: Vec::new(),
-                codec_frame: None,
+                codec_model: None,
                 codec_emits_default_ctor: false,
                 codec_is_borrowed: false,
                 codec_inline_holds: false,
@@ -58860,7 +58859,7 @@ mod tests {
                 codec_empty_arms: Vec::new(),
                 codec_arm_documents: Vec::new(),
                 codec_lists: Vec::new(),
-                codec_frame: None,
+                codec_model: None,
                 codec_emits_default_ctor: false,
                 codec_is_borrowed: false,
                 codec_inline_holds: false,
