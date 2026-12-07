@@ -6327,9 +6327,10 @@ impl<'a> Plan<'a> {
                 used.push("let _ = over;".to_string());
             }
             let used: String = used.iter().map(|l| format!("\x20       {l}\n")).collect();
+            let inline = write_attribute(self.input.inline_encode);
             return format!(
                 "{head}{own_doc}\
-                 \x20   #[inline(always)]\n\
+                 {inline}\
                  \x20   pub fn {sized}<S: {form} + ?Sized>(src: &S{params}{over_param}) -> {ret} {{\n\
                  {used}\
                  \x20       {bytes}\n\
