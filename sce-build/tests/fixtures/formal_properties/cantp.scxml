@@ -25,7 +25,17 @@
      block size (cantp_config.scxml); the host says, as each turn opens,
      whether the connection listens (`listening`), and a frame that comes
      while it does not is not read. `cantp.close` closes the connection from
-     idle. Built with `relay-every-request` the connection hands a request on
+     idle.
+
+     Published (`sce:direction="out"`), what the connection's user reads:
+     whether a request is handed on (`pending`), by which the diagnostic
+     server takes it, the block size its flow control frames grant
+     (`block`), and how far a reception is into its block, the count of
+     consecutive frames come since the last flow control frame
+     (`since_fc`). A property reads only what is published (docs/adr/0115,
+     D15): CANTP-1 reads the first, CANTP-3 the other two.
+
+     Built with `relay-every-request` the connection hands a request on
      while one is pending, the defect CANTP-1 of cantp_properties.scxml finds. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" datamodel="sce-static" name="cantp" initial="open">
@@ -38,10 +48,10 @@
   <datamodel>
     <data id="config" sce:type="record:Config" sce:from="deployment"/>
     <data id="listening" sce:type="bool" sce:direction="in"/>
-    <data id="block" sce:type="uint8" expr="config.block_size"/>
-    <data id="pending" sce:type="uint8" expr="0"/>
+    <data id="block" sce:type="uint8" expr="config.block_size" sce:direction="out"/>
+    <data id="pending" sce:type="uint8" expr="0" sce:direction="out"/>
     <data id="left" sce:type="uint8" expr="0"/>
-    <data id="since_fc" sce:type="uint8" expr="0"/>
+    <data id="since_fc" sce:type="uint8" expr="0" sce:direction="out"/>
     <data id="sent" sce:type="bytes[8]" expr="''"/>
   </datamodel>
   <state id="open" initial="idle">
