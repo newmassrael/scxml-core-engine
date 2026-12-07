@@ -5573,3 +5573,22 @@ returns to the pool is the proved body, and a slot the stack still reads never r
   `sce_link_copying_lender(driver)`.
 - **A slot index or a range length past 32 bits** is refused by the pump and its slot returned, since the seam names
   a range by a `uint32` index and length; the pools the generator writes never reach it.
+
+## A field may be a QUIC variable-length integer: `sce:bit-size="quic-varint"` (ADR 0198)
+
+Landing: the commit that adds this section. No byte any existing codec writes or reads changes, and no generated or
+runtime name it uses is renamed: `vle` keeps its model, its names and its runtime functions.
+
+- **Each runtime gains one read and one write of a QUIC integer for every unsigned width** (RFC 9000 §16), which a
+  codec that uses `quic-varint` calls: `read_quic_varint_u8` to `read_quic_varint_u64` and
+  `write_quic_varint_u8` to `write_quic_varint_u64`, spelled by each language's rule (`ReadQuicVarintU16` and
+  `codec.WriteQuicVarintU16` in Go, `readQuicVarintU16` and `writeQuicVarintU16` in Kotlin,
+  `sce_forge_cursor_read_quic_varint_u16` and `sce_forge_writer_write_quic_varint_u16` in C11,
+  `readQuicVarint(UInt16.self)` and `appendQuicVarint(_:to:)` in Swift). A value past the type, or a `uint64` one
+  past 2^62 - 1, is `VleWidthOverflow`; an input that ends inside one is `NeedMoreBytes`. A consumer that runs a
+  generated codec against a runtime of an older pin builds no `quic-varint` codec, and every other as before.
+- **A codec that writes a `uint64` `quic-varint` the value presents states `sce:encode-may-fail="true"`**, and its
+  encode refuses a value past 2^62 - 1 with `VleWidthOverflow` before it writes a byte; one of `uint8`, `uint16` or
+  `uint32` does not on its account.
+- **A Rust crate that matches on `sce_build`'s `RefusalKind` meets one more kind**, `VarintOutOfRange`, and
+  `EncodeFailure::ALL` holds `VleWidthOverflow`; a match without a wildcard arm adds them.
