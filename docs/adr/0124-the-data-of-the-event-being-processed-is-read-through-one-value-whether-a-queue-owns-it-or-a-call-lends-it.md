@@ -291,3 +291,20 @@ the gate's stack step was not run there.
 4. ARCHITECTURE.md's "Rust AOT Backend".
 5. The main session regenerates the committed Rust trees, measures the probe and sets the budget, runs the stack gate
    and the Rust lane, and sends the landing to the consumer.
+
+## Amendment, 2026-12-07: a composition is lent by reference within its turn
+
+ADR 0111's receive coupling (its amendment of this date) lends each row's event its record for the event's turn, and a
+row's record is a composition: the link's handle and the framer's view are records of their own. D1 lent a
+composition only as its owned record, leaving a borrowed form to a later record; this is that record.
+
+- **Within a turn a composition is lent by reference.** A record lent for the window D2 gives is read in place: a
+  text or byte string of it, at any depth, borrows what the lender holds (for a link, the instance's rx slot) and is
+  not copied into the record, and a nested record is the same borrowed form of its own. The variant of
+  `<Machine>EventData` for such an event is the borrowed form; the owned record a queue holds reads itself as one,
+  as a schema of entries' payload does through `data()`.
+- **An assignment copies.** A value of a lent record a machine keeps is assigned to a variable of its own, which
+  copies it into the owned type under that variable's bound (ADR 0108's value semantics); nothing a hook keeps can
+  hold the borrow past the window, as D3 already holds for every lent value.
+- **A queued event still owns its data.** D2 is unchanged: an event that crosses a queue carries the owned record.
+- It is written with ADR 0111's coupling, Rust and C11 first, as the next step of that record's order.
