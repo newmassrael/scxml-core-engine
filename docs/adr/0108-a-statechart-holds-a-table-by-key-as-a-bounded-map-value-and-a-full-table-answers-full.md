@@ -19,6 +19,10 @@
   since D1 fixes the sequence, so a record's count is summed by the compiler from its fields' types (an overflow is a
   build error) and a generated file holds no arithmetic operator for it, on a consumer's build that denies
   `clippy::arithmetic_side_effects` on the crate that holds the generated units and refused their sum.
+  Amended 2026-12-08 (D13, which amends D7, D10 and D12): a list may hold a record that holds a list, an event
+  schema's field may be a map or a set, so a record that holds a map is held as a statechart's record and at a key,
+  and a record key is judged and compared as one at every depth a map is held, on the consumer's census of the rows
+  those three shapes leave unwritten.
   Amended by: ADR 0154 (proposed 2026-11-28, accepted 2026-12-05), D2, D4 "Storage" and D8: Rust and C11 have two
   storages a host lends, sized at run time, a host reads the slot each entry is held in as SCE's one generational
   index (a 64-bit generation, a slot that would wrap retired), and a map an algorithm builds or copies is kept in the
@@ -340,6 +344,10 @@ refused for now as `validation/map-in-wire-position`, naming this record. The wi
 the order D2 gives, a JSON array of pairs because a JSON object's key is only a text) is its own decision (Open
 questions, 1).
 
+(Amended 2026-12-08, D13 item 2.) An event schema's field may be a map or a set: the schema is then a record type with
+no wire form, and each position above refuses it where the record is used, not where the field is declared, as ADR
+0164 D9 judges a member that holds a map.
+
 ### D8. Each lane holds a map in one runtime type with a hash index; the hash is never observable
 
 Each lane holds a map in one runtime type: Rust `sce_rust_runtime::BoundedMap<K, V, N>` and `BoundedSet<K, N>`,
@@ -424,6 +432,10 @@ put or a remove makes a new one. C++, Kotlin, Go, Python and Swift follow. Until
 lands, a document that declares a map refuses to generate for that lane as `generate/unsupported-feature`, naming
 the type and this record, as ADR 0092's union did on the Swift lane (ADR 0099).
 
+(Amended 2026-12-08, D13.) A list of records that hold a list and a record that holds a map land on the same three
+lanes first, in the same order, under "Order of work" step 10; each lane refuses a shape it does not lower yet by
+name, naming D13, and every other lane refuses both as it refuses a map.
+
 ### D11. Diagnostic codes
 
 - `validation/map-key-type`: a key type D1 does not admit.
@@ -485,6 +497,57 @@ The saved form nests as D8 states, each value in the form its type has: `[[k,[[k
 `&BoundedMap<K, BoundedMap<...>, B>`, C11's view whose slot value is the inner map type, the Interpreter's nested
 array). Each lane lifts its refusal when it lowers all three shapes; until then it refuses by name, naming this
 section.
+
+### D13. A list holds a record that holds a list, a record holds a map, and a record is a key at every depth
+
+(Amended 2026-12-08; amends D7, D10 and D12.) The consumer's census of the rows a statechart still cannot write
+(its rows S1 58 and 63, S4 48, 49 and 60, and S4 3 and 7) needs three more shapes: a peer's list of rows, each row
+holding its own list of locators; a table of faces whose value is the face's own tables; and the record keys those
+tables are keyed by, wherever they stand. D12 rule 9 already holds a record that holds a list in the machine's own
+record where a map holds it; this section holds the same record where a list holds it, lets a record hold a map,
+and states the key rule once for every depth.
+
+1. **A list whose element is a record that holds a list.** `list<record:R>[N]`, where `R` holds a list or a record
+   at any depth and no map (item 2), is a statechart's variable. Each element is held in the machine's own record,
+   as rule 9 holds one at a key, and the list in the type a list of records of that bound is held in. An element
+   is never written in place, since a list has no index step in a target (rule 1): `<sce:append target="rows"
+   expr="row"/>` appends a copy of the record variable or loop item named, which the list then holds apart from it,
+   and `<sce:clear>` empties the list. Reads compose as the type says: `rows[i].id`, `len(rows[i].tags)`,
+   `rows[i].tags[j]`, and `<foreach array="rows" item="r">` with `r.tags` and `len(r.tags)` in its body, the
+   item bound as a list's record item is bound (a clone on Rust, a copy on C11). The saved form is the array of the
+   records, each in its own saved form. A list of such records lent to an algorithm is refused as rule 9 refuses a
+   map of them.
+2. **A record that holds a map.** An event schema's field may be `map<K, V>[B]` or `set<K>[B]` (amends D7), its
+   key judged by D1 through every record and its value by D12's rules. Such a record has no wire form: its event
+   carries no payload, so a transition on its event that reads `_event.data`, a `<send>` of its event, a
+   `<sce:lift>` into it, a codec's entry, a union's case, a template's hole and a test message that hold it at any
+   depth are each refused where they are written, `validation/map-in-wire-position` (D11), naming the field that
+   holds the map. A statechart holds it in two places, each in the machine's own record (rule 9):
+   - a `record:R` variable, built where it is declared by definite assignment, each map and set field starting
+     empty as a list field starts empty;
+   - a map's value, put whole from such a variable (`<sce:put target="hats" key="f" expr="hat"/>`, a copy).
+
+   A map field is written through a nested place whose last key step reaches the record (rule 1):
+   `<sce:put target="hats[f].subs" key="z" expr="v"/>`, `<sce:remove target="hats[f].subs" key="z"/>` and
+   `<sce:clear target="hats[f].subs"/>`, each in place, whole or doing nothing (rule 2), an absent `f` raising
+   `error.execution` (rule 3), a put's outcome the inner map's (rule 5). A record variable's map field is written
+   by no statement, since a place starts at a map variable (rule 1): the record is put whole with the empty maps
+   its variable holds, and filled where the map holds it. Reads compose as rule 1 states: `has(hats[f].subs, z)`,
+   `hats[f].subs[z]`, `len(hats[f].subs)` and `<foreach array="hats[f].subs">` (rule 8). Each map a record holds
+   hashes its keys under a seed of its own (D8): a record variable's are drawn where the machine draws its
+   variables' seeds, in declaration order, a record put at a key keeps the seeds of the record it copies, and a
+   restore seeds each as it seeds every map it restores (rule 7); no reading tells them apart. The saved form is
+   the record's object, each map field the array of its entries (D8). A record that holds a map is held in no list,
+   no optional value and no union, is no key (item 3), and is lent to no algorithm (rule 9), each refused by name.
+3. **A record key at every depth.** A record is a key where each of its fields is one, through every record a field
+   names (D1); one that holds a map, a set, a list, an optional value or a union at any depth is no key. The rule
+   is the same at every depth a map is held: the key of a map held at a key (`map<string[64], map<record:Zid,
+   record:QInfo>[2]>[4]`) and of a map a record holds (item 2) is judged where the variable that holds it is
+   declared, and compared and hashed as a variable's key is, structurally, by its atoms in the schema's field order
+   (D1, D8). No lane writes anything new for it: a key type, its atoms and its equality are declared once per type,
+   whatever holds the map.
+
+The diagnostic codes are D11's; no code is added.
 
 ### Not in scope
 
@@ -568,6 +631,15 @@ section.
    `KeyFeed` is gone; the hash of every key is the bytes it was. C11 next: the map macros declare, for each key type, the function that reads a key's atom at a position,
    and a lookup of a map type compares atoms through it, in place of `sce_map_feed_fn` and the byte window
    `sce_map_same_key` holds two keys' bytes in.
+
+10. (Amended 2026-12-08.) D13, on the Interpreter, Rust and C11, each refusing by name until it lands: item 1 first,
+   with `scenarios/static_record_list_rows.json` (a list of records whose list is filled from a payload, appended
+   twice, the record variable written again after each append, read through an index and a loop, and full); then
+   item 2, the judgement with its refusals at each wire use (`a_map_is_refused_in_a_wire_position` extended),
+   then the lanes, with `scenarios/static_map_record_map.json` (a record variable that holds a map put at a key, its
+   map written, read and walked through `hats[f].subs`, an absent `f` and a full inner map). Item 3 is held by a
+   judgement test of a record key inside a nested map and inside a record, and by
+   `scenarios/linkstate_interest.json`, whose inner map is keyed by a record.
 
 ## Open questions
 
