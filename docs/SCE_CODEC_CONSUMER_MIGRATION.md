@@ -5772,3 +5772,61 @@ Rust moves one invocation at a time:
 - **A Rust crate that builds `sce_build::forge::model::SeamCall` or `sce_build::forge::seam_call::SeamCallInvoke` by
   a literal** names the new fields, `function` (`false` for a call) and `result_fields`; one that reads
   `SeamCallInvoke::result_type` finds `None` for an operation that answers a record and reads `result_fields`.
+
+## A byte string's run may be one its sender walks: `RunWalk` and `FrameRun::walked` (ADR 0204)
+
+Landing: the commits that add this section. No byte any codec writes or reads changes, and no golden moves. A consumer
+regenerates its Rust codecs: a cold printed body writes a byte string by one call, `cold::put_run(w, <value>.inner())`,
+where it looped over `ByteRun::slices` around `cold::put_slice`.
+
+- **A sender whose bytes it finds by walking lends the walk**, and lays out no array of slices: it implements
+  `sce_forge_runtime::codec::RunWalk` over where the bytes lie and hands `FrameRun::walked(&walk)` where it handed
+  `FrameRun::new(&pieces)`. The run may lie in any number of slices.
+
+  ```rust
+  use sce_forge_runtime::codec::{Bounded, FrameRun, RunWalk};
+
+  /// A payload in a chain of chunks, walked from its first.
+  struct Chained<'t> {
+      chunks: &'t Chunks,
+      first: ChunkId,
+      len: usize,
+  }
+
+  impl RunWalk for Chained<'_> {
+      fn len(&self) -> usize {
+          self.len
+      }
+
+      fn each(&self, f: &mut dyn FnMut(&[u8])) {
+          let mut at = Some(self.first);
+          while let Some(id) = at {
+              f(self.chunks.bytes(id));
+              at = self.chunks.next(id);
+          }
+      }
+  }
+
+  let chained = Chained { chunks: &chunks, first, len };
+  let payload = Bounded::new(FrameRun::walked(&chained)).expect("within the payload's bound");
+  ```
+
+  What a walk answers: `len` is the bytes `each` hands, the same each time it is asked (a bound, a length prefix and
+  a size read it); `each` hands the slices in order, each once, an empty one adding no byte. The walk is lent for the
+  run's lifetime, nothing is boxed, and it is `Sync` (`RunWalk: Sync`), as the bytes a run lends are. A walk whose
+  `len` is not the bytes it hands panics when the run is written, naming the run: the length prefix is written
+  before the bytes, so the frame would not be the value.
+- **Only an encode reads a walked run.** A decode yields `FrameBytes` as before, and a walked run's length, its
+  write, its bound and its comparison are the run laid out's: `FrameRun::len` is the one length of a run in either
+  form, and two runs are equal where their bytes are, whatever their forms.
+- **What stops compiling, and what to write.**
+  - `ByteRun::slices` and its `type Slices` are gone, and so is `RunSlices`: hand a closure to `FrameRun::each`
+    or `RunWalk::each`. A run type of the consumer's own that implemented `ByteRun` implements `RunWalk` (`len`
+    and `each`) and drops `Slices` and `slices`; `ByteRun` is `Entries + RunWalk + Copy`, and its `write_to` and
+    `same_bytes` are provided over the walk.
+  - `FrameRun::pieces()` answers `Option<&[FrameBytes]>`: the slices of a run laid out, `None` for a walked run.
+  - A `FrameRun`'s entries (`Entries::entries`, `Bounded::iter`) are its bytes by value, `u8`, where they were
+    `&u8`: drop a `.copied()`.
+  - `FrameRun` is no longer `#[repr(C)]` and is three words, its form held in a discriminant; it stays `Copy`,
+    `Send` and `Sync`, and is no longer `UnwindSafe`. No generated type names its layout but through
+    `Layout::new::<FrameRun>()`.

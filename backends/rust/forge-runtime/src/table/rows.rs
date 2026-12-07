@@ -405,13 +405,16 @@ pub enum Form {
         held: StringHeld,
     },
     /// A byte string a sender lends as a run of slices
-    /// ([`super::FrameRun`]): what a codec's parts hold a byte string as
-    /// (docs/adr/0180, D5), which an encode alone reads. It is written as
-    /// [`Form::Bytes`] is, by the same code: its count the bytes of its
-    /// slices together, then each slice by one write. Its bound was checked
-    /// where the run was made, so the write does not check it again. A table
-    /// that holds one is read from no frame ([`CodecTable::decodable`]): a
-    /// decoded frame is one span, read as [`Form::Bytes`].
+    /// ([`super::FrameRun`]), laid out or walked (docs/adr/0204): what a
+    /// codec's parts hold a byte string as (docs/adr/0180, D5), which an
+    /// encode alone reads. Its place holds the runtime's `FrameRun` in either
+    /// form, and the row reads it through the run's own length and write. It
+    /// is written as [`Form::Bytes`] is, by the same code: its count the bytes
+    /// of its slices together, then each slice by one write. Its bound was
+    /// checked where the run was made, so the write does not check it again. A
+    /// table that holds one is read from no frame
+    /// ([`CodecTable::decodable`]): a decoded frame is one span, read as
+    /// [`Form::Bytes`].
     Run {
         /// Where the count is read.
         count: Count,

@@ -50,6 +50,7 @@ use super::rows::{
     SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
 };
 use super::{Bits, ChainTable, Gate, Source, ROW_INPUTS};
+use crate::bounded::ByteRun;
 use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, RuleScan};
 use crate::codec::{quic_varint_len, vle_len, widen_usize, CodecError, SceSink, QUIC_VARINT_MAX};
 use crate::reader::SceReader;
@@ -1922,23 +1923,21 @@ fn admitted(n: u64, count: Count, bound: Bound, past_most: CodecError) -> Result
     }
 }
 
-/// Write a byte string of `n` bytes that lie in `slices` in order: its count
-/// where its wire prefixes one, then each slice by one write. The one body of
-/// a byte string, a text and a run ([`Form::Run`]), so a run is written by the
-/// code a byte string of one slice is.
+/// Write a byte string of `n` bytes that lie in `run`: its count where its
+/// wire prefixes one, then each slice by one write, by the run's own write,
+/// laid out or walked (docs/adr/0204). The one body of a byte string, a text
+/// and a run ([`Form::Run`]), so a run is written by the code a byte string of
+/// one slice is.
 fn emit_string(
     n: u64,
     count: Count,
-    slices: &[FrameBytes<'_>],
+    run: FrameRun<'_>,
     sink: &mut dyn SceSink<Error = CodecError>,
 ) -> Result<(), CodecError> {
     if let Count::Prefix { bits } = count {
         sink.write_vle_inner(n, u32::from(bits))?;
     }
-    for slice in slices {
-        sink.write_bytes(slice.as_slice())?;
-    }
-    Ok(())
+    ByteRun::write_to(&run, sink)
 }
 
 /// Write one row's field, its number `number`.
@@ -2002,26 +2001,23 @@ unsafe fn emit_row(
             };
             let n = widen_usize(bytes.len());
             admitted(n, count, bound, CodecError::LengthOutOfRange)?;
-            emit_string(
-                n,
-                count,
-                core::slice::from_ref(&FrameBytes::new(bytes)),
-                sink,
-            )
+            let lent = FrameBytes::new(bytes);
+            emit_string(n, count, FrameRun::one(&lent), sink)
         }
         Form::Run { count, .. } => {
             // SAFETY: the caller's contract: an initialised run.
             let run = unsafe { place.cast::<FrameRun<'_>>().as_ptr().read() };
             let n = widen_usize(run.len());
             // Its bound was checked where the run was made (docs/adr/0180,
-            // D5); its count is held to its wire as a byte string's is.
+            // D5); its count is held to its wire as a byte string's is. Its
+            // length is the run's, in either form (docs/adr/0204).
             admitted(
                 n,
                 count,
                 Bound::most(u64::MAX),
                 CodecError::LengthOutOfRange,
             )?;
-            emit_string(n, count, run.pieces(), sink)
+            emit_string(n, count, run, sink)
         }
         Form::Nested {
             table: body,

@@ -153,7 +153,8 @@ fn a_text_is_written_as_its_utf8_bytes() {
 fn a_cold_codec_that_is_no_table_writes_a_run_one_slice_at_a_time() {
     // The query is cold beside the hot put and no table of its value's layout
     // (docs/adr/0180, D1), so a build that asks for tables prints its write,
-    // which counts the run and writes it one slice at a time out of line.
+    // which counts the run and writes it out of line by the one write of a
+    // run, which takes it as the walk of its slices (docs/adr/0204).
     let document = resource_dir()
         .join("codec_zenoh_request.scxml")
         .display()
@@ -175,8 +176,7 @@ fn a_cold_codec_that_is_no_table_writes_a_run_one_slice_at_a_time() {
     );
     for printed in [
         "Some(_v) => _v.len(),",
-        "for _s in ::sce_forge_runtime::codec::ByteRun::slices(_v.inner()) {",
-        "::sce_forge_runtime::cold::put_slice(w, _s)?;",
+        "::sce_forge_runtime::cold::put_run(w, _v.inner())?;",
     ] {
         assert!(
             query.contains(printed),

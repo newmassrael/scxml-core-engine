@@ -736,6 +736,50 @@ fn a_run_of_several_slices_and_a_run_of_one_write_the_same_frame() {
     assert!(NAMED_VIEW.decodable());
 }
 
+/// A run a sender lends by walking its slices (docs/adr/0204).
+struct Chunks<'s>(&'s [&'s [u8]]);
+
+impl RunWalk for Chunks<'_> {
+    fn len(&self) -> usize {
+        self.0.iter().map(|s| s.len()).sum()
+    }
+
+    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        for slice in self.0 {
+            f(slice);
+        }
+    }
+}
+
+// A run whose slices its sender walks is a place of the same row as a run
+// laid out (docs/adr/0180, D5, amended 2026-12-07): the table writes and
+// counts it as it writes and counts the run laid out of the same slices.
+#[test]
+fn a_walked_run_writes_the_frame_a_run_laid_out_writes() {
+    let cut: [&[u8]; 3] = [&[0xAA], &[], &[0xBB, 0xCC]];
+    let walk = Chunks(&cut);
+    let walked = NamedParts {
+        data: crate::bounded::Bounded::new(FrameRun::walked(&walk)).expect("three bytes"),
+        name: FrameText::new("hi"),
+    };
+    round_trips(&walked, &NAMED_FRAME);
+    let no_slice: [&[u8]; 0] = [];
+    let none = Chunks(&no_slice);
+    let empty = NamedParts {
+        data: crate::bounded::Bounded::new(FrameRun::walked(&none)).expect("no byte"),
+        name: FrameText::new("hi"),
+    };
+    let laid = NamedParts {
+        data: crate::bounded::Bounded::new(FrameRun::empty()).expect("no byte"),
+        name: FrameText::new("hi"),
+    };
+    let (mut by_walk, mut by_laid) = ([0u8; 16], [0u8; 16]);
+    let walked_len = encoded(&empty, &mut by_walk).expect("the walked parts are written");
+    let laid_len = encoded(&laid, &mut by_laid).expect("the laid out parts are written");
+    assert_eq!(by_walk.get(..walked_len), by_laid.get(..laid_len));
+    assert_eq!(measure(&empty), Ok(laid_len));
+}
+
 // A row's flag a caller sets is set or cleared in place of what the value
 // holds, in the count and the write alike: what a printed parent sets on an
 // entry of a chain whose codec is a table.
