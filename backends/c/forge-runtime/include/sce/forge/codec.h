@@ -329,6 +329,75 @@ static inline sce_forge_codec_status_t sce_forge_cursor_read_vle_u64(sce_forge_c
     return sce_forge_cursor_read_vle_inner(c, 64, out);
 }
 
+/* The largest value a QUIC variable-length integer holds, 2^62 - 1
+ * (RFC 9000 section 16, docs/adr/0198). */
+#define SCE_FORGE_QUIC_VARINT_MAX UINT64_C(0x3FFFFFFFFFFFFFFF)
+
+/* Read a `quic_varint_u<N>` field of `max_bits` width into *out: the
+ * two highest bits of the first byte name a length of 1, 2, 4 or 8
+ * bytes, and the remaining bits of those bytes hold the value, most
+ * significant first (RFC 9000 section 16, docs/adr/0198). Every length
+ * is read, a longer one than the value needs included, and the value is
+ * held to the width.
+ *
+ * Returns SCE_FORGE_CODEC_OK on success, the cursor past the integer;
+ * SCE_FORGE_CODEC_NEED_MORE_BYTES when the input ends inside it, the
+ * cursor where it was; SCE_FORGE_CODEC_VLE_WIDTH_OVERFLOW for a value
+ * past 2^max_bits - 1, the cursor past the integer. */
+static inline sce_forge_codec_status_t sce_forge_cursor_read_quic_varint_inner(sce_forge_cursor_t *c, uint32_t max_bits,
+                                                                               uint64_t *out) {
+    const uint8_t *first = sce_forge_cursor_peek(c, 1);
+    if (first == NULL) {
+        return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    }
+    size_t len = (size_t)1u << (*first >> 6);
+    const uint8_t *bytes = sce_forge_cursor_peek(c, len);
+    if (bytes == NULL) {
+        return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    }
+    uint64_t value = (uint64_t)(bytes[0] & 0x3Fu);
+    for (size_t i = 1u; i < len; ++i) {
+        value = (value << 8) | (uint64_t)bytes[i];
+    }
+    (void)sce_forge_cursor_advance(c, len);
+    if (max_bits < 64u && (value >> max_bits) != 0u) {
+        return SCE_FORGE_CODEC_VLE_WIDTH_OVERFLOW;
+    }
+    *out = value;
+    return SCE_FORGE_CODEC_OK;
+}
+
+static inline sce_forge_codec_status_t sce_forge_cursor_read_quic_varint_u8(sce_forge_cursor_t *c, uint8_t *out) {
+    uint64_t v;
+    sce_forge_codec_status_t st = sce_forge_cursor_read_quic_varint_inner(c, 8, &v);
+    if (st == SCE_FORGE_CODEC_OK) {
+        *out = (uint8_t)v;
+    }
+    return st;
+}
+
+static inline sce_forge_codec_status_t sce_forge_cursor_read_quic_varint_u16(sce_forge_cursor_t *c, uint16_t *out) {
+    uint64_t v;
+    sce_forge_codec_status_t st = sce_forge_cursor_read_quic_varint_inner(c, 16, &v);
+    if (st == SCE_FORGE_CODEC_OK) {
+        *out = (uint16_t)v;
+    }
+    return st;
+}
+
+static inline sce_forge_codec_status_t sce_forge_cursor_read_quic_varint_u32(sce_forge_cursor_t *c, uint32_t *out) {
+    uint64_t v;
+    sce_forge_codec_status_t st = sce_forge_cursor_read_quic_varint_inner(c, 32, &v);
+    if (st == SCE_FORGE_CODEC_OK) {
+        *out = (uint32_t)v;
+    }
+    return st;
+}
+
+static inline sce_forge_codec_status_t sce_forge_cursor_read_quic_varint_u64(sce_forge_cursor_t *c, uint64_t *out) {
+    return sce_forge_cursor_read_quic_varint_inner(c, 64, out);
+}
+
 /* ── Write-side writer ──────────────────────────────────────────── */
 
 /* Write-side cursor for codec emit. Wraps a caller-owned `uint8_t*`
@@ -452,6 +521,56 @@ static inline sce_forge_codec_status_t sce_forge_writer_write_vle_u32(sce_forge_
 
 static inline sce_forge_codec_status_t sce_forge_writer_write_vle_u64(sce_forge_writer_t *w, uint64_t v) {
     return sce_forge_writer_write_vle_inner(w, v, 64u);
+}
+
+/* Append `value` as a QUIC variable-length integer of the shortest
+ * length that holds it: one byte below 2^6, two below 2^14, four below
+ * 2^30, eight from there (RFC 9000 section 16, docs/adr/0198). The
+ * write-side counterpart of sce_forge_cursor_read_quic_varint_inner.
+ * A value past 2^62 - 1 has no encoding and is refused with
+ * SCE_FORGE_CODEC_VLE_WIDTH_OVERFLOW, writing nothing; the integer is
+ * written whole or not at all. */
+static inline sce_forge_codec_status_t sce_forge_writer_write_quic_varint_inner(sce_forge_writer_t *w, uint64_t value) {
+    if (value > SCE_FORGE_QUIC_VARINT_MAX) {
+        return SCE_FORGE_CODEC_VLE_WIDTH_OVERFLOW;
+    }
+    uint8_t buf[8];
+    size_t len;
+    uint8_t prefix;
+    if (value < (UINT64_C(1) << 6)) {
+        len = 1u;
+        prefix = 0x00u;
+    } else if (value < (UINT64_C(1) << 14)) {
+        len = 2u;
+        prefix = 0x40u;
+    } else if (value < (UINT64_C(1) << 30)) {
+        len = 4u;
+        prefix = 0x80u;
+    } else {
+        len = 8u;
+        prefix = 0xC0u;
+    }
+    for (size_t i = 0u; i < len; ++i) {
+        buf[i] = (uint8_t)(value >> (8u * (len - 1u - i)));
+    }
+    buf[0] |= prefix;
+    return sce_forge_writer_write_bytes(w, buf, len);
+}
+
+static inline sce_forge_codec_status_t sce_forge_writer_write_quic_varint_u8(sce_forge_writer_t *w, uint8_t v) {
+    return sce_forge_writer_write_quic_varint_inner(w, (uint64_t)v);
+}
+
+static inline sce_forge_codec_status_t sce_forge_writer_write_quic_varint_u16(sce_forge_writer_t *w, uint16_t v) {
+    return sce_forge_writer_write_quic_varint_inner(w, (uint64_t)v);
+}
+
+static inline sce_forge_codec_status_t sce_forge_writer_write_quic_varint_u32(sce_forge_writer_t *w, uint32_t v) {
+    return sce_forge_writer_write_quic_varint_inner(w, (uint64_t)v);
+}
+
+static inline sce_forge_codec_status_t sce_forge_writer_write_quic_varint_u64(sce_forge_writer_t *w, uint64_t v) {
+    return sce_forge_writer_write_quic_varint_inner(w, v);
 }
 
 /* Multi-byte helpers — explicit endianness, no host-byte-order

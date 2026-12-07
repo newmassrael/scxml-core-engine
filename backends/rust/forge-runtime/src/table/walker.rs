@@ -51,7 +51,7 @@ use super::rows::{
 };
 use super::{Bits, ChainTable, Gate, Source, ROW_INPUTS};
 use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, RuleScan};
-use crate::codec::{vle_len, widen_usize, CodecError, SceSink};
+use crate::codec::{quic_varint_len, vle_len, widen_usize, CodecError, SceSink, QUIC_VARINT_MAX};
 use crate::reader::SceReader;
 use crate::records::{show_entry, ChainHook, ChainSite, EntryRefused};
 
@@ -543,6 +543,14 @@ unsafe fn decode_row<'f>(
         }
         Form::ZInt { bits, into } => {
             let number = read_zint(reader, bits);
+            if let Some(scalar) = into {
+                // SAFETY: the caller's contract.
+                unsafe { store_scalar(place, scalar, number, reader) };
+            }
+            number
+        }
+        Form::QuicVarint { bits, into } => {
+            let number = read_quic_varint(reader, bits);
             if let Some(scalar) = into {
                 // SAFETY: the caller's contract.
                 unsafe { store_scalar(place, scalar, number, reader) };
@@ -1238,6 +1246,17 @@ fn read_zint(reader: &mut SceReader<'_>, bits: u8) -> u64 {
     }
 }
 
+/// A QUIC variable-length integer held to `bits`, consumed; zero and the
+/// refusal recorded where it is not one (docs/adr/0198).
+fn read_quic_varint(reader: &mut SceReader<'_>, bits: u8) -> u64 {
+    match bits {
+        8 => u64::from(reader.read_quic_varint_u8()),
+        16 => u64::from(reader.read_quic_varint_u16()),
+        32 => u64::from(reader.read_quic_varint_u32()),
+        _ => reader.read_quic_varint_u64(),
+    }
+}
+
 /// Write `number` into the scalar place `place`: an enum only where its set
 /// holds the number, and otherwise its total value, `UndeclaredEnumValue`
 /// recorded.
@@ -1448,7 +1467,11 @@ unsafe fn drop_value(table: &'static CodecTable, value: NonNull<u8>) {
                     unsafe { drop_value(body.table, offset(place, body.at)) };
                 }
             }
-            Form::Fixed { .. } | Form::Bits { .. } | Form::ZInt { .. } | Form::Run { .. } => {}
+            Form::Fixed { .. }
+            | Form::Bits { .. }
+            | Form::ZInt { .. }
+            | Form::QuicVarint { .. }
+            | Form::Run { .. } => {}
         }
     }
 }
@@ -1476,6 +1499,11 @@ impl SceSink for Tally {
 
     fn write_vle_inner(&mut self, value: u64, max_bits: u32) -> Result<(), CodecError> {
         self.0 = self.0.saturating_add(vle_len(value, max_bits));
+        Ok(())
+    }
+
+    fn write_quic_varint_inner(&mut self, value: u64) -> Result<(), CodecError> {
+        self.0 = self.0.saturating_add(quic_varint_len(value));
         Ok(())
     }
 }
@@ -1665,9 +1693,13 @@ unsafe fn own_number(form: Form, place: NonNull<u8>) -> u64 {
             | Form::ZInt {
                 into: Some(scalar), ..
             }
+            | Form::QuicVarint {
+                into: Some(scalar), ..
+            }
             | Form::Bits { into: scalar, .. } => load_scalar(place, scalar),
             Form::Fixed { into: None, .. }
             | Form::ZInt { into: None, .. }
+            | Form::QuicVarint { into: None, .. }
             | Form::Nested { .. }
             | Form::Variant { .. } => 0,
             Form::Bytes { held, .. } | Form::Text { held, .. } => {
@@ -1928,6 +1960,20 @@ unsafe fn emit_row(
                 return Err(CodecError::LengthOutOfRange);
             }
             sink.write_vle_inner(number, u32::from(bits))
+        }
+        // A number past the integer's width is a length out of range, as a
+        // ZInt's is. A number the encode derives is held to the sixty-two bits
+        // the encoding carries where it is derived (`row_number`, the row's
+        // derivation of that width), so one past them here is a value the
+        // place holds, which has no encoding (docs/adr/0198 D5).
+        Form::QuicVarint { bits, .. } => {
+            if number > most_of(u32::from(bits)) {
+                return Err(CodecError::LengthOutOfRange);
+            }
+            if number > QUIC_VARINT_MAX {
+                return Err(CodecError::VleWidthOverflow);
+            }
+            sink.write_quic_varint_inner(number)
         }
         Form::Bytes { count, bound, held } | Form::Text { count, bound, held } => {
             let string = ListPlace {

@@ -228,6 +228,37 @@ class SceCursor(private val buf: ByteArray, private var pos: Int = 0) {
 
     fun readVleU64(): Decoded<ULong> = readVleInner(64)
 
+    /// Read a `quic_varint_u<N>` field: one QUIC variable-length integer
+    /// (RFC 9000 §16, docs/adr/0198), whose first byte's two highest bits
+    /// name a length of 1, 2, 4 or 8 bytes and whose remaining bits hold the
+    /// value, most significant first, and then the value held to the field's
+    /// width. Every length is read, a longer one than the value needs
+    /// included.
+    ///
+    /// A buffer that ends inside the integer is refused as
+    /// [CodecError.NeedMoreBytes] and the cursor stays where it was; a value
+    /// past the width as [CodecError.VleWidthOverflow], the cursor past the
+    /// integer.
+    fun readQuicVarintU8(): Decoded<UByte> =
+        when (val read = readQuicVarintInner(8)) {
+            is Decoded.Ok -> Decoded.Ok(read.value.toUByte())
+            is Decoded.Refused -> read
+        }
+
+    fun readQuicVarintU16(): Decoded<UShort> =
+        when (val read = readQuicVarintInner(16)) {
+            is Decoded.Ok -> Decoded.Ok(read.value.toUShort())
+            is Decoded.Refused -> read
+        }
+
+    fun readQuicVarintU32(): Decoded<UInt> =
+        when (val read = readQuicVarintInner(32)) {
+            is Decoded.Ok -> Decoded.Ok(read.value.toUInt())
+            is Decoded.Refused -> read
+        }
+
+    fun readQuicVarintU64(): Decoded<ULong> = readQuicVarintInner(64)
+
     /// One ZInt: each of the first eight bytes carries 7 data bits in its
     /// low 7 and a continuation flag in bit 7; a ninth carries a full 8 data
     /// bits and has no flag, so bit 63 rides in its high bit and no chain is
@@ -258,7 +289,30 @@ class SceCursor(private val buf: ByteArray, private var pos: Int = 0) {
         }
         return Decoded.Ok(value)
     }
+
+    /// One QUIC integer whatever the width, then the value held to
+    /// `maxBits`: past `2^maxBits - 1` it is refused as
+    /// [CodecError.VleWidthOverflow].
+    private fun readQuicVarintInner(maxBits: Int): Decoded<ULong> {
+        if (remaining() < 1) return Decoded.Refused(CodecError.NeedMoreBytes)
+        val first = buf[pos].toInt() and 0xFF
+        val len = 1 shl (first ushr 6)
+        if (remaining() < len) return Decoded.Refused(CodecError.NeedMoreBytes)
+        var value: ULong = (first and 0x3F).toULong()
+        for (i in 1 until len) {
+            value = (value shl 8) or (buf[pos + i].toInt() and 0xFF).toULong()
+        }
+        pos += len
+        if (maxBits < 64 && (value shr maxBits) != 0uL) {
+            return Decoded.Refused(CodecError.VleWidthOverflow)
+        }
+        return Decoded.Ok(value)
+    }
 }
+
+/// The largest value a QUIC variable-length integer holds, `2^62 - 1`
+/// (RFC 9000 §16, docs/adr/0198).
+const val QUIC_VARINT_MAX: ULong = 0x3FFFFFFFFFFFFFFFuL
 
 // ── Write-side sink ──────────────────────────────────────────────
 
@@ -354,6 +408,31 @@ interface SceSink {
     fun writeVleU16(v: UShort): CodecError? = writeVleInner(v.toULong(), 16)
     fun writeVleU32(v: UInt): CodecError? = writeVleInner(v.toULong(), 32)
     fun writeVleU64(v: ULong): CodecError? = writeVleInner(v, 64)
+
+    /// Append `value` as a QUIC variable-length integer of the shortest
+    /// length that holds it: one byte below 2^6, two below 2^14, four below
+    /// 2^30, eight from there (RFC 9000 §16, docs/adr/0198). The write-side
+    /// counterpart of `SceCursor.readQuicVarintInner`. A value past
+    /// [QUIC_VARINT_MAX] has no encoding and is refused as
+    /// [CodecError.VleWidthOverflow], writing nothing; the integer is handed
+    /// to [writeBytes] whole.
+    fun writeQuicVarintInner(value: ULong): CodecError? {
+        if (value > QUIC_VARINT_MAX) return CodecError.VleWidthOverflow
+        val (len, prefix) = when {
+            value < (1uL shl 6) -> 1 to 0x00
+            value < (1uL shl 14) -> 2 to 0x40
+            value < (1uL shl 30) -> 4 to 0x80
+            else -> 8 to 0xC0
+        }
+        val bytes = ByteArray(len) { i -> (value shr (8 * (len - 1 - i))).toByte() }
+        bytes[0] = (bytes[0].toInt() or prefix).toByte()
+        return writeBytes(bytes, 0, len)
+    }
+
+    fun writeQuicVarintU8(v: UByte): CodecError? = writeQuicVarintInner(v.toULong())
+    fun writeQuicVarintU16(v: UShort): CodecError? = writeQuicVarintInner(v.toULong())
+    fun writeQuicVarintU32(v: UInt): CodecError? = writeQuicVarintInner(v.toULong())
+    fun writeQuicVarintU64(v: ULong): CodecError? = writeQuicVarintInner(v)
 }
 
 /// Growable sink backed by a caller-owned `MutableList<Byte>`. Infallible

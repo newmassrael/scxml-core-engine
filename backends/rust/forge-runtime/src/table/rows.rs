@@ -376,6 +376,15 @@ pub enum Form {
         /// Its place, if the value holds it.
         into: Option<Scalar>,
     },
+    /// A QUIC variable-length integer (RFC 9000 §16) held to `bits`, 8, 16, 32
+    /// or 64: a wider value is `VleWidthOverflow`, and a value of a 64-bit
+    /// place past sixty-two bits has no encoding (docs/adr/0198).
+    QuicVarint {
+        /// The width the integer is held to.
+        bits: u8,
+        /// Its place, if the value holds it.
+        into: Option<Scalar>,
+    },
     /// A byte string of `count` bytes within `bound` (`LengthOutOfRange`
     /// outside it), kept as `held` says.
     Bytes {
@@ -479,7 +488,9 @@ impl Form {
     pub(crate) const fn holds_place(self) -> bool {
         !matches!(
             self,
-            Form::Fixed { into: None, .. } | Form::ZInt { into: None, .. }
+            Form::Fixed { into: None, .. }
+                | Form::ZInt { into: None, .. }
+                | Form::QuicVarint { into: None, .. }
         )
     }
 
@@ -493,8 +504,13 @@ impl Form {
             | Form::ZInt {
                 into: Some(scalar), ..
             }
+            | Form::QuicVarint {
+                into: Some(scalar), ..
+            }
             | Form::Bits { into: scalar, .. } => Some(scalar_layout(scalar)),
-            Form::Fixed { into: None, .. } | Form::ZInt { into: None, .. } => None,
+            Form::Fixed { into: None, .. }
+            | Form::ZInt { into: None, .. }
+            | Form::QuicVarint { into: None, .. } => None,
             Form::Bytes { held, .. } | Form::Text { held, .. } => {
                 match held.list().layout(Layout::new::<u8>()) {
                     Some(layout) => Some(layout),
@@ -1119,7 +1135,7 @@ const fn least_bytes(form: Form) -> u64 {
     match form {
         Form::Fixed { bytes, .. } => bytes as u64,
         Form::Bits { .. } => 0,
-        Form::ZInt { .. } => 1,
+        Form::ZInt { .. } | Form::QuicVarint { .. } => 1,
         Form::Bytes { count, bound, .. }
         | Form::Text { count, bound, .. }
         | Form::Run { count, bound } => prefix_bytes(count).saturating_add(fewest(count, bound)),
@@ -1371,6 +1387,18 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
                 );
             }
         }
+        Form::QuicVarint { bits, into } => {
+            assert!(
+                matches!(bits, 8 | 16 | 32 | 64),
+                "a QUIC varint is held to 8, 16, 32 or 64 bits"
+            );
+            if let Some(scalar) = into {
+                assert!(
+                    number_place(scalar, bits_most(bits as u32)),
+                    "a QUIC varint's place holds every number of its width"
+                );
+            }
+        }
         Form::Bytes { count, bound, .. }
         | Form::Text { count, bound, .. }
         | Form::Run { count, bound } => {
@@ -1535,7 +1563,9 @@ const fn check_chain(scan: &ChainScanTable, entry: &CodecTable, held: Held) {
             && matches!(entry.rows[carrier].presence, Presence::Always)
             && matches!(
                 entry.rows[carrier].form,
-                Form::Fixed { into: Some(_), .. } | Form::ZInt { into: Some(_), .. }
+                Form::Fixed { into: Some(_), .. }
+                    | Form::ZInt { into: Some(_), .. }
+                    | Form::QuicVarint { into: Some(_), .. }
             ),
         "a chain's carrier is a number every entry holds"
     );
@@ -1669,6 +1699,7 @@ const fn check_derivation(rows: &[CodecRow], at: usize, derivation: Derivation) 
                 Form::Bits { .. }
                     | Form::Fixed { into: Some(_), .. }
                     | Form::ZInt { into: Some(_), .. }
+                    | Form::QuicVarint { into: Some(_), .. }
             ),
             "a value is derived from a field that holds a number"
         ),

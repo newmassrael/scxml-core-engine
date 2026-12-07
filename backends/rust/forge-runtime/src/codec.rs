@@ -324,7 +324,7 @@ pub use crate::table::{Bits, Carry, ChainTable, Gate, Source, Span, ROW_INPUTS};
 pub use crate::table::{FrameBytes, FrameRun, FrameSlice, FrameText, Maybe};
 // A write whose most bytes the build proves an array holds, and that array
 // (docs/adr/0065 §4, amendment of 2026-11-24), spelled from the same path.
-pub use crate::array_sink::{ArraySink, BoundedWrite, Vle};
+pub use crate::array_sink::{ArraySink, BoundedWrite, QuicVarint, Vle};
 // A list of at most its bound (docs/adr/0065 §6 R2), and bytes and text of at
 // most theirs (docs/adr/0077 §3), a byte string as the run of slices a source
 // presents it as (docs/adr/0171, decision 7), and two lists of one count
@@ -631,6 +631,36 @@ pub(crate) fn vle_answer((value, refused): (u64, Option<CodecError>)) -> Result<
     }
 }
 
+/// The most a QUIC variable-length integer holds: sixty-two bits, the two
+/// highest bits of its first byte being the length of its encoding (RFC 9000
+/// §16). A value of a 64-bit field past it has no encoding, and an encode
+/// refuses it (docs/adr/0198).
+pub const QUIC_VARINT_MAX: u64 = (1 << 62) - 1;
+
+/// The longest QUIC variable-length integer: eight bytes, the fourth of the
+/// four lengths its two-bit prefix names.
+pub(crate) const QUIC_VARINT_MAX_BYTES: usize = 8;
+
+/// The QUIC variable-length integer at the start of `bytes` and the count of
+/// bytes it takes, or `None` when `bytes` ends inside it (RFC 9000 §16): the
+/// two highest bits of the first byte name its length, one, two, four or eight
+/// bytes, and the rest of those bytes are the value, most significant first.
+///
+/// Every length is read, a longer one than the value needs included: RFC 9000
+/// asks for the shortest encoding only of a frame type, which the document
+/// that reads one states, not the integer (docs/adr/0198).
+#[inline(always)]
+fn decode_quic_varint(bytes: &[u8]) -> Option<(u64, usize)> {
+    let &first = bytes.first()?;
+    let len = 1usize << (first >> 6);
+    let encoding = bytes.get(..len)?;
+    let mut value = u64::from(first & 0x3F);
+    for &b in encoding.iter().skip(1) {
+        value = (value << 8) | u64::from(b);
+    }
+    Some((value, len))
+}
+
 /// Read-only cursor over a borrowed input slice. Decode bodies use
 /// `peek_array` to bounds-check + read fixed-offset bytes positionally
 /// (`peek_slice` where the count is known only at run time), then `advance`
@@ -778,6 +808,64 @@ impl<'a> SceCursor<'a> {
     pub fn read_vle_u64(&mut self) -> Result<u64, CodecError> {
         vle_answer(self.read_vle_inner(64))
     }
+
+    /// Read a `quic-varint` field of `max_bits` width: one QUIC
+    /// variable-length integer (RFC 9000 §16) of one, two, four or eight bytes,
+    /// whatever the width, and then the value held to the width. A longer
+    /// encoding of a value the width holds is that value; a value past
+    /// `2^max_bits - 1` is refused with `VleWidthOverflow`, as a ZInt past its
+    /// width is, and the cursor is past the integer. Where the input ends
+    /// inside the integer the answer is `NeedMoreBytes` and the cursor is at the
+    /// end of the input, as a ZInt's is (docs/adr/0198).
+    ///
+    /// The one out-of-line read of a QUIC variable-length integer of the
+    /// program, the cursor's and the frame reader's alike; the pair it answers
+    /// comes back in two registers, as [`Self::read_vle_inner`]'s does.
+    #[inline(never)]
+    pub(crate) fn read_quic_varint_inner(&mut self, max_bits: u32) -> (u64, Option<CodecError>) {
+        match decode_quic_varint(self.rest) {
+            Some((value, len)) => {
+                self.rest = self.rest.get(len..).unwrap_or_default();
+                if max_bits < u64::BITS && value >> max_bits != 0 {
+                    (0, Some(CodecError::VleWidthOverflow))
+                } else {
+                    (value, None)
+                }
+            }
+            None => {
+                self.rest = &[];
+                (0, Some(CodecError::NeedMoreBytes))
+            }
+        }
+    }
+
+    /// Read a `quic-varint` `u8` field: one to eight wire bytes whose value
+    /// is at most `u8::MAX`.
+    #[inline]
+    pub fn read_quic_varint_u8(&mut self) -> Result<u8, CodecError> {
+        vle_answer(self.read_quic_varint_inner(8)).map(|v| v as u8)
+    }
+
+    /// Read a `quic-varint` `u16` field: one to eight wire bytes whose value
+    /// is at most `u16::MAX`.
+    #[inline]
+    pub fn read_quic_varint_u16(&mut self) -> Result<u16, CodecError> {
+        vle_answer(self.read_quic_varint_inner(16)).map(|v| v as u16)
+    }
+
+    /// Read a `quic-varint` `u32` field: one to eight wire bytes whose value
+    /// is at most `u32::MAX`.
+    #[inline]
+    pub fn read_quic_varint_u32(&mut self) -> Result<u32, CodecError> {
+        vle_answer(self.read_quic_varint_inner(32)).map(|v| v as u32)
+    }
+
+    /// Read a `quic-varint` `u64` field: one to eight wire bytes, a value of at
+    /// most [`QUIC_VARINT_MAX`].
+    #[inline]
+    pub fn read_quic_varint_u64(&mut self) -> Result<u64, CodecError> {
+        vle_answer(self.read_quic_varint_inner(64))
+    }
 }
 
 // ── Write-side sink ──────────────────────────────────────────────
@@ -891,6 +979,43 @@ pub trait SceSink {
     /// Append a `vle_u64` field (1-9 wire bytes). Canonical Zenoh ZInt.
     fn write_vle_u64(&mut self, v: u64) -> Result<(), Self::Error> {
         self.write_vle_inner(v, 64)
+    }
+
+    /// Append `value` as a QUIC variable-length integer (RFC 9000 §16): the
+    /// shortest of its four lengths that holds the value, the length in the two
+    /// highest bits of the first byte, the value after them most significant
+    /// first. The write-side counterpart of `SceCursor::read_quic_varint_inner`.
+    ///
+    /// The encoding, [`quic_varint_len`] bytes, is made whole by the runtime's
+    /// one encoding of it (`codec::encode_quic_varint`, out of line) and handed
+    /// to `write_bytes` in one call, as a VLE is (docs/adr/0138, docs/adr/0198).
+    /// A value past [`QUIC_VARINT_MAX`] has no encoding: a generated encode
+    /// refuses it before it writes, so it never reaches this write, which writes
+    /// the low sixty-two bits of what it is handed.
+    fn write_quic_varint_inner(&mut self, value: u64) -> Result<(), Self::Error> {
+        let mut encoding = [0u8; QUIC_VARINT_MAX_BYTES];
+        self.write_bytes(encode_quic_varint(value, &mut encoding))
+    }
+
+    /// Append a `quic-varint` `u8` field (1-2 wire bytes).
+    fn write_quic_varint_u8(&mut self, v: u8) -> Result<(), Self::Error> {
+        self.write_quic_varint_inner(u64::from(v))
+    }
+
+    /// Append a `quic-varint` `u16` field (1-4 wire bytes).
+    fn write_quic_varint_u16(&mut self, v: u16) -> Result<(), Self::Error> {
+        self.write_quic_varint_inner(u64::from(v))
+    }
+
+    /// Append a `quic-varint` `u32` field (1-8 wire bytes).
+    fn write_quic_varint_u32(&mut self, v: u32) -> Result<(), Self::Error> {
+        self.write_quic_varint_inner(u64::from(v))
+    }
+
+    /// Append a `quic-varint` `u64` field (1-8 wire bytes) of a value of at most
+    /// [`QUIC_VARINT_MAX`], which the encode that calls it has held it to.
+    fn write_quic_varint_u64(&mut self, v: u64) -> Result<(), Self::Error> {
+        self.write_quic_varint_inner(v)
     }
 }
 
@@ -1174,6 +1299,14 @@ impl SceSink for CountSink {
         Ok(())
     }
 
+    /// The length of the QUIC variable-length integer: three comparisons, and
+    /// no encoding made (docs/adr/0198).
+    #[inline]
+    fn write_quic_varint_inner(&mut self, value: u64) -> Result<(), Self::Error> {
+        self.written += quic_varint_len(value);
+        Ok(())
+    }
+
     fn position(&self) -> usize {
         self.written
     }
@@ -1258,6 +1391,62 @@ pub const fn vle_len_u32(v: u32) -> usize {
 #[inline(always)]
 pub const fn vle_len_u64(v: u64) -> usize {
     vle_len(v, 64)
+}
+
+/// The QUIC variable-length integer of `value` (RFC 9000 §16), written into
+/// `out` and answered as the bytes it occupies there, [`quic_varint_len`] of
+/// them: the shortest length that holds the value, named by the two highest
+/// bits of the first byte, and the value in the rest, most significant first.
+///
+/// The one statement of the encoding, out of line and generic over nothing,
+/// for every sink of a program, as [`encode_vle`] is for a VLE
+/// (docs/adr/0138, docs/adr/0198). A value past [`QUIC_VARINT_MAX`] is written
+/// as its low sixty-two bits: the encode that hands one here has refused it
+/// first, so the mask drops no bit of a value that arrives.
+#[inline(never)]
+pub(crate) fn encode_quic_varint(value: u64, out: &mut [u8; QUIC_VARINT_MAX_BYTES]) -> &[u8] {
+    let len = quic_varint_len(value);
+    *out = (value & QUIC_VARINT_MAX).to_be_bytes();
+    // `len` is one, two, four or eight, so the cut is inside the array; the
+    // empty slice stands where the type admits a cut that is not.
+    let encoding = out
+        .get_mut(QUIC_VARINT_MAX_BYTES - len..)
+        .unwrap_or_default();
+    if let Some(first) = encoding.first_mut() {
+        *first |= (len.trailing_zeros() as u8) << 6;
+    }
+    encoding
+}
+
+/// `value` where a QUIC variable-length integer holds it, and `None` past
+/// [`QUIC_VARINT_MAX`]: the check a generated encode makes of a 64-bit
+/// `quic-varint` field before it writes one, the refusal its codec states
+/// (docs/adr/0065, docs/adr/0198).
+#[inline(always)]
+pub const fn quic_varint_of(value: u64) -> Option<u64> {
+    if value <= QUIC_VARINT_MAX {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+/// The bytes [`SceSink::write_quic_varint_inner`] writes for `value`: one below
+/// 2^6, two below 2^14, four below 2^30 and eight from there (RFC 9000 §16,
+/// Table 4). The length of the shortest encoding an encode writes; a decode
+/// reads every length ([`SceCursor::read_quic_varint_u64`]), so this is no
+/// bound on what a peer sends.
+#[inline(always)]
+pub const fn quic_varint_len(value: u64) -> usize {
+    if value < 1 << 6 {
+        1
+    } else if value < 1 << 14 {
+        2
+    } else if value < 1 << 30 {
+        4
+    } else {
+        QUIC_VARINT_MAX_BYTES
+    }
 }
 
 /// A codec that writes a value of type `S`: the link between a generated
@@ -2474,6 +2663,148 @@ mod tests {
         }
     }
 
+    /// The four examples of RFC 9000 Appendix A.1, each of its own length, and
+    /// the two-byte encoding of 37 the appendix gives beside its one-byte one.
+    const QUIC_VECTORS: [(&[u8], u64); 4] = [
+        (
+            &[0xC2, 0x19, 0x7C, 0x5E, 0xFF, 0x14, 0xE8, 0x8C],
+            151_288_809_941_952_652,
+        ),
+        (&[0x9D, 0x7F, 0x3E, 0x7D], 494_878_333),
+        (&[0x7B, 0xBD], 15_293),
+        (&[0x25], 37),
+    ];
+
+    #[test]
+    fn a_quic_varint_reads_and_writes_the_vectors_of_rfc_9000() {
+        for (wire, value) in QUIC_VECTORS {
+            let mut cursor = SceCursor::new(wire);
+            assert_eq!(cursor.read_quic_varint_u64(), Ok(value), "{wire:02x?}");
+            assert_eq!(cursor.remaining(), 0, "{wire:02x?}");
+            let mut out = [0u8; QUIC_VARINT_MAX_BYTES];
+            assert_eq!(encode_quic_varint(value, &mut out), wire, "{value}");
+            assert_eq!(quic_varint_len(value), wire.len(), "{value}");
+            let mut room = [0u8; QUIC_VARINT_MAX_BYTES];
+            let mut sink = SliceSink::new(&mut room);
+            sink.write_quic_varint_u64(value)
+                .expect("eight bytes hold it");
+            assert_eq!(sink.into_written(), wire, "{value}");
+            let mut counted = CountSink::new();
+            let Ok(()) = counted.write_quic_varint_u64(value);
+            assert_eq!(counted.len(), wire.len(), "{value}");
+        }
+        // A longer encoding of 37 than it needs is read as 37 at every width,
+        // and 37 is written in the one byte that is its shortest.
+        let padded = [0x40u8, 0x25];
+        assert_eq!(SceCursor::new(&padded).read_quic_varint_u8(), Ok(37));
+        assert_eq!(SceCursor::new(&padded).read_quic_varint_u16(), Ok(37));
+        assert_eq!(SceCursor::new(&padded).read_quic_varint_u32(), Ok(37));
+        assert_eq!(SceCursor::new(&padded).read_quic_varint_u64(), Ok(37));
+        let mut room = [0u8; QUIC_VARINT_MAX_BYTES];
+        let mut sink = SliceSink::new(&mut room);
+        sink.write_quic_varint_u8(37).expect("a byte holds it");
+        assert_eq!(sink.into_written(), &[0x25u8][..]);
+    }
+
+    #[test]
+    fn a_quic_varint_the_input_ends_inside_needs_more_bytes_at_every_cut() {
+        for (wire, _) in QUIC_VECTORS {
+            for cut in 0..wire.len() {
+                let bytes = &wire[..cut];
+                for bits in [8u32, 16, 32, 64] {
+                    let mut cursor = SceCursor::new(bytes);
+                    assert_eq!(
+                        vle_answer(cursor.read_quic_varint_inner(bits)),
+                        Err(CodecError::NeedMoreBytes),
+                        "{bytes:02x?} at {bits}"
+                    );
+                    assert_eq!(cursor.remaining(), 0, "{bytes:02x?} at {bits}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_quic_varint_past_its_width_is_refused_and_read_past() {
+        // The first value past each narrow width, in the shortest encoding
+        // that holds it, then a byte the read leaves.
+        let past: [(&[u8], u32); 3] = [
+            (&[0x41, 0x00, 0xAA], 8),
+            (&[0x80, 0x01, 0x00, 0x00, 0xAA], 16),
+            (&[0xC0, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xAA], 32),
+        ];
+        for (bytes, bits) in past {
+            let mut cursor = SceCursor::new(bytes);
+            let read = match bits {
+                8 => cursor.read_quic_varint_u8().map(u64::from),
+                16 => cursor.read_quic_varint_u16().map(u64::from),
+                _ => cursor.read_quic_varint_u32().map(u64::from),
+            };
+            assert_eq!(read, Err(CodecError::VleWidthOverflow), "{bytes:02x?}");
+            assert_eq!(cursor.remaining(), 1, "{bytes:02x?}");
+            // The value itself fits the next width.
+            assert!(SceCursor::new(bytes).read_quic_varint_u64().is_ok());
+        }
+        // The largest value of each width is read.
+        let widest: [(&[u8], u32, u64); 3] = [
+            (&[0x40, 0xFF], 8, 0xFF),
+            (&[0x80, 0x00, 0xFF, 0xFF], 16, 0xFFFF),
+            (
+                &[0xC0, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF],
+                32,
+                0xFFFF_FFFF,
+            ),
+        ];
+        for (bytes, bits, value) in widest {
+            let mut cursor = SceCursor::new(bytes);
+            assert_eq!(
+                vle_answer(cursor.read_quic_varint_inner(bits)),
+                Ok(value),
+                "{bytes:02x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_64_bit_quic_varint_past_62_bits_has_no_encoding() {
+        assert_eq!(QUIC_VARINT_MAX, (1u64 << 62) - 1);
+        assert_eq!(quic_varint_of(QUIC_VARINT_MAX), Some(QUIC_VARINT_MAX));
+        assert_eq!(quic_varint_of(1 << 62), None);
+        assert_eq!(quic_varint_of(u64::MAX), None);
+        // The largest value is eight bytes, every bit of them set.
+        let mut out = [0u8; QUIC_VARINT_MAX_BYTES];
+        assert_eq!(
+            encode_quic_varint(QUIC_VARINT_MAX, &mut out),
+            &[0xFF; 8][..]
+        );
+        let wire = [0xFFu8; 8];
+        assert_eq!(
+            SceCursor::new(&wire).read_quic_varint_u64(),
+            Ok(QUIC_VARINT_MAX)
+        );
+        // Each length's first and last value is written in that length.
+        for (value, len) in [
+            (0u64, 1usize),
+            (63, 1),
+            (64, 2),
+            (16_383, 2),
+            (16_384, 4),
+            (1_073_741_823, 4),
+            (1_073_741_824, 8),
+            (QUIC_VARINT_MAX, 8),
+        ] {
+            assert_eq!(quic_varint_len(value), len, "{value}");
+            let mut out = [0u8; QUIC_VARINT_MAX_BYTES];
+            let wire = encode_quic_varint(value, &mut out);
+            assert_eq!(wire.len(), len, "{value}");
+            assert_eq!(
+                SceCursor::new(wire).read_quic_varint_u64(),
+                Ok(value),
+                "{value}"
+            );
+        }
+    }
+
     #[test]
     fn a_vle_is_encoded_as_the_shortest_zint_and_every_reader_reads_it_back() {
         // Every boundary value at every width it fits: the one encoding is the
@@ -2582,6 +2913,54 @@ mod tests {
         assert!(
             body.contains("self.write_bytes(encode_vle(value, max_bits, &mut encoding))"),
             "the bounded sinks' longer VLE is one write of the one encoding:\n{body}"
+        );
+    }
+
+    #[test]
+    fn every_quic_varint_is_read_and_written_by_one_function_out_of_line() {
+        let codec = built(include_str!("codec.rs"));
+        let reader = built(include_str!("reader.rs"));
+        // The one encoding, out of line, which the provided write hands to one
+        // write, and each width is a call of the provided write
+        // (docs/adr/0138, docs/adr/0198).
+        let (attrs, _) = function(codec, "encode_quic_varint");
+        assert!(
+            attrs.contains("#[inline(never)]"),
+            "encode_quic_varint is out of line: {attrs}"
+        );
+        let sink = region(codec, "pub trait SceSink {", "\n}\n");
+        let (_, body) = function(sink, "write_quic_varint_inner");
+        assert!(
+            body.contains("self.write_bytes(encode_quic_varint(value, &mut encoding))"),
+            "the provided write is one write of the one encoding:\n{body}"
+        );
+        for width in [
+            "write_quic_varint_u8",
+            "write_quic_varint_u16",
+            "write_quic_varint_u32",
+            "write_quic_varint_u64",
+        ] {
+            let (_, body) = function(sink, width);
+            assert!(
+                body.contains("self.write_quic_varint_inner("),
+                "the provided {width} is a call of the provided write:\n{body}"
+            );
+        }
+        // The cursor's read is the one decode, out of line; the frame reader's
+        // read is a call of it.
+        let cursor = region(codec, "impl<'a> SceCursor<'a> {", "\n}\n");
+        let (attrs, body) = function(cursor, "read_quic_varint_inner");
+        assert!(
+            attrs.contains("#[inline(never)]") && body.contains("decode_quic_varint(self.rest)"),
+            "the cursor's read is the one decode, out of line:\n{attrs}\n{body}"
+        );
+        let frame = region(reader, "impl<'a> SceReader<'a> {", "\n}\n");
+        let (attrs, body) = function(frame, "read_quic_varint_inner");
+        assert!(
+            attrs.contains("#[inline(never)]")
+                && body.contains("self.place.read_quic_varint_inner(max_bits)")
+                && !body.contains("decode_quic_varint("),
+            "the reader's read calls the cursor's one read:\n{attrs}\n{body}"
         );
     }
 

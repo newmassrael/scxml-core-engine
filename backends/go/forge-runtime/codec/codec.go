@@ -225,6 +225,64 @@ func (c *SceCursor) ReadVLEU64() (uint64, error) {
 	return c.readVLEInner(64)
 }
 
+// QuicVarintMax is the largest value a QUIC variable-length integer holds,
+// 2^62 - 1 (RFC 9000 §16, docs/adr/0198).
+const QuicVarintMax uint64 = 0x3FFFFFFFFFFFFFFF
+
+// readQuicVarintInner reads a quic_varint_u<N> field of maxBits width: one
+// QUIC variable-length integer (RFC 9000 §16, docs/adr/0198), whose first
+// byte's two highest bits name a length of 1, 2, 4 or 8 bytes and whose
+// remaining bits hold the value, most significant first, and then the value
+// held to the width. Every length is read, a longer one than the value needs
+// included. An integer the buffer ends inside is ErrNeedMoreBytes and the
+// cursor stays where it was; a value past 2^maxBits - 1 is
+// ErrVLEWidthOverflow, the cursor past the integer.
+func (c *SceCursor) readQuicVarintInner(maxBits uint32) (uint64, error) {
+	if c.Remaining() < 1 {
+		return 0, ErrNeedMoreBytes
+	}
+	length := 1 << (c.buf[c.pos] >> 6)
+	if c.Remaining() < length {
+		return 0, ErrNeedMoreBytes
+	}
+	value := uint64(c.buf[c.pos] & 0x3F)
+	for i := 1; i < length; i++ {
+		value = value<<8 | uint64(c.buf[c.pos+i])
+	}
+	c.pos += length
+	if maxBits < 64 && value>>maxBits != 0 {
+		return 0, ErrVLEWidthOverflow
+	}
+	return value, nil
+}
+
+// ReadQuicVarintU8 reads a quic_varint_u8 field: a QUIC integer of 1-8 wire
+// bytes whose value is at most math.MaxUint8.
+func (c *SceCursor) ReadQuicVarintU8() (uint8, error) {
+	v, err := c.readQuicVarintInner(8)
+	return uint8(v), err
+}
+
+// ReadQuicVarintU16 reads a quic_varint_u16 field: a QUIC integer of 1-8
+// wire bytes whose value is at most math.MaxUint16.
+func (c *SceCursor) ReadQuicVarintU16() (uint16, error) {
+	v, err := c.readQuicVarintInner(16)
+	return uint16(v), err
+}
+
+// ReadQuicVarintU32 reads a quic_varint_u32 field: a QUIC integer of 1-8
+// wire bytes whose value is at most math.MaxUint32.
+func (c *SceCursor) ReadQuicVarintU32() (uint32, error) {
+	v, err := c.readQuicVarintInner(32)
+	return uint32(v), err
+}
+
+// ReadQuicVarintU64 reads a quic_varint_u64 field: a QUIC integer of 1-8
+// wire bytes, at most QuicVarintMax.
+func (c *SceCursor) ReadQuicVarintU64() (uint64, error) {
+	return c.readQuicVarintInner(64)
+}
+
 // writeVLEInner appends value to w as a base-128 VLE of maxBits payload
 // width. The write-side counterpart of (*SceCursor).readVLEInner:
 // leading bytes carry 7 data bits + a continuation flag; the final byte
@@ -255,6 +313,46 @@ func WriteVLEU32(w SceSink, v uint32) error { return writeVLEInner(w, uint64(v),
 
 // WriteVLEU64 appends a vle_u64 field (1-9 wire bytes). Canonical Zenoh ZInt.
 func WriteVLEU64(w SceSink, v uint64) error { return writeVLEInner(w, v, 64) }
+
+// writeQuicVarintInner appends value to w as a QUIC variable-length integer
+// of the shortest length that holds it: one byte below 2^6, two below 2^14,
+// four below 2^30, eight from there (RFC 9000 §16, docs/adr/0198). The
+// write-side counterpart of (*SceCursor).readQuicVarintInner. A value past
+// QuicVarintMax has no encoding and is ErrVLEWidthOverflow, writing nothing;
+// the integer is handed to the sink in one write.
+func writeQuicVarintInner(w SceSink, value uint64) error {
+	if value > QuicVarintMax {
+		return ErrVLEWidthOverflow
+	}
+	length, prefix := 8, byte(0xC0)
+	switch {
+	case value < 1<<6:
+		length, prefix = 1, 0x00
+	case value < 1<<14:
+		length, prefix = 2, 0x40
+	case value < 1<<30:
+		length, prefix = 4, 0x80
+	}
+	buf := make([]byte, length)
+	for i := 0; i < length; i++ {
+		buf[i] = byte(value >> (8 * uint(length-1-i)))
+	}
+	buf[0] |= prefix
+	return w.WriteBytes(buf)
+}
+
+// WriteQuicVarintU8 appends a quic_varint_u8 field (1-2 wire bytes).
+func WriteQuicVarintU8(w SceSink, v uint8) error { return writeQuicVarintInner(w, uint64(v)) }
+
+// WriteQuicVarintU16 appends a quic_varint_u16 field (1-4 wire bytes).
+func WriteQuicVarintU16(w SceSink, v uint16) error { return writeQuicVarintInner(w, uint64(v)) }
+
+// WriteQuicVarintU32 appends a quic_varint_u32 field (1-8 wire bytes).
+func WriteQuicVarintU32(w SceSink, v uint32) error { return writeQuicVarintInner(w, uint64(v)) }
+
+// WriteQuicVarintU64 appends a quic_varint_u64 field (1-8 wire bytes), and
+// refuses a value past QuicVarintMax with ErrVLEWidthOverflow.
+func WriteQuicVarintU64(w SceSink, v uint64) error { return writeQuicVarintInner(w, v) }
 
 // ── Write-side sink ──────────────────────────────────────────────
 

@@ -225,6 +225,34 @@ public struct SceCursor: Sendable {
     /// the width of the field that reads it.
     static let zintFlaggedBytes = 8
 
+    /// A QUIC variable-length integer of type `T` at the cursor, which moves past it (RFC 9000 §16,
+    /// docs/adr/0198): the two highest bits of the first byte name a length of 1, 2, 4 or 8 bytes,
+    /// and the remaining bits of those bytes hold the value, most significant first. Every length is
+    /// read, a longer one than the value needs included, and `T` bounds the value: a value past
+    /// `T.max` answers `vleWidthOverflow`. An integer the input ends inside answers
+    /// `needMoreBytes`. Either refusal leaves the cursor where it was.
+    public mutating func readQuicVarint<T: FixedWidthInteger & UnsignedInteger>(
+        _ type: T.Type
+    ) throws(CodecError) -> T {
+        guard remaining >= 1 else {
+            throw .needMoreBytes
+        }
+        let first = buffer[position]
+        let length = 1 << Int(first >> 6)
+        guard remaining >= length else {
+            throw .needMoreBytes
+        }
+        var value = UInt64(first & 0x3F)
+        for index in 1..<length {
+            value = (value << 8) | UInt64(buffer[position + index])
+        }
+        guard T.bitWidth >= 64 || value >> UInt64(T.bitWidth) == 0 else {
+            throw .vleWidthOverflow
+        }
+        position += length
+        return T(truncatingIfNeeded: value)
+    }
+
     /// The integer of type `T` that starts `offset` bytes after the cursor, read without moving it.
     /// A signed type is the two's-complement reading of the same bytes.
     public func peekInteger<T: FixedWidthInteger>(
@@ -339,6 +367,38 @@ public func appendVle<T: FixedWidthInteger & UnsignedInteger>(
         written += 1
     }
     buffer.append(UInt8(truncatingIfNeeded: rest))
+}
+
+/// The largest value a QUIC variable-length integer holds, `2^62 - 1` (RFC 9000 §16,
+/// docs/adr/0198).
+public let quicVarintMax: UInt64 = 0x3FFF_FFFF_FFFF_FFFF
+
+/// Appends `value` to `buffer` as a QUIC variable-length integer of the shortest length that holds
+/// it: the counterpart of `SceCursor.readQuicVarint`. One byte below 2^6, two below 2^14, four below
+/// 2^30 and eight from there (RFC 9000 §16, docs/adr/0198). A value past `quicVarintMax`, which only
+/// a 64-bit `T` holds, has no encoding: it answers `vleWidthOverflow` and nothing is appended.
+public func appendQuicVarint<T: FixedWidthInteger & UnsignedInteger>(
+    _ value: T, to buffer: inout [UInt8]
+) throws(CodecError) {
+    let held = UInt64(truncatingIfNeeded: value)
+    guard held <= quicVarintMax else {
+        throw .vleWidthOverflow
+    }
+    let length: Int
+    let prefix: UInt8
+    if held < 1 << 6 {
+        (length, prefix) = (1, 0x00)
+    } else if held < 1 << 14 {
+        (length, prefix) = (2, 0x40)
+    } else if held < 1 << 30 {
+        (length, prefix) = (4, 0x80)
+    } else {
+        (length, prefix) = (8, 0xC0)
+    }
+    for index in 0..<length {
+        let byte = UInt8(truncatingIfNeeded: held >> UInt64(8 * (length - 1 - index)))
+        buffer.append(index == 0 ? byte | prefix : byte)
+    }
 }
 
 /// An entry's identifier as the unsigned 64-bit value a chain compares, whatever type the property it
