@@ -21,6 +21,11 @@
 #   the field of a record taken whole from a payload is not the buffer of its bound;
 #   a character written as itself is a byte of its UTF-8.
 #
+# The replay writes a byte above 0x7F as the UTF-8 of its character, as a JSON writer does
+# (backends/c/tests/integration/scenario_bytes.h), so the machine's reader is handed `C3 BF`
+# for the byte 0xFF and not only an escape, and a reader that took that spelling a byte of
+# its UTF-8 at a time would hold a byte string twice as long.
+#
 # The reader's text, each way it can be spelled, is held by `c11_unit_payload_bytes`
 # (`a_c11_payload_bytes_are_read_as_latin1_text_ctest.cases`).
 #
@@ -29,7 +34,7 @@
 
 mutation_ctest --test-dir build -R '^c11_integration_static_scalars$'
 mutation_targets sce-build/src/forge/static_lowering.rs backends/c/runtime/include/sce/event_payload.h
-mutation_oracles backends/c/tests/integration/test_static_scalars.c sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_bytes.json
+mutation_oracles backends/c/tests/integration/test_static_scalars.c backends/c/tests/integration/scenario_bytes.h sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_bytes.json
 
 mutation_case "a record taken whole from a payload is not held to its bytes field's bound" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
