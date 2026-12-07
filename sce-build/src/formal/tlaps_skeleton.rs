@@ -113,7 +113,8 @@ pub const WRITTEN_OUT: usize = 1000;
 ///   tuple or a record written out, a set of records, and a function or an
 ///   operator by `CASE` on one key of a string or a number a row ([`Form`]).
 ///   It is cited by its shape, and by each row whose key what the proof reads
-///   holds, so a proof reads the rows it reads and never the whole table;
+///   holds, so a proof reads the rows it reads and never the whole table; a set
+///   of records, a type, has no rows and is cited by its definition;
 /// - a definition written out in more than [`WRITTEN_OUT`] words, cited by the
 ///   lemma of its definition. Where a definition is that long for what it
 ///   reads, the definition it reads that shortens it most is closed first, so
@@ -871,9 +872,9 @@ enum Form {
     Tuple(Vec<Piece>),
     /// `[f1 |-> e1, ..]`: each field and its value.
     Record(Vec<(String, Piece)>),
-    /// `[f1 : S1, ..]`: each field and the set of its values, each on its
-    /// line.
-    Records(Vec<(String, Piece)>),
+    /// `[f1 : S1, ..]`, each set of values on one line: a type, which a
+    /// proof reads whole and so cites by its definition.
+    Records,
     /// `[x \in S |-> CASE x = k1 -> e1 [] ..]`, a function over the domain `S`
     /// whose rows do not read `x`, or `Op(.., x, ..) == CASE x = k1 -> e1 [] ..`:
     /// the name its key is, its domain, each row by its key (a string or a
@@ -1161,7 +1162,7 @@ impl Form {
         fields
             .iter()
             .all(|(_, set)| !set.lines)
-            .then_some(Self::Records(fields))
+            .then_some(Self::Records)
     }
 
     /// The lemmas of the table `body` defines, each by its name, its text, its
@@ -1199,12 +1200,15 @@ impl Form {
                 out
             }
             Self::Tuple(rows) => {
-                let own: Vec<String> = (1..=rows.len())
-                    .map(|index| format!("{name}[{index}]"))
-                    .collect();
+                let some = fresh(rows.len(), taken);
                 let mut out = vec![(
                     shape.clone(),
-                    lemma(&shape, "", &format!("{name} = <<{}>>", own.join(", ")), by),
+                    lemma(
+                        &shape,
+                        "",
+                        &format!("\\E {} : {name} = <<{}>>", some.join(", "), some.join(", ")),
+                        by,
+                    ),
                     Key::Always,
                     false,
                 )];
@@ -1225,13 +1229,20 @@ impl Form {
                 out
             }
             Self::Record(fields) => {
+                let some = fresh(fields.len(), taken);
                 let own: Vec<String> = fields
                     .iter()
-                    .map(|(field, _)| format!("{field} |-> {name}.{field}"))
+                    .zip(&some)
+                    .map(|((field, _), value)| format!("{field} |-> {value}"))
                     .collect();
                 let mut out = vec![(
                     shape.clone(),
-                    lemma(&shape, "", &format!("{name} = [{}]", own.join(", ")), by),
+                    lemma(
+                        &shape,
+                        "",
+                        &format!("\\E {} : {name} = [{}]", some.join(", "), own.join(", ")),
+                        by,
+                    ),
                     Key::Always,
                     false,
                 )];
@@ -1250,29 +1261,10 @@ impl Form {
                 }
                 out
             }
-            Self::Records(fields) => {
-                let mut member = "r".to_string();
-                while taken.contains(&member) {
-                    member.push('_');
-                }
-                let own: Vec<String> = fields
-                    .iter()
-                    .map(|(field, _)| format!("{field} |-> {member}.{field}"))
-                    .collect();
-                let typed: String = fields
-                    .iter()
-                    .map(|(field, set)| format!(" /\\ {member}.{field} \\in ({})", set.text))
-                    .collect();
-                let formula = format!(
-                    "{member} \\in {name} <=> ({member} = [{}]{typed})",
-                    own.join(", ")
-                );
-                vec![(
-                    shape.clone(),
-                    lemma(&shape, &member, &formula, by),
-                    Key::Always,
-                    true,
-                )]
+            Self::Records => {
+                let defined = format!("{name}Def");
+                let text = defining(&defined, body, boolean);
+                vec![(defined, text, Key::Always, true)]
             }
             Self::Table {
                 by: key,
@@ -1459,6 +1451,16 @@ fn related(lhs: &str, op: &str, value: &Piece) -> String {
     } else {
         format!("{lhs} {op} ({})", value.text)
     }
+}
+
+/// `count` names a lemma binds, `r1` to `r<count>` with `_` after the `r`
+/// until none of them is among `taken`, the names the modules give.
+fn fresh(count: usize, taken: &BTreeSet<String>) -> Vec<String> {
+    let mut prefix = "r".to_string();
+    while (1..=count).any(|at| taken.contains(&format!("{prefix}{at}"))) {
+        prefix.push('_');
+    }
+    (1..=count).map(|at| format!("{prefix}{at}")).collect()
 }
 
 /// The lemma `name` that states `formula`, for every value of the names
@@ -1953,10 +1955,10 @@ impl<'a> Printer<'a> {
         if !lemmas.is_empty() {
             out.push_str(&format!(
                 "\n\\* Each definition a proof leaves closed, by the lemmas that state it\n\
-                 \\* (docs/adr/0179): a stage of an operator, and a definition written out\n\
-                 \\* in more than {WRITTEN_OUT} words, by its definition; a table written out in\n\
-                 \\* the module, by its shape and by each row a proof reads by its key. A\n\
-                 \\* proof cites them in place of opening the definition.\n"
+                 \\* (docs/adr/0179): a stage of an operator, a set of records and a\n\
+                 \\* definition written out in more than {WRITTEN_OUT} words, by its definition;\n\
+                 \\* a table written out in the module, by its shape and by each row a proof\n\
+                 \\* reads by its key. A proof cites them in place of opening the definition.\n"
             ));
             for lemma in lemmas {
                 out.push('\n');
@@ -2936,11 +2938,13 @@ mod tests {
 
     /// docs/adr/0179, "Amended 2026-12-07": a table written out in the module
     /// is never opened by a proof; the base states its shape and each of its
-    /// rows as lemmas proved by its definition, and a cell cites the shape of
-    /// each table it reaches and each row whose key what it reads holds. Turns
-    /// red if a cell opens a table (the whole table again in each obligation),
-    /// cites a row it does not read or misses one it does, or a lemma of a
-    /// table states another row, shape or key.
+    /// rows as lemmas proved by its definition (a set of records, a type, by its
+    /// definition), and a cell cites the shape of each table it reaches and each
+    /// row whose key what it reads holds. Turns red if a cell opens a table (the
+    /// whole table again in each obligation), cites a row it does not read or
+    /// misses one it does, a lemma of a table states another row, shape or key,
+    /// or a shape names its table on the right of its equation, where a back end
+    /// that rewrites by its hypotheses rewrites the table without end.
     #[test]
     fn a_table_is_never_opened_and_a_proof_reads_the_rows_it_reads() {
         let theorem = theorem_of("TableProof", &["Step", "Hold"]);
@@ -2976,7 +2980,7 @@ mod tests {
             .expect("the step of Hold");
         assert!(
             hold.contains(
-                "<1>1. TypeOK'\n  BY KeysShape, StartShape, StartRow1, StartRow2, CellShape DEF Hold, TypeOK\n"
+                "<1>1. TypeOK'\n  BY KeysShape, StartShape, StartRow1, StartRow2, CellDef DEF Hold, TypeOK\n"
             ),
             "{hold}"
         );
@@ -2988,12 +2992,12 @@ mod tests {
         let base = skeleton.text("TableProofBase").expect("the base");
         for lemma in [
             "LEMMA KeysShape ==\n        Keys \\subseteq {\"a\", \"b\"}\n  BY DEF Keys\n",
-            "LEMMA RowsShape ==\n        Rows = <<Rows[1], Rows[2]>>\n  BY DEF Rows\n",
+            "LEMMA RowsShape ==\n        \\E r1, r2 : Rows = <<r1, r2>>\n  BY DEF Rows\n",
             "LEMMA RowsRow2 ==\n        Rows[2] = (Row(2, 20))\n  BY DEF Rows\n",
-            "LEMMA StartShape ==\n        Start = [at |-> Start.at, seen |-> Start.seen]\n  BY DEF Start\n",
+            "LEMMA StartShape ==\n        \\E r1, r2 : Start = [at |-> r1, seen |-> r2]\n  BY DEF Start\n",
             "LEMMA StartRow1 ==\n        Start.at = (0)\n  BY DEF Start\n",
             "LEMMA StartRow2 ==\n        Start.seen = ({})\n  BY DEF Start\n",
-            "LEMMA CellShape ==\n    \\A r :\n        r \\in Cell <=> (r = [at |-> r.at, seen |-> r.seen] /\\ r.at \\in (Nat) /\\ r.seen \\in (SUBSET Keys))\n  BY DEF Cell\n",
+            "LEMMA CellDef ==\n        Cell = (\n        [at : Nat, seen : SUBSET Keys]\n        )\n  BY DEF Cell\n",
             "LEMMA PickRow1 ==\n    \\A k :\n        k = \"a\" => Pick(k) = (1)\n  BY DEF Pick\n",
             "LEMMA PickOther ==\n    \\A k :\n        k \\notin {\"a\", \"b\"} => Pick(k) = (0)\n  BY DEF Pick\n",
         ] {
@@ -3001,6 +3005,15 @@ mod tests {
         }
         for uncited in ["KeysRow1", "RowsRow1", "PickRow2"] {
             assert!(!base.contains(uncited), "{uncited} in\n{base}");
+        }
+        for (table, shape) in [("Rows", "RowsShape"), ("Start", "StartShape")] {
+            let stated = base
+                .split(&format!("LEMMA {shape} ==\n"))
+                .nth(1)
+                .and_then(|rest| rest.lines().next())
+                .expect("the shape");
+            let (_, right) = stated.split_once(" = ").expect("an equation");
+            assert!(!right.contains(table), "{stated}");
         }
     }
 
