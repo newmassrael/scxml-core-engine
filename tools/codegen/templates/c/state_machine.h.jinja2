@@ -176,6 +176,15 @@
    it imports, and the dialers a host registers for them. */
 #include "sce/link_table.h"
 {% endif %}
+{% if link_coupling %}
+
+/* docs/adr/0111, D2: the header of each link whose rows raise events, whose
+   pump hands this machine the values it decoded, by the sibling convention
+   every import uses. */
+{% for k in link_coupling.kinds %}
+{{ k.include }}
+{% endfor %}
+{% endif %}
 
 /* docs/adr/0045: `sce_start_refusal_t`, what `_init_with_session_id` answers,
    and the rule an id a host gives is judged by. Included on every machine:
@@ -1343,6 +1352,20 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
     /* docs/adr/0124, D2: what `_process_<event>_with` lends, from its call until
        its event is taken; `_PAYLOAD_NONE` outside such a call. */
     {{ event_data_type }} lend;
+{% endif %}
+{% if link_coupling %}
+    /* docs/adr/0111, D2: where `_receive_<link>` makes the record of the event a
+       row of a link raised, of what the link's pump handed on, which it lends
+       to the call that processes the event (docs/adr/0124, D2): the machine's
+       own storage, never a stack's, as every buffer of an event's size is
+       (docs/adr/0086, section 8.5 (d)). */
+    union {
+{% for k in link_coupling.kinds %}
+{% for row in k.rows %}
+        {{ row.payload }} {{ row.member }};
+{% endfor %}
+{% endfor %}
+    } received;
 {% endif %}
 {{ event_payload_lift_storage }}
 {% endif %}
@@ -2901,6 +2924,28 @@ void {{ csym_prefix }}{{ model.name }}_raise_external({{ csym_prefix }}{{ model.
    the per-event payload struct and calls the matching entry; everything
    inside is SCE (zenoh/keyexpr never enters). */
 {{ event_payload_entry_decls }}
+{% if link_coupling %}
+{% for k in link_coupling.kinds %}
+/* docs/adr/0111, D2: the event a row of an instance of the link `{{ k.alias }}`
+   raised, handed on by the instance's pump (`{{ k.received }}`) with the
+   framer's value `header`, processed now. `instance` is the handle of the
+   instance, which the host opened or a dial completed. The event's record is
+   made of what the pump handed on in this machine's own storage and lent to
+   the call that processes it (docs/adr/0124, D2): a text and a byte string
+   are copied into the record's buffer of their bound, and nothing of the
+   pump's is kept once the call returns. An event of an instance the link's
+   table no longer holds when the machine takes it is discarded. Returns
+   false, and processes nothing, for a NULL `received` or `header`, for a
+   call made while another lends, for a machine that is not running, and for
+   a value that does not fit the record its event carries: a text past its
+   bound or holding a NUL, a byte string past its bound, a list past its bound.
+   Call it from the pump's `inject`, with the handle the instance was opened
+   under. */
+bool {{ csym_prefix }}{{ model.name }}_receive_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t instance,
+                                  const {{ k.received }} *received, const {{ k.framer }} *header);
+
+{% endfor %}
+{% endif %}
 {% endif %}
 
 /* §scxml-3.12.1: the event an event that arrives BY NAME is delivered as — the

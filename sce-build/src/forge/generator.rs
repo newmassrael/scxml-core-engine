@@ -7727,6 +7727,15 @@ pub(crate) fn c11_payload_struct(name: &str, event: &str) -> String {
     format!("{name}_{}_payload_t", c11_event_token(event).to_lowercase())
 }
 
+/// The name of the function by which a C11 machine `sm` (its symbol, the
+/// suite prefix included) processes `event`, which a row of a link it imports
+/// raises, with the record its coupling made lent for the call (docs/adr/0111,
+/// D2; docs/adr/0124, D2): a function of the machine's source alone, which the
+/// link's `_receive_` calls.
+pub(crate) fn c11_row_lend(sm: &str, event: &str) -> String {
+    format!("{sm}_lend_{}", c11_event_token(event).to_lowercase())
+}
+
 /// Where a C11 machine holds the data of the event being processed, which every
 /// guard, act and transition content reads it through (docs/adr/0124, D1): a
 /// `<name>_event_data_t`, the tag of its event and a pointer to that event's
@@ -8456,6 +8465,81 @@ return false;\n    }}\n",
     }
 }
 
+/// The lend of the data of one event of a C11 machine to the call that
+/// processes it (docs/adr/0124, D2), as [`build_c11_event_payload`] writes it:
+/// the names its body is written of.
+struct C11Lend<'a> {
+    sm: &'a str,
+    sm_upper: &'a str,
+    name_upper: &'a str,
+    struct_name: &'a str,
+    event_const: &'a str,
+    tag_const: &'a str,
+    member: &'a str,
+    wire_fn: &'a str,
+    /// The machine's own readers read the data as JSON too.
+    wire_read: bool,
+}
+
+impl C11Lend<'_> {
+    /// The definition of the function `head` opens (its specifiers and name),
+    /// which queues the event marked as the one lent to, its JSON with it where
+    /// the machine's own readers or its run trace read it, holds the lend, runs
+    /// the machine and closes the window.
+    fn def(&self, head: &str) -> String {
+        let Self {
+            sm,
+            sm_upper,
+            name_upper,
+            struct_name,
+            event_const,
+            tag_const,
+            member,
+            wire_fn,
+            wire_read,
+        } = *self;
+        // The JSON of the lent data, for a machine whose own readers keep a copy
+        // of it, and for the run trace, which says the data of an event as its
+        // text (docs/adr/0156, D17): queued with the event, as the inject seam
+        // queues it.
+        let queue_wired = format!(
+            "    {{\n        \
+/* sce-scratch-activity: seam */\n        \
+if (!{wire_fn}(payload, sm->scratch.seam, sizeof(sm->scratch.seam))) {{\n            \
+return false;\n        }}\n        \
+evt.data = sm->scratch.seam;\n        \
+{sm}_raise_external(sm, &evt);\n    }}\n"
+        );
+        let queue = if wire_read {
+            queue_wired
+        } else {
+            format!(
+                "#if {sm_upper}_TRACE_PORT\n{queue_wired}#else\n    \
+{sm}_raise_external(sm, &evt);\n#endif\n"
+            )
+        };
+        format!(
+            "{head}({sm}_t *sm, const {struct_name} *payload) {{\n    \
+if (payload == NULL || sm->lend.tag != {name_upper}_PAYLOAD_NONE) {{\n        \
+return false;\n    }}\n    \
+if (!sm->is_running) {{\n        \
+note_unseen_event(sm, {event_const});\n        \
+return false;\n    }}\n    \
+{sm}_event_with_meta_t evt = {{0}};\n    \
+evt.event = {event_const};\n    \
+/* Queued as the event a call lends its data to: the pop loop hands it the\n       \
+lend in place of a payload of its own. */\n    \
+evt.payload.tag = {name_upper}_PAYLOAD_LENT;\n\
+{queue}    \
+sm->lend.tag = {tag_const};\n    \
+sm->lend.as.{member} = payload;\n    \
+{sm}_step(sm);\n    \
+{sm}_close_lend(sm);\n    \
+return true;\n}}\n\n"
+        )
+    }
+}
+
 /// Build the [`C11EventPayload`] for `model`. See
 /// [`build_rust_event_payload`] for the shared design; this emits the C11
 /// tagged-union form. `model.name` is the C identifier stem (already
@@ -8793,6 +8877,42 @@ SCE_SM_FN static bool {wire_fn}(const {struct_name} *payload, char *out, size_t 
         if model.host_handle_ended_by(event).is_some() {
             continue;
         }
+        // The lend of the event's data to the call that processes it
+        // (docs/adr/0124, D2): the event queued marked as the one lent to, its
+        // JSON queued with it where the machine's own readers or its run trace
+        // read it, the machine run and the window closed.
+        let lend = C11Lend {
+            sm: &sm,
+            sm_upper: &sm_upper,
+            name_upper: &name_upper,
+            struct_name: &struct_name,
+            event_const: &event_const,
+            tag_const: &tag_const,
+            member: &member,
+            wire_fn: &wire_fn,
+            wire_read,
+        };
+        // A row of a link the machine imports has no inject seam either: the
+        // link's pump raises it, and the machine's coupling makes its record of
+        // what the pump hands on and lends it to the call that processes it
+        // (docs/adr/0111, D2).
+        if model
+            .link_kinds
+            .iter()
+            .any(|kind| kind.rows.iter().any(|row| row == event))
+        {
+            lends = true;
+            entry_defs.push_str(&format!(
+                "/* docs/adr/0111, D2: `{event}`, which a row of a link this machine imports\n   \
+raises, processed now with `payload`, its record, lent for this call alone\n   \
+(docs/adr/0124, D2), as the link's `_receive_` makes it. */\n{}",
+                lend.def(&format!(
+                    "SCE_SM_FN static bool {}",
+                    c11_row_lend(&sm, event)
+                ))
+            ));
+            continue;
+        }
         // Nor an event of a link's table, which the table posts, once, for an
         // instance it minted or closed (docs/adr/0111, D1).
         if model.is_link_table_event(event) {
@@ -8868,45 +8988,7 @@ bool {lend_fn}({sm}_t *sm, const {struct_name} *payload);\n\n",
                 ""
             }
         ));
-        // The JSON of the lent data, for a machine whose own readers keep a copy
-        // of it, and for the run trace, which says the data of an event as its
-        // text (docs/adr/0156, D17): queued with the event, as the inject seam
-        // queues it.
-        let queue_wired = format!(
-            "    {{\n        \
-/* sce-scratch-activity: seam */\n        \
-if (!{wire_fn}(payload, sm->scratch.seam, sizeof(sm->scratch.seam))) {{\n            \
-return false;\n        }}\n        \
-evt.data = sm->scratch.seam;\n        \
-{sm}_raise_external(sm, &evt);\n    }}\n"
-        );
-        let queue = if wire_read {
-            queue_wired
-        } else {
-            format!(
-                "#if {sm_upper}_TRACE_PORT\n{queue_wired}#else\n    \
-{sm}_raise_external(sm, &evt);\n#endif\n"
-            )
-        };
-        entry_defs.push_str(&format!(
-            "SCE_SM_FN bool {lend_fn}({sm}_t *sm, const {struct_name} *payload) {{\n    \
-if (payload == NULL || sm->lend.tag != {name_upper}_PAYLOAD_NONE) {{\n        \
-return false;\n    }}\n    \
-if (!sm->is_running) {{\n        \
-note_unseen_event(sm, {event_const});\n        \
-return false;\n    }}\n    \
-{sm}_event_with_meta_t evt = {{0}};\n    \
-evt.event = {event_const};\n    \
-/* Queued as the event a call lends its data to: the pop loop hands it the\n       \
-lend in place of a payload of its own. */\n    \
-evt.payload.tag = {name_upper}_PAYLOAD_LENT;\n\
-{queue}    \
-sm->lend.tag = {tag_const};\n    \
-sm->lend.as.{member} = payload;\n    \
-{sm}_step(sm);\n    \
-{sm}_close_lend(sm);\n    \
-return true;\n}}\n\n"
-        ));
+        entry_defs.push_str(&lend.def(&format!("SCE_SM_FN bool {lend_fn}")));
     }
     if lends {
         tag_lines.push_str(&format!(

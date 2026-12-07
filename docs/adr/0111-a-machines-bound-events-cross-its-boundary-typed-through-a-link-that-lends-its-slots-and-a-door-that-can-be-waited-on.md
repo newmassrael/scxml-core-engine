@@ -1359,3 +1359,40 @@ recorded here, and D6 and that amendment are read with them.
   `sce-forge-runtime` with no feature, denies every warning, and its `cargo test` runs the rows.
 - **What each backend writes for a row** is stated in the synthesis RFC's "Test-vector integration"
   (docs/spec/synth/rfc-sce-protocol-synthesis.md), which said before that a row was checked at compile time.
+
+## Amendment, 2026-12-08: the receive coupling, in C11
+
+The receive coupling is written in C11, under the drive. Writing it decided what the C11 lane left open. Each decision
+is recorded here.
+
+- **The coupling is one function per link.** `<machine>_receive_<link>(sm, instance, received, header)`, for each link
+  the document imports whose rows raise events, `<link>` the alias as a C identifier. The pump's `inject` calls it
+  with the handle the instance was opened under, and the event is processed within that call. The machine's header
+  includes the link's header by the sibling convention every import uses (`#include "<document>.h"`), and names its
+  `_received_t` and its framer's `_t`.
+- **The record is made in the machine's own storage and lent.** A C machine keeps no buffer of an event's size on a
+  stack (ADR 0086, section 8.5 (d)), so the record of each row's event is made in a member of the machine,
+  `received`, a union of one record per row's event, and lent by pointer to the call that processes the event
+  through the C11 lend of ADR 0124 (amendment of 2026-12-08): the event queued marked as the one lent to, the window
+  closed when the call returns. The lend of a row's event is a function of the machine's source alone
+  (`<machine>_lend_<event>`): a host reaches a row's event only through its link's coupling, as it reaches no row
+  through an inject seam.
+- **A text and a byte string are copied into the record's buffers of their bound.** Every reader of a C machine's text
+  reads a buffer that ends in a NUL (`sce_static_string_<N>_t`), and the codec's text in the slot ends in none, so a
+  borrowed form would need a reader of its own for every place a text is read. The copy is bounded by the record's
+  type, which is the codec's bound, and allocates nothing. A text that holds a NUL is refused: a text that ends in a
+  NUL cannot hold one. This is where the C11 lane differs from Rust's, which lends a row's text borrowed from the slot.
+- **What the coupling makes.** A number and a truth value are copied, a text and a byte string as above, a record
+  field by field, an optional number, text or byte string where it is present, and a list of records entry by entry.
+  An optional record is refused where the coupling is written, by name: the C11 codec does not hold an embedded
+  record in an optional value. A value that does not fit its record (a text past its bound or holding a NUL, a byte
+  string or a list past its bound) processes nothing, and the call answers false; so does a call while another
+  lends, and one to a machine that is not running.
+- **The handle is held to the table where the event is taken.** The machine asks, where it takes an external event
+  its door admitted, whether the link's table still holds the instance the record names (`sce_link_holds`). An
+  event of an instance closed since it was handed on is discarded, as a delivery its door refused is, and counted
+  among the discarded external events, as in Rust.
+- **What remains of the C11 coupling**: the post off the drive. The C11 inbox writes an input in its slot through a
+  writer that cannot fail (`sce_inbox_post_with`), and a row's record can fail to be made, so the post waits on a
+  writer that can give its slot back. Then, before the rest of step 5's order, the refusal record crossing into the
+  machine as `sce:std/link/refusal.scxml`.
