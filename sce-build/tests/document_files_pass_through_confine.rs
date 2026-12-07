@@ -440,6 +440,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         Why::Operator,
         &[
             ("load_deploy_config", 1),
+            // The deployment `--deploy` names, looked at for whether a machine of it holds
+            // strict identifiers before the reader that takes it for what it says reads it.
+            ("identifiers_of", 1),
             ("cmd_read_metadata", 1),
             ("cmd_manifest", 1),
             ("read_review_input", 1),
