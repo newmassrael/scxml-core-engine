@@ -380,11 +380,6 @@ fn table_answers(entries: &[String], children: &[String]) -> String {
                  return Some(set);\n        \
              }}\n"
         ));
-        refusals.push_str(&format!(
-            "        if <Self as {c}>::table_refused(self, {entry}, {site}, {refused}) {{\n            \
-                 return true;\n        \
-             }}\n"
-        ));
         admits.push_str(&format!(
             "        if let Some(admits) = <Self as {c}>::table_admits(self, {entry}) {{\n            \
                  return Some(admits);\n        \
@@ -396,6 +391,18 @@ fn table_answers(entries: &[String], children: &[String]) -> String {
              }}\n"
         ));
     }
+    // An entry of no own chain's type is handed to each hook trait of
+    // `children` in turn until one takes it: one expression of their
+    // answers, false where there are none.
+    let handed = if children.is_empty() {
+        "false".to_string()
+    } else {
+        children
+            .iter()
+            .map(|c| format!("<Self as {c}>::table_refused(self, {entry}, {site}, {refused})"))
+            .collect::<Vec<_>>()
+            .join("\n            || ")
+    };
     format!(
         "    /// Whether the `ChainHook` of the type of `entry`, an entry the view's table\n    \
              /// reads, judges the entries of a chain by what it admits; `None` for an entry\n    \
@@ -440,7 +447,7 @@ fn table_answers(entries: &[String], children: &[String]) -> String {
                  {site}: {RUNTIME_CODEC}::ChainSite,\n        \
                  {refused}: {RUNTIME_CODEC}::RefusedEntry,\n    \
              ) -> bool {{\n\
-         {refusals}        false\n    \
+         {refusals}        {handed}\n    \
              }}\n"
     )
 }
@@ -2501,7 +2508,7 @@ mod tests {
             format!(
                 "if let Some(set) = <Self as {child}>::table_admission(self, entry, site) {{"
             ),
-            format!("if <Self as {child}>::table_refused(self, entry, site, refused) {{"),
+            format!("        <Self as {child}>::table_refused(self, entry, site, refused)\n    }}"),
             format!(
                 "impl<'f, H: ?Sized + CodecChainAdmitHook<'f>> {RUNTIME_TABLE}::TableHook<'f> for CodecChainAdmitTableHook<'_, H> {{"
             ),
@@ -2527,6 +2534,20 @@ mod tests {
         );
         assert!(!printed.contains("TableType"), "{printed}");
         assert!(!printed.contains("as_view::<"), "{printed}");
+        // The answer of the hook traits the read hands its hook to is the
+        // method's last expression, never a branch that returns true.
+        for item in [&tabled, &printed] {
+            assert!(
+                !item.contains("table_refused(self, entry, site, refused) {"),
+                "{item}"
+            );
+        }
+        assert!(
+            printed.contains(&format!(
+                "        <Self as {child}>::table_refused(self, entry, site, refused)\n    }}"
+            )),
+            "{printed}"
+        );
     }
 
     /// A use line is kept where the unit's code names what it brings in, and
