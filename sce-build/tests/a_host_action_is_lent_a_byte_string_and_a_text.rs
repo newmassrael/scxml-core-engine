@@ -205,3 +205,22 @@ fn c11_hands_a_byte_string_as_the_pointer_and_length_of_its_view() {
         "no byte string is held as a bare pointer, whose length would be lost:\n{c}"
     );
 }
+
+/// C11: a payload's byte string is read as the view of its array and its length,
+/// so the call holds that view as it is and does not wrap it in a second one.
+#[test]
+fn c11_hands_a_payload_byte_string_on_as_the_view_it_is_read_as() {
+    let c = generated("c11");
+    let payload = "sm->pending_payload.as.framed_taken";
+    let held = format!(
+        "sce_forge_bytes_view_t sce_arg1 = (sce_forge_bytes_view_t){{ {payload}.frame, {payload}.frame_len }};"
+    );
+    assert!(
+        c.contains(&held),
+        "the payload's view is held once, `{held}`:\n{c}"
+    );
+    assert!(
+        !c.contains("(sce_forge_bytes_view_t){ (sce_forge_bytes_view_t)"),
+        "no view is wrapped in another:\n{c}"
+    );
+}
