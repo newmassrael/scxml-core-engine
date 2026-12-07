@@ -5287,6 +5287,9 @@ fn render_link(m: &LinkModel) -> Vec<Node> {
     }
     out.line_of(head);
     out.nested(|out| {
+        if !m.framing.is_prefix() {
+            out.line(&format!("framing {}", m.framing));
+        }
         if let Some(v) = &m.rx_pool {
             out.line(&format!("rx-pool {}", text(v)));
         }

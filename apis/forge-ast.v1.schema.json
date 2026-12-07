@@ -4030,6 +4030,14 @@
               "description": "`<sce:framer ref=\"...\">` — the §synth-5-B codec that decodes/encodes wire bytes. Required; absence raises `link/framer-missing` (parser).",
               "type": "string"
             },
+            "framing": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/LinkFraming"
+                }
+              ],
+              "description": "`<sce:framer framing=\"...\">`: whether a stream link's frames are bounded by a prefix of the link's own or by the framer's header."
+            },
             "inbound": {
               "description": "`<sce:events><sce:inbound .../></sce:events>` rows.",
               "items": {
@@ -7204,6 +7212,25 @@
           "description": "L2 frames, target-plugin only (RFC §synth-5-C row 5; C MCU plugin).",
           "enum": [
             "raw_eth"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "LinkFraming": {
+      "description": "How a stream link finds where one frame ends and the next begins (`<sce:framer framing=\"...\">`, docs/adr/0111, amendment of 2026-12-07). A datagram link reads one frame per datagram under either.",
+      "oneOf": [
+        {
+          "description": "The link writes a length prefix of its own in front of each frame and reads it back: the framer's bytes follow the prefix.",
+          "enum": [
+            "prefix"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The framer's own header states the frame's length: the link writes no prefix, and the frame is the framer's bytes.",
+          "enum": [
+            "codec"
           ],
           "type": "string"
         }

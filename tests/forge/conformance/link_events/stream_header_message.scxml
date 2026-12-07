@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The payload of a type-2 frame of stream_header_frame: a 16-bit address and
+  the body after it. An inbound row with when="decoded.payload_type == 2"
+  decodes the frame's payload with this codec.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="stream_header_message">
+  <datamodel>
+    <sce:field id="address" sce:type="uint16" sce:byte="0" sce:bit-size="16"/>
+    <sce:field id="body" sce:type="bytes" sce:byte="2" sce:bit-size="tail" sce:max-size="4096"/>
+  </datamodel>
+  <sce:test-vector hex="0123AABBCCDD">
+    <sce:decoded field="address" value="291"/>
+    <sce:decoded field="body" hex="AABBCCDD"/>
+  </sce:test-vector>
+</scxml>

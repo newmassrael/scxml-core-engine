@@ -12629,7 +12629,30 @@ the entry's fields.
   and a row's event an imported event schema types too is
   `validation/link-row-typed-twice`.
 
-## Appendix — `DiagnosticCode` index (677 codes)
+A stream carries bytes, not frames, and a link finds where each of its frames
+ends one of two ways, which it states on its framer (ADR 0111, amendment of
+2026-12-07). Under `framing="prefix"`, the default, the link writes a length of
+its own in front of each frame, in the headroom its transmit pool keeps. Under
+`framing="codec"` the framer's header states the frame's length, as a protocol
+whose header carries the length of the payload after it does, and the link
+writes nothing of its own: the frame is the framer's bytes.
+
+```xml
+<sce:framer ref="stream_header_frame" framing="codec"/>
+```
+
+- A framer frames a stream by its header when its fields are of fixed width up
+  to the last, and the last is of fixed width too (a frame of one length) or a
+  run of bytes (`sce:bit-size="length-ref"`) whose length an unsigned header
+  field of one to four whole bytes carries, in a byte order the document
+  states, and whose bound the field states (`sce:max-size`, met with what the
+  length field can say).
+- **Validation** where the link's imports resolve and at its generation: a
+  framer that is not positional, is a variant, holds a field a predicate gates,
+  holds a field of no fixed width before its last, or ends in anything else
+  is `link/codec-framing-unbounded`, naming what of the framer breaks it.
+
+## Appendix — `DiagnosticCode` index (678 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12889,6 +12912,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `link/link-class-unknown` | Validation |
 | `link/backpressure-undeclared` | Validation |
 | `link/class-unsupported-on-target` | Validation |
+| `link/codec-framing-unbounded` | Validation |
 | `link/pool-slot-smaller-than-framer-max` | Validation |
 | `link/pool-ref-not-declared` | Validation |
 | `link/framer-ref-not-declared` | Validation |

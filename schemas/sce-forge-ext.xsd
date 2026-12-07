@@ -3322,9 +3322,23 @@
     </xs:complexType>
   </xs:element>
 
+  <!--
+    docs/adr/0111, amendment of 2026-12-07: `framing` says what bounds a
+    stream link's frames. `prefix` (the default): a length prefix the link
+    writes in front of each frame. `codec`: the framer's own header, whose
+    length field sizes the body that ends the frame.
+  -->
   <xs:element name="framer">
     <xs:complexType>
       <xs:attribute name="ref" type="xs:NCName" use="required"/>
+      <xs:attribute name="framing" use="optional" default="prefix">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="prefix"/>
+            <xs:enumeration value="codec"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
     </xs:complexType>
   </xs:element>
 

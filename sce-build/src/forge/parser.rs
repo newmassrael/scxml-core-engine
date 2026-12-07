@@ -16017,6 +16017,23 @@ fn parse_link(
         )
     })?;
     let framer = require_attr(&framer_node, "ref", "<sce:framer>", doc_name)?;
+    // `framing="prefix|codec"`: what bounds a stream link's frames
+    // (docs/adr/0111, amendment of 2026-12-07). Absent reads as `prefix`.
+    let framing = match framer_node.attribute("framing") {
+        None => LinkFraming::Prefix,
+        Some(value) => LinkFraming::from_attr(value).ok_or_else(|| {
+            located(
+                &framer_node,
+                label.diagnostic_label,
+                ValidationError::InvalidAttribute {
+                    element: "<sce:framer>".into(),
+                    attr: "framing".into(),
+                    value: value.to_string(),
+                    allowed: LinkFraming::ALL_NAMES.iter().map(|s| (*s).into()).collect(),
+                },
+            )
+        })?,
+    };
 
     // `<sce:backpressure>` body text — required per RFC §synth-5-C body.
     // Earlier revisions tolerated absence with a parser-side
@@ -16125,6 +16142,7 @@ fn parse_link(
         name: doc_name.to_string(),
         class,
         framer,
+        framing,
         backpressure,
         inbound,
         outbound,

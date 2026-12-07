@@ -75,6 +75,7 @@ fn link_model_with_rx_pool(name: &str, rx_pool: &str) -> LinkModel {
         name: name.to_string(),
         class: LinkClass::Udp,
         framer: "test_framer".to_string(),
+        framing: Default::default(),
         backpressure: BackpressurePolicy::Drop,
         inbound: vec![],
         outbound: vec![],
