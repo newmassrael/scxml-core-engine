@@ -293,6 +293,20 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
             {% endif %}
             return true;
         }
+        {% if link_coupling %}
+        /* docs/adr/0111, D2: an event a link's row raised carries the handle of
+           the instance it came from, and an instance its link's table no longer
+           holds raises nothing more: one of an instance closed since it was
+           handed on is discarded, as a delivery its door refused is, and
+           nothing is taken in its place. */
+        if (_door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_ADMITTED && !{{ csym_prefix }}{{ model.name }}_row_held(sm)) {
+            sm->discarded_external_events++;
+            sm->last_discarded_event = evt.event;
+            sm->has_discarded_event = true;
+            settle_link_claim(sm, false);
+            return true;
+        }
+        {% endif %}
         const bool _in_place = _door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_IN_PLACE;
         {% if host_door %}
         /* docs/adr/0111, D3: an end of a host handle is told to the table of its

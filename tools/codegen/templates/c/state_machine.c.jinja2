@@ -4620,6 +4620,72 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_raise_external({{ csym_prefix }
    which is what W3C SCXML 3.13 gives for a guard that cannot be evaluated,
    and what the script engine gives for the same guard on the same data. */
 {{ event_payload_lift_def }}
+{% if link_coupling %}
+{% set _sm = csym_prefix ~ model.name %}
+{% if link_coupling.texts %}
+
+/* docs/adr/0111, D2: copy the text of `len` bytes at `text`, which a codec
+   holds with its count and no NUL, into `out` of `cap` bytes, ending it in
+   one: false where it does not fit, or holds a NUL, which a text a C machine
+   reads as ending in one cannot hold. */
+SCE_SM_FN static bool {{ _sm }}_received_text(char *out, size_t cap, const char *text, size_t len) {
+    if (len >= cap) {
+        return false;
+    }
+    for (size_t at = 0u; at < len; ++at) {
+        if (text[at] == '\0') {
+            return false;
+        }
+        out[at] = text[at];
+    }
+    out[len] = '\0';
+    return true;
+}
+{% endif %}
+
+/* docs/adr/0111, D2: whether the link's table still holds the instance the
+   data of the event being processed came from, where a row of a link raised
+   it; true of any other event. A handle outlives its instance, and every read
+   of it is checked. */
+SCE_SM_FN static bool {{ _sm }}_row_held(const {{ _sm }}_t *sm) {
+    switch (sm->event_data.tag) {
+{% for k in link_coupling.kinds %}
+{% for row in k.rows %}
+    case {{ row.tag }}:
+        return sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u,
+                              sce_slot_index(sm->event_data.as.{{ row.member }}->link.slot,
+                                             sm->event_data.as.{{ row.member }}->link.generation));
+{% endfor %}
+{% endfor %}
+    default:
+        return true;
+    }
+}
+{% for k in link_coupling.kinds %}
+
+SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance,
+                                  const {{ k.received }} *received, const {{ k.framer }} *header) {
+    if (sm == NULL || received == NULL || header == NULL || sm->lend.tag != {{ model.name | upper }}_PAYLOAD_NONE) {
+        return false;
+    }
+{% if not k.reads_header %}
+    (void)header;
+{% endif %}
+    switch (received->event) {
+{% for row in k.rows %}
+    case {{ row.inbound }}: {
+        {{ row.payload }} *const _row = &sm->received.{{ row.member }};
+        memset(_row, 0, sizeof(*_row));
+{{ row.made }}        return {{ row.lend }}(sm, _row);
+    }
+{% endfor %}
+    default:
+        break;
+    }
+    return false;
+}
+{% endfor %}
+{% endif %}
 {% endif %}
 
 {% if model.has_parent_communication %}

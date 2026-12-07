@@ -429,6 +429,22 @@ fn rust_of(mut m: SCXMLModel) -> String {
     .unwrap_or_else(|refused| panic!("the Rust machine is written: {refused:?}"))
 }
 
+/// The statechart `m`, as the C11 lane writes it from the tree of every lane's
+/// templates: its header and its source, one after the other.
+fn c11_of(mut m: SCXMLModel) -> String {
+    sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
+        .expect("nothing of the host's own is declared");
+    let stem = m.name.clone();
+    let output = sce_build::generator::generate_c11(&m, &templates(), &stem, None)
+        .unwrap_or_else(|refused| panic!("the C11 machine is written: {refused:?}"));
+    output
+        .files
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The two lanes that keep a machine's link table write the machine whose
 /// events carry the record views of the rows of its link. The Rust machine
 /// reads its own lane's templates, and the C11 machine the tree of every
@@ -436,9 +452,6 @@ fn rust_of(mut m: SCXMLModel) -> String {
 /// raises it.
 #[test]
 fn the_lanes_that_keep_the_table_write_a_machine_that_receives_rows() {
-    let mut m = sessions();
-    sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
-        .expect("nothing of the host's own is declared");
     let rust = rust_machine();
     for event in ["session_greeting", "session_item", "session_frame"] {
         assert!(
@@ -446,10 +459,17 @@ fn the_lanes_that_keep_the_table_write_a_machine_that_receives_rows() {
             "no inject seam raises {event}"
         );
     }
-    if let Err(refused) =
-        sce_build::generator::generate_c11(&m, &templates(), "link_events_sessions", None)
-    {
-        panic!("the C11 machine is written: {refused:?}");
+    let c11 = c11_of(sessions());
+    for event in ["session_greeting", "session_item", "session_frame"] {
+        for seam in [
+            format!("link_events_sessions_raise_{event}_typed("),
+            format!("link_events_sessions_process_{event}_with("),
+        ] {
+            assert!(
+                !c11.contains(&seam),
+                "no inject seam or lend of a host raises {event}"
+            );
+        }
     }
 }
 
@@ -529,4 +549,84 @@ fn a_row_s_text_and_byte_string_are_lent_borrowed_from_the_slot() {
         1,
         "every row of the link is lent in its borrowed form, so only a post makes the owned record"
     );
+}
+
+/// docs/adr/0111, D2, as amended 2026-12-08: the C11 machine receives each
+/// event its link's pump raises through `_receive_<link>`, which it writes
+/// beside the link's header, by the sibling convention. The record is made in
+/// the machine's own storage of the handle of the instance, the value the row
+/// carries and the framer's value, and lent to the call that processes the
+/// event, through a function of the machine's source alone. The machine holds
+/// the handle to the link's table where it takes the event.
+#[test]
+fn the_c11_machine_receives_each_row_s_event_through_its_coupling() {
+    let c11 = c11_of(sessions());
+    for written in [
+        "#include \"link_events_session.h\"",
+        "bool link_events_sessions_receive_session(link_events_sessions_t *sm, sce_slot_index_t instance,",
+        "const link_events_session_received_t *received, const link_events_frame_t *header);",
+        "        link_events_sessions_session_greeting_payload_t session_greeting;\n",
+        "    } received;\n",
+        "    case LINK_EVENTS_SESSION_INBOUND_SESSION_GREETING: {\n        \
+         link_events_sessions_session_greeting_payload_t *const _row = &sm->received.session_greeting;\n",
+        "        _row->link.slot = instance.slot;\n        _row->link.generation = instance.generation;\n",
+        "        _row->header.msg_id = (*header).msg_id;\n",
+        "        _row->peer = received->value.ev_session_greeting->peer;\n",
+        "        _row->version.present = received->value.ev_session_greeting->version.present;\n",
+        "            _row->version.value = received->value.ev_session_greeting->version.value;\n",
+        "        _row->seq = received->value.ev_session_item->seq;\n",
+        "        _row->msg_id = received->value.ev_session_frame->msg_id;\n",
+        "        return link_events_sessions_lend_session_greeting(sm, _row);\n",
+        "SCE_SM_FN static bool link_events_sessions_lend_session_greeting(link_events_sessions_t *sm, \
+         const link_events_sessions_session_greeting_payload_t *payload) {",
+        "    case LINK_EVENTS_SESSIONS_PAYLOAD_SESSION_ITEM:\n        \
+         return sce_link_holds(sm->links.session_entries, 1u,",
+        "&& !link_events_sessions_row_held(sm)) {",
+    ] {
+        assert!(c11.contains(written), "the C11 machine writes {written}:\n{c11}");
+    }
+    // The frame's own row is the framer's value: it holds no header.
+    let frame = c11
+        .find("    case LINK_EVENTS_SESSION_INBOUND_SESSION_FRAME: {")
+        .expect("the frame's row is received");
+    let frame_end = frame + c11[frame..].find("    }\n").expect("the case ends");
+    assert!(
+        !c11[frame..frame_end].contains("(*header)"),
+        "the frame's record holds no header:\n{}",
+        &c11[frame..frame_end]
+    );
+    assert!(
+        !c11.contains("link_events_sessions_received_text("),
+        "a machine whose records hold no text copies none"
+    );
+}
+
+/// docs/adr/0111, D2, as amended 2026-12-08: a C11 machine reads a text as a
+/// buffer that ends in a NUL, and the codec's text in the slot ends in none, so
+/// the coupling copies a row's text and byte string into the record's buffers
+/// of their bound, refusing a text past its buffer or holding a NUL and a byte
+/// string past its buffer. The committed document is
+/// `tests/forge/conformance/link_events/link_events_notes.scxml`.
+#[test]
+fn a_c11_row_s_text_and_byte_string_are_copied_into_the_record_s_buffers() {
+    let path = fixtures().join("link_events_notes.scxml");
+    let notes = SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error));
+    let c11 = c11_of(notes);
+    for written in [
+        "#include \"link_events_noted.h\"",
+        "SCE_SM_FN static bool link_events_notes_received_text(char *out, size_t cap, const char *text, size_t len) {",
+        "        if (text[at] == '\\0') {\n            return false;\n        }",
+        "        if (!link_events_notes_received_text(_row->name.data, sizeof(_row->name.data), \
+         received->value.ev_noted_note->name, (size_t)received->value.ev_noted_note->name_len)) {\n\
+         \x20           return false;\n",
+        "        if ((size_t)received->value.ev_noted_note->tag_len > sizeof(_row->tag.data)) {\n",
+        "        memcpy(_row->tag.data, received->value.ev_noted_note->tag, \
+         (size_t)received->value.ev_noted_note->tag_len);\n",
+        "        _row->tag.len = (size_t)received->value.ev_noted_note->tag_len;\n",
+        "        return link_events_notes_lend_noted_note(sm, _row);\n",
+    ] {
+        assert!(c11.contains(written), "the C11 machine writes {written}:\n{c11}");
+    }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-//! The receive coupling of a Rust machine to the links it imports
+//! The receive coupling of a machine to the links it imports
 //! (docs/adr/0111, D2, as amended 2026-12-07): what a host hands the machine of
 //! each event the pump of an instance of a link raises, processed at once under
 //! the drive or posted from another thread.
@@ -15,6 +15,13 @@
 //! (docs/adr/0124, as amended 2026-12-07); off it, the record is posted into
 //! the engine's inbox (docs/adr/0084). The engine holds the handle to the
 //! link's table where it takes the event, through the policy's `link_row`.
+//!
+//! A C11 machine is coupled under the drive ([`c11_coupling`], as amended
+//! 2026-12-08): `<machine>_receive_<link>` makes the record in the machine's
+//! own storage and lends it to the call that processes the event
+//! (docs/adr/0124, D2), copying a text and a byte string into the record's
+//! buffers, since a C machine reads a text as a buffer that ends in a NUL. The
+//! machine holds the handle to the link's table where it takes the event.
 
 use crate::forge::composed_lowering::{ComposedSpelling, RustCarrier, RustComposed};
 use crate::forge::error::GenerateError;
@@ -518,6 +525,349 @@ fn lent_made(
         ));
     }
     Ok(made.text)
+}
+
+/// One event of a link's rows, as a C11 machine's coupling makes it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11CouplingRow {
+    /// The enumerator of the link's `_inbound_t` the pump hands the event under.
+    pub inbound: String,
+    /// The struct the machine holds the event's data in.
+    pub payload: String,
+    /// The member of the machine's payload, event data and storage of received
+    /// rows the event's record is held in.
+    pub member: String,
+    /// The tag of the event's data.
+    pub tag: String,
+    /// The machine's function that processes the event with its record lent
+    /// ([`crate::forge::generator::c11_row_lend`]).
+    pub lend: String,
+    /// The statements that make the record at `_row` of the handle `instance`,
+    /// the value the pump handed on in `received` and the framer's value at
+    /// `header`, each that may fail a `return false;`.
+    pub made: String,
+}
+
+/// One link a C11 machine imports whose rows raise events, as its coupling
+/// receives them.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11CouplingKind {
+    /// The alias the document imports it under.
+    pub alias: String,
+    /// The alias as a C identifier: the suffix of the function a host
+    /// receives its events by, and the name of the machine's table of it.
+    pub name: String,
+    /// How many instances its table holds at once.
+    pub capacity: u32,
+    /// The line that includes the link's header, by the sibling convention
+    /// every import uses.
+    pub include: String,
+    /// The type its pump hands each event's value in.
+    pub received: String,
+    /// The type of its framer's value.
+    pub framer: String,
+    /// Whether a record holds the framer's value.
+    pub reads_header: bool,
+    pub rows: Vec<C11CouplingRow>,
+}
+
+/// The coupling of a C11 machine to the links it imports, as its templates
+/// write it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11Coupling {
+    pub kinds: Vec<C11CouplingKind>,
+    /// A record holds a text, which the machine copies into its own buffer
+    /// through one function of its source.
+    pub texts: bool,
+}
+
+/// The statements a C11 coupling makes a value of the machine's with, and
+/// whether one of them copies a text.
+struct C11Made {
+    text: String,
+    texts: bool,
+}
+
+/// What a C11 coupling writes its statements of: the machine's symbol, which
+/// names the function that copies a text, and the model whose records it reads.
+struct C11Maker<'a> {
+    sm: &'a str,
+    model: &'a SCXMLModel,
+}
+
+/// The C11 coupling of `model` to the links it imports, the machine's symbols
+/// carrying `csym_prefix`; none for a machine that imports no link whose rows
+/// raise events (docs/adr/0111, D2, as amended 2026-12-08).
+///
+/// The machine includes each link's header and names its types by the sibling
+/// convention every import uses (`#include "<document>.h"`, `<document>_t`).
+/// Each row's event is made, in the machine's own storage, of what the pump
+/// hands on (the handle of the instance, the value the row carries and the
+/// framer's value) into the record the event carries, and lent to the call
+/// that processes it (docs/adr/0124, D2). A text and a byte string are copied
+/// into the record's buffer of their bound: a C machine reads a text as a
+/// buffer that ends in a NUL, and the codec's text in the slot ends in none. A
+/// record the coupling cannot make is refused by name.
+pub fn c11_coupling(
+    model: &SCXMLModel,
+    csym_prefix: &str,
+) -> Result<Option<C11Coupling>, GenerateError> {
+    let sm = format!("{csym_prefix}{}", model.name);
+    let maker = C11Maker { sm: &sm, model };
+    let sibling = |document: &str| {
+        crate::forge::generator::forge_import_identity(
+            document,
+            &crate::generator::Language::C11,
+            false,
+            &crate::ForgeCompileOptions::default(),
+        )
+    };
+    let mut kinds = Vec::new();
+    let mut texts = false;
+    for kind in &model.link_kinds {
+        if kind.rows.is_empty() {
+            continue;
+        }
+        let unmade = |why: String| {
+            GenerateError::unsupported(format!(
+                "the C11 coupling of machine '{}' to the link it imports as '{}' cannot be \
+                 written: {why} (docs/adr/0111, D2)",
+                model.name, kind.alias
+            ))
+        };
+        let link = crate::filters::to_snake_case(kind.link.clone());
+        let link_upper = link.to_uppercase();
+        let mut rows = Vec::with_capacity(kind.rows.len());
+        let mut reads_header = false;
+        for event in &kind.rows {
+            let alias = row_alias(event);
+            let record = model
+                .imported_type_scope
+                .records
+                .get(&alias)
+                .ok_or_else(|| unmade(format!("the event {event} carries no record {alias}")))?;
+            let constant = crate::filters::to_upper_snake_case(event.clone());
+            let value_member = format!("ev_{}", constant.to_ascii_lowercase());
+            let mut made = String::new();
+            for (id, ty) in &record.fields {
+                let out = format!("_row->{id}");
+                match id.as_str() {
+                    // The handle of the instance, whose record is the runtime's
+                    // index field for field.
+                    LINK_FIELD => {
+                        let ValueType::Record { alias: slot } = ty else {
+                            return Err(unmade(format!(
+                                "the field '{LINK_FIELD}' of the record {alias} is no record"
+                            )));
+                        };
+                        let slot =
+                            model.imported_type_scope.records.get(slot).ok_or_else(|| {
+                                unmade(format!("the record {slot} of a handle is not derived"))
+                            })?;
+                        for (field, _) in &slot.fields {
+                            made.push_str(&format!("        {out}.{field} = instance.{field};\n"));
+                        }
+                    }
+                    HEADER_FIELD => {
+                        reads_header = true;
+                        let field =
+                            maker
+                                .made(ty, &out, "(*header)", 0, "        ")
+                                .map_err(|why| {
+                                    unmade(format!("the field '{id}' of the record {alias}: {why}"))
+                                })?;
+                        texts |= field.texts;
+                        made.push_str(&field.text);
+                    }
+                    _ => {
+                        let input = format!(
+                            "received->value.{value_member}->{}",
+                            crate::filters::to_snake_case(id.clone())
+                        );
+                        let field = maker.made(ty, &out, &input, 0, "        ").map_err(|why| {
+                            unmade(format!("the field '{id}' of the record {alias}: {why}"))
+                        })?;
+                        texts |= field.texts;
+                        made.push_str(&field.text);
+                    }
+                }
+            }
+            rows.push(C11CouplingRow {
+                inbound: format!("{link_upper}_INBOUND_{constant}"),
+                payload: crate::forge::generator::c11_payload_struct(&model.name, event),
+                member: crate::forge::generator::c11_event_token(event).to_lowercase(),
+                tag: crate::forge::generator::c11_payload_tag(&model.name, event),
+                lend: crate::forge::generator::c11_row_lend(&sm, event),
+                made,
+            });
+        }
+        kinds.push(C11CouplingKind {
+            alias: kind.alias.clone(),
+            name: crate::filters::to_c11_lower_ident(kind.alias.as_str().into()),
+            capacity: kind.capacity,
+            include: sibling(&kind.link).include_stmt,
+            received: format!("{link}_received_t"),
+            framer: sibling(&kind.framer).member_type,
+            reads_header,
+            rows,
+        });
+    }
+    Ok((!kinds.is_empty()).then_some(C11Coupling { kinds, texts }))
+}
+
+impl C11Maker<'_> {
+    /// The statements that make the machine's value of `ty` at `out` of the
+    /// link's value at `input`, each written after `pad`: a number copied, a
+    /// text and a byte string copied into the buffer of their bound, a record
+    /// field by field, an optional one where it is present, and a list of
+    /// records entry by entry. A text past its buffer or holding a NUL, a byte
+    /// string past its buffer and a list past its bound fail by `return false;`.
+    /// `depth` numbers the index of each loop, so none hides its holder's.
+    fn made(
+        &self,
+        ty: &ValueType,
+        out: &str,
+        input: &str,
+        depth: usize,
+        pad: &str,
+    ) -> Result<C11Made, String> {
+        let sm = self.sm;
+        // A text copied into the buffer that ends in a NUL, of the bytes at
+        // `data` and the length `len`.
+        let text = |into: &str, data: &str, len: &str| {
+            format!(
+                "{pad}if (!{sm}_received_text({into}.data, sizeof({into}.data), {data}, (size_t){len})) {{\n\
+                 {pad}    return false;\n{pad}}}\n"
+            )
+        };
+        let bytes = |into: &str, data: &str, len: &str| {
+            format!(
+                "{pad}if ((size_t){len} > sizeof({into}.data)) {{\n{pad}    return false;\n{pad}}}\n\
+                 {pad}memcpy({into}.data, {data}, (size_t){len});\n\
+                 {pad}{into}.len = (size_t){len};\n"
+            )
+        };
+        Ok(match ty {
+            ValueType::Scalar(SceType::Enum(_)) => {
+                return Err(
+                    "it is of an enumeration, which a link's record view does not hold".into(),
+                )
+            }
+            ValueType::Scalar(_) => C11Made {
+                text: format!("{pad}{out} = {input};\n"),
+                texts: false,
+            },
+            // A codec holds a text and a byte string as the bytes of the field
+            // and their count beside them (`<field>_len`).
+            ValueType::Text { .. } => C11Made {
+                text: text(out, input, &format!("{input}_len")),
+                texts: true,
+            },
+            ValueType::Bytes { .. } => C11Made {
+                text: bytes(out, input, &format!("{input}_len")),
+                texts: false,
+            },
+            ValueType::Record { alias } => {
+                let record = self
+                    .model
+                    .imported_type_scope
+                    .records
+                    .get(alias)
+                    .ok_or_else(|| format!("it names the record {alias}, which is not derived"))?;
+                let mut made = C11Made {
+                    text: String::new(),
+                    texts: false,
+                };
+                for (id, field) in &record.fields {
+                    let part = self.made(
+                        field,
+                        &format!("{out}.{id}"),
+                        &format!("{input}.{}", crate::filters::to_snake_case(id.clone())),
+                        depth,
+                        pad,
+                    )?;
+                    made.text.push_str(&part.text);
+                    made.texts |= part.texts;
+                }
+                made
+            }
+            // A codec holds a value a flag gates in the optional value of
+            // `sce/forge/optional.h`, a text and a byte string in the buffer of
+            // their bound with its count (`data`, `len`).
+            ValueType::Optional { elem } => {
+                let inner = format!("{pad}    ");
+                let (present, texts) = match &**elem {
+                    ValueType::Scalar(scalar) if !matches!(scalar, SceType::Enum(_)) => {
+                        (format!("{inner}{out}.value = {input}.value;\n"), false)
+                    }
+                    ValueType::Text { .. } => (
+                        format!(
+                            "{inner}if (!{sm}_received_text({out}.value.data, sizeof({out}.value.data), \
+                             (const char *){input}.value.data, {input}.value.len)) {{\n\
+                             {inner}    return false;\n{inner}}}\n"
+                        ),
+                        true,
+                    ),
+                    ValueType::Bytes { .. } => (
+                        format!(
+                            "{inner}if ({input}.value.len > sizeof({out}.value.data)) {{\n\
+                             {inner}    return false;\n{inner}}}\n\
+                             {inner}memcpy({out}.value.data, {input}.value.data, {input}.value.len);\n\
+                             {inner}{out}.value.len = {input}.value.len;\n"
+                        ),
+                        false,
+                    ),
+                    other => {
+                        return Err(format!(
+                            "it is an optional value of the type {other}, which the C11 coupling \
+                             does not make yet"
+                        ))
+                    }
+                };
+                C11Made {
+                    text: format!(
+                        "{pad}{out}.present = {input}.present;\n{pad}if ({input}.present) {{\n\
+                         {present}{pad}}}\n"
+                    ),
+                    texts,
+                }
+            }
+            // A codec holds a list as its entries and their count beside them
+            // (`<field>_len`), the machine as its count and its entries
+            // (`len`, `data`).
+            ValueType::List { elem, .. } => {
+                if !matches!(**elem, ValueType::Record { .. }) {
+                    return Err(format!(
+                        "it is a list of the type {elem}, which a link's record view does not hold"
+                    ));
+                }
+                let at = format!("sce_at{depth}");
+                let entry = self.made(
+                    elem,
+                    &format!("{out}.data[{at}]"),
+                    &format!("{input}[{at}]"),
+                    depth + 1,
+                    &format!("{pad}    "),
+                )?;
+                C11Made {
+                    text: format!(
+                        "{pad}if ((size_t){input}_len > sizeof({out}.data) / sizeof({out}.data[0])) {{\n\
+                         {pad}    return false;\n{pad}}}\n\
+                         {pad}{out}.len = (size_t){input}_len;\n\
+                         {pad}for (size_t {at} = 0u; {at} < (size_t){input}_len; ++{at}) {{\n\
+                         {}{pad}}}\n",
+                        entry.text
+                    ),
+                    texts: entry.texts,
+                }
+            }
+            other => {
+                return Err(format!(
+                    "it is of the type {other}, which a link's record view does not hold"
+                ))
+            }
+        })
+    }
 }
 
 #[cfg(test)]

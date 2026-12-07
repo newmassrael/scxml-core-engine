@@ -6245,6 +6245,10 @@ fn render_c11(
     let links = crate::forge::link_dial::table_context(model, "C11", |alias| {
         crate::filters::to_c11_lower_ident(alias.into())
     })?;
+    // docs/adr/0111, D2: the coupling of the links whose rows raise events,
+    // through which a host hands the machine each event a pump raises; none
+    // for a document that imports no such link.
+    let link_coupling = crate::forge::link_coupling::c11_coupling(model, &csym_prefix)?;
     // An event carries the token of what posted it where a host-run
     // invocation's completion is checked by it, or a link's handle event is
     // claimed by it (docs/adr/0111, D1).
@@ -6389,6 +6393,7 @@ fn render_c11(
         event_payload_lift_def => &payload.lift_def,
         host_door => minijinja::Value::from_serialize(&host_door),
         links => minijinja::Value::from_serialize(&links),
+        link_coupling => minijinja::Value::from_serialize(&link_coupling),
         event_tokens => event_tokens,
         has_native_actions => native.any,
         has_native_duties => native.has_duty,
@@ -6464,6 +6469,7 @@ fn render_c11(
         event_payload_lift_storage => &payload.lift_storage,
         host_door => minijinja::Value::from_serialize(&host_door),
         links => minijinja::Value::from_serialize(&links),
+        link_coupling => minijinja::Value::from_serialize(&link_coupling),
         event_tokens => event_tokens,
         has_native_actions => native.any,
         has_native_duties => native.has_duty,
