@@ -5305,11 +5305,7 @@ fn render_link(m: &LinkModel) -> Vec<Node> {
         if let Some(n) = m.tx.stages {
             out.line(&format!("stages {n}"));
         }
-        for (word, event) in [
-            ("tx-room", &m.tx.tx_room),
-            ("tx-idle", &m.tx.tx_idle),
-            ("closed", &m.tx.closed),
-        ] {
+        for (word, event) in [("tx-room", &m.tx.tx_room), ("tx-idle", &m.tx.tx_idle)] {
             if let Some(e) = event {
                 out.line(&format!("{word} {}", text(e)));
             }
@@ -5319,6 +5315,9 @@ fn render_link(m: &LinkModel) -> Vec<Node> {
         }
         if let Some(e) = &m.instances.opened {
             out.line(&format!("opened {}", text(e)));
+        }
+        if let Some(e) = &m.instances.closed {
+            out.line(&format!("closed {}", text(e)));
         }
         for e in &m.inbound {
             let mut line = format!("inbound {}", text(&e.event));

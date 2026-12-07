@@ -7032,10 +7032,6 @@ pub struct LinkTransmit {
     /// has taken every slot it armed and the instance holds an open batch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_idle: Option<String>,
-    /// `<sce:closed event="E"/>`: posted when the instance is closed by either
-    /// side, with the record `sce:std/link/closed.scxml`, as its last event.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub closed: Option<String>,
 }
 
 impl LinkTransmit {
@@ -7062,6 +7058,12 @@ pub struct LinkInstances {
     /// the instance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened: Option<String>,
+    /// `<sce:closed event="E"/>`: posted when the instance is closed by either
+    /// side, with the record `sce:std/link/closed.scxml`, as its last event.
+    /// An event of every instance, a dialed or an opened one, a batching one or
+    /// not, so it is no part of the transmit side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<String>,
 }
 
 impl LinkInstances {

@@ -1421,11 +1421,11 @@ fn a_batching_link_renders_its_transmit_side_and_reads_back() {
             headroom: 4,
             tx_room: Some("link.room".to_string()),
             tx_idle: Some("link.idle".to_string()),
-            closed: Some("link.closed".to_string()),
         },
         instances: LinkInstances {
             capacity: Some(2),
             opened: Some("link.opened".to_string()),
+            closed: Some("link.closed".to_string()),
         },
         source_location: None,
     });
@@ -1434,8 +1434,8 @@ fn a_batching_link_renders_its_transmit_side_and_reads_back() {
         page,
         "link batched class tcp framer frame backpressure drop\n  \
          tx-pool tp\n  headroom 4\n  stages 2\n  tx-room link.room\n  \
-         tx-idle link.idle\n  closed link.closed\n  instances 2\n  \
-         opened link.opened\n  outbound send encode enc\n"
+         tx-idle link.idle\n  instances 2\n  opened link.opened\n  \
+         closed link.closed\n  outbound send encode enc\n"
     );
     let back = unpseudo::parse(&page).expect("the page reads back");
     assert_eq!(
