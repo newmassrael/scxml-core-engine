@@ -157,6 +157,100 @@ fn a_position_the_parser_drops_is_a_document_the_grammar_accepts() {
     );
 }
 
+/// A codec bound that names its limit in its own attribute, `name=N`
+/// (docs/adr/0077 section 8): a field's `sce:max-size`, a repeat's
+/// `max-count`, a chain's `max-depth` and each bound of a content-line
+/// entry. A grammar that typed these as integers alone would refuse in
+/// libxml2's voice the one spelling a codec's named bound has.
+#[test]
+fn a_named_codec_bound_is_a_document_the_grammar_accepts() {
+    let codec_of = |name: &'static str, attrs: &str, imports: &str, body: &str| {
+        let xml = format!(
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" {attrs} name="{name}" version="1.0">
+{imports}
+  <datamodel>
+{body}
+  </datamodel>
+</scxml>"##
+        );
+        match parse_forge(&xml, label(name)) {
+            Ok(Some(ForgeDocument::Codec(codec))) => codec,
+            Ok(_) => panic!("{name}: the document is a codec"),
+            Err(refused) => panic!(
+                "{name}: a named codec bound must reach the parser, not libxml2: {:?}",
+                refused.error
+            ),
+        }
+    };
+    let positional = r#"sce:default-endian="big""#;
+    let elem = r#"  <sce:import src="elem.scxml" kind="codec" as="elem"/>"#;
+
+    let sized = codec_of(
+        "named_size",
+        positional,
+        "",
+        r#"    <sce:field id="len" sce:type="uint32" sce:byte="0" sce:bit-size="32"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="4" sce:bit-size="length-ref"
+               sce:length-field="len" sce:max-size="frame=1024"/>"#,
+    );
+    assert_eq!(sized.fields[1].max_size_limit.as_deref(), Some("frame"));
+
+    let counted = codec_of(
+        "named_count",
+        positional,
+        elem,
+        r#"    <sce:field id="n" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:repeat id="items" type="elem" sce:byte="1" count="n" max-count="items_max=8"/>"#,
+    );
+    assert_eq!(
+        counted.fields[1].max_count_limit.as_deref(),
+        Some("items_max")
+    );
+
+    let chained = codec_of(
+        "named_depth",
+        positional,
+        elem,
+        r#"    <sce:field id="flags" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="ext" type="elem" sce:byte="1" max-depth="depth_max=4"/>"#,
+    );
+    assert_eq!(
+        chained.fields[1].max_depth_limit.as_deref(),
+        Some("depth_max")
+    );
+
+    let lines = codec_of(
+        "named_lines",
+        r#"sce:encoding="content-line" sce:codec-format="2" sce:component="VEVENT""#,
+        "",
+        r#"    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="exdate" sce:type="optional&lt;string&gt;" sce:property="EXDATE"
+          sce:repeated="true" sce:max-count="lines_max=4" sce:max-size="date_max=32"/>
+    <data id="cats" sce:type="optional&lt;string&gt;" sce:property="CATEGORIES"
+          sce:separator="," sce:max-values="values_max=8" sce:max-size="cat_max=16"/>"#,
+    );
+    let entries = &lines.content_line.as_ref().expect("a component").entries;
+    let named: Vec<[Option<&str>; 3]> = entries
+        .iter()
+        .map(|e| {
+            [
+                e.max_size_limit.as_deref(),
+                e.max_count_limit.as_deref(),
+                e.max_values_limit.as_deref(),
+            ]
+        })
+        .collect();
+    assert_eq!(
+        named,
+        [
+            [Some("date_max"), Some("lines_max"), None],
+            [Some("cat_max"), None, Some("values_max")],
+        ],
+    );
+}
+
 /// Whether `ty` is a value of the enum the document imports as `Status`.
 fn is_status(ty: &AlgorithmValueType) -> bool {
     matches!(ty, AlgorithmValueType::Scalar(SceType::Enum(r)) if r.alias == "Status")

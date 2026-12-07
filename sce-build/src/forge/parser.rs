@@ -6342,10 +6342,11 @@ fn read_cbor_entry_type(
                     rule: rule.into(),
                 }));
             }
+            let (max, limit) = legacy_bound(node, doc, element, "sce:max-size", &value)?;
             Some(LegacyBound {
-                max: legacy_number(node, doc, element, "sce:max-size", &value)?,
+                max,
                 attr: "sce:max-size".into(),
-                limit: sce_attr(node, "limit").map(|name| name.trim().to_string()),
+                limit,
             })
         }
     };
@@ -6694,13 +6695,25 @@ fn parse_content_line_entry(
             rule: "a TEXT value (backslash escapes) on a string property entry only".into(),
         }));
     }
-    let positive = |attr: &str| -> Result<Option<u32>, Located<ForgeError>> {
+    // Each bound may name the limit a deployment moves it by, in its own
+    // attribute (`sce:max-size="summary_max=512"`, docs/adr/0077, section 8),
+    // so an entry that writes three bounds names each one apart.
+    let positive = |attr: &str| -> Result<(Option<u32>, Option<String>), Located<ForgeError>> {
         let Some(text) = sce_attr(node, attr) else {
-            return Ok(None);
+            return Ok((None, None));
         };
+        if let Some(named) = named_bound(
+            node,
+            doc,
+            &element,
+            &format!("sce:{attr}"),
+            Some(text.as_str()),
+        )? {
+            return Ok(held_bound(named));
+        }
         parse_int(&text)
             .filter(|n| *n > 0)
-            .map(Some)
+            .map(|n| (Some(n), None))
             .ok_or_else(|| {
                 refuse(ValidationError::AttributeRuleViolated {
                     element: element.clone(),
@@ -6710,9 +6723,9 @@ fn parse_content_line_entry(
                 })
             })
     };
-    let max_size = positive("max-size")?;
-    let max_count = positive("max-count")?;
-    let max_values = positive("max-values")?;
+    let (max_size, max_size_limit) = positive("max-size")?;
+    let (max_count, max_count_limit) = positive("max-count")?;
+    let (max_values, max_values_limit) = positive("max-values")?;
     // `sce:separator` makes the value of one line a list (docs/adr/0014), and
     // `sce:max-values` bounds it where the protocol does (docs/adr/0077 §7): a
     // bound with no separator has nothing to bound.
@@ -6887,10 +6900,13 @@ fn parse_content_line_entry(
         sce_type: field_type,
         text,
         max_size,
+        max_size_limit,
         repeated,
         max_count,
+        max_count_limit,
         separator,
         max_values,
+        max_values_limit,
     })
 }
 
@@ -9070,16 +9086,20 @@ pub fn parse_codec_field_from_node(
     // length, or, for a `tail`, by nothing; what cannot hold such a field
     // refuses it by name.
     //
-    // `sce:limit` beside the bound names it for the deployment (docs/adr/0077
+    // `sce:max-size="name=N"` names the bound for the deployment (docs/adr/0077,
     // section 8): the number a build gives the name is the bound every analysis
     // and every generator reads.
-    let (max_size, limit) = codec_bound_under_limit(
+    let written_size = sce_attr(node, "max-size");
+    let (max_size, max_size_limit) = match named_bound(
         node,
         doc_name,
         &format!("Codec field '{id}'"),
         "sce:max-size",
-        sce_attr(node, "max-size").and_then(|s| parse_int(&s)),
-    )?;
+        written_size.as_deref(),
+    )? {
+        Some(named) => held_bound(named),
+        None => (written_size.as_deref().and_then(parse_int), None),
+    };
     let length_field = sce_attr(node, "length-field");
 
     // RFC §synth-5-B — `sce:length-arith="+1"|"-1"` arithmetic
@@ -9344,7 +9364,9 @@ pub fn parse_codec_field_from_node(
         bit_size,
         endian,
         max_size,
-        limit,
+        max_size_limit,
+        max_count_limit: None,
+        max_depth_limit: None,
         flags: Vec::new(),
         present_if,
         // RFC §synth-5-B B2/B3: `<sce:field>` carriers never hold a body
@@ -9950,19 +9972,25 @@ fn parse_codec_repeat_from_node(
         None => CountRef::UntilEof,
     };
 
-    let (max_count, limit) = codec_bound_under_limit(
+    let (max_count, max_count_limit) = match named_bound(
         node,
         doc_name,
         &format!("<sce:repeat id='{id}'>"),
         "max-count",
-        read_unsigned_attr(
-            node,
-            doc_name,
-            &format!("<sce:repeat id='{id}'>"),
-            ("max-count", false),
-            UnsignedInt::NonNegative,
-        )?,
-    )?;
+        node.attribute("max-count"),
+    )? {
+        Some(named) => held_bound(named),
+        None => (
+            read_unsigned_attr(
+                node,
+                doc_name,
+                &format!("<sce:repeat id='{id}'>"),
+                ("max-count", false),
+                UnsignedInt::NonNegative,
+            )?,
+            None,
+        ),
+    };
     // `max-count` is the protocol's bound on the list, stated only where the
     // protocol states one (docs/adr/0077 §7). A list with none and an entry that
     // can take no bytes has no frame that ends its walk, which is refused once
@@ -9992,7 +10020,9 @@ fn parse_codec_repeat_from_node(
         bit_size: BitSize::Repeat { count_ref },
         endian: None,
         max_size: None,
-        limit,
+        max_size_limit: None,
+        max_count_limit,
+        max_depth_limit: None,
         flags: Vec::new(),
         present_if,
         repeat_body_alias: Some(body_alias),
@@ -10282,7 +10312,18 @@ fn parse_codec_tlv_chain_from_node(
     // `max-depth` is the protocol's bound on the chain, stated only where the
     // protocol states one (docs/adr/0077 §7): a chain with none reads entries
     // until it ends, and what a node holds of it is its deployment's capacity.
-    let written_depth = match node.attribute("max-depth") {
+    // `max-depth="name=N"` names it for the deployment (docs/adr/0077, section 8).
+    let named_depth = named_bound(
+        node,
+        doc_name,
+        &format!("<sce:tlv-chain id='{id}'>"),
+        "max-depth",
+        node.attribute("max-depth"),
+    )?;
+    let written_depth = match node
+        .attribute("max-depth")
+        .filter(|_| named_depth.is_none())
+    {
         None => None,
         Some(raw) => {
             let depth = parse_int(raw).ok_or_else(|| {
@@ -10312,13 +10353,10 @@ fn parse_codec_tlv_chain_from_node(
             Some(depth)
         }
     };
-    let (max_depth, limit) = codec_bound_under_limit(
-        node,
-        doc_name,
-        &format!("<sce:tlv-chain id='{id}'>"),
-        "max-depth",
-        written_depth,
-    )?;
+    let (max_depth, max_depth_limit) = match named_depth {
+        Some(named) => held_bound(named),
+        None => (written_depth, None),
+    };
 
     // RFC §synth-5-B — `sce:terminate-on` selects chain termination.
     // Default: cursor-exhaust + max_depth (B3 trunk shape — used when
@@ -10543,7 +10581,9 @@ fn parse_codec_tlv_chain_from_node(
         },
         endian: None,
         max_size: None,
-        limit,
+        max_size_limit: None,
+        max_count_limit: None,
+        max_depth_limit,
         flags: Vec::new(),
         present_if,
         repeat_body_alias: None,
@@ -10677,7 +10717,9 @@ fn parse_codec_embed_from_node(
         bit_size: BitSize::Embed,
         endian: None,
         max_size: None,
-        limit: None,
+        max_size_limit: None,
+        max_count_limit: None,
+        max_depth_limit: None,
         flags: Vec::new(),
         present_if,
         repeat_body_alias: None,
@@ -19738,6 +19780,38 @@ fn fold_legacy_bound(
     }
 }
 
+/// A legacy bound as its attribute writes it, the number and the limit that
+/// names it: a positive whole number of 32 bits with the `sce:limit` beside it,
+/// or `name=N` in the attribute itself, as every bound attribute names its
+/// limit (docs/adr/0077, section 8). A bound named both ways is refused: one
+/// bound, one spelling.
+fn legacy_bound(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    element: &str,
+    attr: &str,
+    value: &str,
+) -> Result<(u32, Option<String>), Located<ForgeError>> {
+    let beside = sce_attr(node, "limit").map(|name| name.trim().to_string());
+    match named_bound(node, doc_name, element, attr, Some(value))? {
+        None => Ok((legacy_number(node, doc_name, element, attr, value)?, beside)),
+        Some((max, name)) => match beside {
+            None => Ok((max, Some(name))),
+            Some(_) => Err(located(
+                node,
+                doc_name,
+                ValidationError::IncompatibleAttributes {
+                    element: element.to_string(),
+                    detail: format!(
+                        "{attr}=\"{value}\" names its limit and sce:limit beside it names one \
+                         again: one bound, one spelling; remove sce:limit"
+                    ),
+                },
+            )),
+        },
+    }
+}
+
 /// A positive whole number of 32 bits, as a legacy bound is written; the
 /// refusal names the attribute.
 fn legacy_number(
@@ -19843,11 +19917,8 @@ fn read_schema_value_type(
         None => None,
         Some(value) => {
             let attr = format!("sce:{bound_attr}");
-            Some(LegacyBound {
-                max: legacy_number(data, doc_name, element, &attr, &value)?,
-                attr,
-                limit: sce_attr(data, "limit").map(|name| name.trim().to_string()),
-            })
+            let (max, limit) = legacy_bound(data, doc_name, element, &attr, &value)?;
+            Some(LegacyBound { max, attr, limit })
         }
     };
     let (written, unplaced) =
@@ -19891,11 +19962,14 @@ pub(crate) fn read_static_variable_type(
         .and(crate::sce_attr::read(data, "capacity"));
     let legacy = match capacity {
         None => None,
-        Some(value) => Some(LegacyBound {
-            max: legacy_number(data, doc_name, element, "sce:capacity", value)?,
-            attr: "sce:capacity".into(),
-            limit: sce_attr(data, "limit").map(|name| name.trim().to_string()),
-        }),
+        Some(value) => {
+            let (max, limit) = legacy_bound(data, doc_name, element, "sce:capacity", value)?;
+            Some(LegacyBound {
+                max,
+                attr: "sce:capacity".into(),
+                limit,
+            })
+        }
     };
     let (written, _) =
         fold_legacy_bound(data, doc_name, element, ("sce:type", text), written, legacy)?;
@@ -20140,9 +20214,8 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     "length-arith",
     "length-field",
     "length-from",
-    // Names the bound a `capacity`, a `returns-max-size`, a field's `max-size`, or a
-    // codec repeat's `max-count` or chain's `max-depth` is, so that a build can give it
-    // another number than the one written (`crate::limits`, docs/adr/0077 section 8).
+    // Names the bound a `capacity`, a `returns-max-size` or a field's `max-size` is, so
+    // that a build can give it another number than the one written (`crate::limits`).
     "limit",
     // The most lines of a repeated property a content-line codec holds, beside
     // `repeated`.
@@ -20433,15 +20506,34 @@ fn parse_forge_field(
     // a `sce:max-size`, as a statechart reads it only beside a capacity: one
     // written alone names no bound and is left unread, which the read ledger
     // refuses.
-    let max_size = sce_attr(data, "max-size")
-        .and_then(|s| parse_int(&s))
-        .map(|written| match sce_attr(data, "limit") {
-            Some(name) => crate::limits::resolve(name.trim(), written),
-            None => written,
-        });
-    // The name itself, kept beside the bound it names, so the generated code names
-    // the bound and a statechart reads it by name (docs/adr/0050).
-    let limit = max_size.and_then(|_| sce_attr(data, "limit").map(|name| name.trim().to_string()));
+    //
+    // `sce:max-size="name=N"` names it in the attribute itself, as every bound
+    // attribute may (docs/adr/0077, section 8), and is read as the pair is.
+    let written_size = sce_attr(data, "max-size");
+    let (max_size, limit) = match named_bound(
+        data,
+        doc_name,
+        &format!("field '{id}'"),
+        "sce:max-size",
+        written_size.as_deref(),
+    )? {
+        Some(named) => held_bound(named),
+        None => {
+            let max_size =
+                written_size.as_deref().and_then(parse_int).map(|written| {
+                    match sce_attr(data, "limit") {
+                        Some(name) => crate::limits::resolve(name.trim(), written),
+                        None => written,
+                    }
+                });
+            // The name itself, kept beside the bound it names, so the generated
+            // code names the bound and a statechart reads it by name
+            // (docs/adr/0050).
+            let limit =
+                max_size.and_then(|_| sce_attr(data, "limit").map(|name| name.trim().to_string()));
+            (max_size, limit)
+        }
+    };
     parse_field_body(
         data,
         doc_name,
@@ -21108,40 +21200,53 @@ fn under_the_deployments_limit(node: &roxmltree::Node, attr: &str, written: u32)
     }
 }
 
-/// The bound a positional codec element writes, and the limit that names it
-/// (docs/adr/0077 section 8). A `sce:limit` beside the bound names it for the
-/// deployment (`crate::limits`): the number a build gives the name replaces
-/// the one written, so the model holds the number the build has and every
-/// analysis and generator reads that one. The name is kept beside it, as a
-/// schema field keeps it (docs/adr/0050). A `sce:limit` on an element that
-/// writes no `attr` names no bound and is refused.
-fn codec_bound_under_limit(
+/// The rule a bound attribute's value is held to, named in each refusal of one.
+const BOUND_ATTRIBUTE_RULE: &str = "a whole number, or `name=N` as a type's bracket names a \
+     bound (`bytes[frame_max=64]`): a name that starts with a letter or `_` and holds letters, \
+     digits, `_`, `-` and `.`, and a whole number of at least one that fits 32 bits";
+
+/// The limit a bound attribute names (docs/adr/0077, section 8): `name=N`,
+/// written as a type's bracket writes a named bound, answered as `(N, name)`,
+/// the default and the name, not yet resolved. `None` where the attribute is
+/// absent or writes a bare number, which its reader reads as it always has.
+/// A text with `=` that is no `name=N` is refused on the attribute.
+fn named_bound(
     node: &roxmltree::Node,
     doc_name: &str,
     element: &str,
     attr: &str,
-    written: Option<u32>,
-) -> Result<(Option<u32>, Option<String>), Located<ForgeError>> {
-    let Some(name) = sce_attr(node, "limit") else {
-        return Ok((written, None));
+    text: Option<&str>,
+) -> Result<Option<(u32, String)>, Located<ForgeError>> {
+    let Some(text) = text else {
+        return Ok(None);
     };
-    let name = name.trim().to_string();
-    match written {
-        Some(written) => Ok((Some(crate::limits::resolve(&name, written)), Some(name))),
-        None => Err(located(
+    match Bound::named_in_attribute(text) {
+        None => Ok(None),
+        Some(Ok(Bound {
+            max,
+            limit: Some(name),
+            ..
+        })) => Ok(Some((max, name))),
+        Some(_) => Err(located(
             node,
             doc_name,
             ValidationError::AttributeRuleViolated {
                 element: element.to_string(),
-                attr: "sce:limit".into(),
-                value: name,
-                rule: format!(
-                    "sce:limit names the bound {attr} writes beside it, and this element \
-                     writes no {attr}"
-                ),
+                attr: attr.to_string(),
+                value: text.to_string(),
+                rule: BOUND_ATTRIBUTE_RULE.into(),
             },
         )),
     }
+}
+
+/// The number a build holds for the bound `named` names, and the name: the
+/// number the build gives the name, or the default written beside it
+/// (`crate::limits`). Every analysis and generator reads that number, and
+/// the name is kept beside it for the AST and the review page.
+fn held_bound(named: (u32, String)) -> (Option<u32>, Option<String>) {
+    let (default, name) = named;
+    (Some(crate::limits::resolve(&name, default)), Some(name))
 }
 
 /// A whitespace-separated list of finite numbers — an interpolation axis

@@ -721,7 +721,7 @@ mod tests {
     /// moves with the limit, and is the number written when the build gives none.
     #[test]
     fn a_named_max_size_is_counted_at_the_number_the_build_gives_it() {
-        let xml = locator_xml(r#"sce:max-size="128" sce:limit="locator""#);
+        let xml = locator_xml(r#"sce:max-size="locator=128""#);
         {
             let _as_written = crate::limits::scope(&crate::limits::Limits::none());
             assert_eq!(largest_encoded_bytes(&sized(&xml, Vec::new())), Ok(137));
@@ -735,7 +735,7 @@ mod tests {
             .find(|f| f.id == "locator")
             .expect("the field is declared");
         assert_eq!(locator.max_size, Some(262_148));
-        assert_eq!(locator.limit.as_deref(), Some("locator"));
+        assert_eq!(locator.max_size_limit.as_deref(), Some("locator"));
         // A u64 VLE is at most 9 bytes: 9 + 262148.
         assert_eq!(largest_encoded_bytes(&sized(&xml, Vec::new())), Ok(262_157));
         assert!(
@@ -827,14 +827,14 @@ mod tests {
         let repeated = positional_xml(
             r#"<sce:import src="elem.scxml" kind="codec" as="elem"/>"#,
             r#"<sce:field id="num_frags" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
-    <sce:repeat id="frags" type="elem" sce:byte="1" count="num_frags" max-count="32"
-                sce:limit="frags"/>"#,
+    <sce:repeat id="frags" type="elem" sce:byte="1" count="num_frags"
+                max-count="frags=32"/>"#,
         );
         let chained = positional_xml(
             r#"<sce:import src="entry.scxml" kind="codec" as="entry"/>"#,
             r#"<sce:field id="header_flags" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
     <sce:tlv-chain id="extensions" type="entry" sce:byte="1"
-                   max-depth="8" sce:limit="depth"/>"#,
+                   max-depth="depth=8"/>"#,
         );
         let given = crate::limits::Limits::parse(["frags=100", "depth=16"]).expect("limits");
         let _scope = crate::limits::scope(&given);
@@ -849,6 +849,15 @@ mod tests {
             Ok(545)
         );
         assert!(crate::limits::unused().is_empty(), "both took their limits");
+        let names = |xml: &str| {
+            model_of(xml)
+                .fields
+                .iter()
+                .map(|f| (f.max_count_limit.clone(), f.max_depth_limit.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&repeated)[1], (Some("frags".to_string()), None));
+        assert_eq!(names(&chained)[1], (None, Some("depth".to_string())));
     }
 
     #[test]
@@ -1102,6 +1111,42 @@ mod tests {
     <data id="seq" sce:type="optional&lt;uint16&gt;" sce:property="SEQUENCE"/>"#,
         );
         assert_eq!(largest_encoded_bytes(&sized(&xml, Vec::new())), Ok(77));
+    }
+
+    /// A content-line entry's bound names its limit in its own attribute, as a
+    /// positional field's does (docs/adr/0077 section 8), and is counted at the
+    /// number the build gives the name.
+    #[test]
+    fn a_content_line_entry_bound_is_counted_at_the_number_the_build_gives_it() {
+        let xml = codec_xml(
+            CONTENT_LINE_ATTRS,
+            "",
+            r#"    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="uid" sce:type="string" sce:property="UID" sce:max-size="uid_max=8"/>
+    <data id="seq" sce:type="optional&lt;uint16&gt;" sce:property="SEQUENCE"/>"#,
+        );
+        {
+            // As written, the bound is the 8 of the test above: 77.
+            let _as_written = crate::limits::scope(&crate::limits::Limits::none());
+            assert_eq!(largest_encoded_bytes(&sized(&xml, Vec::new())), Ok(77));
+        }
+        let given = crate::limits::Limits::parse(["uid_max=40"]).expect("a limit");
+        let _scope = crate::limits::scope(&given);
+        let model = model_of(&xml);
+        let uid = model
+            .content_line
+            .as_ref()
+            .and_then(|c| c.entries.iter().find(|e| e.id == "uid"))
+            .expect("the entry is declared");
+        assert_eq!(uid.max_size, Some(40));
+        assert_eq!(uid.max_size_limit.as_deref(), Some("uid_max"));
+        // UID logical 3 + 1 + 40 = 44; physical 44 + 2 + 3 * 1 = 49.
+        // 26 + 49 + 34 = 109.
+        assert_eq!(largest_encoded_bytes(&sized(&xml, Vec::new())), Ok(109));
+        assert!(
+            crate::limits::unused().is_empty(),
+            "the entry took the limit"
+        );
     }
 
     fn enum_entry_xml() -> String {

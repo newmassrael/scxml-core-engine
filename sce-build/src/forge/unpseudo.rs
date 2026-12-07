@@ -58,7 +58,7 @@ use crate::forge::model::{
     RangeRule, RateOfChangeRule, ReassemblyConfig, SceType, SchemaField, ThresholdMonitor,
     TimerModel, TransformModel, ValidatorModel, ValidatorRules, WorkerModel,
 };
-use crate::forge::value_type::ValueType;
+use crate::forge::value_type::{Bound, ValueType};
 use crate::provenance::RequirementId;
 
 /// Why a rendering could not be read back.
@@ -2590,6 +2590,25 @@ fn parse_present_if(s: &str, line: usize) -> Result<PresentIfPredicate, ParseErr
     })
 }
 
+/// A codec bound as the page writes it, as its attribute does (docs/adr/0077,
+/// section 8): `<n>`, or `<name>=<n>` where a limit names it. The number and
+/// the name, or `None` for a word that is neither.
+fn bound_word(word: &str) -> Option<(u32, Option<String>)> {
+    match Bound::named_in_attribute(word) {
+        Some(Ok(bound)) => Some((bound.max, bound.limit)),
+        Some(Err(_)) => None,
+        None => word.parse().ok().map(|n| (n, None)),
+    }
+}
+
+/// [`bound_word`], refused on `line` where the word is no bound.
+fn bound_on(word: &str, line: usize) -> Result<(u32, Option<String>), ParseError> {
+    bound_word(word).ok_or_else(|| ParseError {
+        line,
+        why: format!("`{word}` is not a bound: `<n>` or `<name>=<n>`"),
+    })
+}
+
 fn parse_bit_size(w: &[&str], line: usize) -> Result<BitSize, ParseError> {
     Ok(match w.first().copied() {
         Some("fixed") => BitSize::Fixed {
@@ -2624,12 +2643,18 @@ fn parse_bit_size(w: &[&str], line: usize) -> Result<BitSize, ParseError> {
             },
         },
         Some("tlv-chain") => BitSize::TlvChain {
+            // The limit a depth names is read where the field's clauses are
+            // (`parse_codec_field`), from the same word.
             max_depth: match w.get(2).copied() {
                 Some("none") => None,
-                Some(depth) => Some(depth.parse().map_err(|_| ParseError {
-                    line,
-                    why: format!("`{depth}` is not a chain depth"),
-                })?),
+                Some(depth) => Some(
+                    bound_word(depth)
+                        .ok_or_else(|| ParseError {
+                            line,
+                            why: format!("`{depth}` is not a chain depth"),
+                        })?
+                        .0,
+                ),
                 None => {
                     return Err(ParseError {
                         line,
@@ -2819,24 +2844,41 @@ fn parse_content_line_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<Codec
             sce_type,
             text: false,
             max_size: None,
+            max_size_limit: None,
             repeated: false,
             max_count: None,
+            max_count_limit: None,
             separator: None,
             max_values: None,
+            max_values_limit: None,
         };
         let mut rest = lw[5..].iter();
         while let Some(word) = rest.next() {
-            let mut number = |what: &str| {
+            // A bound is `<n>`, or `<name>=<n>` where a limit names it.
+            let mut bound = |what: &str| {
                 rest.next()
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .ok_or_else(|| fail(format!("`{what}` needs a number")))
+                    .copied()
+                    .and_then(bound_word)
+                    .ok_or_else(|| fail(format!("`{what}` needs a number or `<name>=<n>`")))
             };
             match *word {
                 "text" => entry.text = true,
-                "max-size" => entry.max_size = Some(number("max-size")?),
+                "max-size" => {
+                    let (n, limit) = bound("max-size")?;
+                    entry.max_size = Some(n);
+                    entry.max_size_limit = limit;
+                }
                 "repeated" => entry.repeated = true,
-                "max-count" => entry.max_count = Some(number("max-count")?),
-                "max-values" => entry.max_values = Some(number("max-values")?),
+                "max-count" => {
+                    let (n, limit) = bound("max-count")?;
+                    entry.max_count = Some(n);
+                    entry.max_count_limit = limit;
+                }
+                "max-values" => {
+                    let (n, limit) = bound("max-values")?;
+                    entry.max_values = Some(n);
+                    entry.max_values_limit = limit;
+                }
                 "separator" => {
                     let separator = rest
                         .next()
@@ -3249,7 +3291,15 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
         bit_size: parse_bit_size(&w[size_at + 1..], line.number)?,
         endian: None,
         max_size: None,
-        limit: None,
+        max_size_limit: None,
+        max_count_limit: None,
+        // The limit a chain's depth names, written in its depth word.
+        max_depth_limit: match w.get(size_at + 1..size_at + 4) {
+            Some(["tlv-chain", "max-depth", depth]) if *depth != "none" => {
+                bound_on(depth, line.number)?.1
+            }
+            _ => None,
+        },
         flags: Vec::new(),
         present_if: None,
         repeat_body_alias: None,
@@ -3268,7 +3318,11 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
         let tail = |n: usize| k.text.splitn(n + 1, ' ').nth(n).unwrap_or("");
         match kw.first().copied() {
             Some("endian") => f.endian = Some(endian_of(kw[1], k.number)?),
-            Some("max-size") => f.max_size = kw.get(1).and_then(|v| v.parse().ok()),
+            Some("max-size") => {
+                let (n, limit) = bound_on(kw.get(1).copied().unwrap_or(""), k.number)?;
+                f.max_size = Some(n);
+                f.max_size_limit = limit;
+            }
             Some("length-field") => {
                 let BitSize::LengthRef { length_field } = &mut f.bit_size else {
                     return Err(ParseError {
@@ -3279,8 +3333,11 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                 *length_field = undo(tail(1), k.number)?;
             }
             Some("length-arith") => f.length_arith = kw.get(1).and_then(|v| v.parse().ok()),
-            Some("max-count") => f.max_count = kw.get(1).and_then(|v| v.parse().ok()),
-            Some("limit") => f.limit = Some(undo(tail(1), k.number)?),
+            Some("max-count") => {
+                let (n, limit) = bound_on(kw.get(1).copied().unwrap_or(""), k.number)?;
+                f.max_count = Some(n);
+                f.max_count_limit = limit;
+            }
             Some("repeat-body") => f.repeat_body_alias = Some(undo(tail(1), k.number)?),
             Some("tlv-body") => f.tlv_chain_body_alias = Some(undo(tail(1), k.number)?),
             Some("entry-id") => {

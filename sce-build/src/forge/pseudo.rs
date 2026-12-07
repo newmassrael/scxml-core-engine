@@ -281,8 +281,7 @@
 //!     flag-input <name> width <n>
 //!     field <id>: <type> at byte <n> [bit <n>] size <bit-size>
 //!       endian <e> / max-size <n> / length-field <f> / length-arith <i>
-//!       max-count <n> / limit <name> / repeat-body <a> / tlv-body <a>
-//!       embed-body <a>
+//!       max-count <n> / repeat-body <a> / tlv-body <a> / embed-body <a>
 //!       entry-id <f>[.<flag>] / entry-id-except <f>.<flag> (one per flag)
 //!       admit unknown-mandatory refuse mandatory-flag <carrier>.<flag>
 //!       known <id> repeat <last|refuse> [keep <field>] (one per identity, after admit)
@@ -301,6 +300,10 @@
 //! A `<bit-size>` is `fixed <n>`, `tail`, `length-ref`, `vle <n>`,
 //! `repeat (length-field <f>|until-eof)`, `embed`, or
 //! `tlv-chain max-depth <n> terminate <s>`.
+//!
+//! A codec's bound (`max-size`, `max-count`, `max-depth`, `max-values`) is
+//! written `<name>=<n>` where a limit names it, as its attribute writes it,
+//! and `<n>` where none does (docs/adr/0077, section 8).
 //!
 //! A `<field>` is `(in|out|internal) <id>: <type> <field-clause>...`,
 //! the direction printed as the keyword rather than inferred from which
@@ -4597,7 +4600,19 @@ fn endian_word(e: Endian) -> Word {
     }
 }
 
-fn bit_size_words(b: &BitSize) -> String {
+/// A bound as its attribute writes it (docs/adr/0077, section 8): `name=N`
+/// where a limit names it, the bare number where none does. The number is the
+/// one the build holds.
+fn bound_words(n: u32, limit: Option<&str>) -> String {
+    match limit {
+        Some(name) => format!("{name}={n}"),
+        None => n.to_string(),
+    }
+}
+
+/// The words after `size`; `depth_limit` is the limit a chain's
+/// `max-depth` names, written in it.
+fn bit_size_words(b: &BitSize, depth_limit: Option<&str>) -> String {
     match b {
         BitSize::Fixed { bits } => format!("fixed {bits}"),
         BitSize::Tail => "tail".to_string(),
@@ -4628,7 +4643,8 @@ fn bit_size_words(b: &BitSize) -> String {
             };
             // The depth keeps its position whether the protocol states one:
             // `none` where it does not (docs/adr/0077 §7).
-            let depth = max_depth.map_or_else(|| "none".to_string(), |d| d.to_string());
+            let depth =
+                max_depth.map_or_else(|| "none".to_string(), |d| bound_words(d, depth_limit));
             format!("tlv-chain max-depth {depth} terminate {terminate}")
         }
         BitSize::Embed => "embed".to_string(),
@@ -4775,19 +4791,31 @@ fn render_content_line_codec(m: &CodecModel) -> Vec<Node> {
                 line.push_str(" text");
             }
             if let Some(n) = e.max_size {
-                let _ = write!(line, " max-size {n}");
+                let _ = write!(
+                    line,
+                    " max-size {}",
+                    bound_words(n, e.max_size_limit.as_deref())
+                );
             }
             if e.repeated {
                 line.push_str(" repeated");
             }
             if let Some(n) = e.max_count {
-                let _ = write!(line, " max-count {n}");
+                let _ = write!(
+                    line,
+                    " max-count {}",
+                    bound_words(n, e.max_count_limit.as_deref())
+                );
             }
             if let Some(separator) = &e.separator {
                 let _ = write!(line, " separator {separator}");
             }
             if let Some(n) = e.max_values {
-                let _ = write!(line, " max-values {n}");
+                let _ = write!(
+                    line,
+                    " max-values {}",
+                    bound_words(n, e.max_values_limit.as_deref())
+                );
             }
             out.line(&line);
         }
@@ -4974,7 +5002,7 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
             "{}: {} at {at} size {}",
             text(&f.id),
             f.sce_type.as_attr(),
-            bit_size_words(&f.bit_size)
+            bit_size_words(&f.bit_size, f.max_depth_limit.as_deref())
         )),
     ]);
     out.nested(|out| {
@@ -4982,7 +5010,10 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
             out.line_of(vec![Part::Word(Word::Endian), Part::Word(endian_word(e))]);
         }
         if let Some(n) = f.max_size {
-            out.line(&format!("max-size {n}"));
+            out.line(&format!(
+                "max-size {}",
+                bound_words(n, f.max_size_limit.as_deref())
+            ));
         }
         if let Some(v) = f.length_field() {
             out.line(&format!("length-field {}", text(v)));
@@ -4991,13 +5022,10 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
             out.line(&format!("length-arith {n}"));
         }
         if let Some(n) = f.max_count {
-            out.line(&format!("max-count {n}"));
-        }
-        // The limit that names the field's bound, whichever of `max-size`,
-        // `max-count` or the chain's `max-depth` it writes (docs/adr/0077
-        // section 8); the number above is the one the build gave it.
-        if let Some(name) = &f.limit {
-            out.line(&format!("limit {}", text(name)));
+            out.line(&format!(
+                "max-count {}",
+                bound_words(n, f.max_count_limit.as_deref())
+            ));
         }
         if let Some(v) = &f.repeat_body_alias {
             out.line(&format!("repeat-body {}", text(v)));

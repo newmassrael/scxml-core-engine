@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sce_build::forge::value_type::WrittenType;
+use sce_build::forge::value_type::{Bound, WrittenType};
 use tempfile::{tempdir, TempDir};
 
 fn sce_codegen_bin() -> PathBuf {
@@ -883,7 +883,7 @@ const NAMED_FRAME: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <datamodel>
     <sce:field id="payload_len" sce:type="uint32" sce:byte="0" sce:bit-size="32"/>
     <sce:field id="payload" sce:type="bytes" sce:byte="4" sce:bit-size="length-ref"
-               sce:length-field="payload_len" sce:max-size="1024" sce:limit="frame"/>
+               sce:length-field="payload_len" sce:max-size="frame=1024"/>
   </datamodel>
 </scxml>
 "#;
@@ -955,22 +955,20 @@ fn a_name_moves_the_bound_of_a_codec_field_and_the_size_read_from_it() {
     assert_ne!(hash(&as_written), hash(&moved));
 }
 
-/// `sce:limit` on a codec element that writes no bound names nothing, and
-/// `check` refuses it on the attribute.
+/// A bound that writes `=` and is no `name=N` (here a number below one) names no
+/// limit, and `check` refuses it on the attribute that writes it.
 #[test]
-fn a_codec_limit_beside_no_bound_is_refused() {
-    let stray = NAMED_FRAME.replace(
-        r#"sce:bit-size="32"/>"#,
-        r#"sce:bit-size="32" sce:limit="frame"/>"#,
-    );
-    assert_ne!(stray, NAMED_FRAME, "the length field names the limit");
+fn a_malformed_named_bound_is_refused() {
+    let malformed =
+        NAMED_FRAME.replace(r#"sce:max-size="frame=1024""#, r#"sce:max-size="frame=0""#);
+    assert_ne!(malformed, NAMED_FRAME, "the payload's bound is malformed");
     let dir = tempdir().expect("tempdir");
     let path = dir.path().join("framed.scxml");
-    std::fs::write(&path, &stray).expect("write the codec");
+    std::fs::write(&path, &malformed).expect("write the codec");
     let (ok, out) = codegen(&["check", "-l", "rust"], &path);
-    assert!(!ok, "a limit beside no bound was taken:\n{out}");
+    assert!(!ok, "a malformed named bound was taken:\n{out}");
     assert!(
-        out.contains("validation/attribute-rule-violated") && out.contains("sce:limit"),
+        out.contains("validation/attribute-rule-violated") && out.contains("sce:max-size"),
         "the refusal names the attribute:\n{out}"
     );
 }
@@ -979,8 +977,9 @@ const SCE_NS: &str = "http://sce.dev/ext";
 
 /// Every named bound the repository's own documents write, with its number: a
 /// `[name=N]` in a type (docs/adr/0086, read by the build's own type reader at any
-/// depth of the type) and a legacy `sce:limit` beside the attribute it names, which
-/// the build still reads as a synonym.
+/// depth of the type), a `name=N` in a bound attribute (docs/adr/0077 section 8)
+/// and a legacy `sce:limit` beside the attribute it names, which the build still
+/// reads as a synonym.
 fn limits_the_repository_writes() -> BTreeMap<String, Vec<(PathBuf, u32)>> {
     let mut found: BTreeMap<String, Vec<(PathBuf, u32)>> = BTreeMap::new();
     for root in ["stdlib", "sce-build/tests/fixtures/static_datamodel"] {
@@ -1000,6 +999,7 @@ fn limits_the_repository_writes() -> BTreeMap<String, Vec<(PathBuf, u32)>> {
                 for node in doc.descendants().filter(|n| n.is_element()) {
                     for (name, bound) in named_bounds_in_types(&path, node)
                         .into_iter()
+                        .chain(named_bounds_in_attributes(&path, node))
                         .chain(legacy_named_bound(&path, node))
                     {
                         found.entry(name).or_default().push((path.clone(), bound));
@@ -1041,10 +1041,7 @@ fn named_bounds_in_types(path: &Path, node: roxmltree::Node) -> Vec<(String, u32
     named
 }
 
-/// A `sce:limit="name"` with the number of the attribute beside it: the legacy
-/// spelling on a value type, and the one spelling on a codec's foreign frame (a
-/// field's `sce:max-size`, a repeat's `max-count`, a chain's `max-depth`,
-/// docs/adr/0077 section 8).
+/// A legacy `sce:limit="name"` with the number of the attribute beside it.
 fn legacy_named_bound(path: &Path, node: roxmltree::Node) -> Option<(String, u32)> {
     let name = node.attribute((SCE_NS, "limit"))?;
     let bound = node
@@ -1052,18 +1049,42 @@ fn legacy_named_bound(path: &Path, node: roxmltree::Node) -> Option<(String, u32
         .or_else(|| node.attribute((SCE_NS, "capacity")))
         .or_else(|| node.attribute("returns-max-size"))
         .or_else(|| node.attribute((SCE_NS, "max-size")))
-        .or_else(|| node.attribute("max-count"))
-        .or_else(|| node.attribute("max-depth"))
         .unwrap_or_else(|| {
             panic!(
-                "{}: sce:limit=\"{name}\" is beside no capacity, returns-max-size, max-size, \
-                 max-count or max-depth",
+                "{}: sce:limit=\"{name}\" is beside no capacity, returns-max-size or max-size",
                 path.display()
             )
         })
         .parse::<u32>()
         .expect("a bound is a number");
     Some((name.to_string(), bound))
+}
+
+/// The bounds an element's bound attributes name in their own value, `name=N`
+/// (docs/adr/0077 section 8): a codec field's or a content-line entry's
+/// `sce:max-size`, `sce:max-count` and `sce:max-values`, a repeat's
+/// `max-count` and a chain's `max-depth`, read by the build's own reader.
+fn named_bounds_in_attributes(path: &Path, node: roxmltree::Node) -> Vec<(String, u32)> {
+    let written = [
+        node.attribute((SCE_NS, "max-size")),
+        node.attribute((SCE_NS, "max-count")),
+        node.attribute((SCE_NS, "max-values")),
+        node.attribute("max-count"),
+        node.attribute("max-depth"),
+    ];
+    written
+        .into_iter()
+        .flatten()
+        .filter_map(|text| {
+            let bound = Bound::named_in_attribute(text)?.unwrap_or_else(|_| {
+                panic!(
+                    "{}: the bound `{text}` names a limit and does not read",
+                    path.display()
+                )
+            });
+            Some((bound.limit.expect("a named bound has its name"), bound.max))
+        })
+        .collect()
 }
 
 #[test]

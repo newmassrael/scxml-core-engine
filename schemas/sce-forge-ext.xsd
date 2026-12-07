@@ -375,15 +375,12 @@
        bounds that have to move together (a list variable and the algorithm that
        returns it) are one name wherever they are written. The number written is
        the bound when a build gives none.
-       On a positional codec's `<sce:field>`, `<sce:repeat>` and
-       `<sce:tlv-chain>` it names the one bound the element writes, its
-       `sce:max-size`, `max-count` or `max-depth` (docs/adr/0077 section 8):
-       a foreign frame's bound, which is no value type, so this is its one
-       spelling and not a legacy one.
        On a value type it is the legacy spelling of a named bracket,
        `[name=N]` (docs/adr/0086 section 1.3): read with the bound attribute
        beside it as that bracket, and reported with
-       `validation/bound-attribute-superseded`. -->
+       `validation/bound-attribute-superseded`. A bound attribute names its
+       limit inside its own value instead (`sce:max-size="frame=1024"`,
+       docs/adr/0077 section 8), the one spelling a codec's bound has. -->
   <xs:attribute name="limit" type="xs:NCName"/>
   <!-- `sce:interface="closed"` on a statechart's `<scxml>`: every event
        crossing it is one an imported event-schema declares (SCE Accepted
@@ -720,8 +717,9 @@
        codec and stays. On an event schema's `list<T>` field it is the legacy
        spelling of the bracket on the list (`list&lt;T&gt;[N]`, docs/adr/0086
        section 1.3): read as that bracket and reported with
-       `validation/bound-attribute-superseded`. -->
-  <xs:attribute name="max-count" type="xs:positiveInteger"/>
+       `validation/bound-attribute-superseded`. A number, or `name=N` where a
+       limit names it (docs/adr/0077 section 8). -->
+  <xs:attribute name="max-count" type="sce:positiveBoundType"/>
   <!-- Section 4.6: a CBOR codec entry's map key — 0..23, a one-byte head.
        On a statechart's `<foreach>` over a map (docs/adr/0108, D5): the name
        each entry's key is bound to, which the parser holds to the name rules
@@ -759,7 +757,25 @@
        docs/adr/0086 section 1.3): read as that bracket, reported with
        `validation/bound-attribute-superseded`, and refused beside a bracket
        that states the same bound. -->
-  <xs:attribute name="max-size" type="xs:nonNegativeInteger"/>
+  <xs:attribute name="max-size" type="sce:boundType"/>
+  <!-- A bound attribute's value (docs/adr/0077 section 8): a number, or
+       `name=N`, the limit `name` a build moves the bound by (`sce-codegen
+       \-\-limit name=M`) and the number `N` it is when the build gives none:
+       the form the bracket of a type writes a named bound in
+       (`bytes[frame_max=64]`), with the bracket's name grammar. The parser
+       reads `name=N` with the bracket's own reader and refuses a number
+       below one in it. -->
+  <xs:simpleType name="namedBoundType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[A-Za-z_][A-Za-z0-9_.\-]*=[0-9]+"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="boundType">
+    <xs:union memberTypes="xs:nonNegativeInteger sce:namedBoundType"/>
+  </xs:simpleType>
+  <xs:simpleType name="positiveBoundType">
+    <xs:union memberTypes="xs:positiveInteger sce:namedBoundType"/>
+  </xs:simpleType>
   <!-- A codec field's exact length. On a CBOR codec's `bytes` or
        `optional&lt;bytes&gt;` entry that writes no bracket it is the byte string's
        exact length and its bound (`bytes[L]`, docs/adr/0101 section 1.2);
@@ -2141,9 +2157,6 @@
       <xs:attribute ref="sce:bit-offset"/>
       <xs:attribute ref="sce:endian"/>
       <xs:attribute ref="sce:max-size"/>
-      <!-- The limit that names the field's `sce:max-size` (docs/adr/0077
-           section 8); refused on a field that writes none. -->
-      <xs:attribute ref="sce:limit"/>
       <xs:attribute ref="sce:length-field"/>
       <xs:attribute ref="sce:present-if"/>
       <xs:attribute ref="sce:dma-burst-align"/>
@@ -2395,10 +2408,9 @@
            grammar declarative. -->
       <xs:attribute name="count" type="xs:string"/>
       <xs:attribute name="until-eof" type="xs:boolean"/>
-      <xs:attribute name="max-count" type="xs:nonNegativeInteger"/>
-      <!-- The limit that names `max-count` (docs/adr/0077 section 8);
-           refused on a repeat that writes none. -->
-      <xs:attribute ref="sce:limit"/>
+      <!-- A number, or `name=N` where a limit names it (docs/adr/0077
+           section 8). -->
+      <xs:attribute name="max-count" type="sce:boundType"/>
       <!-- RFC §synth-5-B: present-if on the
            entire repeat block. When set, the count field MUST also
            carry the IDENTICAL `sce:present-if` predicate (co-gating
@@ -2476,10 +2488,7 @@
       <xs:attribute ref="sce:byte" use="required"/>
       <!-- The protocol's bound on the chain, absent where it states none
            (docs/adr/0077 §7). -->
-      <xs:attribute name="max-depth" type="xs:positiveInteger"/>
-      <!-- The limit that names `max-depth` (docs/adr/0077 section 8);
-           refused on a chain that writes none. -->
-      <xs:attribute ref="sce:limit"/>
+      <xs:attribute name="max-depth" type="sce:positiveBoundType"/>
       <!-- RFC §synth-5-B — termination strategy + flag-name attribute.
            Default `exhaust-or-depth` ends on cursor-exhaust +
            max-depth (the item B3 tlv-chain shape). `entry-flag` reads `entry-flag-name`

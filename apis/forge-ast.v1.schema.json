@@ -1614,13 +1614,6 @@
             "null"
           ]
         },
-        "limit": {
-          "description": "The limit that names this field's bound, as `sce:limit` beside it writes it (docs/adr/0077 section 8): the bound of a field's `sce:max-size`, a repeat's `max-count` or a chain's `max-depth` is the number a build gives the name, and the number written where it gives none. The bound this model holds is already that number; the name is kept so the page that renders the field, and a reader of the AST, see which bound a deployment moves. `None` for a bound no limit names.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "max_count": {
           "description": "RFC §synth-5-B B2 maximum element count for `BitSize::Repeat` fields, as the document states it. `None` where the protocol states none; the list's bound is then the width of its count, or nothing ([`CodecField::bound`], docs/adr/0077 §7).",
           "format": "uint32",
@@ -1630,12 +1623,33 @@
             "null"
           ]
         },
+        "max_count_limit": {
+          "description": "The limit a repeat's `max-count` names, written `name=N` (docs/adr/0077, section 8): `max_count` is the number a build gives the name, or `N` where it gives none. `None` for a bare number.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_depth_limit": {
+          "description": "The limit a chain's `max-depth` names, written `name=N` (docs/adr/0077, section 8): the chain's `max_depth` is the number a build gives the name, or `N` where it gives none. `None` for a bare number.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "max_size": {
           "description": "Maximum size for variable-length fields (tail, length-ref).",
           "format": "uint32",
           "minimum": 0.0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "max_size_limit": {
+          "description": "The limit `sce:max-size` names, written `name=N` (docs/adr/0077, section 8): `max_size` is the number a build gives the name, or `N` where it gives none. `None` for a bare number.",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -1833,6 +1847,13 @@
             "null"
           ]
         },
+        "max_count_limit": {
+          "description": "The limit `sce:max-count` names, written `name=N` (docs/adr/0077, section 8), as [`Self::max_size_limit`] is for its bound.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "max_size": {
           "description": "`sce:max-size`: the most bytes a `string` entry holds, after unescaping.",
           "format": "uint32",
@@ -1842,12 +1863,26 @@
             "null"
           ]
         },
+        "max_size_limit": {
+          "description": "The limit `sce:max-size` names, written `name=N` (docs/adr/0077, section 8): [`Self::max_size`] is the number a build gives the name, or `N` where it gives none. `None` for a bare number.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "max_values": {
           "description": "`sce:max-values` (at least 2): the most values one line holds when it has a [`Self::separator`].",
           "format": "uint32",
           "minimum": 0.0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "max_values_limit": {
+          "description": "The limit `sce:max-values` names, written `name=N` (docs/adr/0077, section 8), as [`Self::max_size_limit`] is for its bound.",
+          "type": [
+            "string",
             "null"
           ]
         },

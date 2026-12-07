@@ -1000,9 +1000,12 @@ fn a_codec_renders_every_field_it_can_carry() {
         },
         endian: Some(Endian::Little),
         max_size: Some(64),
-        // The limit the chain's bound is: one line of its own, after the
-        // numbers it may name.
-        limit: Some("depth".to_string()),
+        // A bound a limit names is written `name=N` in its own place, as its
+        // attribute writes it: the chain's depth in the size words, the
+        // field's size on its own line.
+        max_size_limit: Some("payload_max".to_string()),
+        max_count_limit: None,
+        max_depth_limit: Some("depth".to_string()),
         // No `length-field`: the field a length is read from is part of a
         // length-ref's size, which this chain's size is not.
         flags: vec![FlagDef {
@@ -1127,13 +1130,12 @@ fn a_codec_renders_every_field_it_can_carry() {
     let expected = "\
 codec env endian big input-length 32
   flag-input hdr width 8
-  field payload: bytes at byte 4 bit 2 size tlv-chain max-depth 3 \
+  field payload: bytes at byte 4 bit 2 size tlv-chain max-depth depth=3 \
 terminate entry-flag more
     endian little
-    max-size 64
+    max-size payload_max=64
     length-arith -2
     max-count 9
-    limit depth
     repeat-body rb
     tlv-body tb
     entry-id ctl.kind
@@ -1190,24 +1192,89 @@ fn a_length_ref_reads_back_only_with_the_field_its_length_is_read_from() {
     );
 }
 
-/// The limit a codec field's bound names is a line of its own and reads back
-/// beside the number it names (docs/adr/0077 section 8).
+/// A codec bound that names a limit is written `name=N` where its number
+/// stands, as its attribute writes it, and reads back with the name beside the
+/// number (docs/adr/0077 section 8): a field's `max-size`, a repeat's
+/// `max-count`, a chain's depth in its size words, and each bound of a
+/// content-line entry apart.
 #[test]
-fn a_codec_fields_limit_reads_back_beside_its_bound() {
-    let page = "codec env endian big
+fn a_codec_bound_reads_back_with_the_limit_it_names() {
+    let reads_back = |page: &str| {
+        let doc = unpseudo::parse(page).expect("the page reads back");
+        assert_eq!(render(&doc).expect("a codec renders"), page);
+        let ForgeDocument::Codec(m) = doc else {
+            panic!("a codec page reads back as a codec");
+        };
+        m
+    };
+
+    let sized = reads_back(
+        "codec env endian big
   field len: uint32 at byte 0 size fixed 32
   field payload: bytes at byte 4 size length-ref
-    max-size 1024
+    max-size frame=1024
     length-field len
-    limit frame
-";
-    let doc = unpseudo::parse(page).expect("the page reads back");
-    assert_eq!(render(&doc).expect("a codec renders"), page);
-    let ForgeDocument::Codec(m) = doc else {
-        panic!("a codec page reads back as a codec");
-    };
-    assert_eq!(m.fields[1].max_size, Some(1024));
-    assert_eq!(m.fields[1].limit.as_deref(), Some("frame"));
+",
+    );
+    assert_eq!(sized.fields[1].max_size, Some(1024));
+    assert_eq!(sized.fields[1].max_size_limit.as_deref(), Some("frame"));
+
+    let counted = reads_back(
+        "codec env endian big
+  field n: uint8 at byte 0 size fixed 8
+  field items: bytes at byte 1 size repeat length-field n
+    max-count items_max=8
+    repeat-body elem
+",
+    );
+    assert_eq!(counted.fields[1].max_count, Some(8));
+    assert_eq!(
+        counted.fields[1].max_count_limit.as_deref(),
+        Some("items_max")
+    );
+
+    let chained = reads_back(
+        "codec env endian big
+  field ext: bytes at byte 1 size tlv-chain max-depth depth_max=4 \
+terminate exhaust-or-depth
+    tlv-body entry
+",
+    );
+    assert!(
+        matches!(
+            chained.fields[0].bit_size,
+            BitSize::TlvChain {
+                max_depth: Some(4),
+                ..
+            }
+        ),
+        "the depth reads back as its number: {:?}",
+        chained.fields[0].bit_size
+    );
+    assert_eq!(
+        chained.fields[0].max_depth_limit.as_deref(),
+        Some("depth_max")
+    );
+
+    let lines = reads_back(
+        "codec card encoding content-line component VCARD
+  entry cats: string property CATEGORIES max-size cat_max=32 repeated \
+max-count lines_max=4 separator , max-values values_max=8
+",
+    );
+    let entry = &lines.content_line.as_ref().expect("a component").entries[0];
+    assert_eq!(
+        (entry.max_size, entry.max_size_limit.as_deref()),
+        (Some(32), Some("cat_max"))
+    );
+    assert_eq!(
+        (entry.max_count, entry.max_count_limit.as_deref()),
+        (Some(4), Some("lines_max"))
+    );
+    assert_eq!(
+        (entry.max_values, entry.max_values_limit.as_deref()),
+        (Some(8), Some("values_max"))
+    );
 }
 
 /// A chain identifier that leaves flags out of its field: the field on the
@@ -1260,7 +1327,9 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         },
         endian: None,
         max_size: None,
-        limit: None,
+        max_size_limit: None,
+        max_count_limit: None,
+        max_depth_limit: None,
         flags: Vec::new(),
         present_if: None,
         repeat_body_alias: None,

@@ -39,7 +39,7 @@ PY
 
 mutation_case "a chain states a policy the grammar takes and nothing reads" <<'PY'
 edit("schemas/sce-forge-ext.xsd",
-     r'''      <xs:attribute name="max-depth" type="xs:positiveInteger"/>''',
-     r'''      <xs:attribute name="max-depth" type="xs:positiveInteger"/>
+     r'''      <xs:attribute name="max-depth" type="sce:positiveBoundType"/>''',
+     r'''      <xs:attribute name="max-depth" type="sce:positiveBoundType"/>
       <xs:attribute name="on-overflow" type="xs:string"/>''')
 PY

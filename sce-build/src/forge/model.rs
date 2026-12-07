@@ -3263,15 +3263,11 @@ pub struct CodecField {
     /// Maximum size for variable-length fields (tail, length-ref).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size: Option<u32>,
-    /// The limit that names this field's bound, as `sce:limit` beside it
-    /// writes it (docs/adr/0077 section 8): the bound of a field's
-    /// `sce:max-size`, a repeat's `max-count` or a chain's `max-depth` is the
-    /// number a build gives the name, and the number written where it gives
-    /// none. The bound this model holds is already that number; the name is
-    /// kept so the page that renders the field, and a reader of the AST, see
-    /// which bound a deployment moves. `None` for a bound no limit names.
+    /// The limit `sce:max-size` names, written `name=N` (docs/adr/0077, section
+    /// 8): `max_size` is the number a build gives the name, or `N` where it gives
+    /// none. `None` for a bare number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<String>,
+    pub max_size_limit: Option<String>,
     /// Named bits — RFC §synth-5-B flags primitive. Empty for plain
     /// fields; populated when the field was authored as a `<sce:flags>`
     /// container with `<sce:flag name=... bit=N/>` children. Codegen
@@ -3302,6 +3298,16 @@ pub struct CodecField {
     /// ([`CodecField::bound`], docs/adr/0077 §7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_count: Option<u32>,
+    /// The limit a repeat's `max-count` names, written `name=N` (docs/adr/0077,
+    /// section 8): `max_count` is the number a build gives the name, or `N` where
+    /// it gives none. `None` for a bare number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_count_limit: Option<String>,
+    /// The limit a chain's `max-depth` names, written `name=N` (docs/adr/0077,
+    /// section 8): the chain's `max_depth` is the number a build gives the name, or
+    /// `N` where it gives none. `None` for a bare number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_depth_limit: Option<String>,
     /// RFC §synth-5-B B3 TLV chain primitive — imported codec alias whose
     /// decode/encode handles each entry. `Some(alias)` only when
     /// `bit_size = BitSize::TlvChain`. Resolved against `<sce:import>`
@@ -4253,6 +4259,11 @@ pub struct ContentLineEntry {
     /// `sce:max-size`: the most bytes a `string` entry holds, after unescaping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size: Option<u32>,
+    /// The limit `sce:max-size` names, written `name=N` (docs/adr/0077, section
+    /// 8): [`Self::max_size`] is the number a build gives the name, or `N` where it
+    /// gives none. `None` for a bare number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_size_limit: Option<String>,
     /// `sce:repeated="true"`: the property may occur on several lines of a
     /// component, and the entry is a list of them (docs/adr/0014, 0077 §7).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -4262,6 +4273,10 @@ pub struct ContentLineEntry {
     /// states none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_count: Option<u32>,
+    /// The limit `sce:max-count` names, written `name=N` (docs/adr/0077, section
+    /// 8), as [`Self::max_size_limit`] is for its bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_count_limit: Option<String>,
     /// `sce:separator` (`,` or `;`): the value of one line is a list of values
     /// cut at it (docs/adr/0014). Requires [`Self::max_values`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4270,6 +4285,10 @@ pub struct ContentLineEntry {
     /// has a [`Self::separator`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_values: Option<u32>,
+    /// The limit `sce:max-values` names, written `name=N` (docs/adr/0077, section
+    /// 8), as [`Self::max_size_limit`] is for its bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_values_limit: Option<String>,
     /// What a form that stores this entry holds, as the deployment gives it
     /// (docs/adr/0077 §7). It is no fact of the document, so the parser leaves
     /// it empty and the document's AST does not carry it;

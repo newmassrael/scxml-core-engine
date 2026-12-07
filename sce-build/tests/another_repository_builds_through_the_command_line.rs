@@ -475,7 +475,7 @@ const FRAMED: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
   <datamodel>\n\
     <sce:field id=\"payload_len\" sce:type=\"uint32\" sce:byte=\"0\" sce:bit-size=\"32\"/>\n\
     <sce:field id=\"payload\" sce:type=\"bytes\" sce:byte=\"4\" sce:bit-size=\"length-ref\"\n\
-               sce:length-field=\"payload_len\" sce:max-size=\"1024\" sce:limit=\"frame\"/>\n\
+               sce:length-field=\"payload_len\" sce:max-size=\"frame=1024\"/>\n\
   </datamodel>\n\
 </scxml>\n";
 

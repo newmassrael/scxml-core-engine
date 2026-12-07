@@ -19,9 +19,8 @@
 //!
 //! The attributes that are not bounds of a value type are none of this: a
 //! positional codec field's `sce:max-size`, a `<sce:repeat max-count>` and a
-//! `<sce:tlv-chain max-depth>` describe a foreign frame (docs/adr/0077), and the
-//! `sce:limit` beside one is that bound's one spelling, not a legacy one
-//! (docs/adr/0077, section 8), a content-line entry's
+//! `<sce:tlv-chain max-depth>` describe a foreign frame (docs/adr/0077), a
+//! content-line entry's
 //! `sce:max-size` and `sce:max-count` belong to its codec, a CBOR entry's
 //! `sce:length` is the exact length of its byte string, and `sce:capacity` on
 //! `<scxml>` is the depth of the event queue.
@@ -294,13 +293,22 @@ fn finding(node: &roxmltree::Node, site: Site, doc_name: &str) -> Option<Finding
     let type_attr = attribute(node, site.type_attr())?;
     let written = WrittenType::read(type_attr.value()).ok()?;
     let bound_attr = attribute(node, site.bound_attr(&written)?)?;
-    let max = parse_int_literal(bound_attr.value().trim())
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|n| *n > 0)?;
     let limit_attr = attribute(node, (Some(SCE_NAMESPACE), "limit"));
-    let bound = match &limit_attr {
-        Some(limit) => Bound::named(limit.value().trim(), max),
-        None => Bound::of(max),
+    // The attribute names its limit itself, `name=N`, as every bound attribute
+    // may (docs/adr/0077, section 8), or a bare number has the `sce:limit`
+    // beside it. A bound named both ways is the parser's to refuse.
+    let bound = match Bound::named_in_attribute(bound_attr.value()) {
+        Some(Ok(named)) if limit_attr.is_none() => named,
+        Some(_) => return None,
+        None => {
+            let max = parse_int_literal(bound_attr.value().trim())
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n > 0)?;
+            match &limit_attr {
+                Some(limit) => Bound::named(limit.value().trim(), max),
+                None => Bound::of(max),
+            }
+        }
     };
     let element = element_label(node);
     let mut attrs = vec![spelled(node, &bound_attr)];
@@ -477,6 +485,31 @@ mod tests {
             text.replace(
                 r#"sce:type="optional&lt;string&gt;" sce:max-size="96" sce:limit="merge_text""#,
                 r#"sce:type="optional&lt;string[merge_text=96]&gt;""#
+            )
+        );
+    }
+
+    /// A bound attribute that names its limit itself (`name=N`, docs/adr/0077,
+    /// section 8) moves into the bracket with its name, as the pair does.
+    #[test]
+    fn a_bound_attribute_that_names_its_limit_keeps_it_in_the_bracket() {
+        let text = schema(
+            r#"    <data id="tag" sce:type="string" sce:max-size="merge_text=96" sce:direction="in"/>"#,
+        );
+        let records = superseded(&text, "probe.scxml");
+        assert_eq!(
+            fix_of(&records[0]),
+            (
+                "<data id=\"tag\">".to_string(),
+                vec!["sce:max-size".to_string()],
+                "string[merge_text=96]".to_string()
+            )
+        );
+        assert_eq!(
+            rewritten_document(&text, "probe.scxml").unwrap(),
+            text.replace(
+                r#"sce:type="string" sce:max-size="merge_text=96""#,
+                r#"sce:type="string[merge_text=96]""#
             )
         );
     }

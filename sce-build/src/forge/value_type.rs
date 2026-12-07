@@ -189,6 +189,28 @@ impl Bound {
         }
     }
 
+    /// A bound as a bound attribute names it (docs/adr/0077, section 8):
+    /// `name=N`, read by the bracket's own reader as `bytes[frame_max=64]`
+    /// is, so the name's grammar and the number's are the type's. `None`
+    /// where `text` writes no `=`: a bare number, which its attribute's
+    /// reader reads as it always has. `Err` for a text with `=` that is no
+    /// `name=N`, a lower count, a bound parameter and an expression among
+    /// them, which no bound attribute writes.
+    pub fn named_in_attribute(text: &str) -> Option<Result<Self, TypeRefusal>> {
+        if !text.contains('=') {
+            return None;
+        }
+        Some(match Self::read(text.trim()) {
+            Ok(bound) if bound.limit.is_some() && bound.expr.is_none() && bound.min == 0 => {
+                Ok(bound)
+            }
+            _ => Err(TypeRefusal::BadBound {
+                place: text.to_string(),
+                written: text.to_string(),
+            }),
+        })
+    }
+
     /// The upper part of the bracket as the grammar spells it, the lower count
     /// left out: `8`, `name=8`, `$N` or an expression's normal form.
     pub fn upper(&self) -> String {
@@ -6584,6 +6606,30 @@ mod tests {
     use super::*;
     use crate::forge::model::EnumRef;
     use std::collections::{BTreeMap, BTreeSet};
+
+    /// A bound attribute names its limit as a type's bracket does, and a bare
+    /// number is left to its attribute's reader (docs/adr/0077, section 8).
+    #[test]
+    fn a_bound_attribute_names_its_limit_as_a_bracket_does() {
+        assert_eq!(Bound::named_in_attribute("1024"), None);
+        assert_eq!(
+            Bound::named_in_attribute("payload_max=4100"),
+            Some(Ok(Bound::named("payload_max", 4100)))
+        );
+        for malformed in [
+            "frame=0",
+            "=8",
+            "1frame=8",
+            "frame=",
+            "frame=$N",
+            "2..frame=8",
+        ] {
+            assert!(
+                matches!(Bound::named_in_attribute(malformed), Some(Err(_))),
+                "{malformed} is no named bound"
+            );
+        }
+    }
 
     fn enum_ty(alias: &str) -> SceType {
         SceType::Enum(EnumRef {

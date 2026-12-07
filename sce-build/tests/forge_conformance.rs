@@ -18060,32 +18060,45 @@ fn forge_codec_length_field_beside_another_size_rejects() {
     );
 }
 
-/// `sce:limit` names the bound its element writes beside it (docs/adr/0077
-/// section 8): on a codec field that writes no `sce:max-size`, a repeat with
-/// no `max-count` or a chain with no `max-depth` it names nothing, and is
-/// refused on the attribute rather than left unread.
+/// A bound attribute names its limit as a type's bracket does, `name=N`
+/// (docs/adr/0077 section 8), and the number is the bracket's: at least one,
+/// within 32 bits. A `name=N` whose number is not is refused on the
+/// attribute that writes it, on a field, a repeat and a chain alike. The
+/// grammar takes each of these texts (its pattern holds the name and digits),
+/// so the refusal is the parser's.
 #[test]
-fn forge_codec_limit_beside_no_bound_rejects() {
+fn forge_codec_malformed_named_bound_rejects() {
     use sce_build::forge::error::{ForgeError, ValidationError};
 
-    for (imports, body, what) in [
+    for (imports, body, attr, what) in [
         (
             "",
-            r#"<sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:limit="frame"/>"#,
-            "a fixed field",
+            r#"<sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="len" sce:max-size="frame=0"/>"#,
+            "sce:max-size",
+            "a named size of zero",
         ),
         (
             r#"<sce:import src="codec_simple_frame.scxml" kind="codec" as="elem"/>"#,
             r#"<sce:field id="n" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
-    <sce:repeat id="items" type="elem" sce:byte="1" count="n" sce:limit="frame"/>"#,
-            "a repeat with no max-count",
+    <sce:repeat id="items" type="elem" sce:byte="1" count="n" max-count="items=0"/>"#,
+            "max-count",
+            "a named count of zero",
+        ),
+        (
+            r#"<sce:import src="codec_simple_frame.scxml" kind="codec" as="entry"/>"#,
+            r#"<sce:field id="flags" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="ext" type="entry" sce:byte="1" max-depth="depth=4294967296"/>"#,
+            "max-depth",
+            "a named depth past 32 bits",
         ),
     ] {
         let scxml = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="stray_limit">
+       sce:kind="codec" sce:default-endian="big" name="bad_bound">
   {imports}
   <datamodel>
     {body}
@@ -18094,21 +18107,21 @@ fn forge_codec_limit_beside_no_bound_rejects() {
         );
         let err = match sce_build::compile_forge_with_imports(
             &scxml,
-            sce_build::DocumentLabel::symmetric("stray_limit"),
+            sce_build::DocumentLabel::symmetric("bad_bound"),
             sce_build::generator::Language::Rust,
             &resource_dir(),
             &sce_build::ForgeCompileOptions::default(),
         ) {
-            Ok(_) => panic!("{what}: a limit beside no bound must reject"),
+            Ok(_) => panic!("{what}: a malformed named bound must reject"),
             Err(e) => e,
         };
         assert!(
             matches!(
                 err.error,
                 ForgeError::Validation(ref boxed)
-                    if matches!(**boxed, ValidationError::AttributeRuleViolated { ref attr, .. } if attr == "sce:limit")
+                    if matches!(**boxed, ValidationError::AttributeRuleViolated { attr: ref a, .. } if a == attr)
             ),
-            "{what}: must surface as AttributeRuleViolated on sce:limit; got: {:?}",
+            "{what}: must surface as AttributeRuleViolated on {attr}; got: {:?}",
             err.error
         );
     }
