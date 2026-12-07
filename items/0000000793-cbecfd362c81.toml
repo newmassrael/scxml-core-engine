@@ -6,3 +6,9 @@ commit = "d2c7cda6ddca3ef757e431d21f725cd32ec65210"
 base = "5a31c983b75a36e337988870b01647550a9052ee"
 machine = "mf977c53d872e"
 at = 1796633293
+
+[return]
+reason = "conflict"
+detail = "backends/swift/tests/Tests/StaticDatamodelTests/NumericalConformanceTests.swift"
+report = "mb2af4e1c456c:0000000793-cbecfd362c81/attempt-1.log"
+at = 1796633357
