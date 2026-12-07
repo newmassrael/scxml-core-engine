@@ -13586,8 +13586,6 @@ fn parse_algorithm(
     // backend-independent.
     validate_byte_buffer_build(&signature, &body, label.diagnostic_label)?;
 
-    let test_vectors = parse_test_vectors(root, &signature, label.diagnostic_label)?;
-
     // RFC §synth-5-A example + item C7 keyexpr fixture
     // (2026-05-13): the `<scxml sce:kind="algorithm" name="X">`
     // attribute is the algorithm's canonical author-facing name and
@@ -13652,6 +13650,10 @@ fn parse_algorithm(
         may_fail: signature.may_fail,
     };
     judge_map_statements(&body, &slots, label.diagnostic_label)?;
+    // A row is judged where every type it may name and every parameter the
+    // generated function takes are known.
+    let unwritable = test_vector_unwritable(root, &signature, locals().map(|(_, ty)| ty));
+    let test_vectors = parse_test_vectors(root, &signature, unwritable, label.diagnostic_label)?;
 
     Ok(AlgorithmModel {
         name,
@@ -13663,26 +13665,121 @@ fn parse_algorithm(
     })
 }
 
-// ── RFC §synth-5-B test-vector parsing (item B2) ──────────────────────
+// ── Test vectors of an algorithm (RFC §synth-5-B) ──────────────────────
 //
-// `<sce:test-vector hex="313233343536373839" value="0x29B1"/>` —
-// inline reference oracle. v1 covers algorithm kind only with scalar
-// return; multi-field codec test vectors defer to B5. Both attributes
-// are required; hex must be even-length hex-only; value must be a
-// numeric or boolean literal compatible with the algorithm's declared
-// return type (mismatches reuse `validation/attribute-rule-violated` —
+// `<sce:test-vector value="0x29B1">` holding one `<sce:given param value/>`
+// per parameter, or `<sce:test-vector hex="..." value="..."/>` alone for an
+// algorithm whose one parameter is a byte string: an inline reference oracle.
+// Each argument and the expected value are read by the type the signature
+// declares for their slot, a number, a `bool`, a text or a byte string, and
+// held to the bound it states. A slot of any other type, and an algorithm whose
+// generated function takes more than its declared parameters, have no row a
+// sidecar can call, and are refused here, where `check` reads the document,
+// rather than emitted as nothing (`validation/attribute-rule-violated` —
 // repair stays attribute-text-level).
 
 fn parse_test_vectors(
     root: &roxmltree::Node,
     signature: &AlgorithmSignature,
+    unwritable: Option<&str>,
     diagnostic_label: &str,
 ) -> Result<Vec<TestVector>, Located<ForgeError>> {
     let mut vectors = Vec::new();
     for child in sce_children(root, "test-vector") {
+        if let Some(why) = unwritable {
+            let attr = if child.attribute("hex").is_some() {
+                "hex"
+            } else {
+                "value"
+            };
+            return Err(test_vector_refused(
+                &child,
+                diagnostic_label,
+                "sce:test-vector",
+                attr,
+                child.attribute(attr).unwrap_or_default(),
+                format!(
+                    "a test-vector row hands the algorithm the parameters it declares and \
+                     nothing else, and {why}; check it through the conformance harness instead"
+                ),
+            ));
+        }
         vectors.push(parse_one_test_vector(&child, signature, diagnostic_label)?);
     }
     Ok(vectors)
+}
+
+/// Why no test-vector row can call the algorithm, or `None` where a row hands
+/// it every argument it takes: its generated function takes a parameter after
+/// the declared ones where it holds a map or a set (the seed and the storage of
+/// its maps, docs/adr/0108, D4 and D8) or imports a bounded collection.
+fn test_vector_unwritable<'a>(
+    root: &roxmltree::Node,
+    signature: &'a AlgorithmSignature,
+    mut locals: impl Iterator<Item = &'a AlgorithmValueType>,
+) -> Option<&'static str> {
+    let held_map = signature
+        .params
+        .iter()
+        .map(|p| &p.sce_type)
+        .chain(signature.return_type.iter())
+        .any(|ty| ty.map_key().is_some())
+        || locals.any(|ty| ty.map_key().is_some());
+    if held_map {
+        return Some(
+            "this algorithm holds a map or a set, so its generated function also takes \
+             the seed and the storage of its maps",
+        );
+    }
+    if sce_children(root, "import")
+        .any(|import| import.attribute("kind") == Some("bounded-collection"))
+    {
+        return Some(
+            "this algorithm imports a bounded collection, which its generated function \
+             also takes",
+        );
+    }
+    None
+}
+
+/// A refusal of what a test-vector row writes, placed at `node`.
+fn test_vector_refused(
+    node: &roxmltree::Node,
+    diagnostic_label: &str,
+    element: &str,
+    attr: &str,
+    value: &str,
+    rule: String,
+) -> Located<ForgeError> {
+    located(
+        node,
+        diagnostic_label,
+        ValidationError::AttributeRuleViolated {
+            element: element.into(),
+            attr: attr.into(),
+            value: value.to_string(),
+            rule,
+        },
+    )
+}
+
+/// `node`'s attribute `attr`, which `element` requires.
+fn required_vector_attribute<'a>(
+    node: &roxmltree::Node<'a, '_>,
+    diagnostic_label: &str,
+    element: &str,
+    attr: &str,
+) -> Result<&'a str, Located<ForgeError>> {
+    node.attribute(attr).ok_or_else(|| {
+        located(
+            node,
+            diagnostic_label,
+            ValidationError::MissingAttribute {
+                element: element.into(),
+                attr: attr.into(),
+            },
+        )
+    })
 }
 
 fn parse_one_test_vector(
@@ -13690,94 +13787,184 @@ fn parse_one_test_vector(
     signature: &AlgorithmSignature,
     diagnostic_label: &str,
 ) -> Result<TestVector, Located<ForgeError>> {
-    let hex_attr = node.attribute("hex").ok_or_else(|| {
-        located(
-            node,
-            diagnostic_label,
-            ValidationError::MissingAttribute {
-                element: "sce:test-vector".into(),
-                attr: "hex".into(),
-            },
-        )
-    })?;
-    let value_attr = node.attribute("value").ok_or_else(|| {
-        located(
-            node,
-            diagnostic_label,
-            ValidationError::MissingAttribute {
-                element: "sce:test-vector".into(),
-                attr: "value".into(),
-            },
-        )
-    })?;
-
-    let hex = decode_hex(hex_attr).map_err(|reason| {
-        located(
-            node,
-            diagnostic_label,
-            ValidationError::AttributeRuleViolated {
-                element: "sce:test-vector".into(),
-                attr: "hex".into(),
-                value: hex_attr.to_string(),
-                rule: reason,
-            },
-        )
-    })?;
-
+    let value_attr = required_vector_attribute(node, diagnostic_label, "sce:test-vector", "value")?;
     let return_type = signature.return_type.as_ref().ok_or_else(|| {
-        located(
+        test_vector_refused(
             node,
             diagnostic_label,
-            ValidationError::AttributeRuleViolated {
-                element: "sce:test-vector".into(),
-                attr: "value".into(),
-                value: value_attr.to_string(),
-                rule: "<sce:test-vector> requires a non-void return type on the algorithm signature; declare <sce:return type=\"...\"/> before adding test vectors".into(),
-            },
+            "sce:test-vector",
+            "value",
+            value_attr,
+            "<sce:test-vector> requires a non-void return type on the algorithm signature; \
+             declare <sce:return type=\"...\"/> before adding test vectors"
+                .into(),
         )
     })?;
-    // A test vector's `value` names one scalar. A `list<T>` or record return
-    // has no single-literal spelling, so it is refused here rather than read
-    // as whatever the element parser would make of it.
-    let return_type = return_type.scalar().ok_or_else(|| {
-        located(
+    let value = read_test_vector_value(value_attr, return_type, return_type.stated_outer_bound())
+        .map_err(|rule| {
+        test_vector_refused(
             node,
             diagnostic_label,
-            ValidationError::AttributeRuleViolated {
-                element: "sce:test-vector".into(),
-                attr: "value".into(),
-                value: value_attr.to_string(),
-                rule: format!(
-                    "<sce:test-vector value> is one scalar literal, and this algorithm returns {}; \
-                     check it through the conformance harness instead",
-                    return_type.as_attr()
-                ),
-            },
+            "sce:test-vector",
+            "value",
+            value_attr,
+            rule,
         )
     })?;
-
-    let value = parse_test_vector_value(value_attr, return_type).map_err(|reason| {
-        located(
-            node,
-            diagnostic_label,
-            ValidationError::AttributeRuleViolated {
-                element: "sce:test-vector".into(),
-                attr: "value".into(),
-                value: value_attr.to_string(),
-                rule: reason,
-            },
-        )
-    })?;
-
+    let args = parse_test_vector_args(node, signature, diagnostic_label)?;
     Ok(TestVector {
-        hex,
-        value_text: match &value {
-            TestVectorValue::Uint(_) | TestVectorValue::Int(_) => value_attr.trim().to_string(),
-            TestVectorValue::Bool(_) => String::new(),
-        },
+        args,
+        value_text: value.kept_spelling(value_attr),
         value,
         source_line: node.document().text_pos_at(node.range().start).row as usize,
     })
+}
+
+/// The arguments a test-vector row hands the algorithm, one per parameter in
+/// the signature's order: each `<sce:given param value/>` child, or the `hex`
+/// attribute alone where the one parameter is a byte string.
+fn parse_test_vector_args(
+    node: &roxmltree::Node,
+    signature: &AlgorithmSignature,
+    diagnostic_label: &str,
+) -> Result<Vec<TestVectorArg>, Located<ForgeError>> {
+    // Every SCE child is judged below: a `<sce:given>` or a refusal.
+    read_ledger::closed(node);
+    let mut given = Vec::new();
+    for child in node.children().filter(|n| n.is_element()) {
+        if child.tag_name().namespace() != Some(SCE_NAMESPACE) {
+            continue;
+        }
+        if child.tag_name().name() != "given" {
+            return Err(unexpected_child(
+                &child,
+                diagnostic_label,
+                "<sce:test-vector>".into(),
+                &["given"],
+            ));
+        }
+        let param = required_vector_attribute(&child, diagnostic_label, "sce:given", "param")?;
+        let value = required_vector_attribute(&child, diagnostic_label, "sce:given", "value")?;
+        given.push((child, param, value));
+    }
+    let declared = || {
+        signature
+            .params
+            .iter()
+            .map(|p| format!("`{}`", p.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    if let Some(hex_attr) = node.attribute("hex") {
+        if let Some((child, param, _)) = given.first() {
+            return Err(test_vector_refused(
+                child,
+                diagnostic_label,
+                "sce:given",
+                "param",
+                param,
+                "a test-vector row writes its argument as `hex` or its arguments as \
+                 <sce:given> children, never both"
+                    .into(),
+            ));
+        }
+        let [param] = signature.params.as_slice() else {
+            return Err(test_vector_refused(
+                node,
+                diagnostic_label,
+                "sce:test-vector",
+                "hex",
+                hex_attr,
+                format!(
+                    "`hex` writes the one argument of an algorithm whose one parameter is a \
+                     byte string, and this one declares {} parameter(s) ({}); write one \
+                     <sce:given param=\"...\" value=\"...\"/> per parameter",
+                    signature.params.len(),
+                    declared()
+                ),
+            ));
+        };
+        if param.sce_type.scalar() != Some(&SceType::Bytes) {
+            return Err(test_vector_refused(
+                node,
+                diagnostic_label,
+                "sce:test-vector",
+                "hex",
+                hex_attr,
+                format!(
+                    "`hex` writes a byte string, and the parameter `{}` is {}; write \
+                     <sce:given param=\"{}\" value=\"...\"/>",
+                    param.name,
+                    param.sce_type.as_attr(),
+                    param.name
+                ),
+            ));
+        }
+        let value = read_test_vector_value(hex_attr, &param.sce_type, param.bound.as_ref())
+            .map_err(|rule| {
+                test_vector_refused(
+                    node,
+                    diagnostic_label,
+                    "sce:test-vector",
+                    "hex",
+                    hex_attr,
+                    rule,
+                )
+            })?;
+        return Ok(vec![TestVectorArg {
+            param: param.name.clone(),
+            value,
+            value_text: String::new(),
+        }]);
+    }
+
+    for (at, (child, param, _)) in given.iter().enumerate() {
+        let rule = if !signature.params.iter().any(|p| p.name == *param) {
+            format!(
+                "the algorithm declares no parameter `{param}`; it declares {}",
+                declared()
+            )
+        } else if given[..at].iter().any(|(_, earlier, _)| earlier == param) {
+            format!("a test-vector row hands the parameter `{param}` one argument, and this is its second")
+        } else {
+            continue;
+        };
+        return Err(test_vector_refused(
+            child,
+            diagnostic_label,
+            "sce:given",
+            "param",
+            param,
+            rule,
+        ));
+    }
+    signature
+        .params
+        .iter()
+        .map(|p| {
+            let Some((child, _, value)) = given.iter().find(|(_, param, _)| *param == p.name)
+            else {
+                return Err(located(
+                    node,
+                    diagnostic_label,
+                    ValidationError::MissingElement {
+                        kind: ForgeKind::Algorithm,
+                        element: format!("<sce:given param=\"{}\">", p.name),
+                    },
+                ));
+            };
+            let read =
+                read_test_vector_value(value, &p.sce_type, p.bound.as_ref()).map_err(|rule| {
+                    test_vector_refused(child, diagnostic_label, "sce:given", "value", value, rule)
+                })?;
+            Ok(TestVectorArg {
+                param: p.name.clone(),
+                value_text: read.kept_spelling(value),
+                value: read,
+            })
+        })
+        .collect()
 }
 
 fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
@@ -13812,32 +13999,83 @@ fn hex_nibble(b: u8) -> Result<u8, String> {
     }
 }
 
-fn parse_test_vector_value(s: &str, return_type: &SceType) -> Result<TestVectorValue, String> {
-    let trimmed = s.trim();
-    if trimmed.is_empty() {
-        return Err("value attribute is empty".into());
-    }
-    if matches!(return_type, SceType::Bool) {
-        return match trimmed {
+/// One literal of a test-vector row, read by the type of the slot it fills: a
+/// parameter's, with `bound` the bound the parameter states, or the return's.
+///
+/// A number, a `bool`, a text and a byte string each have one literal every
+/// backend reads to the same value. Every other type is refused with the reason
+/// it has none: a float is computed in each backend's own precision and a row
+/// compares exactly, a value of an enum is named by a variant its own document
+/// declares, and a list, a record, a union, an optional value, a map, a set and
+/// a decimal are no one literal.
+fn read_test_vector_value(
+    written: &str,
+    ty: &AlgorithmValueType,
+    bound: Option<&Bound>,
+) -> Result<TestVectorValue, String> {
+    let instead = "check it through the conformance harness instead";
+    let Some(scalar) = ty.scalar() else {
+        return Err(format!(
+            "a test-vector literal writes a number, a `bool`, a text or a byte string, and \
+             this slot is {}; {instead}",
+            ty.as_attr()
+        ));
+    };
+    let within = |len: usize| match bound.filter(|bound| bound.expr.is_none()) {
+        Some(bound) if len > bound.max as usize => Err(format!(
+            "{len} bytes, past the {} that {} holds at most",
+            bound.max,
+            ty.as_attr()
+        )),
+        _ => Ok(()),
+    };
+    match scalar {
+        SceType::Bool => match written.trim() {
             "true" => Ok(TestVectorValue::Bool(true)),
             "false" => Ok(TestVectorValue::Bool(false)),
-            _ => Err(format!(
-                "expected boolean literal 'true' or 'false' for bool return type (got '{trimmed}')"
+            other => Err(format!(
+                "expected boolean literal 'true' or 'false' for a bool (got '{other}')"
             )),
-        };
+        },
+        // A text is the attribute's value as written, its spaces included.
+        SceType::String => {
+            if written.contains('\0') {
+                return Err(
+                    "a C11 caller hands a text over as a string that ends at its first NUL, so \
+                     a test-vector text holds none"
+                        .into(),
+                );
+            }
+            within(written.len())?;
+            Ok(TestVectorValue::Text(written.to_string()))
+        }
+        SceType::Bytes => {
+            let bytes = decode_hex(&strip_hex_whitespace(written))?;
+            within(bytes.len())?;
+            Ok(TestVectorValue::Bytes(bytes))
+        }
+        SceType::Float32 | SceType::Float64 => Err(format!(
+            "a {} has no test-vector literal: each backend computes it in its own precision, \
+             and a row compares exactly; {instead}, which compares within a tolerance",
+            scalar.as_attr()
+        )),
+        SceType::Enum(reference) => Err(format!(
+            "a value of enum:{} is named by a variant its own document declares, which no \
+             test-vector literal names; {instead}",
+            reference.alias
+        )),
+        integer => {
+            let trimmed = written.trim();
+            if trimmed.is_empty() {
+                return Err("value attribute is empty".into());
+            }
+            // The same grammar and the same range check as a codec's test vector.
+            Ok(match int_literal_of(trimmed, integer)? {
+                IntOfType::Signed(n) => TestVectorValue::Int(n),
+                IntOfType::Unsigned(n) => TestVectorValue::Uint(n),
+            })
+        }
     }
-    let is_integer = return_type.is_signed() || return_type.is_unsigned();
-    if !is_integer {
-        return Err(format!(
-            "<sce:test-vector value> only supports bool/integer scalar return types in v1; got '{}' — multi-field codec or float-result test vectors defer to B5",
-            return_type.as_attr()
-        ));
-    }
-    // The same grammar and the same range check as a codec's test vector.
-    Ok(match int_literal_of(trimmed, return_type)? {
-        IntOfType::Signed(n) => TestVectorValue::Int(n),
-        IntOfType::Unsigned(n) => TestVectorValue::Uint(n),
-    })
 }
 
 /// `node`'s unprefixed `xs:boolean` attribute `attr` on `element`: `false`

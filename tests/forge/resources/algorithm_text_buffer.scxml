@@ -37,4 +37,8 @@
     </sce:if>
     <sce:return expr="out"/>
   </sce:body>
+  <!-- The first three cases above, each backend's sidecar runs as a test. -->
+  <sce:test-vector value="K-A."><sce:given param="cp" value="65"/></sce:test-vector>
+  <sce:test-vector value="K-é."><sce:given param="cp" value="233"/></sce:test-vector>
+  <sce:test-vector value="K-€"><sce:given param="cp" value="8364"/></sce:test-vector>
 </scxml>

@@ -24,4 +24,22 @@
   <sce:body>
     <sce:return expr="wrappingSub(now, last) &gt;= timeout"/>
   </sce:body>
+  <!-- The counter went round between `last` and `now` in the last two: five
+       ticks passed, which is the timeout of the second and one short of the
+       third's. -->
+  <sce:test-vector value="true">
+    <sce:given param="now" value="10"/>
+    <sce:given param="last" value="5"/>
+    <sce:given param="timeout" value="5"/>
+  </sce:test-vector>
+  <sce:test-vector value="true">
+    <sce:given param="now" value="3"/>
+    <sce:given param="last" value="0xFFFFFFFE"/>
+    <sce:given param="timeout" value="5"/>
+  </sce:test-vector>
+  <sce:test-vector value="false">
+    <sce:given param="now" value="3"/>
+    <sce:given param="last" value="0xFFFFFFFE"/>
+    <sce:given param="timeout" value="6"/>
+  </sce:test-vector>
 </scxml>

@@ -32845,11 +32845,12 @@ pub fn generate_rust_with_imports_and_externs(
     let filename = format!("{}.rs", filters::to_snake_case(doc.name().to_string()));
     let mut files = vec![(filename, code)];
     // RFC §synth-5-B item B2 test-vector: sidecar `<fixture>_test.rs` emits
-    // alongside the algorithm header when `<sce:test-vector>` rows
-    // are declared. The Rust conformance harness includes the
-    // sidecar via a second `include!()` inside the per-fixture
-    // `pub mod` scope so cargo test discovers each row as a
-    // distinct `#[test]`.
+    // alongside the algorithm unit when `<sce:test-vector>` rows are
+    // declared. It is a module of its own beside the unit's, which reads the
+    // unit through `super`: a consumer declares it `#[cfg(test)] mod
+    // <unit>_test;`, and the Rust conformance harness `include!`s it in a
+    // `#[cfg(test)]` module beside the fixture's, so cargo test discovers
+    // each row as a distinct `#[test]`.
     if let ForgeDocument::Algorithm(m) = doc {
         if let Some(sidecar) = render_algorithm_test_vector_sidecar(
             &env,
@@ -55889,24 +55890,6 @@ fn render_algorithm(
     l.render(env, "algorithm", ctx)
 }
 
-/// RFC §synth-5-B item B2 test-vector trunk: emit a per-fixture test-vector
-/// sidecar alongside the algorithm header. Returns `Ok(None)` when
-/// the algorithm carries no `<sce:test-vector>` rows or the language
-/// is outside the trunk-supported set (the gate already fired in
-/// `render_algorithm`); returns `Ok(Some((filename, code)))` when a
-/// sidecar is rendered. The caller pushes the result into
-/// `GeneratedOutput.files` so the cmake harness's per-fixture
-/// `add_custom_command` picks the file up as an additional OUTPUT
-/// without speculating on every fixture having a sidecar.
-///
-/// v1 binds a single `bytes` parameter; the hex bytes lower to the
-/// language-native byte literal (`&[u8]` / `sce_forge_bytes_t`) and
-/// the value attribute lowers to a typed scalar literal compatible
-/// with the algorithm's declared return type. Multi-arg / non-bytes
-/// signatures reject with `UnsupportedFeature` because the parsed
-/// `<sce:test-vector hex value/>` row maps unambiguously only to a
-/// single-bytes-input shape (multi-field oracle grammar defers to
-/// B5 alongside the Zenoh msg-set authoring).
 /// SCE Protocol-Synthesis RFC §synth-5-I — `<sce:extern>` sidecar emit.
 /// 3-language scope (Rust + C11 + Cpp). Renders the
 /// per-document declaration block to a sidecar file alongside the
@@ -55979,6 +55962,19 @@ fn render_externs_sidecar(
     Ok(Some((filename, code)))
 }
 
+/// RFC §synth-5-B test vectors: a per-fixture sidecar beside the algorithm's
+/// unit, one test per `<sce:test-vector>` row, or `Ok(None)` when the
+/// algorithm declares none. The caller pushes the result into
+/// `GeneratedOutput.files`.
+///
+/// Each row's arguments and expected value are literals of the backend,
+/// written by [`vector_argument`] and [`vector_expected`] for the type the
+/// signature declares for their slot, which the parser has already held to a
+/// number, a `bool`, a text or a byte string within its bound. The call is the
+/// one any caller makes: a text or a byte string the algorithm returns is
+/// written into a destination the row holds where the backend's unit takes one
+/// (Rust, and C11 for a byte string or a text built in a text buffer), and a
+/// `may-fail` algorithm's failure fails the row.
 fn render_algorithm_test_vector_sidecar(
     env: &minijinja::Environment,
     m: &AlgorithmModel,
@@ -55989,283 +55985,96 @@ fn render_algorithm_test_vector_sidecar(
     if m.test_vectors.is_empty() {
         return Ok(None);
     }
-    // RFC §synth-5-B item B2 test-vector: closure rotation complete — every
-    // backend ships the sidecar emitter. The defensive
-    // `unreachable!()`-style language gate was deleted in the final
-    // (Python) closure; the per-language match arms below are now
-    // exhaustive across `Language`.
-
-    // Test vectors v1 contract: signature is `(<single bytes param>) -> scalar`.
-    // The parser already validates that `<sce:return type=...>` is set
-    // (else it rejects with InvalidAttribute) and that the value
-    // matches a bool/integer scalar. The signature shape is enforced
-    // here so the emitter can lower the hex bytes unambiguously.
-    if m.signature.params.len() != 1
-        || m.signature.params[0].sce_type.scalar() != Some(&SceType::Bytes)
-    {
-        return Err(ForgeError::from(
-            crate::forge::error::GenerateError::unsupported(format!(
-                "algorithm '{name}': <sce:test-vector> v1 only supports algorithms with a single \
-                 `bytes` parameter; the canonical RFC §5.B example is `(data: bytes) -> scalar`. \
-                 Multi-arg / non-bytes signatures defer to B5 alongside the Zenoh msg-set authoring.",
-                name = m.name,
-            )),
-        ));
-    }
-
-    // A test vector names one scalar; the parser refuses one on a `list<T>`
-    // return, so a list return reads as "no scalar return" here.
-    let return_type = m
+    let unsupported = |why: String| {
+        ForgeError::from(crate::forge::error::GenerateError::unsupported(format!(
+            "algorithm '{}': <sce:test-vector> {why}",
+            m.name
+        )))
+    };
+    // The parser read every row against the signature: the return is a
+    // number, a `bool`, a text or a byte string, and so is each parameter.
+    let returned = m
         .signature
         .return_type
         .as_ref()
         .and_then(|t| t.scalar())
-        .ok_or_else(|| {
-            ForgeError::from(crate::forge::error::GenerateError::unsupported(format!(
-                "algorithm '{name}': <sce:test-vector> requires a non-void return type",
-                name = m.name,
-            )))
-        })?;
+        .ok_or_else(|| unsupported("requires a scalar return".to_string()))?;
     let l = LangCtx::new(lang, imports);
-    let return_type_native = l.type_name(return_type).to_string();
+    let primary_symbol = forge_algorithm_symbol(&m.name, lang);
     let snake = filters::to_snake_case(m.name.clone());
+    let return_kind = match returned {
+        SceType::String => "text",
+        SceType::Bytes => "bytes",
+        _ => "scalar",
+    };
+    // C11 writes a byte string, and a text the body builds in a text buffer,
+    // into a destination its caller holds (docs/adr/0082; docs/adr/0184, D3),
+    // and returns any other text as a pointer.
+    let c11_destination = match return_kind {
+        "bytes" => Some(c11_bytes_destination_type(&primary_symbol)),
+        "text"
+            if algorithm_buffers(m)
+                .values()
+                .any(|decl| decl.output && matches!(decl.ty, AlgorithmValueType::Text { .. })) =>
+        {
+            Some(c11_text_destination_type(&primary_symbol))
+        }
+        _ => None,
+    }
+    .filter(|_| lang == Language::C11);
+    let return_type_native = l.type_name(returned).to_string();
 
-    // Build the per-row context. Each row carries language-specific
-    // literals so the template stays declarative — no expression
-    // emission inside the Jinja2 file.
     let mut rows: Vec<serde_json::Value> = Vec::with_capacity(m.test_vectors.len());
     for tv in &m.test_vectors {
-        let bytes_literal_rust = if tv.hex.is_empty() {
-            // RFC §synth-5-B canonical empty-input reference: an empty hex
-            // string lowers to a zero-length slice that exercises the
-            // algorithm's init-value branch (e.g. CRC16 returns 0xFFFF).
-            "&[]".to_string()
-        } else {
-            let parts: Vec<String> = tv.hex.iter().map(|b| format!("0x{b:02x}u8")).collect();
-            format!("&[{}]", parts.join(", "))
-        };
-        let hex_bytes_literal_c = if tv.hex.is_empty() {
-            String::new()
-        } else {
-            tv.hex
-                .iter()
-                .map(|b| format!("0x{b:02x}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        // Kotlin `byteArrayOf(vararg Byte)` rejects integer literals
-        // outside `-128..127` at compile time; explicit `.toByte()`
-        // narrows every byte value (including 0x80..0xFF) into a
-        // signed `Byte` reinterpretation. Empty hex lowers to
-        // `byteArrayOf()` so the call site type-checks identically
-        // for the zero-length case.
-        let bytes_literal_kt = if tv.hex.is_empty() {
-            "byteArrayOf()".to_string()
-        } else {
-            let parts: Vec<String> = tv
-                .hex
-                .iter()
-                .map(|b| format!("0x{b:02x}.toByte()"))
-                .collect();
-            format!("byteArrayOf({})", parts.join(", "))
-        };
-        // Go `[]byte{...}` accepts hex literals 0x00..0xFF directly
-        // because `byte` is an unsigned alias for `uint8` (no narrow-
-        // cast needed unlike Kotlin). Empty hex lowers to `[]byte{}`
-        // so the call site stays a typed slice expression rather than
-        // a `nil` slice.
-        let bytes_literal_go = if tv.hex.is_empty() {
-            "[]byte{}".to_string()
-        } else {
-            let parts: Vec<String> = tv.hex.iter().map(|b| format!("0x{b:02x}")).collect();
-            format!("[]byte{{{}}}", parts.join(", "))
-        };
-        // Python `bytes([...])` accepts integer literals 0..255 from
-        // a list/iterable (no narrow-cast needed; Python ints are
-        // arbitrary precision). Empty hex lowers to `bytes()` (the
-        // canonical zero-length bytes literal).
-        let bytes_literal_py = if tv.hex.is_empty() {
-            "bytes()".to_string()
-        } else {
-            let parts: Vec<String> = tv.hex.iter().map(|b| format!("0x{b:02x}")).collect();
-            format!("bytes([{}])", parts.join(", "))
-        };
-        let hex_str: String = tv.hex.iter().map(|b| format!("{b:02x}")).collect();
+        if tv.args.len() != m.signature.params.len() {
+            return Err(unsupported(format!(
+                "row at line {} hands {} argument(s) to {} parameter(s)",
+                tv.source_line,
+                tv.args.len(),
+                m.signature.params.len()
+            )));
+        }
+        let mut args = Vec::with_capacity(tv.args.len());
+        let mut decls = Vec::new();
+        let mut shown = Vec::with_capacity(tv.args.len());
+        for (at, (arg, param)) in tv.args.iter().zip(&m.signature.params).enumerate() {
+            let ty = param.sce_type.scalar().ok_or_else(|| {
+                unsupported(format!("cannot write the parameter `{}`", param.name))
+            })?;
+            let (literal, decl) =
+                vector_argument(&l, &arg.value, ty, &format!("arg{at}")).map_err(unsupported)?;
+            args.push(literal);
+            decls.extend(decl);
+            shown.push(format!(
+                "{}={}",
+                param.name,
+                vector_shown(&arg.value, &arg.value_text)
+            ));
+        }
+        let expected = vector_expected(&l, &tv.value, returned).map_err(unsupported)?;
 
-        let (
-            value_literal_rust,
-            value_literal_c,
-            value_literal_kt,
-            value_literal_go,
-            value_literal_py,
-            printf_fmt,
-            printf_cast,
-        ) = match &tv.value {
-            crate::forge::model::TestVectorValue::Bool(b) => {
-                let lit = if *b { "true" } else { "false" };
-                let py_lit = if *b { "True" } else { "False" };
-                (
-                    lit.to_string(),
-                    lit.to_string(),
-                    lit.to_string(),
-                    lit.to_string(),
-                    py_lit.to_string(),
-                    "%d".to_string(),
-                    "int".to_string(),
-                )
-            }
-            crate::forge::model::TestVectorValue::Uint(u) => {
-                let suffix_rust = match return_type {
-                    SceType::Uint8 => "u8",
-                    SceType::Uint16 => "u16",
-                    SceType::Uint32 => "u32",
-                    SceType::Uint64 => "u64",
-                    other => {
-                        return Err(ForgeError::from(
-                            crate::forge::error::GenerateError::unsupported(format!(
-                                "algorithm '{name}': <sce:test-vector> value is unsigned but \
-                                 return type '{other:?}' is not — internal parser invariant violated",
-                                name = m.name,
-                            )),
-                        ));
-                    }
-                };
-                // Kotlin `0x{u:x}.toU{Byte,Short,Int,Long}()` mirrors
-                // the algorithm-body emitter idiom (see
-                // `algorithm_crc16.kt` `0xFFFF.toUShort()`). The base
-                // literal is signed `Int`/`Long` chosen by Kotlin
-                // overload resolution against the `.toUXxx()` arm —
-                // explicit `L` suffix on 64-bit so the source `Long`
-                // can hold the full 64-bit unsigned range without
-                // truncation.
-                let kt_conv = match return_type {
-                    SceType::Uint8 => "toUByte",
-                    SceType::Uint16 => "toUShort",
-                    SceType::Uint32 => "toUInt",
-                    SceType::Uint64 => "toULong",
-                    _ => unreachable!("uint suffix already validated above"),
-                };
-                let kt_base_suffix = match return_type {
-                    SceType::Uint64 => "L",
-                    _ => "",
-                };
-                // Go uses the `T(value)` type-conversion form. Go
-                // type names are lowercase (`uint16`, etc.) and the
-                // hex literal needs no suffix because integer constant
-                // narrowing is handled by the cast.
-                let go_type = match return_type {
-                    SceType::Uint8 => "uint8",
-                    SceType::Uint16 => "uint16",
-                    SceType::Uint32 => "uint32",
-                    SceType::Uint64 => "uint64",
-                    _ => unreachable!("uint suffix already validated above"),
-                };
-                let rust_lit = format!("0x{u:x}{suffix_rust}");
-                let c_lit = format!("({return_type_native})0x{u:x}u");
-                let kt_lit = format!("0x{u:x}{kt_base_suffix}.{kt_conv}()");
-                let go_lit = format!("{go_type}(0x{u:x})");
-                // Python ints are arbitrary precision; the algorithm's
-                // body author handles narrowing inside the function
-                // (e.g. `& 0xFFFF`) so the expected value is just the
-                // bare integer literal — no width-suffix or cast.
-                let py_lit = format!("0x{u:x}");
-                (
-                    rust_lit,
-                    c_lit,
-                    kt_lit,
-                    go_lit,
-                    py_lit,
-                    "0x%llx".to_string(),
-                    "unsigned long long".to_string(),
-                )
-            }
-            crate::forge::model::TestVectorValue::Int(i) => {
-                let suffix_rust = match return_type {
-                    SceType::Int8 => "i8",
-                    SceType::Int16 => "i16",
-                    SceType::Int32 => "i32",
-                    SceType::Int64 => "i64",
-                    other => {
-                        return Err(ForgeError::from(
-                            crate::forge::error::GenerateError::unsupported(format!(
-                                "algorithm '{name}': <sce:test-vector> value is signed but \
-                                 return type '{other:?}' is not — internal parser invariant violated",
-                                name = m.name,
-                            )),
-                        ));
-                    }
-                };
-                // Kotlin signed-narrowing follows the same
-                // `<value>.toXxx()` pattern as the unsigned arm. 64-bit
-                // signed picks up the `L` suffix on the base literal.
-                let kt_conv = match return_type {
-                    SceType::Int8 => "toByte",
-                    SceType::Int16 => "toShort",
-                    SceType::Int32 => "toInt",
-                    SceType::Int64 => "toLong",
-                    _ => unreachable!("int suffix already validated above"),
-                };
-                let kt_base_suffix = match return_type {
-                    SceType::Int64 => "L",
-                    _ => "",
-                };
-                let go_type = match return_type {
-                    SceType::Int8 => "int8",
-                    SceType::Int16 => "int16",
-                    SceType::Int32 => "int32",
-                    SceType::Int64 => "int64",
-                    _ => unreachable!("int suffix already validated above"),
-                };
-                let rust_lit = format!("{i}{suffix_rust}");
-                let c_lit = format!("({return_type_native})({i})");
-                let kt_lit = format!("({i}{kt_base_suffix}).{kt_conv}()");
-                let go_lit = format!("{go_type}({i})");
-                // Python ints are arbitrary precision; the algorithm's
-                // body author handles narrowing inside the function,
-                // so the expected value is just the bare integer
-                // literal (parens around the negative form keep the
-                // call-site grammar unambiguous when the row appears
-                // as `expected = -1` etc.).
-                let py_lit = format!("{i}");
-                (
-                    rust_lit,
-                    c_lit,
-                    kt_lit,
-                    go_lit,
-                    py_lit,
-                    "%lld".to_string(),
-                    "long long".to_string(),
-                )
-            }
-        };
-
-        // How the C11 sidecar writes a value into the report of a failed row:
-        // by the routines of `sce/text.h`, since a sidecar compiles where its
-        // unit does and calls no `printf` (docs/adr/0110, D1). The
-        // `printf_*` pair above is the C++ sidecar's.
-        let value_text_c = match &tv.value {
-            crate::forge::model::TestVectorValue::Bool(_) => "bool",
-            crate::forge::model::TestVectorValue::Uint(_) => "hex",
-            crate::forge::model::TestVectorValue::Int(_) => "signed",
+        // How a failed scalar row writes its two values: the C11 sidecar by
+        // the routines of `sce/text.h`, since it compiles where its unit does
+        // and calls no `printf` (docs/adr/0110, D1), the C++ sidecar by a
+        // `printf` format and the cast its argument takes.
+        let (value_text_c, printf_fmt, printf_cast) = match &tv.value {
+            TestVectorValue::Bool(_) => ("bool", "%d", "int"),
+            TestVectorValue::Uint(_) => ("hex", "0x%llx", "unsigned long long"),
+            TestVectorValue::Int(_) => ("signed", "%lld", "long long"),
+            TestVectorValue::Text(_) | TestVectorValue::Bytes(_) => ("", "", ""),
         };
 
         rows.push(serde_json::json!({
             "source_line": tv.source_line,
-            "hex": hex_str,
-            "bytes_literal": bytes_literal_rust,
-            "hex_bytes_literal": hex_bytes_literal_c,
-            "hex_bytes": !tv.hex.is_empty(),
-            "bytes_literal_kt": bytes_literal_kt,
-            "bytes_literal_go": bytes_literal_go,
-            "bytes_literal_py": bytes_literal_py,
-            "value_literal": value_literal_rust,
-            "value_literal_c": value_literal_c,
-            "value_literal_kt": value_literal_kt,
-            "value_literal_go": value_literal_go,
-            "value_literal_py": value_literal_py,
+            "shown": shown.join(", "),
+            "args": args.join(", "),
+            "decls": decls,
+            "expected": expected.literal,
+            "expected_decl": expected.c11_decl,
+            "expected_len": expected.len,
+            "value_text_c": value_text_c,
             "printf_fmt": printf_fmt,
             "printf_cast": printf_cast,
-            "value_text_c": value_text_c,
         }));
     }
 
@@ -56273,14 +56082,17 @@ fn render_algorithm_test_vector_sidecar(
     ctx.insert("name".into(), snake.clone().into());
     // W1 symbol-name SSOT: the test-vector call-site invokes the algorithm
     // under the same symbol `render_algorithm` defined.
-    ctx.insert(
-        "primary_symbol".into(),
-        forge_algorithm_symbol(&m.name, lang).into(),
-    );
-    ctx.insert("return_type".into(), return_type_native.clone().into());
+    ctx.insert("primary_symbol".into(), primary_symbol.into());
+    ctx.insert("return_type".into(), return_type_native.into());
+    ctx.insert("return_kind".into(), return_kind.into());
     // SCE_FORGE.md §3.4.1: a `may-fail` algorithm hands its value back
     // through the failure channel, and a vector's row expects a value.
     ctx.insert("may_fail".into(), m.signature.may_fail.into());
+    ctx.insert("destination".into(), c11_destination.is_some().into());
+    ctx.insert(
+        "destination_type".into(),
+        c11_destination.unwrap_or_default().into(),
+    );
     ctx.insert(
         "test_vectors".into(),
         minijinja::Value::from_serialize(&rows),
@@ -56290,12 +56102,9 @@ fn render_algorithm_test_vector_sidecar(
         // C11 + Cpp share the include-guard symbol shape — both
         // sidecars are header files whose include guard mirrors the
         // primary header's `SCE_FORGE_<NAME>_H` form (with `_TEST`
-        // inserted). The cpp sidecar additionally consumes
-        // `name_pascal` to emit the qualified namespace path
-        // `SCE::Generated::<Pascal>::<name>` for the function call.
+        // inserted).
         let guard = format!("SCE_FORGE_{}_TEST_H", to_upper_snake(&m.name));
         ctx.insert("guard".into(), guard.into());
-        ctx.insert("has_bytes_param".into(), true.into());
     }
     if matches!(
         lang,
@@ -56356,6 +56165,259 @@ fn render_algorithm_test_vector_sidecar(
         Language::Swift => no_swift_emitter("render_algorithm_test_vector_sidecar"),
     };
     Ok(Some((filename, code)))
+}
+
+/// A test-vector value as a failed row's report shows it, in characters every
+/// backend's message literal and format string carries as they are: a number
+/// as its author spelled it, a byte string in hex, and a text as itself where
+/// it is letters, digits, spaces and `.`, `-`, `_`, or in hex of its UTF-8
+/// where it holds anything else.
+fn vector_shown(value: &TestVectorValue, written: &str) -> String {
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    match value {
+        TestVectorValue::Bool(b) => b.to_string(),
+        TestVectorValue::Uint(v) => crate::source_literal::as_written(written, v),
+        TestVectorValue::Int(v) => crate::source_literal::as_written(written, v),
+        TestVectorValue::Bytes(bytes) => format!("0x{}", hex(bytes)),
+        TestVectorValue::Text(text)
+            if text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_')) =>
+        {
+            format!("text({text})")
+        }
+        TestVectorValue::Text(text) => format!("utf8({})", hex(text.as_bytes())),
+    }
+}
+
+/// A number or a `bool` of the scalar type `ty`, as a literal of `l`'s
+/// language that holds the type: suffixed in Rust, cast in C and C++,
+/// converted in Kotlin and Go, bare in Python.
+fn vector_scalar_literal(
+    l: &LangCtx,
+    value: &TestVectorValue,
+    ty: &SceType,
+) -> Result<String, String> {
+    use crate::generator::Language;
+    let native = l.type_name(ty);
+    Ok(match value {
+        TestVectorValue::Bool(b) => match l.lang {
+            Language::Python => String::from(if *b { "True" } else { "False" }),
+            Language::Rust
+            | Language::C11
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Swift => b.to_string(),
+        },
+        TestVectorValue::Uint(u) => {
+            if !ty.is_unsigned() {
+                return Err(format!(
+                    "holds an unsigned value where the type is {}, which the parser refuses",
+                    ty.as_attr()
+                ));
+            }
+            match l.lang {
+                Language::Rust => format!("0x{u:x}{native}"),
+                Language::C11 | Language::Cpp => format!("({native})0x{u:x}u"),
+                // An unsigned literal of Kotlin (`u`, `uL` past 32 bits) holds
+                // every value of the type, as a signed base literal does not.
+                Language::Kotlin => match ty {
+                    SceType::Uint64 => format!("0x{u:x}uL"),
+                    SceType::Uint32 => format!("0x{u:x}u"),
+                    _ => format!("0x{u:x}u.to{native}()"),
+                },
+                Language::Go => format!("{native}(0x{u:x})"),
+                Language::Python | Language::Swift => format!("0x{u:x}"),
+            }
+        }
+        TestVectorValue::Int(i) => {
+            if !ty.is_signed() {
+                return Err(format!(
+                    "holds a signed value where the type is {}, which the parser refuses",
+                    ty.as_attr()
+                ));
+            }
+            match l.lang {
+                Language::Rust => format!("{i}{native}"),
+                // The least 64-bit value is no literal of C: its magnitude is
+                // past every signed type, so the header's constant names it.
+                Language::C11 | Language::Cpp if *i == i64::MIN => "INT64_MIN".to_string(),
+                Language::C11 | Language::Cpp => format!("({native})({i})"),
+                Language::Kotlin if *i == i64::MIN => "Long.MIN_VALUE".to_string(),
+                Language::Kotlin if *ty == SceType::Int64 => format!("{i}L"),
+                Language::Kotlin => format!("({i}).to{native}()"),
+                Language::Go => format!("{native}({i})"),
+                Language::Python | Language::Swift => i.to_string(),
+            }
+        }
+        TestVectorValue::Text(_) | TestVectorValue::Bytes(_) => {
+            return Err(format!(
+                "writes a text or a byte string where the type is {}",
+                ty.as_attr()
+            ))
+        }
+    })
+}
+
+/// A text as a complete string literal of `l`'s language, through the
+/// language's own escaper.
+fn vector_text_literal(l: &LangCtx, text: &str) -> String {
+    use crate::generator::Language;
+    match l.lang {
+        Language::Rust => format!("\"{}\"", filters::escape_rust(text.to_string())),
+        Language::C11 => format!("\"{}\"", filters::escape_c(text.to_string())),
+        Language::Cpp => format!("\"{}\"", filters::escape_cpp(text.to_string())),
+        Language::Kotlin => format!("\"{}\"", filters::escape_kotlin(text.to_string())),
+        Language::Go => format!("\"{}\"", filters::escape_go(text.to_string())),
+        Language::Python => filters::py_string_literal(text.to_string()),
+        Language::Swift => format!("\"{}\"", filters::escape_swift(text.to_string())),
+    }
+}
+
+/// The bytes of a byte string as the elements of an array literal, `0x..`
+/// each, with `suffix` after each (Rust's `u8`, Kotlin's `.toByte()`).
+fn vector_byte_elements(bytes: &[u8], suffix: &str) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("0x{b:02x}{suffix}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// One argument of a test-vector row as `l`'s language passes it to a
+/// parameter of the scalar type `ty`, with the declaration it reads where the
+/// language holds a byte string in an array of its own first (C11 and C++,
+/// the array named `name`).
+fn vector_argument(
+    l: &LangCtx,
+    value: &TestVectorValue,
+    ty: &SceType,
+    name: &str,
+) -> Result<(String, Option<String>), String> {
+    use crate::generator::Language;
+    Ok(match value {
+        TestVectorValue::Text(text) => (vector_text_literal(l, text), None),
+        TestVectorValue::Bytes(bytes) => match l.lang {
+            Language::Rust => (format!("&[{}]", vector_byte_elements(bytes, "u8")), None),
+            // A view of the row's array, or of nothing for an empty one, since
+            // C holds no empty array.
+            Language::C11 if bytes.is_empty() => (
+                "(sce_forge_bytes_view_t){ (const uint8_t *)0, 0u }".to_string(),
+                None,
+            ),
+            Language::C11 => (
+                format!("(sce_forge_bytes_view_t){{ {name}, sizeof {name} }}"),
+                Some(format!(
+                    "static const uint8_t {name}[] = {{ {} }};",
+                    vector_byte_elements(bytes, "")
+                )),
+            ),
+            Language::Cpp if bytes.is_empty() => {
+                (format!("{}<const std::uint8_t>{{}}", expr::CPP_SPAN), None)
+            }
+            Language::Cpp => (
+                format!("{}<const std::uint8_t>{{{name}}}", expr::CPP_SPAN),
+                Some(format!(
+                    "static constexpr std::uint8_t {name}[] = {{ {} }};",
+                    vector_byte_elements(bytes, "")
+                )),
+            ),
+            // `byteArrayOf(vararg Byte)` refuses an integer literal past 127,
+            // so each byte is narrowed by `.toByte()`.
+            Language::Kotlin => (
+                format!("byteArrayOf({})", vector_byte_elements(bytes, ".toByte()")),
+                None,
+            ),
+            Language::Go => (
+                format!("[]byte{{{}}}", vector_byte_elements(bytes, "")),
+                None,
+            ),
+            Language::Python => (
+                format!("bytes([{}])", vector_byte_elements(bytes, "")),
+                None,
+            ),
+            Language::Swift => (format!("[{}]", vector_byte_elements(bytes, "")), None),
+        },
+        TestVectorValue::Bool(_) | TestVectorValue::Uint(_) | TestVectorValue::Int(_) => {
+            (vector_scalar_literal(l, value, ty)?, None)
+        }
+    })
+}
+
+/// The value a test-vector row expects, as `l`'s sidecar compares it.
+struct VectorExpected {
+    /// The literal the comparison reads: a typed scalar, a text, or a byte
+    /// string (Rust a `&[u8]` slice, C++ the braces a `std::vector` is
+    /// initialised by, every other backend its own byte array).
+    literal: String,
+    /// C11: the array `expected` a text or a byte string is compared against,
+    /// empty where it holds no byte, since C holds no empty array.
+    c11_decl: String,
+    /// The bytes of a text's UTF-8 or of a byte string.
+    len: usize,
+}
+
+fn vector_expected(
+    l: &LangCtx,
+    value: &TestVectorValue,
+    ty: &SceType,
+) -> Result<VectorExpected, String> {
+    use crate::generator::Language;
+    let (literal, c11_decl, len) = match value {
+        TestVectorValue::Text(text) => {
+            let literal = match l.lang {
+                Language::Cpp => format!("{{{}}}", vector_text_literal(l, text)),
+                Language::Rust
+                | Language::C11
+                | Language::Kotlin
+                | Language::Go
+                | Language::Python
+                | Language::Swift => vector_text_literal(l, text),
+            };
+            let decl = if text.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "static const char expected[] = {};",
+                    vector_text_literal(l, text)
+                )
+            };
+            (literal, decl, text.len())
+        }
+        TestVectorValue::Bytes(bytes) => {
+            let literal = match l.lang {
+                Language::Cpp => format!("{{{}}}", vector_byte_elements(bytes, "")),
+                Language::Rust
+                | Language::C11
+                | Language::Kotlin
+                | Language::Go
+                | Language::Python
+                | Language::Swift => vector_argument(l, value, &SceType::Bytes, "expected")?.0,
+            };
+            let decl = if bytes.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "static const uint8_t expected[] = {{ {} }};",
+                    vector_byte_elements(bytes, "")
+                )
+            };
+            (literal, decl, bytes.len())
+        }
+        TestVectorValue::Bool(_) | TestVectorValue::Uint(_) | TestVectorValue::Int(_) => {
+            (vector_scalar_literal(l, value, ty)?, String::new(), 0)
+        }
+    };
+    Ok(VectorExpected {
+        literal,
+        c11_decl: if l.lang == Language::C11 {
+            c11_decl
+        } else {
+            String::new()
+        },
+        len,
+    })
 }
 
 // ── RFC §synth-5-B codec test-vector sidecar ──────────────────
@@ -56544,6 +56606,9 @@ fn render_codec_test_vector_sidecar(
             "bytes_literal_rust": bytes_literal_rust,
             "hex_bytes_literal_c": hex_bytes_literal_c,
             "hex_bytes": !tv.hex.is_empty(),
+            // The bytes the row's encode writes, which the Rust sidecar encodes
+            // into a slice of exactly.
+            "byte_count": tv.hex.len(),
             "fields": field_rows,
         }));
     }

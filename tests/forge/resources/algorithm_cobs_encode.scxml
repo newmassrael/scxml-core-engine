@@ -35,9 +35,9 @@
   SCE_FORGE.md §3.4.1): held in a uint16 they wrapped past 65535 bytes of
   input, and the contract refuses a value stored where it does not fit.
 
-  `forge_rust_algorithm_cobs_encode_runtime` runs the Rust emit against these;
-  the goldens pin the emitted source per backend. And `<sce:test-vector>` is
-  unusable here — its sidecar binds a scalar return value, not a `bytes` one.
+  The `<sce:test-vector>` rows below state these, and each backend's sidecar
+  runs them as tests of its own; the goldens pin the emitted source per
+  backend, and `forge_*_algorithm_cobs_encode_runtime` runs every emit.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -92,4 +92,9 @@
     </sce:while>
     <sce:return expr="out"/>
   </sce:body>
+  <sce:test-vector hex="" value="01"/>
+  <sce:test-vector hex="00" value="0101"/>
+  <sce:test-vector hex="11220033" value="0311220233"/>
+  <sce:test-vector hex="110000" value="02110101"/>
+  <sce:test-vector hex="112233" value="04112233"/>
 </scxml>

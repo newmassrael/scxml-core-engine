@@ -40,4 +40,21 @@
     </sce:while>
     <sce:return expr="true"/>
   </sce:body>
+  <!-- One argument per parameter, each a <sce:given>. -->
+  <sce:test-vector value="true">
+    <sce:given param="a" value="0102"/>
+    <sce:given param="b" value="0102"/>
+  </sce:test-vector>
+  <sce:test-vector value="false">
+    <sce:given param="a" value="0102"/>
+    <sce:given param="b" value="0103"/>
+  </sce:test-vector>
+  <sce:test-vector value="false">
+    <sce:given param="a" value="01"/>
+    <sce:given param="b" value="0102"/>
+  </sce:test-vector>
+  <sce:test-vector value="true">
+    <sce:given param="a" value=""/>
+    <sce:given param="b" value=""/>
+  </sce:test-vector>
 </scxml>

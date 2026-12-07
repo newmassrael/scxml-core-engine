@@ -10855,14 +10855,12 @@
       ]
     },
     "TestVector": {
-      "description": "Single `<sce:test-vector hex value/>` row (RFC §synth-5-B). Captures the declared input bytes and expected output literal; the emitter pairs these with the algorithm's signature to render an idiomatic per-backend test function.",
+      "description": "Single `<sce:test-vector>` row (RFC §synth-5-B). Captures the arguments the row hands the algorithm and the value it expects back; the emitter pairs these with the algorithm's signature to render an idiomatic per-backend test function.\n\nA row writes its arguments as one `<sce:given param value/>` child per parameter, or, for an algorithm whose one parameter is a byte string, as the `hex` attribute alone. Either way the model holds one argument per parameter, in the signature's order.",
       "properties": {
-        "hex": {
-          "description": "Decoded input bytes (parsed from the `hex=` attribute).",
+        "args": {
+          "description": "The arguments, one per parameter, in the signature's order.",
           "items": {
-            "format": "uint8",
-            "minimum": 0.0,
-            "type": "integer"
+            "$ref": "#/definitions/TestVectorArg"
           },
           "type": "array"
         },
@@ -10882,14 +10880,36 @@
         }
       },
       "required": [
-        "hex",
+        "args",
         "source_line",
         "value"
       ],
       "type": "object"
     },
+    "TestVectorArg": {
+      "description": "One argument of a test-vector row: the value the row hands the parameter `param` of the algorithm.",
+      "properties": {
+        "param": {
+          "description": "The parameter's declared name.",
+          "type": "string"
+        },
+        "value": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TestVectorValue"
+            }
+          ],
+          "description": "The value handed to it."
+        }
+      },
+      "required": [
+        "param",
+        "value"
+      ],
+      "type": "object"
+    },
     "TestVectorValue": {
-      "description": "RFC §synth-5-B test-vector value literal. v1 covers the scalar types an algorithm signature can return; the child-element form for multi-field codec results lives on the codec kind (see [`DecodedValue`]).",
+      "description": "RFC §synth-5-B test-vector value literal: an argument a row hands the algorithm or the value it expects back. A number, a `bool`, a text or a byte string, each read against the type the signature declares for it; a type no single literal spells (a float, an enum, a list, a record, a union, an optional, a map, a set, a decimal) is refused where the row is read, and checked through the conformance harness instead. The child-element form for multi-field codec results lives on the codec kind (see [`DecodedValue`]).",
       "oneOf": [
         {
           "description": "Boolean literal (`true` / `false`).",
@@ -10943,6 +10963,49 @@
             "value": {
               "format": "int64",
               "type": "integer"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A text, as written (`K-A.`), within the bound its type states.",
+          "properties": {
+            "type": {
+              "enum": [
+                "text"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A byte string, written in hex (`027E00AA`), within the bound its type states.",
+          "properties": {
+            "type": {
+              "enum": [
+                "bytes"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "format": "uint8",
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              "type": "array"
             }
           },
           "required": [
