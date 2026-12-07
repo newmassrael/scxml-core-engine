@@ -489,6 +489,7 @@
         "formal/proof-incomplete",
         "formal/schedule-not-a-behaviour",
         "formal/seam-harness-incomplete",
+        "formal/allowlist",
         "type-param/kind-not-parametric",
         "type-param/unknown-parameter",
         "type-param/parameter-unused",
