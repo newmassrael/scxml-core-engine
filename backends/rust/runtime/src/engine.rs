@@ -3425,6 +3425,14 @@ impl<P: StatePolicy> Engine<P> {
                     None => (Bound::Refused, payload),
                 };
             }
+            // docs/adr/0111, D2: an event a link's row raised carries the handle
+            // of the instance it came from, and an instance its link's table no
+            // longer holds raises nothing more. A row of it still queued when it
+            // closed is taken off the queue and discarded, as a delivery its door
+            // refused is, and nothing is taken in its place.
+            if external && !self.row_instance_held(lent, &mut payload) {
+                return (Bound::Refused, payload);
+            }
         }
         // A `no_std` build has no wire and no refusal: its host side holds lent
         // data (`EngineHost::bind_queued`).
@@ -3504,6 +3512,36 @@ impl<P: StatePolicy> Engine<P> {
         // §scxml-5.10: Populate policy metadata from event (ports C++ populatePolicyFromMetadata)
         self.policy.populate_event_metadata(&metadata);
         (Bound::Delivered(delivered), payload)
+    }
+
+    /// Whether the link's table still holds the instance the event being taken
+    /// came from, when a link's row raised it (docs/adr/0111, D2): its data,
+    /// `lent` by its host or the `payload` its queue handed over, names the
+    /// instance by its handle. True of any event no row raised.
+    #[cfg(feature = "std")]
+    fn row_instance_held(
+        &mut self,
+        lent: Option<P::EventData<'_>>,
+        payload: &mut P::Payload,
+    ) -> bool {
+        let row = match lent {
+            Some(data) => P::link_row(data),
+            None => {
+                // The payload is read as every reader reads it, through the
+                // policy, and handed back.
+                let held: CurrentEventData<'_, P> =
+                    CurrentEventData::Queued(core::mem::take(payload));
+                let row = P::link_row(P::event_data(&held));
+                if let CurrentEventData::Queued(taken) = held {
+                    *payload = taken;
+                }
+                row
+            }
+        };
+        match row {
+            Some((kind, handle)) => self.state.holds_link(kind, handle),
+            None => true,
+        }
     }
 }
 

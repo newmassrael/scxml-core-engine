@@ -1123,6 +1123,19 @@ pub trait StatePolicy: Sized + 'static {
         None
     }
 
+    /// The instance of a link a row's event came from, with the position of
+    /// its link in [`LINK_KINDS`](Self::LINK_KINDS), when the event is one a
+    /// row of a link the document imports raises (docs/adr/0111, D2): the
+    /// handle its data carries as `link`. The engine takes no such event of
+    /// an instance the link's table no longer holds. None for any other event,
+    /// and for a machine that imports no link, which is the default.
+    #[cfg(feature = "std")]
+    fn link_row(
+        _event_data: Self::EventData<'_>,
+    ) -> Option<(usize, sce_portable_bytes::SlotIndex)> {
+        None
+    }
+
     /// The machine's variables as a run trace says them once a step is over
     /// (docs/adr/0156, D17): the JSON object of each `<data>` by its id with
     /// its value in the form a saved state writes it, for a machine whose state

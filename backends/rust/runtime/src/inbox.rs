@@ -211,6 +211,20 @@ impl<E, D: Default> InboxInput<E, D> {
         InboxInput::ExternalEvent(raised)
     }
 
+    /// The external event `EngineState::raise_external_typed_with_data(event,
+    /// payload, data)` raises, as an input: `payload` its typed data, and
+    /// `data` the same data on the `_event.data` wire, for a machine whose
+    /// own readers read the wire too (a script engine, an autoforwarded child);
+    /// no origin.
+    #[cfg(feature = "std")]
+    pub fn external_typed_with_data(event: E, payload: D, data: &str) -> Self {
+        let mut raised = EventWithMetadata::new(event);
+        raised.metadata = EventMetadata::external("");
+        raised.payload = payload;
+        raised.set_event_data(data);
+        InboxInput::ExternalEvent(raised)
+    }
+
     /// The external event `EngineState::raise_external_from(event, data, origin)`
     /// raises, as an input: `origin` is the pair the host names for it in its
     /// own terms, `None` for no party (docs/adr/0090, section 2).
@@ -275,6 +289,16 @@ impl<I> InboxRefusal<I> {
             InboxRefusal::Full(input)
             | InboxRefusal::EngineGone(input)
             | InboxRefusal::UnknownSession(input) => input,
+        }
+    }
+
+    /// The same refusal, its input made into what `f` answers of it: a poster
+    /// that has no use for the input it posted keeps the reason alone.
+    pub fn map<J>(self, f: impl FnOnce(I) -> J) -> InboxRefusal<J> {
+        match self {
+            InboxRefusal::Full(input) => InboxRefusal::Full(f(input)),
+            InboxRefusal::EngineGone(input) => InboxRefusal::EngineGone(f(input)),
+            InboxRefusal::UnknownSession(input) => InboxRefusal::UnknownSession(f(input)),
         }
     }
 }
@@ -1256,5 +1280,41 @@ mod tests {
             "the directory named an inbox whose engine is gone"
         );
         assert!(named("child"));
+    }
+
+    // A typed post for a machine whose own readers read the wire too carries
+    // its data on both carriers, as `raise_external_typed_with_data` raises it.
+    #[test]
+    fn a_typed_post_with_its_data_carries_the_payload_and_the_wire() {
+        match super::InboxInput::<u8, u16>::external_typed_with_data(3, 7, r#"{"n":7}"#) {
+            super::InboxInput::ExternalEvent(raised) => {
+                assert_eq!(raised.event, 3);
+                assert_eq!(raised.payload, 7, "the typed payload rides");
+                assert_eq!(
+                    raised.metadata.data.as_str(),
+                    r#"{"n":7}"#,
+                    "the wire rides"
+                );
+            }
+            other => panic!("posted as something other than an external event: {other:?}"),
+        }
+    }
+
+    // A refusal mapped keeps its reason and holds what the map made of its input.
+    #[test]
+    fn a_refusal_mapped_keeps_its_reason() {
+        use super::InboxRefusal;
+        assert_eq!(
+            InboxRefusal::Full(2).map(|n| n * 10),
+            InboxRefusal::Full(20)
+        );
+        assert_eq!(
+            InboxRefusal::EngineGone(2).map(|_| ()),
+            InboxRefusal::EngineGone(())
+        );
+        assert_eq!(
+            InboxRefusal::UnknownSession("a").map(str::len),
+            InboxRefusal::UnknownSession(1)
+        );
     }
 }

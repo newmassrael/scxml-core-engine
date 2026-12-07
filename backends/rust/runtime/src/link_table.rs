@@ -826,6 +826,12 @@ impl<P: StatePolicy> EngineState<P> {
         }
     }
 
+    /// Whether the table of the link at `kind` holds the instance `handle`
+    /// names: an instance a row's event came from that is still open.
+    pub(crate) fn holds_link(&mut self, kind: usize, handle: SlotIndex) -> bool {
+        self.links.table.holds(P::LINK_KINDS, kind, handle)
+    }
+
     /// The external event being taken carries `token`: the handle event it
     /// is, if any, is the one being taken.
     pub(crate) fn take_link_claim(&mut self, token: Option<u64>) {
