@@ -10982,6 +10982,46 @@ mod tests {
             matches!(&first, Some(TypeRefusal::NotAKey { key, .. }) if key == "record:Ratio"),
             "{first:?}"
         );
+
+        // A record key is judged by one rule at every depth a map is held
+        // (docs/adr/0108, D13 item 3): the key of a map held at a key is a key
+        // exactly where the same record keys a variable's map.
+        env.records.insert(
+            "QInfo".into(),
+            record(&[("ratio", "float64"), ("tags", "list<uint8>[2]")]),
+        );
+        env.records.insert(
+            "Hats".into(),
+            record(&[("id", "uint8"), ("subs", "map<uint8, uint8>[2]")]),
+        );
+        env.records
+            .insert("Worn".into(), record(&[("hat", "record:Hats")]));
+        let judged = |text: &str| map_key_refusal(&ty(text), &env);
+        assert_eq!(
+            judged("map<string[64], map<record:Zid, record:QInfo>[2]>[4]"),
+            None,
+            "a record key held at a key, whatever the value it keys"
+        );
+        assert_eq!(judged("map<uint8, set<record:Chain>[2]>[4]"), None);
+        assert_eq!(
+            judged("map<string[64], map<record:Deep, uint8>[2]>[4]"),
+            judged("map<record:Deep, uint8>[2]"),
+            "an inner key is refused as the same key of a variable's map"
+        );
+        // ... and a record that holds a map or a set is no key, through every
+        // record a field names, as one that holds a list is.
+        assert_eq!(
+            judged("map<uint8, set<record:Worn>[2]>[4]"),
+            Some(TypeRefusal::NotAKey {
+                place: "set<record:Worn>[2]".into(),
+                key: "record:Worn".into(),
+                why: NotAKeyWhy::Field {
+                    field: "hat.subs".into(),
+                    ty: "map<uint8, uint8>[2]".into(),
+                    why: Box::new(NotAKeyWhy::Collection),
+                },
+            })
+        );
     }
 
     /// A map has no wire form yet (docs/adr/0108, D7): its sizes, its depth,
