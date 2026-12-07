@@ -9020,6 +9020,39 @@ fn codec_arm_documents(
         .collect()
 }
 
+/// docs/adr/0111, D1: each list field of `cm`, a codec imported by `imports`
+/// from `base_dir`, with the document of the codec its entries are and whether
+/// that codec's Rust value borrows the frame, which a link row that raises an
+/// event for each entry of the list types the entry by. A list whose entry
+/// cannot be read is left out, and the row that names it is refused for it.
+fn codec_lists(
+    cm: &forge::model::CodecModel,
+    imports: &[forge::model::ForgeImport],
+    base_dir: &Path,
+    visited: &mut HashSet<PathBuf>,
+) -> Vec<forge::generator::CodecList> {
+    cm.fields
+        .iter()
+        .filter_map(|field| {
+            let alias = field.repeat_body_alias.as_deref()?;
+            with_resolved_import_codec(alias, imports, base_dir, visited, |entry| {
+                let mut borrow_visited: HashSet<PathBuf> = HashSet::new();
+                borrow_visited.insert(entry.visit_key.clone());
+                Some(forge::generator::CodecList {
+                    field: field.id.clone(),
+                    document_name: entry.model.name.clone(),
+                    borrowed: codec_is_borrowed_recursive(
+                        entry.model,
+                        entry.imports,
+                        entry.base_dir,
+                        &mut borrow_visited,
+                    ),
+                })
+            })
+        })
+        .collect()
+}
+
 /// docs/adr/0100 §1.2: the imports `model`, a codec imported by `imports` from
 /// `base_dir`, holds beside them, for the backend of `language` that prints a
 /// dispatch inside the tag: for each known arm whose body's tag is chosen by
@@ -9899,6 +9932,9 @@ fn validate_and_enrich_imports(
                 // arm of the importer whose tag names that arm holds.
                 ctx.codec_arm_documents =
                     codec_arm_documents(cm, &parsed.imports, &inner_base, &mut arms_visited);
+                // docs/adr/0111, D1: the codec of each list's entries, which a
+                // link row that raises an event for each entry types it by.
+                ctx.codec_lists = codec_lists(cm, &parsed.imports, &inner_base, &mut arms_visited);
                 // Variant-default uniformity (Go): the
                 // imported codec emits a `NewT()` constructor iff its
                 // own constructor gate fires — either any field declares a

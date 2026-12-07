@@ -601,8 +601,9 @@ fn main() {
     // and slot functions; until it is compiled, nothing shows those are the
     // names the codecs and the pool have. `forge_link_events.rs` includes each
     // as a sibling module and drives `pump` and `send` over a driver whose wire
-    // loops back. The documents are shared with the C11 arm, in
-    // `tests/forge/conformance/link_events/`.
+    // loops back. `link_events_session` decodes the values of its rows by codecs
+    // of their own behind the framer's bytes (docs/adr/0111, D1). The documents
+    // are shared with the C11 arm, in `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
         .canonicalize()
@@ -616,6 +617,10 @@ fn main() {
             "link_events_pooled",
             "link_events_direct",
             "link_events_batching",
+            "link_events_item",
+            "link_events_batch",
+            "link_events_greeting",
+            "link_events_session",
         ],
         &link_fixtures,
         &out_dir,

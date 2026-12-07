@@ -23,6 +23,7 @@
 #include "link_events_batching_over.h"
 #include "link_events_direct.h"
 #include "link_events_pooled.h"
+#include "link_events_session.h"
 
 static int failures = 0;
 
@@ -110,17 +111,17 @@ typedef struct {
     size_t refused;
 } heard_t;
 
-static void heard_pooled(void *ctx, link_events_pooled_inbound_t event, const link_events_frame_t *decoded) {
+static void heard_pooled(void *ctx, const link_events_pooled_received_t *received, const link_events_frame_t *decoded) {
     heard_t *heard = (heard_t *)ctx;
-    heard->events[heard->count] = (int)event;
+    heard->events[heard->count] = (int)received->event;
     heard->msg_ids[heard->count] = decoded->msg_id;
     heard->lengths[heard->count] = decoded->payload_len;
     ++heard->count;
 }
 
-static void heard_direct(void *ctx, link_events_direct_inbound_t event, const link_events_frame_t *decoded) {
+static void heard_direct(void *ctx, const link_events_direct_received_t *received, const link_events_frame_t *decoded) {
     heard_t *heard = (heard_t *)ctx;
-    heard->events[heard->count] = (int)event;
+    heard->events[heard->count] = (int)received->event;
     heard->msg_ids[heard->count] = decoded->msg_id;
     heard->lengths[heard->count] = decoded->payload_len;
     ++heard->count;
@@ -232,6 +233,91 @@ static void a_send_without_a_pool_encodes_into_a_buffer(void) {
           "the one guarded row raises the hello");
     CHECK(heard.events[0] == LINK_EVENTS_DIRECT_INBOUND_SCOUT_HELLO_RECEIVED && heard.lengths[0] == 7,
           "the hello sent is the hello read back");
+}
+
+/* What a pump of link_events_session injected: each event, with what the value
+ * its row carries says. */
+#define SESSION_HEARD 12
+
+typedef struct {
+    link_events_session_inbound_t events[SESSION_HEARD];
+    uint8_t peers[SESSION_HEARD];
+    int versions[SESSION_HEARD]; /* -1 where a greeting holds none */
+    uint16_t seqs[SESSION_HEARD];
+    uint8_t msg_ids[SESSION_HEARD];
+    size_t count;
+    size_t refused;
+} session_heard_t;
+
+static void heard_session(void *ctx, const link_events_session_received_t *received,
+                          const link_events_frame_t *decoded) {
+    session_heard_t *heard = (session_heard_t *)ctx;
+    size_t at = heard->count;
+    (void)decoded;
+    if (at >= SESSION_HEARD) {
+        return;
+    }
+    heard->events[at] = received->event;
+    if (received->event == LINK_EVENTS_SESSION_INBOUND_SESSION_GREETING) {
+        const link_events_greeting_t *greeting = received->value.ev_session_greeting;
+        heard->peers[at] = greeting->peer;
+        heard->versions[at] = greeting->version.present ? (int)greeting->version.value : -1;
+    } else if (received->event == LINK_EVENTS_SESSION_INBOUND_SESSION_ITEM) {
+        heard->seqs[at] = received->value.ev_session_item->seq;
+    } else {
+        heard->msg_ids[at] = received->value.ev_session_frame->msg_id;
+    }
+    ++heard->count;
+}
+
+static void session_refused(void *ctx, sce_forge_codec_status_t status) {
+    (void)status;
+    ++((session_heard_t *)ctx)->refused;
+}
+
+/* docs/adr/0111, D1: a row's value is decoded by the codec it names from the
+ * bytes after the framer's, with the flag input it binds from the frame; each
+ * entry of the list a row names is an event of its own; and a value its codec
+ * refuses is handed to `refused` and raises no event of that row, while the
+ * other rows still hold for the frame. */
+static void a_row_decodes_its_value_behind_the_framer_and_each_entry_of_its_list_is_an_event(void) {
+    static const uint8_t narrow[] = {0x01, 0x01, 0x00, 0x2A};
+    static const uint8_t wide[] = {0x11, 0x03, 0x00, 0x2B, 0x34, 0x12};
+    static const uint8_t items[] = {0x03, 0x05, 0x00, 0x02, 0x01, 0x00, 0x02, 0x00};
+    static const uint8_t short_list[] = {0x03, 0x03, 0x00, 0x02, 0x07, 0x00};
+    wire_t wire;
+    link_events_session_link_t link;
+    session_heard_t heard;
+    size_t injected;
+    memset(&wire, 0, sizeof wire);
+    memset(&heard, 0, sizeof heard);
+    wire_push(&wire, narrow, sizeof narrow);
+    wire_push(&wire, wide, sizeof wide);
+    wire_push(&wire, items, sizeof items);
+    wire_push(&wire, short_list, sizeof short_list);
+    link_events_session_link_init(&link, loopback_on(&wire));
+
+    injected = link_events_session_link_pump(&link, 0, heard_session, session_refused, &heard);
+
+    CHECK(injected == 8 && heard.count == 8, "two events for each greeting, three for the list, one for the short");
+    CHECK(heard.events[0] == LINK_EVENTS_SESSION_INBOUND_SESSION_GREETING && heard.peers[0] == 0x2A &&
+              heard.versions[0] == -1,
+          "the narrow greeting holds its peer alone");
+    CHECK(heard.events[1] == LINK_EVENTS_SESSION_INBOUND_SESSION_FRAME && heard.msg_ids[1] == 0x01,
+          "the frame row raises its event for the narrow greeting");
+    CHECK(heard.events[2] == LINK_EVENTS_SESSION_INBOUND_SESSION_GREETING && heard.peers[2] == 0x2B &&
+              heard.versions[2] == 0x1234,
+          "the wide greeting holds its version, little-endian");
+    CHECK(heard.events[3] == LINK_EVENTS_SESSION_INBOUND_SESSION_FRAME && heard.msg_ids[3] == 0x11,
+          "the frame row raises its event for the wide greeting");
+    CHECK(heard.events[4] == LINK_EVENTS_SESSION_INBOUND_SESSION_ITEM && heard.seqs[4] == 1 &&
+              heard.events[5] == LINK_EVENTS_SESSION_INBOUND_SESSION_ITEM && heard.seqs[5] == 2,
+          "each entry of the list is an event, in the order of the list");
+    CHECK(heard.events[6] == LINK_EVENTS_SESSION_INBOUND_SESSION_FRAME && heard.msg_ids[6] == 0x03,
+          "the frame row raises its event for the list");
+    CHECK(heard.events[7] == LINK_EVENTS_SESSION_INBOUND_SESSION_FRAME && heard.msg_ids[7] == 0x03,
+          "the frame row still holds for the short list");
+    CHECK(heard.refused == 1, "the short list is refused by its codec alone");
 }
 
 /* ── A batching link (docs/adr/0111, D3 and D4) ───────────────────────── */
@@ -467,6 +553,7 @@ int main(void) {
     a_pump_injects_every_row_that_holds();
     a_send_through_the_pool_is_the_frame_the_next_pump_reads();
     a_send_without_a_pool_encodes_into_a_buffer();
+    a_row_decodes_its_value_behind_the_framer_and_each_entry_of_its_list_is_an_event();
     a_batching_instance_sends_its_batches_and_ends_by_the_host_s_close();
     a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_idle();
     if (failures != 0) {

@@ -40,6 +40,45 @@ const TX_POOL: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
   <sce:cache-policy>none</sce:cache-policy>
 </scxml>"##;
 
+/// The body of a greeting behind the framer's bytes (docs/adr/0111, D1): a
+/// peer id, then a version where its caller says the greeting is wide.
+const GREETING: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="scout_greeting">
+  <sce:flag-inputs>
+    <sce:flag-input name="wide" width="1"/>
+  </sce:flag-inputs>
+  <datamodel>
+    <sce:field id="peer" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="version" sce:type="uint16" sce:byte="1" sce:bit-size="16"
+               sce:present-if="wide"/>
+  </datamodel>
+</scxml>"##;
+
+/// An entry of the list [`BATCH`] carries.
+const ITEM: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="scout_item">
+  <datamodel>
+    <sce:field id="seq" sce:type="uint16" sce:byte="0" sce:bit-size="16"/>
+  </datamodel>
+</scxml>"##;
+
+/// A body that carries a list (docs/adr/0111, D1): a count, then that many
+/// entries of [`ITEM`], at most four.
+const BATCH: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="scout_batch">
+  <sce:import as="scout_item" src="scout_item.scxml" kind="codec"/>
+  <datamodel>
+    <sce:field id="count" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:repeat id="items" type="scout_item" sce:byte="1" count="count" max-count="4"/>
+  </datamodel>
+</scxml>"##;
+
 /// A link named `udp_scout` with `body` after its framer import, its class,
 /// its framer and its policy.
 fn link(body: &str) -> String {
@@ -101,6 +140,9 @@ fn generate_files(body: &str, lang: Language) -> Result<Vec<(String, String)>, F
     let dir = tempdir().expect("tempdir");
     fs::write(dir.path().join("scout_frame_codec.scxml"), FRAMER).expect("write framer");
     fs::write(dir.path().join("scout_tx_pool.scxml"), TX_POOL).expect("write pool");
+    fs::write(dir.path().join("scout_greeting.scxml"), GREETING).expect("write greeting");
+    fs::write(dir.path().join("scout_item.scxml"), ITEM).expect("write item");
+    fs::write(dir.path().join("scout_batch.scxml"), BATCH).expect("write batch");
     compile(&link(body), lang, dir.path())
 }
 
@@ -153,7 +195,7 @@ fn rust_receive_path_decodes_with_the_framer_and_injects_every_row_that_holds() 
         "Self::ScoutHelloReceived => \"scout.hello.received\",",
     );
     assert_has(&body, "pub fn pump<I, R>(");
-    assert_has(&body, "I: FnMut(UdpScoutInbound, &ScoutFrameCodec),");
+    assert_has(&body, "I: FnMut(&UdpScoutReceived<'_>, &ScoutFrameCodec),");
     assert_has(&body, "self.driver.poll(deadline_us);");
     assert_has(&body, "ScoutFrameCodec::decode(&mut cursor)");
     assert_has(&body, "refused(error);");
@@ -162,8 +204,122 @@ fn rust_receive_path_decodes_with_the_framer_and_injects_every_row_that_holds() 
     assert_guarded_by_the_decoded_frame(&body, "            if ");
     assert_has(
         &body,
-        "            inject(UdpScoutInbound::ScoutAnyReceived, &decoded);\n            injected += 1;",
+        "            {\n                inject(&UdpScoutReceived::ScoutAnyReceived(&decoded), &decoded);\n                injected += 1;\n            }",
     );
+    // docs/adr/0111, D1: the event is handed with the value its row carries,
+    // here the framer's frame.
+    assert_has(&body, "pub enum UdpScoutReceived<'v> {");
+    assert_has(&body, "ScoutAnyReceived(&'v ScoutFrameCodec),");
+    assert_has(
+        &body,
+        "Self::ScoutAnyReceived(_) => UdpScoutInbound::ScoutAnyReceived,",
+    );
+}
+
+/// docs/adr/0111, D1: rows whose values are decoded by codecs of their own
+/// behind the framer's bytes, one with the flag input its codec takes and one
+/// that raises its event for each entry of a list.
+const DECODING: &str = r##"  <sce:import as="scout_greeting" src="scout_greeting.scxml" kind="codec"/>
+  <sce:import as="scout_batch" src="scout_batch.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="session.greeting" when="decoded.msg_id === 0x11" decode="scout_greeting">
+      <sce:input name="wide" expr="1"/>
+    </sce:inbound>
+    <sce:inbound event="session.item" when="decoded.msg_id === 0x03" decode="scout_batch" each="items"/>
+  </sce:events>"##;
+
+#[test]
+fn rust_a_row_decodes_its_value_behind_the_framer_and_injects_each_entry_of_its_list() {
+    let body = generate(DECODING, Language::Rust).expect("rust link whose rows decode");
+    assert_has(&body, "use super::scout_greeting::ScoutGreeting;");
+    // The entries' codec is not an import of the link; the row's value names
+    // it, so the link brings it in.
+    assert_has(&body, "use super::scout_item::ScoutItem;");
+    assert_has(&body, "let mut body = cursor;");
+    assert_has(&body, "match ScoutGreeting::decode(&mut body, ");
+    assert_has(&body, "match ScoutBatch::decode(&mut body) {");
+    assert_has(&body, "Err(error) => refused(error),");
+    assert_has(
+        &body,
+        "inject(&UdpScoutReceived::SessionGreeting(&value), &decoded);",
+    );
+    assert_has(&body, "for entry in value.items.list_iter() {");
+    assert_has(
+        &body,
+        "inject(&UdpScoutReceived::SessionItem(entry), &decoded);",
+    );
+    assert_has(&body, "SessionGreeting(&'v ScoutGreeting");
+    assert_has(&body, "SessionItem(&'v ScoutItem),");
+}
+
+/// A row held to its codec is refused for what the codec does not take, in
+/// both backends, by the same words.
+#[test]
+fn a_row_its_codec_does_not_read_is_refused() {
+    let cases: [(&str, &str); 4] = [
+        (
+            r##"  <sce:import as="scout_greeting" src="scout_greeting.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="session.greeting" decode="scout_greeting"/>
+  </sce:events>"##,
+            "its <sce:inbound event=\"session.greeting\"> row: the codec 'scout_greeting' takes \
+             the flag input 'wide', and the row binds it no <sce:input name=\"wide\"",
+        ),
+        (
+            r##"  <sce:import as="scout_batch" src="scout_batch.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="session.batch" decode="scout_batch">
+      <sce:input name="wide" expr="1"/>
+    </sce:inbound>
+  </sce:events>"##,
+            "its <sce:input name=\"wide\"> names no flag input of the codec 'scout_batch', \
+             which takes none",
+        ),
+        (
+            r##"  <sce:import as="scout_batch" src="scout_batch.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="session.item" decode="scout_batch" each="count"/>
+  </sce:events>"##,
+            "each=\"count\" names a field of the codec 'scout_batch' that is no list",
+        ),
+        (
+            r##"  <sce:import as="scout_batch" src="scout_batch.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="session.any" decode="scout_batch"/>
+    <sce:inbound event="session.any"/>
+  </sce:events>"##,
+            "its <sce:inbound event=\"session.any\"> rows carry values of two types",
+        ),
+    ];
+    for (body, why) in cases {
+        for lang in [Language::Rust, Language::C11] {
+            let text = generate(body, lang)
+                .expect_err("a row its codec does not read is refused")
+                .to_string();
+            assert!(
+                text.contains("link 'udp_scout'") && text.contains(why),
+                "{lang:?}: expected the refusal to say `{why}`; got {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_row_that_decodes_by_a_codec_the_link_does_not_import_is_refused() {
+    let body = r##"  <sce:events>
+    <sce:inbound event="session.greeting" decode="scout_greeting">
+      <sce:input name="wide" expr="1"/>
+    </sce:inbound>
+  </sce:events>"##;
+    for lang in [Language::Rust, Language::C11] {
+        let text = generate(body, lang)
+            .expect_err("a codec the link does not import is refused")
+            .to_string();
+        assert!(
+            text.contains("scout_greeting"),
+            "{lang:?}: the refusal names the codec; got {text}"
+        );
+    }
 }
 
 #[test]
@@ -333,8 +489,45 @@ fn c11_receive_path_decodes_with_the_framer_and_injects_every_row_that_holds() {
     assert_guarded_by_the_decoded_frame(&body, "        if (");
     assert_has(
         &body,
-        "        inject(ctx, UDP_SCOUT_INBOUND_SCOUT_ANY_RECEIVED, &decoded);\n        ++injected;",
+        "            received.event = UDP_SCOUT_INBOUND_SCOUT_ANY_RECEIVED;\n            received.value.ev_scout_any_received = &decoded;\n            inject(ctx, &received, &decoded);\n            ++injected;",
     );
+    // docs/adr/0111, D1: the event is handed with the value its row carries,
+    // here the framer's frame.
+    assert_has(&body, "const scout_frame_codec_t *ev_scout_any_received;");
+    assert_has(&body, "} udp_scout_received_t;");
+    assert_has(
+        &body,
+        "typedef void (*udp_scout_inject_fn)(void *ctx, const udp_scout_received_t *received,",
+    );
+}
+
+#[test]
+fn c11_a_row_decodes_its_value_behind_the_framer_and_injects_each_entry_of_its_list() {
+    let body = generate(DECODING, Language::C11).expect("c11 link whose rows decode");
+    assert_has(&body, "#include \"scout_greeting.h\"");
+    assert_has(&body, "#include \"scout_item.h\"");
+    assert_has(&body, "sce_forge_cursor_t body = cursor;");
+    assert_has(&body, "scout_greeting_t value;");
+    assert_has(
+        &body,
+        "sce_forge_codec_status_t row_status = scout_greeting_decode(&body, &value, ",
+    );
+    assert_has(
+        &body,
+        "sce_forge_codec_status_t row_status = scout_batch_decode(&body, &value);",
+    );
+    assert_has(&body, "refused(ctx, row_status);");
+    assert_has(
+        &body,
+        "for (size_t entry = 0; entry < (size_t)value.items_len; ++entry) {",
+    );
+    assert_has(
+        &body,
+        "received.value.ev_session_item = &value.items[entry];",
+    );
+    assert_has(&body, "received.value.ev_session_greeting = &value;");
+    assert_has(&body, "const scout_greeting_t *ev_session_greeting;");
+    assert_has(&body, "const scout_item_t *ev_session_item;");
 }
 
 #[test]

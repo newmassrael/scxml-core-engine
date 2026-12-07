@@ -50,6 +50,14 @@ use sce_link_runtime::contract::{ContractObserver, Unobserved};
 {{ line }}
 {% endfor %}
 {% endif %}
+{% macro received(owner, row, value, pad) %}
+{% if row.each %}
+{{ pad }}for entry in {{ value }}.{{ row.each }}.list_iter() {
+{{ pad }}    inject(&{{ owner }}Received::{{ row.variant }}(entry), &decoded);
+{{ pad }}    injected += 1;
+{{ pad }}}{% else %}
+{{ pad }}inject(&{{ owner }}Received::{{ row.variant }}(&{{ value }}), &decoded);
+{{ pad }}injected += 1;{% endif %}{% endmacro %}
 {% macro event_paths(owner, events) %}
 {% if events.inbound_rows %}
 
@@ -57,12 +65,16 @@ use sce_link_runtime::contract::{ContractObserver, Unobserved};
     /// `deadline_us`, then read every frame it has, decode each with the
     /// framer, and inject through `inject` the event of every
     /// `<sce:inbound>` row whose `when` holds for the decoded frame, in
-    /// document order, with the frame. A frame the framer refuses raises no
-    /// event and is handed to `refused`. Answers how many events were
+    /// document order, with the value the row carries and the frame. A row
+    /// that names a codec decodes its value from the bytes after the
+    /// framer's, and a row that names a list injects its event once for each
+    /// entry (docs/adr/0111, D1). A frame the framer refuses raises no event
+    /// and is handed to `refused`, and so is a value a row's codec refuses,
+    /// which raises no event of that row. Answers how many events were
     /// injected.
     pub fn pump<I, R>(&mut self, deadline_us: u32, mut inject: I, mut refused: R) -> usize
     where
-        I: FnMut({{ owner }}Inbound, &{{ events.framer_type }}{% if events.framer_borrowed %}<'_>{% endif %}),
+        I: FnMut(&{{ owner }}Received<'_{% if events.received_borrowed %}, '_{% endif %}>, &{{ events.framer_type }}{% if events.framer_borrowed %}<'_>{% endif %}),
         R: FnMut(CodecError),
     {
         self.driver.poll(deadline_us);
@@ -80,14 +92,24 @@ use sce_link_runtime::contract::{ContractObserver, Unobserved};
 {% if row.when %}
             // `<sce:inbound event="{{ row.event }}">` when it holds.
             if {{ row.when }} {
-                inject({{ owner }}Inbound::{{ row.variant }}, &decoded);
-                injected += 1;
-            }
 {% else %}
             // `<sce:inbound event="{{ row.event }}">` for every frame.
-            inject({{ owner }}Inbound::{{ row.variant }}, &decoded);
-            injected += 1;
+            {
 {% endif %}
+{% if row.decode %}
+                // Its value, decoded by its codec from the bytes after the
+                // framer's.
+                let mut body = cursor;
+                match {{ row.decode.codec_type }}::decode(&mut body{% for input in row.decode.inputs %}, {{ input }}{% endfor %}) {
+                    Ok(value) => {
+{{ received(owner, row, "value", "                        ") }}
+                    }
+                    Err(error) => refused(error),
+                }
+{% else %}
+{{ received(owner, row, "decoded", "                ") }}
+{% endif %}
+            }
 {% endfor %}
         }
         injected
@@ -165,6 +187,30 @@ impl {{ pascal_name }}Inbound {
         match self {
 {% for e in events.inbound_events %}
             Self::{{ e.variant }} => "{{ e.event }}",
+{% endfor %}
+        }
+    }
+}
+{% set frame_lifetime = ", 'f" if events.received_borrowed else "" %}
+
+/// An event this link injects with the value its row carries
+/// (docs/adr/0111, D1): the framer's frame, the value of the codec the row
+/// decodes, or an entry of a list of either, each borrowed for the call
+/// only{% if events.received_borrowed %}, and a value that borrows the received bytes through `'f`{% endif %}.
+#[derive(Debug, Clone, Copy)]
+pub enum {{ pascal_name }}Received<'v{{ frame_lifetime }}> {
+{% for e in events.inbound_events %}
+    /// `{{ e.event }}`
+    {{ e.variant }}(&'v {{ e.value_type }}{% if e.value_borrowed %}<'f>{% endif %}),
+{% endfor %}
+}
+
+impl<'v{{ frame_lifetime }}> {{ pascal_name }}Received<'v{{ frame_lifetime }}> {
+    /// The event the value is carried by.
+    pub const fn event(&self) -> {{ pascal_name }}Inbound {
+        match self {
+{% for e in events.inbound_events %}
+            Self::{{ e.variant }}(_) => {{ pascal_name }}Inbound::{{ e.variant }},
 {% endfor %}
         }
     }

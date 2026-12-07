@@ -46,7 +46,8 @@ pub(super) struct LinkEventName {
     constant: String,
 }
 
-/// One `<sce:inbound>` row: the event it injects and its predicate, lowered.
+/// One `<sce:inbound>` row: the event it injects, its predicate, lowered, and
+/// how its value is read (docs/adr/0111, D1).
 #[derive(Debug, Clone, serde::Serialize)]
 pub(super) struct LinkInboundRow {
     #[serde(flatten)]
@@ -54,6 +55,53 @@ pub(super) struct LinkInboundRow {
     /// The `when` predicate in the target language over the local `decoded`;
     /// `None` for a row that injects every decoded frame.
     when: Option<String>,
+    /// The codec `decode` names, which reads the bytes after the framer's;
+    /// `None` for a row whose value is the framer's decoded frame.
+    decode: Option<LinkRowDecode>,
+    /// The list field of the row's value, in the target language's spelling,
+    /// each entry of which is an event of its own; `None` for a row whose
+    /// event carries its value whole.
+    each: Option<String>,
+    /// The C11 member of the received value's union its value is handed in
+    /// ([`received_member`]).
+    member: String,
+}
+
+/// The codec an `<sce:inbound decode>` row decodes its value by.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(super) struct LinkRowDecode {
+    /// The codec's value type: Rust `Pascal`, C11 `snake_t`.
+    codec_type: String,
+    /// The codec's function prefix in C11 (`snake`, for `snake_decode`).
+    codec_prefix: String,
+    /// Each flag input its decode takes, in its order: the row's `<sce:input>`
+    /// expression over the local `decoded`, in the target language.
+    inputs: Vec<String>,
+}
+
+/// An event a link injects, with the type of the value its rows carry
+/// (docs/adr/0111, D1): the framer's frame, the value of the codec a row
+/// decodes, or an entry of a list of either.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(super) struct LinkReceivedEvent {
+    #[serde(flatten)]
+    name: LinkEventName,
+    /// The value's type: Rust `Pascal`, C11 `snake_t`.
+    value_type: String,
+    /// The Rust value type carries the lifetime of the frame it is decoded
+    /// from.
+    value_borrowed: bool,
+    /// The C11 member of the received value's union that points at it.
+    member: String,
+}
+
+/// The type of the value a row's event carries, as [`LinkReceivedEvent`] holds
+/// it, and the import line that brings the type in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RowValue {
+    value_type: String,
+    borrowed: bool,
+    include: String,
 }
 
 /// One `<sce:outbound>` row: the event a caller hands the link and the codec
@@ -110,8 +158,12 @@ pub(super) struct LinkEvents {
     /// The Rust value type carries a lifetime: it borrows the received bytes,
     /// so a decoded frame is handed to the inject callback and not kept.
     framer_borrowed: bool,
-    /// The distinct inbound event names, in the order the rows first name them.
-    inbound_events: Vec<LinkEventName>,
+    /// The distinct inbound events, in the order the rows first name them,
+    /// each with the type of the value its rows carry.
+    inbound_events: Vec<LinkReceivedEvent>,
+    /// Some inbound value type carries a lifetime, so the Rust received value
+    /// does.
+    received_borrowed: bool,
     /// Every `<sce:inbound>` row, in document order.
     inbound_rows: Vec<LinkInboundRow>,
     /// Every `<sce:outbound>` row, in document order.
@@ -209,13 +261,10 @@ pub(super) fn resolve(
         .collect();
     let target = ExprTarget::of(lang);
 
-    let mut inbound_events: Vec<LinkEventName> = Vec::new();
+    let mut inbound_events: Vec<LinkReceivedEvent> = Vec::new();
     let mut inbound_rows = Vec::with_capacity(m.inbound.len());
     for row in &m.inbound {
         let name = names.name(&row.event, Side::Inbound)?;
-        if !inbound_events.iter().any(|e| e.event == row.event) {
-            inbound_events.push(name.clone());
-        }
         let when = match &row.when {
             Some(source) => {
                 let site = ExpressionSite::new(source, row.when_spelling.as_ref());
@@ -232,7 +281,124 @@ pub(super) fn resolve(
             }
             None => None,
         };
-        inbound_rows.push(LinkInboundRow { name, when });
+        // docs/adr/0111, D1: the row's value is the framer's frame, or the
+        // value of the codec it decodes by, and each entry of the list it
+        // names is an event of its own.
+        let codec = match row.decode.as_deref() {
+            Some(alias) => imported_codec(m, imports, alias, "<sce:inbound decode>")?,
+            None => framer,
+        };
+        let judged = crate::forge::link_rows::judge(
+            row,
+            &crate::forge::link_rows::RowCodec {
+                alias: &codec.alias,
+                fields: &codec.codec_fields,
+                flag_inputs: &codec.codec_flag_inputs,
+                caller_tag: codec.codec_variant_is_caller_tag,
+            },
+        )
+        .map_err(|why| {
+            refused(
+                m,
+                format!("its <sce:inbound event=\"{}\"> row: {why}", row.event),
+            )
+        })?;
+        let decode = if row.decode.is_some() {
+            let mut inputs = Vec::with_capacity(judged.inputs.len());
+            for input in &judged.inputs {
+                let site = ExpressionSite::new(&input.expr, input.expr_spelling.as_ref());
+                inputs.push(
+                    expr::transpile_into(
+                        site.source,
+                        target,
+                        &type_ctx,
+                        &renames,
+                        InferredType::Int {
+                            signed: false,
+                            bits: 8,
+                        },
+                    )
+                    .map_err(|refusal| site.place(refusal))?,
+                );
+            }
+            Some(LinkRowDecode {
+                codec_type: codec.member_type.clone(),
+                codec_prefix: codec.namespace.clone(),
+                inputs,
+            })
+        } else {
+            None
+        };
+        let value = match judged.each {
+            Some(field) => {
+                let list = codec
+                    .codec_lists
+                    .iter()
+                    .find(|list| list.field == field.id)
+                    .ok_or_else(|| {
+                        refused(
+                            m,
+                            format!(
+                                "its <sce:inbound event=\"{}\"> row: the entries of the list \
+                                 '{}' of the codec '{}' are of a codec this generation could \
+                                 not read",
+                                row.event, field.id, codec.alias
+                            ),
+                        )
+                    })?;
+                let entry = super::forge_import_identity(&list.document_name, &lang, true, options);
+                RowValue {
+                    value_type: entry.member_type,
+                    borrowed: list.borrowed,
+                    include: entry.include_stmt,
+                }
+            }
+            None => RowValue {
+                value_type: codec.member_type.clone(),
+                borrowed: codec.codec_is_borrowed,
+                include: codec.include_stmt.clone(),
+            },
+        };
+        match inbound_events.iter().find(|e| e.name.event == row.event) {
+            Some(given)
+                if given.value_type != value.value_type
+                    || given.value_borrowed != value.borrowed =>
+            {
+                return Err(refused(
+                    m,
+                    format!(
+                        "its <sce:inbound event=\"{}\"> rows carry values of two types, {} \
+                         and {}: an event is of one type, so the rows of one event decode \
+                         one value",
+                        row.event, given.value_type, value.value_type
+                    ),
+                ));
+            }
+            Some(_) => {}
+            None => inbound_events.push(LinkReceivedEvent {
+                member: received_member(&name),
+                name: name.clone(),
+                value_type: value.value_type.clone(),
+                value_borrowed: value.borrowed,
+            }),
+        }
+        // The codec a row decodes by, and the codec of its value where that is
+        // an entry of a list, which the link need not import.
+        let decode_include = decode.as_ref().map(|_| codec.include_stmt.clone());
+        for include in decode_include.into_iter().chain([value.include]) {
+            if include != framer.include_stmt && !includes.contains(&include) {
+                includes.push(include);
+            }
+        }
+        inbound_rows.push(LinkInboundRow {
+            member: received_member(&name),
+            name,
+            when,
+            decode,
+            each: judged
+                .each
+                .map(|field| filters::to_snake_case(field.id.clone())),
+        });
     }
 
     let mut outbound = Vec::with_capacity(m.outbound.len());
@@ -317,12 +483,14 @@ pub(super) fn resolve(
     };
 
     let outbound_borrowed = outbound.iter().any(|row| row.codec_borrowed);
+    let received_borrowed = inbound_events.iter().any(|e| e.value_borrowed);
     Ok(Some(LinkEvents {
         framer_include: framer.include_stmt.clone(),
         framer_type: framer.member_type.clone(),
         framer_prefix: framer.namespace.clone(),
         framer_borrowed: framer.codec_is_borrowed,
         inbound_events,
+        received_borrowed,
         inbound_rows,
         outbound,
         outbound_borrowed,
@@ -552,6 +720,14 @@ impl<'m> EventNames<'m> {
             constant,
         })
     }
+}
+
+/// The C11 member of a link's received value that points at the value of the
+/// event `name`: its enumerator's suffix in lower case, after `ev_`, so that no
+/// event name spells a keyword of the language. Two names are never one
+/// enumerator ([`EventNames`]), so no two are one member.
+fn received_member(name: &LinkEventName) -> String {
+    format!("ev_{}", name.constant.to_ascii_lowercase())
 }
 
 fn refused(m: &LinkModel, why: String) -> ForgeError {

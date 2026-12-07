@@ -61,6 +61,22 @@ mod link_modules {
     pub mod link_events_batching {
         include!(concat!(env!("OUT_DIR"), "/link_events_batching.rs"));
     }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod link_events_item {
+        include!(concat!(env!("OUT_DIR"), "/link_events_item.rs"));
+    }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod link_events_batch {
+        include!(concat!(env!("OUT_DIR"), "/link_events_batch.rs"));
+    }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod link_events_greeting {
+        include!(concat!(env!("OUT_DIR"), "/link_events_greeting.rs"));
+    }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    pub mod link_events_session {
+        include!(concat!(env!("OUT_DIR"), "/link_events_session.rs"));
+    }
 }
 
 // The statechart of Step 12, written as the module `link_events_subscribers_sm`
@@ -91,6 +107,7 @@ use link_modules::link_events_pooled::{
     LinkEventsPooled, LinkEventsPooledInbound, LinkEventsPooledOutbound,
 };
 use link_modules::link_events_query::LinkEventsQuery;
+use link_modules::link_events_session::{LinkEventsSession, LinkEventsSessionReceived};
 use link_modules::link_events_tx_pool::{LinkEventsTxPool, SlotIndex, SLOT_COUNT};
 use machine_modules::link_events_subscribers_sm::{
     LinkEventsSubscribersHostHandleStorage, LinkEventsSubscribersHostHandles,
@@ -180,7 +197,9 @@ fn pump_pooled(link: &mut LinkEventsPooled<CopyingLinkTx, Loopback>) -> (usize, 
     let mut refused = 0;
     let count = link.pump(
         250,
-        |event, frame: &LinkEventsFrame| injected.push((event, frame.msg_id, frame.payload_len)),
+        |received, frame: &LinkEventsFrame| {
+            injected.push((received.event(), frame.msg_id, frame.payload_len))
+        },
         |_| refused += 1,
     );
     (count, injected, refused)
@@ -291,11 +310,91 @@ fn a_send_without_a_pool_encodes_into_a_buffer_of_the_largest_encoding() {
     let mut injected = Vec::new();
     let count = link.pump(
         0,
-        |event, frame: &LinkEventsFrame| injected.push((event, frame.payload_len)),
+        |received, frame: &LinkEventsFrame| injected.push((received.event(), frame.payload_len)),
         |_| {},
     );
     assert_eq!(count, 1);
     assert_eq!(injected, [(LinkEventsDirectInbound::ScoutHelloReceived, 7)]);
+}
+
+/// What an event of `link_events_session` says, by the value its row carries.
+#[derive(Debug, PartialEq)]
+enum Heard {
+    /// A greeting, decoded by its codec behind the framer's bytes.
+    Greeting { peer: u8, version: Option<u16> },
+    /// An entry of a list, each an event of its own.
+    Item { seq: u16 },
+    /// The framer's own value.
+    Frame { msg_id: u8 },
+}
+
+/// docs/adr/0111, D1: a row's value is decoded by the codec it names from
+/// the bytes after the framer's, with the flag input it binds from the frame;
+/// each entry of the list a row names is an event of its own; and a value its
+/// codec refuses is handed to `refused` and raises no event of that row,
+/// while the other rows still hold for the frame.
+#[test]
+fn a_row_decodes_its_value_behind_the_framer_and_each_entry_of_its_list_is_an_event() {
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    {
+        let mut wire = wire.borrow_mut();
+        // A narrow greeting (0x01): the peer alone.
+        wire.pending.push_back(vec![0x01, 0x01, 0x00, 0x2A]);
+        // A wide one (0x11): the peer and its version, little-endian.
+        wire.pending
+            .push_back(vec![0x11, 0x03, 0x00, 0x2B, 0x34, 0x12]);
+        // A list of two items (0x03).
+        wire.pending
+            .push_back(vec![0x03, 0x05, 0x00, 0x02, 0x01, 0x00, 0x02, 0x00]);
+        // A list that says two items and holds one: its codec refuses it, the
+        // framer does not.
+        wire.pending
+            .push_back(vec![0x03, 0x03, 0x00, 0x02, 0x07, 0x00]);
+    }
+    let mut link = LinkEventsSession::new(copying(&wire));
+
+    let mut heard = Vec::new();
+    let mut refused = 0;
+    let count = link.pump(
+        0,
+        |received, _frame: &LinkEventsFrame| {
+            heard.push(match received {
+                LinkEventsSessionReceived::SessionGreeting(greeting) => Heard::Greeting {
+                    peer: greeting.peer,
+                    version: greeting.version.as_option().copied(),
+                },
+                LinkEventsSessionReceived::SessionItem(item) => Heard::Item { seq: item.seq },
+                LinkEventsSessionReceived::SessionFrame(frame) => Heard::Frame {
+                    msg_id: frame.msg_id,
+                },
+            })
+        },
+        |_| refused += 1,
+    );
+
+    assert_eq!(
+        heard,
+        [
+            Heard::Greeting {
+                peer: 0x2A,
+                version: None
+            },
+            Heard::Frame { msg_id: 0x01 },
+            Heard::Greeting {
+                peer: 0x2B,
+                version: Some(0x1234)
+            },
+            Heard::Frame { msg_id: 0x11 },
+            Heard::Item { seq: 1 },
+            Heard::Item { seq: 2 },
+            Heard::Frame { msg_id: 0x03 },
+            Heard::Frame { msg_id: 0x03 },
+        ],
+        "each row in document order, a greeting narrow or wide by the input its row \
+         binds, an event for each entry of the list, and the frame for every frame"
+    );
+    assert_eq!(count, 8);
+    assert_eq!(refused, 1, "the short list is refused by its codec alone");
 }
 
 #[test]

@@ -247,6 +247,19 @@ pub struct ArmDocument {
     pub document_name: String,
 }
 
+/// A list field of an imported codec and the codec of its entries
+/// (docs/adr/0111, D1): what a link row that raises an event for each entry of
+/// the list types the entry by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodecList {
+    /// The id of the list field (`<sce:repeat id>`).
+    pub field: String,
+    /// The name of the document of the codec its entries are.
+    pub document_name: String,
+    /// Whether that codec's Rust value borrows the frame it is decoded from.
+    pub borrowed: bool,
+}
+
 /// One `<sce:arm>` of an imported variant codec, as the codec that imports
 /// it reads it: to derive the bits of its own carrier from the arm a value
 /// holds, and to name the arm a decode takes when no tag is given.
@@ -607,6 +620,12 @@ pub struct ImportContext {
     /// tag names one of them holds. Empty for an import of no variant.
     #[serde(skip)]
     pub codec_arm_documents: Vec<ArmDocument>,
+
+    /// docs/adr/0111, D1: each list field of this codec, with the document of
+    /// the codec its entries are, which a link row that raises an event for
+    /// each entry types the entry by. Empty for an import of no list.
+    #[serde(skip)]
+    pub codec_lists: Vec<CodecList>,
 
     /// RFC variant-default-uniformity Go `NewT()` contract: `true` when
     /// the imported codec emits a `NewT()` constructor — either because
@@ -2089,6 +2108,7 @@ fn resolve_single_import(
         codec_variant: None,
         codec_empty_arms: Vec::new(),
         codec_arm_documents: Vec::new(),
+        codec_lists: Vec::new(),
         codec_emits_default_ctor: false,
         codec_is_borrowed: false,
         codec_inline_holds: false,
@@ -57776,6 +57796,7 @@ mod tests {
             codec_variant: None,
             codec_empty_arms: Vec::new(),
             codec_arm_documents: Vec::new(),
+            codec_lists: Vec::new(),
             codec_emits_default_ctor: false,
             codec_is_borrowed: false,
             codec_inline_holds: false,
@@ -58736,6 +58757,7 @@ mod tests {
                 codec_variant: None,
                 codec_empty_arms: Vec::new(),
                 codec_arm_documents: Vec::new(),
+                codec_lists: Vec::new(),
                 codec_emits_default_ctor: false,
                 codec_is_borrowed: false,
                 codec_inline_holds: false,
@@ -58825,6 +58847,7 @@ mod tests {
                 codec_variant: None,
                 codec_empty_arms: Vec::new(),
                 codec_arm_documents: Vec::new(),
+                codec_lists: Vec::new(),
                 codec_emits_default_ctor: false,
                 codec_is_borrowed: false,
                 codec_inline_holds: false,

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The body of a greeting (docs/adr/0111, D1): the peer's id, then, where the
+  caller says the greeting is a wide one, two bytes of the peer's version. The
+  wire says nothing of which it is; the frame's message id does, so the rows of
+  link_events_session.scxml that decode a greeting bind the flag input from it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="link_events_greeting">
+  <sce:flag-inputs>
+    <sce:flag-input name="wide" width="1"/>
+  </sce:flag-inputs>
+  <datamodel>
+    <sce:field id="peer" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="version" sce:type="uint16" sce:byte="1" sce:bit-size="16"
+               sce:present-if="wide"/>
+  </datamodel>
+</scxml>

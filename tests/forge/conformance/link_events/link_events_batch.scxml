@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The body of a frame that carries a list (docs/adr/0111, D1): a count, then
+  that many entries of link_events_item.scxml, at most four. The row of
+  link_events_session.scxml that decodes it names the list (each="items"), so
+  each entry is an event of its own.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="link_events_batch">
+  <sce:import as="link_events_item" src="link_events_item.scxml" kind="codec"/>
+  <datamodel>
+    <sce:field id="count" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:repeat id="items" type="link_events_item" sce:byte="1"
+                count="count" max-count="4"/>
+  </datamodel>
+</scxml>

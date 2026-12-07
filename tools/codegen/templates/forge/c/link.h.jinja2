@@ -110,10 +110,23 @@ static inline const char *{{ snake_name }}_inbound_name({{ snake_name }}_inbound
     return "";
 }
 
-/* Where the receive path injects an event: `ctx` is the caller's, and
- * `decoded` the frame, valid for the call only (it may view the received
- * bytes). */
-typedef void (*{{ snake_name }}_inject_fn)(void *ctx, {{ snake_name }}_inbound_t event,
+/* An event the receive path injects with the value its row carries
+ * (docs/adr/0111, D1): the framer's frame, the value of the codec the row
+ * decodes, or an entry of a list of either. `value` holds the member of
+ * `event`, valid for the call only (it may view the received bytes). */
+typedef struct {
+    {{ snake_name }}_inbound_t event;
+    union {
+{% for e in events.inbound_events %}
+        const {{ e.value_type }} *{{ e.member }}; /* `{{ e.event }}` */
+{% endfor %}
+    } value;
+} {{ snake_name }}_received_t;
+
+/* Where the receive path injects an event: `ctx` is the caller's,
+ * `received` the event with its value, and `decoded` the frame, each valid
+ * for the call only (it may view the received bytes). */
+typedef void (*{{ snake_name }}_inject_fn)(void *ctx, const {{ snake_name }}_received_t *received,
     const {{ events.framer_type }} *decoded);
 
 /* Where the receive path hands a frame the framer refused. */
@@ -131,15 +144,28 @@ typedef struct {
     sce_forge_link_status_t link_status;
 } {{ snake_name }}_send_result_t;
 {% endif %}
+{% macro received(row, value, pad) %}
+{% if row.each %}
+{{ pad }}for (size_t entry = 0; entry < (size_t){{ value }}.{{ row.each }}_len; ++entry) {
+{{ pad }}    received.value.{{ row.member }} = &{{ value }}.{{ row.each }}[entry];
+{{ pad }}    inject(ctx, &received, &decoded);
+{{ pad }}    ++injected;
+{{ pad }}}{% else %}
+{{ pad }}received.value.{{ row.member }} = &{{ value }};
+{{ pad }}inject(ctx, &received, &decoded);
+{{ pad }}++injected;{% endif %}{% endmacro %}
 {% macro event_paths(self_type, prefix, events, snake_name, upper_name) %}
 {% if events.inbound_rows %}
 
 /* The receive path (RFC §synth-5-C): give the driver its tick of
  * `deadline_us`, then read every frame it has, decode each with the framer,
  * and call `inject` with the event of every `<sce:inbound>` row whose `when`
- * holds for the decoded frame, in document order. A frame the framer refuses
- * raises no event and is handed to `refused`. Returns how many events were
- * injected. */
+ * holds for the decoded frame, in document order, with the value the row
+ * carries. A row that names a codec decodes its value from the bytes after
+ * the framer's, and a row that names a list injects its event once for each
+ * entry (docs/adr/0111, D1). A frame the framer refuses raises no event and
+ * is handed to `refused`, and so is a value a row's codec refuses, which
+ * raises no event of that row. Returns how many events were injected. */
 static inline size_t {{ prefix }}_pump(
     {{ self_type }} *self, uint32_t deadline_us,
     {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
@@ -158,14 +184,27 @@ static inline size_t {{ prefix }}_pump(
 {% if row.when %}
         /* `<sce:inbound event="{{ row.event }}">` when it holds. */
         if ({{ row.when }}) {
-            inject(ctx, {{ upper_name }}_INBOUND_{{ row.constant }}, &decoded);
-            ++injected;
-        }
 {% else %}
         /* `<sce:inbound event="{{ row.event }}">` for every frame. */
-        inject(ctx, {{ upper_name }}_INBOUND_{{ row.constant }}, &decoded);
-        ++injected;
+        {
 {% endif %}
+            {{ snake_name }}_received_t received;
+            received.event = {{ upper_name }}_INBOUND_{{ row.constant }};
+{% if row.decode %}
+            /* Its value, decoded by its codec from the bytes after the
+             * framer's. */
+            sce_forge_cursor_t body = cursor;
+            {{ row.decode.codec_type }} value;
+            sce_forge_codec_status_t row_status = {{ row.decode.codec_prefix }}_decode(&body, &value{% for input in row.decode.inputs %}, {{ input }}{% endfor %});
+            if (row_status != SCE_FORGE_CODEC_OK) {
+                refused(ctx, row_status);
+            } else {
+{{ received(row, "value", "                ") }}
+            }
+{% else %}
+{{ received(row, "decoded", "            ") }}
+{% endif %}
+        }
 {% endfor %}
     }
     return injected;
