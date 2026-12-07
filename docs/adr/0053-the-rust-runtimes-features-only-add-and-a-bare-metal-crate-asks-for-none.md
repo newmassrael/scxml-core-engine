@@ -1,8 +1,9 @@
 # ADR 0053 — The Rust runtime's features only add, and a bare-metal crate asks for none
 
 - Status: Accepted (2026-10-21) and implemented; amended 2026-10-21, when the owner answered the
-  three questions it left open, and 2026-11-25, when the `log` facade became a feature (see the
-  amendments at the end)
+  three questions it left open, 2026-11-25, when the `log` facade became a feature, and
+  2026-12-07, when the crates stopped denying warnings and a lane began building the newest
+  compatible releases (see the amendments at the end)
 - Date: 2026-10-21
 - Scope: the `[features]` of `sce-rust-runtime` (`backends/rust/runtime/Cargo.toml`), the `cfg`
   that selects its two profiles in every file of `backends/rust/runtime/src`, the manifests of the
@@ -351,3 +352,84 @@ application crate reads `sce_rust_runtime::log` in the host build of the union a
 bare-metal crate calls `sce_log_debug!` in both its builds, the thumb one without the facade. The
 footprint probe's bare-metal images no longer link the facade, so their figures may move; the
 `nostd-mcu` gate weighs them on its next run.
+
+## Amendment, 2026-12-07: no crate denies warnings, and a lane builds the newest releases
+
+A crate in another workspace took `backends/rust/scenarios` by path, whose build script links
+`sce-build`. Its own lockfile resolved libxml 0.3.28, where this tree's held 0.3.8, and 0.3.26 had
+deprecated `SchemaParserContext::from_file`, which `sce-build`'s XSD validator called. Every member
+of this workspace inherited `[workspace.lints.rust] warnings = "deny"`, and cargo caps the lints of
+a registry or git dependency but not of a path one, so the deprecation was a hard error in that
+crate's build, on a line it could not change. Two defects met there: a lint level that reached a
+dependent's build, and a requirement (`libxml = "0.3"`) that admitted releases no check had built.
+The validator now makes its parser context with `try_from_file` and refuses with the errors it
+returns; `sce-build` requires libxml 0.3.26, the first release that has it. libxml has declared
+Rust 1.88 since 0.3.21, so `sce-build` and the eight packages that build with it declare 1.88; the
+runtimes, which depend on none of them, keep the floor above.
+
+### 1. A crate a dependent compiles denies no warnings; the checks do
+
+No package a dependent can compile denies the `warnings` group, in its source
+(`#![deny(warnings)]`, `#![forbid(warnings)]`) or in its manifest (a `[workspace.lints]` level
+its members inherit). A warning is a fact about the compiler and the dependency releases a build
+meets, and a dependent picks both: a new release of either turns a crate that denies warnings into
+a build failure nobody downstream can repair. The workspace table keeps its other settings (the
+cfgs a build may set) and no level for `warnings`.
+
+Warnings stay errors in this repository's own builds, where the release (rust-toolchain.toml) and
+the dependencies (Cargo.lock) are pinned, so a warning there is one a commit made.
+`scripts/lib/rust_warnings.sh` adds `-D warnings` to `CARGO_BUILD_RUSTFLAGS`, which cargo joins
+with the other rustflags a build is given, and is sourced by:
+
+- the gate library, so every gate: every hosted lane runs its Rust through `scripts/gate`, and so
+  does every bx unit of a push or a landing;
+- the mutation harness, so a mutant is judged alike run by hand and by `mutation-rounds`;
+- the two hosted steps that build the generator before their gate does (`nl-ir-closure.yml`,
+  `ecma262-lowered-kotlin.yml`), so the gate finds that build fresh.
+
+Where the flag does not reach, and why that is right or covered:
+
+- the `rust-version` gate sets `RUSTFLAGS="--cap-lints warn"` on purpose: it holds that each
+  package compiles with the oldest release it declares, whose warnings differ from the pinned one's;
+- a `thumbv7em-none-eabihf` build takes that target's rustflags from `.cargo/config.toml`, which
+  replace `build.rustflags`: `nostd-mcu` runs clippy with `-D warnings` for the runtime and the
+  JSON text writer there, and the probes under `backends/rust/probes`, which no dependent compiles,
+  keep their own `#![deny(warnings)]`;
+- a registry or git dependency is compiled with its lints capped, as before.
+
+Lint attributes that name a property of a crate's own code stay: `forbid(unsafe_code)`,
+`deny(unsafe_op_in_unsafe_fn)`, `deny(clippy::...)`. A dependency or compiler release does not
+create a violation of one.
+
+What changes besides: a crate outside the workspace that a gate builds (the consumer crates under
+`tests/`, a crate a test generates and builds, the crates the CMake tree lowers to) builds with
+`-D warnings` too, where it built on rustc's defaults. What holds it: the registry self-test's case
+`no-crate-a-dependent-compiles-denies-warnings` refuses a `warnings` level in the workspace table
+and the attribute in a member's crate root, the probes excepted.
+
+### 2. A lane builds the workspace against the newest compatible releases
+
+`latest-dependencies.yml` runs the gate `latest-dependencies` once a week and on every change to a
+`Cargo.toml`. It moves the lock to the newest semver-compatible release of every dependency
+(`cargo update`), builds every target of the workspace with `-D warnings` in a target directory of
+its own, runs the library and binary unit tests, and puts the checkout's lock back. Not the
+integration suites: they hold the tree to what it commits, and outputs keyed by the committed lock
+(docs/adr/0097) move with any other. Its verdict reads the registry as it stands the day it runs,
+so it is `ci_only`, no cache keeps it, and it gates no merge. A red names a release a requirement
+admits that the tree does not build or pass with: the requirement is raised past it and the code
+fixed for it, or bounded below it with the reason beside it.
+
+### 3. The lowest releases a requirement admits are not built, and a requirement moves with its use
+
+Building against the declared minimums needs a nightly cargo (`-Z minimal-versions`, or
+`-Z direct-minimal-versions`, the one that lowers only this workspace's own requirements, since
+many published crates' transitive minimums do not build at all; `cargo-minimal-versions` drives
+the same flags). The tree pins a nightly for what only a nightly does (`SCE_RUST_NIGHTLY` in
+`scripts/lib/rust_toolchains.sh`: Miri, ThreadSanitizer, the threaded emscripten tree), and no lane
+builds the workspace with it; a lane for minimal versions would be the first, and this ADR does not
+add one. Instead a requirement names the lowest release the code is known to need, and a commit that
+starts using an item added in a later release raises the requirement to it in the same commit, as
+`sce-build`'s libxml requirement moved to 0.3.26 with `try_from_file`. The residue: a requirement
+left below a release the code needs is found by a dependent whose lock holds an older release, not
+by a check. When a nightly lane that builds the workspace exists for another reason,
+`-Z direct-minimal-versions` goes into it.
