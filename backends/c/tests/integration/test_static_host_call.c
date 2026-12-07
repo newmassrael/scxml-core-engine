@@ -16,6 +16,8 @@
 //     a wrapped value (SCE_FORGE.md §3.4.1), so the host is NOT called with it,
 //     `error.execution` is raised in the call's place (SCE Accepted Subset
 //     §2.15, E12 D5), and the block the call stands in ends (docs/adr/0167, D4).
+//   * `static_host_bytes`: a byte string is handed as the pointer and the length
+//     of its view, whichever expression gives it, and a text as its C string.
 //
 // Linked WITHOUT `sce_c_scripting` and `lua54`: the machines have no script
 // engine, so the link is the proof.
@@ -25,6 +27,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "static_host_bytes_sm.h"
 #include "static_host_call_arguments_sm.h"
 #include "static_host_call_sm.h"
 
@@ -67,6 +70,18 @@ static void on_report(void *user_data, uint8_t next) {
     char text[32];
     (void)snprintf(text, sizeof(text), "%u", (unsigned)next);
     record((recorder_t *)user_data, text);
+}
+
+// A byte string is its pointer and its length, and is no C string: recorded as
+// the bytes the length counts, after the number it is sent with.
+static void on_tx_frame(void *user_data, uint16_t can_id, const uint8_t *frame, size_t frame_len) {
+    char text[32];
+    (void)snprintf(text, sizeof(text), "%u,%.*s", (unsigned)can_id, (int)frame_len, (const char *)frame);
+    record((recorder_t *)user_data, text);
+}
+
+static void on_show_label(void *user_data, const char *label) {
+    record((recorder_t *)user_data, label);
 }
 
 // The calls a recorder holds, against the calls expected, in order.
@@ -200,8 +215,42 @@ static int an_argument_that_overflows_stops_the_call_and_raises_an_error(void) {
     return bad;
 }
 
+// A host action takes a byte string as the pointer and the length of its view,
+// whichever expression gives it: a `bytes[8]` variable, a `bytes` field of a
+// record variable and a conditional of the two once `useLast` is true; and a text
+// as its C string, a variable's and a literal's alike.
+static int a_host_action_is_handed_a_byte_string_as_its_pointer_and_length(void) {
+    recorder_t r;
+    memset(&r, 0, sizeof(r));
+    static_host_bytes_actions_t host;
+    memset(&host, 0, sizeof(host));
+    host.tx_frame = on_tx_frame;
+    host.show_label = on_show_label;
+    host.user_data = &r;
+
+    static_host_bytes_t sm;
+    if (static_host_bytes_init_with_actions(&sm, &host) != STATIC_HOST_BYTES_START_OK) {
+        (void)fprintf(stderr, "static_host_call: FAIL - a complete vtable was refused\n");
+        return 1;
+    }
+    static const static_host_bytes_event_t events[] = {
+        STATIC_HOST_BYTES_EVENT_DATUM,  STATIC_HOST_BYTES_EVENT_FIELD,    STATIC_HOST_BYTES_EVENT_NAMED_OR,
+        STATIC_HOST_BYTES_EVENT_CHOICE, STATIC_HOST_BYTES_EVENT_NAMED_OR, STATIC_HOST_BYTES_EVENT_NAMED,
+    };
+    for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); ++i) {
+        static_host_bytes_event_with_meta_t meta;
+        memset(&meta, 0, sizeof(meta));
+        meta.event = events[i];
+        static_host_bytes_raise_external(&sm, &meta);
+        static_host_bytes_step(&sm);
+    }
+    const char *const want[] = {"7,ab", "7,cd", "none", "7,cd", "tag", "tag"};
+    return calls_are("a byte string and a text", &r, want, 6);
+}
+
 int main(void) {
     int bad = 0;
+    bad |= a_host_action_is_handed_a_byte_string_as_its_pointer_and_length();
     bad |= a_host_action_takes_typed_datamodel_arguments();
     bad |= a_host_action_takes_an_argument_that_may_be_absent();
     bad |= an_argument_that_overflows_stops_the_call_and_raises_an_error();

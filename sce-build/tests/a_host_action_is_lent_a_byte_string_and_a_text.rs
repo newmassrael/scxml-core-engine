@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! A host action's argument of a byte string or a text, under
+//! `datamodel="sce-static"`, reaches the method in the type the method declares for
+//! it, whatever expression gives it (`forge::expr::transpile_host_argument`): a Rust
+//! method takes `&[u8]` and `&str`, so the machine lends each value it holds; a
+//! C11 method takes a byte string as its pointer and its length, so the machine
+//! holds the value's view and hands its two parts.
+//!
+//! The document is `static_host_bytes.scxml`, which the Rust lane compiles and runs
+//! with every fixture of its directory (`backends/rust/tests/tests/static_datamodel.rs`)
+//! and the C11 lane with `test_static_host_call.c`; this file holds what the
+//! generator writes, so a regression is named before anything is compiled.
+//!
+//! # What was wrong
+//!
+//! Measured in the code on 2026-12-07: a `bytes[8]` variable handed to a Rust
+//! method of `frame: &[u8]` was written `self.actions.tx_frame(self.can_id,
+//! self.out)`, the machine's `BoundedList<u8, 8, _>` by value, and a `string[N]`
+//! variable its `SceString<N, _>` by value where `&str` is declared: `E0308` once
+//! per call. A C11 method declares a byte string as two parameters and was handed
+//! one value. `sce-codegen check` accepted the document, as it should: the
+//! document is sound, and the generator must write code that builds for every
+//! document `check` accepts.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tempfile::tempdir;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// The document: `txFrame(canId, frame)` handed a byte string from a variable, a
+/// record's field, a conditional and the event's payload, and `showLabel(label)` a
+/// text from a variable and a conditional of it and a literal.
+fn document() -> PathBuf {
+    repo_root().join("sce-build/tests/fixtures/static_datamodel/static_host_bytes.scxml")
+}
+
+/// The text of every file `sce-codegen generate -l <language>` writes for the
+/// document, which it must generate.
+fn generated(language: &str) -> String {
+    let out_dir = tempdir().expect("tempdir");
+    let out = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "-l", language])
+        .arg(document())
+        .arg("-o")
+        .arg(out_dir.path())
+        .output()
+        .expect("invoke sce-codegen");
+    assert!(
+        out.status.success(),
+        "{language} generates the document:\n{}{}",
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let mut written = String::new();
+    for entry in std::fs::read_dir(out_dir.path()).expect("the output directory") {
+        let path = entry.expect("an entry").path();
+        if path.is_file() {
+            written.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+            written.push('\n');
+        }
+    }
+    written
+}
+
+/// What follows each occurrence of `call` in `written`, up to the end of its line.
+fn arguments_after<'w>(written: &'w str, call: &str) -> Vec<&'w str> {
+    written
+        .match_indices(call)
+        .map(|(at, _)| {
+            let rest = &written[at + call.len()..];
+            rest.split('\n').next().unwrap_or(rest)
+        })
+        .collect()
+}
+
+/// Rust: the method takes `&[u8]` and `&str`, and every call lends the value, the
+/// conditional arm by arm, never the machine's own field by value.
+#[test]
+fn rust_lends_a_byte_string_and_a_text_as_the_slice_the_method_takes() {
+    let rust = generated("rust");
+    for declared in [
+        "fn tx_frame(&mut self, can_id: u16, frame: &[u8]);",
+        "fn show_label(&mut self, label: &str);",
+    ] {
+        assert!(
+            rust.contains(declared),
+            "the trait declares `{declared}`:\n{rust}"
+        );
+    }
+    for lent in [
+        "self.actions.tx_frame(self.can_id, &self.outgoing[..])",
+        "self.actions.tx_frame(self.can_id, &self.last.frame[..])",
+        "self.actions.tx_frame(self.can_id, if self.use_last { &self.last.frame[..] } else { &self.outgoing[..] })",
+        "self.actions.show_label(&self.label[..])",
+        "self.actions.show_label(if self.use_last { &self.label[..] } else { \"none\" })",
+    ] {
+        assert!(rust.contains(lent), "the machine calls `{lent}`:\n{rust}");
+    }
+    // The payload's field too, however the payload is spelled: each of the four
+    // calls is handed a borrow or a conditional of borrows.
+    let frames = arguments_after(&rust, "self.actions.tx_frame(self.can_id, ");
+    assert!(frames.len() >= 4, "four calls of tx_frame:\n{rust}");
+    for frame in frames {
+        assert!(
+            frame.starts_with('&') || frame.starts_with("if "),
+            "a byte string is lent, not moved: `{frame}`"
+        );
+    }
+}
+
+/// C11: the member takes a byte string as its pointer and its length, and each call
+/// holds the value's view in a local and hands its two parts; a call of a text alone
+/// is the call as it was.
+#[test]
+fn c11_hands_a_byte_string_as_the_pointer_and_length_of_its_view() {
+    let c = generated("c11");
+    for declared in [
+        "void (*tx_frame)(void *user_data, uint16_t can_id, const uint8_t *frame, size_t frame_len);",
+        "void (*show_label)(void *user_data, const char *label);",
+    ] {
+        assert!(c.contains(declared), "the table declares `{declared}`:\n{c}");
+    }
+    let calls = arguments_after(&c, "sm->actions.tx_frame(sm->actions.user_data");
+    assert!(calls.len() >= 4, "four calls of tx_frame:\n{c}");
+    for call in &calls {
+        assert!(
+            call.starts_with(", sce_arg0, sce_arg1.data, sce_arg1.len);"),
+            "the view's two parts are handed: `{call}`"
+        );
+    }
+    assert_eq!(
+        c.matches("sce_forge_bytes_view_t sce_arg1 = ").count(),
+        calls.len(),
+        "each call holds its byte string's view once:\n{c}"
+    );
+    assert!(
+        !c.contains("const uint8_t * sce_arg"),
+        "no byte string is held as a bare pointer, whose length would be lost:\n{c}"
+    );
+}

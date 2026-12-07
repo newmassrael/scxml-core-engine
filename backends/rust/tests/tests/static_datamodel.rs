@@ -31,6 +31,9 @@ use sce_rust_tests::integration::static_datamodel::static_enum_sm::{
 use sce_rust_tests::integration::static_datamodel::static_history_sm::{
     StaticHistoryObserve, StaticHistoryPersist, StaticHistoryPolicy, StaticHistoryState,
 };
+use sce_rust_tests::integration::static_datamodel::static_host_bytes_sm::{
+    RecordingStaticHostBytesActions, StaticHostBytesActionsCall, StaticHostBytesPolicy,
+};
 use sce_rust_tests::integration::static_datamodel::static_host_call_sm::{
     RecordingStaticHostCallActions, StaticHostCallActionsCall, StaticHostCallObserve,
     StaticHostCallPersist, StaticHostCallPolicy, StaticHostCallState,
@@ -247,6 +250,54 @@ fn a_host_action_takes_an_argument_that_may_be_absent_as_an_option() {
         "after the call `idle`'s entry made: `plan` gives `due` a day and leaves \
          `urgent` absent, `escalate` gives `urgent` a value, and `unplan` makes `due` \
          absent and `urgent` false"
+    );
+}
+
+/// A host method takes a byte string as `&[u8]` and a text as `&str`, so the
+/// machine lends each value it holds, whatever expression gives the argument: a
+/// `bytes[8]` variable, a `bytes` field of a record variable, a conditional of the
+/// two, the field of the event's typed payload, a `string[8]` variable and a
+/// conditional of it and a literal. That this file compiles is half of it: an
+/// argument handed by value is a `BoundedList` where `&[u8]` is declared, and the
+/// machine does not build. The calls say each argument was the value it reads.
+#[test]
+fn a_host_action_is_lent_a_byte_string_and_a_text_wherever_they_are_held() {
+    let mut engine = Engine::new(StaticHostBytesPolicy::new(
+        RecordingStaticHostBytesActions::default(),
+    ));
+    let Ok(()) = engine.initialize();
+    for (event, data) in [
+        ("datum", ""),
+        ("field", ""),
+        ("named_or", ""),
+        ("choice", ""),
+        ("named_or", ""),
+        ("framed.taken", r#"{"sensor":2,"frame":"ef"}"#),
+        ("named", ""),
+    ] {
+        engine.raise_external_by_name(event, data);
+        engine.step();
+    }
+    let frame = |frame: &[u8]| StaticHostBytesActionsCall::TxFrame {
+        can_id: 7,
+        frame: frame.to_vec(),
+    };
+    let label = |label: &str| StaticHostBytesActionsCall::ShowLabel {
+        label: label.to_string(),
+    };
+    assert_eq!(
+        engine.policy().actions().calls(),
+        &[
+            frame(b"ab"),
+            frame(b"cd"),
+            label("none"),
+            frame(b"cd"),
+            label("tag"),
+            frame(b"ef"),
+            label("tag"),
+        ],
+        "the variable, the record's field, the conditional once `useLast` is true, the \
+         payload's field; the text, and the literal while `useLast` is false"
     );
 }
 

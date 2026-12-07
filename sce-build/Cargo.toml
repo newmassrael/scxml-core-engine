@@ -1290,6 +1290,14 @@ name = "a_host_action_takes_an_argument_that_may_be_absent"
 path = "tests/a_host_action_takes_an_argument_that_may_be_absent.rs"
 required-features = ["cli"]
 
+# A host action's argument of a byte string or a text reaches the method in the
+# type the method declares for it, whatever expression gives it: lent on Rust,
+# the pointer and the length of its view on C11.
+[[test]]
+name = "a_host_action_is_lent_a_byte_string_and_a_text"
+path = "tests/a_host_action_is_lent_a_byte_string_and_a_text.rs"
+required-features = ["cli"]
+
 # A host effect per element (docs/adr/0167, D3 and D6): a host action inside a
 # loop and a branch under the static data model, and what stays refused. It runs
 # `sce-codegen`, so it carries the `cli` gate.

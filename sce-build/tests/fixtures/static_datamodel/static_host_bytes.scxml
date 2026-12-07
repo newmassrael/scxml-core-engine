@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15): a host action takes a
+  byte string and a text as the type its method declares for them, whatever
+  expression gives the argument. A Rust method takes `&[u8]` and `&str`, so the
+  machine lends each value it holds and never moves it out; a C11 method takes a
+  byte string as its pointer and its length, so the machine hands the two parts of
+  the value's view; every other backend takes the value as it holds it.
+
+  `txFrame(canId, frame)` is called with the byte string
+      datum       of a `bytes[8]` variable                     `ab`
+      field       of a `bytes` field of a record variable     `cd`
+      choice      of a conditional of the two, once `useLast` is true   `cd`
+      framed.taken of the field of the event's typed payload
+  and `showLabel(label)` with the text
+      named       of a `string[8]` variable                   `tag`
+      named_or    of a conditional of it and a literal: `none` while `useLast`
+                  is false, `tag` once it is true.
+
+  The Rust machine is compiled with every fixture of this directory
+  (tools/codegen/trees/rust-static-datamodel.toml), and
+  backends/rust/tests/tests/static_datamodel.rs drives it with a recording host.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="static_host_bytes">
+  <sce:import kind="event-schema" src="schema_framed.scxml" as="Framed"/>
+  <datamodel>
+    <data id="canId" sce:type="uint16" expr="7"/>
+    <data id="outgoing" sce:type="bytes[8]" expr="'ab'"/>
+    <data id="last" sce:type="record:Framed">
+      <sce:set name="sensor" expr="1"/>
+      <sce:set name="frame" expr="'cd'"/>
+    </data>
+    <data id="label" sce:type="string[8]" expr="'tag'"/>
+    <data id="useLast" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="datum" type="internal">
+      <sce:action name="txFrame" effect="notice">
+        <sce:arg name="canId" expr="canId"/>
+        <sce:arg name="frame" expr="outgoing"/>
+      </sce:action>
+    </transition>
+    <transition event="field" type="internal">
+      <sce:action name="txFrame" effect="notice">
+        <sce:arg name="canId" expr="canId"/>
+        <sce:arg name="frame" expr="last.frame"/>
+      </sce:action>
+    </transition>
+    <transition event="choice" type="internal">
+      <assign location="useLast" expr="true"/>
+      <sce:action name="txFrame" effect="notice">
+        <sce:arg name="canId" expr="canId"/>
+        <sce:arg name="frame" expr="useLast ? last.frame : outgoing"/>
+      </sce:action>
+    </transition>
+    <transition event="framed.taken" type="internal">
+      <sce:action name="txFrame" effect="notice">
+        <sce:arg name="canId" expr="canId"/>
+        <sce:arg name="frame" expr="_event.data.frame"/>
+      </sce:action>
+    </transition>
+    <transition event="named" type="internal">
+      <sce:action name="showLabel" effect="notice">
+        <sce:arg name="label" expr="label"/>
+      </sce:action>
+    </transition>
+    <transition event="named_or" type="internal">
+      <sce:action name="showLabel" effect="notice">
+        <sce:arg name="label" expr="useLast ? label : 'none'"/>
+      </sce:action>
+    </transition>
+  </state>
+</scxml>

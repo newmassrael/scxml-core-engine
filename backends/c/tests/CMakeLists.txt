@@ -3862,11 +3862,21 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         "${SCE_C_INTEGRATION_GENERATED_DIR}"
         SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/integration/static_host_call_arguments.scxml"
     )
+    # A host action handed a byte string, as the pointer and the length of its
+    # view, from a variable, a record's field, a conditional and the event's
+    # payload, and a text; the record and the payload are of the schema it imports,
+    # which the staging carries beside it.
+    sce_generate_static_integration_c_test(static_host_bytes
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_host_bytes.scxml"
+        STAGE_ALSO schema_framed.scxml
+    )
 
     add_executable(sce_c_integration_static_host_call
         integration/test_static_host_call.c
         ${INTEGRATION_C_TEST_static_host_call_SOURCES}
         ${INTEGRATION_C_TEST_static_host_call_arguments_SOURCES}
+        ${INTEGRATION_C_TEST_static_host_bytes_SOURCES}
     )
     sce_c_link_runtime(sce_c_integration_static_host_call)
     target_include_directories(sce_c_integration_static_host_call PRIVATE
