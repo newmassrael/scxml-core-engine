@@ -872,6 +872,11 @@ pub enum Held {
     Text {
         bound: u32,
     },
+    /// A byte string of `bytes[bound]`, as the sequence of its bytes, each
+    /// from 0 to 255, at most `bound` of them (Values.tla's `IsBytes`).
+    Bytes {
+        bound: u32,
+    },
 }
 
 /// A case of a [`Held::Union`]: the variant of the tag's enum it is for, by
@@ -942,7 +947,7 @@ impl Held {
                 .max()
                 .unwrap_or(0),
             Held::Optional(inner) => inner.longest_text(),
-            Held::Text { bound } => *bound,
+            Held::Text { bound } | Held::Bytes { bound } => *bound,
         }
     }
 
@@ -968,6 +973,7 @@ impl Held {
             }
             Held::Optional(inner) => format!("Absent(UNIT) | Present({})", inner.snowcat()),
             Held::Text { .. } => static_terms::TEXT_TYPE.to_string(),
+            Held::Bytes { .. } => static_terms::BYTES_TYPE.to_string(),
         }
     }
 
@@ -981,6 +987,7 @@ impl Held {
             Held::Union { alias, .. } => format!("value of the union `{alias}`"),
             Held::Optional(inner) => format!("optional {}", inner.word()),
             Held::Text { bound } => format!("string[{bound}]"),
+            Held::Bytes { bound } => format!("bytes[{bound}]"),
         }
     }
 
@@ -1028,6 +1035,7 @@ impl Held {
                 inner.predicate(&format!("VariantGetUnsafe(\"Present\", {value})"))
             ),
             Held::Text { bound } => format!("IsText({value}, {bound})"),
+            Held::Bytes { bound } => format!("IsBytes({value}, {bound})"),
         }
     }
 
@@ -1059,7 +1067,7 @@ impl Held {
                 },
             ),
             Held::Optional(_) => "Absent".to_string(),
-            Held::Text { .. } => "<<>>".to_string(),
+            Held::Text { .. } | Held::Bytes { .. } => "<<>>".to_string(),
         }
     }
 
@@ -1071,6 +1079,7 @@ impl Held {
             Held::Integer(width) => Some(width.inferred()),
             Held::Boolean => Some(InferredType::Bool),
             Held::Text { .. } => Some(InferredType::Str),
+            Held::Bytes { .. } => Some(InferredType::Bytes),
             Held::Optional(inner) => match **inner {
                 Held::Integer(width) => Some(InferredType::Optional(OptionalElem::Number(
                     NumericBaseType::Int {
@@ -1845,6 +1854,23 @@ fn fitted_value(
                 Computation::StoreText(*bound, Box::new(value.clone()))
             })
         }
+        Held::Bytes { bound } => {
+            if ty != static_terms::BYTES_TYPE {
+                return None;
+            }
+            // A literal of no more bytes than the bound, or the value of a
+            // place or a field of a bound no larger, fits as it is; any other
+            // byte string is held to the bound where it is stored.
+            let fits = match value {
+                Computation::Bytes(bytes) => u32::try_from(bytes.len()).is_ok_and(|n| n <= *bound),
+                _ => matches!(kind, Some(Held::Bytes { bound: of }) if of <= bound),
+            };
+            Some(if fits {
+                value.clone()
+            } else {
+                Computation::StoreBytes(*bound, Box::new(value.clone()))
+            })
+        }
         Held::Integer(width) => {
             if ty != "Int" {
                 return None;
@@ -2072,7 +2098,7 @@ fn texts_held(
                 }
             }
         }
-        Held::Integer(_) | Held::Boolean | Held::Enum { .. } => {}
+        Held::Integer(_) | Held::Boolean | Held::Enum { .. } | Held::Bytes { .. } => {}
     }
 }
 
@@ -3679,7 +3705,8 @@ impl<'m> Writer<'m> {
                 | Held::Record { .. }
                 | Held::Union { .. }
                 | Held::Optional(_)
-                | Held::Text { .. } => {}
+                | Held::Text { .. }
+                | Held::Bytes { .. } => {}
             }
         }
         self.values.typed = Some(
@@ -7099,7 +7126,7 @@ mod tests {
                     version="1.0" datamodel="sce-static" initial="idle">
                 <datamodel>
                     <data id="attempts" sce:type="uint32" expr="0"/>
-                    <data id="label" sce:type="bytes[8]" expr="'ab'"/>
+                    <data id="label" sce:type="list&lt;uint8&gt;[8]"/>
                 </datamodel>
                 <state id="idle">
                     <transition event="show" type="internal">
@@ -7119,7 +7146,7 @@ mod tests {
             Options::default(),
         );
         for expected in [
-            format!("the <data> `label`: {}", no_form("a byte string")),
+            format!("the <data> `label`: {}", no_form("a list")),
             "transition 0 of state `idle`: `label`: `label` holds a value the model refuses \
              where it is declared"
                 .to_string(),
@@ -8461,20 +8488,20 @@ mod tests {
     }
 
     /// docs/adr/0156, D17: a record is held where each of its fields is, so a
-    /// record of a schema with a byte-string field is refused where it is
-    /// declared by the kind of that field. Turns red if the record is let
-    /// through, or refused as another kind.
+    /// record of a schema with a real field is refused where it is declared
+    /// by the kind of that field. Turns red if the record is let through, or
+    /// refused as another kind.
     #[test]
     fn a_record_that_holds_a_kind_without_a_form_is_refused_by_that_kind() {
         let found = refused(
             &static_fixture(
                 r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                         version="1.0" datamodel="sce-static" initial="a">
-                    <sce:import kind="event-schema" src="schema_framed.scxml" as="Framed"/>
+                    <sce:import kind="event-schema" src="schema_reading.scxml" as="Reading"/>
                     <datamodel>
-                        <data id="framed" sce:type="record:Framed">
+                        <data id="reading" sce:type="record:Reading">
                             <sce:set name="sensor" expr="1"/>
-                            <sce:set name="frame" expr="'ab'"/>
+                            <sce:set name="value" expr="0.5"/>
                         </data>
                     </datamodel>
                     <state id="a"/>
@@ -8484,8 +8511,64 @@ mod tests {
         );
         assert_eq!(
             found,
-            [format!("the <data> `framed`: {}", no_form("a byte string"))]
+            [format!("the <data> `reading`: {}", Construct::Real)]
         );
+    }
+
+    /// docs/adr/0156, D17: a byte string is the sequence of its bytes, held
+    /// within its bound: a literal is the sequence of its bytes, a comparison
+    /// of byte strings their equality, `len` the length of the sequence, the
+    /// predicate of a `bytes[n]` Values.tla's `IsBytes`, and a byte string
+    /// stored where a smaller bound is declared fits it or fails
+    /// `capacity-exceeded` (Checked.tla's `StoreBytes`); a record of a
+    /// schema with a byte-string field holds it so. Turns red if a byte string
+    /// is refused as a kind with no form, written as anything but its bytes,
+    /// or a wider one stored unchecked, or a narrower one checked.
+    #[test]
+    fn a_byte_string_is_its_bytes_held_within_its_bound() {
+        let text = both(&static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="event-schema" src="schema_framed.scxml" as="Framed"/>
+                <datamodel>
+                    <data id="frame" sce:type="bytes[8]" expr="'ab'"/>
+                    <data id="tail" sce:type="bytes[4]" expr="'xy'"/>
+                    <data id="size" sce:type="uint32" expr="0"/>
+                    <data id="framed" sce:type="record:Framed">
+                        <sce:set name="sensor" expr="1"/>
+                        <sce:set name="frame" expr="'ab'"/>
+                    </data>
+                </datamodel>
+                <state id="a">
+                    <transition event="go" cond="frame === 'ab'" type="internal">
+                        <assign location="frame" expr="'abcdefghi'"/>
+                    </transition>
+                    <transition event="copy" type="internal">
+                        <assign location="tail" expr="frame"/>
+                        <assign location="frame" expr="tail"/>
+                    </transition>
+                    <transition event="measure" type="internal">
+                        <assign location="size" expr="len(frame)"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+        ));
+        for expected in [
+            "frame |-> <<>>",
+            "Unchanged([data EXCEPT !.frame = <<97, 98>>])",
+            "cond = \"frame === 'ab'\" -> Holds((data.frame = <<97, 98>>))",
+            "StoreBytes(8, <<97, 98, 99, 100, 101, 102, 103, 104, 105>>)",
+            "StoreBytes(4, data.frame)",
+            "Store(\"uint32\", Len(data.frame))",
+            "frame: Seq(Int)",
+            "IsBytes(d.frame, 8)",
+            "IsBytes(d.tail, 4)",
+            "IsBytes(d.framed.frame, 8)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(!text.contains("StoreBytes(8, Doc"), "{text}");
+        assert!(!text.contains("StoreBytes(8, data"), "{text}");
     }
 
     /// docs/adr/0156, D17: a text is its code points, held within its bound
