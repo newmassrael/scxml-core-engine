@@ -180,12 +180,11 @@ fn a_cold_printed_body_calls_the_cold_forms_and_no_hot_body_does() {
             );
         }
         // Printed with no table, the query writes its parameters, a run of
-        // slices, one slice at a time by the cold write.
+        // slices, by the cold write of a run (docs/adr/0204).
         let query = rust_with("codec_zenoh_query", &printed);
         for cold in [
             "Some(::sce_forge_runtime::cold::take_slice(cursor, _n))",
-            "for _s in ::sce_forge_runtime::codec::ByteRun::slices(_v.inner()) {",
-            "::sce_forge_runtime::cold::put_slice(w, _s)?;",
+            "::sce_forge_runtime::cold::put_run(w, _v.inner())?;",
             "::sce_forge_runtime::cold::put_vle(w, _d_parameters_len, 64)?;",
             "::sce_forge_runtime::cold::put_u8(w, _v)?;",
         ] {

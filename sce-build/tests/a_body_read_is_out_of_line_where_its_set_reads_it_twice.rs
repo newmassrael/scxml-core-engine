@@ -82,26 +82,17 @@ const COLD: &str = "::sce_forge_runtime::cold::";
 /// and a byte string's run. A form it does not know is left as it is, and
 /// refused.
 fn in_place(code: &str) -> String {
-    const RUN: &str = "for _s in ::sce_forge_runtime::codec::ByteRun::slices(";
+    const RUN: &str = "::sce_forge_runtime::cold::put_run(w, ";
     let mut out: Vec<String> = Vec::new();
-    let mut lines = code.lines();
-    while let Some(line) = lines.next() {
+    for line in code.lines() {
         let trimmed = line.trim_start();
         let indent = &line[..line.len() - trimmed.len()];
-        // A byte string written slice by slice is written by its run's own write.
+        // A byte string written by the cold write of a run is written by its
+        // run's own write (docs/adr/0204).
         if let Some(run) = trimmed
             .strip_prefix(RUN)
-            .and_then(|rest| rest.strip_suffix(".inner()) {"))
+            .and_then(|rest| rest.strip_suffix(".inner())?;"))
         {
-            assert_eq!(
-                (lines.next().map(str::trim), lines.next().map(str::trim)),
-                (
-                    Some("::sce_forge_runtime::cold::put_slice(w, _s)?;"),
-                    Some("}")
-                ),
-                "a run written slice by slice is written otherwise than by the cold slice \
-                 write:\n{code}"
-            );
             out.push(format!("{indent}{run}.write_to(w)?;"));
             continue;
         }

@@ -27,12 +27,13 @@
 //! [`Bounded::from_str_buf`]. A source presents a `bytes` field as a [`ByteRun`],
 //! its bytes as a run of slices, bounded by the bytes they hold together
 //! (docs/adr/0171, decision 7): one slice, or several held as a
-//! [`FrameRun`](crate::table::FrameRun).
+//! [`FrameRun`](crate::table::FrameRun), laid out or walked (docs/adr/0204).
 
 use core::ops::Deref;
 
 use crate::array_sink::ArraySink;
 use crate::storage::{HeldList, SceList};
+use crate::table::{RunForm, RunWalk};
 use crate::view::{ListIter, ListView, ListWalk};
 
 /// A list a [`Bounded`] can hold: its entries in order, and how many there are.
@@ -941,70 +942,100 @@ impl<const MAX: usize, const MIN: usize> PartialEq<&str>
 /// every slice together, so [`Bounded::new`] holds a run to the field's bound in
 /// bytes, and [`Bounded::len`] is the number a length field is written as. A run
 /// of one slice is `&[u8]` or the [`FrameBytes`](crate::table::FrameBytes)
-/// [`Bytes`] holds; a [`FrameRun`](crate::table::FrameRun) holds several. A run is a borrowed account of
-/// bytes held elsewhere, so it is `Copy`, as `&[u8]` is: an encode reads it as
-/// often as it reads a slice.
-pub trait ByteRun: Entries + Copy {
-    /// The slices in order. An empty slice adds no byte to the run.
-    type Slices<'s>: Iterator<Item = &'s [u8]> + Clone
-    where
-        Self: 's;
-
-    /// The slices, from the first.
-    fn slices(&self) -> Self::Slices<'_>;
-
+/// [`Bytes`] holds; a [`FrameRun`](crate::table::FrameRun) holds several, laid
+/// out or walked. Its slices are handed in order by [`RunWalk::each`], which
+/// every run answers, so a run whose slices its sender walks is written as one
+/// laid out is (docs/adr/0204). A run is a borrowed account of bytes held
+/// elsewhere, so it is `Copy`, as `&[u8]` is: an encode reads it as often as it
+/// reads a slice.
+pub trait ByteRun: Entries + RunWalk + Copy {
     /// Write the run into `w`: each slice by one write, in order, so no slice is
-    /// copied and no byte is written alone.
+    /// copied and no byte is written alone. A run whose walk hands other bytes
+    /// than its length panics, naming the run (docs/adr/0204, decision 4).
     fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
-        for slice in self.slices() {
-            w.write_bytes(slice)?;
-        }
-        Ok(())
+        write_walked(self, w)
     }
 
     /// Whether `other` holds the same bytes in the same order, however either
-    /// is cut into slices.
+    /// is cut into slices and in whichever form either is held.
     fn same_bytes<R: ByteRun>(&self, other: &R) -> bool {
-        self.entry_count() == other.entry_count() && runs_agree(self.slices(), other.slices())
+        walks_agree(self, other)
     }
 }
 
-/// Whether two runs of slices hold the same bytes in order: compared a common
-/// prefix at a time, with nothing copied, an empty slice skipped.
-fn runs_agree<'x, 'y>(
-    mut xs: impl Iterator<Item = &'x [u8]>,
-    mut ys: impl Iterator<Item = &'y [u8]>,
-) -> bool {
-    let (mut x, mut y): (&[u8], &[u8]) = (&[], &[]);
-    loop {
-        if x.is_empty() {
-            x = xs.find(|s| !s.is_empty()).unwrap_or_default();
+/// Write the slices `walk` hands into `w`, each by one write, in order, and
+/// hold the walk to its length: the length prefix was written from `len()`,
+/// so a walk that hands other bytes has written a frame no reader takes. The
+/// write of every run that is not one slice or a run laid out, in place and
+/// out of line ([`crate::cold::put_run`]) alike.
+pub(crate) fn write_walked<K: crate::codec::SceSink + ?Sized>(
+    walk: &dyn RunWalk,
+    w: &mut K,
+) -> Result<(), K::Error> {
+    let mut written: Result<(), K::Error> = Ok(());
+    let mut handed = 0usize;
+    walk.each(&mut |slice| {
+        if written.is_ok() {
+            handed = handed.saturating_add(slice.len());
+            written = w.write_bytes(slice);
         }
-        if y.is_empty() {
-            y = ys.find(|s| !s.is_empty()).unwrap_or_default();
-        }
-        let n = x.len().min(y.len());
-        if n == 0 {
-            return x.is_empty() && y.is_empty();
-        }
-        let ((x_head, x_rest), (y_head, y_rest)) = (x.split_at(n), y.split_at(n));
-        if x_head != y_head {
-            return false;
-        }
-        (x, y) = (x_rest, y_rest);
+    });
+    written?;
+    if handed != walk.len() {
+        run_changed();
     }
+    Ok(())
+}
+
+/// Whether two runs hold the same bytes in order, whatever their forms: each
+/// slice of `xs` is compared with the bytes of `ys` at its place, with
+/// nothing copied and an empty slice skipped. Neither run need lend an
+/// iterator, so a walked run compares as a run laid out does; `ys` is walked
+/// once for each slice of `xs`, which a comparison, never an encode, pays.
+fn walks_agree(xs: &dyn RunWalk, ys: &dyn RunWalk) -> bool {
+    let len = xs.len();
+    if len != ys.len() {
+        return false;
+    }
+    let mut agree = true;
+    let mut at = 0usize;
+    xs.each(&mut |slice| {
+        if agree && !slice.is_empty() {
+            agree = holds_at(ys, at, slice);
+            at = at.saturating_add(slice.len());
+        }
+    });
+    agree && at == len
+}
+
+/// Whether the bytes `walk` hands from the offset `at` begin with `want`.
+fn holds_at(walk: &dyn RunWalk, at: usize, want: &[u8]) -> bool {
+    let mut start = 0usize;
+    let mut matched = 0usize;
+    let mut agree = true;
+    walk.each(&mut |slice| {
+        let end = start.saturating_add(slice.len());
+        let next = at.saturating_add(matched);
+        if agree && matched < want.len() && (start..end).contains(&next) {
+            let from = next - start;
+            let n = (end - next).min(want.len() - matched);
+            agree = slice.get(from..from + n) == want.get(matched..matched + n);
+            matched += n;
+        }
+        start = end;
+    });
+    agree && matched == want.len()
+}
+
+/// The one panic of a run's write, shared by every instance so that each costs
+/// a call and not a message of its own.
+#[cold]
+#[inline(never)]
+pub(crate) fn run_changed() -> ! {
+    panic!("a byte run's walk handed other bytes than its length (docs/adr/0204)")
 }
 
 impl ByteRun for &[u8] {
-    type Slices<'s>
-        = core::iter::Once<&'s [u8]>
-    where
-        Self: 's;
-
-    fn slices(&self) -> Self::Slices<'_> {
-        core::iter::once(*self)
-    }
-
     /// The one slice, by one write.
     fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
         w.write_bytes(self)
@@ -1013,15 +1044,6 @@ impl ByteRun for &[u8] {
 
 /// The bytes a frame or a sender lends, one slice, as [`Bytes`] holds them.
 impl ByteRun for crate::table::FrameBytes<'_> {
-    type Slices<'s>
-        = core::iter::Once<&'s [u8]>
-    where
-        Self: 's;
-
-    fn slices(&self) -> Self::Slices<'_> {
-        core::iter::once(self.as_slice())
-    }
-
     /// The one slice, by one write.
     fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
         w.write_bytes(self.as_slice())
@@ -1029,7 +1051,8 @@ impl ByteRun for crate::table::FrameBytes<'_> {
 }
 
 /// A byte string a sender lends as several slices: a [`ByteRun`] whose length
-/// is the bytes of its slices together (docs/adr/0171, decision 7).
+/// is the bytes of its slices together (docs/adr/0171, decision 7), laid out or
+/// walked (docs/adr/0204).
 ///
 /// A bare `&[&[u8]]` is a list of slices, and a [`Bounded`] of it counts the
 /// slices; a `Bounded<FrameRun, MAX, MIN>` counts the bytes, so
@@ -1037,7 +1060,7 @@ impl ByteRun for crate::table::FrameBytes<'_> {
 /// hold them.
 impl<'a> Entries for crate::table::FrameRun<'a> {
     type Iter<'s>
-        = core::iter::Flatten<RunSlices<'a>>
+        = RunBytes<'a>
     where
         Self: 's;
 
@@ -1046,50 +1069,118 @@ impl<'a> Entries for crate::table::FrameRun<'a> {
     }
 
     fn entries(&self) -> Self::Iter<'_> {
-        RunSlices::of(*self).flatten()
+        RunBytes::of(*self)
     }
 }
 
-/// The slices of a [`FrameRun`](crate::table::FrameRun) in order, each as the
-/// `&[u8]` it lends.
-#[derive(Debug, Clone)]
-pub struct RunSlices<'a> {
-    slices: core::slice::Iter<'a, crate::table::FrameBytes<'a>>,
+/// The bytes of a [`FrameRun`](crate::table::FrameRun) in order, each by
+/// value. A run laid out lends each slice as it walks; a walked run lends a
+/// slice only for the call that hands it, so each byte is found by walking the
+/// run again to its slice. No encode reads a run this way: it writes a run by
+/// its slices ([`ByteRun::write_to`]).
+#[derive(Clone)]
+pub struct RunBytes<'a> {
+    form: RunBytesForm<'a>,
 }
 
-impl<'a> RunSlices<'a> {
-    /// The slices of `run`, from the first.
+/// Where [`RunBytes`] stands in each form of a run.
+#[derive(Clone)]
+enum RunBytesForm<'a> {
+    /// The slices still to walk and what is left of the slice at hand.
+    Laid {
+        slices: core::slice::Iter<'a, crate::table::FrameBytes<'a>>,
+        rest: &'a [u8],
+    },
+    /// The walk, the slice it stands in, the offset in that slice and how
+    /// many bytes are left of the run's length.
+    Walked {
+        walk: &'a dyn RunWalk,
+        slice: usize,
+        at: usize,
+        remaining: usize,
+    },
+}
+
+impl<'a> RunBytes<'a> {
+    /// The bytes of `run`, from the first.
     fn of(run: crate::table::FrameRun<'a>) -> Self {
-        Self {
-            slices: run.pieces().iter(),
+        let form = match run.form() {
+            RunForm::Laid(slices) => RunBytesForm::Laid {
+                slices: slices.as_slice().iter(),
+                rest: &[],
+            },
+            RunForm::Walked(walk) => RunBytesForm::Walked {
+                walk,
+                slice: 0,
+                at: 0,
+                remaining: walk.len(),
+            },
+        };
+        Self { form }
+    }
+}
+
+impl Iterator for RunBytes<'_> {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        match &mut self.form {
+            RunBytesForm::Laid { slices, rest } => loop {
+                let current = *rest;
+                if let Some((&byte, after)) = current.split_first() {
+                    *rest = after;
+                    return Some(byte);
+                }
+                *rest = slices.next()?.as_slice();
+            },
+            RunBytesForm::Walked {
+                walk,
+                slice,
+                at,
+                remaining,
+            } => {
+                if *remaining == 0 {
+                    return None;
+                }
+                let (from, offset) = (*slice, *at);
+                let mut index = 0usize;
+                let mut found: Option<(usize, usize, u8)> = None;
+                walk.each(&mut |bytes| {
+                    if found.is_none() && index >= from {
+                        let skip = if index == from { offset } else { 0 };
+                        if let Some(&byte) = bytes.get(skip) {
+                            found = Some((index, skip, byte));
+                        }
+                    }
+                    index += 1;
+                });
+                let (index, skip, byte) = found?;
+                (*slice, *at, *remaining) = (index, skip + 1, *remaining - 1);
+                Some(byte)
+            }
         }
     }
 }
 
-impl<'a> Iterator for RunSlices<'a> {
-    type Item = &'a [u8];
-
-    fn next(&mut self) -> Option<&'a [u8]> {
-        self.slices.next().map(|slice| slice.as_slice())
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.slices.size_hint()
-    }
-}
-
 impl ByteRun for crate::table::FrameRun<'_> {
-    type Slices<'s>
-        = RunSlices<'s>
-    where
-        Self: 's;
-
-    fn slices(&self) -> Self::Slices<'_> {
-        RunSlices::of(*self)
+    /// Each slice by one write, in order: a run laid out writes its slices, a
+    /// walked run the slices its walk hands, held to its length
+    /// (docs/adr/0204). The one writer of a run, whichever form it is in.
+    fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
+        match self.form() {
+            RunForm::Laid(slices) => {
+                for slice in slices.as_slice() {
+                    w.write_bytes(slice.as_slice())?;
+                }
+                Ok(())
+            }
+            RunForm::Walked(walk) => write_walked(walk, w),
+        }
     }
 }
 
-/// Two runs are equal when they hold the same bytes, however each is cut.
+/// Two runs are equal when they hold the same bytes, however each is cut and
+/// in whichever form each is held.
 impl PartialEq for crate::table::FrameRun<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.same_bytes(other)
@@ -2083,9 +2174,15 @@ mod tests {
         let run = FrameRun::new(&pieces);
         assert_eq!(run.entry_count(), 5);
         assert_eq!(run.len(), 5);
-        let slices: [&[u8]; 4] = [&[1, 2], &[], &[3], &[4, 5]];
-        assert!(ByteRun::slices(&run).eq(slices));
-        assert!(run.entries().copied().eq([1, 2, 3, 4, 5]));
+        assert_eq!(run.pieces().map(|pieces| pieces.len()), Some(4));
+        let mut lengths = [usize::MAX; 4];
+        let mut handed = 0;
+        run.each(&mut |slice| {
+            lengths[handed] = slice.len();
+            handed += 1;
+        });
+        assert_eq!((lengths, handed), ([2, 0, 1, 2], 4));
+        assert!(run.entries().eq([1, 2, 3, 4, 5]));
         let none = [FrameBytes::new(&[]), FrameBytes::new(&[])];
         assert_eq!(FrameRun::new(&none).entry_count(), 0);
         assert!(FrameRun::new(&[]).is_empty());
@@ -2153,8 +2250,9 @@ mod tests {
         let bytes = Bytes::<'_, 4, 1>::try_from(frame).expect("three bytes");
         let run = Bounded::<FrameRun<'_>, 4, 1>::lent(&bytes);
         assert_eq!(run.len(), 3);
-        assert_eq!(run.pieces().len(), 1);
-        assert_eq!(run.pieces()[0].as_slice().as_ptr(), frame.as_ptr());
+        let pieces = run.pieces().expect("a run lent from bytes is laid out");
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].as_slice().as_ptr(), frame.as_ptr());
         assert!(run.same_bytes(&bytes));
     }
 
@@ -2185,6 +2283,138 @@ mod tests {
         let bytes = Bytes::<'_, 4>::try_from(whole).expect("four bytes");
         assert!(gathered.same_bytes(&bytes));
         assert!(bytes.same_bytes(&gathered));
+    }
+
+    /// A run a test lends by walking `slices`, whose length is `said`: the
+    /// bytes of its slices, unless a test makes it say otherwise.
+    struct Walk<'s> {
+        slices: &'s [&'s [u8]],
+        said: usize,
+    }
+
+    impl<'s> Walk<'s> {
+        /// The walk of `slices`, which says their bytes together.
+        fn of(slices: &'s [&'s [u8]]) -> Self {
+            Self {
+                slices,
+                said: slices.iter().map(|s| s.len()).sum(),
+            }
+        }
+    }
+
+    impl RunWalk for Walk<'_> {
+        fn len(&self) -> usize {
+            self.said
+        }
+
+        fn each(&self, f: &mut dyn FnMut(&[u8])) {
+            for slice in self.slices {
+                f(slice);
+            }
+        }
+    }
+
+    // A run its sender walks writes, one write for each slice, the bytes the
+    // run of the same slices laid out writes, and its length, which a length
+    // prefix is written from, is the same: the codec holds one writer of a run
+    // whichever form a sender lends (docs/adr/0204).
+    #[test]
+    fn a_walked_run_writes_the_bytes_and_the_length_of_the_run_laid_out() {
+        let slices: [&[u8]; 4] = [&[1, 2], &[], &[3], &[4, 5]];
+        let pieces = slices.map(FrameBytes::new);
+        let walk = Walk::of(&slices);
+        let walked = FrameRun::walked(&walk);
+        let laid = FrameRun::new(&pieces);
+        assert_eq!(walked.len(), 5);
+        assert_eq!(walked.entry_count(), laid.entry_count());
+        assert!(walked.pieces().is_none());
+        assert!(walked.entries().eq(laid.entries()));
+        let mut by_walk = Recording::default();
+        let Ok(()) = walked.write_to(&mut by_walk);
+        let mut by_laid = Recording::default();
+        let Ok(()) = laid.write_to(&mut by_laid);
+        assert_eq!(by_walk.bytes, by_laid.bytes);
+        assert_eq!(by_walk.writes, slices.len());
+        // Held to a field's bound by its bytes, as the run laid out is, and
+        // counted to the same length.
+        let walked = Bounded::<FrameRun<'_>, 8>::new(walked).expect("five bytes");
+        let laid = Bounded::<FrameRun<'_>, 8>::new(laid).expect("five bytes");
+        assert_eq!(walked.len(), laid.len());
+        assert!(Bounded::<FrameRun<'_>, 4>::new(FrameRun::walked(&walk)).is_none());
+        let mut through = Recording::default();
+        let Ok(()) = walked.write_to(&mut through);
+        assert_eq!(through.bytes, by_laid.bytes);
+        // And it is the same run.
+        assert!(walked.same_bytes(&laid) && laid.same_bytes(&walked));
+        assert_eq!(*walked.inner(), *laid.inner());
+    }
+
+    #[test]
+    fn a_walked_run_is_the_same_as_any_run_of_its_bytes_however_cut() {
+        let cut: [&[u8]; 3] = [&[1], &[], &[2, 3, 4]];
+        let other: [&[u8]; 2] = [&[1, 2, 3], &[4]];
+        let (cut, other) = (Walk::of(&cut), Walk::of(&other));
+        let laid = [FrameBytes::new(&[1, 2]), FrameBytes::new(&[3, 4])];
+        let whole: &[u8] = &[1, 2, 3, 4];
+        assert!(FrameRun::walked(&cut).same_bytes(&FrameRun::walked(&other)));
+        assert!(FrameRun::walked(&cut).same_bytes(&whole));
+        assert!(whole.same_bytes(&FrameRun::walked(&other)));
+        assert_eq!(FrameRun::walked(&cut), FrameRun::new(&laid));
+        assert_eq!(FrameRun::new(&laid), FrameRun::walked(&other));
+        let differs: [&[u8]; 2] = [&[1, 2], &[3, 5]];
+        let shorter: [&[u8]; 1] = [&[1, 2, 3]];
+        let longer: [&[u8]; 2] = [&[1, 2, 3, 4], &[5]];
+        for unlike in [&differs[..], &shorter[..], &longer[..]] {
+            let unlike = Walk::of(unlike);
+            assert_ne!(FrameRun::walked(&cut), FrameRun::walked(&unlike));
+            assert!(!FrameRun::new(&laid).same_bytes(&FrameRun::walked(&unlike)));
+            assert!(!FrameRun::walked(&unlike).same_bytes(&whole));
+        }
+    }
+
+    #[test]
+    fn a_walked_run_of_no_slice_is_empty() {
+        let no_slice: [&[u8]; 0] = [];
+        let none = Walk::of(&no_slice);
+        let run = FrameRun::walked(&none);
+        assert!(run.is_empty());
+        assert_eq!(run.len(), 0);
+        assert_eq!(run.entries().next(), None);
+        assert_eq!(run, FrameRun::empty());
+        let mut written = Recording::default();
+        let Ok(()) = run.write_to(&mut written);
+        assert_eq!((written.writes, written.bytes.len()), (0, 0));
+        assert!(Bounded::<FrameRun<'_>, 8, 1>::new(run).is_none());
+        // Slices that hold no byte make no byte either.
+        let blanks: [&[u8]; 2] = [&[], &[]];
+        assert!(FrameRun::walked(&Walk::of(&blanks)).is_empty());
+    }
+
+    // A walk whose length says another count than the bytes it hands has had
+    // its length prefix written already, so its write panics by name, as a list
+    // whose walk is not its count does (docs/adr/0061 §3, docs/adr/0204).
+    #[test]
+    #[should_panic(expected = "a byte run's walk handed other bytes than its length")]
+    fn a_walk_that_hands_fewer_bytes_than_its_length_panics_by_name() {
+        let slices: [&[u8]; 2] = [&[1, 2], &[3]];
+        let lying = Walk {
+            slices: &slices,
+            said: 4,
+        };
+        let mut written = Recording::default();
+        let Ok(()) = FrameRun::walked(&lying).write_to(&mut written);
+    }
+
+    #[test]
+    #[should_panic(expected = "a byte run's walk handed other bytes than its length")]
+    fn a_walk_that_hands_more_bytes_than_its_length_panics_by_name() {
+        let slices: [&[u8]; 2] = [&[1, 2], &[3]];
+        let lying = Walk {
+            slices: &slices,
+            said: 2,
+        };
+        let mut written = Recording::default();
+        let Ok(()) = FrameRun::walked(&lying).write_to(&mut written);
     }
 
     #[test]

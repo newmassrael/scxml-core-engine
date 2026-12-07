@@ -36,10 +36,11 @@ pub use self::entry::{
     write, write_setting, write_total, write_total_setting, ChainHookOf, ErasedSink, NoHook,
     ShownEntry, TableHook,
 };
+pub(crate) use self::layout::RunForm;
 pub use self::layout::{
-    place_is, FrameBytes, FrameRun, FrameSlice, FrameText, LendsFor, Maybe, StatedContainer,
-    StatedProfile, StatedScalar, StatedString, StatesBytes, StatesList, StatesStr, TableLayout,
-    TableType,
+    place_is, FrameBytes, FrameRun, FrameSlice, FrameText, LendsFor, Maybe, RunWalk,
+    StatedContainer, StatedProfile, StatedScalar, StatedString, StatesBytes, StatesList, StatesStr,
+    TableLayout, TableType,
 };
 pub(crate) use self::rows::{headed_layout, headed_rest_at, span_layout};
 pub use self::rows::{

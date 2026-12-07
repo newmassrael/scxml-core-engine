@@ -5710,6 +5710,156 @@ mod tests {
         .expect("a cold variant must read, refuse and write back its frames");
 }
 
+/// A codec of a byte field after the length the encode derives, which a sender
+/// may lend as a run it walks (docs/adr/0204).
+const WALKED_RUN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walked_run">
+  <datamodel>
+    <sce:field id="tag" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="payload_len" sce:type="uint64" sce:byte="1" sce:bit-size="vle"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
+               sce:length-field="payload_len" sce:max-size="64"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// The codec a build names hot beside [`WALKED_RUN`], so that one off its hot
+/// path is printed cold or a table.
+const WALKED_ROOT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walked_root">
+  <datamodel>
+    <sce:field id="value" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A byte field written from a run its sender walks, a chain of chunks, writes
+/// the frame the same chunks laid out write, the length prefix the encode
+/// derives from the run included, and a walk of no chunk writes the empty
+/// field (docs/adr/0204). It holds in each form a build gives the codec:
+/// printed where nothing is named hot, which writes the run by its own write;
+/// printed off a hot path, which writes it by the one cold write of a run out
+/// of line; and a table of its parts' layout, which the runtime's one
+/// interpreter writes (docs/adr/0180, D1 and D5).
+#[test]
+fn a_byte_field_written_from_a_walked_run_writes_the_frame_of_its_chunks_laid_out() {
+    const HARNESS: &str = r#"// Injected by a_byte_field_written_from_a_walked_run_writes_the_frame_of_its_chunks_laid_out.
+#[cfg(test)]
+mod tests {
+    use crate::codec_walked_run::{CodecWalkedRunParts, CodecWalkedRunWire};
+    use ::sce_forge_runtime::codec::{Bounded, FrameBytes, FrameRun, RunWalk, VecSink};
+
+    /// A payload its sender lends by walking its chunks, as it walks the links
+    /// of a chain of chunks.
+    struct Chunks<'s>(&'s [&'s [u8]]);
+
+    impl RunWalk for Chunks<'_> {
+        fn len(&self) -> usize {
+            self.0.iter().map(|chunk| chunk.len()).sum()
+        }
+
+        fn each(&self, f: &mut dyn FnMut(&[u8])) {
+            for chunk in self.0 {
+                f(chunk);
+            }
+        }
+    }
+
+    /// The bytes the parts `parts` encode to.
+    fn encoded(parts: &CodecWalkedRunParts<'_>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        parts
+            .encode(&mut VecSink::new(&mut bytes))
+            .expect("the parts are written");
+        bytes
+    }
+
+    #[test]
+    fn a_walked_payload_writes_the_frame_of_its_chunks_laid_out() {
+        let chunks: [&[u8]; 4] = [b"wal", b"", b"ked ", b"run"];
+        let walk = Chunks(&chunks);
+        let walked = CodecWalkedRunParts {
+            tag: 7,
+            payload: Bounded::new(FrameRun::walked(&walk)).expect("ten bytes lie inside 64"),
+        };
+        let pieces = chunks.map(FrameBytes::new);
+        let laid = CodecWalkedRunParts {
+            tag: 7,
+            payload: Bounded::new(FrameRun::new(&pieces)).expect("ten bytes lie inside 64"),
+        };
+        let by_walk = encoded(&walked);
+        // The tag, the length the encode derives from the run, then its bytes.
+        assert_eq!(by_walk, b"\x07\x0awalked run".to_vec());
+        assert_eq!(by_walk, encoded(&laid), "a walked run is written otherwise than laid out");
+        assert_eq!(CodecWalkedRunWire::measure(&walked).len(), by_walk.len());
+        assert!(walked.payload.same_bytes(&laid.payload));
+        // A walk of no chunk is the empty payload.
+        let no_chunk: [&[u8]; 0] = [];
+        let none = Chunks(&no_chunk);
+        let empty = CodecWalkedRunParts {
+            tag: 7,
+            payload: Bounded::new(FrameRun::walked(&none)).expect("no byte lies inside 64"),
+        };
+        assert_eq!(encoded(&empty), vec![0x07, 0x00]);
+    }
+}
+"#;
+    use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
+    use sce_build::generator::Language;
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let names = ["codec_walked_root.scxml", "codec_walked_run.scxml"];
+    for (name, text) in names.iter().zip([WALKED_ROOT, WALKED_RUN]) {
+        std::fs::write(dir.path().join(name), text).expect("a document of the set");
+    }
+    let documents: Vec<String> = names
+        .iter()
+        .map(|name| dir.path().join(name).display().to_string())
+        .collect();
+    for (build, cold) in [
+        ("printed", None),
+        ("cold", Some(ColdCodecs::Printed)),
+        ("table", Some(ColdCodecs::Tables)),
+    ] {
+        let mut opts = golden_options(Language::Rust);
+        if let Some(cold) = cold {
+            let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+            let hot = sites
+                .hot_codecs(["codec_walked_root"])
+                .unwrap_or_else(|e| panic!("codec_walked_root is a codec of the set: {e}"));
+            opts.inline_decode = InlineDecode::Codecs(hot);
+            opts.body_reads = sites;
+            opts.cold_codecs = cold;
+        }
+        let mut files = generate_files_for_codec_set_with(dir.path(), &names, Language::Rust, opts)
+            .unwrap_or_else(|e| panic!("the set generates ({build}): {e}"));
+        let run = files
+            .iter()
+            .filter(|(file, _)| file.starts_with("codec_walked_run"))
+            .map(|(_, code)| code.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let by_cold_write = run.contains("::sce_forge_runtime::cold::put_run(w, ");
+        let by_table = run.contains("TableType for CodecWalkedRunParts");
+        assert_eq!(
+            (by_cold_write, by_table),
+            (build == "cold", build == "table"),
+            "the walked run's codec is not in the form the {build} build gives it:\n{run}"
+        );
+        files.push(("walked_run.rs".to_string(), HARNESS.to_string()));
+        rustc_run_generated_set(
+            files,
+            &format!("walked_run_{build}"),
+            "test",
+            RustcProfile::Alloc,
+        )
+        .unwrap_or_else(|e| {
+            panic!("a byte field written from a walked run writes its chunks ({build}): {e}")
+        });
+    }
+}
+
 /// The session and declaration bodies of the request family's protocol, read
 /// once per session or declaration, read and write their frames off the hot
 /// path (docs/adr/0173 decision 2): each frame decodes, handed the

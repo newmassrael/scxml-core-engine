@@ -6,7 +6,8 @@
 // one among them, are written to the bytes, and counted to the length, of parts
 // whose field is one slice of their concatenation, and the frame decodes back to
 // it; and the field's bound holds a run by its bytes, so a run past it cannot be
-// held.
+// held. A run its sender walks, as it walks a chain of chunks, is written as the
+// same slices laid out are (docs/adr/0204).
 //
 // What is written: the query's parameters, a gated byte string after its length
 // (a vle the encode derives from the run), and the gated payload of
@@ -17,7 +18,7 @@
 // Gated on `alloc` like the other round-trip tests.
 #![cfg(feature = "alloc")]
 
-use sce_forge_runtime::codec::{Bounded, FrameBytes, FrameRun, Maybe, SceCursor, VecSink};
+use sce_forge_runtime::codec::{Bounded, FrameBytes, FrameRun, Maybe, RunWalk, SceCursor, VecSink};
 
 // The catalog's codecs, as `forge_source_round_trip` includes them, with no
 // sweep: this file reads two of them.
@@ -114,6 +115,44 @@ fn every_cut_of_the_parameters_writes_the_frame_of_their_one_slice() {
             );
         }
     }
+}
+
+/// Parameters a sender lends by walking the slices they lie in, as it walks the
+/// links of a chain of chunks (docs/adr/0204).
+struct Walked<'s>(&'s [&'s [u8]]);
+
+impl RunWalk for Walked<'_> {
+    fn len(&self) -> usize {
+        self.0.iter().map(|slice| slice.len()).sum()
+    }
+
+    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        for slice in self.0 {
+            f(slice);
+        }
+    }
+}
+
+#[test]
+fn parameters_a_sender_walks_are_written_as_the_same_slices_laid_out() {
+    let slices: [&[u8]; 3] = [b"a=1", b"", b";b=2"];
+    let walk = Walked(&slices);
+    let walked =
+        query(Bounded::new(FrameRun::walked(&walk)).expect("a field of no bound holds any run"));
+    let pieces = slices.map(FrameBytes::new);
+    let laid =
+        query(Bounded::new(FrameRun::new(&pieces)).expect("a field of no bound holds any run"));
+    let by_walk = encoded(&walked);
+    assert_eq!(
+        by_walk,
+        [0x63, 1, 7, b'a', b'=', b'1', b';', b'b', b'=', b'2']
+    );
+    assert_eq!(
+        by_walk,
+        encoded(&laid),
+        "a walked run is written otherwise than the same slices laid out"
+    );
+    assert_eq!(CodecZenohQueryWire::measure(&walked).len(), by_walk.len());
 }
 
 /// The payload of `codec_present_if_length_ref` as a run: the field holds at most
