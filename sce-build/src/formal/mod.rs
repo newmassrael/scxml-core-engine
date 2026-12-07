@@ -96,6 +96,7 @@
 //! - [`error`]: the `formal/*` diagnostics a judge leaves through
 //!   (`SCE_ERROR_CONTRACT.md` §6).
 
+mod algorithm_terms;
 pub mod apalache;
 pub mod behaviour;
 pub mod cbmc;

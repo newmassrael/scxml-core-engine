@@ -77,6 +77,13 @@ CapacityExceeded == "capacity-exceeded"
 \* @type: Str;
 Precondition == "precondition"
 
+\* A pass of a loop past the most its max-iter allows: what a <sce:while>
+\* that states max-iter declares of a pass beyond it, the bound loop-passes
+\* names (docs/adr/0169, D2), and which the model of an algorithm's body
+\* answers there.
+\* @type: Str;
+LoopPasses == "loop-passes"
+
 \* Whether a + b, of two integers TLC holds, leaves TLC's range: decided
 \* without forming the sum.
 \* @type: (Int, Int) => Bool;

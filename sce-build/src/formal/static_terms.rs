@@ -38,6 +38,7 @@ use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp, TotalOp};
 use crate::forge::types::InferredType;
 use crate::forge::value_type::{Bound, BoundSlot, TypeOf, TypeScope};
 
+use super::algorithm_terms::Callees;
 use super::document_model::{
     case_tag, is_tla_identifier, state_field, tla_string, Held, HeldCase, Width,
 };
@@ -375,6 +376,14 @@ pub enum Computation {
         variant: String,
         fields: Option<Vec<(String, Computation)>>,
     },
+    /// A call of an imported algorithm: the operator its body is written as
+    /// ([`super::algorithm_terms`]), which answers as every lane's function
+    /// does, its arguments computed in order, and the kind of what it returns.
+    Call {
+        operator: String,
+        args: Vec<Computation>,
+        returns: Held,
+    },
 }
 
 impl Computation {
@@ -412,6 +421,7 @@ impl Computation {
             Computation::Case { fields, .. } => {
                 fields.iter().flatten().map(|(_, value)| value).collect()
             }
+            Computation::Call { args, .. } => args.iter().collect(),
         }
     }
 
@@ -471,6 +481,8 @@ impl Computation {
             Computation::Present(value) => value
                 .held(reading)
                 .map(|held| Held::Optional(Box::new(held))),
+            // What an algorithm returns is of the kind its signature declares.
+            Computation::Call { returns, .. } => Some(returns.clone()),
             // A text stored is held within the bound of the place it lands in.
             Computation::StoreText(bound, _) => Some(Held::Text { bound: *bound }),
             Computation::StoreBytes(bound, _) => Some(Held::Bytes { bound: *bound }),
@@ -608,6 +620,9 @@ pub struct Reading<'r> {
     pub states: &'r BTreeSet<String>,
     /// The enums the document imports, by alias.
     pub enums: &'r BTreeMap<String, EnumModel>,
+    /// The algorithms the document imports, by the alias it calls each by:
+    /// the operator each is written as, or why it has none.
+    pub algorithms: &'r Callees,
 }
 
 /// Why an expression has no computation here.
@@ -921,8 +936,9 @@ fn union_member(
     })
 }
 
-/// A call: `In(id)`, whose id is written as a literal; every other call is
-/// named.
+/// A call: `In(id)`, whose id is written as a literal, `len(v)`, and a call
+/// of an imported algorithm the model writes as an operator; every other call
+/// is named.
 fn call(
     callee: &TypedExpr,
     args: &[TypedExpr],
@@ -968,6 +984,22 @@ fn call(
                  D17) no translation writes yet",
             )),
         };
+    }
+    // An imported algorithm: the operator its body is written as, of its
+    // arguments, or the reason its body has none.
+    match reading.algorithms.get(name) {
+        Some(Ok(callee)) => {
+            return Ok(Computation::Call {
+                operator: callee.operator.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| computation(arg, reading))
+                    .collect::<Result<Vec<_>, _>>()?,
+                returns: callee.returns.clone(),
+            });
+        }
+        Some(Err(reason)) => return Err(why(format!("a call of `{name}`: {reason}"))),
+        None => {}
     }
     if args.iter().any(|arg| arg.ty == InferredType::Str) {
         return Err(why(format!(
@@ -1418,6 +1450,15 @@ impl<'n> Printer<'n> {
                     .collect();
                 self.sequence(printed, |values| {
                     Printed::value(format!("[{}]", record_text(fields, values)))
+                })
+            }
+            Computation::Call { operator, args, .. } => {
+                if args.is_empty() {
+                    return Printed::answered(operator.clone());
+                }
+                let printed = args.iter().map(|arg| self.print(arg, at)).collect();
+                self.sequence(printed, |values| {
+                    Printed::answered(format!("{operator}({})", values.join(", ")))
                 })
             }
             Computation::Case { variant, fields } => {
