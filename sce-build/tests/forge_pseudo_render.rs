@@ -1287,7 +1287,8 @@ max-count lines_max=4 separator , max-values values_max=8
 /// line, then one line per identity it knows, each as the author wrote it,
 /// with the field its view keeps the entry in, its build feature and the codec
 /// its body is read by where it names them, after the value the chain reserves
-/// (docs/adr/0199); the document's admission sets come first in the codec.
+/// and the place its parts hold its entries by (docs/adr/0199); the
+/// document's admission sets come first in the codec.
 #[test]
 fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_each() {
     let chain = CodecField {
@@ -1336,6 +1337,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
                     value: 3,
                     value_text: "0b11".to_string(),
                 }),
+                place_by_identity: true,
                 line: None,
             })),
         },
@@ -1391,6 +1393,7 @@ terminate entry-flag Z
     entry-id-except header.M
     admit unknown-mandatory refuse mandatory-flag header.M
     admit-reserved header.enc value 0b11
+    admit-place by-identity
     known 0x1 repeat last
     known 34 repeat refuse keep session feature transport-shm body shm_body
 "

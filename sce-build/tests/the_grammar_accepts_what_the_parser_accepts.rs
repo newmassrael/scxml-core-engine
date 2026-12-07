@@ -421,3 +421,44 @@ fn an_admission_set_and_the_rules_a_chain_adds_are_a_document_the_grammar_accept
     };
     assert_eq!(m.admission_sets.len(), 2);
 }
+
+/// `place="by-identity"` on a gated chain that states its admission
+/// (docs/adr/0199, D7): a codec that places its chain's parts by identity
+/// reaches the parser through the grammar.
+#[test]
+fn a_chain_placed_by_identity_is_a_document_the_grammar_accepts() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="push_message">
+  <sce:import src="codec_chain_admit_entry.scxml" kind="codec" as="codec_chain_admit_entry"/>
+  <datamodel>
+    <sce:flags id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="exts" type="codec_chain_admit_entry" sce:byte="1"
+                   sce:present-if="kind.Z" max-depth="4"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M"
+                   place="by-identity">
+      <sce:known id="0x2" keep="second"/>
+      <sce:known id="0x1" keep="first"/>
+    </sce:tlv-chain>
+  </datamodel>
+</scxml>"#;
+    let doc = parse_forge(xml, label("push_message"))
+        .expect("a placed chain must reach the parser, not stop in libxml2")
+        .expect("the forge entry point must claim a codec");
+    let m = match doc {
+        ForgeDocument::Codec(m) => m,
+        other => panic!("expected a codec, got {:?}", other.kind()),
+    };
+    assert!(m.fields.iter().any(|f| matches!(
+        &f.bit_size,
+        sce_build::forge::model::BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } if admission.place_by_identity
+    )));
+}

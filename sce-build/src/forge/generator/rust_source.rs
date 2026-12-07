@@ -689,8 +689,15 @@ fn parts_literal(
             .get(id)
             .ok_or_else(|| format!("the source states no `{id}`"))?;
         // A member the value may hold none of is the runtime's `Maybe`, as
-        // the parts hold it (docs/adr/0180, D2).
-        let spelled = if value.is_null() {
+        // the parts hold it (docs/adr/0180, D2); a chain placed by identity
+        // is its places, which hold none where the chain is not there
+        // (docs/adr/0199, D7).
+        let spelled = if let (Some(admission), Value::List { codec, .. }) =
+            (placed_admission(element.field), &element.value)
+        {
+            placed_literal(path, element.field, admission, codec, value, held, bindings)
+                .map_err(|e| format!("`{id}`: {e}"))?
+        } else if value.is_null() {
             if !element.presence.optional() {
                 return Err(format!(
                     "`{id}` is always there, and the source states none"
@@ -709,6 +716,70 @@ fn parts_literal(
         members.push(format!("{}: {spelled}", filters::to_snake_case(id.clone())));
     }
     Ok(format!("{} {{ {} }}", path.parts(), members.join(", ")))
+}
+
+/// The places of a chain placed by identity (docs/adr/0199, D7) as a source
+/// states them (ADR 0081 §5): `null`, no entry, or an object holding a member
+/// for each identity the chain knows, by its `keep`, its entry or `null`, and
+/// `forwarded`, the entries forwarded unread; spelled as the
+/// `{Codec}{Chain}Placed` the parts hold, each entry its codec's parts.
+fn placed_literal(
+    path: &CodecPath,
+    field: &CodecField,
+    admission: &TlvAdmission,
+    codec: &str,
+    json: &serde_json::Value,
+    held: &mut dyn HeldCodecs,
+    bindings: &mut Vec<String>,
+) -> Result<String, String> {
+    let ty = format!(
+        "{}::{}",
+        path.module,
+        placed_type(&path.type_name, &field.id)
+    );
+    if json.is_null() {
+        return Ok(format!("{ty}::default()"));
+    }
+    let object = json.as_object().ok_or_else(|| {
+        "a chain placed by identity is a JSON object of its places and `forwarded`, or `null`"
+            .to_string()
+    })?;
+    let forwarded_member = crate::forge::parser::PLACED_FORWARDED;
+    let mut members = Vec::new();
+    let mut named = vec![forwarded_member.to_string()];
+    for known in &admission.known {
+        let Some(member) = placed_member(known) else {
+            continue;
+        };
+        let entry = object.get(&member).unwrap_or(&serde_json::Value::Null);
+        let spelled = if entry.is_null() {
+            format!("{RUNTIME_CODEC}::Maybe::none()")
+        } else {
+            let literal = held
+                .read(codec, &mut |plan, path, held| {
+                    parts_literal(plan, path, entry, held, bindings)
+                })
+                .map_err(|e| format!("`{member}`: {e}"))?;
+            format!("{RUNTIME_CODEC}::Maybe::some({literal})")
+        };
+        members.push(format!("{member}: {spelled}"));
+        named.push(member);
+    }
+    if let Some(extra) = object.keys().find(|key| !named.contains(key)) {
+        return Err(format!("the chain has no place `{extra}`"));
+    }
+    let forwarded = match object.get(forwarded_member) {
+        None | Some(serde_json::Value::Null) => format!("{RUNTIME_CODEC}::Bounded::empty()"),
+        Some(entries) => {
+            let array = entries_binding(codec, entries, held, bindings)?;
+            format!(
+                "{RUNTIME_CODEC}::Bounded::new({RUNTIME_CODEC}::FrameSlice::new(&{array}[..]))\
+                 .expect(\"the case forwards no more entries than the chain's bound leaves\")"
+            )
+        }
+    };
+    members.push(format!("{forwarded_member}: {forwarded}"));
+    Ok(format!("{ty} {{ {} }}", members.join(", ")))
 }
 
 /// The member a source states a variant's arm by, and the accessor of it
@@ -2306,6 +2377,39 @@ fn body_borrows(m: &CodecModel, imports: &[ImportContext]) -> bool {
         })
 }
 
+/// The type a codec's parts hold the chain `chain` of the codec whose types
+/// are named `codec` in, where its parts are placed by identity
+/// (`{Codec}{Chain}Placed`, docs/adr/0199, D7): the one name of it its
+/// generation and a harness's literal spell.
+pub(crate) fn placed_type(codec: &str, chain: &str) -> String {
+    format!(
+        "{codec}{}Placed",
+        filters::to_pascal_case(chain.to_string())
+    )
+}
+
+/// The admission of `field` where it is a chain whose parts are placed by
+/// identity (docs/adr/0199, D7), and `None` for every other field.
+pub(crate) fn placed_admission(field: &CodecField) -> Option<&TlvAdmission> {
+    match &field.bit_size {
+        BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } if admission.place_by_identity => Some(admission),
+        _ => None,
+    }
+}
+
+/// The member of a chain's placed parts that holds the entry of the identity
+/// `known`: the field its view keeps the entry in (docs/adr/0180, D6), every
+/// identity of a placed chain naming one.
+fn placed_member(known: &TlvKnown) -> Option<String> {
+    known
+        .keep
+        .as_deref()
+        .map(|keep| codec_field_local_name(keep, crate::generator::Language::Rust))
+}
+
 /// The type of the parts of the codec `import` names, as its parent's parts,
 /// a row of a table or a field names it: `{Codec}Parts<'a>` where they borrow,
 /// `{Codec}Parts` otherwise. A parent's parts borrow for `'a` wherever a part
@@ -2444,9 +2548,34 @@ impl<'a> Plan<'a> {
                 .any(|i| i.alias == alias && i.kind == "codec" && i.codec_has_source)
         };
         check(input.m, &has_source)?;
+        let encode = EncodePlan::of(input.m, input.imports);
+        // docs/adr/0199, D7: a chain placed by identity is a member of the
+        // parts of its own, so no group of fields holds it and no law its
+        // entries say an input by reads it.
+        for field in input
+            .m
+            .fields
+            .iter()
+            .filter(|f| placed_admission(f).is_some())
+        {
+            if encode.roles.group_of(&field.id).is_some() {
+                return no(format!(
+                    "the chain `{}` places its parts by identity, and a group its gate decides \
+                     holds it",
+                    field.id
+                ));
+            }
+            if matches!(encode.value(field), Value::List { law, .. } if !law.is_none()) {
+                return no(format!(
+                    "the chain `{}` places its parts by identity, and its entries say an input \
+                     by a law",
+                    field.id
+                ));
+            }
+        }
         Ok(Plan {
             input,
-            encode: EncodePlan::of(input.m, input.imports),
+            encode,
             trait_name: format!("{}Form", input.struct_name),
             envelope_reads: RefCell::new(None),
             fixed_arm: Cell::new(None),
@@ -4868,6 +4997,9 @@ impl<'a> Plan<'a> {
     /// docs/adr/0180, D5 carries into the table form); a text is the text
     /// within its bound (docs/adr/0077 §3).
     fn parts_value_type(&self, field: &CodecField) -> String {
+        if placed_admission(field).is_some() {
+            return format!("{}<'a>", placed_type(self.name(), &field.id));
+        }
         if let Some(child) = self.child(field) {
             return if field.is_embed() {
                 child.parts_type
@@ -4896,7 +5028,9 @@ impl<'a> Plan<'a> {
     /// (docs/adr/0180, D2).
     fn parts_field_type(&self, field: &CodecField) -> String {
         let value = self.parts_value_type(field);
-        if self.optional(field) {
+        // A chain placed by identity is there where its parts place an entry
+        // (docs/adr/0199, D7), so they hold no flag of it.
+        if self.optional(field) && placed_admission(field).is_none() {
             format!("{RUNTIME_CODEC}::Maybe<{value}>")
         } else {
             value
@@ -4907,7 +5041,7 @@ impl<'a> Plan<'a> {
     /// borrowed from the source, an `Option` where a value may hold none.
     fn source_accessor_type(&self, field: &CodecField) -> String {
         let value = elided(&self.parts_value_type(field));
-        if self.optional(field) {
+        if self.optional(field) && placed_admission(field).is_none() {
             format!("Option<{value}>")
         } else {
             value
@@ -4959,7 +5093,7 @@ impl<'a> Plan<'a> {
                 ty = self.parts_field_type(field),
             ));
         }
-        let mut out = String::new();
+        let mut out = self.placed_definitions();
         for group in &self.encode.roles.groups {
             let (alias, ty) = self.group_parts(group);
             if let Some(alias) = alias {
@@ -5009,6 +5143,90 @@ impl<'a> Plan<'a> {
                 parts = self.parts_name(),
                 envelope_parts = self.envelope_parts_name(),
                 lt = self.envelope_parts_lt(),
+            ));
+        }
+        out
+    }
+
+    /// `{Codec}{Chain}Placed` of each chain whose parts are placed by identity
+    /// (docs/adr/0199, D7): a `Maybe` of the entry's parts for each identity
+    /// the chain knows, named by its `keep` and in the order the document
+    /// states them, which is the order the encode writes them in, and
+    /// `forwarded`, the entries the sender forwards unread, at most as many as
+    /// the chain's bound leaves past the places; its `Default`, no entry; and
+    /// `entries`, the walk the encode writes, whose count it sets each entry's
+    /// flag that ends the chain by.
+    fn placed_definitions(&self) -> String {
+        let mut out = String::new();
+        for field in &self.m().fields {
+            let (Some(admission), Some(child)) = (placed_admission(field), self.child(field))
+            else {
+                continue;
+            };
+            let name = placed_type(self.name(), &field.id);
+            let entry = &child.parts_type;
+            let bound = encode_plan::list_bound(field, &self.m().fields);
+            let places = admission.known.len();
+            let forwarded =
+                super::rust_bound_most(bound.most.map(|most| most.saturating_sub(places as u64)));
+            let most = super::rust_bound_most(bound.most);
+            let mut members = String::new();
+            let mut nothing = String::new();
+            let mut walked = Vec::new();
+            for known in &admission.known {
+                let Some(member) = placed_member(known) else {
+                    continue;
+                };
+                let id =
+                    crate::source_literal::as_written(&known.id_text, format!("{:#x}", known.id));
+                members.push_str(&format!(
+                    "    /// The entry of the identity `{id}`, whole, its identity included.
+                         pub {member}: {RUNTIME_CODEC}::Maybe<{entry}>,
+"
+                ));
+                nothing.push_str(&format!(
+                    "            {member}: {RUNTIME_CODEC}::Maybe::none(),
+"
+                ));
+                walked.push(format!("self.{member}.as_option()"));
+            }
+            let forwarded_member = crate::forge::parser::PLACED_FORWARDED;
+            out.push_str(&format!(
+                "/// The entries of the chain `{chain}` of `{codec}` as its parts place them
+                 /// (docs/adr/0199, D7): the entry of each identity the chain knows in a
+                 /// place of its own, in the order the encode writes them, then the
+                 /// entries the sender forwards unread. Each entry is given whole, its
+                 /// identity included. The encode writes the placed entries, then the
+                 /// forwarded ones, and sets the flag that ends the chain by each entry's
+                 /// place.
+                 #[allow(dead_code)]
+                 #[derive(Debug, Clone)]
+                 pub struct {name}<'a> {{
+                 {members}                     /// The entries the sender forwards unread, written after the placed ones.
+                     pub {forwarded_member}: {RUNTIME_CODEC}::Bounded<{RUNTIME_CODEC}::FrameSlice<'a, {entry}>, {forwarded}>,
+                 }}
+
+                 impl<'a> Default for {name}<'a> {{
+                     /// No entry placed and none forwarded.
+                     fn default() -> Self {{
+                         Self {{
+                 {nothing}                             {forwarded_member}: {RUNTIME_CODEC}::Bounded::empty(),
+                         }}
+                     }}
+                 }}
+
+                 #[allow(dead_code)]
+                 impl<'a> {name}<'a> {{
+                     /// The entries in the order the encode writes them, with their count.
+                     pub fn entries(&self) -> {RUNTIME_CODEC}::BoundedIter<{RUNTIME_CODEC}::PlacedEntries<'_, {entry}, {places}>, {most}> {{
+                         {RUNTIME_CODEC}::placed_entries([{walked}], &self.{forwarded_member})
+                     }}
+                 }}
+
+",
+                chain = field.id,
+                codec = self.name(),
+                walked = walked.join(", "),
             ));
         }
         out
@@ -5069,6 +5287,16 @@ impl<'a> Plan<'a> {
     fn parts_read(&self, field: &CodecField) -> String {
         let accessor = self.accessor(field);
         let optional = self.optional(field);
+        // docs/adr/0199, D7: the placed entries in the order the encode writes
+        // them, there where they are one at least.
+        if placed_admission(field).is_some() {
+            return if optional {
+                let least = encode_plan::list_bound(field, &self.m().fields).least;
+                format!("self.{accessor}.entries().present::<{least}>()")
+            } else {
+                format!("self.{accessor}.entries()")
+            };
+        }
         if field.is_embed() {
             return if optional {
                 format!("self.{accessor}.as_option()")
@@ -5173,7 +5401,11 @@ impl<'a> Plan<'a> {
             .filter(|field| self.has_accessor(field))
             .map(|field| {
                 let accessor = self.accessor(field);
-                let into = if self.optional(field) { ".into()" } else { "" };
+                let into = if self.optional(field) && placed_admission(field).is_none() {
+                    ".into()"
+                } else {
+                    ""
+                };
                 format!("            {accessor}: src.{accessor}(){into},\n")
             })
             .chain(self.encode.roles.groups.iter().map(|group| {

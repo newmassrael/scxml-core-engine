@@ -10063,7 +10063,9 @@ fn parse_codec_repeat_from_node(
 /// (`codec/chain-admission-incomplete`); an identity known twice is
 /// `codec/chain-known-id-duplicate`. What the flag and the identities are in
 /// the entry codec is judged where the import is resolved
-/// (`validate_cross_codec_chain_admission`).
+/// (`validate_cross_codec_chain_admission`). `place="by-identity"`
+/// (docs/adr/0199, D7) is a part of it too, and names each identity's place by
+/// its `keep`, so every `<sce:known>` of such a chain names one.
 fn parse_tlv_admission(
     node: &roxmltree::Node,
     doc_name: &str,
@@ -10081,6 +10083,24 @@ fn parse_tlv_admission(
     let mandatory_flag = node.attribute("mandatory-flag");
     let reserved_flag = node.attribute("reserved-flag");
     let reserved_value = node.attribute("reserved-value");
+    // docs/adr/0199, D7: how the codec's parts hold the chain, `list` the
+    // default.
+    let place_by_identity = match node.attribute("place").map(str::trim) {
+        None | Some("list") => false,
+        Some("by-identity") => true,
+        Some(other) => {
+            return Err(located(
+                node,
+                doc_name,
+                ValidationError::InvalidAttribute {
+                    element,
+                    attr: "place".into(),
+                    value: other.to_string(),
+                    allowed: vec!["list".into(), "by-identity".into()],
+                },
+            ));
+        }
+    };
     let known_nodes: Vec<roxmltree::Node> = sce_children(node, "known").collect();
     let incomplete = |stated: &str, missing: &str| {
         located(
@@ -10115,6 +10135,14 @@ fn parse_tlv_admission(
             if let Some(value) = reserved_value {
                 return Err(incomplete(
                     &format!("reserved-value=\"{value}\""),
+                    "unknown-mandatory=\"refuse\"",
+                ));
+            }
+            // docs/adr/0199, D7: the parts are placed by the identities the
+            // admission knows.
+            if place_by_identity {
+                return Err(incomplete(
+                    "place=\"by-identity\"",
                     "unknown-mandatory=\"refuse\"",
                 ));
             }
@@ -10267,6 +10295,14 @@ fn parse_tlv_admission(
                 ));
             }
         };
+        // docs/adr/0199, D7: a placed chain's parts name each identity's
+        // place by the field its view keeps the entry in.
+        if place_by_identity && keep.is_none() {
+            return Err(incomplete(
+                "place=\"by-identity\"",
+                &format!("keep on <sce:known id='{}'>", raw.trim()),
+            ));
+        }
         known.push(TlvKnown {
             id,
             id_text: raw.trim().to_string(),
@@ -10282,8 +10318,56 @@ fn parse_tlv_admission(
         mandatory_flag: mandatory_flag.to_string(),
         known,
         reserved,
+        place_by_identity,
         line: Some(row_of(node)),
     }))
+}
+
+/// A chain whose parts are placed by identity (`place="by-identity"`,
+/// docs/adr/0199, D7) is one its parts can hold whole: a value that places no
+/// entry writes no chain, so a chain ended by an entry flag, which holds one
+/// entry at least where it is there, is gated by `sce:present-if`; and its
+/// parts hold a place for each identity it knows, so it knows no more of them
+/// than its `max-depth`.
+fn validate_placed_chain(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    chain: &str,
+    admission: &TlvAdmission,
+    terminate_on: &TlvTerminateStrategy,
+    gated: bool,
+    max_depth: Option<u32>,
+) -> Result<(), Located<ForgeError>> {
+    let refuse = |rule: String| {
+        located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("<sce:tlv-chain id='{chain}'>"),
+                attr: "place".into(),
+                value: "by-identity".into(),
+                rule,
+            },
+        )
+    };
+    if matches!(terminate_on, TlvTerminateStrategy::EntryFlag { .. }) && !gated {
+        return Err(refuse(
+            "a chain placed by identity is written from parts that may place no entry, and a \
+             chain ended by an entry flag holds one entry at least wherever it is there: gate \
+             it by sce:present-if, so that it is there where its parts place an entry"
+                .into(),
+        ));
+    }
+    if let Some(depth) = max_depth {
+        let known = admission.known.len();
+        if known > depth as usize {
+            return Err(refuse(format!(
+                "a chain placed by identity holds a place for each identity it knows, so it \
+                 knows no more of them than its max-depth ({depth}); it knows {known}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The value a chain reserves of a flag of its carrier (`reserved-flag="<carrier>.<flag>"
@@ -10752,6 +10836,17 @@ fn parse_codec_tlv_chain_from_node(
     }
 
     let admission = parse_tlv_admission(node, doc_name, &id, entry_id.is_some())?;
+    if let Some(admission) = admission.as_ref().filter(|a| a.place_by_identity) {
+        validate_placed_chain(
+            node,
+            doc_name,
+            &id,
+            admission,
+            &terminate_on,
+            present_if.is_some(),
+            max_depth,
+        )?;
+    }
 
     Ok(CodecField {
         id,
@@ -10991,10 +11086,15 @@ fn validate_codec_tail_is_last(
     Ok(())
 }
 
+/// The member of a chain's placed parts that holds the entries the sender
+/// forwards unread (docs/adr/0199, D7), which no identity is kept in.
+pub(crate) const PLACED_FORWARDED: &str = "forwarded";
+
 /// Each field a chain's `<sce:known keep="...">` names is a field of the
 /// codec's view of its own (docs/adr/0180, D6): no field of the codec, nor the
-/// body of its variant, has its name in any backend's spelling, and no two
-/// identities are kept in one field.
+/// body of its variant, has its name in any backend's spelling, no two
+/// identities are kept in one field, and none of a chain placed by identity
+/// in the member its parts hold the forwarded entries in (docs/adr/0199, D7).
 fn validate_codec_chain_keeps(
     fields: &[CodecField],
     label: DocumentLabel<'_>,
@@ -11019,6 +11119,10 @@ fn validate_codec_chain_keeps(
                 Some("a field of the codec has this name")
             } else if kept.contains(&named) {
                 Some("another identity is kept in a field of this name")
+            } else if admission.place_by_identity && named == PLACED_FORWARDED {
+                // docs/adr/0199, D7: the member of the placed parts that
+                // holds the entries the sender forwards unread.
+                Some("the chain's placed parts hold the entries forwarded unread in a member of this name")
             } else {
                 None
             };

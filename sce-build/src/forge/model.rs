@@ -2728,6 +2728,13 @@ pub struct TlvAdmission {
     /// from the serialized form when `None`, so a document that does not use it keeps its AST.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub reserved: Option<TlvReserved>,
+    /// Whether the chain's parts are placed by identity (`place="by-identity"`, docs/adr/0199,
+    /// D7): the codec's parts hold the entry of each known identity in a member of its own, named
+    /// by its `keep`, and the entries the sender forwards unread, and its writer writes them in the
+    /// order the document states the identities. `false`, the default, holds the chain as the list
+    /// of its entries, and is absent from the serialized form.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub place_by_identity: bool,
     /// 1-based row of the `<sce:tlv-chain>` that states it, so a refusal of it names the row.
     /// Skipped from serialization, as every `line` on this model is.
     #[serde(skip)]

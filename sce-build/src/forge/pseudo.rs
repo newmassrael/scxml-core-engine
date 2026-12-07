@@ -287,6 +287,7 @@
 //!       entry-id <f>[.<flag>] / entry-id-except <f>.<flag> (one per flag)
 //!       admit unknown-mandatory refuse mandatory-flag <carrier>.<flag>
 //!       admit-reserved <carrier>.<flag> value <v> (after admit)
+//!       admit-place by-identity (after admit and admit-reserved)
 //!       known <id> repeat <last|refuse> [keep <field>] [feature <name>] [body <alias>]
 //!         (one per identity, after admit)
 //!       embed-length-from <f> / dma-align <n> / quantity <s> <o> <u>
@@ -5122,6 +5123,11 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
                     word(&reserved.flag),
                     crate::source_literal::as_written(&reserved.value_text, reserved.value)
                 ));
+            }
+            // docs/adr/0199, D7: the parts placed by identity; a chain held
+            // as its list, the default, writes no line.
+            if admission.place_by_identity {
+                out.line("admit-place by-identity");
             }
             // Each optional part of an identity after its repeat, in one
             // order: the field it is kept in, its build feature and the

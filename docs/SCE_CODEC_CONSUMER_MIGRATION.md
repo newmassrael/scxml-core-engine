@@ -5663,3 +5663,12 @@ none of what follows reads as it read.
 - **Each chain's site is a public constant of its codec's module**, `{CODEC}_{FIELD}_SITE: ChainSite`, which every
   scan of the chain names: a hook that tells chains apart compares the site it is shown with it, where it spelled
   the codec's and the field's names itself. No `ChainSiteId` is generated (ADR 0199 D6).
+- **A chain may place its parts by identity** (`place="by-identity"`, ADR 0199 D7). Its member of the codec's
+  parts and the type its `{Codec}Source` accessor returns become `{Codec}{Chain}Placed<'a>`: a `Maybe` of the
+  entry's parts for each known identity, named by its `keep`, and `forwarded`, a `Bounded` run of the entries
+  forwarded unread (`Bounded::empty()` for none, `(&[entry]).into()` for an array). A sender that staged each
+  entry in a slot of its own and copied the slots into a list in wire order fills the places instead,
+  `..Default::default()` for the rest; a gated chain is written where a place holds an entry, so the parts hold no
+  `Maybe` of the chain. `placed_entries`, `PlacedEntries`, `BoundedIter::present` and
+  `Bounded::<FrameSlice<_>, _>::empty` are new in the runtime. A codec with a placed chain is written printed under
+  every build of cold codecs. Only a document that states `place` changes.

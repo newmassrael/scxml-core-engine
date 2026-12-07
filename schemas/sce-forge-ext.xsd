@@ -2548,6 +2548,14 @@
            refuses it (`<sce:admission-set reserved="refuse">`). -->
       <xs:attribute name="reserved-flag" type="xs:string"/>
       <xs:attribute name="reserved-value" type="xs:string"/>
+      <!-- docs/adr/0199, D7: `place="by-identity"` holds the chain in the
+           codec's parts as one place per known identity, named by its
+           `keep`, and the entries the sender forwards unread; `list`, the
+           default, holds the list of its entries. Only with the head above
+           (`codec/chain-admission-incomplete`), and with a `keep` on every
+           `<sce:known>`. A backend that does not lower it refuses the codec
+           by name. -->
+      <xs:attribute name="place" type="sce:tlvPlaceType"/>
       <!-- RFC §synth-5-B — `<sce:tlv-chain sce:present-if="P">`
            gates the entire chain on a flag predicate (mirrors the
            repeat-with-present-if lift). When the predicate is
@@ -2583,6 +2591,17 @@
   <xs:simpleType name="tlvUnknownMandatoryType">
     <xs:restriction base="xs:string">
       <xs:enumeration value="refuse"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- How a chain's entries are held in the codec's parts (docs/adr/0199,
+       D7): `list`, the default, as the list of its entries in wire order;
+       `by-identity`, each known identity's entry in a place of its own, then
+       the entries the sender forwards unread. -->
+  <xs:simpleType name="tlvPlaceType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="list"/>
+      <xs:enumeration value="by-identity"/>
     </xs:restriction>
   </xs:simpleType>
 

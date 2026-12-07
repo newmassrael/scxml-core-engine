@@ -11042,6 +11042,10 @@
           "description": "The one-bit flag of that carrier that marks an entry mandatory.",
           "type": "string"
         },
+        "place_by_identity": {
+          "description": "Whether the chain's parts are placed by identity (`place=\"by-identity\"`, docs/adr/0199, D7): the codec's parts hold the entry of each known identity in a member of its own, named by its `keep`, and the entries the sender forwards unread, and its writer writes them in the order the document states the identities. `false`, the default, holds the chain as the list of its entries, and is absent from the serialized form.",
+          "type": "boolean"
+        },
         "reserved": {
           "anyOf": [
             {

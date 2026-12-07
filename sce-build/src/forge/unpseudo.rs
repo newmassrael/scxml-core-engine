@@ -3518,6 +3518,7 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                     mandatory_flag: undo(flag, k.number)?,
                     known: Vec::new(),
                     reserved: None,
+                    place_by_identity: false,
                     // A pseudocode line is not a row of the SCXML document.
                     line: None,
                 }));
@@ -3557,6 +3558,27 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                     value: reserved,
                     value_text: value.to_string(),
                 });
+            }
+            // The chain's parts placed by identity (docs/adr/0199, D7).
+            Some("admit-place") => {
+                let BitSize::TlvChain {
+                    admission: Some(admission),
+                    ..
+                } = &mut f.bit_size
+                else {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: "`admit-place` follows the `admit` clause of a tlv-chain field"
+                            .to_string(),
+                    });
+                };
+                if (kw.get(1).copied(), kw.get(2)) != (Some("by-identity"), None) {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: "`admit-place` needs `by-identity`".to_string(),
+                    });
+                }
+                admission.place_by_identity = true;
             }
             Some("known") => {
                 let BitSize::TlvChain {

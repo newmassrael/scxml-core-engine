@@ -12548,23 +12548,37 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   carrier is then the entry codec's first field, at byte 0, of whole bytes. A
   body that codec refuses is the entry's refusal, and the bytes it leaves unread
   are refused where the set refuses them.
+- `place="by-identity"` on the chain (`list`, the default, holds its list)
+  holds it in the codec's parts as `{Codec}{Chain}Placed`: a `Maybe` of the
+  entry for each `<sce:known>`, named by its `keep`, in the order the document
+  states them, and `forwarded`, the entries forwarded unread, at most the
+  chain's `max-depth` less its places. The encode writes the placed entries in
+  that order, then the forwarded ones, and sets the flag that ends the chain by
+  each entry's place. A gated chain is there where its parts place an entry.
+  The read is unchanged.
 
 - **Accepted** on the Rust backend, which judges each entry in a view's read
   before the chain's hook is shown it; the eager decode reads every entry. A
   view keeps each entry `keep` names as its one scan of the chain reads it.
   The codec's module holds one `pub static ADMISSION_<NAME>` per set and one
-  `pub const <CODEC>_<FIELD>_SITE` per chain.
+  `pub const <CODEC>_<FIELD>_SITE` per chain. A codec with a chain placed by
+  identity is written printed, whatever its build's cold codecs: no table
+  writes the places.
 - **Refused by name** on every other backend, and in every document that
-  imports such a codec: `generate/unsupported-feature`, the `keep`,
+  imports such a codec: `generate/unsupported-feature`, the `place` of the
+  first chain placed by identity, else the `keep`,
   `feature` or `body` of the first `<sce:known>` that names one, else the
   chain's reserved value, else its admission, else the first
   `<sce:admission-set>`. On Rust, a chain that states admission and whose scan
   is no table (it carries a test of the entry before it, or ends on a flag of
-  another carrier than its identity) is refused the same way.
+  another carrier than its identity) is refused the same way, and so is a chain
+  placed by identity that a gate group holds or whose entries say an input by a
+  law.
 - **Validation**: `codec/chain-admission-incomplete` (a part without the head,
   or the head without `mandatory-flag` or `entry-id`; a reserved value on a
   chain that states no admission, or one of its two attributes without the
-  other), `codec/chain-known-id-duplicate`,
+  other; `place="by-identity"` without the head, or with a `<sce:known>` that
+  names no `keep`), `codec/chain-known-id-duplicate`,
   `codec/chain-mandatory-flag-not-carrier-bit` and
   `codec/chain-known-id-outside-identity` (an identity no entry has, or one
   whose bits hold the reserved value); a malformed value is
@@ -12573,7 +12587,10 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   identity is kept in, a `reserved-flag` that names no flag of the carrier or a
   `reserved-value` past its flag, a `body` that names no codec import, one
   whose decode takes an input, or one of an entry whose carrier is not its
-  first whole-byte field, and an admission set's name given twice.
+  first whole-byte field, an admission set's name given twice, a `place` that
+  is no word it takes, a `keep` of a placed chain named `forwarded`, and a
+  placed chain ended by an entry flag and not gated by `sce:present-if`, or
+  knowing more identities than its `max-depth`.
 
 ---
 

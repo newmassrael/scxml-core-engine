@@ -31173,11 +31173,23 @@ pub(crate) fn codec_construct_refusal(
 /// under or the codec its body is read by (docs/adr/0199, D3 and D4) is
 /// refused by that `<sce:known>`, the first such in the order the admission
 /// states them and, within one, in that order; one that reserves a value of
-/// its carrier (D2) by that value. A codec whose chains state no admission and
-/// that names an admission set (D1) is refused by the first set. No other
-/// backend has a view that keeps an entry or a read that judges by a set.
+/// its carrier (D2) by that value. A chain whose parts are placed by identity
+/// (D7) is refused by its place before any of those. A codec whose chains
+/// state no admission and that names an admission set (D1) is refused by the
+/// first set. No other backend has a view that keeps an entry, a read that
+/// judges by a set or parts that place a chain's entries.
 fn own_chain_admission_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
     let chain = m.fields.iter().find_map(|f| match &f.bit_size {
+        // docs/adr/0199, D7: a chain whose parts are placed by identity is
+        // named by its place first, since the parts are what it changes.
+        BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } if admission.place_by_identity => Some(format!(
+            "codec '{}': the <sce:tlv-chain id='{}' place=\"by-identity\">, which places the \
+             chain's entries in the codec's parts by identity, has no {lang:?} lowering yet",
+            m.name, f.id
+        )),
         BitSize::TlvChain {
             admission: Some(admission),
             ..

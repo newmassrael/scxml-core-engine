@@ -212,7 +212,12 @@ fn a_document_that_states_none_of_it_keeps_its_ast() {
         "a document that names no set carries no key: {ast}"
     );
     let text = ast.to_string();
-    for key in ["\"reserved\"", "\"feature\"", "\"body\""] {
+    for key in [
+        "\"reserved\"",
+        "\"feature\"",
+        "\"body\"",
+        "\"place_by_identity\"",
+    ] {
         assert!(
             !text.contains(key),
             "a chain that states none of docs/adr/0199 carries no {key}: {text}"
@@ -865,6 +870,204 @@ fn every_backend_but_rust_refuses_each_construct_by_name() {
             format!(
                 "codec 'push_message': the <sce:admission-set name='lenient'>, which names a \
                  set a read judges the codec's chains by, has no {lang:?} lowering yet"
+            )
+        );
+    }
+}
+
+/// A codec whose chain of `codec_chain_admit_entry` is gated by the flag `Z`
+/// of its first byte and states its admission, the chain carrying `attrs`
+/// besides and holding `children`: the shape a chain placed by identity takes
+/// (docs/adr/0199, D7).
+fn gated_chain(attrs: &str, children: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="push_message">
+  <sce:import src="codec_chain_admit_entry.scxml" kind="codec" as="codec_chain_admit_entry"/>
+  <datamodel>
+    <sce:flags id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="exts" type="codec_chain_admit_entry" sce:byte="1"
+                   sce:present-if="kind.Z"
+                   terminate-on="entry-flag" entry-flag-name="Z" max-depth="4"
+                   entry-id="header" entry-id-except="header.Z"
+                   {ADMITS} {attrs}>
+      {children}
+    </sce:tlv-chain>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// The attribute that places a chain's parts by identity.
+const PLACED: &str = r#"place="by-identity""#;
+
+/// Two identities, stated in the order the chain writes them: 0x2 before 0x1.
+const PLACES: &str = r#"<sce:known id="0x2" repeat="refuse" keep="two_ext"/>
+      <sce:known id="0x1" keep="one_ext"/>"#;
+
+#[test]
+fn a_chain_states_that_its_parts_are_placed_by_identity() {
+    let placed = parsed(&gated_chain(PLACED, PLACES));
+    assert!(admission(&placed).place_by_identity);
+    let ast = serde_json::to_value(&placed).expect("the codec serializes");
+    assert!(
+        ast.to_string().contains("\"place_by_identity\":true"),
+        "a placed chain says so in its AST: {ast}"
+    );
+    // `list`, the default, spelled or not, holds the chain as its list.
+    for attrs in ["", r#"place="list""#] {
+        assert!(!admission(&parsed(&gated_chain(attrs, PLACES))).place_by_identity);
+    }
+}
+
+/// A place that is no word it takes: the grammar refuses it first where it
+/// runs, and the parser in its own words where it does not.
+#[test]
+fn a_place_that_is_no_word_it_takes_is_refused() {
+    let refused = match sce_build::forge::parser::parse_forge(
+        &gated_chain(r#"place="sideways""#, PLACES),
+        DocumentLabel::symmetric("push_message"),
+    ) {
+        Err(located) => located,
+        Ok(_) => panic!("a place that is no word it takes must be refused"),
+    };
+    let expected = if cfg!(feature = "xsd") {
+        "xml/schema-validation"
+    } else {
+        "validation/invalid-attribute"
+    };
+    assert_eq!(refused.diagnostic_payload().code.as_str(), expected);
+}
+
+/// docs/adr/0199, D7 and D9: a place is a part of the admission, named by the
+/// `keep` of each identity.
+///
+/// Turns red where `parse_tlv_admission` reads `place` on a chain that states
+/// no admission, or places an identity that names no `keep`.
+#[test]
+fn a_place_without_the_admission_or_a_keep_is_refused() {
+    let without_admission = format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="push_message">
+  <sce:import src="codec_chain_admit_entry.scxml" kind="codec" as="codec_chain_admit_entry"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="exts" type="codec_chain_admit_entry" sce:byte="1" max-depth="4" {PLACED}/>
+  </datamodel>
+</scxml>"#
+    );
+    let without_keep = gated_chain(
+        PLACED,
+        r#"<sce:known id="0x1" keep="one_ext"/><sce:known id="0x2"/>"#,
+    );
+    for (xml, missing) in [
+        (without_admission, r#"unknown-mandatory="refuse""#),
+        (without_keep, "keep on <sce:known id='0x2'>"),
+    ] {
+        match validation(&xml) {
+            ValidationError::CodecChainAdmissionIncomplete {
+                stated, missing: m, ..
+            } => assert_eq!(
+                (stated.as_str(), m.as_str()),
+                (r#"place="by-identity""#, missing)
+            ),
+            other => panic!("expected codec/chain-admission-incomplete, got {other:?}"),
+        }
+    }
+}
+
+/// docs/adr/0199, D7: a placed chain is one its parts write whole: one a frame
+/// may hold none of, a place for each identity within its depth, and no
+/// identity kept in the member the forwarded entries are in.
+///
+/// Turns red where `validate_placed_chain` lets an ungated chain ended by an
+/// entry flag or a chain past its depth through, or `validate_codec_chain_keeps`
+/// a `keep` named `forwarded`.
+#[test]
+fn a_placed_chain_its_parts_cannot_write_whole_is_refused() {
+    let (element, attr, value, rule) =
+        attribute_refusal(&chain("", &format!("{ADMITS} {PLACED}"), PLACES));
+    assert_eq!(element, "<sce:tlv-chain id='exts'>");
+    assert_eq!((attr.as_str(), value.as_str()), ("place", "by-identity"));
+    assert!(rule.contains("gate it by sce:present-if"), "{rule}");
+    let five: String = (1..=5)
+        .map(|id| format!(r#"<sce:known id="0x{id}" keep="ext_{id}"/>"#))
+        .collect();
+    let (_, attr, _, rule) = attribute_refusal(&gated_chain(PLACED, &five));
+    assert_eq!(attr, "place");
+    assert!(rule.ends_with("its max-depth (4); it knows 5"), "{rule}");
+    let (element, attr, value, rule) = attribute_refusal(&gated_chain(
+        PLACED,
+        r#"<sce:known id="0x1" keep="forwarded"/>"#,
+    ));
+    assert!(element.starts_with("<sce:known id='0x1'>"), "{element}");
+    assert_eq!((attr.as_str(), value.as_str()), ("keep", "forwarded"));
+    assert!(rule.contains("forwarded unread"), "{rule}");
+    // The same chain held as its list keeps a field named `forwarded`.
+    generated_in(
+        &gated_chain("", r#"<sce:known id="0x1" keep="forwarded"/>"#),
+        &resources(),
+    )
+    .unwrap_or_else(|e| panic!("a listed chain keeps `forwarded`: {e:?}"));
+}
+
+/// docs/adr/0199, D7: the parts hold a placed chain as `{Codec}{Chain}Placed`,
+/// one `Maybe` of the entry's parts per identity in the document's order and
+/// the forwarded entries within the depth the places leave; the form of the
+/// parts presents its walk as the chain's entries, there where it holds one,
+/// and the source says the placed value whole.
+///
+/// Turns red where `placed_definitions` of `rust_source.rs` orders the places
+/// otherwise, bounds the forwarded entries otherwise, or where `parts_read`,
+/// `parts_field_type`, `source_accessor_type` or `parts_of_definition` hold
+/// the chain as its list.
+#[test]
+fn rust_holds_a_placed_chain_in_the_parts_as_its_places_in_wire_order() {
+    let code = flat_rust(&gated_chain(PLACED, PLACES));
+    let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryParts";
+    for said in [
+        "pub struct PushMessageExtsPlaced<'a> {".to_string(),
+        format!("pub two_ext: {RUNTIME}Maybe<{entry}>, /// The entry of the identity `0x1`"),
+        format!("pub one_ext: {RUNTIME}Maybe<{entry}>,"),
+        format!("pub forwarded: {RUNTIME}Bounded<{RUNTIME}FrameSlice<'a, {entry}>, 2>,"),
+        format!("two_ext: {RUNTIME}Maybe::none(), one_ext: {RUNTIME}Maybe::none(), forwarded: {RUNTIME}Bounded::empty(),"),
+        format!(
+            "pub fn entries(&self) -> {RUNTIME}BoundedIter<{RUNTIME}PlacedEntries<'_, {entry}, 2>, 4> {{ \
+             {RUNTIME}placed_entries([self.two_ext.as_option(), self.one_ext.as_option()], &self.forwarded) }}"
+        ),
+        "pub exts: PushMessageExtsPlaced<'a>,".to_string(),
+        "self.exts.entries().present::<1>()".to_string(),
+        "fn exts(&self) -> PushMessageExtsPlaced<'_>;".to_string(),
+        "exts: src.exts(),".to_string(),
+    ] {
+        assert!(code.contains(&said), "push_message does not print `{said}`:\n{code}");
+    }
+    // The view keeps each placed identity's entry as a listed chain's does,
+    // in a field of the same name as the place.
+    assert!(code.matches("pub two_ext: ").count() >= 2, "{code}");
+    // A chain held as its list has no places.
+    let listed = flat_rust(&gated_chain("", PLACES));
+    assert!(
+        !listed.contains("PushMessageExtsPlaced"),
+        "a chain held as its list is placed:\n{listed}"
+    );
+}
+
+/// docs/adr/0199, D8: every backend but Rust refuses a placed chain by its
+/// place, before the `keep` of its first identity.
+#[test]
+fn every_backend_but_rust_refuses_a_placed_chain_by_its_place() {
+    let placed = gated_chain(PLACED, PLACES);
+    for (lang, options) in non_rust() {
+        assert_eq!(
+            refused_on(lang, &options, &placed),
+            format!(
+                "codec 'push_message': the <sce:tlv-chain id='exts' place=\"by-identity\">, which \
+                 places the chain's entries in the codec's parts by identity, has no {lang:?} \
+                 lowering yet"
             )
         );
     }

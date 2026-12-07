@@ -1012,6 +1012,16 @@ fn read_of(
                 counted,
             ))
         }
+        // docs/adr/0199, D7: a table writes a list of the parts by the run
+        // it is laid out as, and a chain placed by identity holds a place for
+        // each identity, which no row states: the codec is written printed.
+        BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } if admission.place_by_identity => no(format!(
+            "the chain `{}` places its parts by identity, which no table writes",
+            f.id
+        )),
         BitSize::TlvChain { .. } => {
             let (entry, held) = list_entry(at, inner, laid_out, stated)?;
             let alias = crate::forge::codec_totality::child_alias(f).unwrap_or_default();
@@ -2054,6 +2064,41 @@ mod tests {
             view.rows[1]
         );
         assert_eq!(view.chains[0]["admit"]["name"], "LAYOUT_EXTENSIONS_ADMIT");
+    }
+
+    /// A chain whose parts are placed by identity (docs/adr/0199, D7) keeps
+    /// its codec printed: the parts hold a place for each identity it knows,
+    /// which no row states, so no form of the codec is a table.
+    ///
+    /// Turns red where the placed arm of `read_of` is dropped, which lays the
+    /// chain out as a run its parts do not hold.
+    #[test]
+    fn a_chain_placed_by_identity_keeps_the_codec_printed() {
+        let entry = codec_named("entry", "", ENTRY);
+        let imports = [entry_import("entry", entry.fields)];
+        let placed = r#"
+    <sce:flags id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="extensions" type="entry" sce:byte="1" sce:present-if="kind.Z"
+                   max-depth="4" terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M"
+                   place="by-identity">
+      <sce:known id="0x1" keep="one"/>
+      <sce:known id="0x2" repeat="refuse" keep="two"/>
+    </sce:tlv-chain>"#;
+        let why = NotATable(
+            "the chain `extensions` places its parts by identity, which no table writes".into(),
+        );
+        assert_eq!(
+            lower(&model_of(IMPORT, placed), &imports).err(),
+            Some(why.clone())
+        );
+        assert_eq!(
+            why_not_a_table(&model_of(IMPORT, placed), &imports),
+            Some(why)
+        );
     }
 
     /// A chain whose rule reads a field of its entry that is no number every
