@@ -23,6 +23,7 @@
 
 use crate::codec::SceSink;
 use crate::reader::SceReader;
+use crate::table::RunWalk;
 
 /// One byte, consumed: `SceReader::take_array::<1>` out of line, zero and
 /// `NeedMoreBytes` recorded at the end of the input.
@@ -124,10 +125,24 @@ pub fn put_slice<E: core::fmt::Debug>(
     sink.write_bytes(bytes)
 }
 
+/// A byte string's run written, each slice it hands by one write in order:
+/// [`crate::codec::ByteRun::write_to`] out of line, over the run as the walk
+/// of its slices, so one copy writes a slice, a run laid out and a walked run
+/// alike (docs/adr/0204). A walk that hands other bytes than its length
+/// panics, as the run's own write does.
+#[inline(never)]
+pub fn put_run<E: core::fmt::Debug>(
+    sink: &mut dyn SceSink<Error = E>,
+    run: &dyn RunWalk,
+) -> Result<(), E> {
+    crate::bounded::write_walked(run, sink)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::{CodecError, CountSink, SliceSink};
+    use crate::codec::{ByteRun, CodecError, CountSink, SliceSink};
+    use crate::table::{FrameBytes, FrameRun};
 
     /// That a cold read of `bytes` and the read in place it replaces consumed
     /// the same bytes and recorded the same verdict.
@@ -251,6 +266,62 @@ mod tests {
         assert_eq!(put_u8(&mut counted, 1), Ok(()));
         assert_eq!(put_slice(&mut counted, &[1, 2, 3]), Ok(()));
         assert_eq!(counted.len(), 4);
+    }
+
+    /// A run a test lends by walking its slices, one of them empty.
+    struct Chunks(&'static [&'static [u8]]);
+
+    impl RunWalk for Chunks {
+        fn len(&self) -> usize {
+            self.0.iter().map(|s| s.len()).sum()
+        }
+
+        fn each(&self, f: &mut dyn FnMut(&[u8])) {
+            for slice in self.0 {
+                f(slice);
+            }
+        }
+    }
+
+    static CHUNKS: Chunks = Chunks(&[&[1], &[], &[2, 3]]);
+    static PIECES: [FrameBytes<'static>; 3] = [
+        FrameBytes::new(&[1]),
+        FrameBytes::new(&[]),
+        FrameBytes::new(&[2, 3]),
+    ];
+
+    /// The cold write of a run, laid out, walked or one slice, into a window of
+    /// every room up to what it needs, writes the bytes the run's own write
+    /// writes and refuses where it refuses; into a counter it counts them.
+    #[test]
+    fn a_cold_run_writes_what_the_runs_own_write_writes() {
+        let writes: [(Write, Write); 3] = [
+            (
+                |w| put_run(w, &FrameRun::new(&PIECES)),
+                |w| FrameRun::new(&PIECES).write_to(w),
+            ),
+            (
+                |w| put_run(w, &FrameRun::walked(&CHUNKS)),
+                |w| FrameRun::walked(&CHUNKS).write_to(w),
+            ),
+            (
+                |w| put_run(w, &FrameBytes::new(&[1, 2, 3])),
+                |w| w.write_bytes(&[1, 2, 3]),
+            ),
+        ];
+        for (cold_write, held_write) in writes {
+            let mut cold = [0u8; 4];
+            let mut held = [0u8; 4];
+            for room in 0..=4 {
+                let mut c = SliceSink::new(&mut cold[..room]);
+                let mut h = SliceSink::new(&mut held[..room]);
+                assert_eq!(cold_write(&mut c), held_write(&mut h), "in {room}");
+                assert_eq!(c.into_written(), h.into_written(), "in {room}");
+            }
+        }
+        let mut counted = CountSink::new();
+        assert_eq!(put_run(&mut counted, &FrameRun::walked(&CHUNKS)), Ok(()));
+        assert_eq!(counted.len(), 3);
     }
 
     /// A cold VLE write, at every width and into a window of every room up to

@@ -13,7 +13,7 @@
 //!   frame a view is read from, or by the sender that fills a codec's parts, as
 //!   a pointer and a count with the lifetime of what they borrow, since a Rust
 //!   slice's layout is not stable; [`FrameRun`]: a byte string a sender lends
-//!   as several such slices.
+//!   as several such slices, laid out or handed by a [`RunWalk`] it walks.
 //! - [`TableType`]: a type and its table, and [`TableLayout`]: a type a frame
 //!   of a lifetime is read into through it, both implemented by generated code
 //!   alone.
@@ -426,28 +426,89 @@ impl<'f> From<&'f str> for FrameText<'f> {
     }
 }
 
-/// A byte string a sender lends as a run of slices in order: a lent pointer
-/// and a count over [`FrameBytes`], `#[repr(C)]` (docs/adr/0171, decision 7,
-/// which docs/adr/0180, D5 carries into the table form). A field whose bytes
-/// lie in more than one place, a get's parameters and the suffix kept apart
-/// from them, is written from where it lies, each slice by one write, with
-/// nothing copied together first.
+/// A run of bytes its sender hands slice by slice, in order, rather than as an
+/// array of slices it lays out: the slices of a chain whose links the sender
+/// walks (docs/adr/0204). A codec asks it for its length, which a length
+/// prefix says, and for its slices, which it writes one write each; it never
+/// asks for an array, so the run puts no bound on how many slices hold it.
+///
+/// It is lent, as `&'a dyn RunWalk` in [`FrameRun::walked`], so nothing is
+/// boxed and no allocator is reached. It is `Sync`, as the bytes a
+/// [`FrameRun`] lends are, so a run lends its walker wherever it lends its
+/// bytes.
+pub trait RunWalk: Sync {
+    /// The bytes of every slice together: what the run's length prefix says.
+    /// It answers the same each time it is asked, and `each` hands that many
+    /// bytes; a write that is handed another count panics, naming the run
+    /// (docs/adr/0204, decision 4).
+    fn len(&self) -> usize;
+
+    /// Whether the run holds no byte.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Hand each slice to `f`, in order, each once. An empty slice adds no
+    /// byte to the run.
+    fn each(&self, f: &mut dyn FnMut(&[u8]));
+}
+
+/// A slice is a run of one.
+impl RunWalk for &[u8] {
+    fn len(&self) -> usize {
+        <[u8]>::len(self)
+    }
+
+    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        f(self);
+    }
+}
+
+/// The bytes a frame or a sender lends are a run of one.
+impl RunWalk for FrameBytes<'_> {
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        f(self.as_slice());
+    }
+}
+
+/// A byte string a sender lends as a run of slices in order, in one of two
+/// forms: laid out, a lent pointer and a count over [`FrameBytes`]
+/// (docs/adr/0171, decision 7, which docs/adr/0180, D5 carries into the table
+/// form), or walked, a [`RunWalk`] the sender lends (docs/adr/0204). A field
+/// whose bytes lie in more than one place, a get's parameters and the suffix
+/// kept apart from them, a payload in a chain of chunks, is written from where
+/// it lies, each slice by one write, with nothing copied together first.
 ///
 /// Its length is the bytes of its slices together, so a `Bounded` of it holds
 /// the field to its bound in bytes, checked once where the run is made. A
 /// decoded frame is one span and is read as [`FrameBytes`]; a run is what a
 /// codec's parts hold, which an encode alone reads ([`super::Form::Run`]).
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
+/// Each reader of a run, its length, its write and its comparison, answers
+/// for both forms, so a codec holds one writer of a run whichever form a
+/// sender lends.
+#[derive(Clone, Copy)]
 pub struct FrameRun<'a> {
-    slices: FrameSlice<'a, FrameBytes<'a>>,
+    form: RunForm<'a>,
+}
+
+/// The two forms of a [`FrameRun`]: what each reader of a run dispatches on.
+#[derive(Clone, Copy)]
+pub(crate) enum RunForm<'a> {
+    /// The slices, laid out in order where the sender holds them.
+    Laid(FrameSlice<'a, FrameBytes<'a>>),
+    /// A walk the sender lends, which hands the slices in order.
+    Walked(&'a dyn RunWalk),
 }
 
 impl<'a> FrameRun<'a> {
     /// The slices `slices`, in order, as one run.
     pub const fn new(slices: &'a [FrameBytes<'a>]) -> Self {
         Self {
-            slices: FrameSlice::new(slices),
+            form: RunForm::Laid(FrameSlice::new(slices)),
         }
     }
 
@@ -462,30 +523,88 @@ impl<'a> FrameRun<'a> {
         Self::new(&[])
     }
 
-    /// The slices, in order.
-    pub fn pieces(&self) -> &'a [FrameBytes<'a>] {
-        self.slices.as_slice()
+    /// The run `walk` hands, slice by slice: no array of its slices is laid
+    /// out, so it may lie in any number of them (docs/adr/0204).
+    pub const fn walked(walk: &'a dyn RunWalk) -> Self {
+        Self {
+            form: RunForm::Walked(walk),
+        }
     }
 
-    /// The bytes of every slice together. A count past `usize::MAX`, which
-    /// only slices of one memory named again and again can make, is
-    /// `usize::MAX`.
+    /// The form the run was made in: what each reader dispatches on.
+    pub(crate) const fn form(&self) -> RunForm<'a> {
+        self.form
+    }
+
+    /// The slices of a run laid out, in order; none for a walked run, whose
+    /// slices are its walker's to hand ([`Self::each`]).
+    pub fn pieces(&self) -> Option<&'a [FrameBytes<'a>]> {
+        match self.form {
+            RunForm::Laid(slices) => Some(slices.as_slice()),
+            RunForm::Walked(_) => None,
+        }
+    }
+
+    /// The bytes of every slice together, in either form: the one length a
+    /// length prefix, a bound and a size are read from. A walked run's is its
+    /// walker's answer; a run laid out counts its slices, and a count past
+    /// `usize::MAX`, which only slices of one memory named again and again
+    /// can make, is `usize::MAX`.
     pub fn len(&self) -> usize {
-        self.pieces()
-            .iter()
-            .fold(0usize, |count, slice| count.saturating_add(slice.len()))
+        match self.form {
+            RunForm::Laid(slices) => slices
+                .as_slice()
+                .iter()
+                .fold(0usize, |count, slice| count.saturating_add(slice.len())),
+            RunForm::Walked(walk) => walk.len(),
+        }
     }
 
     /// Whether the run holds no byte.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Hand each slice to `f`, in order, in either form.
+    pub fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        match self.form {
+            RunForm::Laid(slices) => {
+                for slice in slices.as_slice() {
+                    f(slice.as_slice());
+                }
+            }
+            RunForm::Walked(walk) => walk.each(f),
+        }
+    }
+}
+
+/// A run is a walk of its own slices, so a run lends itself where a walker is
+/// asked for: the one write out of line of a cold body ([`crate::cold::put_run`]).
+impl RunWalk for FrameRun<'_> {
+    fn len(&self) -> usize {
+        FrameRun::len(self)
+    }
+
+    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        FrameRun::each(self, f);
+    }
+}
+
+/// The run of no slice, as a laid out slice's default is.
+impl Default for FrameRun<'_> {
+    fn default() -> Self {
+        Self::empty()
+    }
 }
 
 impl fmt::Debug for FrameRun<'_> {
-    /// The slices, as the list of them prints.
+    /// The slices, as the list of them prints, in either form.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.pieces()).finish()
+        let mut list = f.debug_list();
+        self.each(&mut |slice| {
+            list.entry(&slice);
+        });
+        list.finish()
     }
 }
 

@@ -7725,8 +7725,10 @@ impl<'a> Plan<'a> {
     /// `str` its `Text` holds, in one write; a byte string as the run of slices
     /// its source presents, one write for each slice (docs/adr/0171, decision
     /// 7), which is one write for the one slice a `Bytes` holds. A cold body
-    /// writes each slice through the runtime's write out of line
-    /// (docs/adr/0173 decision 3).
+    /// writes the run through the runtime's write of a run out of line
+    /// (docs/adr/0173 decision 3), which takes the run as the walk of its
+    /// slices, so one copy writes a run laid out and a run its sender walks
+    /// (docs/adr/0204).
     fn bytes_write(&self, field: &CodecField, value: &str) -> Vec<String> {
         match (field.is_string(), self.input.site) {
             (true, ReadSite::Cold) => vec![format!(
@@ -7735,11 +7737,9 @@ impl<'a> Plan<'a> {
             (true, ReadSite::Entry | ReadSite::Hot) => {
                 vec![format!("w.write_bytes({value}.into_inner().as_bytes())?;")]
             }
-            (false, ReadSite::Cold) => vec![
-                format!("for _s in {RUNTIME_CODEC}::ByteRun::slices({value}.inner()) {{"),
-                format!("    {RUNTIME_COLD}::put_slice(w, _s)?;"),
-                "}".to_string(),
-            ],
+            (false, ReadSite::Cold) => {
+                vec![format!("{RUNTIME_COLD}::put_run(w, {value}.inner())?;")]
+            }
             (false, ReadSite::Entry | ReadSite::Hot) => vec![format!("{value}.write_to(w)?;")],
         }
     }
