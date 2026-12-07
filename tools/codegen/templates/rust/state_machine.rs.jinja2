@@ -525,22 +525,64 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
         &mut self,
         link: ::sce_rust_runtime::portable::SlotIndex,
         received: &{{ kind.received }},
-        header: &{{ kind.framer }},
+        {{ kind.header }}: &{{ kind.framer }},
     ) {
+{% if kind.lends %}
+        {# docs/adr/0124, as amended 2026-12-07: a record that holds a text or a
+           byte string is lent in its borrowed form, each of them a slice of the
+           slot the frame was decoded in, for the one call that processes the
+           event. #}
+        match received {
+{% for row in kind.rows %}{% if row.lent %}
+            {{ kind.received }}::{{ row.received }}({{ row.value }}) => {
+                let event_data = {{ machine_name }}EventData::{{ row.variant }}({{ row.lent }} {
+{% for f in row.lent_fields %}
+                    {{ f.id }}: {{ f.made }},
+{% endfor %}
+                });
+{% if link_coupling.wire %}
+                self.process_event_with_wire({{ machine_name }}Event::{{ row.variant }}, event_data, &event_data.row_wire());
+{% else %}
+                self.process_event_with({{ machine_name }}Event::{{ row.variant }}, event_data);
+{% endif %}
+            }
+{% endif %}{% endfor %}
+{% if kind.owns %}
+            _ => {
+{% if kind.fallible %}
+                let ::core::option::Option::Some((event, payload)) =
+                    {{ machine_name }}Payload::received_{{ kind.method }}(link, received, {{ kind.header }})
+                else {
+                    return;
+                };
+{% else %}
+                let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}(link, received, {{ kind.header }});
+{% endif %}
+{% if link_coupling.wire %}
+                let event_data = payload.data();
+                self.process_event_with_wire(event, event_data, &event_data.row_wire());
+{% else %}
+                self.process_event_with(event, payload.data());
+{% endif %}
+            }
+{% endif %}
+        }
+{% else %}
 {% if kind.fallible %}
         let ::core::option::Option::Some((event, payload)) =
-            {{ machine_name }}Payload::received_{{ kind.method }}(link, received, header)
+            {{ machine_name }}Payload::received_{{ kind.method }}(link, received, {{ kind.header }})
         else {
             return;
         };
 {% else %}
-        let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}(link, received, header);
+        let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}(link, received, {{ kind.header }});
 {% endif %}
 {% if link_coupling.wire %}
         let event_data = payload.data();
         self.process_event_with_wire(event, event_data, &event_data.row_wire());
 {% else %}
         self.process_event_with(event, payload.data());
+{% endif %}
 {% endif %}
     }
 {% endfor %}
@@ -3062,13 +3104,13 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     fn link_row(
         event_data: Self::EventData<'_>,
     ) -> ::core::option::Option<(usize, ::sce_rust_runtime::portable::SlotIndex)> {
-        let (kind, link) = match event_data {
-{% for kind in link_coupling.kinds %}{% for row in kind.rows %}            {{ machine_name }}EventData::{{ row.variant }}(row) => ({{ kind.index }}, &row.link),
+        let (kind, slot, generation) = match event_data {
+{% for kind in link_coupling.kinds %}{% for row in kind.rows %}            {{ machine_name }}EventData::{{ row.variant }}(row) => ({{ kind.index }}, row.link.slot, row.link.generation),
 {% endfor %}{% endfor %}            _ => return ::core::option::Option::None,
         };
         ::core::option::Option::Some((
             kind,
-            ::sce_rust_runtime::portable::SlotIndex::new(link.slot, link.generation),
+            ::sce_rust_runtime::portable::SlotIndex::new(slot, generation),
         ))
     }
 {% endif %}

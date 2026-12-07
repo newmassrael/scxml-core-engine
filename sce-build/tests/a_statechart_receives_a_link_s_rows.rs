@@ -414,7 +414,11 @@ fn templates() -> PathBuf {
 
 /// The committed document, as the Rust lane writes it.
 fn rust_machine() -> String {
-    let mut m = sessions();
+    rust_of(sessions())
+}
+
+/// The statechart `m`, as the Rust lane writes it.
+fn rust_of(mut m: SCXMLModel) -> String {
     sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
         .expect("nothing of the host's own is declared");
     sce_build::generator::generate(
@@ -475,7 +479,7 @@ fn the_rust_machine_receives_each_row_s_event_through_its_coupling() {
         "self.process_event_with(event, payload.data());",
         "::sce_rust_runtime::InboxInput::external_typed(event, payload);",
         "fn link_row(",
-        "LinkEventsSessionsEventData::SessionItem(row) => (0, &row.link),",
+        "LinkEventsSessionsEventData::SessionItem(row) => (0, row.link.slot, row.link.generation),",
     ] {
         assert!(rust.contains(written), "the Rust machine writes {written}");
     }
@@ -486,5 +490,43 @@ fn the_rust_machine_receives_each_row_s_event_through_its_coupling() {
     assert!(
         !rust.contains("fn row_wire("),
         "a machine whose readers read the typed data alone writes no wire"
+    );
+}
+
+/// docs/adr/0124, as amended 2026-12-07: the record of a row that holds a text
+/// and a byte string is read through its borrowed form, whose text and byte
+/// string borrow for `'e`, the turn the drive lends it for. The drive makes it
+/// of the slices the codec decoded in the slot, copying neither; a post makes
+/// the owned record, which reads itself as the form. The committed document is
+/// `tests/forge/conformance/link_events/link_events_notes.scxml`.
+#[test]
+fn a_row_s_text_and_byte_string_are_lent_borrowed_from_the_slot() {
+    let path = fixtures().join("link_events_notes.scxml");
+    let notes = SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error));
+    let rust = rust_of(notes);
+    for written in [
+        "pub struct LinkEventsNotesNotedNoteRef<'e> {",
+        "pub name: &'e str,",
+        "pub tag: &'e [u8],",
+        "NotedNote(LinkEventsNotesNotedNoteRef<'e>),",
+        "pub fn data(&self) -> LinkEventsNotesNotedNoteRef<'_> {",
+        "name: &self.name,",
+        "tag: &self.tag,",
+        "let event_data = LinkEventsNotesEventData::NotedNote(LinkEventsNotesNotedNoteRef {",
+        "name: &value.name[..],",
+        "tag: &value.tag[..],",
+        "self.process_event_with(LinkEventsNotesEvent::NotedNote, event_data);",
+        "name: ::sce_rust_runtime::portable::SceString::from_text(&value.name[..]).ok()?,",
+        "::sce_rust_runtime::InboxInput::external_typed(event, payload);",
+    ] {
+        assert!(rust.contains(written), "the Rust machine writes {written}");
+    }
+    assert_eq!(
+        rust.matches("LinkEventsNotesPayload::received_noted(")
+            .count(),
+        1,
+        "every row of the link is lent in its borrowed form, so only a post makes the owned record"
     );
 }

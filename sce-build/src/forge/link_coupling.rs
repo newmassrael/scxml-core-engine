@@ -43,7 +43,14 @@ pub struct RustCouplingRow {
     /// The name the value is bound by, `_` where no field of the record is
     /// made of it.
     pub value: &'static str,
+    /// The owned record, as a post makes it.
     pub fields: Vec<RustCouplingField>,
+    /// The borrowed form of the record ([`lent_row`]) the drive lends, empty
+    /// for a row whose record holds no text or byte string, which the drive
+    /// lends as the owned record it makes.
+    pub lent: String,
+    /// The borrowed form's members, made of what the pump handed on.
+    pub lent_fields: Vec<RustCouplingField>,
 }
 
 /// One link the machine imports whose rows raise events, as the coupling
@@ -68,6 +75,10 @@ pub struct RustCouplingKind {
     /// a byte string or a list of it, held to the bound the codec's decode
     /// holds it to, which the decode therefore refuses first.
     pub fallible: bool,
+    /// Whether a row of it is lent in its borrowed form under the drive.
+    pub lends: bool,
+    /// Whether a row of it is lent as the owned record the coupling makes.
+    pub owns: bool,
     pub rows: Vec<RustCouplingRow>,
 }
 
@@ -159,14 +170,47 @@ pub fn rust_coupling(
                     made: made.text,
                 });
             }
+            // A record that holds a text or a byte string is lent in its
+            // borrowed form, each member made of what the pump handed on in
+            // place.
+            let (lent, lent_fields) = match lent_row(model, machine, event) {
+                None => (String::new(), Vec::new()),
+                Some(members) => {
+                    if let Err(why) = members {
+                        return Err(unmade(format!("the record {alias}: {why}")));
+                    }
+                    let mut lent_fields = Vec::with_capacity(record.fields.len());
+                    for (id, ty) in &record.fields {
+                        let place = match id.as_str() {
+                            LINK_FIELD | HEADER_FIELD => id.clone(),
+                            _ => format!("value.{id}"),
+                        };
+                        let made = lent_made(ty, &place, model, &spelling).map_err(|why| {
+                            unmade(format!("the field '{id}' of the record {alias}: {why}"))
+                        })?;
+                        lent_fields.push(RustCouplingField {
+                            id: id.clone(),
+                            made,
+                        });
+                    }
+                    (
+                        crate::forge::generator::rust_data_struct(machine, event),
+                        lent_fields,
+                    )
+                }
+            };
             rows.push(RustCouplingRow {
                 received: crate::filters::to_pascal_case(event.clone()),
                 variant: crate::filters::to_event_variant(event.clone()),
                 payload: crate::forge::generator::rust_payload_struct(machine, event),
                 value: if value_read { "value" } else { "_" },
                 fields,
+                lent,
+                lent_fields,
             });
         }
+        let lends = rows.iter().any(|row| !row.lent.is_empty());
+        let owns = rows.iter().any(|row| row.lent.is_empty());
         kinds.push(RustCouplingKind {
             index,
             alias: kind.alias.clone(),
@@ -175,6 +219,8 @@ pub fn rust_coupling(
             framer: sibling(&kind.framer),
             header: if header_held { HEADER_FIELD } else { "_header" },
             fallible,
+            lends,
+            owns,
             rows,
         });
     }
@@ -206,8 +252,8 @@ fn made(
             fallible: false,
         },
         // A text and a byte string are copied into the record's own, of the
-        // bound the codec states: the record a row's event carries is the owned
-        // one the typed channel holds.
+        // bound the codec states: the record a post queues owns its data, as
+        // every queued event's does.
         ValueType::Text { .. } => Made {
             text: format!("{PORTABLE}::SceString::from_text(&{place}[..]).ok()?"),
             fallible: true,
@@ -285,9 +331,201 @@ fn made(
     })
 }
 
+/// One member of the borrowed form of the record a row's event carries
+/// (docs/adr/0124, as amended 2026-12-07): its type, which borrows for `'e`
+/// where it is a text or a byte string, and the owned record's reading of its
+/// own member as it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LentMember {
+    pub id: String,
+    pub ty: String,
+    pub read: String,
+}
+
+/// The members of the borrowed form of the record `event` carries on the Rust
+/// machine `machine`, where a row of a link the machine imports raises `event`
+/// and the record holds a text or a byte string: the form every reader of the
+/// event's data reads it through, lent by the drive in place of the slot the
+/// frame was decoded in, and read of the owned record a post queues
+/// (docs/adr/0124, as amended 2026-12-07). `None` for an event no row raises,
+/// and for a record that holds no text or byte string, which is lent as the
+/// owned record by reference: its every value is copied as it is read, and
+/// there is nothing of the slot to borrow. `Err` names a member the borrowed
+/// form does not hold yet: a list, a union, and a record that holds a text or
+/// a byte string of its own.
+pub(crate) fn lent_row(
+    model: &SCXMLModel,
+    machine: &str,
+    event: &str,
+) -> Option<Result<Vec<LentMember>, String>> {
+    if !model
+        .link_kinds
+        .iter()
+        .any(|kind| kind.rows.iter().any(|row| row == event))
+    {
+        return None;
+    }
+    let record = model.imported_type_scope.records.get(&row_alias(event))?;
+    if !record
+        .fields
+        .iter()
+        .any(|(_, ty)| holds_a_buffer(ty, model))
+    {
+        return None;
+    }
+    let spelling = RustComposed {
+        machine,
+        carrier: RustCarrier::Json,
+    };
+    Some(
+        record
+            .fields
+            .iter()
+            .map(|(id, ty)| lent_member(id, ty, model, &spelling))
+            .collect(),
+    )
+}
+
+/// Whether a value of `ty` holds a text or a byte string at any depth.
+fn holds_a_buffer(ty: &ValueType, model: &SCXMLModel) -> bool {
+    match ty {
+        ValueType::Text { .. } | ValueType::Bytes { .. } => true,
+        ValueType::Optional { elem } | ValueType::List { elem, .. } => holds_a_buffer(elem, model),
+        ValueType::Record { alias } => {
+            model
+                .imported_type_scope
+                .records
+                .get(alias)
+                .is_some_and(|record| {
+                    record
+                        .fields
+                        .iter()
+                        .any(|(_, field)| holds_a_buffer(field, model))
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Whether `scalar` is a number or a truth value, which every form holds by
+/// copy.
+fn copied_scalar(scalar: &SceType) -> bool {
+    !matches!(scalar, SceType::String | SceType::Bytes | SceType::Enum(_))
+}
+
+/// Whether the record `alias` is plain data, each field a number or a truth
+/// value or an optional one, which the machine holds in a type that is `Copy`
+/// and every form holds by copy.
+fn plain_record(alias: &str, model: &SCXMLModel) -> bool {
+    model
+        .imported_type_scope
+        .records
+        .get(alias)
+        .is_some_and(|record| {
+            record.fields.iter().all(|(_, field)| match field {
+                ValueType::Scalar(scalar) => copied_scalar(scalar),
+                ValueType::Optional { elem } => {
+                    matches!(&**elem, ValueType::Scalar(scalar) if copied_scalar(scalar))
+                }
+                _ => false,
+            })
+        })
+}
+
+/// The member `id` of `ty` of a borrowed form ([`lent_row`]).
+fn lent_member(
+    id: &str,
+    ty: &ValueType,
+    model: &SCXMLModel,
+    spelling: &RustComposed<'_>,
+) -> Result<LentMember, String> {
+    let member = |ty: String, read: String| LentMember {
+        id: id.to_string(),
+        ty,
+        read,
+    };
+    let unheld = |ty: &ValueType| {
+        format!(
+            "the field '{id}' is of the type {ty}, which the borrowed form of a row's record \
+             does not hold yet"
+        )
+    };
+    // The owned text and byte string deref to the slices the form holds.
+    let borrowed = |ty: &ValueType| match ty {
+        ValueType::Text { .. } => Some("&'e str"),
+        ValueType::Bytes { .. } => Some("&'e [u8]"),
+        _ => None,
+    };
+    let copied = |ty: &ValueType| match ty {
+        ValueType::Scalar(scalar) if copied_scalar(scalar) => {
+            Some(crate::forge::generator::rust_type(scalar).to_string())
+        }
+        ValueType::Record { alias } if plain_record(alias, model) => {
+            Some(spelling.record_type(alias))
+        }
+        _ => None,
+    };
+    if let Some(slice) = borrowed(ty) {
+        return Ok(member(slice.to_string(), format!("&self.{id}")));
+    }
+    if let Some(held) = copied(ty) {
+        return Ok(member(held, format!("self.{id}")));
+    }
+    let ValueType::Optional { elem } = ty else {
+        return Err(unheld(ty));
+    };
+    if let Some(slice) = borrowed(elem) {
+        return Ok(member(
+            format!("::core::option::Option<{slice}>"),
+            format!("self.{id}.as_deref()"),
+        ));
+    }
+    match copied(elem) {
+        Some(held) => Ok(member(
+            format!("::core::option::Option<{held}>"),
+            format!("self.{id}"),
+        )),
+        None => Err(unheld(ty)),
+    }
+}
+
+/// The member of a borrowed form ([`lent_row`]) of `ty` made of the link's
+/// value at `place`: a text and a byte string, present or optional, borrowed
+/// as the slice the codec decoded in place, and every other value copied as
+/// the owned record makes it ([`made`]), which for a value the form holds
+/// cannot fail.
+fn lent_made(
+    ty: &ValueType,
+    place: &str,
+    model: &SCXMLModel,
+    spelling: &RustComposed<'_>,
+) -> Result<String, String> {
+    match ty {
+        ValueType::Text { .. } | ValueType::Bytes { .. } => return Ok(format!("&{place}[..]")),
+        ValueType::Optional { elem }
+            if matches!(**elem, ValueType::Text { .. } | ValueType::Bytes { .. }) =>
+        {
+            return Ok(format!(
+                "{place}.as_option().map(|sce_present0| &sce_present0[..])"
+            ))
+        }
+        _ => {}
+    }
+    let made = made(ty, place, false, 0, model, spelling)?;
+    if made.fallible {
+        return Err(format!(
+            "it is of the type {ty}, which the borrowed form of a row's record does not hold yet"
+        ));
+    }
+    Ok(made.text)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{made, RustCarrier, RustComposed, SCXMLModel, SceType, ValueType};
+    use super::{
+        lent_made, lent_member, made, LentMember, RustCarrier, RustComposed, SCXMLModel, SceType,
+        ValueType,
+    };
     use crate::forge::value_type::Bound;
 
     /// The expression that makes the machine's value of `ty` of the link's
@@ -400,6 +638,87 @@ mod tests {
         assert!(
             refused.contains("which a link's record view does not hold"),
             "{refused}"
+        );
+    }
+
+    fn spelling() -> RustComposed<'static> {
+        RustComposed {
+            machine: "M",
+            carrier: RustCarrier::Json,
+        }
+    }
+
+    #[test]
+    fn a_lent_text_and_byte_string_are_the_codec_s_slices_and_never_copied() {
+        let lent = |ty: &ValueType| {
+            lent_made(ty, "value.f", &SCXMLModel::default(), &spelling())
+                .unwrap_or_else(|why| panic!("the member is made: {why}"))
+        };
+        assert_eq!(lent(&text()), "&value.f[..]");
+        assert_eq!(
+            lent(&ValueType::Bytes { max: Bound::of(4) }),
+            "&value.f[..]"
+        );
+        assert_eq!(
+            lent(&ValueType::Optional {
+                elem: Box::new(text())
+            }),
+            "value.f.as_option().map(|sce_present0| &sce_present0[..])"
+        );
+        assert_eq!(lent(&ValueType::Scalar(SceType::Uint8)), "value.f");
+    }
+
+    #[test]
+    fn a_list_has_no_borrowed_form_yet() {
+        let list = ValueType::List {
+            elem: Box::new(ValueType::Scalar(SceType::Uint8)),
+            max: Bound::of(4),
+        };
+        let refused = lent_made(&list, "value.f", &SCXMLModel::default(), &spelling())
+            .expect_err("a list is copied, which the borrowed form does not do");
+        assert!(
+            refused.contains("which the borrowed form of a row's record does not hold yet"),
+            "{refused}"
+        );
+        let refused = lent_member("f", &list, &SCXMLModel::default(), &spelling())
+            .expect_err("the form holds no list");
+        assert!(
+            refused.starts_with("the field 'f' is of the type"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn the_borrowed_form_borrows_a_text_for_the_turn_and_copies_a_number() {
+        let member = |ty: &ValueType| {
+            lent_member("f", ty, &SCXMLModel::default(), &spelling())
+                .unwrap_or_else(|why| panic!("the member is held: {why}"))
+        };
+        assert_eq!(
+            member(&text()),
+            LentMember {
+                id: "f".to_string(),
+                ty: "&'e str".to_string(),
+                read: "&self.f".to_string(),
+            }
+        );
+        assert_eq!(
+            member(&ValueType::Optional {
+                elem: Box::new(ValueType::Bytes { max: Bound::of(4) })
+            }),
+            LentMember {
+                id: "f".to_string(),
+                ty: "::core::option::Option<&'e [u8]>".to_string(),
+                read: "self.f.as_deref()".to_string(),
+            }
+        );
+        assert_eq!(
+            member(&ValueType::Scalar(SceType::Uint16)),
+            LentMember {
+                id: "f".to_string(),
+                ty: "u16".to_string(),
+                read: "self.f".to_string(),
+            }
         );
     }
 }

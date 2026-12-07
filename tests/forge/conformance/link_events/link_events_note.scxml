@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The body of a note (docs/adr/0111, D1): a name of at most eight bytes, its
+  length first, then a tag of the bytes that are left, at most four. The row
+  of link_events_noted.scxml decodes a note behind the framer's bytes, and its
+  event carries both as the text and the byte string of its record.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="link_events_note">
+  <datamodel>
+    <sce:field id="name_len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="name" sce:type="string" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="name_len" sce:max-size="8"/>
+    <sce:field id="tag" sce:type="bytes" sce:byte="2" sce:bit-size="tail" sce:max-size="4"/>
+  </datamodel>
+</scxml>

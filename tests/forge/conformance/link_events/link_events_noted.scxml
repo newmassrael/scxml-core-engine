@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A link whose row carries a text and a byte string (docs/adr/0111, D1): behind
+  the three bytes of link_events_frame.scxml, every frame carries a note of
+  link_events_note.scxml. A machine imports the link (link_events_notes.scxml)
+  and reads the note's name and tag where the pump decoded them.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_noted" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:import as="link_events_note" src="link_events_note.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="noted.note" decode="link_events_note"/>
+  </sce:events>
+</scxml>

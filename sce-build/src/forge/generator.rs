@@ -6733,7 +6733,25 @@ pub fn build_rust_event_payload(
                 &rust_data_struct(machine_name, event),
                 &struct_name,
             ),
-            None => rust_composed_payload(model, machine_name, event, static_enums),
+            // docs/adr/0124, as amended 2026-12-07: a link's row whose record
+            // holds a text or a byte string is read through its borrowed form,
+            // which the drive lends in place of the slot the frame was decoded
+            // in. A record the form does not hold is refused where the
+            // coupling is written ([`crate::forge::link_coupling::rust_coupling`]).
+            None => {
+                let mut parts = rust_composed_payload(model, machine_name, event, static_enums);
+                if let Some(Ok(members)) =
+                    crate::forge::link_coupling::lent_row(model, machine_name, event)
+                {
+                    parts.read = rust_lent_row_read(
+                        event,
+                        &rust_data_struct(machine_name, event),
+                        &struct_name,
+                        &members,
+                    );
+                }
+                parts
+            }
         };
         // The inject seam fills both carriers under std: the typed payload a
         // native guard reads, and the `data` wire the script engine binds
@@ -7095,6 +7113,8 @@ enum RustRead {
     /// declares with the payload struct's `data`: a text and a byte string
     /// borrowed, every other value by copy. The parts take the lifetime `'e`
     /// exactly when they `borrows`, as a codec's parts do (docs/adr/0058).
+    /// The record of a link's row that holds a text or a byte string is read
+    /// through its borrowed form the same way ([`rust_lent_row_read`]).
     Parts {
         name: String,
         def: String,
@@ -7260,6 +7280,44 @@ fn rust_entry_data_field(l: &LangCtx, f: &EntryField) -> (String, String) {
         ),
         (EntryType::Scalar(_), true) => (present, format!("&self.{}", f.id)),
         (EntryType::Scalar(_), false) => (present, format!("self.{}", f.id)),
+    }
+}
+
+/// How a reader reads the data of `event`, raised by a link's row whose record
+/// holds a text or a byte string (docs/adr/0124, as amended 2026-12-07): through
+/// `name`, the record's borrowed form, of `members`
+/// ([`crate::forge::link_coupling::lent_row`]), each text and byte string a
+/// slice of what lends the record and every other value a copy. The drive lends
+/// the form made of the slot the instance decoded the frame in; the payload
+/// `struct_name` a post queues reads itself as it.
+fn rust_lent_row_read(
+    event: &str,
+    name: &str,
+    struct_name: &str,
+    members: &[crate::forge::link_coupling::LentMember],
+) -> RustRead {
+    let lines: String = members
+        .iter()
+        .map(|member| format!("    pub {}: {},\n", member.id, member.ty))
+        .collect();
+    let reads: String = members
+        .iter()
+        .map(|member| format!("            {}: {},\n", member.id, member.read))
+        .collect();
+    let def = format!(
+        "/// The data of `{event}` as every reader reads it (docs/adr/0124, as amended \
+2026-12-07): the record a row of a link raises it with, each text and byte string \
+borrowed from what lends it, the slot the frame was decoded in under the drive or the \
+payload a queue holds. A value a machine keeps is copied where it is assigned.\n\
+#[derive(Clone, Copy, Debug)]\npub struct {name}<'e> {{\n{lines}}}\n\n\
+impl {struct_name} {{\n    \
+/// This payload, read as `{name}` (docs/adr/0124).\n    \
+pub fn data(&self) -> {name}<'_> {{\n        {name} {{\n{reads}        }}\n    }}\n}}\n\n"
+    );
+    RustRead::Parts {
+        name: name.to_string(),
+        def,
+        borrows: true,
     }
 }
 

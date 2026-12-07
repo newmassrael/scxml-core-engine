@@ -666,6 +666,8 @@ fn main() {
             "link_events_batch",
             "link_events_greeting",
             "link_events_session",
+            "link_events_note",
+            "link_events_noted",
             "stream_header_frame",
             "stream_header_message",
             "link_events_stream",
@@ -756,6 +758,18 @@ fn main() {
     // into the engine's inbox.
     generate_statechart_module(
         "link_events_sessions",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
+
+    // Step 15: a machine whose link's row carries a text and a byte string
+    // (docs/adr/0124, as amended 2026-12-07). `link_events_notes` imports the
+    // link `link_events_noted` of Step 9 and reads each note in its borrowed
+    // form, the name and the tag slices of the slot the pump decoded the frame
+    // in; `forge_link_events.rs` holds what it keeps of them past the slot.
+    generate_statechart_module(
+        "link_events_notes",
         &link_fixtures,
         &rust_templates,
         &out_dir,
