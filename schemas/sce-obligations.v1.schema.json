@@ -1,0 +1,314 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-obligations.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE obligation manifest (wire schema v1)",
+  "description": "What a set of documents must be shown to hold at a build's limits, one record per obligation, derived by the generator with no input from the author (docs/adr/0169, D5, and its amendment of 2026-12-07): written by `sce-codegen --error-format=json formal obligations` on stdout as one line, from sce-build/src/formal/obligations.rs. Each obligation has a name a person reads, stable while the document keeps the node, a statement in one canonical form, the dischargers that take it in the order tried, the inputs it reads by their digests, and a key, the sha256 of everything its discharge is a function of (docs/adr/0169, D6). The kinds of obligation the generator does not derive yet are listed in `underived`. The manifest is a build output and is never committed (docs/adr/0097). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "manifest",
+    "v",
+    "generator",
+    "limits",
+    "documents",
+    "obligations",
+    "underived"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "manifest": {
+      "const": "sce-obligations"
+    },
+    "v": {
+      "const": 1
+    },
+    "generator": {
+      "description": "Digest of the sources of the generator that derived the manifest, the value `sce-codegen --version` reports in parentheses, or `unavailable` on a build that could not read its sources.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{64}|unavailable)$"
+    },
+    "limits": {
+      "description": "The limits the obligations are derived at, each an input of every key.",
+      "type": "object",
+      "required": [
+        "outside",
+        "features",
+        "queue_slots",
+        "delayed_slots"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "outside": {
+          "description": "The events the environment may give beside those a document writes (`--outside`).",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "features": {
+          "description": "The features that select the variant read (`--features`), or null where none was selected.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "queue_slots": {
+          "description": "The slots the external queue is held in (`--queue-slots`), or null for as many as its capacity.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "delayed_slots": {
+          "description": "The slots the delayed sends are held in (`--delayed-slots`), or null for as many as their capacity.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "document",
+          "kind",
+          "source_hash"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The document, by the path it was given as.",
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "description": "The `sce:kind` it was read as.",
+            "type": "string",
+            "minLength": 1
+          },
+          "source_hash": {
+            "description": "The digest of the document's input closure (docs/adr/0094).",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "model": {
+            "description": "The flat module a statechart's inductive obligations are stated of; absent for a document of another kind.",
+            "type": "object",
+            "required": [
+              "module",
+              "flat_module",
+              "flat_sha256",
+              "assumptions_sha256",
+              "semantics_sha256",
+              "invariant",
+              "actions"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "module": {
+                "type": "string",
+                "minLength": 1
+              },
+              "flat_module": {
+                "type": "string",
+                "minLength": 1
+              },
+              "flat_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "assumptions_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "semantics_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "types": {
+                "description": "The operator a step starts from, which gives every variable a value of its type.",
+                "type": "string",
+                "minLength": 1
+              },
+              "invariant": {
+                "description": "The conjuncts of `Inv`, which the statement of every step assumes: every candidate invariant of the flat module (docs/adr/0156, D9).",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "actions": {
+                "description": "The actions of the flat module's `Next`, with the sets their parameters range over.",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "params": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "set"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "set": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "obligations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "document",
+          "node",
+          "statement",
+          "dischargers",
+          "inputs",
+          "key"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "`<kind>:<document>:<node>:<invariant>:<case>`, the case `initial` or an action of `Next`: stable while the document keeps the node.",
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "description": "The kind of obligation. The only kind derived is a statechart's inductive obligations (docs/adr/0169, D2).",
+            "enum": [
+              "inductive"
+            ]
+          },
+          "document": {
+            "type": "string",
+            "minLength": 1
+          },
+          "node": {
+            "description": "The path of the node the obligation is of; `/scxml` for one of the whole machine.",
+            "type": "string",
+            "pattern": "^/"
+          },
+          "statement": {
+            "description": "The obligation in the canonical form of its kind: `Init => C`, or `AnyState /\\ Inv /\\ A => C'` with each parameter of the action quantified over its set.",
+            "type": "string",
+            "minLength": 1
+          },
+          "dischargers": {
+            "description": "The dischargers that take it, in the order tried.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "apalache",
+                "tlc"
+              ]
+            }
+          },
+          "inputs": {
+            "description": "What the obligation reads, each by its sha256: the document's source hash, the flat module's text, the text of the module of its assumptions, and the semantics it extends.",
+            "type": "object",
+            "required": [
+              "document",
+              "model",
+              "assumptions",
+              "semantics"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "document": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "model": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "assumptions": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "semantics": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          },
+          "key": {
+            "description": "The sha256 of everything the obligation's discharge is a function of, each input named and length-prefixed after the discharge store's domain and the obligation's kind: the statement, the invariant, the types, the flat module, its assumptions, the constants of its configuration, the semantics, the limits and the pinned archives of Apalache, TLC and Java.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "underived": {
+      "description": "The kinds of obligation docs/adr/0169 names that the generator does not derive yet, each with the decision that names it and why it is not derived.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "decision",
+          "why"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decision": {
+            "type": "string",
+            "pattern": "^ADR [0-9]{4} D[0-9]+(\\.[0-9]+)?$"
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

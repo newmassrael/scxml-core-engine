@@ -2428,6 +2428,14 @@ name = "formal_judge"
 path = "tests/formal_judge.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen formal obligations` and `model --houdini` on a
+# statechart and holds the manifest to its schema, so it carries the `cli`
+# gate.
+[[test]]
+name = "a_statechart_lists_its_obligations"
+path = "tests/a_statechart_lists_its_obligations.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen generate --timings` and compares its files with a run's
 # that did not ask.
 [[test]]

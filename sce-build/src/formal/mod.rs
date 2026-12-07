@@ -3,8 +3,8 @@
 //
 //! The formal judges of ADR 0115, as one command of the code generator
 //! (docs/adr/0146): `sce-codegen formal models`, `theorems`, `proofs`,
-//! `traces`, `properties`, `paths`, `schedules`, `toolchain` and `install`,
-//! run by any
+//! `traces`, `properties`, `paths`, `schedules`, `obligations`,
+//! `toolchain` and `install`, run by any
 //! repository on a manifest or the documents it is given, this one included.
 //!
 //! - [`toolchain`]: the tools the judges run, pinned by the judge and compiled
@@ -93,6 +93,9 @@
 //!   report names it.
 //! - [`discharge`]: the discharge cache of ADR 0169, D6: what a discharger
 //!   concluded, kept under the digest of its inputs (ADR 0179, D5).
+//! - [`obligations`]: the obligations the generator derives of a set of
+//!   documents, each by its name, its statement, its dischargers, its inputs
+//!   and its key: `sce-codegen formal obligations` (ADR 0169, D5).
 //! - [`error`]: the `formal/*` diagnostics a judge leaves through
 //!   (`SCE_ERROR_CONTRACT.md` §6).
 
@@ -111,6 +114,7 @@ pub mod inductive;
 pub mod isolation;
 pub mod kani;
 pub mod models;
+pub mod obligations;
 pub mod observed;
 pub mod outside;
 pub mod paths;

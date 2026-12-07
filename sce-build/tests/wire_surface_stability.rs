@@ -71,6 +71,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-sim-schedule.v1.schema.json",
     "schemas/sce-formal-paths.v1.schema.json",
     "schemas/sce-discharge-record.v1.schema.json",
+    "schemas/sce-obligations.v1.schema.json",
 ];
 
 const XSD_SURFACES: &[&str] = &["schemas/sce-forge.xsd", "schemas/sce-forge-ext.xsd"];
@@ -382,6 +383,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "a_record_validates_against_the_wire_schema",
         "sce-build/src/formal/discharge.rs",
     ),
+    (
+        "schemas/sce-obligations.v1.schema.json",
+        "a_manifest_validates_against_the_wire_schema",
+        "sce-build/src/formal/obligations.rs",
+    ),
 ];
 
 /// Negative-case coverage: `(surface, test fn, file declaring it)`.
@@ -561,6 +567,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-discharge-record.v1.schema.json",
         "the_record_schema_rejects_what_the_store_does_not_write",
         "sce-build/src/formal/discharge.rs",
+    ),
+    (
+        "schemas/sce-obligations.v1.schema.json",
+        "the_obligations_schema_rejects_what_the_generator_does_not_write",
+        "sce-build/src/formal/obligations.rs",
     ),
 ];
 
