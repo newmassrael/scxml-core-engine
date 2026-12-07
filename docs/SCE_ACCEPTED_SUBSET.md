@@ -7079,6 +7079,25 @@ element (`generate/unsupported-feature`), until its own step. A list of texts he
 at a key of a map is not held yet. `scenarios/static_list_text.json` holds this on
 the Interpreter, Rust and C11.
 
+**A list of records that hold a list** (docs/adr/0108, D13 item 1).
+`sce:type="list<record:Row>[2]"` whose schema `Row` holds a list or a record, at
+any depth and with no map, holds each element as the machine's own record, the type
+a record variable of `Row` is held in (above) and a map holds at a key (D12 rule 9).
+`<sce:append target="rows" expr="row"/>` takes a record by its name, as a list of
+records of one entry does, and the list holds a copy of it as it stands then, so a
+later write of `row` leaves the element as it was; `<sce:clear>` empties the list.
+An element is read through its index, `rows[i].id`, `len(rows[i].locators)` and
+`rows[i].locators[j]`, each index outside its list a failure, and the item of a
+`<foreach>` over the list is a closed record of `Row` whose list is read as
+`len(r.locators)`. A saved state writes the list as the array of its records'
+objects. The Interpreter holds
+it in an array of plain objects, Rust in the `BoundedList` of the machine's record
+and C11 in the machine's list layout over its record
+(`<machine>_record_row_list_2_t`, whose reader answers it by value); every other
+generated lane refuses the variable by name (`generate/unsupported-feature`,
+naming D13). `scenarios/static_record_list_rows.json` holds this on the
+Interpreter, Rust and C11, and the C++ suite lists it as not yet lowered.
+
 **Iterating a list.** `<foreach array="picked" item="v" index="i">`
 (W3C SCXML 4.6) walks a list variable: `array` names one the machine
 declares, `item` is each element typed as the list's element, and `index`,

@@ -2029,6 +2029,7 @@ mod tests {
                 map_values: true,
                 map_orders: false,
                 text_lists: true,
+                record_lists: true,
             }
         );
     }

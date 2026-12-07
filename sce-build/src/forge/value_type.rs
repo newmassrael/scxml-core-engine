@@ -3046,6 +3046,11 @@ pub const MAP_LANDING: &str = "docs/adr/0108, D10";
 /// a write through a nested place, lane by lane (docs/adr/0108, D12).
 pub const MAP_VALUE_LANDING: &str = "docs/adr/0108, D12";
 
+/// The record a refusal of a list whose element is a record that holds a list,
+/// and of a record that holds a map, names: the section that holds each in the
+/// machine's own record, lane by lane (docs/adr/0108, D13).
+pub const HELD_RECORD_LANDING: &str = "docs/adr/0108, D13";
+
 /// The record a refusal of a call that lends an algorithm a map names: the
 /// step that lowers a map slot, an `inout` one and the statement that calls
 /// it (docs/adr/0108, D6 items 1, 2 and 4).

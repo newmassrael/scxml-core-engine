@@ -358,6 +358,7 @@ scenarios! {
     "static_record_list" => static_record_list_sm::{StaticRecordListPolicy, StaticRecordListPersist};
     "static_record_list_fields" => static_record_list_fields_sm::{StaticRecordListFieldsPolicy, StaticRecordListFieldsPersist};
     "static_record_list_index" => static_record_list_index_sm::{StaticRecordListIndexPolicy, StaticRecordListIndexPersist};
+    "static_record_list_rows" => static_record_list_rows_sm::{StaticRecordListRowsPolicy, StaticRecordListRowsPersist};
     "static_record_real" => static_record_real_sm::{StaticRecordRealPolicy, StaticRecordRealPersist};
     "static_record_real32" => static_record_real32_sm::{StaticRecordReal32Policy, StaticRecordReal32Persist};
     "static_record_string" => static_record_string_sm::{StaticRecordStringPolicy, StaticRecordStringPersist};

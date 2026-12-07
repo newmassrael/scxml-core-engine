@@ -295,6 +295,14 @@ pub struct ComposedLowering {
     /// variable by name, by its element, as every slot refuses a list of texts
     /// ([`crate::forge::value_type::WrittenType::variable_view`]).
     pub text_lists: bool,
+    /// Whether it holds a statechart's variable of `list<record:R>[N]` whose
+    /// record `R` holds a list or a record at any depth (docs/adr/0108, D13
+    /// item 1): each element the machine's own record, as a map holds one at a
+    /// key (D12 rule 9), appended to as a copy of the record named, read
+    /// through an index and a `<foreach>`, and saved as the array of its
+    /// records. A lowering that holds a record of that kind but no list of
+    /// them refuses such a variable by name, naming that section.
+    pub record_lists: bool,
 }
 
 impl ComposedLowering {
@@ -312,9 +320,11 @@ impl ComposedLowering {
     /// and "Order of work", step 4), and a map of a nested value as the nested
     /// array, each write through a nested place copying the path to the root
     /// (D12), and a list of texts as an array of strings, each appended held to
-    /// its element's bound by the library's `bounded`. It walks no map in the
-    /// order of a comparison its type names yet (docs/adr/0207, D8). Pinned
-    /// beside that spelling (`composed_lowering/ecmascript.rs`).
+    /// its element's bound by the library's `bounded`, and a list of records
+    /// that hold a list as the array of their plain objects (D13 item 1). It
+    /// walks no map in the order of a comparison its type names yet
+    /// (docs/adr/0207, D8). Pinned beside that spelling
+    /// (`composed_lowering/ecmascript.rs`).
     pub const ECMASCRIPT: Self = Self {
         name: "ecmascript",
         reads: true,
@@ -326,6 +336,7 @@ impl ComposedLowering {
         map_values: true,
         map_orders: false,
         text_lists: true,
+        record_lists: true,
     };
 
     /// What some generated backend lowers: the gate every route asks before a
@@ -347,6 +358,7 @@ impl ComposedLowering {
         map_values: true,
         map_orders: true,
         text_lists: true,
+        record_lists: true,
     };
 
     /// What the backend `language` lowers: the one table of what each
@@ -379,6 +391,7 @@ impl ComposedLowering {
             map_values: false,
             map_orders: false,
             text_lists: false,
+            record_lists: false,
         };
         let walks = Self {
             reads: true,
@@ -392,13 +405,15 @@ impl ComposedLowering {
             // whose value is a map, a set, a list or a record that holds a list,
             // each written in place where its map holds it (D12); a list of
             // texts in `BoundedList<SceString<N>, M>` (docs/adr/0086, section
-            // 7.3).
+            // 7.3); a list of records that hold a list in the `BoundedList` of
+            // the machine's own record (D13 item 1).
             Language::Rust => Self {
                 unions: true,
                 records: true,
                 maps: true,
                 map_values: true,
                 text_lists: true,
+                record_lists: true,
                 ..walks
             },
 
@@ -431,13 +446,15 @@ impl ComposedLowering {
             // list or a record that holds a composition among them, each
             // written in place (docs/adr/0108, D12); a list of texts in the
             // machine's list layout over the buffer of its element's bound
-            // (docs/adr/0086, section 7.3).
+            // (docs/adr/0086, section 7.3); a list of records that hold a list
+            // in the machine's list layout over its own record (D13 item 1).
             Language::C11 => Self {
                 unions: true,
                 records: true,
                 maps: true,
                 map_values: true,
                 text_lists: true,
+                record_lists: true,
                 ..walks
             },
 
@@ -536,6 +553,7 @@ fn first_unlowered_composed_use(
         map_values: lowers_map_values,
         map_orders: lowers_map_orders,
         text_lists: lowers_text_lists,
+        record_lists: lowers_record_lists,
     } = lowering;
     // Each refusal names the construct and the lowering that has none of it,
     // as every backend's refusal of what it does not lower yet does.
@@ -679,7 +697,13 @@ fn first_unlowered_composed_use(
                     value = at.map_value();
                 }
             }
+            // ... and so is the record a list holds as its element, where the
+            // lowering holds a list of them (docs/adr/0108, D13 item 1).
+            if lowers_record_lists {
+                held_whole.extend(ty.list_elem().and_then(|elem| elem.record_alias()));
+            }
         }
+        let listed = ty.list_elem().and_then(|elem| elem.record_alias());
         for alias in ty.record_aliases() {
             if held_whole.contains(&alias) {
                 continue;
@@ -688,6 +712,23 @@ fn first_unlowered_composed_use(
                 continue;
             };
             if let Err(composed) = schema.entry_schema() {
+                // A lowering that holds such a record but no list of them names
+                // the section that lands one (docs/adr/0108, D13 item 1).
+                if lowers_records && listed == Some(alias) {
+                    return not_lowered(
+                        format!(
+                            "<data id=\"{}\">: `{ty}` in a statechart's variable is a list of \
+                             records of {}, whose field `{}` holds `{}`, and has no {lowering} \
+                             lowering of a list of such records yet ({})",
+                            var.id,
+                            schema.name,
+                            composed.field,
+                            composed.composition.place,
+                            crate::forge::value_type::HELD_RECORD_LANDING
+                        ),
+                        at,
+                    );
+                }
                 return refused(schema, composed, "a statechart's variable", at);
             }
         }
@@ -2995,6 +3036,10 @@ mod tests {
             ComposedLowering::ANY_BACKEND.text_lists,
             some_backend(|lowering| lowering.text_lists)
         );
+        assert_eq!(
+            ComposedLowering::ANY_BACKEND.record_lists,
+            some_backend(|lowering| lowering.record_lists)
+        );
         // A map is the checker's before it is any lowering's (docs/adr/0108,
         // "Order of work", step 3): the gate lets a map variable through
         // whatever the rows say, which the gate's own walk is held to
@@ -3235,6 +3280,14 @@ mod tests {
             assert_eq!(
                 lowering.map_values,
                 target.nested_value(None).is_some(),
+                "{language:?}"
+            );
+            // ... and a list of records that hold a list exactly where it holds
+            // such a record and spells the copy an append of one takes
+            // (docs/adr/0108, D13 item 1).
+            assert_eq!(
+                lowering.record_lists,
+                lowering.records && target.nested_value(Some("row")).is_some(),
                 "{language:?}"
             );
             assert_eq!(lowering.name, language.canonical_name());

@@ -3463,6 +3463,14 @@ pub trait StaticTarget {
     fn text_list_view(&self, text: &str) -> Option<String> {
         self.record_list_view(text)
     }
+    /// The type a host reads a published list of records that hold a list
+    /// through, `record` the machine's own record type each element is held in
+    /// (docs/adr/0108, D13 item 1), when it is not the list's own type (see
+    /// [`StaticField::view`]): by default what a list of records of entries is
+    /// read through.
+    fn composed_record_list_view(&self, record: &str) -> Option<String> {
+        self.record_list_view(record)
+    }
     /// The type a host reads a published record variable of the record type `ty`
     /// through, when it is not the record's own type (see [`StaticField::view`]):
     /// a record that owns text is lent, not moved out of the machine, as a string
@@ -4111,8 +4119,10 @@ pub trait StaticTarget {
     /// lowering of a nested value holds (docs/adr/0108, D12): of a map, a set or
     /// a list, the empty one where `named` is `None` (rule 4), and of those and
     /// of a record that holds a composition, the variable or the record
-    /// `named` names, as the target spells it, copied whole. `None` for a
-    /// target that lowers no nested value yet.
+    /// `named` names, as the target spells it, copied whole; and the record an
+    /// `<sce:append>` appends to a list of records that hold a list, copied
+    /// whole the same way (D13 item 1). `None` for a target that lowers no
+    /// nested value yet.
     fn nested_value(&self, _named: Option<&str>) -> Option<String> {
         None
     }
@@ -10723,6 +10733,25 @@ fn composed_record_type<'s>(
     })
 }
 
+/// The machine's own record of `alias` ([`composed_record_type`]), declared
+/// with every record, enum and union it holds, as a value a container holds
+/// whole: a map's at a key (docs/adr/0108, D12 rule 9, [`map_value_part`]) and
+/// a list's element (D13 item 1). `refused` names the place that holds it.
+fn held_composed_record(
+    declarations: &mut TypeDeclarations<'_>,
+    model: &SCXMLModel,
+    alias: &str,
+    refused: &dyn Fn(String) -> GenerateError,
+) -> Result<String, GenerateError> {
+    let composed = composed_record_type(declarations, model, alias, refused)?;
+    for def in composed.spelling.take_declared() {
+        if !declarations.type_defs.contains(&def) {
+            declarations.type_defs.push(def);
+        }
+    }
+    Ok(composed.ty)
+}
+
 /// One value a deployment supplies as [`deployment_value`] lowers it, with the
 /// depth of its type's containers and the length of the longest pointer below
 /// it, which [`deployment_of`] folds into the configuration's.
@@ -12209,6 +12238,32 @@ pub fn lower(
                             holds_bytes: false,
                             elem_ty: text_ty,
                             elem_bound: Some(bound.max),
+                        }
+                    }
+                    // A record that holds a list or a record is the machine's own
+                    // record, as a map holds one at a key (docs/adr/0108, D13
+                    // item 1): plain data a host reads by value where no view of
+                    // a list of them is declared.
+                    AlgorithmValueType::Record { alias } if !records.contains_key(alias) => {
+                        let element = format!("<data id=\"{}\">", var.id);
+                        let refused = |why: String| {
+                            GenerateError::unsupported(format!(
+                                "{element}: {why} ({})",
+                                crate::forge::value_type::HELD_RECORD_LANDING
+                            ))
+                        };
+                        let record_ty =
+                            held_composed_record(&mut declarations, model, alias, &refused)?;
+                        let list = declarations.record_list(&record_ty, var.capacity());
+                        HeldList {
+                            ty: list.ty,
+                            view: target.composed_record_list_view(&record_ty),
+                            saved_kind: "record_list",
+                            saved_type: record_ty.clone(),
+                            empty: list.empty,
+                            holds_bytes: false,
+                            elem_ty: record_ty,
+                            elem_bound: None,
                         }
                     }
                     AlgorithmValueType::Record { alias } => {
@@ -14115,14 +14170,8 @@ fn map_value_part(
                     crate::forge::value_type::MAP_VALUE_LANDING
                 ))
             };
-            let composed = composed_record_type(declarations, model, alias, &refused)?;
-            for def in composed.spelling.take_declared() {
-                if !declarations.type_defs.contains(&def) {
-                    declarations.type_defs.push(def);
-                }
-            }
             HeldValue {
-                held: composed.ty,
+                held: held_composed_record(declarations, model, alias, &refused)?,
                 elem: None,
                 in_place: true,
             }
@@ -23938,6 +23987,12 @@ impl StaticTarget for CTarget {
     fn record_list_view(&self, record: &str) -> Option<String> {
         Some(format!("{}_view_t", record.trim_end_matches("_t")))
     }
+    // A list of the machine's own records that hold a list is plain data,
+    // which its reader answers by value as it answers a record that holds a
+    // list (docs/adr/0108, D13 item 1): no view over one is declared.
+    fn composed_record_list_view(&self, _record: &str) -> Option<String> {
+        None
+    }
     // A list of texts holds the buffer of each element inline: plain data,
     // which its reader answers by value as it answers a record of plain data,
     // since the library declares no view over a list of buffers.
@@ -29713,7 +29768,17 @@ fn lower_action(
                         Some(crossed) => crossed,
                         None => match rewrites.schemas.get(alias) {
                             Some(schema) => target.record_copy(&named, schema),
-                            None => named,
+                            // The machine's own record, one that holds a list or a
+                            // record, is copied whole into the list as a map puts
+                            // it at a key (docs/adr/0108, D13 item 1).
+                            None => target.nested_value(Some(&named)).ok_or_else(|| {
+                                GenerateError::unsupported(format!(
+                                    "<sce:append target=\"{list}\">: a record of `{alias}`, \
+                                     which holds a composition, appended to a list has no \
+                                     lowering on this target yet ({})",
+                                    crate::forge::value_type::HELD_RECORD_LANDING
+                                ))
+                            })?,
                         },
                     };
                     Receiving {

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A list of records
+  that hold a list"; docs/adr/0108, D13 item 1): a list whose element is a
+  record that holds a list, each element the machine's own record.
+
+  `row.learned` fills the record `row` from the payload a field at a time and
+  appends it to `rows`, a copy of it: the next delivery writes `row` again
+  and leaves the element appended before as it was. The third finds the list
+  of two full, raising error.execution. `look` reads the length of a held
+  record's list and an element of another's through an index, `sum` walks
+  the rows and reads each one's id and the length of its list, and `stray`
+  reads the list of a row past the end, which fails and raises
+  error.execution. `clear` empties the list of rows.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="learning" datamodel="sce-static" name="static_record_list_rows">
+  <sce:import kind="event-schema" src="schema_peer_row.scxml" as="Row"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:Row&gt;[2]" sce:direction="out"/>
+    <data id="row" sce:type="record:Row" sce:direction="out">
+      <sce:set name="id" expr="0"/>
+    </data>
+    <data id="held" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="first" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="total" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="errors" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="learning">
+    <transition event="row.learned" type="internal">
+      <assign location="row.id" expr="_event.data.id"/>
+      <assign location="row.locators" expr="_event.data.locators"/>
+      <sce:append target="rows" expr="row"/>
+    </transition>
+    <transition event="look" type="internal">
+      <assign location="held" expr="len(rows[1].locators)"/>
+      <assign location="first" expr="rows[0].locators[0]"/>
+    </transition>
+    <transition event="sum" type="internal">
+      <assign location="total" expr="0"/>
+      <foreach array="rows" item="r">
+        <assign location="total" expr="total + r.id"/>
+        <assign location="total" expr="total + len(r.locators)"/>
+      </foreach>
+    </transition>
+    <transition event="stray" type="internal">
+      <assign location="held" expr="len(rows[2].locators)"/>
+    </transition>
+    <transition event="clear" type="internal">
+      <sce:clear target="rows"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="errors + 1"/>
+    </transition>
+  </state>
+</scxml>

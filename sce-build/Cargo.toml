@@ -2540,5 +2540,13 @@ name = "a_text_is_lifted_by_the_grammar_of_its_codec"
 path = "tests/a_text_is_lifted_by_the_grammar_of_its_codec.rs"
 required-features = ["cli"]
 
+# A list whose element is a record that holds a list is judged by the checker, lowered for the
+# Interpreter, generated for Rust and C11, and refused by name on every other generated lane
+# (docs/adr/0108, D13 item 1). It runs `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "a_list_holds_a_record_that_holds_a_list"
+path = "tests/a_list_holds_a_record_that_holds_a_list.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true

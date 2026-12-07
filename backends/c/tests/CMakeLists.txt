@@ -3037,6 +3037,14 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_record_list_fields.scxml"
         STAGE_ALSO schema_shipment.scxml
     )
+    # A list whose element is a record that holds a list (docs/adr/0108, D13 item 1),
+    # each element the machine's own record, so the staging carries the schema of the
+    # record and of its event beside the machine.
+    sce_generate_static_integration_c_test(static_record_list_rows
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_record_list_rows.scxml"
+        STAGE_ALSO schema_peer_row.scxml
+    )
     # A record with a 64-bit real field, replaced field by field from a typed
     # payload that carries the real.
     sce_generate_static_integration_c_test(static_record_real
@@ -3632,6 +3640,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${_STATE_ALGORITHM_HEADERS}
         ${INTEGRATION_C_TEST_static_record_fields_SOURCES}
         ${INTEGRATION_C_TEST_static_record_list_fields_SOURCES}
+        ${INTEGRATION_C_TEST_static_record_list_rows_SOURCES}
         ${INTEGRATION_C_TEST_static_record_real_SOURCES}
         ${INTEGRATION_C_TEST_static_record_real32_SOURCES}
         ${INTEGRATION_C_TEST_static_record_string_SOURCES}

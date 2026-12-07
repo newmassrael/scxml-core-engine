@@ -1034,6 +1034,11 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
             << nested << " was not replayed: a write through a place held at a key has no lowering for the "
             << "Interpreter";
     }
+    // ... and a list whose element is a record that holds a list (docs/adr/0108, D13 item 1), each
+    // record appended a copy the list holds, read through an index and a loop.
+    EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_record_list_rows"), replayed.end())
+        << "static_record_list_rows was not replayed: a list of records that hold a list has no lowering for the "
+        << "Interpreter";
     // ... and a list of texts (docs/adr/0086, section 7.3), an array of strings each held to its
     // element's bound, alone and beside the table a router keeps by key expression and by peer
     // (docs/adr/0108, D12), whose purge keeps the key expressions it empties in one.

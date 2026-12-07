@@ -90,6 +90,7 @@ use tree::static_record_list_fields_sm::{
 use tree::static_record_list_index_sm::{
     StaticRecordListIndexPersist, StaticRecordListIndexPolicy,
 };
+use tree::static_record_list_rows_sm::{StaticRecordListRowsPersist, StaticRecordListRowsPolicy};
 use tree::static_record_list_sm::{StaticRecordListPersist, StaticRecordListPolicy};
 use tree::static_record_real32_sm::{StaticRecordReal32Persist, StaticRecordReal32Policy};
 use tree::static_record_real_sm::{StaticRecordRealPersist, StaticRecordRealPolicy};
@@ -499,6 +500,22 @@ fn static_record_list_fields_fills_a_record_whose_schema_holds_a_list_a_field_at
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_list_fields.json"
+            ),
+        );
+    });
+}
+
+// A list whose element is a record that holds a list (docs/adr/0108, D13 item
+// 1): each record appended is a copy the list holds, read through an index and
+// a loop, and the list is saved as the array of its records.
+#[test]
+fn static_record_list_rows_holds_a_copy_of_each_record_that_holds_a_list() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordListRowsPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_list_rows.json"
             ),
         );
     });
