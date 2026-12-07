@@ -4196,6 +4196,33 @@ pub fn generate_rust_module_shim(
     module_file: &Path,
     unit: &str,
 ) -> Result<String, GenerateError> {
+    render_module_shim(template_dir, module_name, module_file, unit, false)
+}
+
+/// The declaration `generate --emit include --test-vectors` writes beside a
+/// unit's tests, `<unit>_test.rs` (docs/adr/0111, D6): `#[cfg(test)]
+/// #[path = "<module_file>"] mod <module_name>;`, which a consumer
+/// `include!`s beside the unit's own declaration. The tests read the unit
+/// through `super`, so the two are declared in one module, and only a test
+/// build compiles them; the module is private, as a crate's tests are.
+pub fn generate_rust_test_module_shim(
+    template_dir: &Path,
+    module_name: &str,
+    module_file: &Path,
+    unit: &str,
+) -> Result<String, GenerateError> {
+    render_module_shim(template_dir, module_name, module_file, unit, true)
+}
+
+/// `module_shim.rs.jinja2` for the module `module_name` read from
+/// `module_file`, the tests of a unit when `test`.
+fn render_module_shim(
+    template_dir: &Path,
+    module_name: &str,
+    module_file: &Path,
+    unit: &str,
+    test: bool,
+) -> Result<String, GenerateError> {
     render_path_shim(
         template_dir,
         "module_shim.rs.jinja2",
@@ -4203,6 +4230,7 @@ pub fn generate_rust_module_shim(
         minijinja::context! {
             module_name => module_name,
             module_path => rust_path_literal(module_file),
+            test => test,
         },
     )
 }

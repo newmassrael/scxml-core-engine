@@ -2614,11 +2614,23 @@ struct GenerateArgs {
     /// sources. `include`, Rust only, writes what a build places outside the
     /// crate that compiles it (Cargo's `OUT_DIR`): each unit's file, and
     /// beside it `<unit>.include.rs`, which declares the unit by its absolute
-    /// path for the crate to `include!`; no tests and no `mod.rs`. The unit's
-    /// file is written whole, its inner attributes with it, since it is read
-    /// as a module file and never through `include!` itself.
+    /// path for the crate to `include!`; no `mod.rs`, and no tests unless
+    /// `--test-vectors` asks for them. The unit's file is written whole, its
+    /// inner attributes with it, since it is read as a module file and never
+    /// through `include!` itself.
     #[arg(long, value_enum, default_value_t = EmitForm::Module, value_name = "FORM")]
     emit: EmitForm,
+    /// With `--emit include`, write each unit's test vectors as well
+    /// (docs/adr/0111, D6): the module its `<sce:test-vector>` rows are
+    /// generated into, `<unit>_test.rs`, beside the unit, and
+    /// `<unit>_test.include.rs`, which declares it `#[cfg(test)] mod
+    /// <unit>_test;` by its absolute path, for the crate to `include!`
+    /// beside the unit's declaration. The module reads the unit through
+    /// `super`, so the two are declared in one module, and the rows stay in
+    /// the document as their one source. The module form writes a unit's
+    /// tests always.
+    #[arg(long)]
+    test_vectors: bool,
 }
 
 /// The form `generate` writes its files in (`--emit`, docs/adr/0111, D6).
@@ -7911,6 +7923,16 @@ fn run_generate(args: GenerateArgs, error_format: ErrorFormat) {
             ),
         });
     }
+    // The module form writes a unit's tests beside it always; the include form
+    // leaves them out unless asked.
+    if args.test_vectors && args.emit != EmitForm::Include {
+        cli_exit(CliError::Usage {
+            detail: "--test-vectors asks the include form for the tests it leaves out, and \
+                     this run writes the module form, which writes a unit's tests beside it \
+                     always; name --emit include"
+                .to_string(),
+        });
+    }
     if args.with_imports {
         if args.children {
             cli_exit(CliError::Usage {
@@ -8774,6 +8796,7 @@ fn cmd_generate(
         externs,
         timings,
         emit,
+        test_vectors,
         // Decided by `run_generate`, which calls this once per document.
         with_imports: _,
         children: _,
@@ -9058,7 +9081,7 @@ fn cmd_generate(
                     report.runtime_requires.extend(output.requires);
                     let formatting = crate::timings::phase("format");
                     let files = maybe_format_files(output.files, &cpp_formatter);
-                    let files = in_emit_form(files, emit, Path::new(output_dir), &[]);
+                    let files = in_emit_form(files, emit, test_vectors, Path::new(output_dir), &[]);
                     drop(formatting);
                     let writing = crate::timings::phase("write");
                     let out = Path::new(output_dir);
@@ -9416,7 +9439,7 @@ fn cmd_generate(
             }
         };
 
-        let stubs = in_emit_form(stubs, emit, out, &[input_stem]);
+        let stubs = in_emit_form(stubs, emit, test_vectors, out, &[input_stem]);
         for (filename, content) in &stubs {
             let path = out.join(filename);
             write_drift_aware(&path, content, &drift_ctx);
@@ -9848,7 +9871,7 @@ fn cmd_generate(
 
         let formatting = crate::timings::phase("format");
         let files = maybe_format_files(output.files, &cpp_formatter);
-        let files = in_emit_form(files, emit, out_path, &[model.name.as_str()]);
+        let files = in_emit_form(files, emit, test_vectors, out_path, &[model.name.as_str()]);
         drop(formatting);
         pending.extend(
             files
@@ -9899,8 +9922,13 @@ fn cmd_generate(
             artifact_deps.extend(output.deps);
             report.runtime_requires.extend(output.requires);
             let child_files = maybe_format_files(output.files, &cpp_formatter);
-            let child_files =
-                in_emit_form(child_files, emit, out_path, &[child.model.name.as_str()]);
+            let child_files = in_emit_form(
+                child_files,
+                emit,
+                test_vectors,
+                out_path,
+                &[child.model.name.as_str()],
+            );
             pending.extend(
                 child_files
                     .into_iter()
@@ -10025,7 +10053,7 @@ fn cmd_generate(
                 artifact_deps.extend(result.output.deps);
                 report.runtime_requires.extend(result.output.requires);
                 let mesh_files = maybe_format_files(result.output.files, &cpp_formatter);
-                let mesh_files = in_emit_form(mesh_files, emit, out_path, &[]);
+                let mesh_files = in_emit_form(mesh_files, emit, test_vectors, out_path, &[]);
                 pending.extend(
                     mesh_files
                         .into_iter()
@@ -19038,11 +19066,13 @@ fn maybe_format_files(
 /// The module form is the files as generated. The include form is for a tree
 /// a build writes outside the crate that compiles it (Cargo's `OUT_DIR`): it
 /// leaves out what a module tree holds for the crate's own sources, a
-/// `mod.rs` and a unit's tests (`<unit>_test.rs` beside `<unit>.rs`), and
-/// writes beside each unit's file `<unit>.include.rs`, which declares the
-/// unit by its absolute path for the crate to `include!`. A machine,
-/// `<machine>_sm.rs`, is declared as `compile_scxml` declares one
-/// ([`crate::generator::generate_rust_include_shim`]), and every other unit
+/// `mod.rs` and, unless `test_vectors` asks for them, a unit's tests
+/// (`<unit>_test.rs` beside `<unit>.rs`), and writes beside each unit's file
+/// `<unit>.include.rs`, which declares the unit by its absolute path for the
+/// crate to `include!`. A machine, `<machine>_sm.rs`, is declared as
+/// `compile_scxml` declares one ([`crate::generator::generate_rust_include_shim`]),
+/// a unit's tests as the module `#[cfg(test)]` compiles
+/// ([`crate::generator::generate_rust_test_module_shim`]), and every other unit
 /// as its module ([`crate::generator::generate_rust_module_shim`]). Each
 /// declaration carries the `SCE-MAP:` marker of the unit it declares, as every
 /// file written under a drift header carries one. A file that is no Rust unit
@@ -19050,6 +19080,7 @@ fn maybe_format_files(
 fn in_emit_form(
     files: Vec<(String, String)>,
     emit: EmitForm,
+    test_vectors: bool,
     out: &Path,
     machines: &[&str],
 ) -> Vec<(String, String)> {
@@ -19075,7 +19106,7 @@ fn in_emit_form(
         let tests_of_a_unit = unit
             .strip_suffix("_test")
             .is_some_and(|tested| units.contains(tested));
-        if module == "mod" || tests_of_a_unit {
+        if module == "mod" || (tests_of_a_unit && !test_vectors) {
             continue;
         }
         let module_file = plain_absolute(&out.join(&name));
@@ -19086,6 +19117,12 @@ fn in_emit_form(
             Some(machine) => crate::generator::generate_rust_include_shim(
                 &template_dir,
                 machine,
+                &module_file,
+                &code,
+            ),
+            None if tests_of_a_unit => crate::generator::generate_rust_test_module_shim(
+                &template_dir,
+                &module,
                 &module_file,
                 &code,
             ),

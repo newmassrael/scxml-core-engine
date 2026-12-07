@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A frame of a consumer's protocol: a kind, then a payload its length says.
+  Its rows are tests of the unit the build generates from it, which the
+  crate's `cargo test` runs.
+
+    byte 0    : kind        (uint8)
+    byte 1..2 : payload_len (uint16, big endian)
+    byte 3+   : payload     (bytes, payload_len of them, at most 16)
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="packet">
+  <datamodel>
+    <sce:field id="kind"        sce:type="uint8"  sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="payload_len" sce:type="uint16" sce:byte="1" sce:bit-size="16"/>
+    <sce:field id="payload"     sce:type="bytes"  sce:byte="3" sce:bit-size="length-ref"
+               sce:length-field="payload_len" sce:max-size="16"/>
+  </datamodel>
+  <sce:test-vector hex="010000">
+    <sce:decoded field="kind" value="1"/>
+    <sce:decoded field="payload_len" value="0"/>
+    <sce:decoded field="payload" hex=""/>
+  </sce:test-vector>
+  <sce:test-vector hex="020003aabbcc">
+    <sce:decoded field="kind" value="2"/>
+    <sce:decoded field="payload_len" value="3"/>
+    <sce:decoded field="payload" hex="aabbcc"/>
+  </sce:test-vector>
+</scxml>
