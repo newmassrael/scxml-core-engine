@@ -1657,6 +1657,15 @@ pub struct TypeCtx<'a> {
     /// instead of guessing `<field>_len`. Empty for every other kind and
     /// for algorithms with no byte-addressable element field.
     pub member_len_fields: HashMap<&'a str, &'a str>,
+    /// The places a target holds as an array and the length beside it and reads
+    /// as the view of the two, keyed by the path an expression names the place by
+    /// (`_event.data.frame`): the pointer's spelling and the length's. A C11
+    /// payload's byte string is one (`forge::static_lowering`'s
+    /// `payload_bytes_view`). The expression layer reads each as the typed view
+    /// of the two (`forge::expr`'s `lower_byte_views`), so an emitter tells by
+    /// the node that the value is a view already. Empty for every target whose
+    /// payload holds a byte string as a value.
+    pub byte_views: HashMap<String, (String, String)>,
     /// Every name whose members an expression may read — a stateful
     /// import's alias, a procedure's `_event`, an algorithm's item over a
     /// bounded collection — and whether its members are known. Each is also
@@ -2050,6 +2059,7 @@ impl<'a> TypeCtx<'a> {
             reject_unknown_identifiers: false,
             enums: HashMap::new(),
             member_len_fields: HashMap::new(),
+            byte_views: HashMap::new(),
             records: HashMap::new(),
             previous_cells: HashMap::new(),
             output_calls: HashMap::new(),
@@ -2225,6 +2235,20 @@ impl<'a> TypeCtx<'a> {
     /// Register a member path's C11 length sibling (W-project §8 Smell A).
     pub fn insert_member_len_field(&mut self, path: &'a str, len_member: &'a str) {
         self.member_len_fields.insert(path, len_member);
+    }
+
+    /// Register `path` as a place held as the array `data` and the length `len`
+    /// beside it, read as the view of the two ([`TypeCtx::byte_views`]).
+    pub fn insert_byte_view(&mut self, path: &str, data: &str, len: &str) {
+        self.byte_views
+            .insert(path.to_string(), (data.to_string(), len.to_string()));
+    }
+
+    /// The array and the length `path` is read as the view of, if it is one.
+    pub fn lookup_byte_view(&self, path: &str) -> Option<(&str, &str)> {
+        self.byte_views
+            .get(path)
+            .map(|(data, len)| (data.as_str(), len.as_str()))
     }
 
     /// Look up a member path's C11 length sibling member name, if recorded.

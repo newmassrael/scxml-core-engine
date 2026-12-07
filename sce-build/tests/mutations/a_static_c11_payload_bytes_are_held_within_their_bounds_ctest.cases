@@ -50,8 +50,8 @@ PY
 
 mutation_case "a payload's bytes are read without the length beside them" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "            \"(sce_forge_bytes_view_t){{ {accessor}.{field}, {accessor}.{field}_len }}\"",
-     "            \"(sce_forge_bytes_view_t){{ {accessor}.{field}, 0 }}\"")
+     "            format!(\"{accessor}.{field}\"),\n            format!(\"{accessor}.{field}_len\"),",
+     "            format!(\"{accessor}.{field}\"),\n            \"0\".to_string(),")
 PY
 
 mutation_case "the field of a record taken whole from a payload is not the buffer of its bound" <<'PY'

@@ -1116,10 +1116,41 @@ fn resolve_then_rename(
     // function: after every lowering that reads the name the author wrote,
     // and before rename, which would read the call's spelling as a name.
     lower_output_reads(ast, ctx);
+    // A place the context holds as an array and the length beside it is read as
+    // the typed view of the two, before rename, which would take the place for a
+    // name and leave a fragment of no type.
+    if !ctx.byte_views.is_empty() {
+        lower_byte_views(ast, ctx);
+    }
     if !renames.is_empty() {
         rename_identifiers(ast, renames);
     }
     Ok(())
+}
+
+/// Each read of a place `ctx` holds as an array and the length beside it
+/// ([`TypeCtx::byte_views`]: a C11 payload's byte string) made the
+/// [`ExprKind::BytesView`] of the pointer and the length, typed `bytes`: the one
+/// node every emitter reads a view by, so none takes it for a byte string the
+/// machine holds and wraps it in a second view.
+fn lower_byte_views(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
+    if matches!(expr.kind, ExprKind::Ident(_) | ExprKind::Member { .. }) {
+        if let Some((data, len)) = place_path(expr).and_then(|path| ctx.lookup_byte_view(&path)) {
+            let part = |text: &str| Box::new(TypedExpr::new(ExprKind::Raw(text.to_string())));
+            *expr = TypedExpr {
+                kind: ExprKind::BytesView {
+                    source: part(data),
+                    len: Some(part(len)),
+                },
+                ty: InferredType::Bytes,
+                span: expr.span.clone(),
+            };
+            return;
+        }
+    }
+    for child in expr_children_mut(expr) {
+        lower_byte_views(child, ctx);
+    }
 }
 
 /// Steps 0–2 of [`resolve_then_rename`]: the tree typed against `ctx`, the
@@ -13381,56 +13412,19 @@ fn emit_c_owned_bytes(expr: &TypedExpr) -> Result<CExpr, ExprError> {
         ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Raw(name) if name == C_TEXT_BYTES) => {
             emit_c(expr, InferredType::Bytes)
         }
-        _ => Ok(c_view_of_held(emit_c(expr, InferredType::Unknown)?)),
-    }
-}
-
-/// The view of the byte string `held` reads, which the machine holds as its
-/// bytes and their length: `held` as it is where it is a view already
-/// ([`is_c_bytes_view`]), so a view is handed on and never wrapped in another,
-/// and otherwise the view of its `data` and its `len`.
-fn c_view_of_held(held: CExpr) -> CExpr {
-    if is_c_bytes_view(&held) {
-        return held;
-    }
-    CExpr::compound(
-        "sce_forge_bytes_view_t",
-        vec![
-            CInit::Value(held.clone().field("data")),
-            CInit::Value(held.field("len")),
-        ],
-    )
-}
-
-/// Whether `value` is a whole compound literal of `sce_forge_bytes_view_t`: one
-/// the lowering built ([`c_bytes_view`]), or a fragment a target wrote as one,
-/// such as a payload's byte string read as the view of its array and its length
-/// (`forge::static_lowering`'s `payload_bytes_read`), which reaches the emitter
-/// as the text a rename put in its place.
-fn is_c_bytes_view(value: &CExpr) -> bool {
-    match value {
-        CExpr::Compound { ty, .. } => ty == "sce_forge_bytes_view_t",
-        // The text is the literal whole where the brace that opens its
-        // initializers is the brace that ends the text.
-        CExpr::Atom(text) => text
-            .strip_prefix("(sce_forge_bytes_view_t){")
-            .is_some_and(|rest| {
-                let mut depth = 1usize;
-                for (at, c) in rest.char_indices() {
-                    match c {
-                        '{' => depth += 1,
-                        '}' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                return at + 1 == rest.len();
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                false
-            }),
-        _ => false,
+        // A view already, such as a payload's byte string read as the view of its
+        // array and its length ([`lower_byte_views`]): handed on as it is.
+        ExprKind::BytesView { .. } => emit_c(expr, InferredType::Bytes),
+        _ => {
+            let held = emit_c(expr, InferredType::Unknown)?;
+            Ok(CExpr::compound(
+                "sce_forge_bytes_view_t",
+                vec![
+                    CInit::Value(held.clone().field("data")),
+                    CInit::Value(held.field("len")),
+                ],
+            ))
+        }
     }
 }
 
@@ -18220,39 +18214,50 @@ mod tests {
         );
     }
 
-    /// A byte string handed to a C11 host method is the view of it, and a value
-    /// that is a view already -- a payload's byte string, read as the view of its
-    /// array and its length -- is handed on as it is, never wrapped in a second
-    /// view. Turns red where `c_view_of_held` wraps what `is_c_bytes_view` tells
-    /// is a view.
+    /// A place the context holds as an array and the length beside it (a C11
+    /// payload's byte string) is read as the `BytesView` of the two, typed
+    /// `bytes`, so the node's kind and type are what tell the emitter it is a view
+    /// already: a host argument of it is that view, never wrapped in another, while
+    /// a byte string the machine holds is the view of its data and its length.
+    /// Turns red where `lower_byte_views` is not run, or where
+    /// `emit_c_owned_bytes` wraps a `BytesView`.
     #[test]
-    fn c_hands_a_byte_string_that_is_a_view_already_as_it_is() {
+    fn c_reads_a_payload_byte_string_as_the_typed_view_of_its_array() {
         let mut ctx = TypeCtx::new();
         ctx.insert_var("outgoing", InferredType::Bytes);
         ctx.insert_var("_event.data.frame", InferredType::Bytes);
         ctx.insert_var("flag", InferredType::Bool);
-        let view = "(sce_forge_bytes_view_t){ p.frame, p.frame_len }";
-        let mut renames = HashMap::new();
-        renames.insert("_event.data.frame", view);
-        let handed = |expr: &str| {
-            transpile_host_argument(expr, ExprTarget::C, &ctx, &renames, InferredType::Bytes)
-                .expect("the argument lowers")
-                .text
-        };
-        assert_eq!(handed("_event.data.frame"), view);
-        let held = handed("outgoing");
+        ctx.insert_byte_view("_event.data.frame", "p.frame", "p.frame_len");
+        let mut read = resolve("_event.data.frame", &ctx).expect("the read resolves");
+        lower_byte_views(&mut read, &ctx);
+        assert_eq!(read.ty, InferredType::Bytes);
         assert!(
-            held.starts_with("(sce_forge_bytes_view_t){ ") && held.contains(".len"),
-            "a byte string the machine holds is the view of its data and length: {held}"
+            matches!(&read.kind, ExprKind::BytesView { len: Some(_), .. }),
+            "the read is the view of the array and its length: {:?}",
+            read.kind
+        );
+        let handed = |expr: &str| {
+            transpile_host_argument(
+                expr,
+                ExprTarget::C,
+                &ctx,
+                &empty_renames(),
+                InferredType::Bytes,
+            )
+            .expect("the argument lowers")
+            .text
+        };
+        let view = "(sce_forge_bytes_view_t){ (const uint8_t *)p.frame, p.frame_len }";
+        assert_eq!(handed("_event.data.frame"), view);
+        assert_eq!(
+            handed("outgoing"),
+            "(sce_forge_bytes_view_t){ outgoing.data, outgoing.len }"
         );
         let either = handed("flag ? _event.data.frame : outgoing");
         assert!(
-            either.contains(view) && !either.contains("{ (sce_forge_bytes_view_t)"),
+            either.contains(view) && either.matches("(sce_forge_bytes_view_t)").count() == 2,
             "each arm is one view: {either}"
         );
-        assert!(is_c_bytes_view(&CExpr::atom(view)));
-        assert!(!is_c_bytes_view(&CExpr::atom(format!("{view}.data"))));
-        assert!(!is_c_bytes_view(&CExpr::atom(format!("{view} == {view}"))));
     }
 
     #[test]

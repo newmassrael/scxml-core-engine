@@ -3348,10 +3348,11 @@ pub trait StaticTarget {
         None
     }
     /// How a target that holds a payload's byte-string field as a buffer and the
-    /// length beside it reads the field `field` of the payload `accessor` as the
-    /// one value an expression names — what a byte string held by the machine is
-    /// read as. `None` for a target whose payload holds the byte string as a value.
-    fn payload_bytes_read(&self, _accessor: &str, _field: &str) -> Option<String> {
+    /// length beside it spells the two for the field `field` of the payload
+    /// `accessor`: the pointer and the length an expression reads as the view of
+    /// them ([`PayloadRead::BytesView`]). `None` for a target whose payload holds
+    /// the byte string as a value.
+    fn payload_bytes_view(&self, _accessor: &str, _field: &str) -> Option<(String, String)> {
         None
     }
     /// How a target whose payload is untyped data, read where an expression
@@ -13097,11 +13098,7 @@ pub fn lower(
             let accessor = target.payload_accessor(&trigger);
             let payload_reads = payload_enum_reads(target, schema, &accessor, &held_enums);
             let mut renames = renames(&names, payload.map(|_| accessor.as_str()), target);
-            renames.extend(
-                payload_reads
-                    .iter()
-                    .map(|(path, read)| (path.as_str(), read.as_str())),
-            );
+            hold_payload_reads(&payload_reads, &mut renames, &mut ctx);
             // A pure `In()` predicate is lowered like any other condition, so
             // a guard and an `<if>` of one document spell it alike; the guard
             // macros read `native_guard` before their own `In()` arm.
@@ -24458,10 +24455,11 @@ impl StaticTarget for CTarget {
     }
     // A payload holds a byte string as an array of the schema's bound and the
     // length beside it (`build_c11_event_payload`); an expression reads the two as
-    // the view a byte string held by the machine is read as.
-    fn payload_bytes_read(&self, accessor: &str, field: &str) -> Option<String> {
-        Some(format!(
-            "(sce_forge_bytes_view_t){{ {accessor}.{field}, {accessor}.{field}_len }}"
+    // the view of them, as it reads a byte string the machine holds.
+    fn payload_bytes_view(&self, accessor: &str, field: &str) -> Option<(String, String)> {
+        Some((
+            format!("{accessor}.{field}"),
+            format!("{accessor}.{field}_len"),
         ))
     }
     // A buffer of the bound and its terminator, named by the bound so that two
@@ -28396,7 +28394,7 @@ fn lower_static_argument_into(
 ) -> Option<StaticArgument> {
     let target = target_for(lang)?;
     let paths = scope.paths(event.map(|(_, schema)| schema.name.as_str()));
-    let ctx = scope.ctx(&paths, &[]).proving(proven.clone());
+    let mut ctx = scope.ctx(&paths, &[]).proving(proven.clone());
     let names = names(scope, target);
     let accessor = event.map(|(event, _)| target.payload_accessor(event));
     // A field of the payload a target reads by a read of its own (C11's byte
@@ -28409,11 +28407,7 @@ fn lower_static_argument_into(
         _ => Vec::new(),
     };
     let mut renames = renames(&names, accessor.as_deref(), target);
-    renames.extend(
-        payload_reads
-            .iter()
-            .map(|(path, read)| (path.as_str(), read.as_str())),
-    );
+    hold_payload_reads(&payload_reads, &mut renames, &mut ctx);
     let ty = match into {
         Some(into) => into.entry().ok()?.0,
         None => crate::forge::native_action::static_argument_type(&ctx, arg).ok()?,
@@ -28686,13 +28680,45 @@ fn payload_record_value(
     })
 }
 
+/// How a target reads a field of a payload where an expression names it
+/// ([`payload_enum_reads`]).
+enum PayloadRead {
+    /// The text the field's path is renamed to.
+    Spelled(String),
+    /// The view of an array and the length beside it, spelled `data` and `len`
+    /// ([`StaticTarget::payload_bytes_view`]): no text, but a place the
+    /// expression layer reads as the typed view of the two
+    /// ([`crate::forge::types::TypeCtx::insert_byte_view`]), so an emitter knows by the node that it
+    /// is a view already.
+    BytesView { data: String, len: String },
+}
+
+/// `reads` held where the expressions of a scope read them: each read spelled as
+/// a text in `renames`, and each view of an array and its length in `ctx`. The
+/// one place every scope that reads a payload takes its reads in.
+fn hold_payload_reads<'r>(
+    reads: &'r [(String, PayloadRead)],
+    renames: &mut HashMap<&'r str, &'r str>,
+    ctx: &mut crate::forge::types::TypeCtx<'_>,
+) {
+    for (path, read) in reads {
+        match read {
+            PayloadRead::Spelled(text) => {
+                renames.insert(path.as_str(), text.as_str());
+            }
+            PayloadRead::BytesView { data, len } => ctx.insert_byte_view(path, data, len),
+        }
+    }
+}
+
 /// How `target` reads each enum field of the payload `schema` declares, keyed by
 /// the `_event.data.<field>` path an expression names it by — for a target
 /// whose payload is untyped data, which it reads a field of through a call
 /// that holds the value to the variants the enum declares. A target that holds
 /// the payload in a struct of its own reads the field off it and asks for none.
 /// A byte-string field is read here too, by a target that holds it as a buffer and
-/// its length ([`StaticTarget::payload_bytes_read`]); a text or byte-string field
+/// its length, as the typed view of the two ([`StaticTarget::payload_bytes_view`],
+/// [`PayloadRead::BytesView`]); a text or byte-string field
 /// by a target that holds it to its bound where it is read
 /// ([`StaticTarget::payload_bounded_read`]); and so is a field of any type
 /// a later revision of the schema added, by a target whose untyped payload has to
@@ -28703,7 +28729,7 @@ fn payload_enum_reads(
     schema: Option<&EntrySchema>,
     accessor: &str,
     enums: &std::collections::BTreeMap<String, EnumModel>,
-) -> Vec<(String, String)> {
+) -> Vec<(String, PayloadRead)> {
     let Some(schema) = schema else {
         return Vec::new();
     };
@@ -28731,7 +28757,7 @@ fn payload_enum_reads(
             if field.sce_type.optional_elem().is_some() {
                 return target
                     .payload_optional_read(accessor, field, &variants)
-                    .map(|read| (path, read));
+                    .map(|read| (path, PayloadRead::Spelled(read)));
             }
             let revised = if field.since.is_some() {
                 crate::forge::schema_revision::default_wire(field).and_then(|default| {
@@ -28749,12 +28775,16 @@ fn payload_enum_reads(
                 // held to its bound there (docs/adr/0086, section 4.4); a byte
                 // string a target holds as a buffer is read as its own read.
                 (None, SceType::String) => target.payload_bounded_read(accessor, field)?,
-                (None, SceType::Bytes) => target
-                    .payload_bounded_read(accessor, field)
-                    .or_else(|| target.payload_bytes_read(accessor, &field.id))?,
+                (None, SceType::Bytes) => match target.payload_bounded_read(accessor, field) {
+                    Some(read) => read,
+                    None => {
+                        let (data, len) = target.payload_bytes_view(accessor, &field.id)?;
+                        return Some((path, PayloadRead::BytesView { data, len }));
+                    }
+                },
                 (None, _) => return None,
             };
-            Some((path, read))
+            Some((path, PayloadRead::Spelled(read)))
         })
         .collect()
 }
