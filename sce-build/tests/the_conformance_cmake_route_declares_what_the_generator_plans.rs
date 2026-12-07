@@ -1626,10 +1626,11 @@ fn their_generations_are_declared_through_the_module() {
     }
 }
 
-/// `sce_add_forge`'s `LIMITS` (docs/adr/0111, the amendment of 2026-12-07)
-/// reach every generation it declares, one document's and a set's alike, as
-/// the `--limit` arguments of the run: a seam whose bound the deployment names
-/// is generated at the deployment's number, and whatever imports it with it.
+/// `sce_add_forge`'s `LIMITS` (docs/adr/0111, the amendment of 2026-12-07 on
+/// a deployment's limits) reach every generation it declares, one document's
+/// and a set's alike, as the `--limit` arguments of the run: a seam whose
+/// bound the deployment names is generated at the deployment's number, and
+/// whatever imports it with it.
 /// Red if a generation of the function is declared without the limits, or if
 /// the function stops reading `LIMITS` or passing each as `--limit`.
 #[test]

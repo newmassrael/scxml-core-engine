@@ -551,11 +551,50 @@ entries of ADR 0111 D6 ("Amendment, 2026-12-06: the build entry"), which take a 
   `.limit(name, value)` for a named bound, then `.build()` and `write_module_declarations(...)`, whose file the crate
   includes. The language is Rust unless one is named, and a Rust run is written in the include form.
 - **CMake**: `sce_add_forge(TARGET <t> DOCUMENTS <seam>.scxml LANGUAGE c11 WITH_IMPORTS)` from `cmake/SCECodegen.cmake`,
-  which adds the header to the target and its directory to the target's include path. `LANGUAGE cpp` is refused for a
-  seam, as every backend but Rust and C11 refuses one.
+  which adds the header to the target and its directory to the target's include path, with `LIMITS name=N` for a named
+  bound, each entry passed to every generation of the call as `--limit`. `LANGUAGE cpp` is refused for a seam, as
+  every backend but Rust and C11 refuses one.
 
-The two consumers the tree holds, `tests/codegen_build_consumer` and `tests/install_tree_consumer`, generate standard
-algorithms through these entries; neither generates a seam yet.
+`tests/seam_consumer` is the worked example of both entries. Its statechart `documents/kiosk.scxml` imports the seam
+`documents/dispenser.scxml`, whose label is a `string[label_max=8]`, and the consumer gives `label_max` 16. Its crate's
+`build.rs` generates the statechart and the seam it imports:
+
+```rust
+let built = sce_codegen_build::Generation::new()
+    .document("documents/kiosk.scxml")
+    .with_imports()
+    .limit("label_max", 16)
+    .output_dir("generated")
+    .build()
+    .unwrap_or_else(|error| panic!("{error}"));
+built
+    .write_module_declarations("generated.rs")
+    .unwrap_or_else(|error| panic!("{error}"));
+```
+
+- `src/lib.rs` includes `generated.rs` in one module, so the machine `kiosk_sm` finds the seam's unit as its sibling,
+  `super::dispenser`.
+- `src/cup_dispenser.rs` is the body, and `tests/the_kiosk_serves_through_its_dispenser.rs` is the host of section 3.5:
+  it hands the machine a `DispenserCaller` of the body over a world and runs it to each of its final states, a
+  completion, a broken postcondition and a late return among them.
+- The crate depends on what a machine that calls a seam compiles against: `sce-rust-runtime` with its defaults (a breach
+  is raised through its `SeamBreach`, which the `std` profile holds), `sce-forge-runtime` and `sce-portable-bytes`.
+
+The C11 side is the probe `seam` of `tests/install_tree_consumer`, a C project that finds an installed SCE and calls
+
+```cmake
+sce_add_forge(
+    TARGET probe_seam
+    DOCUMENTS "${_sce_probe_seam}/documents/dispenser.scxml"
+    LANGUAGE c11
+    LIMITS label_max=16
+)
+```
+
+and compiles `c11/cup_dispenser.c`, the body, and `c11/main.c`, the world and the calls, against the header with
+warnings as errors. No C11 machine calls a seam yet (section 9), so that program calls the body itself and checks what
+a checked caller checks. `scripts/gate install-consumer` builds and runs both. `tests/codegen_build_consumer` and the
+probe `forge` generate standard algorithms through the same entries.
 
 The generated unit's `source-hash` folds the document, every document it imports and the limits, and the judge of seams
 holds the unit a body compiles against to it (section 6.1).
@@ -1039,6 +1078,10 @@ lists the premises it can see (section 6.4), and the records name the rest.
 - **A C11 or C++ caller.** CBMC proves a C11 body, but no C11 machine calls a seam: the checked caller, the call site in
   the generated machine and the delivery of its completion are not written for C11, and C++ over a C11 body waits for
   them ("Amended in order step 4", item 13). A seam above another is generated for Rust alone.
+- **A C11 seam of a byte string, built against an installed SCE.** Its header includes the C forge runtime's
+  `sce/forge/bytes.h`, which an install does not ship: the install's `sce/forge` headers are the C++ runtime's. Such a
+  seam is built in a tree that holds the C runtime until the C runtimes are installed as targets of their own (ADR 0111,
+  the amendment of 2026-12-07 on a deployment's limits).
 - **What the model refuses.** The cases of section 7's last paragraph, an `<sce:action>` of a statechart that imports a
   seam among them, have no model yet.
 - **The C11 simulated world, and a simulated world for a consumer.** Section 8's last paragraph.

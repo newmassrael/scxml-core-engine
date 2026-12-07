@@ -1134,3 +1134,36 @@ the model's deliveries carry no type, so typing them takes no step of its own.
   `codegen/mcu-class-kind-on-non-mcu-language`.
 - **What remains.** Step 5: the coupling hands each value the pump decodes to the machine as its row's event, with the
   handle of the instance it came from, and `link_events_sessions` is run over the loopback link.
+
+## Amendment, 2026-12-07: a deployment's limits reach both entries, and a consumer calls a seam
+
+A consumer that calls a seam of its own through both build entries is written, `tests/seam_consumer`. Writing it decided
+what the entries lacked for it. Each decision is recorded here, and D6 and the amendment of 2026-12-06 on the build
+entry are read with them.
+
+- **`sce_add_forge` takes the limits a deployment sets.** `LIMITS name=N...` passes each entry as `--limit name=N` to
+  every generation of the call, one document's and a set's alike, as `Generation::limit` does for the crate. A bound a
+  document names (`string[label_max=8]`) is then generated at the deployment's number from either entry, so a seam's
+  text and the text of the machine that imports it move together. The limits are the generator's to read and refuse,
+  and a name no document of a generation carries moves nothing there. `sce_add_state_machine` takes no `LIMITS`: no
+  consumer of it needs one yet, and it gains the argument in the same shape when one does.
+- **The consumer is a fixture of both entries.** Its statechart `documents/kiosk.scxml` imports the seam
+  `documents/dispenser.scxml`, whose label is bounded by the named limit `label_max`. Its crate's build script
+  generates both through `sce-codegen-build` with `label_max` at 16, and its tests run the machine through the seam's
+  checked caller of the crate's body, to a completion, a broken postcondition and a late return. The probe `seam` of
+  `tests/install_tree_consumer` is a C project that generates the seam's C11 header through an installed SCE's
+  `sce_add_forge` with `LIMITS label_max=16`, and compiles and runs a C11 body and a world against it with warnings as
+  errors. `scripts/gate install-consumer` runs both, and docs/SCE_SEAMS.md section 4.3 walks through them.
+- **The C11 program calls the body itself.** No C11 machine calls a seam: the checked caller, the call site and the
+  delivery of the completion are not written for C11 (docs/adr/0170, the amendment of order step 4, item 13). That is
+  the generator's work and not the entries': `sce_add_forge` already generates and adds what such a machine would
+  include. When the C11 caller is written, the probe gains the machine of `kiosk.scxml`.
+- **A C11 seam of a byte string is not built against an install yet, and the C runtimes are to be installed
+  apart.** Such a header includes `sce/forge/bytes.h`, the C forge runtime's. The install ships the C++ forge runtime
+  under `include/sce/forge`, and the C runtime's headers of the same names are not installed: beside the C++ runtime's
+  they would collide. The structure decided is that the C runtimes, the forge runtime and the seam runtime, are
+  installed as exported targets of their own, each under an include root of its own, so a C project links the target
+  whose headers it includes and a C++ project's `sce/forge/*.h` stays the C++ runtime's. An include root shared by both
+  runtimes would make which header a project reads depend on the order of its include paths, and renaming the C headers
+  would break every C project that names them. Until the install is written so, the consumer's seam holds texts and
+  integers alone, whose header includes nothing of SCE's.
