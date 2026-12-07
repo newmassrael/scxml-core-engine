@@ -488,16 +488,17 @@ pub fn bytes_as_wire(value: Value) -> Value {
 
 /// The wire's text of the bytes `digits` writes, two hexadecimal digits a byte.
 fn wire_text(digits: &str) -> String {
-    let pairs = digits.as_bytes().chunks_exact(2);
+    let (pairs, rest) = digits.as_bytes().as_chunks::<2>();
     assert!(
-        pairs.remainder().is_empty(),
+        rest.is_empty(),
         "a byte string's `hex` is two digits a byte, and `{digits}` is an odd number of digits"
     );
     pairs
-        .map(|pair| {
+        .iter()
+        .map(|&[high, low]| {
             let digit = |byte: u8| char::from(byte).to_digit(16);
-            let code = digit(pair[0])
-                .zip(digit(pair[1]))
+            let code = digit(high)
+                .zip(digit(low))
                 .map(|(high, low)| high * 16 + low)
                 .unwrap_or_else(|| panic!("`{digits}` holds a pair that is no hexadecimal byte"));
             char::from_u32(code).expect("a byte is a code point")
