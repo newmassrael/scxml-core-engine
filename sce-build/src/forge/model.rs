@@ -2897,9 +2897,10 @@ pub enum BitSize {
         entry_binds: Vec<TlvEntryFlagBind>,
         /// Which entries the chain admits ([`TlvAdmission`], docs/adr/0173 decision 5), where the
         /// document states it. Needs `entry_id`, whose values its known identities are. Absent from
-        /// the serialized form when `None`, so a document that does not use it keeps its AST.
+        /// the serialized form when `None`, so a document that does not use it keeps its AST. Held
+        /// behind a box, so a chain's admission does not size every other `BitSize`.
         #[serde(skip_serializing_if = "Option::is_none", default)]
-        admission: Option<TlvAdmission>,
+        admission: Option<Box<TlvAdmission>>,
     },
     /// RFC §synth-5-B embed primitive — single imported-codec field embedded inline.
     /// The host language emits a nested struct of the imported codec's

@@ -3513,14 +3513,14 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                             .to_string(),
                     });
                 };
-                *admission = Some(TlvAdmission {
+                *admission = Some(Box::new(TlvAdmission {
                     mandatory_carrier: undo(carrier, k.number)?,
                     mandatory_flag: undo(flag, k.number)?,
                     known: Vec::new(),
                     reserved: None,
                     // A pseudocode line is not a row of the SCXML document.
                     line: None,
-                });
+                }));
             }
             // The value the chain reserves (docs/adr/0199, D2).
             Some("admit-reserved") => {

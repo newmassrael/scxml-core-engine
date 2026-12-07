@@ -10764,7 +10764,7 @@ fn parse_codec_tlv_chain_from_node(
             terminate_on,
             entry_id,
             entry_binds,
-            admission,
+            admission: admission.map(Box::new),
         },
         endian: None,
         max_size: None,

@@ -1307,7 +1307,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
                 except: vec!["Z".to_string(), "M".to_string()],
             }),
             entry_binds: Vec::new(),
-            admission: Some(TlvAdmission {
+            admission: Some(Box::new(TlvAdmission {
                 mandatory_carrier: "header".to_string(),
                 mandatory_flag: "M".to_string(),
                 known: vec![
@@ -1337,7 +1337,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
                     value_text: "0b11".to_string(),
                 }),
                 line: None,
-            }),
+            })),
         },
         endian: None,
         max_size: None,
