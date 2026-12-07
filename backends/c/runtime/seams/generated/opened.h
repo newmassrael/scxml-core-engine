@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 5ce9b832036fc79b5e787caa88a95e505fb4568034350121bfbc1e1a3c054a8d
+// source-hash: 94ef5d4d31c1bab92cd8cde7f96af37b4b94f78657883a8e2b05528ac6412a05
 // source: opened.scxml
-// SCE-MAP: opened.scxml:21 :: _forge_body
+// SCE-MAP: opened.scxml:26 :: _forge_body
 
 /* SCE Forge: Auto-generated from Extended SCXML (sce:kind="event-schema") */
 /* Runtime: none */
@@ -13,7 +13,7 @@
 
 /* The digest of the document this unit is generated from (docs/adr/0174): a unit
  * that names this header by its path is held to it where the two are compiled. */
-#define SCE_DOCUMENT_DIGEST_OPENED 0x5ce9b832036fc79bULL
+#define SCE_DOCUMENT_DIGEST_OPENED 0x94ef5d4d31c1bab9ULL
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -38,11 +38,11 @@ static const char OPENED_JSON_SCHEMA[] = {
     '2', '/', 's', 'c', 'h', 'e', 'm', 'a', '"', ',', '"', '$', 'i', 'd', '"', ':',
     '"', 'u', 'r', 'n', ':', 's', 'c', 'e', ':', 's', 'c', 'h', 'e', 'm', 'a', ':',
     'o', 'p', 'e', 'n', 'e', 'd', ':', '1', '"', ',', '"', 'x', '-', 's', 'c', 'e',
-    '-', 's', 'o', 'u', 'r', 'c', 'e', '-', 'h', 'a', 's', 'h', '"', ':', '"', '5',
-    'c', 'e', '9', 'b', '8', '3', '2', '0', '3', '6', 'f', 'c', '7', '9', 'b', '5',
-    'e', '7', '8', '7', 'c', 'a', 'a', '8', '8', 'a', '9', '5', 'e', '5', '0', '5',
-    'f', 'b', '4', '5', '6', '8', '0', '3', '4', '3', '5', '0', '1', '2', '1', 'b',
-    'f', 'b', 'c', '1', 'e', '1', 'a', '3', 'c', '0', '5', '4', 'a', '8', 'd', '"',
+    '-', 's', 'o', 'u', 'r', 'c', 'e', '-', 'h', 'a', 's', 'h', '"', ':', '"', '9',
+    '4', 'e', 'f', '5', 'd', '4', 'd', '3', '1', 'c', '1', 'b', 'a', 'b', '9', '2',
+    'c', 'd', '8', 'c', 'd', 'e', '7', 'f', '9', '6', 'a', 'f', '3', '7', 'b', '4',
+    'b', '9', '4', 'f', '7', '8', '6', '5', '7', '8', '8', '3', 'a', '8', 'e', '2',
+    'b', '0', '5', '5', '2', '8', 'a', 'c', '6', '4', '1', '2', 'a', '0', '5', '"',
     ',', '"', 'd', 'e', 's', 'c', 'r', 'i', 'p', 't', 'i', 'o', 'n', '"', ':', '"',
     'x', '-', 's', 'c', 'e', '-', 'm', 'a', 'x', '-', 'b', 'y', 't', 'e', 's', ' ',
     'b', 'o', 'u', 'n', 'd', 's', ' ', 'a', ' ', 't', 'e', 'x', 't', ' ', 'i', 'n',

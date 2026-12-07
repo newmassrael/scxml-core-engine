@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: af4e9debb7054c51e02e69e4c52ed8fb149ed63cbbbfc5fa6fe5db80e106f5d6
+// source-hash: a0bb39bcf69a067d5b41e04d9688251ce27d77d921c2d3d769f0934f5d6ec722
 // source: sce:std/link/opened.scxml
-// SCE-MAP: opened.scxml:21 :: _forge_body
+// SCE-MAP: opened.scxml:26 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="event-schema")
 // Runtime: none
@@ -14,14 +14,14 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_Opened_af4e9debb7054c51 {}
+public enum SceDocumentDigest_Opened_a0bb39bcf69a067d {}
 
 /// The event this schema types and its revision, as a host names them. A caseless
 /// enum of the module, as an algorithm's is, so two schemas never share a constant.
 public enum Opened {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xaf4e9debb7054c51
+    public static let sceDocumentDigest: UInt64 = 0xa0bb39bcf69a067d
 
     /// The event this schema types (`sce:event-name`).
     public static let eventName: String = "link.opened"
@@ -39,7 +39,7 @@ public enum Opened {
 
     /// The payload as a JSON Schema (2020-12): one spelling of each value, every bound as this
     /// build resolved it, a text's in UTF-8 bytes in `x-sce-max-bytes`.
-    public static let jsonSchema: String = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"urn:sce:schema:opened:1\",\"x-sce-source-hash\":\"af4e9debb7054c51e02e69e4c52ed8fb149ed63cbbbfc5fa6fe5db80e106f5d6\",\"description\":\"x-sce-max-bytes bounds a text in UTF-8 bytes; maxLength counts characters\",\"type\":\"object\",\"properties\":{\"link\":{\"$ref\":\"#/$defs/slot_index\"},\"slot_length\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"frame_limit\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"streamed\":{\"type\":\"boolean\"},\"reliable\":{\"type\":\"boolean\"}},\"required\":[\"link\",\"slot_length\",\"frame_limit\",\"streamed\",\"reliable\"],\"additionalProperties\":false,\"$defs\":{\"slot_index\":{\"type\":\"object\",\"properties\":{\"slot\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"generation\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-5])$\"}},\"required\":[\"slot\",\"generation\"],\"additionalProperties\":false}}}"
+    public static let jsonSchema: String = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"urn:sce:schema:opened:1\",\"x-sce-source-hash\":\"a0bb39bcf69a067d5b41e04d9688251ce27d77d921c2d3d769f0934f5d6ec722\",\"description\":\"x-sce-max-bytes bounds a text in UTF-8 bytes; maxLength counts characters\",\"type\":\"object\",\"properties\":{\"link\":{\"$ref\":\"#/$defs/slot_index\"},\"slot_length\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"frame_limit\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"streamed\":{\"type\":\"boolean\"},\"reliable\":{\"type\":\"boolean\"}},\"required\":[\"link\",\"slot_length\",\"frame_limit\",\"streamed\",\"reliable\"],\"additionalProperties\":false,\"$defs\":{\"slot_index\":{\"type\":\"object\",\"properties\":{\"slot\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"generation\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-5])$\"}},\"required\":[\"slot\",\"generation\"],\"additionalProperties\":false}}}"
 }
 
 /// The payload of the event: a struct of the schema's fields in the schema's order, built

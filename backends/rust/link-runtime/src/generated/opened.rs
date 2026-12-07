@@ -1,8 +1,8 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 5ce9b832036fc79b5e787caa88a95e505fb4568034350121bfbc1e1a3c054a8d
+// source-hash: 94ef5d4d31c1bab92cd8cde7f96af37b4b94f78657883a8e2b05528ac6412a05
 // source: opened.scxml
-#![doc = "SCE-MAP: opened.scxml:21 :: _forge_body"]
-// SCE-MAP: opened.scxml:21 :: _forge_body
+#![doc = "SCE-MAP: opened.scxml:26 :: _forge_body"]
+// SCE-MAP: opened.scxml:26 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="event-schema")
 // Runtime: none
@@ -14,7 +14,7 @@ use super::slot_index;
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x5ce9b832036fc79b;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x94ef5d4d31c1bab9;
 /// The event this schema types (`sce:event-name`), as a host names it.
 #[allow(dead_code)]
 pub const EVENT_NAME: &str = "link.opened";
@@ -32,7 +32,7 @@ pub const SCHEMA_ID: &str = "urn:sce:schema:opened:1";
 /// The payload as a JSON Schema (2020-12): one spelling of each value, every
 /// bound as this build resolved it, a text's in UTF-8 bytes in `x-sce-max-bytes`.
 #[allow(dead_code)]
-pub const JSON_SCHEMA: &str = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"urn:sce:schema:opened:1\",\"x-sce-source-hash\":\"5ce9b832036fc79b5e787caa88a95e505fb4568034350121bfbc1e1a3c054a8d\",\"description\":\"x-sce-max-bytes bounds a text in UTF-8 bytes; maxLength counts characters\",\"type\":\"object\",\"properties\":{\"link\":{\"$ref\":\"#/$defs/slot_index\"},\"slot_length\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"frame_limit\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"streamed\":{\"type\":\"boolean\"},\"reliable\":{\"type\":\"boolean\"}},\"required\":[\"link\",\"slot_length\",\"frame_limit\",\"streamed\",\"reliable\"],\"additionalProperties\":false,\"$defs\":{\"slot_index\":{\"type\":\"object\",\"properties\":{\"slot\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"generation\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-5])$\"}},\"required\":[\"slot\",\"generation\"],\"additionalProperties\":false}}}";
+pub const JSON_SCHEMA: &str = "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"urn:sce:schema:opened:1\",\"x-sce-source-hash\":\"94ef5d4d31c1bab92cd8cde7f96af37b4b94f78657883a8e2b05528ac6412a05\",\"description\":\"x-sce-max-bytes bounds a text in UTF-8 bytes; maxLength counts characters\",\"type\":\"object\",\"properties\":{\"link\":{\"$ref\":\"#/$defs/slot_index\"},\"slot_length\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"frame_limit\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"streamed\":{\"type\":\"boolean\"},\"reliable\":{\"type\":\"boolean\"}},\"required\":[\"link\",\"slot_length\",\"frame_limit\",\"streamed\",\"reliable\"],\"additionalProperties\":false,\"$defs\":{\"slot_index\":{\"type\":\"object\",\"properties\":{\"slot\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295},\"generation\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-5])$\"}},\"required\":[\"slot\",\"generation\"],\"additionalProperties\":false}}}";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenedPayload {
