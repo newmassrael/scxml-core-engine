@@ -806,19 +806,21 @@ fn sources() -> Vec<(String, String)> {
 
 // ---- the rule -------------------------------------------------------------------------------
 
-#[test]
-fn a_place_that_opens_a_file_goes_through_confine_unless_it_is_listed_as_not_a_documents() {
+/// What the scan finds wrong with `table` over `sources`: each open that is not listed, and each
+/// listed function whose count is not what the scan finds. Both are found in one pass, so that an
+/// unlisted open does not hide a count that has gone stale behind it.
+fn judged(sources: &[(String, String)], table: &[(&str, Why, Functions)]) -> Judged {
     let mut unlisted = Vec::new();
     // The opens the table covers, by (source, function): how many were found.
     let mut found: std::collections::BTreeMap<(String, String), usize> = Default::default();
 
-    for (name, source) in sources() {
+    for (name, source) in sources {
         if name == THE_RULE {
             continue;
         }
-        for open in opens_in(&source) {
-            let listed = NOT_A_DOCUMENTS.iter().any(|(file, _, functions)| {
-                *file == name && functions.iter().any(|(f, _)| *f == open.function)
+        for open in opens_in(source) {
+            let listed = table.iter().any(|(file, _, functions)| {
+                file == name && functions.iter().any(|(f, _)| *f == open.function)
             });
             if listed {
                 *found
@@ -833,17 +835,8 @@ fn a_place_that_opens_a_file_goes_through_confine_unless_it_is_listed_as_not_a_d
         }
     }
 
-    assert!(
-        unlisted.is_empty(),
-        "a file is opened without `confine`, so a document that names it is not held to the \
-         folder a caller confined the generator to. Open it with `confine::exists` / \
-         `confine::read` / `confine::read_to_string`, or, when it is no file of a document's, \
-         list it in this test with the function it is in and why:\n{}",
-        unlisted.join("\n")
-    );
-
     let mut wrong = Vec::new();
-    for (file, why, functions) in NOT_A_DOCUMENTS {
+    for (file, why, functions) in table {
         for (function, count) in *functions {
             let seen = found
                 .get(&((*file).to_string(), (*function).to_string()))
@@ -859,13 +852,73 @@ fn a_place_that_opens_a_file_goes_through_confine_unless_it_is_listed_as_not_a_d
             }
         }
     }
+    Judged { unlisted, wrong }
+}
+
+/// What [`judged`] found: the opens nobody listed, and the listed counts that are not true.
+struct Judged {
+    unlisted: Vec<String>,
+    wrong: Vec<String>,
+}
+
+impl Judged {
+    /// The one message that says everything that was found, or nothing when the table is true.
+    fn failure(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if !self.unlisted.is_empty() {
+            parts.push(format!(
+                "a file is opened without `confine`, so a document that names it is not held to \
+                 the folder a caller confined the generator to. Open it with `confine::exists` / \
+                 `confine::read` / `confine::read_to_string`, or, when it is no file of a \
+                 document's, list it in this test with the function it is in and why:\n{}",
+                self.unlisted.join("\n")
+            ));
+        }
+        if !self.wrong.is_empty() {
+            parts.push(format!(
+                "listed as a place that opens a file without `confine`, and that is no longer \
+                 true of it: correct the list so that it is no longer than what is true, and look \
+                 at an open that was added to a function that is listed:\n{}",
+                self.wrong.join("\n")
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+}
+
+#[test]
+fn a_place_that_opens_a_file_goes_through_confine_unless_it_is_listed_as_not_a_documents() {
+    if let Some(failure) = judged(&sources(), NOT_A_DOCUMENTS).failure() {
+        panic!("{failure}");
+    }
+}
+
+/// An open nobody listed and a listed count that went stale are said in the same failure: the
+/// first is not left to hide the second until somebody pays it.
+#[test]
+fn an_unlisted_open_and_a_stale_count_fail_together() {
+    let sources = vec![
+        (
+            "src/new.rs".to_string(),
+            "fn added(p: &Path) {\n    let _ = fs::read(p);\n}\n".to_string(),
+        ),
+        ("src/old.rs".to_string(), "fn emptied() {}\n".to_string()),
+    ];
+    let table: &[(&str, Why, Functions)] = &[("src/old.rs", Why::Operator, &[("emptied", 1)])];
+    let found = judged(&sources, table);
+    assert_eq!(found.unlisted.len(), 1, "{:?}", found.unlisted);
+    assert_eq!(found.wrong.len(), 1, "{:?}", found.wrong);
+    let failure = found.failure().expect("two things are wrong");
+    assert!(failure.contains("src/new.rs:2 in `added`"), "{failure}");
     assert!(
-        wrong.is_empty(),
-        "listed as a place that opens a file without `confine`, and that is no longer true of it: \
-         correct the list so that it is no longer than what is true, and look at an open that \
-         was added to a function that is listed:\n{}",
-        wrong.join("\n")
+        failure.contains("src/old.rs: `emptied`") && failure.contains("has 0"),
+        "{failure}"
     );
+    let listed: &[(&str, Why, Functions)] = &[
+        ("src/new.rs", Why::Operator, &[("added", 1)]),
+        ("src/old.rs", Why::Operator, &[]),
+    ];
+    assert!(judged(&sources, listed).failure().is_none());
 }
 
 #[test]
