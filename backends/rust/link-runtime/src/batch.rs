@@ -452,6 +452,10 @@ where
 {
     pool: P,
     headroom: usize,
+    /// The link writes a length of its own in front of a streamed frame; a
+    /// link its framer's header frames writes none (docs/adr/0111, amendment
+    /// of 2026-12-07).
+    prefixed: bool,
     posts: Posts,
     observer: O,
     state: RefCell<State<P, N, S, A>>,
@@ -464,9 +468,23 @@ impl<P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObser
     /// in front of its frame, posting the events `posts` names and reporting
     /// what a host does against its contract to `observer`.
     pub fn new(pool: P, headroom: usize, posts: Posts, observer: O) -> Self {
+        Self::of(pool, headroom, true, posts, observer)
+    }
+
+    /// A channel of no instance over `pool` for a link its framer's header
+    /// frames (docs/adr/0111, amendment of 2026-12-07): a frame is the bytes
+    /// its messages encode to, each one of the framer's, and the link writes
+    /// nothing in front of it, so a slot keeps no headroom and a streamed
+    /// instance's frame limit needs no length of the link's own to fit.
+    pub fn framed_by_header(pool: P, posts: Posts, observer: O) -> Self {
+        Self::of(pool, 0, false, posts, observer)
+    }
+
+    fn of(pool: P, headroom: usize, prefixed: bool, posts: Posts, observer: O) -> Self {
         Self {
             pool,
             headroom,
+            prefixed,
             posts,
             observer,
             state: RefCell::new(State {
@@ -487,13 +505,14 @@ impl<P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObser
 
     /// The host opens an instance with what its transport states: the
     /// instance it holds, or `None` when every place is held, the slot length
-    /// passes the pool's, the frame limit is zero, or the instance is streamed
-    /// and its longest frame's length does not fit the headroom, which holds
-    /// it in at most eight bytes.
+    /// passes the pool's, the frame limit is zero, or the instance is streamed,
+    /// the link writes a length of its own in front of a frame, and its longest
+    /// frame's length does not fit the headroom, which holds it in at most
+    /// eight bytes.
     pub fn open(&self, opened: Opened) -> Option<LinkInstance<'_, P, N, S, A, O>> {
         if opened.slot_len > self.pool.slot_len()
             || opened.frame_limit == 0
-            || (opened.streamed && !length_fits(opened.frame_limit, self.headroom))
+            || (opened.streamed && self.prefixed && !length_fits(opened.frame_limit, self.headroom))
         {
             return None;
         }
@@ -766,8 +785,13 @@ impl<P: TxLend, const N: usize, const S: usize, const A: usize, O: ContractObser
                 break;
             };
             // A streamed frame's length, little-endian, in the headroom's
-            // width, which `open` checked holds it; none for a datagram.
-            let width = if prefix.streamed { self.headroom } else { 0 };
+            // width, which `open` checked holds it; none for a datagram, nor
+            // for a link its framer's header frames.
+            let width = if prefix.streamed && self.prefixed {
+                self.headroom
+            } else {
+                0
+            };
             let bytes = (prefix.length as u64).to_le_bytes();
             let written = bytes.get(..width).unwrap_or(&[]);
             // SAFETY: the pump is the instance's driver: the range goes to its
@@ -1328,6 +1352,29 @@ mod tests {
         assert_eq!(channel.next_event(), None);
         assert_eq!(channel.arm(key, stage(0)), TxOutcome::StaleLink);
         assert_eq!(counting.count(Report::LinkDropped), 0);
+    }
+
+    /// A link its framer's header frames writes nothing in front of a frame:
+    /// a streamed instance opens whatever its frame limit, and each frame the
+    /// world is handed is the batch's bytes alone.
+    #[test]
+    fn a_link_its_framer_s_header_frames_writes_no_prefix() {
+        let counting = Counting::default();
+        let channel: Channel<'_> =
+            LinkChannel::framed_by_header(Book::new(4, 16), every_post(), &counting);
+        let instance = channel.open(streamed(usize::MAX)).expect("a place");
+        let key = instance.key();
+        assert_eq!(
+            channel.open_batch(key, stage(0), bytes(&[0x5a, 0xa5])),
+            TxOutcome::Ok
+        );
+        assert_eq!(channel.append(key, stage(0), bytes(&[1, 2])), TxOutcome::Ok);
+        assert_eq!(channel.arm(key, stage(0)), TxOutcome::Ok);
+        let (mut body, mut world) = lender(Wire::default());
+        let pumped = instance.pump(&mut body, &mut world);
+        assert_eq!(pumped.taken, 1);
+        assert_eq!(world.stack().sent, [vec![0x5a, 0xa5, 1, 2]]);
+        instance.close(CloseCause::Host);
     }
 
     /// The fixture that drops: the host's value goes without its close; the

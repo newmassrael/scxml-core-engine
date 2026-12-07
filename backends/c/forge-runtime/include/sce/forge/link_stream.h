@@ -1,0 +1,212 @@
+/* SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial */
+/* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
+
+/*
+ * SCE Forge — frames read out of a stream by the length the framer's header
+ * states (C11; docs/adr/0111, amendment of 2026-12-07).
+ *
+ * Mirrors `backends/rust/link-runtime/src/stream.rs`. A stream carries bytes,
+ * not frames. A link that frames one by its framer's header writes no length
+ * of its own: the header, a run of fields of fixed width, holds a field that
+ * states the frame's length, the bytes after the header
+ * (SCE_LINK_COUNTS_FOLLOWING) or the whole frame (SCE_LINK_COUNTS_FRAME). This
+ * is a length field decoder's textbook shape, and sce_link_deframe_feed is its
+ * reader: it takes the bytes a stream hands it in whatever pieces they come,
+ * gathers each frame into the slot the instance receives into, and hands the
+ * frame on whole.
+ *
+ * Three things end a frame's reading: the frame is whole (SCE_LINK_READ_FRAME,
+ * the slot's bytes, valid for the call); its header states a length past the
+ * slot (SCE_LINK_READ_OVERSIZE): the boundary is known, so its bytes are read
+ * past without being stored and the next frame is read as any other; or its
+ * header is refused, by the framer or because it states a frame shorter than
+ * itself (SCE_LINK_READ_LOST): no boundary is known to read on from, so the
+ * stream is lost and nothing more of it is read, until the instance is closed.
+ */
+
+#ifndef SCE_FORGE_LINK_STREAM_H
+#define SCE_FORGE_LINK_STREAM_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* What a framer's length field counts. */
+typedef enum {
+    /* The bytes that follow the header. */
+    SCE_LINK_COUNTS_FOLLOWING = 0,
+    /* The whole frame, the header among them. */
+    SCE_LINK_COUNTS_FRAME = 1,
+} sce_link_counts_t;
+
+/* Where a framer's header states its frame's length: the header's bytes (at
+ * least one), the length field's first byte within it, its bytes (one to
+ * four) and byte order, and what it counts. */
+typedef struct {
+    size_t header;
+    size_t offset;
+    size_t width;
+    bool big_endian;
+    sce_link_counts_t counts;
+} sce_link_header_length_t;
+
+/* How the reading of one piece of a stream ended a frame. */
+typedef enum {
+    /* A whole frame: `bytes`/`len` in the slot, valid for the call. */
+    SCE_LINK_READ_FRAME = 0,
+    /* A frame whose header states `length` bytes, past the slot: `bytes`/`len`
+     * its header. Its bytes are read past and not stored. */
+    SCE_LINK_READ_OVERSIZE = 1,
+    /* A header refused (`bytes`/`len`, empty where the slot holds no header):
+     * the stream has no boundary to read on from. */
+    SCE_LINK_READ_LOST = 2,
+} sce_link_read_kind_t;
+
+typedef struct {
+    sce_link_read_kind_t kind;
+    const uint8_t *bytes;
+    size_t len;
+    size_t length;
+} sce_link_read_t;
+
+/* Judges a whole header: false is the framer's refusal of it. */
+typedef bool (*sce_link_header_ok_fn)(void *ctx, const uint8_t *header, size_t len);
+
+/* Where a frame, an oversize frame or a lost header is handed. */
+typedef void (*sce_link_read_fn)(void *ctx, const sce_link_read_t *read);
+
+/* The reader of one stream's frames: how much of the frame being read the
+ * slot holds, the frame's length once its header is read, how many bytes of
+ * an oversize frame are still to be read past, and whether the stream is
+ * lost. It holds no bytes: the slot does, which the caller lends each call. */
+typedef struct {
+    size_t held;
+    size_t want;
+    size_t skip;
+    bool lost;
+} sce_link_deframe_t;
+
+/* A stream at the start of a frame. */
+static inline void sce_link_deframe_init(sce_link_deframe_t *stream) {
+    stream->held = 0u;
+    stream->want = 0u;
+    stream->skip = 0u;
+    stream->lost = false;
+}
+
+/* The length of the frame `header` states into `*frame`, or false for a
+ * header that states a frame shorter than itself, or that does not hold the
+ * length field. A length past what a
+ * `size_t` holds is SIZE_MAX, past any slot. */
+static inline bool sce_link_frame_length(const sce_link_header_length_t *length, const uint8_t *header, size_t *frame) {
+    uint64_t value = 0u;
+    size_t stated;
+    if (length->width > 8u || length->offset > length->header || length->width > length->header - length->offset) {
+        return false;
+    }
+    for (size_t at = 0; at < length->width; ++at) {
+        size_t index = length->big_endian ? at : length->width - 1u - at;
+        value = (value << 8u) | (uint64_t)header[length->offset + index];
+    }
+    stated = value > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)value;
+    if (length->counts == SCE_LINK_COUNTS_FOLLOWING) {
+        *frame = stated > SIZE_MAX - length->header ? SIZE_MAX : length->header + stated;
+        return true;
+    }
+    if (stated < length->header) {
+        return false;
+    }
+    *frame = stated;
+    return true;
+}
+
+static inline void sce_link_deframe_lose(sce_link_deframe_t *stream) {
+    stream->lost = true;
+    stream->held = 0u;
+    stream->want = 0u;
+    stream->skip = 0u;
+}
+
+/* Read `piece`, the next bytes of the stream, into `slot`, the room the
+ * instance receives into, whose length is the most a frame holds. Each whole
+ * frame, each oversize frame and a lost header are handed to `each`, in the
+ * stream's order. `header_ok` judges each header once it is whole. Nothing
+ * of a lost stream is read. */
+static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_link_header_length_t *length,
+                                         uint8_t *slot, size_t slot_len, const uint8_t *piece, size_t piece_len,
+                                         sce_link_header_ok_fn header_ok, sce_link_read_fn each, void *ctx) {
+    size_t header = length->header;
+    size_t at = 0u;
+    sce_link_read_t read;
+    if (!stream->lost && (header == 0u || slot_len < header)) {
+        /* No header fits the slot, so no boundary is ever read. */
+        sce_link_deframe_lose(stream);
+        read.kind = SCE_LINK_READ_LOST;
+        read.bytes = slot;
+        read.len = 0u;
+        read.length = 0u;
+        each(ctx, &read);
+    }
+    while (at < piece_len && !stream->lost) {
+        size_t goal;
+        size_t n;
+        if (stream->skip > 0u) {
+            n = stream->skip < piece_len - at ? stream->skip : piece_len - at;
+            stream->skip -= n;
+            at += n;
+            continue;
+        }
+        goal = stream->held < header ? header : stream->want;
+        n = goal - stream->held < piece_len - at ? goal - stream->held : piece_len - at;
+        memcpy(slot + stream->held, piece + at, n);
+        stream->held += n;
+        at += n;
+        if (stream->held < goal) {
+            break;
+        }
+        if (goal == header && stream->want == 0u) {
+            size_t total = 0u;
+            if (!sce_link_frame_length(length, slot, &total) || !header_ok(ctx, slot, header)) {
+                sce_link_deframe_lose(stream);
+                read.kind = SCE_LINK_READ_LOST;
+                read.bytes = slot;
+                read.len = header;
+                read.length = 0u;
+                each(ctx, &read);
+                return;
+            }
+            if (total > slot_len) {
+                stream->held = 0u;
+                stream->skip = total - header;
+                read.kind = SCE_LINK_READ_OVERSIZE;
+                read.bytes = slot;
+                read.len = header;
+                read.length = total;
+                each(ctx, &read);
+                continue;
+            }
+            stream->want = total;
+            if (total > header) {
+                continue;
+            }
+        }
+        read.kind = SCE_LINK_READ_FRAME;
+        read.bytes = slot;
+        read.len = stream->want;
+        read.length = stream->want;
+        stream->held = 0u;
+        stream->want = 0u;
+        each(ctx, &read);
+    }
+}
+
+#ifdef __cplusplus
+} /* extern "C" */
+#endif
+
+#endif /* SCE_FORGE_LINK_STREAM_H */
