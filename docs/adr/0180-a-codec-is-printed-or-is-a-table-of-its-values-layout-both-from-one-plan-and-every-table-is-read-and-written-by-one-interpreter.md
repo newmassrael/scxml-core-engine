@@ -438,7 +438,8 @@ As built, the printed form writes the codec's own three types, the owned value, 
 body over a sealed trait (`{Codec}Form`, whose supertrait is the runtime's `__private::Form`), and the table form
 writes each by its table; no writer is generic over a consumer's type, and `{Codec}Parts::of` is the one function a
 source bounds. The parts hold a byte string as a `FrameRun`, the slices a sender lends in order, so a field that lies
-in several places is written from where it lies (ADR 0171 decision 7).
+in several places is written from where it lies (ADR 0171 decision 7). The run is laid out or walked: see the
+amendment of 2026-12-07.
 
 ### D6. The entries a consumer keeps are the walk's, by row
 
@@ -567,6 +568,28 @@ The tests of D8 passing is a precondition of the measurement, not a criterion.
 
 Nothing yet. The consumer measures each step from 3 on, on the criteria of D9, and the verdict is recorded here with
 the SHA it was read at.
+
+## Amendment of 2026-12-07: the place of a run holds a run laid out or walked (ADR 0204)
+
+D5's parts hold a byte string as `Bounded<FrameRun<'a>, ..>`, which was the slices a sender lays out, a pointer and a
+count over `FrameBytes`. A sender whose bytes lie in a chain of chunks would lay that array out on its stack, bounding
+the chunks of a value by its length. ADR 0204 gives `FrameRun` a second form, `FrameRun::walked(&'a dyn RunWalk)`, a
+walk the sender lends that answers the run's length and hands its slices in order, and this record's table form takes
+it as follows.
+
+- **The place.** A `Form::Run` row's place holds the runtime's `FrameRun` in either form, of the layout
+  `Layout::new::<FrameRun>()` states, which is three words where it was two; `FrameRun` is no longer `#[repr(C)]`,
+  since no row reads a run by an offset into it. The parts stay `#[repr(C)]` and their table states the place by the
+  runtime's type, as it did.
+- **The read of the place.** The interpreter reads a run only through the run's own length (`FrameRun::len`), for the
+  count a row derives and the length it writes, and its own write (`ByteRun::write_to`), which dispatches on the form:
+  one body writes a byte string, a text and a run of either form, and the interpreter holds one instance of the run's
+  write, over `dyn SceSink<Error = CodecError>`. A walk whose length is not the bytes it hands panics by name, as in
+  the printed form (ADR 0204, decision 4).
+- **Decoding.** Unchanged: a table that holds a run is read from no frame, and a decode yields `FrameBytes`.
+
+The printed form reads the same run by the same methods, and a cold printed body writes it by one call out of line,
+`cold::put_run` (ADR 0204, decision 2), so the two forms of a codec write one frame for a run of either form.
 
 ## Order of the changes
 
