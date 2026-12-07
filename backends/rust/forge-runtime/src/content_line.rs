@@ -617,7 +617,7 @@ impl<'a> Property<'a> {
                 if buf.is_empty() {
                     return Err(CodecError::LineBadValue);
                 }
-                let part = core::mem::replace(&mut buf, BoundedVec::new());
+                let part = core::mem::take(&mut buf);
                 let part = BoundedString::from_utf8(part).map_err(|_| CodecError::LineBadValue)?;
                 values.push(part).map_err(|_| CodecError::LineTooMany)?;
                 if next.is_none() {
