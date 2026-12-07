@@ -278,13 +278,17 @@
 //!     outbound <event> encode <e>
 //!
 //!   codec <name> endian <e> [input-length <n>] [encode-may-fail]
+//!     admission-set <name> unknown-mandatory <refuse|read-past> reserved <refuse|read>
+//!       unread-body <refuse|read-past>
 //!     flag-input <name> width <n>
 //!     field <id>: <type> at byte <n> [bit <n>] size <bit-size>
 //!       endian <e> / max-size <n> / length-field <f> / length-arith <i>
 //!       max-count <n> / repeat-body <a> / tlv-body <a> / embed-body <a>
 //!       entry-id <f>[.<flag>] / entry-id-except <f>.<flag> (one per flag)
 //!       admit unknown-mandatory refuse mandatory-flag <carrier>.<flag>
-//!       known <id> repeat <last|refuse> [keep <field>] (one per identity, after admit)
+//!       admit-reserved <carrier>.<flag> value <v> (after admit)
+//!       known <id> repeat <last|refuse> [keep <field>] [feature <name>] [body <alias>]
+//!         (one per identity, after admit)
 //!       embed-length-from <f> / dma-align <n> / quantity <s> <o> <u>
 //!       present-if [not] (local|input):<field>.<flag> [or ...]
 //!       flag <name> bit <n> width <n> [value <v>]
@@ -4706,6 +4710,29 @@ fn render_codec(m: &CodecModel) -> Vec<Node> {
     out.line_of(head);
 
     out.nested(|out| {
+        // docs/adr/0199, D1: each admission set the document names, in its
+        // order, every rule written out.
+        for set in &m.admission_sets {
+            out.line(&format!(
+                "admission-set {} unknown-mandatory {} reserved {} unread-body {}",
+                word(&set.name),
+                if set.refuse_unknown_mandatory {
+                    "refuse"
+                } else {
+                    "read-past"
+                },
+                if set.refuse_reserved {
+                    "refuse"
+                } else {
+                    "read"
+                },
+                if set.refuse_unread_body {
+                    "refuse"
+                } else {
+                    "read-past"
+                },
+            ));
+        }
         for fi in &m.flag_inputs {
             out.line(&format!("flag-input {} width {}", text(&fi.name), fi.width));
         }
@@ -5087,18 +5114,34 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
                 text(&admission.mandatory_carrier),
                 text(&admission.mandatory_flag)
             ));
-            for known in &admission.known {
+            // docs/adr/0199, D2: the reserved value, as written.
+            if let Some(reserved) = &admission.reserved {
                 out.line(&format!(
-                    "known {} repeat {}{}",
+                    "admit-reserved {}.{} value {}",
+                    word(&reserved.carrier),
+                    word(&reserved.flag),
+                    crate::source_literal::as_written(&reserved.value_text, reserved.value)
+                ));
+            }
+            // Each optional part of an identity after its repeat, in one
+            // order: the field it is kept in, its build feature and the
+            // codec its body is read by (docs/adr/0180 D6, docs/adr/0199 D3
+            // and D4).
+            for known in &admission.known {
+                // Each a value in the middle of the line, spelled as one word.
+                let part = |keyword: &str, value: Option<&str>| {
+                    value.map_or_else(String::new, |value| format!(" {keyword} {}", word(value)))
+                };
+                out.line(&format!(
+                    "known {} repeat {}{}{}{}",
                     crate::source_literal::as_written(&known.id_text, known.id),
                     match known.repeat {
                         TlvRepeat::Last => "last",
                         TlvRepeat::Refuse => "refuse",
                     },
-                    known
-                        .keep
-                        .as_deref()
-                        .map_or_else(String::new, |field| format!(" keep {}", text(field)))
+                    part("keep", known.keep.as_deref()),
+                    part("feature", known.feature.as_deref()),
+                    part("body", known.body.as_deref()),
                 ));
             }
         }

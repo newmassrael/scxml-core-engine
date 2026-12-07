@@ -615,6 +615,7 @@ mod tests {
                 cbor_entries: Vec::new(),
                 content_line: None,
                 encode_may_fail: false,
+                admission_sets: Vec::new(),
                 grammar: None,
             }),
             ForgeDocument::Validator(ValidatorModel {

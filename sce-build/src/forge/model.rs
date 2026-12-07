@@ -2723,6 +2723,11 @@ pub struct TlvAdmission {
     /// The identities the chain knows, in the order the author wrote them.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub known: Vec<TlvKnown>,
+    /// The value of a flag of the carrier that is reserved (`reserved-flag="<carrier>.<flag>"
+    /// reserved-value="V"`, docs/adr/0199, D2), which a set that refuses it refuses first. Absent
+    /// from the serialized form when `None`, so a document that does not use it keeps its AST.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub reserved: Option<TlvReserved>,
     /// 1-based row of the `<sce:tlv-chain>` that states it, so a refusal of it names the row.
     /// Skipped from serialization, as every `line` on this model is.
     #[serde(skip)]
@@ -2746,8 +2751,60 @@ pub struct TlvKnown {
     /// holds, and none where it holds none. `None` where the view keeps none.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub keep: Option<String>,
+    /// The build feature the identity is known under (`feature="<name>"`, docs/adr/0199, D3,
+    /// spelled and read as an arm's of docs/adr/0072): in a build without it the identity is
+    /// unknown. `None` where it is known in every build.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub feature: Option<String>,
+    /// The import alias of the codec the entry's body is read by (`body="<alias>"`,
+    /// docs/adr/0199, D4): the bytes the entry occupies past its identifier carrier, whose
+    /// refusal by that codec is the entry's. `None` where no codec reads it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub body: Option<String>,
     /// 1-based row of the `<sce:known>` element. Skipped from serialization, as every `line` on
     /// this model is.
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// A value a chain reserves of a flag of its entries' identifier carrier (docs/adr/0199, D2).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TlvReserved {
+    /// The flags carrier of the entry codec `reserved-flag` names: the carrier the chain's
+    /// `entry-id` reads.
+    pub carrier: String,
+    /// The flag of that carrier, one bit or more, the reserved value is held in.
+    pub flag: String,
+    /// The reserved value of the flag.
+    pub value: u64,
+    /// How the author spelled [`Self::value`] — see [`crate::source_literal`]. Empty when no
+    /// source document is where it came from.
+    #[serde(skip, default)]
+    pub value_text: String,
+}
+
+/// A set of rules a read may judge the chains that state their admission by
+/// (`<sce:admission-set>`, docs/adr/0199, D1): a child of a codec document's root, printed as a
+/// `static` of the codec's module a read's hook hands its chains. Each rule's default is the
+/// document's admission of docs/adr/0173 decision 5.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct AdmissionSetDecl {
+    /// The set's name, in a build feature's grammar (`[a-z][a-z0-9-]*`), distinct within its
+    /// document.
+    pub name: String,
+    /// Whether an entry of an identity the chain does not know and marked mandatory refuses the
+    /// frame (`unknown-mandatory="refuse"`, the default) or is read past (`"read-past"`).
+    pub refuse_unknown_mandatory: bool,
+    /// Whether an entry whose carrier holds the chain's reserved value refuses the frame
+    /// (`reserved="refuse"`) or is judged as any other (`"read"`, the default).
+    pub refuse_reserved: bool,
+    /// Whether the bytes a known identity's body leaves unread refuse the frame
+    /// (`unread-body="refuse"`) or are read past (`"read-past"`, the default).
+    pub refuse_unread_body: bool,
+    /// 1-based row of the `<sce:admission-set>` element. Skipped from serialization, as every
+    /// `line` on this model is.
     #[serde(skip)]
     pub line: Option<u32>,
 }
@@ -3957,6 +4014,10 @@ pub struct CodecModel {
     /// `None` for every other encoding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grammar: Option<GrammarModel>,
+    /// The admission sets the document names (`<sce:admission-set>`, docs/adr/0199, D1), in the
+    /// order it names them. Empty for a document that names none, which keeps its AST.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub admission_sets: Vec<AdmissionSetDecl>,
 }
 
 /// How a codec lays its fields on the wire (SCE_FORGE.md §4.6).

@@ -386,3 +386,38 @@ fn the_committed_machine_that_hands_algorithms_an_enum_parses_from_its_file() {
         .parse_file(path.to_str().expect("a utf-8 path"))
         .unwrap_or_else(|err| panic!("the machine must parse with its imports: {err}"));
 }
+
+/// `<sce:admission-set>`, `reserved-flag` and `reserved-value` on a chain,
+/// and `feature` and `body` on a `<sce:known>` (docs/adr/0199): a codec that
+/// states them all reaches the parser through the grammar.
+#[test]
+fn an_admission_set_and_the_rules_a_chain_adds_are_a_document_the_grammar_accepts() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="push_message">
+  <sce:import src="codec_chain_admit_entry.scxml" kind="codec" as="codec_chain_admit_entry"/>
+  <sce:import src="codec_zenoh_ext_zint.scxml" kind="codec" as="zint_body"/>
+  <sce:admission-set name="strict" unknown-mandatory="refuse" reserved="refuse" unread-body="refuse"/>
+  <sce:admission-set name="read-past" unknown-mandatory="read-past" reserved="read" unread-body="read-past"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="exts" type="codec_chain_admit_entry" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M"
+                   reserved-flag="header.ext_id" reserved-value="0b1111">
+      <sce:known id="0x1" body="zint_body"/>
+      <sce:known id="0x2" repeat="refuse" keep="second" feature="transport-shm"/>
+    </sce:tlv-chain>
+  </datamodel>
+</scxml>"#;
+    let doc = parse_forge(xml, label("push_message"))
+        .expect("the rules a chain adds must reach the parser, not stop in libxml2")
+        .expect("the forge entry point must claim a codec");
+    let m = match doc {
+        ForgeDocument::Codec(m) => m,
+        other => panic!("expected a codec, got {:?}", other.kind()),
+    };
+    assert_eq!(m.admission_sets.len(), 2);
+}

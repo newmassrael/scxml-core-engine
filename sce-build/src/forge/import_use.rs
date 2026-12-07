@@ -47,8 +47,8 @@ use crate::forge::error::ForgeError;
 use crate::forge::expr;
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::model::{
-    AlgorithmConstType, AlgorithmStmt, AlgorithmValueType, CodecModel, CodecVariant, Cycle,
-    ForgeDocument, ForgeField, ForgeImport, ForgeKind, SceType, SeamType,
+    AlgorithmConstType, AlgorithmStmt, AlgorithmValueType, BitSize, CodecModel, CodecVariant,
+    Cycle, ForgeDocument, ForgeField, ForgeImport, ForgeKind, SceType, SeamType,
 };
 
 /// The aliases of `imports` that `document` or its `cycles` name.
@@ -113,7 +113,9 @@ fn names_of(
 }
 
 /// The names a codec mentions in every build of it: everything but the
-/// arms of its variant compiled under a build feature (docs/adr/0072).
+/// arms of its variant compiled under a build feature (docs/adr/0072) and the
+/// bodies of the identities its chains know only under one (docs/adr/0199,
+/// D3).
 ///
 /// An import named only by such arms is used only in a build with one of
 /// their features, so a backend that drops those arms from a build without
@@ -130,8 +132,8 @@ pub(crate) fn codec_names_in_every_build(m: &CodecModel) -> BTreeSet<String> {
 enum Arms {
     /// Every arm: what some build of the codec names.
     All,
-    /// The arms no build feature gates, and the catch-all: what every build
-    /// names.
+    /// The arms no build feature gates, and the catch-all, and the bodies of
+    /// the known identities no build feature gates: what every build names.
     EveryBuild,
 }
 
@@ -266,14 +268,28 @@ impl Names<'_> {
         fields.into_iter().try_for_each(|f| self.field(f))
     }
 
-    /// What a codec names: its fields' types and bodies, its variant's arms
-    /// (those `arms` keeps), and its CBOR or content-line entries.
+    /// What a codec names: its fields' types and bodies, the codecs its
+    /// chains' known identities read their bodies by (docs/adr/0199, D4), its
+    /// variant's arms (those `arms` keeps, and the known identities likewise),
+    /// and its CBOR or content-line entries.
     fn codec(&mut self, m: &CodecModel, arms: Arms) {
         for field in &m.fields {
             self.ty(&field.sce_type);
             self.opt_name(field.repeat_body_alias.as_deref());
             self.opt_name(field.tlv_chain_body_alias.as_deref());
             self.opt_name(field.embed_body_alias.as_deref());
+            if let BitSize::TlvChain {
+                admission: Some(admission),
+                ..
+            } = &field.bit_size
+            {
+                for known in &admission.known {
+                    if arms == Arms::EveryBuild && known.feature.is_some() {
+                        continue;
+                    }
+                    self.opt_name(known.body.as_deref());
+                }
+            }
         }
         if let Some(variant) = &m.variant {
             self.codec_variant(variant, arms);

@@ -404,6 +404,34 @@
       ],
       "type": "object"
     },
+    "AdmissionSetDecl": {
+      "description": "A set of rules a read may judge the chains that state their admission by (`<sce:admission-set>`, docs/adr/0199, D1): a child of a codec document's root, printed as a `static` of the codec's module a read's hook hands its chains. Each rule's default is the document's admission of docs/adr/0173 decision 5.",
+      "properties": {
+        "name": {
+          "description": "The set's name, in a build feature's grammar (`[a-z][a-z0-9-]*`), distinct within its document.",
+          "type": "string"
+        },
+        "refuse_reserved": {
+          "description": "Whether an entry whose carrier holds the chain's reserved value refuses the frame (`reserved=\"refuse\"`) or is judged as any other (`\"read\"`, the default).",
+          "type": "boolean"
+        },
+        "refuse_unknown_mandatory": {
+          "description": "Whether an entry of an identity the chain does not know and marked mandatory refuses the frame (`unknown-mandatory=\"refuse\"`, the default) or is read past (`\"read-past\"`).",
+          "type": "boolean"
+        },
+        "refuse_unread_body": {
+          "description": "Whether the bytes a known identity's body leaves unread refuse the frame (`unread-body=\"refuse\"`) or are read past (`\"read-past\"`, the default).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "refuse_reserved",
+        "refuse_unknown_mandatory",
+        "refuse_unread_body"
+      ],
+      "type": "object"
+    },
     "AlgorithmArgument": {
       "description": "`<sce:algorithm-arg name ref>`: the alias of an algorithm the importer imports, or an algorithm parameter of a generic importer.",
       "properties": {
@@ -3550,6 +3578,13 @@
         {
           "description": "Codec: byte-level encode/decode. Generates struct with decode/encode methods.",
           "properties": {
+            "admission_sets": {
+              "description": "The admission sets the document names (`<sce:admission-set>`, docs/adr/0199, D1), in the order it names them. Empty for a document that names none, which keeps its AST.",
+              "items": {
+                "$ref": "#/definitions/AdmissionSetDecl"
+              },
+              "type": "array"
+            },
             "cbor_entries": {
               "description": "The entries of a CBOR codec's map, in declaration order. Empty for a positional codec.\n\n⚠ A list of its own rather than a second placement on [`CodecField`]: nothing a positional field carries — a byte offset, a bit size, endianness, flags, `present-if`, repeat, TLV, DMA alignment — means anything in a CBOR map, and every generator reads those members directly. A CBOR entry on that struct would reach each of them as a field with an offset of zero.",
               "items": {
@@ -11006,6 +11041,17 @@
         "mandatory_flag": {
           "description": "The one-bit flag of that carrier that marks an entry mandatory.",
           "type": "string"
+        },
+        "reserved": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TlvReserved"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value of a flag of the carrier that is reserved (`reserved-flag=\"<carrier>.<flag>\" reserved-value=\"V\"`, docs/adr/0199, D2), which a set that refuses it refuses first. Absent from the serialized form when `None`, so a document that does not use it keeps its AST."
         }
       },
       "required": [
@@ -11064,6 +11110,20 @@
     "TlvKnown": {
       "description": "One identity a chain knows (`<sce:known id=\"...\" repeat=\"...\">`, docs/adr/0173 decision 5).",
       "properties": {
+        "body": {
+          "description": "The import alias of the codec the entry's body is read by (`body=\"<alias>\"`, docs/adr/0199, D4): the bytes the entry occupies past its identifier carrier, whose refusal by that codec is the entry's. `None` where no codec reads it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "feature": {
+          "description": "The build feature the identity is known under (`feature=\"<name>\"`, docs/adr/0199, D3, spelled and read as an arm's of docs/adr/0072): in a build without it the identity is unknown. `None` where it is known in every build.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "description": "The identity: the value of the chain's `entry-id` with the mandatory flag clear.",
           "format": "uint64",
@@ -11099,6 +11159,31 @@
         "refuse"
       ],
       "type": "string"
+    },
+    "TlvReserved": {
+      "description": "A value a chain reserves of a flag of its entries' identifier carrier (docs/adr/0199, D2).",
+      "properties": {
+        "carrier": {
+          "description": "The flags carrier of the entry codec `reserved-flag` names: the carrier the chain's `entry-id` reads.",
+          "type": "string"
+        },
+        "flag": {
+          "description": "The flag of that carrier, one bit or more, the reserved value is held in.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The reserved value of the flag.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "carrier",
+        "flag",
+        "value"
+      ],
+      "type": "object"
     },
     "TlvTerminateStrategy": {
       "description": "RFC §synth-5-B — TLV chain termination strategy. Names how the chain decoder decides where the chain ends; pairs with the `max_depth` bound. v1 has two shapes:\n\n- [`TlvTerminateStrategy::ExhaustOrDepth`] (trunk default): the chain consumes entries until the cursor exhausts or `max_depth` is reached. Used by `codec_tlv_chain_basic` + the `codec_zenoh_ext_envelope` demo. Acceptable when nothing follows the chain on the wire — the trailing cursor IS the chain's tail.\n\n- [`TlvTerminateStrategy::EntryFlag`]: each entry's outer header carries a \"next-entry follows\" boolean flag (zenoh-pico `_Z_FLAG_Z_Z = 0x80` at bit 7 in every ext_msg header). The chain decoder reads the flag *after* each entry and stops the loop when it's clear, leaving the cursor at the start of whatever follows the chain on the wire (e.g. zenoh-pico request body's query/put/del variant after the ext chain). Mirrors `_z_msg_ext_decode_iter` (ext.c:226-238) verbatim. `flag_name` references a flag declared on the entry codec's flags carrier (typically the entry's outer header byte). The codec author guarantees the entry codec exposes a flags-bearing carrier with that flag — codegen reads `entry.<flag_name>()` after each decode.\n\n`max_depth` applies uniformly across both strategies. A chain past it is a list past its count, `TooManyElements` (docs/adr/0077 §4, §7). What differs is the evidence each strategy has that the frame is past it:\n\n- under `ExhaustOrDepth` the chain owns the codec's remaining wire, so bytes left after the loop are themselves the excess;\n\n- under `EntryFlag` other fields follow the chain, so leftover bytes prove nothing and the evidence is the flag: the last entry decoded declared a successor the loop did not take. That happens for two disjoint reasons and they are different failures — with bytes still on the cursor the frame carries an entry past the depth; with the cursor empty the peer's frame simply ended mid-chain, which is a short frame.\n\nNeither is inferable from a downstream field's failure: whether the next field's read happens to fail on a refused entry's bytes is a property of the peer's wire, not of the codec.",

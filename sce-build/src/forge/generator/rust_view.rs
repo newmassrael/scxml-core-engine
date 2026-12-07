@@ -1679,9 +1679,9 @@ impl ChainScanPlan {
             let known: Vec<serde_json::Value> = spans
                 .known
                 .iter()
-                .map(|&(id, refuse)| {
-                    let repeat = if refuse { "Refuse" } else { "Last" };
-                    serde_json::json!({ "id": format!("{id:#x}"), "repeat": repeat })
+                .map(|known| {
+                    let repeat = if known.refuse { "Refuse" } else { "Last" };
+                    serde_json::json!({ "id": format!("{:#x}", known.id), "repeat": repeat })
                 })
                 .collect();
             serde_json::json!({
@@ -2076,7 +2076,23 @@ mod tests {
                     id_shift: 0,
                     id_mask: 0x6f,
                     mandatory: 4,
-                    known: vec![(1, false), (2, true)],
+                    known: vec![
+                        KnownSpan {
+                            id: 1,
+                            refuse: false,
+                            feature: None,
+                            body: None,
+                        },
+                        KnownSpan {
+                            id: 2,
+                            refuse: true,
+                            feature: None,
+                            body: None,
+                        },
+                    ],
+                    reserved: None,
+                    // The header is the entry's first field, one byte.
+                    body_at: Some(1),
                 }),
             })
         );

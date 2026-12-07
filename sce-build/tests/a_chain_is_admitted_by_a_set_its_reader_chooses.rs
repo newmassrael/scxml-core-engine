@@ -1,0 +1,552 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! docs/adr/0199: a chain that states which entries it admits is judged by a
+//! set its reader chooses, its known identities may be known only in a build
+//! with a feature and may read their bodies by a codec of their own, and it may
+//! reserve a value of its entries' carrier.
+//!
+//! A codec document names its sets (`<sce:admission-set>`), each rule one of
+//! two words; a chain states its reserved value with `reserved-flag` and
+//! `reserved-value`, both or neither and only beside its admission; a
+//! `<sce:known>` names a `feature` in a build feature's grammar and a `body`,
+//! the alias of a codec import whose decode takes no input, read from the bytes
+//! after the entry's carrier, which is then the entry codec's first field. Each
+//! part that breaks one of these is refused by name. What a participant's read
+//! does with each set, frame by frame, is held by `chain::tests` in the runtime
+//! and by the document vectors of `forge_conformance.rs`.
+
+use std::path::{Path, PathBuf};
+
+use sce_build::forge::diagnostic::SingleDiagnostic;
+use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
+use sce_build::forge::model::{BitSize, CodecModel, ForgeDocument, TlvAdmission};
+use sce_build::generator::Language;
+use sce_build::{DocumentLabel, ForgeCompileOptions};
+
+/// The tree's fixtures, where the entry codec `codec_chain_admit_entry` and the
+/// codecs a body is read by are.
+fn resources() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
+}
+
+/// A codec of a chain of `codec_chain_admit_entry` (`ext_id` at bits 0 to 3,
+/// `M` at bit 4, `Z` at bit 7), the chain carrying `attrs` and holding
+/// `children`, the root holding `sets` before its data model. It imports a
+/// codec of one VLE value as `zint_body`.
+fn chain(sets: &str, attrs: &str, children: &str) -> String {
+    chain_importing("", sets, attrs, children)
+}
+
+/// The imports of codecs no body may be read by: one whose decode takes a flag
+/// input as `flag_body`, one whose variant's tag its caller supplies as
+/// `tagless_body`, and an enum as `nrc`.
+const NO_BODY: &str = r#"<sce:import src="codec_chain_flag_entry.scxml" kind="codec" as="flag_body"/>
+  <sce:import src="codec_source_leaf.scxml" kind="codec" as="tagless_body"/>
+  <sce:import src="enum_uds_nrc.scxml" kind="enum" as="nrc"/>"#;
+
+/// [`chain`], the root importing `imports` besides.
+fn chain_importing(imports: &str, sets: &str, attrs: &str, children: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="push_message">
+  <sce:import src="codec_chain_admit_entry.scxml" kind="codec" as="codec_chain_admit_entry"/>
+  <sce:import src="codec_zenoh_ext_zint.scxml" kind="codec" as="zint_body"/>
+  {imports}
+  {sets}
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="exts" type="codec_chain_admit_entry" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="Z" max-depth="4"
+                   entry-id="header" entry-id-except="header.Z"
+                   {attrs}>
+      {children}
+    </sce:tlv-chain>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// The admission every chain below states but where a case leaves it out.
+const ADMITS: &str = r#"unknown-mandatory="refuse" mandatory-flag="header.M""#;
+
+/// Two sets: one that reads past what it may, one that refuses all of it.
+const SETS: &str = r#"<sce:admission-set name="lenient" unknown-mandatory="read-past"/>
+  <sce:admission-set name="strict" unknown-mandatory="refuse" reserved="refuse" unread-body="refuse"/>"#;
+
+/// The codec `xml` parses to, its grammar first where the build runs it.
+fn parsed(xml: &str) -> CodecModel {
+    match sce_build::forge::parser::parse_forge(xml, DocumentLabel::symmetric("push_message")) {
+        Ok(Some(ForgeDocument::Codec(m))) => m,
+        Ok(_) => panic!("the document is a codec"),
+        Err(located) => panic!("the document parses: {:?}", located.error),
+    }
+}
+
+/// The admission of the chain `exts` of `m`.
+fn admission(m: &CodecModel) -> &TlvAdmission {
+    let exts = m
+        .fields
+        .iter()
+        .find(|f| f.id == "exts")
+        .expect("the codec holds the chain");
+    match &exts.bit_size {
+        BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } => admission,
+        other => panic!("the chain states its admission: {other:?}"),
+    }
+}
+
+/// What `xml` generates to for Rust with its views, its imports read from the
+/// tree's fixtures under `dir`.
+fn generated_in(xml: &str, dir: &Path) -> Result<String, ForgeError> {
+    sce_build::compile_forge_with_imports(
+        xml,
+        DocumentLabel::symmetric("push_message"),
+        Language::Rust,
+        dir,
+        &ForgeCompileOptions {
+            views: true,
+            ..ForgeCompileOptions::default()
+        },
+    )
+    .map(|out| {
+        out.files
+            .into_iter()
+            .map(|(_, code)| code)
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+    .map_err(|located| located.error)
+}
+
+/// The validation refusal `xml` is generated to.
+fn validation(xml: &str) -> ValidationError {
+    match generated_in(xml, &resources()) {
+        Err(ForgeError::Validation(boxed)) => *boxed,
+        Err(other) => panic!("expected a validation refusal, got {other:?}"),
+        Ok(_) => panic!("expected a refusal, the document generated:\n{xml}"),
+    }
+}
+
+/// The attribute, its value and the rule of the attribute refusal `xml` is
+/// generated to.
+fn attribute_refusal(xml: &str) -> (String, String, String, String) {
+    match validation(xml) {
+        ValidationError::AttributeRuleViolated {
+            element,
+            attr,
+            value,
+            rule,
+        } => (element, attr, value, rule),
+        other => panic!("expected validation/attribute-rule-violated, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_document_states_its_sets_and_a_chain_its_reserved_value_features_and_bodies() {
+    let m = parsed(&chain(
+        SETS,
+        &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf""#),
+        r#"<sce:known id="0x1" body="zint_body"/>
+      <sce:known id="0x2" repeat="refuse" feature="transport-shm"/>
+      <sce:known id="0x3"/>"#,
+    ));
+    let sets: Vec<(&str, bool, bool, bool)> = m
+        .admission_sets
+        .iter()
+        .map(|set| {
+            (
+                set.name.as_str(),
+                set.refuse_unknown_mandatory,
+                set.refuse_reserved,
+                set.refuse_unread_body,
+            )
+        })
+        .collect();
+    // A rule a set does not state is the document's admission of
+    // docs/adr/0173 decision 5.
+    assert_eq!(
+        sets,
+        vec![
+            ("lenient", false, false, false),
+            ("strict", true, true, true)
+        ]
+    );
+    let admission = admission(&m);
+    let reserved = admission
+        .reserved
+        .as_ref()
+        .expect("the chain reserves a value");
+    assert_eq!(
+        (
+            reserved.carrier.as_str(),
+            reserved.flag.as_str(),
+            reserved.value
+        ),
+        ("header", "ext_id", 0xf)
+    );
+    let known: Vec<(u64, Option<&str>, Option<&str>)> = admission
+        .known
+        .iter()
+        .map(|k| (k.id, k.feature.as_deref(), k.body.as_deref()))
+        .collect();
+    assert_eq!(
+        known,
+        vec![
+            (1, None, Some("zint_body")),
+            (2, Some("transport-shm"), None),
+            (3, None, None)
+        ]
+    );
+}
+
+#[test]
+fn a_document_that_states_none_of_it_keeps_its_ast() {
+    let m = parsed(&chain("", ADMITS, r#"<sce:known id="0x1"/>"#));
+    let ast = serde_json::to_value(&m).expect("the codec serializes");
+    assert!(
+        ast.get("admission_sets").is_none(),
+        "a document that names no set carries no key: {ast}"
+    );
+    let text = ast.to_string();
+    for key in ["\"reserved\"", "\"feature\"", "\"body\""] {
+        assert!(
+            !text.contains(key),
+            "a chain that states none of docs/adr/0199 carries no {key}: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_set_named_twice_is_refused() {
+    let sets = r#"<sce:admission-set name="strict" reserved="refuse"/>
+  <sce:admission-set name="strict"/>"#;
+    match sce_build::forge::parser::parse_forge(
+        &chain(sets, ADMITS, r#"<sce:known id="0x1"/>"#),
+        DocumentLabel::symmetric("push_message"),
+    ) {
+        Err(located) => match located.error {
+            ForgeError::Validation(boxed) => match *boxed {
+                ValidationError::AttributeRuleViolated {
+                    attr, value, rule, ..
+                } => {
+                    assert_eq!((attr.as_str(), value.as_str()), ("name", "strict"));
+                    assert!(rule.contains("no other"), "{rule}");
+                }
+                other => panic!("expected validation/attribute-rule-violated, got {other:?}"),
+            },
+            other => panic!("expected a validation refusal, got {other:?}"),
+        },
+        Ok(_) => panic!("a set named twice must be refused"),
+    }
+}
+
+/// A set whose rule is no word it takes: the grammar refuses it first where it
+/// runs, and the parser in its own words where it does not (the browser build,
+/// `cargo test -p sce-build --no-default-features --test
+/// a_chain_is_admitted_by_a_set_its_reader_chooses`).
+#[test]
+fn a_rule_of_a_set_that_is_no_word_it_takes_is_refused() {
+    let sets = r#"<sce:admission-set name="strict" unread-body="maybe"/>"#;
+    let refused = match sce_build::forge::parser::parse_forge(
+        &chain(sets, ADMITS, r#"<sce:known id="0x1"/>"#),
+        DocumentLabel::symmetric("push_message"),
+    ) {
+        Err(located) => located,
+        Ok(_) => panic!("a rule that is no word it takes must be refused"),
+    };
+    let expected = if cfg!(feature = "xsd") {
+        "xml/schema-validation"
+    } else {
+        "validation/invalid-attribute"
+    };
+    assert_eq!(refused.diagnostic_payload().code.as_str(), expected);
+}
+
+#[test]
+fn a_reserved_value_without_its_other_attribute_or_its_admission_is_refused() {
+    for (attrs, stated, missing) in [
+        (
+            format!(r#"{ADMITS} reserved-flag="header.ext_id""#),
+            r#"reserved-flag="header.ext_id""#,
+            "reserved-value",
+        ),
+        (
+            format!(r#"{ADMITS} reserved-value="0xf""#),
+            r#"reserved-value="0xf""#,
+            "reserved-flag",
+        ),
+        (
+            r#"reserved-flag="header.ext_id" reserved-value="0xf""#.to_string(),
+            r#"reserved-flag="header.ext_id""#,
+            r#"unknown-mandatory="refuse""#,
+        ),
+    ] {
+        match validation(&chain("", &attrs, "")) {
+            ValidationError::CodecChainAdmissionIncomplete {
+                stated: said,
+                missing: needed,
+                ..
+            } => assert_eq!(
+                (said.as_str(), needed.as_str()),
+                (stated, missing),
+                "{attrs}"
+            ),
+            other => panic!("expected codec/chain-admission-incomplete, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_reserved_flag_of_no_flag_of_the_carrier_or_a_value_past_it_is_refused() {
+    for flag in ["header.nope", "kind.ext_id"] {
+        let (element, attr, value, rule) = attribute_refusal(&chain(
+            "",
+            &format!(r#"{ADMITS} reserved-flag="{flag}" reserved-value="1""#),
+            r#"<sce:known id="0x1"/>"#,
+        ));
+        assert_eq!(element, "<sce:tlv-chain id='exts'>");
+        assert_eq!((attr.as_str(), value.as_str()), ("reserved-flag", flag));
+        assert!(
+            rule.ends_with("whose flags are header.ext_id, header.M, header.Z"),
+            "{rule}"
+        );
+    }
+    let (_, attr, value, rule) = attribute_refusal(&chain(
+        "",
+        &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0x10""#),
+        r#"<sce:known id="0x1"/>"#,
+    ));
+    assert_eq!((attr.as_str(), value.as_str()), ("reserved-value", "0x10"));
+    assert_eq!(rule, "the flag 'header.ext_id' holds 4 bits (0..=15)");
+}
+
+#[test]
+fn a_known_identity_that_holds_the_reserved_value_is_refused() {
+    let xml = chain(
+        "",
+        &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0b11""#),
+        r#"<sce:known id="0x1"/><sce:known id="0x3"/>"#,
+    );
+    match validation(&xml) {
+        ValidationError::CodecChainKnownIdOutsideIdentity { id, why, .. } => {
+            assert_eq!(id, "0x3");
+            assert_eq!(
+                why,
+                "holds the value 0b11 the chain reserves of 'header.ext_id'"
+            );
+        }
+        other => panic!("expected codec/chain-known-id-outside-identity, got {other:?}"),
+    }
+}
+
+/// A value reserved of a flag outside the identity (here the mandatory mark,
+/// which an identity is read with clear) is held by no known identity, so it
+/// is refused of none.
+#[test]
+fn a_value_reserved_outside_the_identity_refuses_no_known_identity() {
+    let xml = chain(
+        SETS,
+        &format!(r#"{ADMITS} reserved-flag="header.M" reserved-value="1""#),
+        r#"<sce:known id="0x1"/><sce:known id="0x3"/>"#,
+    );
+    generated_in(&xml, &resources())
+        .unwrap_or_else(|e| panic!("a value reserved outside the identity generates: {e:?}"));
+}
+
+#[test]
+fn a_body_is_read_by_a_codec_import_whose_decode_takes_no_input() {
+    for (body, why) in [
+        ("nothing", "'nothing' names no <sce:import> of the codec"),
+        (
+            "nrc",
+            "'nrc' names an import of kind 'enum', and a body is read by a codec",
+        ),
+        (
+            "flag_body",
+            "'flag_body' names the codec 'codec_chain_flag_entry', whose decode takes flag \
+             inputs the chain does not hand it",
+        ),
+        (
+            "tagless_body",
+            "'tagless_body' names the codec 'codec_source_leaf', whose variant's tag its \
+             caller supplies",
+        ),
+    ] {
+        let (element, attr, value, rule) = attribute_refusal(&chain_importing(
+            NO_BODY,
+            "",
+            ADMITS,
+            &format!(r#"<sce:known id="0x1" body="{body}"/>"#),
+        ));
+        assert_eq!(element, "<sce:known id='0x1'>");
+        assert_eq!((attr.as_str(), value.as_str()), ("body", body));
+        assert!(rule.ends_with(why), "{rule}");
+    }
+    // A codec whose decode takes nothing reads it.
+    generated_in(
+        &chain(
+            SETS,
+            ADMITS,
+            r#"<sce:known id="0x1" body="zint_body"/><sce:known id="0x2"/>"#,
+        ),
+        &resources(),
+    )
+    .unwrap_or_else(|e| panic!("a body read by a codec of no input generates: {e:?}"));
+}
+
+/// The entry codec of an entry whose identifier carrier is its second field,
+/// after a length byte, and the body codec, written to a fresh directory the
+/// caller removes.
+fn late_carrier_fixture() -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "sce_late_carrier_{}_{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).expect("make the fixture directory");
+    let entry = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_chain_admit_entry">
+  <datamodel>
+    <sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:flags id="header" sce:type="uint8" sce:byte="1" sce:bit-size="8">
+      <sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M"      bit="4"/>
+      <sce:flag name="Z"      bit="7"/>
+    </sce:flags>
+  </datamodel>
+</scxml>"#;
+    std::fs::write(dir.join("codec_chain_admit_entry.scxml"), entry).expect("write the entry");
+    let body = "codec_zenoh_ext_zint.scxml";
+    std::fs::copy(resources().join(body), dir.join(body)).expect("copy the body codec");
+    dir
+}
+
+#[test]
+fn a_body_of_an_entry_whose_carrier_is_not_its_first_field_is_refused() {
+    let dir = late_carrier_fixture();
+    let refused = generated_in(
+        &chain("", ADMITS, r#"<sce:known id="0x1" body="zint_body"/>"#),
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    match refused {
+        Err(ForgeError::Validation(boxed)) => match *boxed {
+            ValidationError::AttributeRuleViolated {
+                element,
+                attr,
+                rule,
+                ..
+            } => {
+                assert_eq!(element, "<sce:known id='0x1'>");
+                assert_eq!(attr, "body");
+                assert!(rule.ends_with("'header' is not"), "{rule}");
+            }
+            other => panic!("expected validation/attribute-rule-violated, got {other:?}"),
+        },
+        other => panic!("expected a validation refusal, got {other:?}"),
+    }
+}
+
+/// Every backend but Rust, each with the options its generation names: Go
+/// qualifies every import by its module.
+fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {
+    Language::ALL
+        .iter()
+        .copied()
+        .filter(|lang| *lang != Language::Rust)
+        .map(|lang| {
+            let options = ForgeCompileOptions {
+                go_module_prefix: matches!(lang, Language::Go)
+                    .then(|| "example.com/generated".to_string()),
+                ..Default::default()
+            };
+            (lang, options)
+        })
+        .collect()
+}
+
+/// The sentence every backend but Rust refuses `xml` with.
+fn refused_on(lang: Language, options: &ForgeCompileOptions, xml: &str) -> String {
+    let refused = sce_build::compile_forge_with_imports(
+        xml,
+        DocumentLabel::symmetric("push_message"),
+        lang,
+        &resources(),
+        options,
+    )
+    .err()
+    .unwrap_or_else(|| panic!("{lang:?} wrote what it does not judge:\n{xml}"));
+    match refused.error {
+        ForgeError::Generate(boxed) => match *boxed {
+            GenerateError::UnsupportedFeature { detail, .. } => detail,
+            other => panic!("expected generate/unsupported-feature, got {other:?}"),
+        },
+        other => panic!("expected generate/unsupported-feature, got {other:?}"),
+    }
+}
+
+/// Each construct is named in the order the refusal reads them: a known
+/// identity's `feature`, then its `body`, then the chain's reserved value, and
+/// a document whose chains state no admission by its first set.
+#[test]
+fn every_backend_but_rust_refuses_each_construct_by_name() {
+    let feature = chain(
+        "",
+        ADMITS,
+        r#"<sce:known id="0x1" feature="transport-shm" body="zint_body"/>"#,
+    );
+    let body = chain("", ADMITS, r#"<sce:known id="0x1" body="zint_body"/>"#);
+    let reserved = chain(
+        "",
+        &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf""#),
+        r#"<sce:known id="0x1"/>"#,
+    );
+    let sets_alone = format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="push_message">
+  {SETS}
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>"#
+    );
+    for (lang, options) in non_rust() {
+        assert_eq!(
+            refused_on(lang, &options, &feature),
+            format!(
+                "codec 'push_message': the <sce:known id='0x1' feature='transport-shm'> of the \
+                 <sce:tlv-chain id='exts'>, which knows the identity only in a build with the \
+                 feature, has no {lang:?} lowering yet"
+            )
+        );
+        assert_eq!(
+            refused_on(lang, &options, &body),
+            format!(
+                "codec 'push_message': the <sce:known id='0x1' body='zint_body'> of the \
+                 <sce:tlv-chain id='exts'>, which reads the entry's body by a codec of its own, \
+                 has no {lang:?} lowering yet"
+            )
+        );
+        assert_eq!(
+            refused_on(lang, &options, &reserved),
+            format!(
+                "codec 'push_message': the <sce:tlv-chain id='exts' \
+                 reserved-flag='header.ext_id'>, which reserves a value of its entries' \
+                 carrier, has no {lang:?} lowering yet"
+            )
+        );
+        assert_eq!(
+            refused_on(lang, &options, &sets_alone),
+            format!(
+                "codec 'push_message': the <sce:admission-set name='lenient'>, which names a \
+                 set a read judges the codec's chains by, has no {lang:?} lowering yet"
+            )
+        );
+    }
+}

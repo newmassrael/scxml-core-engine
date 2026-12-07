@@ -13,20 +13,21 @@
 //! has silently lost the line after the one it looked for.
 
 use sce_build::forge::model::{
-    AlgorithmConst, AlgorithmConstType, AlgorithmModel, AlgorithmParam, AlgorithmSignature,
-    AlgorithmStmt, AlgorithmValueType, BackpressurePolicy, BitSize, BoundedCollectionModel,
-    BufferPoolModel, BufferPoolVariant, CachePolicy, CallArg, CapacitySource, CodecField,
-    CodecModel, CodecTestVector, CodecVariant, CollectionOrdering, ConcurrencyMode, ConditionModel,
-    DecodedField, DecodedFieldValue, DecodedValue, Direction, Endian, EnumModel, EnumVariant,
-    EventSchemaModel, FilterModel, FilterType, FlagDef, FlagInput, FoldBody, ForgeDocument,
-    ForgeField, InboxConfig, InterpolationAxis, InterpolationMethod, InterpolationModel, LinkClass,
-    LinkInboundEvent, LinkInstances, LinkModel, LinkOutboundEvent, LinkRowInput, LinkTransmit,
-    LookupEntry, LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PeekByteSpec,
-    PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureAssign, ProcedureDoneParam,
-    ProcedureHelper, ProcedureModel, ProcedureSendAction, ProcedureState, ProcedureTransition,
-    RangeRule, RateOfChangeRule, ReassemblyConfig, SceType, TestVector, TestVectorValue,
-    ThresholdMonitor, TimerModel, TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat,
-    TlvTerminateStrategy, TransformModel, ValidatorModel, ValidatorRules, VariantArm, WorkerModel,
+    AdmissionSetDecl, AlgorithmConst, AlgorithmConstType, AlgorithmModel, AlgorithmParam,
+    AlgorithmSignature, AlgorithmStmt, AlgorithmValueType, BackpressurePolicy, BitSize,
+    BoundedCollectionModel, BufferPoolModel, BufferPoolVariant, CachePolicy, CallArg,
+    CapacitySource, CodecField, CodecModel, CodecTestVector, CodecVariant, CollectionOrdering,
+    ConcurrencyMode, ConditionModel, DecodedField, DecodedFieldValue, DecodedValue, Direction,
+    Endian, EnumModel, EnumVariant, EventSchemaModel, FilterModel, FilterType, FlagDef, FlagInput,
+    FoldBody, ForgeDocument, ForgeField, InboxConfig, InterpolationAxis, InterpolationMethod,
+    InterpolationModel, LinkClass, LinkInboundEvent, LinkInstances, LinkModel, LinkOutboundEvent,
+    LinkRowInput, LinkTransmit, LookupEntry, LookupModel, MissPolicy, ObserverModel, OutOfBounds,
+    OverflowPolicy, PeekByteSpec, PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureAssign,
+    ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction, ProcedureState,
+    ProcedureTransition, RangeRule, RateOfChangeRule, ReassemblyConfig, SceType, TestVector,
+    TestVectorValue, ThresholdMonitor, TimerModel, TlvAdmission, TlvEntryFlagBind, TlvEntryId,
+    TlvKnown, TlvRepeat, TlvReserved, TlvTerminateStrategy, TransformModel, ValidatorModel,
+    ValidatorRules, VariantArm, WorkerModel,
 };
 use sce_build::forge::pseudo::{render, Unsupported};
 use sce_build::forge::unpseudo;
@@ -1124,6 +1125,7 @@ fn a_codec_renders_every_field_it_can_carry() {
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: false,
+        admission_sets: Vec::new(),
         grammar: None,
     };
 
@@ -1283,7 +1285,9 @@ max-count lines_max=4 separator , max-values values_max=8
 /// whole-output case above, and carries no such line. The chain's admission
 /// (docs/adr/0173 decision 5) follows the identifier it reads: its head on one
 /// line, then one line per identity it knows, each as the author wrote it,
-/// with the field its view keeps the entry in where it names one.
+/// with the field its view keeps the entry in, its build feature and the codec
+/// its body is read by where it names them, after the value the chain reserves
+/// (docs/adr/0199); the document's admission sets come first in the codec.
 #[test]
 fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_each() {
     let chain = CodecField {
@@ -1312,6 +1316,8 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
                         id_text: "0x1".to_string(),
                         repeat: TlvRepeat::Last,
                         keep: None,
+                        feature: None,
+                        body: None,
                         line: None,
                     },
                     TlvKnown {
@@ -1319,9 +1325,17 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
                         id_text: String::new(),
                         repeat: TlvRepeat::Refuse,
                         keep: Some("session".to_string()),
+                        feature: Some("transport-shm".to_string()),
+                        body: Some("shm_body".to_string()),
                         line: None,
                     },
                 ],
+                reserved: Some(TlvReserved {
+                    carrier: "header".to_string(),
+                    flag: "enc".to_string(),
+                    value: 3,
+                    value_text: "0b11".to_string(),
+                }),
                 line: None,
             }),
         },
@@ -1355,12 +1369,20 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: false,
+        admission_sets: vec![AdmissionSetDecl {
+            name: "strict".to_string(),
+            refuse_unknown_mandatory: true,
+            refuse_reserved: true,
+            refuse_unread_body: true,
+            line: None,
+        }],
         grammar: None,
     };
     assert_eq!(
         render(&ForgeDocument::Codec(m)).unwrap(),
         "\
 codec env endian big
+  admission-set strict unknown-mandatory refuse reserved refuse unread-body refuse
   field ext: bytes at byte 1 size tlv-chain max-depth 4 \
 terminate entry-flag Z
     tlv-body entry
@@ -1368,8 +1390,9 @@ terminate entry-flag Z
     entry-id-except header.Z
     entry-id-except header.M
     admit unknown-mandatory refuse mandatory-flag header.M
+    admit-reserved header.enc value 0b11
     known 0x1 repeat last
-    known 34 repeat refuse keep session
+    known 34 repeat refuse keep session feature transport-shm body shm_body
 "
     );
 }

@@ -2776,6 +2776,7 @@ fn parse_cbor_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, P
         cbor_entries: entries,
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
+        admission_sets: Vec::new(),
         grammar: None,
     })
 }
@@ -2914,6 +2915,7 @@ fn parse_content_line_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<Codec
         cbor_entries: Vec::new(),
         content_line: Some(ContentLineModel { component, entries }),
         encode_may_fail: states_encode_may_fail(&w),
+        admission_sets: Vec::new(),
         grammar: None,
     })
 }
@@ -2971,6 +2973,7 @@ fn parse_grammar_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
+        admission_sets: Vec::new(),
         grammar: Some(GrammarModel {
             sce_type,
             tokens,
@@ -3199,6 +3202,7 @@ fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseE
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
+        admission_sets: Vec::new(),
         grammar: None,
     };
 
@@ -3209,6 +3213,9 @@ fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseE
                 name: undo(lw.get(1).copied().unwrap_or(""), line.number)?,
                 width: lw.get(3).and_then(|v| v.parse().ok()).unwrap_or(0),
             }),
+            Some("admission-set") => m
+                .admission_sets
+                .push(parse_admission_set(&lw, line.number)?),
             Some("field") => m.fields.push(parse_codec_field(line, &kids)?),
             Some("variant") => m.variant = Some(parse_codec_variant(&lw, &kids, line.number)?),
             Some("test") => m
@@ -3223,6 +3230,57 @@ fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseE
         }
     }
     Ok(m)
+}
+
+/// `admission-set <name> unknown-mandatory <refuse|read-past> reserved <refuse|read>
+/// unread-body <refuse|read-past>` (docs/adr/0199, D1): every rule written out.
+fn parse_admission_set(
+    lw: &[&str],
+    number: usize,
+) -> Result<crate::forge::model::AdmissionSetDecl, ParseError> {
+    let refuses = |word: &str, value: Option<&str>, other: &str| match value {
+        Some("refuse") => Ok(true),
+        Some(value) if value == other => Ok(false),
+        _ => Err(ParseError {
+            line: number,
+            why: format!("`{word}` is `refuse` or `{other}`"),
+        }),
+    };
+    let (
+        Some(name),
+        Some("unknown-mandatory"),
+        unknown,
+        Some("reserved"),
+        reserved,
+        Some("unread-body"),
+        unread,
+        None,
+    ) = (
+        lw.get(1).copied(),
+        lw.get(2).copied(),
+        lw.get(3).copied(),
+        lw.get(4).copied(),
+        lw.get(5).copied(),
+        lw.get(6).copied(),
+        lw.get(7).copied(),
+        lw.get(8),
+    )
+    else {
+        return Err(ParseError {
+            line: number,
+            why: "`admission-set` needs `<name> unknown-mandatory <v> reserved <v> \
+                  unread-body <v>`"
+                .to_string(),
+        });
+    };
+    Ok(crate::forge::model::AdmissionSetDecl {
+        name: undo_word(name, number)?,
+        refuse_unknown_mandatory: refuses("unknown-mandatory", unknown, "read-past")?,
+        refuse_reserved: refuses("reserved", reserved, "read")?,
+        refuse_unread_body: refuses("unread-body", unread, "read-past")?,
+        // A pseudocode line is not a row of the SCXML document.
+        line: None,
+    })
 }
 
 fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, ParseError> {
@@ -3459,8 +3517,45 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                     mandatory_carrier: undo(carrier, k.number)?,
                     mandatory_flag: undo(flag, k.number)?,
                     known: Vec::new(),
+                    reserved: None,
                     // A pseudocode line is not a row of the SCXML document.
                     line: None,
+                });
+            }
+            // The value the chain reserves (docs/adr/0199, D2).
+            Some("admit-reserved") => {
+                let BitSize::TlvChain {
+                    admission: Some(admission),
+                    ..
+                } = &mut f.bit_size
+                else {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: "`admit-reserved` follows the `admit` clause of a tlv-chain field"
+                            .to_string(),
+                    });
+                };
+                let (Some((carrier, flag)), Some("value"), Some(value), None) = (
+                    kw.get(1).and_then(|spelled| spelled.split_once('.')),
+                    kw.get(2).copied(),
+                    kw.get(3).copied(),
+                    kw.get(4),
+                ) else {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: "`admit-reserved` needs `<carrier>.<flag> value <v>`".to_string(),
+                    });
+                };
+                let reserved =
+                    crate::source_literal::read_unsigned(value).ok_or_else(|| ParseError {
+                        line: k.number,
+                        why: format!("`{value}` is not an unsigned number"),
+                    })?;
+                admission.reserved = Some(crate::forge::model::TlvReserved {
+                    carrier: undo_word(carrier, k.number)?,
+                    flag: undo_word(flag, k.number)?,
+                    value: reserved,
+                    value_text: value.to_string(),
                 });
             }
             Some("known") => {
@@ -3482,18 +3577,32 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                         why: "`known` needs `<id> repeat <last|refuse>`".to_string(),
                     });
                 };
-                let keep = match (kw.get(4).copied(), kw.get(5).copied(), kw.get(6)) {
-                    (None, ..) => None,
-                    (Some("keep"), Some(field), None) => Some(undo(field, k.number)?),
-                    _ => {
+                // The optional parts after the repeat, each a word and its
+                // value, in the order the renderer writes them: `keep`,
+                // `feature`, `body`, each at most once.
+                let mut keep = None;
+                let mut feature = None;
+                let mut body = None;
+                let mut order = 0;
+                for pair in kw.get(4..).unwrap_or(&[]).chunks(2) {
+                    let (place, slot) = match pair.first().copied() {
+                        Some("keep") => (1, &mut keep),
+                        Some("feature") => (2, &mut feature),
+                        Some("body") => (3, &mut body),
+                        _ => (0, &mut keep),
+                    };
+                    let (true, Some(value)) = (place > order, pair.get(1).copied()) else {
                         return Err(ParseError {
                             line: k.number,
-                            why: "`known` ends with `repeat <last|refuse>` or with \
-                                  `keep <field>` after it"
+                            why: "`known` ends with `repeat <last|refuse>`, then \
+                                  `keep <field>`, `feature <name>` and `body <alias>`, \
+                                  each at most once and in that order"
                                 .to_string(),
-                        })
-                    }
-                };
+                        });
+                    };
+                    *slot = Some(undo_word(value, k.number)?);
+                    order = place;
+                }
                 let id = crate::source_literal::read_unsigned(value).ok_or_else(|| ParseError {
                     line: k.number,
                     why: format!("`{value}` is not an unsigned number"),
@@ -3513,6 +3622,8 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                     id_text: (*value).to_string(),
                     repeat,
                     keep,
+                    feature,
+                    body,
                     // A pseudocode line is not a row of the SCXML document.
                     line: None,
                 });

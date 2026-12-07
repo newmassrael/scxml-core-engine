@@ -2540,6 +2540,14 @@
            prints it; every other refuses the document by name. -->
       <xs:attribute name="unknown-mandatory" type="sce:tlvUnknownMandatoryType"/>
       <xs:attribute name="mandatory-flag" type="xs:string"/>
+      <!-- docs/adr/0199, D2: a value of a flag of the same carrier that is
+           reserved, `reserved-flag="<carrier>.<flag>"` (one bit or more) and
+           `reserved-value` (decimal, 0x or 0b), both or neither and only with
+           the head above (`codec/chain-admission-incomplete`). An entry whose
+           carrier holds it is refused first under an admission set that
+           refuses it (`<sce:admission-set reserved="refuse">`). -->
+      <xs:attribute name="reserved-flag" type="xs:string"/>
+      <xs:attribute name="reserved-value" type="xs:string"/>
       <!-- RFC §synth-5-B — `<sce:tlv-chain sce:present-if="P">`
            gates the entire chain on a flag predicate (mirrors the
            repeat-with-present-if lift). When the predicate is
@@ -2588,7 +2596,7 @@
     </xs:restriction>
   </xs:simpleType>
 
-  <!-- `<sce:known id="V" repeat="last|refuse" keep="F"/>`, a child of
+  <!-- `<sce:known id="V" repeat="last|refuse" keep="F" feature="N" body="A"/>`, a child of
        `<sce:tlv-chain unknown-mandatory="refuse">`: an identity the chain
        knows, the value of its `entry-id` with the mandatory flag clear
        (decimal, 0x or 0b). At most 64 per chain, each named once
@@ -2597,13 +2605,71 @@
        (`codec/chain-known-id-outside-identity`). `keep` names a field the
        codec's view adds to keep the last entry of the identity in, none where
        the chain holds none (docs/adr/0180, D6): a name no field of the codec
-       and no other kept identity has. A backend that does not lower it
-       refuses the codec by name. -->
+       and no other kept identity has. `feature` names the build feature the
+       identity is known under, spelled and read as an arm's (docs/adr/0072,
+       docs/adr/0199, D3): unknown in a build without it. `body` names the
+       import alias of the codec the entry's body, its bytes past the
+       identifier carrier, is read by (docs/adr/0199, D4): a codec whose decode
+       takes no input, the carrier the entry codec's first field and of whole
+       bytes. A backend that does not lower them refuses the codec by name. -->
   <xs:element name="known">
     <xs:complexType>
       <xs:attribute name="id" type="xs:string" use="required"/>
       <xs:attribute name="repeat" type="sce:tlvRepeatType"/>
       <xs:attribute name="keep" type="xs:NCName"/>
+      <xs:attribute name="feature" use="optional">
+        <xs:simpleType>
+          <xs:restriction base="xs:NCName">
+            <xs:pattern value="[a-z][a-z0-9\-]*"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="body" type="xs:NCName"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- docs/adr/0199, D1: `<sce:admission-set name="N" unknown-mandatory="…"
+       reserved="…" unread-body="…"/>`, a child of a codec document's root: a
+       set of rules a read's hook may hand the chains that state which entries
+       they admit, printed as a `static` of the codec's module named by the
+       upper snake case of `name` (a build feature's grammar, distinct within
+       the document). Each rule's default is the admission of docs/adr/0173
+       decision 5: an unknown mandatory entry refused, the reserved value read,
+       the bytes a body leaves unread read past. A backend that does not lower
+       it refuses the codec by name. -->
+  <xs:element name="admission-set">
+    <xs:complexType>
+      <xs:attribute name="name" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:NCName">
+            <xs:pattern value="[a-z][a-z0-9\-]*"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="unknown-mandatory">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="refuse"/>
+            <xs:enumeration value="read-past"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="reserved">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="refuse"/>
+            <xs:enumeration value="read"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="unread-body">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="refuse"/>
+            <xs:enumeration value="read-past"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
     </xs:complexType>
   </xs:element>
 

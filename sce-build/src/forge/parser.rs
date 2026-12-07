@@ -6184,6 +6184,7 @@ fn parse_cbor_codec(
         cbor_entries: entries,
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, doc)?,
+        admission_sets: Vec::new(),
         grammar: None,
     })
 }
@@ -6565,6 +6566,7 @@ fn parse_content_line_codec(
         cbor_entries: Vec::new(),
         content_line: Some(ContentLineModel { component, entries }),
         encode_may_fail: parse_encode_may_fail(root, doc)?,
+        admission_sets: Vec::new(),
         grammar: None,
     })
 }
@@ -7014,6 +7016,7 @@ fn parse_grammar_codec(
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, doc)?,
+        admission_sets: Vec::new(),
         grammar: Some(GrammarModel {
             sce_type,
             tokens,
@@ -7542,6 +7545,7 @@ fn parse_codec(
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, label.diagnostic_label)?,
         grammar: None,
+        admission_sets: parse_admission_sets(root, label.diagnostic_label)?,
     })
 }
 /// RFC flag inversion — parse the optional codec-level
@@ -8648,7 +8652,11 @@ fn parse_codec_variant(
                         ));
                     }
                 };
-                let feature = read_arm_feature(&child, label.diagnostic_label, value_str)?;
+                let feature = read_build_feature(
+                    &child,
+                    label.diagnostic_label,
+                    format!("<sce:arm value=\"{value_str}\">"),
+                )?;
                 // The arm `Default` builds the codec's value from is held by
                 // every build, so it cannot be one a build leaves out. The
                 // grammar cannot say so: `default` and `feature` are each
@@ -8959,8 +8967,9 @@ fn parse_codec_variant(
     }))
 }
 
-/// The build feature an `<sce:arm>` names (`feature="<name>"`, docs/adr/0072),
-/// or `None` when it names none.
+/// The build feature an `<sce:arm>` or an `<sce:known>` names (`feature="<name>"`,
+/// docs/adr/0072 and docs/adr/0199, D3), or `None` when it names none; `element`
+/// is how a refusal names the element.
 ///
 /// The name is the one a Cargo feature takes in kebab case, `[a-z][a-z0-9-]*`,
 /// because the Rust codec gates the arm on `#[cfg(feature = "<name>")]` and the
@@ -8969,20 +8978,20 @@ fn parse_codec_variant(
 /// that spell one macro. The XSD states the same pattern and refuses such a
 /// name first where it runs; this is the rule a build without the `xsd`
 /// feature (the browser build) holds a document to.
-fn read_arm_feature(
-    arm: &roxmltree::Node,
+fn read_build_feature(
+    node: &roxmltree::Node,
     doc_name: &str,
-    value_text: &str,
+    element: String,
 ) -> Result<Option<String>, Located<ForgeError>> {
-    let Some(feature) = arm.attribute("feature") else {
+    let Some(feature) = node.attribute("feature") else {
         return Ok(None);
     };
     if !is_feature_name(feature) {
         return Err(located(
-            arm,
+            node,
             doc_name,
             ValidationError::AttributeRuleViolated {
-                element: format!("<sce:arm value=\"{value_text}\">"),
+                element,
                 attr: "feature".into(),
                 value: feature.to_string(),
                 rule: "a build feature name in Cargo's kebab case: a lowercase ASCII letter, \
@@ -8994,7 +9003,7 @@ fn read_arm_feature(
     Ok(Some(feature.to_string()))
 }
 
-/// Whether `name` is in the grammar of [`read_arm_feature`]:
+/// Whether `name` is in the grammar of [`read_build_feature`]:
 /// `[a-z][a-z0-9-]*`.
 fn is_feature_name(name: &str) -> bool {
     let mut chars = name.chars();
@@ -10070,6 +10079,8 @@ fn parse_tlv_admission(
         .to_string();
     let unknown_mandatory = node.attribute("unknown-mandatory");
     let mandatory_flag = node.attribute("mandatory-flag");
+    let reserved_flag = node.attribute("reserved-flag");
+    let reserved_value = node.attribute("reserved-value");
     let known_nodes: Vec<roxmltree::Node> = sce_children(node, "known").collect();
     let incomplete = |stated: &str, missing: &str| {
         located(
@@ -10093,6 +10104,19 @@ fn parse_tlv_admission(
             }
             if !known_nodes.is_empty() {
                 return Err(incomplete("<sce:known>", "unknown-mandatory=\"refuse\""));
+            }
+            // docs/adr/0199, D2: a reserved value is a part of the admission.
+            if let Some(flag) = reserved_flag {
+                return Err(incomplete(
+                    &format!("reserved-flag=\"{flag}\""),
+                    "unknown-mandatory=\"refuse\"",
+                ));
+            }
+            if let Some(value) = reserved_value {
+                return Err(incomplete(
+                    &format!("reserved-value=\"{value}\""),
+                    "unknown-mandatory=\"refuse\"",
+                ));
             }
             return Ok(None);
         }
@@ -10136,6 +10160,14 @@ fn parse_tlv_admission(
             },
         ));
     };
+    let reserved = parse_tlv_reserved(
+        node,
+        doc_name,
+        reserved_flag,
+        reserved_value,
+        &element,
+        &incomplete,
+    )?;
     if known_nodes.len() > KNOWN_IDENTITIES {
         return Err(located(
             node,
@@ -10216,11 +10248,32 @@ fn parse_tlv_admission(
                 ));
             }
         };
+        // docs/adr/0199, D3: the identity is known in a build with the
+        // feature, read by the rule an arm's is.
+        let feature =
+            read_build_feature(child, doc_name, format!("<sce:known id='{}'>", raw.trim()))?;
+        // docs/adr/0199, D4: the alias of the codec the body is read by, judged
+        // against the document's imports once they are read
+        // (`validate_cross_codec_chain_entry_id`).
+        let body = match child.attribute("body").map(str::trim) {
+            None => None,
+            Some(alias) if is_ident(alias) => Some(alias.to_string()),
+            Some(alias) => {
+                return Err(refuse_known(
+                    "body",
+                    alias,
+                    "a non-empty identifier: the alias of the imported codec the entry's body \
+                     is read by",
+                ));
+            }
+        };
         known.push(TlvKnown {
             id,
             id_text: raw.trim().to_string(),
             repeat,
             keep,
+            feature,
+            body,
             line: Some(row_of(child)),
         });
     }
@@ -10228,8 +10281,142 @@ fn parse_tlv_admission(
         mandatory_carrier: mandatory_carrier.to_string(),
         mandatory_flag: mandatory_flag.to_string(),
         known,
+        reserved,
         line: Some(row_of(node)),
     }))
+}
+
+/// The value a chain reserves of a flag of its carrier (`reserved-flag="<carrier>.<flag>"
+/// reserved-value="V"`, docs/adr/0199, D2), stated with both attributes or neither, or `None`
+/// where it states neither. Whether the flag is one of the carrier its `entry-id` reads, and the
+/// value within it, is judged once the entry codec is read (`resolve_chain_admission`).
+fn parse_tlv_reserved(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    flag: Option<&str>,
+    value: Option<&str>,
+    element: &str,
+    incomplete: &dyn Fn(&str, &str) -> Located<ForgeError>,
+) -> Result<Option<crate::forge::model::TlvReserved>, Located<ForgeError>> {
+    let (flag, value) = match (flag, value) {
+        (None, None) => return Ok(None),
+        (Some(flag), None) => {
+            return Err(incomplete(
+                &format!("reserved-flag=\"{flag}\""),
+                "reserved-value",
+            ));
+        }
+        (None, Some(value)) => {
+            return Err(incomplete(
+                &format!("reserved-value=\"{value}\""),
+                "reserved-flag",
+            ));
+        }
+        (Some(flag), Some(value)) => (flag, value),
+    };
+    let refuse = |attr: &str, written: &str, rule: &str| {
+        located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: element.to_string(),
+                attr: attr.into(),
+                value: written.to_string(),
+                rule: rule.into(),
+            },
+        )
+    };
+    let is_ident = crate::scxml_identifier::is_code_identifier;
+    let Some((carrier, flag_name)) = flag
+        .trim()
+        .split_once('.')
+        .map(|(carrier, flag)| (carrier.trim(), flag.trim()))
+        .filter(|(carrier, flag)| is_ident(carrier) && is_ident(flag))
+    else {
+        return Err(refuse(
+            "reserved-flag",
+            flag,
+            "'<carrier>.<flag>' naming a flag of the carrier the chain's entry-id reads; each \
+             part is a non-empty identifier",
+        ));
+    };
+    let Some(reserved) = parse_int_u64(value) else {
+        return Err(refuse(
+            "reserved-value",
+            value,
+            "an unsigned integer (decimal, 0x or 0b): the value of the reserved flag an entry \
+             of the reserved encoding holds",
+        ));
+    };
+    Ok(Some(crate::forge::model::TlvReserved {
+        carrier: carrier.to_string(),
+        flag: flag_name.to_string(),
+        value: reserved,
+        value_text: value.trim().to_string(),
+    }))
+}
+
+/// The admission sets a codec document names (`<sce:admission-set>`, docs/adr/0199, D1), children
+/// of its root, in the order it names them: each a name in a build feature's grammar, distinct
+/// within the document, and three rules, each one of two values, its default the document's
+/// admission of docs/adr/0173 decision 5.
+fn parse_admission_sets(
+    root: &roxmltree::Node,
+    doc_name: &str,
+) -> Result<Vec<crate::forge::model::AdmissionSetDecl>, Located<ForgeError>> {
+    let mut sets: Vec<crate::forge::model::AdmissionSetDecl> = Vec::new();
+    for node in sce_children(root, "admission-set") {
+        let name = node.attribute("name").unwrap_or_default().trim();
+        let refuse_name = |rule: &str| {
+            located(
+                &node,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:admission-set>".into(),
+                    attr: "name".into(),
+                    value: name.to_string(),
+                    rule: rule.into(),
+                },
+            )
+        };
+        if !is_feature_name(name) {
+            return Err(refuse_name(
+                "a lowercase ASCII letter, then lowercase ASCII letters, digits and `-`: the \
+                 name of the set, whose upper snake case names its `static`",
+            ));
+        }
+        if sets.iter().any(|set| set.name == name) {
+            return Err(refuse_name(
+                "a name no other <sce:admission-set> of the document has",
+            ));
+        }
+        let rule = |attr: &str, refuse: &str, other: &str, by_default: bool| match node
+            .attribute(attr)
+            .map(str::trim)
+        {
+            None => Ok(by_default),
+            Some(value) if value == refuse => Ok(true),
+            Some(value) if value == other => Ok(false),
+            Some(value) => Err(located(
+                &node,
+                doc_name,
+                ValidationError::InvalidAttribute {
+                    element: format!("<sce:admission-set name='{name}'>"),
+                    attr: attr.into(),
+                    value: value.to_string(),
+                    allowed: vec![refuse.into(), other.into()],
+                },
+            )),
+        };
+        sets.push(crate::forge::model::AdmissionSetDecl {
+            name: name.to_string(),
+            refuse_unknown_mandatory: rule("unknown-mandatory", "refuse", "read-past", true)?,
+            refuse_reserved: rule("reserved", "refuse", "read", false)?,
+            refuse_unread_body: rule("unread-body", "refuse", "read-past", false)?,
+            line: Some(row_of(&node)),
+        });
+    }
+    Ok(sets)
 }
 
 /// The most identities one chain's admission knows: the width of the set its

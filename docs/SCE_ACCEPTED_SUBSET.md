@@ -12529,21 +12529,51 @@ identity it knows (at most 64; `repeat` is `last`, the default, or `refuse`).
 A `<sce:known>` may name a field the codec's view keeps the last entry of that
 identity in, `keep="<field>"` (ADR 0180, D6).
 
+The rest of a participant's rule is stated in the document too (ADR 0199):
+
+- `<sce:admission-set name unknown-mandatory reserved unread-body>`, a child of
+  the codec's root, names a set a read judges the chains by: `name` in a build
+  feature's grammar and distinct within the document; `unknown-mandatory` is
+  `refuse` (the default) or `read-past`, `reserved` is `read` (the default)
+  or `refuse`, `unread-body` is `read-past` (the default) or `refuse`. A read
+  is handed its set by its hook, per chain; a hook that names none reads by the
+  defaults, the rule above.
+- `reserved-flag="<carrier>.<flag>" reserved-value="V"` on the chain, both or
+  neither, reserves the value `V` of a flag of the carrier its `entry-id`
+  reads; a set that refuses it refuses such an entry first.
+- `<sce:known feature="name">` knows the identity only in a build with that
+  Cargo feature, spelled and read as `<sce:arm feature>` (ADR 0072).
+- `<sce:known body="alias">` reads the entry's bytes after its identifier
+  carrier by the imported codec `alias`, whose decode takes no input; the
+  carrier is then the entry codec's first field, at byte 0, of whole bytes. A
+  body that codec refuses is the entry's refusal, and the bytes it leaves unread
+  are refused where the set refuses them.
+
 - **Accepted** on the Rust backend, which judges each entry in a view's read
   before the chain's hook is shown it; the eager decode reads every entry. A
   view keeps each entry `keep` names as its one scan of the chain reads it.
+  The codec's module holds one `pub static ADMISSION_<NAME>` per set and one
+  `pub const <CODEC>_<FIELD>_SITE` per chain.
 - **Refused by name** on every other backend, and in every document that
-  imports such a codec: `generate/unsupported-feature`. On Rust, a chain that
-  states admission and whose scan is no table (it carries a test of the entry
-  before it, or ends on a flag of another carrier than its identity) is refused
-  the same way.
+  imports such a codec: `generate/unsupported-feature`, the `keep`,
+  `feature` or `body` of the first `<sce:known>` that names one, else the
+  chain's reserved value, else its admission, else the first
+  `<sce:admission-set>`. On Rust, a chain that states admission and whose scan
+  is no table (it carries a test of the entry before it, or ends on a flag of
+  another carrier than its identity) is refused the same way.
 - **Validation**: `codec/chain-admission-incomplete` (a part without the head,
-  or the head without `mandatory-flag` or `entry-id`),
-  `codec/chain-known-id-duplicate`, `codec/chain-mandatory-flag-not-carrier-bit`
-  and `codec/chain-known-id-outside-identity`; a malformed value is
+  or the head without `mandatory-flag` or `entry-id`; a reserved value on a
+  chain that states no admission, or one of its two attributes without the
+  other), `codec/chain-known-id-duplicate`,
+  `codec/chain-mandatory-flag-not-carrier-bit` and
+  `codec/chain-known-id-outside-identity` (an identity no entry has, or one
+  whose bits hold the reserved value); a malformed value is
   `validation/attribute-rule-violated` or `validation/invalid-attribute`, as
   is a `keep` that names a field of the codec, `body`, or the field another
-  identity is kept in.
+  identity is kept in, a `reserved-flag` that names no flag of the carrier or a
+  `reserved-value` past its flag, a `body` that names no codec import, one
+  whose decode takes an input, or one of an entry whose carrier is not its
+  first whole-byte field, and an admission set's name given twice.
 
 ---
 
