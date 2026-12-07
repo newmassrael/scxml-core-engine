@@ -340,20 +340,22 @@ pub fn asked(formal: &Path, model: &Model, symbolic: &Symbolic, run: &RunDecl) -
     }
 }
 
-/// What is wrong with Apalache's answer to `symbolic`, or None where it
-/// holds, as TLC found.
-pub fn judged(symbolic: &Symbolic, status: i32) -> Option<String> {
+/// What is wrong with Apalache's `answer` to `symbolic`, or None where it
+/// holds, as TLC found. A run that did not judge is told by how it ended
+/// ([`apalache::Answer::ending`]): a signal, and the memory it was given.
+pub fn judged(symbolic: &Symbolic, answer: &apalache::Answer) -> Option<String> {
     let run = symbolic.run();
     let config = symbolic.config();
-    match status {
+    match answer.status {
         apalache::HOLDS => None,
         apalache::VIOLATED => Some(format!(
             "TLC finds every invariant of {run} holding and Apalache finds one of {config} \
              violated"
         )),
-        other => Some(format!(
-            "TLC finds every invariant of {run} holding and Apalache did not judge {config} \
-             (status {other})"
+        _ => Some(format!(
+            "TLC finds every invariant of {run} holding and Apalache did not judge {config}: \
+             {}",
+            answer.ending()
         )),
     }
 }
@@ -373,7 +375,7 @@ pub fn check_run(
 ) -> Result<Option<(String, String)>, FormalError> {
     let asked = asked(formal, model, symbolic, run);
     let answer = apalache::run(&apalache_run(tools, memory, formal, &asked, length))?;
-    Ok(judged(symbolic, answer.status).map(|why| (why, answer.output)))
+    Ok(judged(symbolic, &answer).map(|why| (why, answer.output)))
 }
 
 /// The run of Apalache that asks `asked`, by `tools`, for `length` steps from
@@ -669,17 +671,34 @@ mod tests {
     }
 
     /// Turns red if Apalache's finding a violation, or not judging, passes as
-    /// its agreeing with TLC.
+    /// its agreeing with TLC, or a run a signal ended is not told by the
+    /// signal and the memory it was given.
     #[test]
     fn apalache_agrees_only_by_finding_every_invariant_holding() {
         let m = model(json!({"module": "M", "symbolic": ["M.cfg"], "runs": [
             {"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}]}));
-        assert_eq!(judged(&m.symbolic[0], apalache::HOLDS), None);
-        assert!(judged(&m.symbolic[0], apalache::VIOLATED)
+        let answer = |status: i32, signal: Option<i32>| apalache::Answer {
+            status,
+            signal,
+            output: String::new(),
+            given: tlc::Memory::of_total(16384),
+        };
+        assert_eq!(judged(&m.symbolic[0], &answer(apalache::HOLDS, None)), None);
+        assert!(judged(&m.symbolic[0], &answer(apalache::VIOLATED, None))
             .expect("refused")
             .contains("Apalache finds one of M.cfg violated"));
-        assert!(judged(&m.symbolic[0], 120)
+        assert!(judged(&m.symbolic[0], &answer(120, None))
             .expect("no verdict")
             .contains("status 120"));
+        let killed = judged(&m.symbolic[0], &answer(apalache::ENDED_BY_SIGNAL, Some(9)))
+            .expect("no verdict");
+        assert!(
+            killed.contains("did not judge M.cfg: it ended on signal 9 (SIGKILL: "),
+            "{killed}"
+        );
+        assert!(
+            killed.contains("a heap of 9830 megabytes of a total of 16384"),
+            "{killed}"
+        );
     }
 }

@@ -89,6 +89,8 @@
 //!   each run a behaviour of the promise it is held to (ADR 0178, D7).
 //! - [`outside`]: the events a manifest states may come from outside a
 //!   document's generated model, read and given to TLC once for every judge.
+//! - [`signals`]: the signal that ended a process the judge ran, and how a
+//!   report names it.
 //! - [`discharge`]: the discharge cache of ADR 0169, D6: what a discharger
 //!   concluded, kept under the digest of its inputs (ADR 0179, D5).
 //! - [`error`]: the `formal/*` diagnostics a judge leaves through
@@ -123,6 +125,7 @@ pub mod seam_rule_c11;
 pub mod seam_verus;
 pub mod seams;
 pub mod shards;
+pub mod signals;
 pub mod snowcat;
 mod static_terms;
 pub mod storm;

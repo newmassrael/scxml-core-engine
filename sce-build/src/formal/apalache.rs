@@ -56,6 +56,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::signals;
 use super::tlc::Memory;
 use super::{stage_modules, FormalError, MemoryLimit, WorkDir};
 
@@ -73,10 +74,34 @@ pub const ENDED_BY_SIGNAL: i32 = -1;
 /// What one run of Apalache answered.
 #[derive(Debug, Clone)]
 pub struct Answer {
-    /// Apalache's exit status.
+    /// Apalache's exit status, or [`ENDED_BY_SIGNAL`].
     pub status: i32,
+    /// The signal that ended the run, where one did.
+    pub signal: Option<i32>,
     /// What Apalache printed, its standard output then its standard error.
     pub output: String,
+    /// The memory the run was given: the heap of its virtual machine, of a
+    /// total whose rest was left to its solver.
+    pub given: Memory,
+}
+
+impl Answer {
+    /// How a run that judged nothing ended, as a failure names it: the status
+    /// it ended with, or the signal that ended it and the memory it was
+    /// given, so that a run the kernel ended for the memory it took is told
+    /// from one that failed of itself, and by what it had.
+    pub fn ending(&self) -> String {
+        match self.signal {
+            Some(signal) => format!(
+                "it ended on {}, given a heap of {} megabytes of a total of {}, the rest \
+                 left to its solver",
+                signals::named(signal),
+                self.given.heap_mb(),
+                self.given.total_mb()
+            ),
+            None => format!("it ended with status {}", self.status),
+        }
+    }
 }
 
 /// What every run of a judge is given: `tool`, the pinned Apalache's
@@ -506,7 +531,9 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     }
     Ok(Answer {
         status: ran.status.code().unwrap_or(ENDED_BY_SIGNAL),
+        signal: signals::of(ran.status),
         output,
+        given: run.memory,
     })
 }
 
@@ -520,12 +547,47 @@ mod tests {
     fn a_run_that_ran_out_of_what_it_was_given_is_exhausted() {
         let answer = |status: i32, output: &str| Answer {
             status,
+            signal: None,
             output: output.to_string(),
+            given: Memory::of_total(4096),
         };
         assert!(exhausted(&answer(ENDED_BY_SIGNAL, "")));
         assert!(!exhausted(&answer(VIOLATED, "State 2: ...")));
         assert!(!exhausted(&answer(HOLDS, "The outcome is: NoError")));
         assert!(!exhausted(&answer(120, "Typing input error")));
+    }
+
+    /// Turns red if a run a signal ended is not told by the signal and by the
+    /// heap and the total it was given, or a run that exited is told by
+    /// anything but its status.
+    #[test]
+    fn a_run_that_judged_nothing_tells_how_it_ended() {
+        let killed = Answer {
+            status: ENDED_BY_SIGNAL,
+            signal: Some(signals::SIGKILL),
+            output: String::new(),
+            given: Memory::of_total(16384).solver_first(),
+        };
+        let told = killed.ending();
+        assert!(
+            told.starts_with("it ended on signal 9 (SIGKILL: "),
+            "{told}"
+        );
+        // The overhead of 16384 is 1638, and a third of the 14746 it leaves
+        // is the heap.
+        assert!(
+            told.ends_with(
+                "given a heap of 4915 megabytes of a total of 16384, the rest left to its solver"
+            ),
+            "{told}"
+        );
+        let exited = Answer {
+            status: 255,
+            signal: None,
+            output: "EXITCODE: ERROR (255)".to_string(),
+            given: Memory::of_total(16384),
+        };
+        assert_eq!(exited.ending(), "it ended with status 255");
     }
 
     /// Apalache 0.63 catches its virtual machine's `OutOfMemoryError`, prints
