@@ -591,6 +591,37 @@ pub trait CodecChainPrevCarrierHook<'f>: ::sce_forge_runtime::codec::ChainHook<'
         }
         None
     }
+
+    /// The set of rules the `ChainHook` of the type of `entry` judges the entries
+    /// of the chain `site` by (docs/adr/0199, D1); `None` for an entry of a type no
+    /// chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_admission(
+        &self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+    ) -> Option<&'static ::sce_forge_runtime::codec::AdmissionSet> {
+        if let Some(set) = <Self as super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>>::table_admission(self, entry, site) {
+            return Some(set);
+        }
+        None
+    }
+
+    /// Hand `refused`, the entry of the chain `site` its admission refused, to the
+    /// `ChainHook` of the type of `entry` (docs/adr/0199, D5); false for an entry of
+    /// a type no chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_refused(
+        &mut self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        refused: ::sce_forge_runtime::codec::RefusedEntry,
+    ) -> bool {
+        if <Self as super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>>::table_refused(self, entry, site, refused) {
+            return true;
+        }
+        false
+    }
 }
 
 impl<'f, H: ?Sized> CodecChainPrevCarrierHook<'f> for H where H: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_chain_prev_entry::CodecChainPrevEntryView> + super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f> {}
@@ -614,6 +645,24 @@ impl<'f, H: ?Sized + CodecChainPrevCarrierHook<'f>> ::sce_forge_runtime::table::
         entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
     ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
         <H as CodecChainPrevCarrierHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+
+    fn admission(
+        &self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+    ) -> &'static ::sce_forge_runtime::codec::AdmissionSet {
+        <H as CodecChainPrevCarrierHook<'f>>::table_admission(self.0, entry, site)
+            .unwrap_or(&::sce_forge_runtime::codec::AdmissionSet::DOCUMENT)
+    }
+
+    fn refused(
+        &mut self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        refused: ::sce_forge_runtime::codec::RefusedEntry,
+    ) {
+        <H as CodecChainPrevCarrierHook<'f>>::table_refused(self.0, entry, site, refused);
     }
 }
 
@@ -661,6 +710,11 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecChainPrevCarrierView
 // one copies a few words however long its lists may be. `decode` refuses the
 // frames `CodecChainPrevCarrier::decode` refuses, with the same error: the entries
 // are decoded once to check them, and a walk afterwards cannot fail.
+/// The site the entries of the chain `entries` are shown to a hook at
+/// (docs/adr/0130), which a hook that tells its chains apart names rather
+/// than spells (docs/adr/0199, D6).
+pub const CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_chain_prev_carrier", field: "entries" };
+
 #[allow(dead_code)]
 pub struct CodecChainPrevCarrierEntriesWalk;
 
@@ -685,7 +739,7 @@ impl<'f, H: super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>> ::sce_fo
 // The scan of `entries` reads this rule as a type and not as data: the chain carries a test of an entry's identifier to the next entry, which is no bit range of a carrier
 // (docs/adr/0173).
 impl ::sce_forge_runtime::codec::ChainScanRule<super::codec_chain_prev_entry::CodecChainPrevEntryView> for CodecChainPrevCarrierEntriesChain {
-    const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_chain_prev_carrier", field: "entries" };
+    const SITE: ::sce_forge_runtime::codec::ChainSite = CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE;
 
     fn follows(_e: &super::codec_chain_prev_entry::CodecChainPrevEntryView) -> bool {
         _e.z()

@@ -559,6 +559,37 @@ pub trait CodecRepeatFlagCarrierHook<'f>: super::codec_chain_flag_entry::CodecCh
         }
         None
     }
+
+    /// The set of rules the `ChainHook` of the type of `entry` judges the entries
+    /// of the chain `site` by (docs/adr/0199, D1); `None` for an entry of a type no
+    /// chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_admission(
+        &self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+    ) -> Option<&'static ::sce_forge_runtime::codec::AdmissionSet> {
+        if let Some(set) = <Self as super::codec_chain_flag_entry::CodecChainFlagEntryHook<'f>>::table_admission(self, entry, site) {
+            return Some(set);
+        }
+        None
+    }
+
+    /// Hand `refused`, the entry of the chain `site` its admission refused, to the
+    /// `ChainHook` of the type of `entry` (docs/adr/0199, D5); false for an entry of
+    /// a type no chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_refused(
+        &mut self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        refused: ::sce_forge_runtime::codec::RefusedEntry,
+    ) -> bool {
+        if <Self as super::codec_chain_flag_entry::CodecChainFlagEntryHook<'f>>::table_refused(self, entry, site, refused) {
+            return true;
+        }
+        false
+    }
 }
 
 impl<'f, H: ?Sized> CodecRepeatFlagCarrierHook<'f> for H where H: super::codec_chain_flag_entry::CodecChainFlagEntryHook<'f> {}
@@ -582,6 +613,24 @@ impl<'f, H: ?Sized + CodecRepeatFlagCarrierHook<'f>> ::sce_forge_runtime::table:
         entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
     ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
         <H as CodecRepeatFlagCarrierHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+
+    fn admission(
+        &self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+    ) -> &'static ::sce_forge_runtime::codec::AdmissionSet {
+        <H as CodecRepeatFlagCarrierHook<'f>>::table_admission(self.0, entry, site)
+            .unwrap_or(&::sce_forge_runtime::codec::AdmissionSet::DOCUMENT)
+    }
+
+    fn refused(
+        &mut self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        refused: ::sce_forge_runtime::codec::RefusedEntry,
+    ) {
+        <H as CodecRepeatFlagCarrierHook<'f>>::table_refused(self.0, entry, site, refused);
     }
 }
 

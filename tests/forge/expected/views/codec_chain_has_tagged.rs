@@ -795,6 +795,37 @@ pub trait CodecChainHasTaggedHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f,
         }
         None
     }
+
+    /// The set of rules the `ChainHook` of the type of `entry` judges the entries
+    /// of the chain `site` by (docs/adr/0199, D1); `None` for an entry of a type no
+    /// chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_admission(
+        &self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+    ) -> Option<&'static ::sce_forge_runtime::codec::AdmissionSet> {
+        if let Some(set) = <Self as super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryHook<'f>>::table_admission(self, entry, site) {
+            return Some(set);
+        }
+        None
+    }
+
+    /// Hand `refused`, the entry of the chain `site` its admission refused, to the
+    /// `ChainHook` of the type of `entry` (docs/adr/0199, D5); false for an entry of
+    /// a type no chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_refused(
+        &mut self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        refused: ::sce_forge_runtime::codec::RefusedEntry,
+    ) -> bool {
+        if <Self as super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryHook<'f>>::table_refused(self, entry, site, refused) {
+            return true;
+        }
+        false
+    }
 }
 
 impl<'f, H: ?Sized> CodecChainHasTaggedHook<'f> for H where H: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView> + super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryHook<'f> {}
@@ -818,6 +849,24 @@ impl<'f, H: ?Sized + CodecChainHasTaggedHook<'f>> ::sce_forge_runtime::table::Ta
         entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
     ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
         <H as CodecChainHasTaggedHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+
+    fn admission(
+        &self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+    ) -> &'static ::sce_forge_runtime::codec::AdmissionSet {
+        <H as CodecChainHasTaggedHook<'f>>::table_admission(self.0, entry, site)
+            .unwrap_or(&::sce_forge_runtime::codec::AdmissionSet::DOCUMENT)
+    }
+
+    fn refused(
+        &mut self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        refused: ::sce_forge_runtime::codec::RefusedEntry,
+    ) {
+        <H as CodecChainHasTaggedHook<'f>>::table_refused(self.0, entry, site, refused);
     }
 }
 
@@ -865,6 +914,11 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecChainHasTaggedView<'
 // one copies a few words however long its lists may be. `decode` refuses the
 // frames `CodecChainHasTagged::decode` refuses, with the same error: the entries
 // are decoded once to check them, and a walk afterwards cannot fail.
+/// The site the entries of the chain `entries` are shown to a hook at
+/// (docs/adr/0130), which a hook that tells its chains apart names rather
+/// than spells (docs/adr/0199, D6).
+pub const CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_chain_has_tagged", field: "entries" };
+
 /// How `entries` reads its entries: the walk of every list of `CodecChainHasTaggedEntryView` that
 /// carries nothing from one entry to the next.
 #[allow(dead_code)]
@@ -874,7 +928,7 @@ pub type CodecChainHasTaggedEntriesWalk = super::codec_chain_has_tagged_entry::C
 /// its depth, the bits of its entry's carrier that end it and the site its
 /// entries are shown to a hook at, as data the runtime's one scan reads.
 static CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
-    ::sce_forge_runtime::codec::ChainSite { codec: "codec_chain_has_tagged", field: "entries" },
+    CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE,
     ::sce_forge_runtime::codec::ChainTable::new(
         ::sce_forge_runtime::codec::ChainEnd::Flag,
         Some(3),

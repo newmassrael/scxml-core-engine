@@ -1128,6 +1128,49 @@ pub trait CodecZenohResponseHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, 
         }
         None
     }
+
+    /// The set of rules the `ChainHook` of the type of `entry` judges the entries
+    /// of the chain `site` by (docs/adr/0199, D1); `None` for an entry of a type no
+    /// chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_admission(
+        &self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+    ) -> Option<&'static ::sce_forge_runtime::codec::AdmissionSet> {
+        if let Some(set) = <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::table_admission(self, entry, site) {
+            return Some(set);
+        }
+        if let Some(set) = <Self as super::codec_zenoh_reply::CodecZenohReplyHook<'f>>::table_admission(self, entry, site) {
+            return Some(set);
+        }
+        if let Some(set) = <Self as super::codec_zenoh_err::CodecZenohErrHook<'f>>::table_admission(self, entry, site) {
+            return Some(set);
+        }
+        None
+    }
+
+    /// Hand `refused`, the entry of the chain `site` its admission refused, to the
+    /// `ChainHook` of the type of `entry` (docs/adr/0199, D5); false for an entry of
+    /// a type no chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_refused(
+        &mut self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        refused: ::sce_forge_runtime::codec::RefusedEntry,
+    ) -> bool {
+        if <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::table_refused(self, entry, site, refused) {
+            return true;
+        }
+        if <Self as super::codec_zenoh_reply::CodecZenohReplyHook<'f>>::table_refused(self, entry, site, refused) {
+            return true;
+        }
+        if <Self as super::codec_zenoh_err::CodecZenohErrHook<'f>>::table_refused(self, entry, site, refused) {
+            return true;
+        }
+        false
+    }
 }
 
 impl<'f, H: ?Sized> CodecZenohResponseHook<'f> for H where H: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'f>> + super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f> + super::codec_zenoh_reply::CodecZenohReplyHook<'f> + super::codec_zenoh_err::CodecZenohErrHook<'f> {}
@@ -1151,6 +1194,24 @@ impl<'f, H: ?Sized + CodecZenohResponseHook<'f>> ::sce_forge_runtime::table::Tab
         entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
     ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
         <H as CodecZenohResponseHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+
+    fn admission(
+        &self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+    ) -> &'static ::sce_forge_runtime::codec::AdmissionSet {
+        <H as CodecZenohResponseHook<'f>>::table_admission(self.0, entry, site)
+            .unwrap_or(&::sce_forge_runtime::codec::AdmissionSet::DOCUMENT)
+    }
+
+    fn refused(
+        &mut self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        refused: ::sce_forge_runtime::codec::RefusedEntry,
+    ) {
+        <H as CodecZenohResponseHook<'f>>::table_refused(self.0, entry, site, refused);
     }
 }
 
@@ -1215,6 +1276,11 @@ impl<'a> Default for CodecZenohResponseViewVariant<'a> {
     }
 }
 
+/// The site the entries of the chain `extensions` are shown to a hook at
+/// (docs/adr/0130), which a hook that tells its chains apart names rather
+/// than spells (docs/adr/0199, D6).
+pub const CODEC_ZENOH_RESPONSE_EXTENSIONS_SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_response", field: "extensions" };
+
 /// How `extensions` reads its entries: the walk of every list of `CodecZenohExtEntryView` that
 /// carries nothing from one entry to the next.
 #[allow(dead_code)]
@@ -1224,7 +1290,7 @@ pub type CodecZenohResponseExtensionsWalk = super::codec_zenoh_ext_entry::CodecZ
 /// its depth, the bits of its entry's carrier that end it and the site its
 /// entries are shown to a hook at, as data the runtime's one scan reads.
 static CODEC_ZENOH_RESPONSE_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
-    ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_response", field: "extensions" },
+    CODEC_ZENOH_RESPONSE_EXTENSIONS_SITE,
     ::sce_forge_runtime::codec::ChainTable::new(
         ::sce_forge_runtime::codec::ChainEnd::Flag,
         None,

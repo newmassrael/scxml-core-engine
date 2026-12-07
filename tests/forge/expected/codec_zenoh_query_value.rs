@@ -527,6 +527,37 @@ pub trait CodecZenohQueryValueHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f
         }
         None
     }
+
+    /// The set of rules the `ChainHook` of the type of `entry` judges the entries
+    /// of the chain `site` by (docs/adr/0199, D1); `None` for an entry of a type no
+    /// chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_admission(
+        &self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+    ) -> Option<&'static ::sce_forge_runtime::codec::AdmissionSet> {
+        if let Some(set) = <Self as super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>>::table_admission(self, entry, site) {
+            return Some(set);
+        }
+        None
+    }
+
+    /// Hand `refused`, the entry of the chain `site` its admission refused, to the
+    /// `ChainHook` of the type of `entry` (docs/adr/0199, D5); false for an entry of
+    /// a type no chain the read reaches holds.
+    #[doc(hidden)]
+    fn table_refused(
+        &mut self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        refused: ::sce_forge_runtime::codec::RefusedEntry,
+    ) -> bool {
+        if <Self as super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>>::table_refused(self, entry, site, refused) {
+            return true;
+        }
+        false
+    }
 }
 
 impl<'f, H: ?Sized> CodecZenohQueryValueHook<'f> for H where H: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_zenoh_value_entry::CodecZenohValueEntryView<'f>> + super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f> {}
@@ -550,6 +581,24 @@ impl<'f, H: ?Sized + CodecZenohQueryValueHook<'f>> ::sce_forge_runtime::table::T
         entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
     ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
         <H as CodecZenohQueryValueHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+
+    fn admission(
+        &self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+    ) -> &'static ::sce_forge_runtime::codec::AdmissionSet {
+        <H as CodecZenohQueryValueHook<'f>>::table_admission(self.0, entry, site)
+            .unwrap_or(&::sce_forge_runtime::codec::AdmissionSet::DOCUMENT)
+    }
+
+    fn refused(
+        &mut self,
+        entry: &'static ::sce_forge_runtime::table::TableKey,
+        site: ::sce_forge_runtime::codec::ChainSite,
+        refused: ::sce_forge_runtime::codec::RefusedEntry,
+    ) {
+        <H as CodecZenohQueryValueHook<'f>>::table_refused(self.0, entry, site, refused);
     }
 }
 
@@ -594,6 +643,11 @@ impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohQueryValueView<
 // one copies a few words however long its lists may be. `decode` refuses the
 // frames `CodecZenohQueryValue::decode` refuses, with the same error: the entries
 // are decoded once to check them, and a walk afterwards cannot fail.
+/// The site the entries of the chain `exts` are shown to a hook at
+/// (docs/adr/0130), which a hook that tells its chains apart names rather
+/// than spells (docs/adr/0199, D6).
+pub const CODEC_ZENOH_QUERY_VALUE_EXTS_SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_query_value", field: "exts" };
+
 #[allow(dead_code)]
 pub struct CodecZenohQueryValueExtsWalk;
 
@@ -618,7 +672,7 @@ impl<'f, H: super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>> ::sce_
 // The scan of `exts` reads this rule as a type and not as data: the chain carries a test of an entry's identifier to the next entry, which is no bit range of a carrier
 // (docs/adr/0173).
 impl<'b> ::sce_forge_runtime::codec::ChainScanRule<super::codec_zenoh_value_entry::CodecZenohValueEntryView<'b>> for CodecZenohQueryValueExtsChain {
-    const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_query_value", field: "exts" };
+    const SITE: ::sce_forge_runtime::codec::ChainSite = CODEC_ZENOH_QUERY_VALUE_EXTS_SITE;
 
     fn follows(_e: &super::codec_zenoh_value_entry::CodecZenohValueEntryView<'b>) -> bool {
         _e.z()
