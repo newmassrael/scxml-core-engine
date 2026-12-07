@@ -193,8 +193,8 @@ PY
 
 mutation_case "a delay that is no CSS2 time is delivered at once" <<'PY'
 edit("tools/codegen/templates/python/actions/send.py.jinja2",
-     "{{ indent }}if _delay_ms is None:\n{{ indent }}    self._send_argument_error(engine, _sid, _ErrorReason.SEND_DELAY_INVALID, \"<send> delayexpr is not a CSS2 time\")\n{% elif action.delayexpr %}",
-     "{{ indent }}if _delay_ms is None:\n{{ indent }}    _delay_ms = 0\n{% elif action.delayexpr %}")
+     "{{ indent }}if _delay_us is None:\n{{ indent }}    self._send_argument_error(engine, _sid, _ErrorReason.SEND_DELAY_INVALID, \"<send> delayexpr is not a CSS2 time\")\n{% elif action.delayexpr %}",
+     "{{ indent }}if _delay_us is None:\n{{ indent }}    _delay_us = 0\n{% elif action.delayexpr %}")
 PY
 
 # ── A send's event is a string the machine computes ──────────────────

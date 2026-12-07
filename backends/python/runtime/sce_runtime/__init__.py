@@ -144,8 +144,9 @@ from .send import (
     is_mesh_target,
     is_supported_send_type,
     is_unreachable_target,
+    delay_ticks_ms,
     mesh_peer,
-    parse_delay_ms,
+    parse_delay_us,
 )
 from .scripting import (
     IScriptEngine,
@@ -263,7 +264,8 @@ __all__ = [
     "is_unreachable_target",
     "judge_session",
     "nothing_in_transit",
-    "parse_delay_ms",
+    "parse_delay_us",
+    "delay_ticks_ms",
     "error_data",
     "error_name",
     "platform_error",

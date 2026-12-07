@@ -56,6 +56,7 @@ from sce_runtime import (
     StatePolicy,
     StateTarget,
     create_done_invoke_event_name,
+    delay_ticks_ms as _delay_ticks_ms,
     document_stem as _document_stem,
     is_invalid_target as _is_invalid_target,
     is_mesh_target as _is_mesh_target,
@@ -63,7 +64,7 @@ from sce_runtime import (
     is_unreachable_target as _is_unreachable_target,
     origin_address_of as _origin_address_of,
     origin_processor_of as _origin_processor_of,
-    parse_delay_ms as _parse_delay_ms,
+    parse_delay_us as _parse_delay_us,
     platform_error as _platform_error,
     session_id_from_scxml_location as _session_id_from_scxml_location,
 )

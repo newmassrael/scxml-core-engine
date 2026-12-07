@@ -15,7 +15,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from sce_runtime import parse_delay_ms
+from sce_runtime import delay_ticks_ms, parse_delay_us
 
 # The repository root, from this file's own location: the shared table is
 # named by the same path every other reader uses.
@@ -34,4 +34,15 @@ def _load() -> List[Dict[str, Any]]:
 
 @pytest.mark.parametrize("case", _load(), ids=lambda case: case["name"])
 def test_a_delay_is_read_as_the_one_css2_time(case: Dict[str, Any]) -> None:
-    assert parse_delay_ms(case["text"]) == case["ms"]
+    assert parse_delay_us(case["text"]) == case["us"]
+
+
+def test_a_delay_below_a_tick_waits_a_whole_tick() -> None:
+    # A delay below a millisecond is held as its microseconds, and the
+    # engine's clock, which ticks in milliseconds, waits the next whole tick
+    # for it and never none (ARCHITECTURE.md, "Durations").
+    assert parse_delay_us("0.3ms") == 300
+    assert delay_ticks_ms(300) == 1
+    assert delay_ticks_ms(1500) == 2
+    assert delay_ticks_ms(2000) == 2
+    assert delay_ticks_ms(0) == 0

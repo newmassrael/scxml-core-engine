@@ -20,8 +20,8 @@ from .io_processors import (
     session_id_from_scxml_location,
 )
 
-MAX_DELAY_MS = (1 << 63) - 1
-"""The largest delay any engine can hold, in milliseconds: the positive range
+MAX_DELAY_US = (1 << 63) - 1
+"""The largest delay any engine can hold, in microseconds: the positive range
 of a signed 64-bit count, because Kotlin's ``Long`` is signed and every engine
 answers the same text the same way."""
 
@@ -133,8 +133,8 @@ def classify_target(target: str, own_session_id: str) -> tuple[str, str]:
     return TARGET_UNSUPPORTED, ""
 
 
-def parse_delay_ms(text: str) -> Optional[int]:
-    """A ``<send>`` delay in milliseconds, or ``None`` when the text is not a
+def parse_delay_us(text: str) -> Optional[int]:
+    """A ``<send>`` delay in microseconds, or ``None`` when the text is not a
     time — a bare number included — so the caller raises the argument error
     rather than choosing a wait.
 
@@ -142,17 +142,19 @@ def parse_delay_ms(text: str) -> Optional[int]:
     surrounding ASCII whitespace aside, a non-negative number (digits with an
     optional fraction of at least one digit, or a leading ``.`` and digits; no
     sign, no exponent) followed directly by ``ms`` or ``s``, either case. The
-    milliseconds are computed in exact decimal and truncated, never through a
-    float. ``tests/durations/css2_time.json`` holds the cases every engine is
-    measured against."""
+    microseconds are computed in exact decimal, never through a float: a delay
+    is held at the precision its text states, and a digit past the microsecond
+    that is not zero rounds it up to the next one, since a delayed event is
+    delivered no earlier than its delay. ``tests/durations/css2_time.json``
+    holds the cases every engine is measured against."""
     # §scxml-6.2 — 'delay' and the value of 'delayexpr' must be a valid CSS2
     # time; anything else is not one.
     s = text.strip(_ASCII_WHITESPACE)
     lowered = s.lower()
     if lowered.endswith("ms"):
-        number, scale = s[:-2], 1
+        number, scale = s[:-2], 1_000
     elif lowered.endswith("s"):
-        number, scale = s[:-1], 1000
+        number, scale = s[:-1], 1_000_000
     else:
         return None
     whole, point, fraction = number.partition(".")
@@ -160,13 +162,26 @@ def parse_delay_ms(text: str) -> Optional[int]:
         return None
     if not whole and not point:
         return None
-    ms = int(whole or "0") * scale
-    # Only the fraction digits that name whole milliseconds count; the rest
-    # truncate.
+    us = int(whole or "0") * scale
+    # The fraction digits that name whole microseconds count; any other that
+    # is not zero leaves a part of one, which rounds the delay up.
     place = scale // 10
+    part = False
     for digit in fraction:
         if place == 0:
-            break
-        ms += int(digit) * place
-        place //= 10
-    return ms if ms <= MAX_DELAY_MS else None
+            part = part or digit != "0"
+        else:
+            us += int(digit) * place
+            place //= 10
+    if part:
+        us += 1
+    return us if us <= MAX_DELAY_US else None
+
+
+def delay_ticks_ms(us: int) -> int:
+    """The whole milliseconds of the scheduler's clock a delay of ``us``
+    microseconds (``parse_delay_us``) waits: rounded up to the next tick, never
+    down, since §scxml-6.2 delivers a delayed event no earlier than its delay.
+    The engine's clock ticks in milliseconds, coarser than a delay is read to,
+    so a delay of ``0.3ms`` waits one tick rather than none."""
+    return -(-us // 1000)
