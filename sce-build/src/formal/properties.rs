@@ -2656,11 +2656,25 @@ mod tests {
         for expected in [
             "DocAlgorithm_cantp_pci_type(",
             "DocAlgorithm_cantp_tester_present(",
-            "DocAlgorithm_cantp_flow_control(0, data.block)",
             "Fail(LoopPasses)",
         ] {
             assert!(model.contains(expected), "missing {expected:?} in\n{model}");
         }
+        // Each block that sends a flow control frame assigns before it calls,
+        // so the call reads the datamodel those assignments left (`DocThen`),
+        // never the one the block started from.
+        let call = "DocAlgorithm_cantp_flow_control(0, DocThen";
+        let arguments: Vec<&str> = model
+            .match_indices(call)
+            .filter_map(|(at, _)| model[at + call.len()..].split(')').next())
+            .collect();
+        assert_eq!(arguments.len(), 2, "{model}");
+        assert!(
+            arguments
+                .iter()
+                .all(|argument| argument.ends_with(".block")),
+            "{arguments:?}"
+        );
         let relayed = "Add(\"uint8\", data.pending, 1)";
         assert!(!model.contains(relayed), "{model}");
         let relay = written("cantp_relay_exploration.scxml");
