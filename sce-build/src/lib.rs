@@ -10104,6 +10104,24 @@ fn validate_and_enrich_imports(
                     }
                     Err(unheld) => ctx.record_composed = Some(unheld),
                 }
+                // The enums the codec imports whose set is open, whose fields
+                // read a value from every carrier: what tells whether the
+                // codec's decode of its header can refuse one
+                // (`forge::link_framing::HeaderJudge`).
+                ctx.codec_open_enums = parsed
+                    .imports
+                    .iter()
+                    .filter(|import| import.kind == forge::model::ForgeKind::Enum)
+                    .filter(|import| {
+                        forge::import_source::enum_model_in(
+                            &parsed.imports,
+                            &inner_base,
+                            &import.alias,
+                        )
+                        .is_some_and(|model| !model.strict_variants)
+                    })
+                    .map(|import| import.alias.clone())
+                    .collect();
                 // Variant-default uniformity (Go): the
                 // imported codec emits a `NewT()` constructor iff its
                 // own constructor gate fires — either any field declares a

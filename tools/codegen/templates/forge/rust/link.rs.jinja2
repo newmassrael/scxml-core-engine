@@ -46,7 +46,16 @@ use sce_link_runtime::batch::{Encoding, LendRefusal, LinkChannel, LinkEvent, Pos
 use sce_link_runtime::contract::{ContractObserver, Unobserved};
 {% endif %}
 {% if events.stream %}
+{% if not events.stream.loses %}
+use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Whole};
+{% elif events.stream.framer_judges and not events.stream.counts_frame %}
+use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Judged};
+{% else %}
 use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Read};
+{% endif %}
+{% if events.stream.framer_is_header %}
+use sce_forge_runtime::codec::SceReader;
+{% endif %}
 {% endif %}
 {{ events.framer_include }}
 {% for line in events.includes %}
@@ -66,19 +75,29 @@ use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Read};
 {% set received_type = owner ~ "Received<'_" ~ (", '_" if events.received_borrowed else "") ~ ">" %}
 {% set framer_ref = events.framer_type ~ ("<'_>" if events.framer_borrowed else "") %}
 {% if events.stream %}
+{% set stream = events.stream %}
 
     /// The receive path of a stream its framer's header frames (docs/adr/0111,
     /// amendment of 2026-12-07): give the driver its tick of `deadline_us`,
     /// then read what the stream holds into `slot`, the room the instance
     /// receives into, whose length is the most a frame holds. A frame is the
-    /// framer's header and the bytes its field `{{ events.stream.field }}`
+    /// framer's header and the bytes its field `{{ stream.field }}`
     /// states, and each whole one is handed to the rows as a datagram is
     /// (`deliver`). A frame whose header states a length past `slot` is read
     /// past without being stored and refused as oversize, and the frames after
-    /// it are read as any other. A header refused loses where frames start:
-    /// its refusal says the instance closes, nothing more of the stream is
-    /// read, and [`Self::is_lost`] answers true. Answers how many events were
-    /// injected.
+    /// it are read as any other. A slot that cannot hold the header's
+    /// {{ stream.header }} bytes is refused as oversize before any byte of the
+    /// stream is read, and the stream keeps where its frames start.
+{% if stream.loses %}
+    /// A header refused loses where frames start: its refusal says the
+    /// instance closes, nothing more of the stream is read, and
+    /// [`Self::is_lost`] answers true.
+{% else %}
+    /// No header can be refused: {% if stream.framer_is_header %}the framer's decode of one refuses none{% else %}the framer judges the whole frame{% endif %}, and the
+    /// length counts the bytes after the header, so every header states a
+    /// frame and the stream never loses where its frames start.
+{% endif %}
+    /// Answers how many events were injected.
     pub fn pump<I, R>(
         &mut self,
         slot: &mut [u8],
@@ -91,25 +110,64 @@ use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Read};
         R: FnMut(&{{ owner }}Refusal<'_>),
     {
         self.driver.poll(deadline_us);
+        if slot.len() < FRAME_LENGTH.header {
+            // A slot that cannot hold a header holds no frame, so nothing of
+            // the stream is taken into it.
+            refused(&{{ owner }}Refusal {
+                path: {{ owner }}RefusalPath::{{ events.framer_path.variant }},
+                reason: {{ owner }}RefusalReason::Oversize,
+                offset: 0,
+                header: None,
+{% if events.loses_boundary %}
+                closes: false,
+{% endif %}
+            });
+            return 0;
+        }
         let mut injected = 0;
+{% if not stream.loses %}
+        while let Some(piece) = self.driver.rx() {
+            self.deframe.feed_whole(&FRAME_LENGTH, slot, piece.data, |read| match read {
+                Whole::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
+                Whole::Oversize { header, .. } => refuse_oversize(header, &mut refused),
+            });
+        }
+{% else %}
         while !self.deframe.is_lost() {
             let Some(piece) = self.driver.rx() else {
                 break;
             };
+{% if stream.framer_judges and not stream.counts_frame %}
+            self.deframe.feed_judged(&FRAME_LENGTH, slot, piece.data, judge_header, |read| match read {
+                Judged::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
+                Judged::Oversize { header, .. } => refuse_oversize(header, &mut refused),
+                Judged::Refused { header, refused: error } => refuse_lost(header, error, &mut refused),
+            });
+{% elif stream.framer_judges %}
             self.deframe.feed(&FRAME_LENGTH, slot, piece.data, header_ok, |read| match read {
                 Read::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
-                Read::Oversize { header, .. } => refuse_header(header, true, &mut refused),
-                Read::Lost { header } => refuse_header(header, false, &mut refused),
+                Read::Oversize { header, .. } => refuse_oversize(header, &mut refused),
+                Read::Lost { header } => refuse_lost(header, &mut refused),
             });
+{% else %}
+            self.deframe.feed_unjudged(&FRAME_LENGTH, slot, piece.data, |read| match read {
+                Read::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
+                Read::Oversize { header, .. } => refuse_oversize(header, &mut refused),
+                Read::Lost { header } => refuse_lost(header, &mut refused),
+            });
+{% endif %}
         }
+{% endif %}
         injected
     }
+{% if stream.loses %}
 
     /// The stream lost where its frames start, at a header refused: nothing
     /// more of it is read, and the instance is closed.
     pub fn is_lost(&self) -> bool {
         self.deframe.is_lost()
     }
+{% endif %}
 {% else %}
 
     /// The receive path (RFC §synth-5-C): give the driver its tick of
@@ -278,9 +336,11 @@ pub struct {{ pascal_name }}Refusal<'r> {
     pub offset: usize,
     /// The framer's value, where the framer read it.
     pub header: Option<&'r {{ refusal_header }}>,
+{% if events.loses_boundary %}
     /// The refusal lost where the stream's frames start: nothing more of it
     /// is read, and the instance is closed.
     pub closes: bool,
+{% endif %}
 }
 {% if events.stream %}
 
@@ -295,59 +355,92 @@ pub const FRAME_LENGTH: HeaderLength = HeaderLength {
     counts: {{ "Counts::Frame" if events.stream.counts_frame else "Counts::Following" }},
 };
 
-{% if events.stream.framer_is_header %}
+{% set stream = events.stream %}
+{% if stream.framer_judges and not stream.counts_frame %}
 /// The framer's judgment of a whole header: the framer is its header alone,
-/// so its decode of the header's bytes.
+/// so its decode of the header's bytes, which its field
+/// `{{ stream.judged_field }}` can refuse. The refusal is the stream's: it
+/// loses where the stream's frames start.
+fn judge_header(header: &[u8]) -> Result<(), CodecError> {
+    {{ events.framer_type }}::decode(&mut SceCursor::new(header)).map(|_| ())
+}
+{% elif stream.framer_judges %}
+/// The framer's judgment of a whole header: the framer is its header alone,
+/// so its decode of the header's bytes, which its field
+/// `{{ stream.judged_field }}` can refuse.
 fn header_ok(header: &[u8]) -> bool {
     {{ events.framer_type }}::decode(&mut SceCursor::new(header)).is_ok()
 }
-{% else %}
-/// The framer's judgment of a whole header: none, since the framer reads past
-/// its header and judges the frame once the whole of it is read, when a
-/// refusal consumes that frame alone.
-fn header_ok(_header: &[u8]) -> bool {
-    true
-}
 {% endif %}
 
-/// Hand `refused` the refusal of `header`: a frame read past because its
-/// header states a length past the slot (`oversize`), the instance staying
-/// open; or a header refused, which loses where the stream's frames start and
-/// closes the instance. A slot that cannot hold a header is oversize too, and
-/// loses the stream.
-fn refuse_header<R>(header: &[u8], oversize: bool, refused: &mut R)
+/// Hand `refused` the refusal of a frame read past because its header,
+/// `header`, states a length past the slot: the frame is oversize, and the
+/// stream keeps where its frames start, so the instance stays open.
+fn refuse_oversize<R>(header: &[u8], refused: &mut R)
 where
     R: FnMut(&{{ pascal_name }}Refusal<'_>),
 {
-{% if events.stream.framer_is_header %}
+{% if stream.framer_is_header %}
+    // The framer is its header alone, and a header that states a frame reads
+    // as a value of it.
+    let decoded = {{ events.framer_type }}::read(&mut SceReader::new(header));
+{% endif %}
+    refused(&{{ pascal_name }}Refusal {
+        path: {{ pascal_name }}RefusalPath::{{ events.framer_path.variant }},
+        reason: {{ pascal_name }}RefusalReason::Oversize,
+        offset: header.len(),
+        header: {% if stream.framer_is_header %}Some(&decoded){% else %}None{% endif %},
+{% if stream.loses %}
+        closes: false,
+{% endif %}
+    });
+}
+{% if stream.loses %}
+
+{% if stream.framer_judges and not stream.counts_frame %}
+/// Hand `refused` the refusal of `header`, which the framer's decode refused
+/// with `error`: the stream lost where its frames start, and the instance
+/// closes.
+fn refuse_lost<R>(header: &[u8], error: CodecError, refused: &mut R)
+where
+    R: FnMut(&{{ pascal_name }}Refusal<'_>),
+{
+    refused(&{{ pascal_name }}Refusal {
+        path: {{ pascal_name }}RefusalPath::{{ events.framer_path.variant }},
+        reason: {{ pascal_name }}RefusalReason::Codec(error),
+        offset: header.len(),
+        header: None,
+        closes: true,
+    });
+}
+{% else %}
+/// Hand `refused` the refusal of `header`, which lost where the stream's
+/// frames start: {% if stream.framer_judges %}the framer's decode refused it, or {% endif %}it states a frame shorter
+/// than itself. The instance closes.
+fn refuse_lost<R>(header: &[u8], refused: &mut R)
+where
+    R: FnMut(&{{ pascal_name }}Refusal<'_>),
+{
+{% if stream.framer_judges %}
     let decoded = {{ events.framer_type }}::decode(&mut SceCursor::new(header));
     let reason = match &decoded {
-        _ if oversize || header.is_empty() => {{ pascal_name }}RefusalReason::Oversize,
         Err(error) => {{ pascal_name }}RefusalReason::Codec(*error),
         Ok(_) => {{ pascal_name }}RefusalReason::Codec(CodecError::LengthOutOfRange),
     };
-    refused(&{{ pascal_name }}Refusal {
-        path: {{ pascal_name }}RefusalPath::{{ events.framer_path.variant }},
-        reason,
-        offset: header.len(),
-        header: decoded.as_ref().ok(),
-        closes: !oversize,
-    });
-{% else %}
-    let reason = if oversize || header.is_empty() {
-        {{ pascal_name }}RefusalReason::Oversize
-    } else {
-        {{ pascal_name }}RefusalReason::Codec(CodecError::LengthOutOfRange)
-    };
-    refused(&{{ pascal_name }}Refusal {
-        path: {{ pascal_name }}RefusalPath::{{ events.framer_path.variant }},
-        reason,
-        offset: header.len(),
-        header: None,
-        closes: !oversize,
-    });
+{% elif stream.framer_is_header %}
+    // The framer is its header alone and its decode of one refuses none.
+    let decoded = {{ events.framer_type }}::read(&mut SceReader::new(header));
 {% endif %}
+    refused(&{{ pascal_name }}Refusal {
+        path: {{ pascal_name }}RefusalPath::{{ events.framer_path.variant }},
+        reason: {% if stream.framer_judges %}reason{% else %}{{ pascal_name }}RefusalReason::Codec(CodecError::LengthOutOfRange){% endif %},
+        offset: header.len(),
+        header: {% if stream.framer_judges %}decoded.as_ref().ok(){% elif stream.framer_is_header %}Some(&decoded){% else %}None{% endif %},
+        closes: true,
+    });
 }
+{% endif %}
+{% endif %}
 {% endif %}
 
 /// Hand one whole frame to the rows (docs/adr/0111, D1 and D2): decode it with
@@ -365,6 +458,13 @@ where
     R: FnMut(&{{ pascal_name }}Refusal<'_>),
 {
     let mut injected = 0;
+{% if events.stream and events.stream.framer_is_header %}
+    // The framer is its header alone, and the stream's reader hands on only
+    // a frame whose header {% if events.stream.framer_judges %}the framer's decode judged{% else %}the framer's decode cannot refuse{% endif %}, so
+    // its read of the frame refuses nothing.
+    let mut cursor = SceReader::new(frame);
+    let decoded = {{ events.framer_type }}::read(&mut cursor);
+{% else %}
     let mut cursor = SceCursor::new(frame);
     let decoded = match {{ events.framer_type }}::decode(&mut cursor) {
         Ok(decoded) => decoded,
@@ -374,11 +474,14 @@ where
                 reason: {{ pascal_name }}RefusalReason::Codec(error),
                 offset: frame.len() - cursor.remaining(),
                 header: None,
+{% if events.loses_boundary %}
                 closes: false,
+{% endif %}
             });
             return injected;
         }
     };
+{% endif %}
 {% if not events.every_frame_holds %}
     let mut held = false;
 {% endif %}
@@ -410,7 +513,9 @@ where
                 reason: {{ pascal_name }}RefusalReason::Codec(error),
                 offset: frame.len() - body.remaining(),
                 header: Some(&decoded),
+{% if events.loses_boundary %}
                 closes: false,
+{% endif %}
             }),
         }
 {% else %}
@@ -425,7 +530,9 @@ where
             reason: {{ pascal_name }}RefusalReason::Unmatched,
             offset: frame.len() - cursor.remaining(),
             header: Some(&decoded),
+{% if events.loses_boundary %}
             closes: false,
+{% endif %}
         });
     }
 {% endif %}

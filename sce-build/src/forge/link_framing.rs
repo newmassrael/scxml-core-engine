@@ -26,11 +26,21 @@
 //! the framer has none. The bound a frame is held to is no fact of the
 //! framer: it is the length of the slot the instance receives into, which
 //! the deployment chooses.
+//!
+//! Whether a header can be refused, which loses where the stream's frames
+//! start, is a fact of the document too, and [`FrameLength::judge`] states it
+//! once for every target: the framer judges a header only where it is its
+//! header alone, and its decode of the header's bytes can refuse one only where
+//! a field of it reads a value from some patterns of its bits and not others
+//! ([`HeaderJudge`]). A link whose header nothing can refuse, its length
+//! counting what follows, generates no path for a lost boundary
+//! ([`FrameLength::loses_boundary`]).
 
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecModel, Endian, FramerLength, LengthCounts, LinkModel, SceType,
+    BitSize, CodecEncoding, CodecField, CodecModel, Endian, FramerLength, LengthCounts, LinkModel,
+    SceType,
 };
 
 /// Where a framer's header states the length of its frame.
@@ -49,17 +59,85 @@ pub struct FrameLength {
     pub big_endian: bool,
     /// What its value counts.
     pub counts: LengthCounts,
-    /// The framer is its header alone, so its decode of the header's bytes is
-    /// its judgment of the header. A framer that reads past its header (a
-    /// payload its length field bounds) holds no value until the whole frame
-    /// is read, and judges the frame then.
-    pub framer_is_header: bool,
+    /// Who judges a header, and whether the judgment can refuse one.
+    pub judge: HeaderJudge,
+}
+
+/// Who judges a framer's header, and whether its judgment can refuse one.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub enum HeaderJudge {
+    /// The framer reads past its header: a field of no fixed width, one
+    /// present only where a predicate holds, or a variant's arm. It holds no
+    /// value until the whole frame is read and judges the frame then, so no
+    /// header alone is refused by it.
+    Frame,
+    /// The framer is its header alone and its decode of the header's bytes
+    /// refuses none: every field a number of fixed width or a value of an open
+    /// enum, so every pattern of the header's bits is a value.
+    Total,
+    /// The framer is its header alone and its decode of the header's bytes can
+    /// refuse one.
+    Refusing {
+        /// The first field whose read can refuse.
+        field: String,
+    },
+}
+
+impl FrameLength {
+    /// The framer is its header alone, so its value of a header is its decode
+    /// of the header's bytes, and an oversize frame's refusal carries it.
+    pub fn framer_is_header(&self) -> bool {
+        !matches!(self.judge, HeaderJudge::Frame)
+    }
+
+    /// The framer's decode of a header alone can refuse it, so the stream's
+    /// reader judges each header by it.
+    pub fn framer_refuses_header(&self) -> bool {
+        matches!(self.judge, HeaderJudge::Refusing { .. })
+    }
+
+    /// A header can be refused, which loses where the stream's frames start:
+    /// by the framer's decode of it, or, where the length counts the whole
+    /// frame, by a length shorter than the header. Where neither can, every
+    /// header states a frame: the stream's reader ends a frame whole or
+    /// oversize and in no other way, and no refusal closes the instance.
+    pub fn loses_boundary(&self) -> bool {
+        self.framer_refuses_header() || matches!(self.counts, LengthCounts::Frame)
+    }
+}
+
+/// Whether the decode of `field`, a header field of fixed width present in
+/// every frame, reads a value from every pattern of its bits: a number, or a
+/// value of an enum whose set is open (`sce:strict-variants="false"`), its
+/// alias among `open_enums`. A closed enum refuses a carrier no variant
+/// declares (`UndeclaredEnumValue`), and any other type is held to refuse, so
+/// that no header a decode can refuse is called total.
+fn read_is_total(field: &CodecField, open_enums: &[String]) -> bool {
+    match &field.sce_type {
+        SceType::Uint8
+        | SceType::Uint16
+        | SceType::Uint32
+        | SceType::Uint64
+        | SceType::Int8
+        | SceType::Int16
+        | SceType::Int32
+        | SceType::Int64
+        | SceType::Float32
+        | SceType::Float64 => true,
+        SceType::Enum(reference) => open_enums.iter().any(|open| *open == reference.alias),
+        SceType::Bool | SceType::String | SceType::Bytes => false,
+    }
 }
 
 /// The frame length the framer `codec` states by its field `length`, or why it
 /// states none, in words that follow "the framer's header states no frame
-/// length by it: ".
-pub fn frame_length(codec: &CodecModel, length: &FramerLength) -> Result<FrameLength, String> {
+/// length by it: ". `open_enums` are the aliases of the open enums the framer
+/// imports, whose fields read a value from every carrier.
+pub fn frame_length(
+    codec: &CodecModel,
+    length: &FramerLength,
+    open_enums: &[String],
+) -> Result<FrameLength, String> {
     if !matches!(codec.encoding, CodecEncoding::Positional) {
         return Err(format!(
             "the codec '{}' is not positional, so no field of it is at an offset a header \
@@ -119,6 +197,19 @@ pub fn frame_length(codec: &CodecModel, length: &FramerLength) -> Result<FrameLe
             ))
         }
     };
+    let judge = if placed.len() < codec.fields.len() || codec.variant.is_some() {
+        HeaderJudge::Frame
+    } else {
+        match placed
+            .iter()
+            .find(|field| !read_is_total(field, open_enums))
+        {
+            Some(field) => HeaderJudge::Refusing {
+                field: field.id.clone(),
+            },
+            None => HeaderJudge::Total,
+        }
+    };
     Ok(FrameLength {
         header,
         field: carrier.id.clone(),
@@ -126,7 +217,7 @@ pub fn frame_length(codec: &CodecModel, length: &FramerLength) -> Result<FrameLe
         width: bits / 8,
         big_endian,
         counts: length.counts,
-        framer_is_header: placed.len() == codec.fields.len(),
+        judge,
     })
 }
 
@@ -153,13 +244,15 @@ pub fn judge_link(
     let Some(codec) = &framer.codec_model else {
         return Ok(None);
     };
-    frame_length(codec, length).map(Some).map_err(|why| {
-        ValidationError::LinkFramingLengthField {
-            link_name: link.name.clone(),
-            framer_alias: link.framer.clone(),
-            length_field: length.field.clone(),
-            why,
-        }
-        .into()
-    })
+    frame_length(codec, length, &framer.codec_open_enums)
+        .map(Some)
+        .map_err(|why| {
+            ValidationError::LinkFramingLengthField {
+                link_name: link.name.clone(),
+                framer_alias: link.framer.clone(),
+                length_field: length.field.clone(),
+                why,
+            }
+            .into()
+        })
 }

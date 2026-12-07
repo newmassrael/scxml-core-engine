@@ -10,11 +10,18 @@
 //! reads, `stream_header_frame.scxml` and `stream_header_message.scxml`, a
 //! consumer's fixture kept as it was given. Each refusal is a copy of them
 //! with the one thing it breaks edited in.
+//!
+//! Whether a header can be refused is read once, beside the length, and a
+//! link whose header nothing refuses generates no path for a lost boundary.
+//! The framings that differ in it are `link_events_header.scxml` (a framer
+//! whose decode of a header refuses none, its length counting what follows),
+//! `link_events_judged.scxml` (a framer whose closed enum refuses a header)
+//! and `link_events_counted.scxml` (a length that counts the whole frame).
 
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
-use sce_build::forge::link_framing::{frame_length, FrameLength};
+use sce_build::forge::link_framing::{frame_length, FrameLength, HeaderJudge};
 use sce_build::forge::model::{CodecModel, ForgeDocument, FramerLength, LengthCounts, LinkModel};
 use sce_build::forge::parser::parse_forge;
 use sce_build::generator::Language;
@@ -96,6 +103,7 @@ fn the_consumer_s_framer_states_its_frame_length_in_its_header() {
     let frame = frame_length(
         &codec(&read("stream_header_frame.scxml")),
         &following("payload_length"),
+        &[],
     )
     .expect("the framer's header states the length");
     assert_eq!(
@@ -107,27 +115,102 @@ fn the_consumer_s_framer_states_its_frame_length_in_its_header() {
             width: 4,
             big_endian: true,
             counts: LengthCounts::Following,
-            framer_is_header: false,
+            judge: HeaderJudge::Frame,
         }
     );
+    assert!(!frame.loses_boundary(), "the framer judges no header alone");
 }
 
 /// A framer of a header alone states its frame's length by a field of it, in
 /// the document's byte order, and is its header: its decode of the header's
-/// bytes judges the header. Red if `framer_is_header` counts a field past the
-/// header, or none.
+/// bytes reads it. Its fields are numbers, so the decode refuses no header and
+/// a length that counts what follows loses no boundary. Red if the judge
+/// counts a field past the header, or none, or holds a number's read to
+/// refuse.
 #[test]
 fn a_header_only_framer_states_its_length_by_a_field_of_it() {
     let frame = frame_length(
         &codec(&read("link_events_frame.scxml")),
         &following("payload_len"),
+        &[],
     )
     .expect("the framer's header states the length");
     assert_eq!(frame.header, 3);
     assert_eq!(frame.offset, 1);
     assert_eq!(frame.width, 2);
     assert!(!frame.big_endian, "the document's order is little-endian");
-    assert!(frame.framer_is_header, "every field is the header's");
+    assert!(frame.framer_is_header(), "every field is the header's");
+    assert_eq!(frame.judge, HeaderJudge::Total);
+    assert!(!frame.loses_boundary(), "no header can be refused");
+}
+
+/// A length that counts the whole frame can state one shorter than the
+/// header, so even a header no decode refuses can lose the boundary. Red if
+/// `loses_boundary` reads the judge alone.
+#[test]
+fn a_length_that_counts_the_frame_can_lose_the_boundary() {
+    let frame = frame_length(
+        &codec(&read("link_events_frame.scxml")),
+        &FramerLength {
+            field: "payload_len".to_string(),
+            counts: LengthCounts::Frame,
+        },
+        &[],
+    )
+    .expect("the framer's header states the length");
+    assert_eq!(frame.judge, HeaderJudge::Total);
+    assert!(frame.loses_boundary(), "a length below the header loses it");
+}
+
+/// A field of a closed enum refuses a carrier no variant declares, so the
+/// framer's decode can refuse a header, and the judge names the field. The
+/// same field of an open enum reads every carrier. Red if `read_is_total`
+/// holds every enum total, or none.
+#[test]
+fn a_closed_enum_in_the_header_can_refuse_it() {
+    let framer = codec(&read("link_events_kinded_frame.scxml"));
+    let closed = frame_length(&framer, &following("payload_len"), &[])
+        .expect("the framer's header states the length");
+    assert_eq!(
+        closed.judge,
+        HeaderJudge::Refusing {
+            field: "kind".to_string()
+        }
+    );
+    assert!(closed.framer_refuses_header());
+    assert!(
+        closed.loses_boundary(),
+        "a refused header loses the boundary"
+    );
+    let open = frame_length(&framer, &following("payload_len"), &["kind".to_string()])
+        .expect("the framer's header states the length");
+    assert_eq!(open.judge, HeaderJudge::Total);
+    assert!(!open.loses_boundary());
+}
+
+/// A framer whose fields are all placed by its header but that reads a
+/// variant's arm after them reads past its header, so it judges no header
+/// alone. Red if the judge reads the fields alone and calls the variant's
+/// framer its header.
+#[test]
+fn a_framer_with_a_variant_reads_past_its_header() {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("sce-build has a parent")
+            .join("tests/forge/resources/codec_variant_dispatch.scxml"),
+    )
+    .expect("read a committed document")
+    .replace(
+        r#"<data id="msg_id" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#,
+        r#"<data id="msg_id" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <data id="length" sce:type="uint16" sce:byte="1" sce:bit-size="16"/>"#,
+    );
+    let frame = frame_length(&codec(&text), &following("length"), &[])
+        .expect("the framer's header states the length");
+    assert_eq!(frame.judge, HeaderJudge::Frame);
+    assert!(!frame.framer_is_header());
+    assert!(!frame.loses_boundary());
 }
 
 /// A field the header does not place states no length: the payload follows a
@@ -137,6 +220,7 @@ fn a_field_the_header_does_not_place_is_refused() {
     let why = frame_length(
         &codec(&read("stream_header_frame.scxml")),
         &following("payload"),
+        &[],
     )
     .expect_err("the payload is not placed by the header");
     assert!(why.contains("not placed by the header alone"), "{why}");
@@ -148,6 +232,7 @@ fn a_field_the_framer_does_not_have_is_refused() {
     let why = frame_length(
         &codec(&read("stream_header_frame.scxml")),
         &following("length"),
+        &[],
     )
     .expect_err("no such field");
     assert!(why.contains("no field 'length'"), "{why}");
@@ -160,7 +245,7 @@ fn a_length_carried_by_a_signed_field_is_refused() {
         r#"<sce:field id="payload_type" sce:type="uint16""#,
         r#"<sce:field id="payload_type" sce:type="int16""#,
     );
-    let why = frame_length(&codec(&text), &following("payload_type"))
+    let why = frame_length(&codec(&text), &following("payload_type"), &[])
         .expect_err("a signed length is refused");
     assert!(why.contains("no unsigned integer"), "{why}");
 }
@@ -307,28 +392,61 @@ fn assert_has(code: &str, needle: &str) {
     );
 }
 
+fn assert_lacks(code: &str, needle: &str) {
+    assert!(
+        !code.contains(needle),
+        "expected no `{needle}` in the generated link; full source:\n{code}"
+    );
+}
+
+/// What a Rust link writes only where a header can be refused: the field that
+/// says a refusal closes the instance, the question whether the stream is
+/// lost, the reader's form that ends a frame lost, and the refusal of a lost
+/// header.
+const LOST_PATH_RUST: [&str; 6] = [
+    "closes",
+    "fn is_lost",
+    "Read::Lost",
+    "fn refuse_lost",
+    "fn header_ok",
+    "fn judge_header",
+];
+
+/// What a C11 link writes only where a header can be refused.
+const LOST_PATH_C11: [&str; 4] = ["closes", "_is_lost", "SCE_LINK_READ_LOST", "_header_ok"];
+
 /// The Rust link reads the stream by the length its framer's header states:
 /// eight bytes, the length a big-endian four-byte field at byte 4, counting
 /// what follows the header; the framer reads past its header (its payload),
-/// so it judges a frame once the whole of it is read and no header alone; and
-/// a row decodes the bytes after the header, not after the framer's value.
-/// Red if `FRAME_LENGTH` or `header_ok` is written from another fact, or the
-/// row decodes behind the framer's cursor.
+/// so it judges a frame once the whole of it is read and no header alone, and
+/// no header is refused: the link has no path for a lost boundary, and a frame
+/// the framer refuses is refused whole. A row decodes the bytes after the
+/// header, not after the framer's value. Red if `FRAME_LENGTH` is written
+/// from another fact, the pump reads in a form that can lose the stream, or
+/// the row decodes behind the framer's cursor.
 #[test]
 fn the_rust_stream_link_reads_by_its_framer_s_header() {
     let code = stream_link(Language::Rust);
     assert_has(
         &code,
-        "use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Read};",
+        "use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Whole};",
     );
     assert_has(
         &code,
         "pub const FRAME_LENGTH: HeaderLength = HeaderLength {\n    header: 8,\n    offset: 4,\n    \
          width: 4,\n    big_endian: true,\n    counts: Counts::Following,\n};",
     );
-    assert_has(&code, "fn header_ok(_header: &[u8]) -> bool {\n    true\n}");
+    assert_has(
+        &code,
+        "self.deframe.feed_whole(&FRAME_LENGTH, slot, piece.data, |read|",
+    );
+    assert_has(&code, "if slot.len() < FRAME_LENGTH.header {");
     assert_has(&code, "slot: &mut [u8],");
     assert_has(&code, "deframe: Deframe::new(),");
+    assert_has(
+        &code,
+        "::decode(&mut cursor) {\n        Ok(decoded) => decoded,",
+    );
     assert_has(
         &code,
         "let mut body = SceCursor::new(frame.get(8..).unwrap_or_default());",
@@ -337,9 +455,11 @@ fn the_rust_stream_link_reads_by_its_framer_s_header() {
         &code,
         "path: LinkEventsStreamRefusalPath::StreamHeaderMessage,",
     );
-    assert_has(&code, "pub fn is_lost(&self) -> bool {");
     // Both rows have a `when`, so a frame of another type is unmatched.
     assert_has(&code, "path: LinkEventsStreamRefusalPath::NoRow,");
+    for absent in LOST_PATH_RUST {
+        assert_lacks(&code, absent);
+    }
 }
 
 /// The C11 link reads the stream as the Rust one does.
@@ -366,4 +486,229 @@ fn the_c11_stream_link_reads_by_its_framer_s_header() {
         "uint8_t *slot, size_t slot_len, uint32_t deadline_us,",
     );
     assert_has(&code, "LINK_EVENTS_STREAM_REFUSAL_PATH_NO_ROW,");
+    assert_has(&code, "if (slot_len < length.header) {");
+    assert_has(
+        &code,
+        "piece.data, piece.len,\n            NULL, link_events_stream_read, &reading);",
+    );
+    for absent in LOST_PATH_C11 {
+        assert_lacks(&code, absent);
+    }
+}
+
+/// The one file `name`, a link of the fixtures, generates alone for
+/// `language`, with the documents it imports beside it.
+fn fixture_link(name: &str, language: Language) -> String {
+    let generated = sce_build::compile_forge_file(
+        &fixtures().join(name),
+        language,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| panic!("{name} generates for {language:?}: {}", refused.error));
+    let [(_, code)] = generated.files.as_slice() else {
+        panic!("a link with no transmit pool writes one file");
+    };
+    code.clone()
+}
+
+/// The judged link, its framer and the framer's enum, with its length
+/// counting the whole frame, generated for `language`.
+fn judged_by_frame(language: Language) -> String {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    for name in [
+        "link_events_kind.scxml",
+        "link_events_kinded_frame.scxml",
+        "link_events_judged.scxml",
+    ] {
+        let text = read(name).replace(
+            r#"length-field="payload_len"/>"#,
+            r#"length-field="payload_len" length-counts="frame"/>"#,
+        );
+        std::fs::write(dir.path().join(name), text).expect("write a document");
+    }
+    let generated = sce_build::compile_forge_file(
+        &dir.path().join("link_events_judged.scxml"),
+        language,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| {
+        panic!(
+            "the judged link generates for {language:?}: {}",
+            refused.error
+        )
+    });
+    let [(_, code)] = generated.files.as_slice() else {
+        panic!("a link with no transmit pool writes one file");
+    };
+    code.clone()
+}
+
+/// A framer whose decode of a header refuses none, its length counting what
+/// follows: no header can be refused, so the link writes no path for a lost
+/// boundary. The pump reads in the form that ends a frame whole or oversize
+/// alone, the framer's value of a whole frame is its total read, with no arm
+/// for a refusal that cannot come, and an oversize frame's refusal carries
+/// the value of its header. Red if `loses_boundary` holds for a total header,
+/// or the template writes the lost path whatever it says.
+#[test]
+fn a_rust_link_whose_header_nothing_refuses_has_no_lost_path() {
+    let code = fixture_link("link_events_header.scxml", Language::Rust);
+    assert_has(
+        &code,
+        "use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Whole};",
+    );
+    assert_has(&code, "use sce_forge_runtime::codec::SceReader;");
+    assert_has(
+        &code,
+        "self.deframe.feed_whole(&FRAME_LENGTH, slot, piece.data, |read|",
+    );
+    assert_has(&code, "let mut cursor = SceReader::new(frame);");
+    assert_has(&code, "let decoded = LinkEventsFrame::read(&mut cursor);");
+    assert_has(
+        &code,
+        "let decoded = LinkEventsFrame::read(&mut SceReader::new(header));",
+    );
+    assert_has(&code, "header: Some(&decoded),");
+    assert_has(&code, "if slot.len() < FRAME_LENGTH.header {");
+    for absent in LOST_PATH_RUST {
+        assert_lacks(&code, absent);
+    }
+    assert_lacks(&code, "::decode(&mut cursor)");
+    assert_lacks(&code, "CodecError::LengthOutOfRange");
+}
+
+/// The C11 link of a header nothing refuses writes no lost path either: its
+/// reader judges no header (`NULL`), its refusal has no `closes`, and the
+/// framer's decode of a whole frame keeps no branch for a refusal.
+#[test]
+fn a_c11_link_whose_header_nothing_refuses_has_no_lost_path() {
+    let code = fixture_link("link_events_header.scxml", Language::C11);
+    assert_has(
+        &code,
+        "piece.data, piece.len,\n            NULL, link_events_header_read, &reading);",
+    );
+    assert_has(
+        &code,
+        "while (self->driver.ops->rx(self->driver.self, &piece)) {",
+    );
+    assert_has(&code, "if (slot_len < length.header) {");
+    assert_has(&code, "(void)link_events_frame_decode(&cursor, &decoded);");
+    for absent in LOST_PATH_C11 {
+        assert_lacks(&code, absent);
+    }
+    assert_lacks(&code, "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE");
+}
+
+/// A framer whose closed enum can refuse a header, its length counting what
+/// follows: the reader judges each header by the framer's decode, and the
+/// decode's own refusal is the lost header's reason. No length loses the
+/// stream, so the refusal of a length is not written. Red if the judged form
+/// is not chosen for a refusing header, or a `LengthOutOfRange` arm is
+/// written under `following`.
+#[test]
+fn a_rust_link_whose_framer_refuses_a_header_judges_each_by_it() {
+    let code = fixture_link("link_events_judged.scxml", Language::Rust);
+    assert_has(
+        &code,
+        "use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Judged};",
+    );
+    assert_has(
+        &code,
+        "fn judge_header(header: &[u8]) -> Result<(), CodecError> {",
+    );
+    assert_has(
+        &code,
+        "self.deframe.feed_judged(&FRAME_LENGTH, slot, piece.data, judge_header, |read|",
+    );
+    assert_has(
+        &code,
+        "reason: LinkEventsJudgedRefusalReason::Codec(error),",
+    );
+    assert_has(&code, "pub closes: bool,");
+    assert_has(&code, "pub fn is_lost(&self) -> bool {");
+    assert_has(
+        &code,
+        "let decoded = LinkEventsKindedFrame::read(&mut cursor);",
+    );
+    assert_lacks(&code, "fn header_ok");
+    assert_lacks(&code, "Read::Lost");
+    assert_lacks(&code, "CodecError::LengthOutOfRange");
+}
+
+/// The C11 link of a refusing framer judges each header by its decode and
+/// hands on the decode's status, with no `LENGTH_OUT_OF_RANGE` branch.
+#[test]
+fn a_c11_link_whose_framer_refuses_a_header_judges_each_by_it() {
+    let code = fixture_link("link_events_judged.scxml", Language::C11);
+    assert_has(&code, "static inline bool link_events_judged_header_ok(");
+    assert_has(
+        &code,
+        "piece.data, piece.len,\n            link_events_judged_header_ok, link_events_judged_read, &reading);",
+    );
+    assert_has(&code, "    bool closes;");
+    assert_has(&code, "link_events_judged_link_is_lost(");
+    assert_has(&code, "if (read->kind == SCE_LINK_READ_LOST) {");
+    assert_lacks(&code, "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE");
+}
+
+/// A framer whose decode refuses no header, its length counting the whole
+/// frame: no framer judgment, and a length below the header is the one lost
+/// header, refused as `LengthOutOfRange` with the framer's value of it.
+#[test]
+fn a_link_whose_length_counts_the_frame_refuses_a_short_length() {
+    let rust = fixture_link("link_events_counted.scxml", Language::Rust);
+    assert_has(
+        &rust,
+        "self.deframe.feed_unjudged(&FRAME_LENGTH, slot, piece.data, |read|",
+    );
+    assert_has(
+        &rust,
+        "reason: LinkEventsCountedRefusalReason::Codec(CodecError::LengthOutOfRange),",
+    );
+    assert_has(&rust, "pub closes: bool,");
+    assert_has(&rust, "pub fn is_lost(&self) -> bool {");
+    assert_lacks(&rust, "fn header_ok");
+    assert_lacks(&rust, "fn judge_header");
+    let c11 = fixture_link("link_events_counted.scxml", Language::C11);
+    assert_has(
+        &c11,
+        "piece.data, piece.len,\n            NULL, link_events_counted_read, &reading);",
+    );
+    assert_has(&c11, "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE");
+    assert_has(&c11, "    bool closes;");
+    assert_lacks(&c11, "_header_ok");
+}
+
+/// A framer that refuses a header and a length that counts the whole frame:
+/// both lose the boundary, so the reader judges each header and a header the
+/// framer reads is refused for its length. Red if the `LengthOutOfRange` arm
+/// is dropped where the length counts the frame.
+#[test]
+fn a_refusing_framer_whose_length_counts_the_frame_keeps_both_refusals() {
+    let rust = judged_by_frame(Language::Rust);
+    assert_has(
+        &rust,
+        "self.deframe.feed(&FRAME_LENGTH, slot, piece.data, header_ok, |read|",
+    );
+    assert_has(&rust, "fn header_ok(header: &[u8]) -> bool {");
+    assert_has(
+        &rust,
+        "Ok(_) => LinkEventsJudgedRefusalReason::Codec(CodecError::LengthOutOfRange),",
+    );
+    assert_has(
+        &rust,
+        "Read::Lost { header } => refuse_lost(header, &mut refused),",
+    );
+    assert_lacks(&rust, "fn judge_header");
+    let c11 = judged_by_frame(Language::C11);
+    assert_has(
+        &c11,
+        "piece.data, piece.len,\n            link_events_judged_header_ok, link_events_judged_read, &reading);",
+    );
+    assert_has(
+        &c11,
+        "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, read->len, &decoded, true);",
+    );
 }

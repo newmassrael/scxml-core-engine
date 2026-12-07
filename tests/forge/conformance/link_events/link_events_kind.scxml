@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The kind of a frame of link_events_kinded_frame.scxml, a closed set: a
+  carrier no variant declares is no value of it, so the framer's decode
+  refuses a header that holds one (docs/adr/0111, amendment of 2026-12-07).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="link_events_kind"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="ping" value="1"/>
+      <sce:variant name="data" value="2"/>
+    </data>
+  </datamodel>
+</scxml>

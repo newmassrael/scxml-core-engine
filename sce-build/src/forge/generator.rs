@@ -671,6 +671,16 @@ pub struct ImportContext {
     #[serde(skip)]
     pub codec_model: Option<std::sync::Arc<crate::forge::model::CodecModel>>,
 
+    /// For a codec import: the aliases of the enums the codec imports whose set
+    /// is open (`sce:strict-variants="false"`), so that a field of one reads a
+    /// value from every carrier. A link that frames a stream by this codec's
+    /// header reads from it whether the codec's decode can refuse a header
+    /// ([`crate::forge::link_framing::HeaderJudge`]). Empty for non-codec
+    /// imports, for a codec that imports no open enum, and for codec imports
+    /// whose model failed to parse during enrichment.
+    #[serde(skip)]
+    pub codec_open_enums: Vec<String>,
+
     /// RFC variant-default-uniformity Go `NewT()` contract: `true` when
     /// the imported codec emits a `NewT()` constructor — either because
     /// any of its fields declares `<sce:flag value=>` (inner-default
@@ -2190,6 +2200,7 @@ fn resolve_single_import(
         codec_arm_documents: Vec::new(),
         codec_lists: Vec::new(),
         codec_model: None,
+        codec_open_enums: Vec::new(),
         codec_emits_default_ctor: false,
         codec_is_borrowed: false,
         codec_inline_holds: false,
@@ -59175,6 +59186,7 @@ mod tests {
             codec_arm_documents: Vec::new(),
             codec_lists: Vec::new(),
             codec_model: None,
+            codec_open_enums: Vec::new(),
             codec_emits_default_ctor: false,
             codec_is_borrowed: false,
             codec_inline_holds: false,
@@ -60139,6 +60151,7 @@ mod tests {
                 codec_arm_documents: Vec::new(),
                 codec_lists: Vec::new(),
                 codec_model: None,
+                codec_open_enums: Vec::new(),
                 codec_emits_default_ctor: false,
                 codec_is_borrowed: false,
                 codec_inline_holds: false,
@@ -60232,6 +60245,7 @@ mod tests {
                 codec_arm_documents: Vec::new(),
                 codec_lists: Vec::new(),
                 codec_model: None,
+                codec_open_enums: Vec::new(),
                 codec_emits_default_ctor: false,
                 codec_is_borrowed: false,
                 codec_inline_holds: false,

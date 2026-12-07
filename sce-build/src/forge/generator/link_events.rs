@@ -144,9 +144,18 @@ pub(super) struct LinkStream {
     counts_frame: bool,
     /// The length field's name.
     field: String,
-    /// The framer is its header alone, so decoding the header's bytes judges
-    /// the header, and an oversize frame's refusal carries the framer's value.
+    /// The framer is its header alone, so its value of a header is its decode
+    /// of the header's bytes, and an oversize frame's refusal carries it.
     framer_is_header: bool,
+    /// The framer's decode of a header alone can refuse it, so the stream's
+    /// reader judges each header by it.
+    framer_judges: bool,
+    /// The first field of the framer's header whose read can refuse, where
+    /// the framer judges headers; empty otherwise.
+    judged_field: String,
+    /// A header can be refused, which loses where the stream's frames start
+    /// ([`crate::forge::link_framing::FrameLength::loses_boundary`]).
+    loses: bool,
 }
 
 /// The type of the value a row's event carries, as [`LinkReceivedEvent`] holds
@@ -247,6 +256,11 @@ pub(super) struct LinkEvents {
     /// How the link finds each frame's length in the stream, when it frames a
     /// stream by its framer's header.
     stream: Option<LinkStream>,
+    /// The stream can lose where its frames start, so the link has a lost
+    /// boundary's path: a refusal says whether it closes the instance, and the
+    /// link answers whether it is lost. False for a link of datagrams or of a
+    /// prefix of its own, and for one whose header nothing can refuse.
+    loses_boundary: bool,
 }
 
 /// A link's batching transmit side (docs/adr/0111, D3 and D4): its stages,
@@ -612,9 +626,17 @@ pub(super) fn resolve(
         width: length.width,
         big_endian: length.big_endian,
         counts_frame: matches!(length.counts, crate::forge::model::LengthCounts::Frame),
-        framer_is_header: length.framer_is_header,
+        framer_is_header: length.framer_is_header(),
+        framer_judges: length.framer_refuses_header(),
+        judged_field: match &length.judge {
+            crate::forge::link_framing::HeaderJudge::Refusing { field } => field.clone(),
+            crate::forge::link_framing::HeaderJudge::Frame
+            | crate::forge::link_framing::HeaderJudge::Total => String::new(),
+        },
+        loses: length.loses_boundary(),
         field: length.field,
     });
+    let loses_boundary = stream.as_ref().is_some_and(|stream| stream.loses);
 
     let outbound_borrowed = outbound.iter().any(|row| row.codec_borrowed);
     let received_borrowed = inbound_events.iter().any(|e| e.value_borrowed);
@@ -636,6 +658,7 @@ pub(super) fn resolve(
         row_paths,
         every_frame_holds,
         stream,
+        loses_boundary,
     }))
 }
 

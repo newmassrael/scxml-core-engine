@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A stream link whose framer is its header alone and reads a value from every
+  pattern of its bits, and whose length counts what follows the header
+  (docs/adr/0111, amendment of 2026-12-07): link_events_frame.scxml's three
+  bytes, the message id and a little-endian length of the payload after them.
+  No header can be refused: the framer's decode of one refuses none, and every
+  length states a frame at least as long as the header. So the link has no
+  path for a lost boundary: no refusal of it closes the instance, and nothing
+  asks whether the stream is lost. A frame whose length is past the slot the
+  instance reads into is read past and refused as oversize, with the framer's
+  value of its header, and the frames after it are read as any other.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_header" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="link_events_frame" length-field="payload_len"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:events>
+    <sce:inbound event="header.frame"/>
+  </sce:events>
+</scxml>

@@ -508,7 +508,7 @@ fn c11_receive_path_decodes_with_the_framer_and_injects_every_row_that_holds() {
     assert_has(&body, "UDP_SCOUT_REFUSAL_PATH_SCOUT_FRAME_CODEC,");
     assert_has(
         &body,
-        "UDP_SCOUT_REFUSAL_REASON_CODEC, status, cursor.pos, NULL, false);",
+        "UDP_SCOUT_REFUSAL_REASON_CODEC, status, cursor.pos, NULL);",
     );
     assert_has(
         &body,
@@ -547,7 +547,7 @@ fn c11_a_row_decodes_its_value_behind_the_framer_and_injects_each_entry_of_its_l
     assert_has(&body, "UDP_SCOUT_REFUSAL_PATH_SCOUT_GREETING,");
     assert_has(
         &body,
-        "UDP_SCOUT_REFUSAL_REASON_CODEC, row_status, behind + body.pos, &decoded, false);",
+        "UDP_SCOUT_REFUSAL_REASON_CODEC, row_status, behind + body.pos, &decoded);",
     );
     assert_has(&body, "UDP_SCOUT_REFUSAL_PATH_NO_ROW,");
     assert_has(

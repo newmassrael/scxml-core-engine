@@ -645,10 +645,11 @@ fn main() {
     // as a sibling module and drives `pump` and `send` over a driver whose wire
     // loops back. `link_events_session` decodes the values of its rows by codecs
     // of their own behind the framer's bytes (docs/adr/0111, D1).
-    // `link_events_stream` and `link_events_counted` read a stream by the length
-    // their framer's header states (docs/adr/0111, amendment of 2026-12-07). The
-    // documents are shared with the C11 arm, in
-    // `tests/forge/conformance/link_events/`.
+    // `link_events_stream`, `link_events_counted`, `link_events_header` and
+    // `link_events_judged` read a stream by the length their framer's header
+    // states (docs/adr/0111, amendment of 2026-12-07), one for each way a header
+    // can or cannot lose where frames start. The documents are shared with the
+    // C11 arm, in `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
         .canonicalize()
@@ -672,6 +673,10 @@ fn main() {
             "stream_header_message",
             "link_events_stream",
             "link_events_counted",
+            "link_events_header",
+            "link_events_kind",
+            "link_events_kinded_frame",
+            "link_events_judged",
         ],
         &link_fixtures,
         &out_dir,
