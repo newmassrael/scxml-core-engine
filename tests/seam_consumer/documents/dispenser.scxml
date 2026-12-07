@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  dispenser.scxml - the seam of a consumer's own: the cup dispenser of a
+  kiosk, which the statechart kiosk.scxml beside it calls (docs/SCE_SEAMS.md,
+  sections 3 and 4).
+
+  Below the seam is the world: a hopper, which releases up to the number of
+  cups asked of it, and a display, which shows a label. The operation dispense
+  asks the hopper for a positive number of cups and answers at most that
+  many; announce hands the display a label that is not empty and returns
+  within 500 microseconds. The label's bound is named, label_max, so each
+  deployment gives it its own number: this consumer gives it 16, by
+  sce-codegen-build's limit in build.rs, and the C11 program in c11/ by
+  sce_add_forge's LIMITS in the probe seam of tests/install_tree_consumer.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="dispenser">
+  <sce:world>
+    <sce:call name="release" result="uint16">
+      <sce:param name="wanted" type="uint16"/>
+      <sce:ensure cond="result &lt;= wanted"/>
+    </sce:call>
+    <sce:call name="show">
+      <sce:param name="text" type="string[label_max=8]"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="dispense" result="uint16">
+    <sce:param name="wanted" type="uint16"/>
+    <sce:require cond="wanted &gt; 0"/>
+    <sce:ensure cond="result &lt;= wanted"/>
+  </sce:operation>
+  <sce:operation name="announce">
+    <sce:param name="name" type="string[label_max=8]"/>
+    <sce:returns within="500us"/>
+    <sce:require cond="len(name) &gt; 0"/>
+  </sce:operation>
+</scxml>

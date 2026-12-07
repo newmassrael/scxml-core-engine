@@ -14,7 +14,9 @@
 #      include each tier's headers; generated generates a statechart with
 #      the installed SCECodegen.cmake and sce-codegen and runs it, and forge
 #      generates a standard algorithm with the one it imports through
-#      sce_add_forge and runs it
+#      sce_add_forge and runs it, and seam generates the C11 header of the
+#      seam of tests/seam_consumer through sce_add_forge with a limit moved,
+#      and runs the C program that implements the seam's body against it
 #   3. clean up the prefix
 #
 # A step that fails prints its own output, so the cause is in the log; a
@@ -56,7 +58,7 @@ run_logged() {
 run_logged "${PREFIX}/install.log" \
     cmake --install "${BUILD_DIR}" --prefix "${PREFIX}"
 
-for tier in base scripting runtime generated forge; do
+for tier in base scripting runtime generated forge seam; do
     PROBE_BUILD="${PREFIX}/probe-${tier}"
     echo "[install-consumer] ${tier}"
     run_logged "${PREFIX}/configure-${tier}.log" \
@@ -70,4 +72,4 @@ for tier in base scripting runtime generated forge; do
     "${PROBE_BUILD}/probe_${tier}"
 done
 
-echo "[install-consumer] PASS (base + scripting + runtime + generated + forge)"
+echo "[install-consumer] PASS (base + scripting + runtime + generated + forge + seam)"

@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A crate another repository would write that calls a seam of its own from a
+# statechart (docs/SCE_SEAMS.md, sections 3 to 5): its build script generates
+# the statechart documents/kiosk.scxml and the seam documents/dispenser.scxml
+# it imports by running the `sce-codegen` program through `sce-codegen-build`,
+# the crate gives the seam's body (src/cup_dispenser.rs), and its tests run the
+# machine through the seam's checked caller of that body. The same seam is
+# generated for C11 through `sce_add_forge` by the probe `seam` of
+# tests/install_tree_consumer, which compiles c11/ beside this crate.
+#
+# Detached from the parent workspace (own empty `[workspace]` table), as a
+# consumer's crate is; `scripts/gate install-consumer` builds and tests it
+# (tests/seam_consumer/run.sh) with the generator the gate built.
+
+[package]
+name = "sce-seam-consumer"
+version = "0.0.0"
+edition = "2021"
+# The forge runtime's floor, which the generated code compiles against.
+rust-version = "1.85"
+publish = false
+description = "a consumer crate whose statechart calls a seam of its own, generated through sce-codegen-build (docs/SCE_SEAMS.md)"
+license = "AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial"
+
+[dependencies]
+# The engine the generated machine runs on, with the defaults a consumer who
+# writes nothing gets: a machine that calls a seam raises a breach of its
+# contract through the runtime's `SeamBreach`, which the `std` profile holds.
+sce-rust-runtime = { path = "../../backends/rust/runtime" }
+# A `datamodel="sce-static"` machine checks its integer operations with the
+# forge runtime's helpers, with no feature: the runtime's no_std baseline.
+sce-forge-runtime = { path = "../../backends/rust/forge-runtime" }
+# The seam's text, `DispenserTextLabelMax`, is an alias of the portable bounded
+# text held in place, which the generated unit names by this crate's name.
+sce-portable-bytes = { path = "../../backends/rust/portable-bytes" }
+
+[build-dependencies]
+sce-codegen-build = { path = "../../sce-codegen-build" }
+
+[workspace]

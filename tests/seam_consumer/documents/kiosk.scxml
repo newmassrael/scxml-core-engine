@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  kiosk.scxml - a statechart that calls the seam dispenser.scxml beside it
+  (docs/SCE_SEAMS.md, section 3). As it starts it asks the dispenser for the
+  cups it wants through <invoke type="sce:seam">, and when it was given all of
+  them it announces their flavour through <sce:action>. It ends in served when
+  both calls kept their contracts, in short when the hopper gave fewer cups
+  than were wanted, and in broken or late when a call broke its contract or
+  returned later than its operation allows.
+
+  Its flavour is held to the seam's own named bound, label_max, so the number
+  the deployment gives the bound moves the machine's text and the seam's
+  parameter together.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="serving" datamodel="sce-static" name="kiosk">
+  <sce:import kind="seam" src="dispenser.scxml" as="dispenser"/>
+  <datamodel>
+    <data id="want" sce:type="uint16" expr="2"/>
+    <data id="got" sce:type="uint16" expr="0"/>
+    <data id="flavour" sce:type="string[label_max=8]" expr="'cocoa'"/>
+  </datamodel>
+  <state id="serving">
+    <invoke type="sce:seam" id="serve" sce:operation="dispenser.dispense">
+      <param name="wanted" expr="want"/>
+    </invoke>
+    <transition event="done.invoke.serve" target="counting">
+      <assign location="got" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <state id="counting">
+    <transition cond="got === want" target="announcing"/>
+    <transition target="short"/>
+  </state>
+  <state id="announcing">
+    <onentry>
+      <sce:action name="dispenser.announce" effect="notice"><sce:arg name="name" expr="flavour"/></sce:action>
+      <raise event="announced"/>
+    </onentry>
+    <transition event="announced" target="served"/>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="served"/>
+  <final id="short"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>

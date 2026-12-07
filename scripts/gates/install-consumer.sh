@@ -27,12 +27,15 @@
 #   2. The build: `cmake --install` installs built artifacts, so every
 #      installable target is built first.
 #   3. `tests/install_tree_consumer/run.sh` against that tree: install to a
-#      scratch prefix, then five probe projects that find the package there.
+#      scratch prefix, then six probe projects that find the package there.
 #      Three include each tier's headers; the fourth generates a statechart
 #      with the INSTALLED SCECodegen.cmake and sce-codegen, links SCE::sce_base
 #      alone, compiles at C++17 with warnings as errors, and runs; the fifth
 #      does the same for a standard algorithm and the one it imports, through
-#      `sce_add_forge` (docs/adr/0111, D6).
+#      `sce_add_forge` (docs/adr/0111, D6); the sixth is a C project that
+#      generates the C11 header of the seam of `tests/seam_consumer` through
+#      `sce_add_forge` with a limit moved, compiles the seam's body and its
+#      world against it with warnings as errors, and runs them.
 #   4. `tests/subproject_consumer/run.sh`: a project that adds the checkout
 #      with add_subdirectory (README.md, "Method 2"), configured with the
 #      options of a project that reported it could not: SCE's CMake named its
@@ -44,6 +47,11 @@
 #      as another repository's is, whose build script generates through
 #      `sce-codegen-build` with the generator built here, and whose tests call
 #      what it generated (docs/adr/0111, D6).
+#   6. `tests/seam_consumer/run.sh`: a crate of its own workspace whose build
+#      script generates a statechart and the seam it imports through
+#      `sce-codegen-build`, with a limit moved, and whose tests run the
+#      machine through the seam's checked caller of the body the crate gives
+#      (docs/SCE_SEAMS.md, section 4.3).
 #
 # The generator formats the C++ it writes with clang-format of major 19 and
 # refuses without it (docs/SCE_CODEGEN_DETERMINISM.md section 9); the installed
@@ -87,3 +95,7 @@ bash tests/subproject_consumer/run.sh "$SCE_REPO_ROOT" "$CODEGEN" \
 sce_gate_step "building and testing a crate whose build script generates through sce-codegen-build"
 bash tests/codegen_build_consumer/run.sh "$CODEGEN" "$WORK/codegen_build_consumer" \
     || sce_gate_fail "a crate's build script does not generate through sce-codegen-build (the failing step and its output are above)"
+
+sce_gate_step "building and testing a crate whose statechart calls a seam of its own through sce-codegen-build"
+bash tests/seam_consumer/run.sh "$CODEGEN" "$WORK/seam_consumer" \
+    || sce_gate_fail "a crate's statechart does not run through the seam it generates (the failing step and its output are above)"

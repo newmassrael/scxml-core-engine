@@ -5,11 +5,13 @@ name: Install-tree consumer
 # The install exports `sce-codegen`, its templates and `SCECodegen.cmake`, so a
 # consumer of an installed tree generates C++ with it, and that C++ includes the
 # Forge C++ runtime. `scripts/gates/install-consumer.sh` builds a scratch tree,
-# installs it to a scratch prefix and builds five probe projects against the
+# installs it to a scratch prefix and builds six probe projects against the
 # prefix (tests/install_tree_consumer): three include each tier's headers, the
 # fourth generates a statechart with the installed generator, links
-# SCE::sce_base alone, compiles at C++17 with warnings as errors, and runs, and
-# the fifth does the same for forge documents through sce_add_forge. That
+# SCE::sce_base alone, compiles at C++17 with warnings as errors, and runs, the
+# fifth does the same for forge documents through sce_add_forge, and the sixth
+# is a C project that generates the C11 header of a seam through sce_add_forge
+# and runs the seam's body against it (tests/seam_consumer/c11). That
 # test was opt-in and run by no lane while the install could not compile the
 # generated C++ at all; this file is the lane.
 #
@@ -18,7 +20,8 @@ name: Install-tree consumer
 # to consume SCE: it stopped at CMake's generate step while SCE's CMake named
 # its own tree by the top of the build, which is the consuming project's. Last,
 # it builds and tests a crate of its own workspace whose build script generates
-# through sce-codegen-build (tests/codegen_build_consumer, docs/adr/0111, D6).
+# through sce-codegen-build (tests/codegen_build_consumer, docs/adr/0111, D6),
+# and one whose statechart calls a seam of its own (tests/seam_consumer).
 #
 # ## Duration
 #
@@ -26,7 +29,7 @@ name: Install-tree consumer
 # `sce-build/tests/ci_supersession_policy.rs` borrows `ecma262-lowered-cpp.yml`'s
 # 23.7 min median, the nearest lane: a cold scratch configure and build of the
 # SCE libraries with a cached generator build ahead of it. This lane builds no
-# test and adds an install, five small probe builds and a small crate's build,
+# test and adds an install, six small probe builds and two small crates' builds,
 # so the real figure may sit on either side. That is above a 17.6 min median gap between pushes to
 # `main`, so `cancel-in-progress: false` keeps the run in flight, as on every
 # lane. Replace the borrowed figure after 25 runs of its own.
@@ -100,6 +103,7 @@ on:
       - 'tests/install_tree_consumer/**'
       - 'tests/subproject_consumer/**'
       - 'tests/codegen_build_consumer/**'
+      - 'tests/seam_consumer/**'
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
       - 'scripts/gates/install-consumer.sh'
@@ -178,6 +182,7 @@ on:
       - 'tests/install_tree_consumer/**'
       - 'tests/subproject_consumer/**'
       - 'tests/codegen_build_consumer/**'
+      - 'tests/seam_consumer/**'
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
       - 'scripts/gates/install-consumer.sh'

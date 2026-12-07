@@ -8,7 +8,12 @@
 # links the tier the documentation names for it and nothing else, and builds
 # and runs the result at C++17 with warnings as errors. The `forge` probe does
 # the same for forge documents: `sce_add_forge` generates a standard algorithm
-# with the algorithm it imports (WITH_IMPORTS), and the program calls it.
+# with the algorithm it imports (WITH_IMPORTS), and the program calls it. The
+# `seam` probe is a C project's: `sce_add_forge` generates the C11 header of
+# the seam tests/seam_consumer/documents/dispenser.scxml with its named bound
+# moved (LIMITS), and the program in tests/seam_consumer/c11 implements the
+# body and the world and calls the body through it. The crate beside that
+# program calls the same seam from a statechart through the Cargo entry.
 
 # 3.20 because sce_add_state_machine() refuses an older CMake (its rules
 # carry a DEPFILE; see the top CMakeLists.txt of SCE).
@@ -20,7 +25,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(NOT DEFINED SCE_PROBE_TIER)
     message(FATAL_ERROR
-        "run.sh must pass -DSCE_PROBE_TIER=base|scripting|runtime|generated|forge")
+        "run.sh must pass -DSCE_PROBE_TIER=base|scripting|runtime|generated|forge|seam")
 endif()
 
 # The installed package must be the one generating, or a generating probe would
@@ -102,6 +107,31 @@ elseif(SCE_PROBE_TIER STREQUAL "forge")
     # SCE::sce_core, as for a statechart.
     target_link_libraries(probe_forge PRIVATE SCE::sce_base)
     _sce_probe_warnings_are_errors(probe_forge)
+elseif(SCE_PROBE_TIER STREQUAL "seam")
+    # A C project, as a deployment of a seam in C11 is: the header the
+    # generator writes is C11 and holds no C++.
+    enable_language(C)
+    set(CMAKE_C_STANDARD 11)
+    set(CMAKE_C_STANDARD_REQUIRED ON)
+    set(CMAKE_C_EXTENSIONS OFF)
+    find_package(SCE REQUIRED COMPONENTS base)
+    _sce_probe_generates_with_the_install()
+    set(_sce_probe_seam "${CMAKE_CURRENT_SOURCE_DIR}/../seam_consumer")
+    add_executable(probe_seam
+        "${_sce_probe_seam}/c11/main.c"
+        "${_sce_probe_seam}/c11/cup_dispenser.c")
+    target_include_directories(probe_seam PRIVATE "${_sce_probe_seam}/c11")
+    # The seam's text is named by its bound, label_max, and this deployment
+    # gives it 16 where the document writes 8: main.c asserts the size.
+    sce_add_forge(
+        TARGET probe_seam
+        DOCUMENTS "${_sce_probe_seam}/documents/dispenser.scxml"
+        LANGUAGE c11
+        LIMITS label_max=16
+    )
+    # The header of a seam that holds no byte string includes nothing of
+    # SCE's (its `Runtime: none`), so the probe links no tier.
+    _sce_probe_warnings_are_errors(probe_seam)
 else()
     message(FATAL_ERROR "Unknown SCE_PROBE_TIER: ${SCE_PROBE_TIER}")
 endif()
