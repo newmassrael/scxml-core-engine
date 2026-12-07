@@ -1360,9 +1360,10 @@ const SESSION: InstanceOpened = InstanceOpened {
     reliable: false,
 };
 
-/// What `link_events_sessions` heard, as its outputs say it.
+/// What `link_events_sessions` keeps of what it heard, as its outputs say
+/// it.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Heard {
+struct SessionsKept {
     greetings: u32,
     greeter: u8,
     wide: u32,
@@ -1389,9 +1390,9 @@ fn sessions_with_an_instance() -> (
     (engine, handle)
 }
 
-fn heard(engine: &Engine<LinkEventsSessionsPolicy>) -> Heard {
+fn kept(engine: &Engine<LinkEventsSessionsPolicy>) -> SessionsKept {
     let policy = engine.policy();
-    Heard {
+    SessionsKept {
         greetings: policy.greetings(),
         greeter: policy.greeter(),
         wide: policy.wide(),
@@ -1416,7 +1417,7 @@ fn three_frames(wire: &Rc<RefCell<Wire>>) {
 /// What the machine hears of the three frames: two greetings, the wide one
 /// with its version, two items each behind a header of message id 3, and
 /// every frame.
-const THREE_FRAMES_HEARD: Heard = Heard {
+const THREE_FRAMES_KEPT: SessionsKept = SessionsKept {
     greetings: 2,
     greeter: 0x2B,
     wide: 1,
@@ -1444,7 +1445,7 @@ fn a_machine_under_the_drive_processes_each_row_s_event_in_the_pump_s_call() {
         |received, header: &LinkEventsFrame| {
             engine.receive_session(handle, received, header);
             if after_first.is_none() {
-                after_first = Some(heard(&engine).greetings);
+                after_first = Some(kept(&engine).greetings);
             }
         },
         |_| panic!("every frame holds a row"),
@@ -1459,7 +1460,7 @@ fn a_machine_under_the_drive_processes_each_row_s_event_in_the_pump_s_call() {
         Some(1),
         "the first event was processed before the pump handed on the next"
     );
-    assert_eq!(heard(&engine), THREE_FRAMES_HEARD);
+    assert_eq!(kept(&engine), THREE_FRAMES_KEPT);
     assert_eq!(engine.discarded_external_events(), 0);
 }
 
@@ -1484,13 +1485,13 @@ fn a_machine_off_the_drive_takes_each_posted_row_s_event_at_its_next_step() {
         |_| panic!("every frame holds a row"),
     );
     assert_eq!(
-        heard(&engine),
-        Heard::default(),
+        kept(&engine),
+        SessionsKept::default(),
         "nothing is taken before the step"
     );
 
     engine.step();
-    assert_eq!(heard(&engine), THREE_FRAMES_HEARD);
+    assert_eq!(kept(&engine), THREE_FRAMES_KEPT);
 }
 
 /// docs/adr/0111, D2: an event of an instance the table no longer holds is
@@ -1519,8 +1520,8 @@ fn an_event_of_an_instance_the_table_no_longer_holds_is_discarded() {
     assert!(engine.close_link::<LinkEventsSessionsLinkSession>(handle, HostCause::Peer));
     engine.step();
     assert_eq!(
-        heard(&engine),
-        Heard::default(),
+        kept(&engine),
+        SessionsKept::default(),
         "the posted greeting and frame are discarded"
     );
     assert_eq!(engine.discarded_external_events(), 2);
@@ -1534,7 +1535,7 @@ fn an_event_of_an_instance_the_table_no_longer_holds_is_discarded() {
         |received, header: &LinkEventsFrame| engine.receive_session(handle, received, header),
         |_| {},
     );
-    assert_eq!(heard(&engine), Heard::default());
+    assert_eq!(kept(&engine), SessionsKept::default());
     assert_eq!(engine.discarded_external_events(), 4);
 
     // The entry opened again names a new instance.
@@ -1556,13 +1557,13 @@ fn an_event_of_an_instance_the_table_no_longer_holds_is_discarded() {
         |_| {},
     );
     assert_eq!(
-        heard(&engine),
-        Heard {
+        kept(&engine),
+        SessionsKept {
             greetings: 1,
             greeter: 0x2A,
             frames: 1,
             last_msg: 0x01,
-            ..Heard::default()
+            ..SessionsKept::default()
         }
     );
     assert_eq!(engine.discarded_external_events(), 4);
