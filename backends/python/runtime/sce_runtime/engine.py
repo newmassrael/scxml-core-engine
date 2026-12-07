@@ -18,7 +18,7 @@ Around that core:
   first entry; `binding="late"` initialises a state's on its first entry.
 - W3C SCXML 6.2: `<send>` (immediate and delayed) and `<cancel>` ride a pull
   scheduler with cancel-by-sendid. Virtual time advances through
-  `Engine.advance_time(ms)`; a caller that wants wall-clock behaviour drives it
+  `Engine.advance_time_us(us)` (or `advance_time(ms)`); a caller that wants wall-clock behaviour drives it
   from its own dispatch loop.
 - W3C SCXML 6.4: `<invoke>` children are started after the macrostep that
   entered their state, driven by the same virtual clock, and cancelled when
@@ -247,13 +247,13 @@ class _RestoredHostInvoke:
     """A host-run invocation a saved state listed, waiting for the first
     macrostep the host drives to start it again. `request` is what the saved
     machine started it with, marked `restarted`; `deadline` says what it has left
-    of its deadline and `at_ms` is the moment of this engine's clock a deadline in
+    of its deadline and `at_us` is the moment of this engine's clock a deadline in
     `RESTORED_DEADLINE_AT` comes due, worked out from the wall-clock moment the saved
     state holds."""
 
     request: HostInvokeRequest
     deadline: str = RESTORED_NO_DEADLINE
-    at_ms: int = 0
+    at_us: int = 0
 
 
 class Engine(Generic[S, E]):
@@ -441,11 +441,13 @@ class Engine(Generic[S, E]):
         # procedures fall back to the history's default transition.
         self._history: Dict[str, List[S]] = {}
         # §scxml-6.2 — delayed-event scheduler + virtual clock.
-        # Callers advance time via `advance_time(ms)`; the scheduler is
-        # pull-based, so the clock is pulled on the owner thread and needs no
-        # inbox (ARCHITECTURE.md "Engine Threading").
+        # Callers advance time via `advance_time_us(us)` or
+        # `advance_time(ms)`; the scheduler is pull-based, so the clock is
+        # pulled on the owner thread and needs no inbox (ARCHITECTURE.md
+        # "Engine Threading"). The clock counts microseconds, the unit a delay
+        # is read to, so a deadline is the delay itself added to it.
         self._scheduler: Scheduler[E] = Scheduler()
-        self._now_ms: int = 0
+        self._now_us: int = 0
         # docs/adr/0172: whether a turn is open — a call of the
         # host into the machine (its start, an event it hands it, a move of the
         # clock) — so the policy's sample of it is taken once, by the call that
@@ -691,7 +693,7 @@ class Engine(Generic[S, E]):
         Returns whether this call is the one that opened it, which `_end_turn`
         needs so a call nested inside a turn (a host act that hands the machine
         an event) does not take a second sample or close the outer turn early.
-        The clock is this engine's virtual one, which only `advance_time` moves,
+        The clock is this engine's virtual one, which only `advance_time_us` moves,
         and it moves it before the turn it drives opens, so the reading is the
         one every deadline of the turn is judged against."""
         if self._in_turn:
@@ -701,7 +703,7 @@ class Engine(Generic[S, E]):
         # sample that raises leaves no turn open behind it.
         self._in_turn = True
         try:
-            self._policy.open_turn(self._now_ms)
+            self._policy.open_turn(self._now_us // 1000)
         except BaseException:
             self._in_turn = False
             raise
@@ -2113,7 +2115,7 @@ class Engine(Generic[S, E]):
                 )
             return True
         self._start_host_invoke(
-            handler, request, None if deadline_ms is None else self._now_ms + deadline_ms
+            handler, request, None if deadline_ms is None else self._now_us + deadline_ms * 1000
         )
         return True
 
@@ -2121,7 +2123,7 @@ class Engine(Generic[S, E]):
         self,
         handler: HostInvokeHandler,
         request: HostInvokeRequest,
-        deadline_at_ms: Optional[int],
+        deadline_at_us: Optional[int],
     ) -> None:
         """The start itself, once the invoker is known and the deadline, if there
         is one, is the moment of this engine's clock it comes due: the token is
@@ -2151,9 +2153,9 @@ class Engine(Generic[S, E]):
         )
         key = (request.processor_type, request.invoke_id)
         self._started_host_invokes[key] = _StartedHostInvoke(token, kept)
-        if deadline_at_ms is not None:
+        if deadline_at_us is not None:
             self._scheduler.schedule(
-                deadline_at_ms,
+                deadline_at_us,
                 "",
                 None,
                 "",
@@ -2186,13 +2188,13 @@ class Engine(Generic[S, E]):
             )
 
     def rearm_host_invoke(
-        self, request: HostInvokeRequest, deadline: str, at_ms: int
+        self, request: HostInvokeRequest, deadline: str, at_us: int
     ) -> None:
         """A host-run invocation a saved state listed: it starts again, from
         `request`, at the top of the first macrostep the host drives. A restore
         calls this once per invocation, in the order the state lists them."""
         request.restarted = True
-        self._restored_host_invokes.append(_RestoredHostInvoke(request, deadline, at_ms))
+        self._restored_host_invokes.append(_RestoredHostInvoke(request, deadline, at_us))
 
     def _start_restored_host_invokes(self) -> None:
         """Start the invocations a restore re-armed, as the macrostep's start
@@ -2233,7 +2235,7 @@ class Engine(Generic[S, E]):
                 self._start_host_invoke(
                     handler,
                     host.request,
-                    host.at_ms if host.deadline == RESTORED_DEADLINE_AT else None,
+                    host.at_us if host.deadline == RESTORED_DEADLINE_AT else None,
                 )
 
     def _raise_host_invoke_failure(self, invoke_id: str, reason: str) -> None:
@@ -2631,23 +2633,23 @@ class Engine(Generic[S, E]):
         return False
 
     def schedule_send(
-        self, event: E, delay_ms: int, sendid: str = "", data: Any = "", name: str = ""
+        self, event: E, delay_us: int, sendid: str = "", data: Any = "", name: str = ""
     ) -> None:
-        """W3C SCXML 6.2 — schedule `event` for delivery `delay_ms` after
-        the current virtual time. Callers later move time forward via
-        `advance_time(...)`; the scheduler is then drained into the
+        """W3C SCXML 6.2 — schedule `event` for delivery `delay_us`
+        microseconds after the current virtual time. Callers later move time
+        forward via `advance_time_us(...)`; the scheduler is then drained into the
         external queue. `data` is preserved across the scheduler delay
         and surfaces on `_event.data` when the event is delivered, and so is
         `name`, the name the event was sent under when that is not its own."""
-        if delay_ms <= 0:
+        if delay_us <= 0:
             self.send_to_self(event, sendid, data, name)
             return
-        self._scheduler.schedule(self._now_ms + delay_ms, sendid, event, data, name=name)
+        self._scheduler.schedule(self._now_us + delay_us, sendid, event, data, name=name)
 
     def schedule_routed_send(
         self,
         event: Optional[E],
-        delay_ms: int,
+        delay_us: int,
         sendid: str,
         data: Any,
         kind: str,
@@ -2669,11 +2671,11 @@ class Engine(Generic[S, E]):
         `event_name` is the name the event was sent under, which is
         `_event.name` there when `event` is not called that (§scxml-5.10)."""
         route = ScheduledRoute(kind=kind, event_name=event_name, invoke_id=invoke_id)
-        if delay_ms <= 0:
+        if delay_us <= 0:
             self._deliver_routed(event, sendid, data, route)
             return
         self._scheduler.schedule(
-            self._now_ms + delay_ms, sendid, event, data, route=route
+            self._now_us + delay_us, sendid, event, data, route=route
         )
 
     def _deliver_routed(
@@ -2739,7 +2741,7 @@ class Engine(Generic[S, E]):
         event: Optional[E],
         event_name: str,
         target: str,
-        delay_ms: int,
+        delay_us: int,
         sendid: str,
         data: Any,
         rests_on: Tuple[str, ...] = (),
@@ -2749,7 +2751,7 @@ class Engine(Generic[S, E]):
         A `targetexpr` is a target: whatever value it yields is routed as the
         same value written in `target` is — `send.classify_target` reads it,
         the table C++ `SendHelper::classifyTarget` holds — sent at once or,
-        with a positive `delay_ms`, from the scheduler through
+        with a positive `delay_us`, from the scheduler through
         `_deliver_routed` when it comes due. An invocation or a session the
         value names that is not running now is reported now; one that ends
         while a delayed send waits is reported when it comes due.
@@ -2768,8 +2770,8 @@ class Engine(Generic[S, E]):
         if kind == send_module.TARGET_SELF:
             if event is not None:
                 name = self.arrival_name_of(event, event_name)
-                if delay_ms > 0:
-                    self.schedule_send(event, delay_ms, sendid, data, name)
+                if delay_us > 0:
+                    self.schedule_send(event, delay_us, sendid, data, name)
                 else:
                     self.send_to_self(event, sendid, data, name)
             return "sent"
@@ -2800,9 +2802,9 @@ class Engine(Generic[S, E]):
             route = ScheduledRoute(kind="parent", event_name=event_name)
         else:
             route = ScheduledRoute(kind="internal", event_name=event_name)
-        if delay_ms > 0:
+        if delay_us > 0:
             self._scheduler.schedule(
-                self._now_ms + delay_ms, sendid, event, data, route=route, rests_on=rests_on
+                self._now_us + delay_us, sendid, event, data, route=route, rests_on=rests_on
             )
             return "sent"
         return "sent" if self._deliver_routed_now(event, sendid, data, route) else "unreachable"
@@ -2810,7 +2812,7 @@ class Engine(Generic[S, E]):
     def schedule_host_send(
         self,
         request: HostSendRequest,
-        delay_ms: int,
+        delay_us: int,
         sendid: str = "",
         rests_on: Tuple[str, ...] = (),
     ) -> None:
@@ -2827,7 +2829,7 @@ class Engine(Generic[S, E]):
 
         The act lands in the same queue as `schedule_send`, so
         `cancel_send` drops it (W3C SCXML 6.3) and
-        `time_until_next_scheduled_ms` counts it.
+        `time_until_next_scheduled_us` counts it.
 
         A non-positive delay is performed at once, matching
         `schedule_send`: a `delay="0s"` is not a deferral and the
@@ -2836,11 +2838,11 @@ class Engine(Generic[S, E]):
         `rests_on` is the open questions the send's route rests on, for the
         refusal this makes when nobody performs the act: it is a failure of the
         route, made now or when the wait is over."""
-        if delay_ms <= 0:
+        if delay_us <= 0:
             self._perform_deferred_host_send(request, rests_on)
             return
         self._scheduler.schedule(
-            self._now_ms + delay_ms, sendid, None, "", host_send=request, rests_on=rests_on
+            self._now_us + delay_us, sendid, None, "", host_send=request, rests_on=rests_on
         )
 
     def schedule_http_send(
@@ -2849,7 +2851,7 @@ class Engine(Generic[S, E]):
         event_name: str,
         content: str,
         params: Dict[str, List[str]],
-        delay_ms: int,
+        delay_us: int,
         sendid: str = "",
     ) -> None:
         """W3C SCXML C.2 + 6.2.4 — dispatch a BasicHTTP send once its delay
@@ -2858,14 +2860,14 @@ class Engine(Generic[S, E]):
         A delay is a property of the send and not of the processor it
         named, so a delayed BasicHTTP send waits in the queue every delayed
         send does: one deadline order, one `cancel_send` path (W3C SCXML
-        6.3), one `time_until_next_scheduled_ms` answer. Its entry is the
+        6.3), one `time_until_next_scheduled_us` answer. Its entry is the
         host-served shape carrying the BasicHTTP type, and the deadline
         performs the POST through `perform_http_send`.
 
         A non-positive delay is performed at once, like `schedule_send`: a
         `delay="0s"` is not a deferral and the document must not need a
         tick to see it."""
-        if delay_ms <= 0:
+        if delay_us <= 0:
             self.perform_http_send(target, event_name, content, params, sendid)
             return
         self.schedule_host_send(
@@ -2877,7 +2879,7 @@ class Engine(Generic[S, E]):
                 params=params,
                 send_id=sendid,
             ),
-            delay_ms,
+            delay_us,
             sendid,
         )
 
@@ -2944,20 +2946,27 @@ class Engine(Generic[S, E]):
         self._scheduler.cancel(sendid)
 
     def advance_time(self, ms: int) -> None:
-        """Move virtual time forward by `ms` milliseconds and drain every
+        """`advance_time_us` by `ms` whole milliseconds, for a host whose
+        steps are counted in them."""
+        if ms < 0:
+            raise ValueError("advance_time requires a non-negative delta")
+        self.advance_time_us(ms * 1000)
+
+    def advance_time_us(self, us: int) -> None:
+        """Move virtual time forward by `us` microseconds and drain every
         scheduled event whose deadline has now passed. The drained
         events go onto the external queue and the macrostep loop runs
         until stable. Active invoke children are also ticked: their
         schedulers share the parent's virtual-time progression so a
         child `<send delay>` fires at the same absolute time on both
         sides."""
-        if ms < 0:
-            raise ValueError("advance_time requires a non-negative delta")
+        if us < 0:
+            raise ValueError("advance_time_us requires a non-negative delta")
         # The host-run invocations a restore re-armed start at the top of the first
         # macrostep the host drives, before this clock moves, so the deadline each
         # kept is armed against the moment it was worked out for.
         self._start_restored_host_invokes()
-        self._now_ms += ms
+        self._now_us += us
         # docs/adr/0172, D2 and D3: the move is one turn at the moment the clock
         # moved to, whose sample every macrostep it runs reads.
         opened = self._begin_turn()
@@ -2968,7 +2977,7 @@ class Engine(Generic[S, E]):
             # any child-raised `<send target="#_parent">` lands in the
             # parent's external queue on the same tick the parent processes
             # its own schedules.
-            self._drive_active_children(ms)
+            self._drive_active_children(us)
             # §scxml-6.2 — dispatch the due events one macrostep apart rather
             # than appending them together. `<cancel>` drops an event that has
             # not been delivered yet, and a step that jumped over several
@@ -2979,7 +2988,7 @@ class Engine(Generic[S, E]):
             # `advance_time(250)` and not at `advance_time(150)` (measured
             # 2026-08-19).
             while True:
-                entry = self._scheduler.pop_due(self._now_ms)
+                entry = self._scheduler.pop_due(self._now_us)
                 if entry is None:
                     break
                 if entry.host_send is not None:
@@ -3020,10 +3029,11 @@ class Engine(Generic[S, E]):
         finally:
             self._end_turn(opened)
 
-    def time_until_next_scheduled_ms(self) -> Optional[int]:
-        """How far virtual time must move for this machine's next
-        scheduled event to come due. `0` means one is due now; `None`
-        means the scheduler is empty and no clock movement is owed.
+    def time_until_next_scheduled_us(self) -> Optional[int]:
+        """How far virtual time must move, in microseconds, for this
+        machine's next scheduled event to come due. `0` means one is due
+        now; `None` means the scheduler is empty and no clock movement is
+        owed.
 
         `needs_event_scheduler()` tells a host *which* entry point to
         drive the machine with. This tells it *how far*, and a host that
@@ -3060,14 +3070,14 @@ class Engine(Generic[S, E]):
         if self._inbox_state.holds_posts():
             return 0
         soonest: Optional[int] = None
-        next_due = self._scheduler.peek_next_due_ms()
+        next_due = self._scheduler.peek_next_due_us()
         if next_due is not None:
-            soonest = max(0, next_due - self._now_ms)
+            soonest = max(0, next_due - self._now_us)
         for invoke in self._active_invokes.values():
             if invoke.is_done():
                 continue
             child = getattr(invoke, "child", None)
-            ask = getattr(child, "time_until_next_scheduled_ms", None)
+            ask = getattr(child, "time_until_next_scheduled_us", None)
             if ask is None:
                 continue
             due = ask()
@@ -3075,10 +3085,24 @@ class Engine(Generic[S, E]):
                 soonest = due
         return soonest
 
+    def time_until_next_scheduled_ms(self) -> Optional[int]:
+        """`time_until_next_scheduled_us` in whole milliseconds, for a host
+        whose steps are counted in them: a wait that is no whole number of
+        milliseconds is rounded up, so a host that moves the clock this far
+        reaches the deadline, never stops short of it."""
+        due = self.time_until_next_scheduled_us()
+        return None if due is None else -(-due // 1000)
+
+    @property
+    def now_us(self) -> int:
+        """Current virtual time in microseconds since engine construction."""
+        return self._now_us
+
     @property
     def now_ms(self) -> int:
-        """Current virtual time in milliseconds since engine construction."""
-        return self._now_ms
+        """Current virtual time in the whole milliseconds that have passed
+        since engine construction: `now_us` rounded down."""
+        return self._now_us // 1000
 
     def _next_auto_sendid(self) -> str:
         """Generate a deterministic sendid for `<send>` actions that did
@@ -3712,7 +3736,7 @@ class Engine(Generic[S, E]):
             return
         self._policy.execute_pending_invokes(self)
 
-    def _drive_active_children(self, ms: int) -> None:
+    def _drive_active_children(self, us: int) -> None:
         """W3C SCXML 6.4 — tick every active child, propagating the
         same virtual-time delta the parent received so their schedulers
         stay synchronised, then promote any parent-bound events onto
@@ -3727,11 +3751,11 @@ class Engine(Generic[S, E]):
         # cannot mutate the dict we are walking.
         for invoke_id, invoke in list(self._active_invokes.items()):
             already_done = invoke.is_done()
-            if not already_done and ms > 0:
+            if not already_done and us > 0:
                 # Advance child clock to the parent's new wall time so
                 # any child `<send delay>` due at this tick promotes
                 # into the child's external queue.
-                self._advance_child_time(invoke, ms)
+                self._advance_child_time(invoke, us)
             invoke.tick()
             # The id its events carry: the one the start was made under for an
             # `<invoke>` that keeps it in an `idlocation`, the document's own
@@ -3760,18 +3784,18 @@ class Engine(Generic[S, E]):
                 )
                 self._done_invoke_emitted[invoke_id] = True
 
-    def _advance_child_time(self, invoke: Invoke[E], ms: int) -> None:
-        """Forward a virtual-time delta to a child engine if the
-        underlying `Invoke` exposes one. `ScxmlInvoke.child` returns
-        the wrapped child engine; HTTP / other invoke kinds don't
+    def _advance_child_time(self, invoke: Invoke[E], us: int) -> None:
+        """Forward a virtual-time delta of `us` microseconds to a child
+        engine if the underlying `Invoke` exposes one. `ScxmlInvoke.child`
+        returns the wrapped child engine; HTTP / other invoke kinds don't
         carry their own clock so the call is skipped silently."""
         child = getattr(invoke, "child", None)
         if child is None:
             return
-        advance = getattr(child, "advance_time", None)
+        advance = getattr(child, "advance_time_us", None)
         if advance is None:
             return
-        advance(ms)
+        advance(us)
 
     def _route_to_child(self, evt: EventWithMetadata[E]) -> None:
         """W3C SCXML 6.4.1 — autoforward an external event into every

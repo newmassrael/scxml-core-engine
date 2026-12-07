@@ -40,7 +40,7 @@ def drained(scheduler: Scheduler, now_ms: int) -> list:
         entry = scheduler.pop_due(now_ms)
         if entry is None:
             return out
-        out.append((entry.due_ms, entry.sendid))
+        out.append((entry.due_us, entry.sendid))
 
 
 def test_a_send_made_after_a_cancel_of_its_id_is_delivered():
@@ -109,9 +109,9 @@ def test_the_next_deadline_skips_what_was_cancelled():
     s.schedule(100, "t", "a")
     s.schedule(300, "u", "b")
     s.cancel("t")
-    assert s.peek_next_due_ms() == 300
+    assert s.peek_next_due_us() == 300
     s.cancel("u")
-    assert s.peek_next_due_ms() is None
+    assert s.peek_next_due_us() is None
 
 
 def test_a_cancel_between_two_due_entries_reaches_the_later_one():

@@ -80,14 +80,14 @@ PY
 
 mutation_case "a delayed routed send is armed without its questions" <<'PY'
 edit("backends/python/runtime/sce_runtime/engine.py",
-     "self._now_ms + delay_ms, sendid, event, data, route=route, rests_on=rests_on",
-     "self._now_ms + delay_ms, sendid, event, data, route=route")
+     "self._now_us + delay_us, sendid, event, data, route=route, rests_on=rests_on",
+     "self._now_us + delay_us, sendid, event, data, route=route")
 PY
 
 mutation_case "a delayed host send is armed without its questions" <<'PY'
 edit("backends/python/runtime/sce_runtime/engine.py",
-     "self._now_ms + delay_ms, sendid, None, \"\", host_send=request, rests_on=rests_on",
-     "self._now_ms + delay_ms, sendid, None, \"\", host_send=request")
+     "self._now_us + delay_us, sendid, None, \"\", host_send=request, rests_on=rests_on",
+     "self._now_us + delay_us, sendid, None, \"\", host_send=request")
 PY
 
 mutation_case "the drain hands a routed send's refusal no questions" <<'PY'

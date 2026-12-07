@@ -139,7 +139,7 @@ class _NewRunMachine(StatePolicy[_State, _Event]):
         self, state: _State, engine: "Engine[_State, _Event]", is_default_entry: bool
     ) -> None:
         if state is _State.WAITING:
-            engine.schedule_send(_Event.LEFTOVER, 1000)
+            engine.schedule_send(_Event.LEFTOVER, 1_000_000)
 
     def execute_exit_actions(self, state: _State, engine: "Engine[_State, _Event]") -> None:
         if state is _State.ARMED:
@@ -240,3 +240,21 @@ def test_a_new_run_takes_what_its_own_start_raised() -> None:
     assert engine.current_state is _State.MOVED, (
         "a start after a run dropped the event its own datamodel raised"
     )
+
+
+def test_a_delay_below_a_millisecond_is_due_at_its_microsecond() -> None:
+    """A delay is held to its microsecond from the send to the deadline
+    (docs/adr/0134, "Amended 2026-12-08"): a send 300 microseconds ahead is
+    not delivered a microsecond before then and is delivered at it, not at the
+    next whole millisecond."""
+    engine = _started()
+    engine.schedule_send(_Event.LEFTOVER, 300)
+    assert engine.time_until_next_scheduled_us() == 300
+    assert engine.time_until_next_scheduled_ms() == 1, (
+        "a wait of 0.3ms is a whole millisecond to a host that counts them"
+    )
+    engine.advance_time_us(299)
+    assert engine.current_state is _State.IDLE, "leftover was delivered a microsecond before its delay"
+    engine.advance_time_us(1)
+    assert engine.current_state is _State.MOVED, "leftover was not delivered at its delay"
+    assert (engine.now_us, engine.now_ms) == (300, 0)

@@ -88,6 +88,6 @@ PY
 
 mutation_case "the next deadline is never reported" <<'PY'
 edit("backends/python/runtime/sce_runtime/scheduler.py",
-     "        return self._heap[0].due_ms if self._heap else None",
+     "        return self._heap[0].due_us if self._heap else None",
      "        return None")
 PY

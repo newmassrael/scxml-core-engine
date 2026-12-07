@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 """W3C SCXML 6.2 delayed-event scheduler with cancel-by-sendid (W3C 6.2.2).
 
-Pull-based: callers (the engine) call `drain_due(now_ms)` to harvest events
+Pull-based: callers (the engine) call `drain_due(now_us)` to harvest events
 whose deadlines have arrived. Virtual time is used so the engine remains
 single-threaded and deterministic — wall-clock integration is a caller
 concern.
@@ -46,14 +46,14 @@ class ScheduledRoute:
 class ScheduledEvent(Generic[E]):
     """One entry in the scheduler's priority queue.
 
-    `due_ms` and `seq` are the ordering keys (stable FIFO on ties);
+    `due_us` and `seq` are the ordering keys (stable FIFO on ties);
     `sendid`, `event`, and `data` ride along but do not participate in
     comparison. `data` is the marshalled `<send>` payload (W3C SCXML
     5.10) preserved across the scheduler delay so it surfaces on
     `_event.data` at delivery time.
     """
 
-    due_ms: int
+    due_us: int
     seq: int
     sendid: str = field(compare=False)
     event: E = field(compare=False)
@@ -66,7 +66,7 @@ class ScheduledEvent(Generic[E]):
     #: ordinary delayed send whose delivery happens to be somebody else's.
     #: Keeping it in THIS queue is what makes that true in practice: one
     #: deadline order across both kinds, one ``<cancel sendid>`` path, one
-    #: ``peek_next_due_ms`` answer. A parallel list would oblige every
+    #: ``peek_next_due_us`` answer. A parallel list would oblige every
     #: present and future query to remember it existed.
     host_send: Any = field(default=None, compare=False)
     #: The `HostInvokeDeadline` this entry is, or ``None``. In this queue for
@@ -94,7 +94,7 @@ class ScheduledEvent(Generic[E]):
 
 
 class Scheduler(Generic[E]):
-    """Min-heap of `(due_ms, seq)` keyed scheduled events.
+    """Min-heap of `(due_us, seq)` keyed scheduled events.
 
     Single-threaded. The caller is responsible for advancing virtual
     time and forwarding drained events into the engine's external queue.
@@ -106,7 +106,7 @@ class Scheduler(Generic[E]):
 
     def schedule(
         self,
-        due_ms: int,
+        due_us: int,
         sendid: str,
         event: E,
         data: Any = "",
@@ -116,19 +116,19 @@ class Scheduler(Generic[E]):
         rests_on: Tuple[str, ...] = (),
         name: str = "",
     ) -> None:
-        """Queue `event` for delivery at `due_ms`. `sendid` identifies the
+        """Queue `event` for delivery at `due_us`. `sendid` identifies the
         entry for later `<cancel>` lookups; empty string ids cannot be
         cancelled (matches W3C SCXML 6.2.2 where `<cancel>` requires a
         sendid). `data` is the marshalled `<send>` payload preserved
         across the delay.
 
         `host_send` makes the entry a W3C SCXML 6.2.5 host-served send to
-        be PERFORMED at `due_ms` rather than an event to be delivered —
+        be PERFORMED at `due_us` rather than an event to be delivered —
         the same queue, so it is ordered against every other delayed send
         by deadline and cancelled by the same id.
 
         `host_invoke_deadline` makes the entry the deadline of a host-run
-        invocation start, to be judged at `due_ms`.
+        invocation start, to be judged at `due_us`.
 
         `route` is where the event goes when due (W3C SCXML 6.2), ``None``
         for this session's own external queue. `rests_on` is the open
@@ -138,7 +138,7 @@ class Scheduler(Generic[E]):
         heapq.heappush(
             self._heap,
             ScheduledEvent(
-                due_ms=due_ms,
+                due_us=due_us,
                 seq=next(self._counter),
                 sendid=sendid,
                 event=event,
@@ -194,18 +194,18 @@ class Scheduler(Generic[E]):
         self._heap = kept
         return True
 
-    def drain_due(self, now_ms: int) -> Iterator[ScheduledEvent[E]]:
-        """Yield every scheduled event whose `due_ms <= now_ms`, popping
+    def drain_due(self, now_us: int) -> Iterator[ScheduledEvent[E]]:
+        """Yield every scheduled event whose `due_us <= now_us`, popping
         them off the heap.
 
         Draining is a generator, so a caller that runs a macrostep per
         entry sees each cancellation the previous one performed — see
         `pop_due`, which is the one-at-a-time form the engine uses."""
-        while self._heap and self._heap[0].due_ms <= now_ms:
+        while self._heap and self._heap[0].due_us <= now_us:
             yield heapq.heappop(self._heap)
 
-    def pop_due(self, now_ms: int) -> Optional[ScheduledEvent[E]]:
-        """Pop the single earliest entry due at `now_ms`, or None.
+    def pop_due(self, now_us: int) -> Optional[ScheduledEvent[E]]:
+        """Pop the single earliest entry due at `now_us`, or None.
 
         The engine dispatches one of these per macrostep so a `<cancel>`
         performed by an earlier event still reaches a later one that has
@@ -213,21 +213,21 @@ class Scheduler(Generic[E]):
         every later entry undroppable, which is how a settle timer —
         arm a long `<send delay>`, cancel it when the short signal
         arrives first — delivers the event it was told to cancel."""
-        for entry in self.drain_due(now_ms):
+        for entry in self.drain_due(now_us):
             return entry
         return None
 
-    def peek_next_due_ms(self) -> Optional[int]:
-        """The `due_ms` of the earliest entry that would actually be
+    def peek_next_due_us(self) -> Optional[int]:
+        """The `due_us` of the earliest entry that would actually be
         delivered, or None if there is none. A cancelled entry is not on the
         heap, so the front of it is a deadline someone will see. Callers use
         this to compute the next wake deadline — see
-        `Engine.time_until_next_scheduled_ms`."""
-        return self._heap[0].due_ms if self._heap else None
+        `Engine.time_until_next_scheduled_us`."""
+        return self._heap[0].due_us if self._heap else None
 
     def pending(self) -> List[ScheduledEvent[E]]:
         """Every entry still queued, in the order the scheduler would deliver them:
-        by `due_ms`, and by the order they were scheduled in among those due at the
+        by `due_us`, and by the order they were scheduled in among those due at the
         same moment. What a save writes (`sce_runtime.saved_engine`)."""
         return sorted(self._heap)
 

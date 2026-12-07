@@ -176,12 +176,3 @@ def parse_delay_us(text: str) -> Optional[int]:
     if part:
         us += 1
     return us if us <= MAX_DELAY_US else None
-
-
-def delay_ticks_ms(us: int) -> int:
-    """The whole milliseconds of the scheduler's clock a delay of ``us``
-    microseconds (``parse_delay_us``) waits: rounded up to the next tick, never
-    down, since §scxml-6.2 delivers a delayed event no earlier than its delay.
-    The engine's clock ticks in milliseconds, coarser than a delay is read to,
-    so a delay of ``0.3ms`` waits one tick rather than none."""
-    return -(-us // 1000)

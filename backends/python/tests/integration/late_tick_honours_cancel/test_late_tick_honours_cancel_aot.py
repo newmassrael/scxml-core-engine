@@ -3,7 +3,7 @@
 """W3C SCXML 6.2 + 6.3: a ``<cancel>`` still lands when the host moved
 time in one coarse step — Python AOT path.
 
-The scheduler is a min-heap keyed on ``due_ms`` and ``advance_time``
+The scheduler is a min-heap keyed on ``due_us`` and ``advance_time``
 drains it. Draining it to exhaustion before running a macrostep is the
 defect: a step that jumped over two due times holds both entries, and
 appending both to the external queue makes the second undroppable

@@ -103,17 +103,24 @@ _ROUTE_PARENT = "parent"
 _EVENT_TYPES = ("internal", "external", "platform")
 
 
-def _saturating_add_ms(base_ms: int, add_ms: int) -> int:
-    """`base_ms` and `add_ms` added, held to what a signed 64-bit count can say."""
-    return min(base_ms + add_ms, _INT64_MAX)
+def _saturating_add(base: int, add: int) -> int:
+    """`base` and `add`, in one unit, added, held to what a signed 64-bit count
+    can say."""
+    return min(base + add, _INT64_MAX)
 
 
-def _due_on(wall_now_ms: int, now_ms: int, ready_at_ms: int) -> int:
+def _due_on(wall_now_ms: int, now_us: int, ready_at_us: int) -> int:
     """The wall-clock moment, in milliseconds since the Unix epoch, a thing that
-    comes due at `ready_at_ms` of the engine's clock comes due at, given that
-    `wall_now_ms` is what time it is on the wall now and `now_ms` on the engine's
-    clock: none earlier than now, for one already past."""
-    return _saturating_add_ms(wall_now_ms, max(0, ready_at_ms - now_ms))
+    comes due at `ready_at_us` of the engine's clock comes due at, given that
+    `wall_now_ms` is what time it is on the wall now and `now_us` on the engine's
+    clock: none earlier than now, for one already past.
+
+    The wall is read to the millisecond, the finest two hosts agree on, so the
+    wait left is rounded up to the next whole one: a restored machine may deliver
+    a send up to a millisecond after the saved one would have, never before it,
+    since a delayed event is delivered no earlier than its delay."""
+    left_us = max(0, ready_at_us - now_us)
+    return _saturating_add(wall_now_ms, -(-left_us // 1000))
 
 
 def _saves(policy: Any) -> bool:
@@ -269,15 +276,15 @@ def _running_host_invokes(engine: Any) -> List[Tuple[HostInvokeRequest, Optional
         for entry in pending:
             deadline = entry.host_invoke_deadline
             if deadline is not None and deadline.token == started.token:
-                due_at = entry.due_ms
+                due_at = entry.due_us
                 break
         running.append((started.request, due_at))
     for restored in engine._restored_host_invokes:
         due_at = None
         if restored.deadline == RESTORED_DEADLINE_AT:
-            due_at = restored.at_ms
+            due_at = restored.at_us
         elif restored.deadline == RESTORED_DEADLINE_PASSED:
-            due_at = engine.now_ms
+            due_at = engine.now_us
         running.append((restored.request, due_at))
     running.sort(key=lambda entry: (entry[0].processor_type, entry[0].invoke_id))
     return running
@@ -287,7 +294,7 @@ def _save_host_invokes(engine: Any, wall_now_ms: int) -> List[SavedHostInvoke]:
     """Every host-run invocation of `engine` that is running, or was re-armed by a
     restore and has yet to start, as a saved state holds it: the request it was
     started with and the wall-clock moment its deadline comes due."""
-    now = engine.now_ms
+    now = engine.now_us
     hosts: List[SavedHostInvoke] = []
     for request, due_at in _running_host_invokes(engine):
         hosts.append(
@@ -327,12 +334,12 @@ def _save_pending(engine: Any, policy: Any, wall_now_ms: int) -> List[SavedSend]
     sender that event carries when it is delivered. A send to the internal queue
     makes an internal event, which has no origin, and is saved with neither
     (docs/adr/0090, section 7)."""
-    now = engine.now_ms
+    now = engine.now_us
     session_id = engine._session_id
     origin = scxml_origin(session_id)
     sends: List[SavedSend] = []
     for entry in engine._scheduler.pending():
-        due = _due_on(wall_now_ms, now, entry.due_ms)
+        due = _due_on(wall_now_ms, now, entry.due_us)
         data = event_data_text(entry.data)
         if entry.host_invoke_deadline is not None:
             deadline = entry.host_invoke_deadline
@@ -737,14 +744,16 @@ def _rearm_host_invokes(engine: Any, hosts: Sequence[SavedHostInvoke], wall_now_
     (``Engine._start_restored_host_invokes``). A deadline comes due ``due -
     wall_now_ms`` after now on the engine's own clock; one already due ends the
     invocation without a start."""
-    now = engine.now_ms
+    now = engine.now_us
     for host in hosts:
-        deadline, at_ms = RESTORED_NO_DEADLINE, 0
+        deadline, at_us = RESTORED_NO_DEADLINE, 0
         if host.due is not None:
             if host.due <= wall_now_ms:
                 deadline = RESTORED_DEADLINE_PASSED
             else:
-                deadline, at_ms = RESTORED_DEADLINE_AT, _saturating_add_ms(now, host.due - wall_now_ms)
+                deadline, at_us = RESTORED_DEADLINE_AT, _saturating_add(
+                    now, (host.due - wall_now_ms) * 1000
+                )
         engine.rearm_host_invoke(
             HostInvokeRequest(
                 processor_type=host.processor_type,
@@ -757,7 +766,7 @@ def _rearm_host_invokes(engine: Any, hosts: Sequence[SavedHostInvoke], wall_now_
                 start=host.start,
             ),
             deadline,
-            at_ms,
+            at_us,
         )
 
 
@@ -767,10 +776,10 @@ def _arm_pending(engine: Any, pending: Sequence[_ReadSend], wall_now_ms: int) ->
     due while the machine was away comes due now. Entries due at the same moment are
     armed in order and the scheduler delivers those in the order they were armed,
     which is how the saved machine would have."""
-    now = engine.now_ms
+    now = engine.now_us
 
     def ready_at(due: int) -> int:
-        return _saturating_add_ms(now, max(0, due - wall_now_ms))
+        return _saturating_add(now, max(0, due - wall_now_ms) * 1000)
 
     scheduler = engine._scheduler
     for read in pending:

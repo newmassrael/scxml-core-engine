@@ -60,8 +60,8 @@ PY
 
 mutation_case "a delayed external send waits without the name it was sent under" <<'PY'
 edit("backends/python/runtime/sce_runtime/engine.py",
-     "        self._scheduler.schedule(self._now_ms + delay_ms, sendid, event, data, name=name)",
-     "        self._scheduler.schedule(self._now_ms + delay_ms, sendid, event, data)")
+     "        self._scheduler.schedule(self._now_us + delay_us, sendid, event, data, name=name)",
+     "        self._scheduler.schedule(self._now_us + delay_us, sendid, event, data)")
 PY
 
 mutation_case "a delayed internal send waits without the name it was sent under" <<'PY'

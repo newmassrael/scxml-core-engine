@@ -9374,6 +9374,11 @@
           "file": "backends/go/runtime/engine.go",
           "symbol": "AdvanceTimeUs",
           "kind": "references"
+        },
+        {
+          "file": "backends/python/runtime/sce_runtime/engine.py",
+          "symbol": "advance_time_us",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -10037,6 +10042,11 @@
         {
           "file": "sce/src/events/UndeliveredSendReport.h",
           "symbol": "errorReasonForFailedSend",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/python/runtime/sce_runtime/engine.py",
+          "symbol": "advance_time_us",
           "kind": "implements"
         }
       ],
@@ -12043,6 +12053,11 @@
         {
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "time_until_next_scheduled_us",
+          "kind": "references"
+        },
+        {
+          "file": "backends/python/runtime/sce_runtime/engine.py",
+          "symbol": "advance_time_us",
           "kind": "references"
         }
       ],
@@ -15366,6 +15381,11 @@
         {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
           "symbol": "noOneTookIt",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/python/runtime/sce_runtime/engine.py",
+          "symbol": "advance_time_us",
           "kind": "implements"
         }
       ],

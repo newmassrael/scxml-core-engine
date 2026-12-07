@@ -121,7 +121,7 @@ class _TurnMachine(StatePolicy[_State, _Event]):
         self, state: _State, engine: "Engine[_State, _Event]", is_default_entry: bool
     ) -> None:
         if state is _State.WAITING:
-            engine.schedule_send(_Event.LEFTOVER, 1000)
+            engine.schedule_send(_Event.LEFTOVER, 1_000_000)
 
     def execute_exit_actions(self, state: _State, engine: "Engine[_State, _Event]") -> None:
         pass
