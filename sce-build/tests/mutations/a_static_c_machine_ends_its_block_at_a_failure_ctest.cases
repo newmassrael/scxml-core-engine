@@ -101,7 +101,7 @@ PY
 
 mutation_case "content that reads a payload runs for a delivery that carried none" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "            if (sm->pending_payload.tag != {{ model.name | upper }}_PAYLOAD_{{ trans.event | to_c11_upper_ident }}) {\n                break;\n            }",
+     "            if (sm->event_data.tag != {{ model.name | upper }}_PAYLOAD_{{ trans.event | to_c11_upper_ident }}) {\n                break;\n            }",
      "            if (false) {\n                break;\n            }")
 PY
 

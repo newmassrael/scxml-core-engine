@@ -2861,7 +2861,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
         }
 {% elif action.type == 'native_action' %}
 {# W3C SCXML G.7: <sce:action> native host dispatch. The call site (including
-   the `sm->pending_payload.tag` check when the action reads a typed field) is
+   the `sm->event_data.tag` check when the action reads a typed field) is
    lowered ahead of the template by `forge::native_action::render` and stored
    on `action.native_action_rendered`, so this branch only emits it. No Lua
    state is touched — this is the one action that runs on a machine with no
@@ -4213,7 +4213,7 @@ SCE_SM_FN static void execute_transition_actions({{ csym_prefix }}{{ model.name 
                it (docs/adr/0086, section 4.2); the tag differs here only for an event of
                another name the transition's descriptor also matches, and nothing is
                raised. */
-            if (sm->pending_payload.tag != {{ model.name | upper }}_PAYLOAD_{{ trans.event | to_c11_upper_ident }}) {
+            if (sm->event_data.tag != {{ model.name | upper }}_PAYLOAD_{{ trans.event | to_c11_upper_ident }}) {
                 break;
             }
 {% endif %}
@@ -4439,8 +4439,8 @@ SCE_SM_FN static bool first_enabled_transition({{ csym_prefix }}{{ model.name }}
                engine, MCU-clean). The tag check guards against an event
                delivered without a typed payload (`_PAYLOAD_NONE`); the
                field comparison is `expr.rs::transpile_typed` over the
-               live `pending_payload` member (twin of the Rust
-               `matches!(&self.pending_payload, …)` guard).
+               data of the event being processed (`sm->event_data`,
+               docs/adr/0124, D1), owned or lent alike.
 
                A `sce-static` machine's guard (SCE Accepted Subset §2.15) is
                lowered here too, and `In("…")` in it is the machine's own

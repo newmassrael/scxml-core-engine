@@ -112,7 +112,7 @@ const EXPECTED: &[(&str, &str)] = &[
     ),
     (
         "c11",
-        "raw_len == 3 && memcmp(sm->pending_payload.as.signal_received.raw, \"ack\", 3) == 0",
+        "raw_len == 3 && memcmp((*sm->event_data.as.signal_received).raw, \"ack\", 3) == 0",
     ),
     (
         "go",

@@ -306,7 +306,7 @@ fn the_reads_lower_at_any_depth() {
         &code,
         &[
             "&sm->scratch.loop_0.of_batch_reader_record_item_list_3,",
-            "sm->pending_payload.as.batch_sent.items.len",
+            "(*sm->event_data.as.batch_sent).items.len",
             "&sm->scratch.loop_1.of_sce_static_string_8_list_4,",
             "&sm->scratch.loop_0.of_sce_static_list_uint8_2_list_2,",
             "&sm->scratch.loop_1.of_sce_static_list_uint8_2,",
@@ -328,8 +328,8 @@ fn a_list_is_taken_whole_into_a_variable_of_its_own_type() {
     holds(
         &wider,
         &[
-            "sm->policy.v_late = sce_static_list_uint8_4_of((sm->pending_payload.as.batch_sent.late).data, \
-             (sm->pending_payload.as.batch_sent.late).len);",
+            "sm->policy.v_late = sce_static_list_uint8_4_of(((*sm->event_data.as.batch_sent).late).data, \
+             ((*sm->event_data.as.batch_sent).late).len);",
             "static inline sce_static_list_uint8_4_t sce_static_list_uint8_4_of(const uint8_t *data, \
              size_t len) {",
         ],
@@ -337,7 +337,7 @@ fn a_list_is_taken_whole_into_a_variable_of_its_own_type() {
     let same = fixture_machine("static_composed_send.scxml");
     holds(
         &same,
-        &["sm->policy.v_late = (sm->pending_payload.as.batch_sent.late);"],
+        &["sm->policy.v_late = ((*sm->event_data.as.batch_sent).late);"],
     );
 }
 
@@ -355,11 +355,11 @@ fn a_send_writes_each_composed_field_where_its_pair_stands() {
         &[
             "sce_forge_wire_t *const sce_wire = &sce_wire_;\n                        \
              sce_forge_wire_pair_key(sce_wire, \"\\\"items\\\"\");\n",
-            "if ((sm->pending_payload.as.batch_sent.items).len > \
-             sizeof((sm->pending_payload.as.batch_sent.items).data) / \
-             sizeof((sm->pending_payload.as.batch_sent.items).data[0])) {",
+            "if (((*sm->event_data.as.batch_sent).items).len > \
+             sizeof(((*sm->event_data.as.batch_sent).items).data) / \
+             sizeof(((*sm->event_data.as.batch_sent).items).data[0])) {",
             "sce_forge_wire_pair_key(sce_wire, \"\\\"late\\\"\");\nif ((sm->policy.v_late).len > ",
-            "if ((sm->pending_payload.as.batch_sent.spare).present) {",
+            "if (((*sm->event_data.as.batch_sent).spare).present) {",
             "const char *const sce_name = enum_signal_level_declared_name((*sce_item_0));",
         ],
     );
@@ -395,7 +395,7 @@ fn a_send_a_host_serves_hands_it_each_composed_value_as_its_json() {
         .find("const size_t sce_value_at = sce_forge_wire_mark(sce_wire);\n")
         .unwrap_or_else(|| panic!("a mark after the pair `items` in:\n{code}"));
     let value = after_key
-        .find("if ((sm->pending_payload.as.batch_sent.items).len > ")
+        .find("if (((*sm->event_data.as.batch_sent).items).len > ")
         .unwrap_or_else(|| panic!("the value of `items` in:\n{code}"));
     assert!(
         mark < value,
@@ -638,11 +638,11 @@ fn a_text_a_composed_value_holds_is_read_as_the_text_of_its_buffer_on_c11() {
     for (read, lowered) in [
         (
             when("_event.data.note === 'ab'"),
-            "sce_text_compare(sm->pending_payload.as.batch_sent.note.data, \"ab\") == 0",
+            "sce_text_compare((*sm->event_data.as.batch_sent).note.data, \"ab\") == 0",
         ),
         (
             set("len(_event.data.note)"),
-            "sce_text_length(sm->pending_payload.as.batch_sent.note.data)",
+            "sce_text_length((*sm->event_data.as.batch_sent).note.data)",
         ),
         (
             when("len(_event.data.items) &gt; 0 &amp;&amp; _event.data.items[0].label === 'ab'"),

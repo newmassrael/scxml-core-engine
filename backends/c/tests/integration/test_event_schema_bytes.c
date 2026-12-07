@@ -7,7 +7,8 @@
 //
 // A transition guarded on `_event.data.raw === 'ack'` is lowered to a
 // tagged-union comparison `raw_len == 3 && memcmp(raw, "ack", 3) == 0`
-// against `pending_payload`, with NO script engine. The driver fills the
+// against the data of the event being processed (`event_data`), with NO
+// script engine. The driver fills the
 // no-alloc bounded-buffer payload (`uint8_t raw[CAP]; size_t raw_len;`) and
 // injects it through the per-event `..._raise_signal_received_typed` seam —
 // the entry the downstream consumer calls after decoding bytes — then
@@ -67,6 +68,143 @@ int main(void) {
 
         if (!event_schema_bytes_in_state(&sm, EVENT_SCHEMA_BYTES_STATE_WAITING)) {
             fprintf(stderr, "FAIL: raw==\"no\" should leave the machine in waiting\n");
+            return 1;
+        }
+    }
+
+    // docs/adr/0124, D2: the same guard reads the struct a host lends for the
+    // call that processes its event, in place, and the window closes with the
+    // call: neither the data of the event being processed nor the lend points
+    // at the caller's struct once it returns.
+    {
+        event_schema_bytes_t sm;
+        REQUIRE_STARTED(event_schema_bytes_init(&sm), EVENT_SCHEMA_BYTES_START_OK);
+
+        event_schema_bytes_signal_received_payload_t lent = {0};
+        memcpy(lent.raw, "ack", 3);
+        lent.raw_len = 3;
+        if (!event_schema_bytes_process_signal_received_with(&sm, &lent)) {
+            fprintf(stderr, "FAIL: a running machine refused a lent event\n");
+            return 1;
+        }
+        if (!event_schema_bytes_in_state(&sm, EVENT_SCHEMA_BYTES_STATE_DONE)) {
+            fprintf(stderr, "FAIL: a lent raw==\"ack\" should fire the bytes guard to done\n");
+            return 1;
+        }
+        if (sm.event_data.tag != EVENT_SCHEMA_BYTES_PAYLOAD_NONE || sm.lend.tag != EVENT_SCHEMA_BYTES_PAYLOAD_NONE) {
+            fprintf(stderr, "FAIL: the lent struct is still held after the call returned\n");
+            return 1;
+        }
+    }
+
+    // A lent raw == "no" fails the guard as the queued one does.
+    {
+        event_schema_bytes_t sm;
+        REQUIRE_STARTED(event_schema_bytes_init(&sm), EVENT_SCHEMA_BYTES_START_OK);
+
+        event_schema_bytes_signal_received_payload_t lent = {0};
+        memcpy(lent.raw, "no", 2);
+        lent.raw_len = 2;
+        (void)event_schema_bytes_process_signal_received_with(&sm, &lent);
+        if (!event_schema_bytes_in_state(&sm, EVENT_SCHEMA_BYTES_STATE_WAITING)) {
+            fprintf(stderr, "FAIL: a lent raw==\"no\" should leave the machine in waiting\n");
+            return 1;
+        }
+    }
+
+    // A lent byte string past its bound meets the door a delivery meets: refused
+    // whole where the event is taken, and, in a document with no
+    // `error.execution`, counted as a discarded external event.
+    {
+        event_schema_bytes_t sm;
+        REQUIRE_STARTED(event_schema_bytes_init(&sm), EVENT_SCHEMA_BYTES_START_OK);
+
+        event_schema_bytes_signal_received_payload_t lent = {0};
+        memcpy(lent.raw, "ack", 3);
+        lent.raw_len = sizeof(lent.raw) + 1u;
+        (void)event_schema_bytes_process_signal_received_with(&sm, &lent);
+        if (!event_schema_bytes_in_state(&sm, EVENT_SCHEMA_BYTES_STATE_WAITING)) {
+            fprintf(stderr, "FAIL: a lent byte string past its bound was read\n");
+            return 1;
+        }
+        if (event_schema_bytes_discarded_external_events(&sm) != 1u) {
+            fprintf(stderr, "FAIL: a lent byte string past its bound was not refused at the door\n");
+            return 1;
+        }
+    }
+
+    // An event queued ahead of the lent one is handed its own payload, and the
+    // lent one the lend: the queued "ack" fires the guard first.
+    {
+        event_schema_bytes_t sm;
+        REQUIRE_STARTED(event_schema_bytes_init(&sm), EVENT_SCHEMA_BYTES_START_OK);
+
+        event_schema_bytes_signal_received_payload_t queued = {0};
+        memcpy(queued.raw, "ack", 3);
+        queued.raw_len = 3;
+        event_schema_bytes_raise_signal_received_typed(&sm, &queued);
+        event_schema_bytes_signal_received_payload_t lent = {0};
+        memcpy(lent.raw, "no", 2);
+        lent.raw_len = 2;
+        (void)event_schema_bytes_process_signal_received_with(&sm, &lent);
+        if (!event_schema_bytes_in_state(&sm, EVENT_SCHEMA_BYTES_STATE_DONE)) {
+            fprintf(stderr, "FAIL: the event queued ahead of the lent one was handed the lend\n");
+            return 1;
+        }
+    }
+
+    // A lent event the call's budget of external events does not reach stays
+    // queued and is taken later as a delivery that carries no data, which the
+    // door refuses.
+    {
+        event_schema_bytes_t sm;
+        REQUIRE_STARTED(event_schema_bytes_init(&sm), EVENT_SCHEMA_BYTES_START_OK);
+        if (!event_schema_bytes_set_max_external_events_per_call(&sm, 1u)) {
+            fprintf(stderr, "FAIL: the budget of one external event was refused\n");
+            return 1;
+        }
+
+        event_schema_bytes_signal_received_payload_t queued = {0};
+        memcpy(queued.raw, "no", 2);
+        queued.raw_len = 2;
+        event_schema_bytes_raise_signal_received_typed(&sm, &queued);
+        event_schema_bytes_signal_received_payload_t lent = {0};
+        memcpy(lent.raw, "ack", 3);
+        lent.raw_len = 3;
+        (void)event_schema_bytes_process_signal_received_with(&sm, &lent);
+        if (!event_schema_bytes_in_state(&sm, EVENT_SCHEMA_BYTES_STATE_WAITING)) {
+            fprintf(stderr, "FAIL: the call took more external events than its budget\n");
+            return 1;
+        }
+        event_schema_bytes_step(&sm);
+        if (!event_schema_bytes_in_state(&sm, EVENT_SCHEMA_BYTES_STATE_WAITING)) {
+            fprintf(stderr, "FAIL: a lent event taken after its call returned read the lend\n");
+            return 1;
+        }
+        if (event_schema_bytes_discarded_external_events(&sm) != 1u) {
+            fprintf(stderr, "FAIL: a lent event taken after its call returned was not refused as carrying no data\n");
+            return 1;
+        }
+    }
+
+    // A machine that is not running refuses the call and counts the event among
+    // those it never looked at; a NULL struct is refused and counts nothing.
+    {
+        event_schema_bytes_t sm;
+        REQUIRE_STARTED(event_schema_bytes_init(&sm), EVENT_SCHEMA_BYTES_START_OK);
+
+        event_schema_bytes_signal_received_payload_t lent = {0};
+        if (event_schema_bytes_process_signal_received_with(&sm, NULL)) {
+            fprintf(stderr, "FAIL: a NULL lent struct was taken\n");
+            return 1;
+        }
+        event_schema_bytes_stop(&sm);
+        if (event_schema_bytes_process_signal_received_with(&sm, &lent)) {
+            fprintf(stderr, "FAIL: a stopped machine took a lent event\n");
+            return 1;
+        }
+        if (event_schema_bytes_unseen_external_events(&sm) != 1u) {
+            fprintf(stderr, "FAIL: a stopped machine did not count the lent event it refused\n");
             return 1;
         }
     }

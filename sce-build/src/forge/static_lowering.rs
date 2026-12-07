@@ -23515,6 +23515,30 @@ pub struct CTarget {
 static C_ARGUMENTS: CTarget = CTarget::arguments();
 
 impl CTarget {
+    /// The member of the machine's payload channel a receive branch's take
+    /// copies the message of `event` into: the payload the machine holds, which
+    /// the data of the event being processed then points at
+    /// ([`Self::taken_data`]).
+    fn payload_slot(event: &str) -> String {
+        format!(
+            "sm->pending_payload.as.{}",
+            filters::to_c11_lower_ident(std::borrow::Cow::Borrowed(event))
+        )
+    }
+
+    /// The statement after a take's copies that makes the message it copied the
+    /// data of the event being processed (docs/adr/0124, D1), which the
+    /// branch's content reads `_event.data` through ([`Self::payload_accessor`]).
+    fn taken_data(&self, event: &str) -> String {
+        let member = filters::to_c11_lower_ident(std::borrow::Cow::Borrowed(event));
+        format!(
+            " {data}.tag = {}_PAYLOAD_{}; {data}.as.{member} = &sm->pending_payload.as.{member};",
+            self.stem.to_uppercase(),
+            filters::to_c11_upper_ident(std::borrow::Cow::Borrowed(event)),
+            data = crate::forge::generator::C11_EVENT_DATA,
+        )
+    }
+
     /// docs/SCE_TEST_PROFILE.md §12.3: the statements taking the receive branch
     /// on `port` with `template`, which remove the head of the port, ending the
     /// block where the run refuses the removal, bind a pointer to its value as
@@ -26455,13 +26479,13 @@ impl StaticTarget for CTarget {
     fn lowers_hybrid_invoke(&self) -> bool {
         true
     }
-    // The member of the channel's union the event's payload is lifted into
-    // (`build_c11_event_payload`), whose fields carry the schema's own ids.
+    // The struct of the event's data, read through the data of the event being
+    // processed (`build_c11_event_payload`, docs/adr/0124, D1), owned or lent
+    // alike, whose fields carry the schema's own ids.
     fn payload_accessor(&self, event: &str) -> String {
-        format!(
-            "sm->pending_payload.as.{}",
-            filters::to_c11_lower_ident(std::borrow::Cow::Borrowed(event))
-        )
+        crate::forge::generator::c11_event_data_read(&filters::to_c11_lower_ident(
+            std::borrow::Cow::Borrowed(event),
+        ))
     }
     // The tag says which event's payload the channel holds now, so a guard that
     // reads this event's fields holds only for a delivery that carried them
@@ -26471,7 +26495,8 @@ impl StaticTarget for CTarget {
     // constants are spelled from the machine's name without the suite prefix.
     fn payload_guard(&self, _machine: &str, event: &str, lowered: &str) -> String {
         format!(
-            "sm->pending_payload.tag == {}_PAYLOAD_{} && ({lowered})",
+            "{}.tag == {}_PAYLOAD_{} && ({lowered})",
+            crate::forge::generator::C11_EVENT_DATA,
             self.stem.to_uppercase(),
             filters::to_c11_upper_ident(std::borrow::Cow::Borrowed(event))
         )
@@ -26738,7 +26763,7 @@ impl StaticTarget for CTarget {
                 },
                 Some(ReceivedMessage::Entries(schema)),
             ) => {
-                let accessor = self.payload_accessor(&template.event);
+                let accessor = Self::payload_slot(&template.event);
                 let mut copies = String::new();
                 for f in &schema.fields {
                     let id = &f.id;
@@ -26775,7 +26800,11 @@ impl StaticTarget for CTarget {
                         _ => copies.push_str(&format!(" {accessor}.{id} = {read};")),
                     }
                 }
-                Self::received_record(port, template, &copies)
+                Self::received_record(
+                    port,
+                    template,
+                    &format!("{copies}{}", self.taken_data(&template.event)),
+                )
             }
             // A record that holds a composition: each member of the channel's
             // record made from the unit's value by the walk of its type
@@ -26788,12 +26817,16 @@ impl StaticTarget for CTarget {
                 },
                 Some(ReceivedMessage::Composed(members)),
             ) => {
-                let accessor = self.payload_accessor(&template.event);
+                let accessor = Self::payload_slot(&template.event);
                 let copies: String = members
                     .iter()
                     .map(|(id, value)| format!(" {accessor}.{id} = {value};"))
                     .collect();
-                Self::received_record(port, template, &copies)
+                Self::received_record(
+                    port,
+                    template,
+                    &format!("{copies}{}", self.taken_data(&template.event)),
+                )
             }
             // A message read by a branch that takes it with no template is
             // refused where the document is read; none reaches here.

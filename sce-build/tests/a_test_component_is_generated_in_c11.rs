@@ -599,7 +599,7 @@ fn a_log_is_recorded_in_the_test_log() {
         asker.contains(
             "{ char sce_log_[SCE_TEST_MAX_LOG_DETAIL + 1u]; (void)snprintf(sce_log_, \
              sizeof(sce_log_), \"%s: %llu\", \"answered\", (unsigned long \
-             long)(sm->pending_payload.as.job_reply.job)); \
+             long)((*sm->event_data.as.job_reply).job)); \
              sce_test_context_log(&sm->test_context, sce_log_); }"
         ),
         "the asker logs the job of the message the branch took through the context:\n{asker}"
@@ -1233,8 +1233,8 @@ fn a_message_of_every_part_its_content_reads_is_made_by_functions_on_c11() {
 fn the_parts_reader_holds_an_enum_in_its_type_and_shadows_no_local_on_c11() {
     let code = text_at(&profile_dir().join("received/parts_reader.scxml"));
     let color = "sce_forge_checked_index_from_i(&sce_failure_, 0, \
-                 sm->pending_payload.as.received_parts.lines.len) ? \
-                 sm->pending_payload.as.received_parts.lines.data[0].color : 0";
+                 (*sm->event_data.as.received_parts).lines.len) ? \
+                 (*sm->event_data.as.received_parts).lines.data[0].color : 0";
     let held = format!("__typeof__({color}) sce_value = {color};");
     assert!(code.contains(&held), "`{held}` in:\n{code}");
     assert!(

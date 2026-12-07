@@ -218,7 +218,7 @@ fn expectations() -> Vec<Expectation> {
             host_seam: "statechart_native_action_start_status_t statechart_native_action_init_with_actions(",
             receiver: "sm->actions.",
             payload_guard:
-                "sm->pending_payload.tag == STATECHART_NATIVE_ACTION_PAYLOAD_FRAGMENT_RECEIVED",
+                "sm->event_data.tag == STATECHART_NATIVE_ACTION_PAYLOAD_FRAGMENT_RECEIVED",
             error_arm: "statechart_native_action_raise_platform_error(sm, \
                         STATECHART_NATIVE_ACTION_EVENT_ERROR_EXECUTION,",
             method: snake,

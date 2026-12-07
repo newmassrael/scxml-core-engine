@@ -8966,10 +8966,11 @@ local of its declared type first, and the host is called only when none of them
 failed — otherwise `error.execution` is raised in the call's place and the
 function `return`s, which ends the block (docs/adr/0167, D4), as on every
 backend.
-A typed payload is read through the channel the machine already declares for
-it (`sm->pending_payload.as.<event>.<field>`, lifted from the `data` the event
-carries): a guard that reads it is held to `pending_payload.tag` naming that
-event, inside the value it computes so that an operation over a payload that
+A typed payload is read through the data of the event being processed
+(`(*sm->event_data.as.<event>).<field>`, docs/adr/0124): a pointer into the
+payload the machine holds, lifted from the `data` the event carries, or the
+struct a host lent for the call that processes the event. A guard that reads it
+is held to `event_data.tag` naming that event, inside the value it computes so that an operation over a payload that
 did not arrive is not run, and content that reads it runs only for a delivery
 that carried one — a delivery with none runs nothing of it, rather than reading
 a zeroed buffer. Each

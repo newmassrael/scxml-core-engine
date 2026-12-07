@@ -156,7 +156,7 @@ fn c11_writes_the_element_only_when_no_failure_was_recorded() {
         &code,
         &[
             "static_union_union_union_shape_t sce_value = ((sce_forge_checked_index_from_i(&sce_failure_, \
-             (int64_t)(sm->pending_payload.as.shapes_picked.at), (sm->pending_payload.as.shapes_picked.many).len)",
+             (int64_t)((*sm->event_data.as.shapes_picked).at), ((*sm->event_data.as.shapes_picked).many).len)",
             "sce_optional_record_static_union_union_union_shape_t sce_value = \
              sce_optional_record_static_union_union_union_shape_some(",
             "sm->policy.v_picked = sce_value;",
@@ -271,15 +271,15 @@ fn c11_reads_each_index_in_turn_into_the_statements_failure() {
         &machine(Language::C11),
         &[
             "(sce_forge_checked_index_from_i(&sce_failure_, \
-             (int64_t)(sm->pending_payload.as.shapes_grouped.inner), \
+             (int64_t)((*sm->event_data.as.shapes_grouped).inner), \
              ((sce_forge_checked_index_from_i(&sce_failure_, \
-             (int64_t)(sm->pending_payload.as.shapes_grouped.at), \
-             (sm->pending_payload.as.shapes_grouped.groups).len)",
+             (int64_t)((*sm->event_data.as.shapes_grouped).at), \
+             ((*sm->event_data.as.shapes_grouped).groups).len)",
             "(sce_forge_checked_index_from_i(&sce_failure_, \
-             (int64_t)(sm->pending_payload.as.shapes_rowed.inner), \
+             (int64_t)((*sm->event_data.as.shapes_rowed).inner), \
              ((sce_forge_checked_index_from_i(&sce_failure_, \
-             (int64_t)(sm->pending_payload.as.shapes_rowed.at), \
-             (sm->pending_payload.as.shapes_rowed.rows).len)",
+             (int64_t)((*sm->event_data.as.shapes_rowed).at), \
+             ((*sm->event_data.as.shapes_rowed).rows).len)",
         ],
     );
 }
