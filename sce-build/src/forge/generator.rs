@@ -2301,6 +2301,17 @@ pub(crate) fn c_type(ty: &SceType) -> &'static str {
     }
 }
 
+/// The C declaration of `name` as a `ty`: `T name`, and a pointer's `*` written
+/// against the name, `const char *label`, as every pointer the runtime's headers
+/// and the hand-written C declare is. `ty` is a type as [`c_type`] and
+/// [`host_param_type`] spell it, a pointer's ending in its `*`.
+pub(crate) fn c_declaration(ty: &str, name: &str) -> String {
+    match ty.strip_suffix('*') {
+        Some(pointee) => format!("{} *{name}", pointee.trim_end()),
+        None => format!("{ty} {name}"),
+    }
+}
+
 /// C11 parameter type. For the numeric-only transform fixtures this
 /// is the same as `c_type` — strings and bytes (which would need
 /// length-paired pointer pairs) are not exercised by the transform
@@ -57498,6 +57509,23 @@ fn to_rust_variant(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::forge::model::{ForgeKind, SceType};
+
+    /// A C declaration writes a pointer's `*` against the name, as a value's type
+    /// is written apart from it. Turns red where `c_declaration` keeps the space
+    /// `c_type` ends a pointer with.
+    #[test]
+    fn a_c_pointer_is_declared_with_its_star_against_the_name() {
+        assert_eq!(
+            c_declaration(c_type(&SceType::String), "label"),
+            "const char *label"
+        );
+        assert_eq!(
+            c_declaration(c_type(&SceType::Bytes), "frame"),
+            "const uint8_t *frame"
+        );
+        assert_eq!(c_declaration("const char*", "label"), "const char *label");
+        assert_eq!(c_declaration("uint16_t", "can_id"), "uint16_t can_id");
+    }
 
     /// A Rust event-schema payload is `Copy` exactly where every field is a
     /// number, a `bool` or an enum, present or optional: the decision its

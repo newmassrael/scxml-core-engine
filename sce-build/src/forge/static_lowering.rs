@@ -26632,7 +26632,10 @@ fn c11_host_call_arguments(args: &[String], arg_types: &[EntryType]) -> (String,
                 crate::forge::generator::host_param_type(Language::C11, ty)
             }
         };
-        locals.push_str(&format!("{held} {local} = {arg}; "));
+        locals.push_str(&format!(
+            "{} = {arg}; ",
+            crate::forge::generator::c_declaration(&held, &local)
+        ));
     }
     (locals, handed)
 }

@@ -1672,16 +1672,18 @@ fn params_for(lang: Language, pname: &str, ty: &EntryType) -> Vec<String> {
     let ident = param_ident(lang, pname);
     match (lang, ty) {
         (Language::C11, EntryType::Scalar(SceType::Bytes)) => vec![
-            format!("const uint8_t *{ident}"),
-            format!("size_t {ident}_len"),
+            crate::forge::generator::c_declaration("const uint8_t *", &ident),
+            crate::forge::generator::c_declaration("size_t", &format!("{ident}_len")),
         ],
+        (Language::C11, _) => vec![crate::forge::generator::c_declaration(
+            &host_param_type(lang, ty),
+            &ident,
+        )],
         (Language::Rust | Language::Kotlin | Language::Python, _) => {
             vec![format!("{ident}: {}", host_param_type(lang, ty))]
         }
         (Language::Go, _) => vec![format!("{ident} {}", host_param_type(lang, ty))],
-        (Language::Cpp | Language::C11, _) => {
-            vec![format!("{} {ident}", host_param_type(lang, ty))]
-        }
+        (Language::Cpp, _) => vec![format!("{} {ident}", host_param_type(lang, ty))],
         // Unlabeled, as the call sites of the other backends are positional: the host
         // names each argument as it likes, and the order is the document's.
         (Language::Swift, _) => vec![format!("_ {ident}: {}", host_param_type(lang, ty))],
