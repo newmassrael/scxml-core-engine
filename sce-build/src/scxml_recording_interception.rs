@@ -26,8 +26,15 @@
 //!
 //! An outer state's transition on event `E` whose executable content
 //! assigns a location `L`, and a proper descendant with a transition whose
-//! descriptors overlap `E`'s and which does not itself assign `L` — reached
-//! from the outer state through `<state>`s only. A `<parallel>` on the way,
+//! descriptors overlap `E`'s, whose guard can be true where the outer
+//! transition's is, and which does not itself assign `L` — reached from the
+//! outer state through `<state>`s only. A descendant's transition whose guard
+//! is proved disjoint from the outer one's
+//! ([`crate::scxml_guard_analysis::guards_may_both_hold`]: `PciType(frame) ===
+//! 3` beside `PciType(frame) === 0`) is never enabled where the recording
+//! would run: on every occasion the outer guard holds, the descendant's does
+//! not, selection walks past it and takes the outer transition. A guard the
+//! analysis cannot decide is read as one that can hold. A `<parallel>` on the way,
 //! or as the outer state, is the other design the measurement vindicated:
 //! each region selects its own transition, so the recording region is not
 //! pre-empted by a sibling's, and the cross-region case depends on conflict
@@ -39,6 +46,7 @@
 use crate::event_descriptor::descriptors;
 use crate::forge::error::{ForgeError, Located};
 use crate::model::{Action, SCXMLModel, State};
+use crate::scxml_guard_analysis::guards_may_both_hold;
 use crate::scxml_semantic::ScxmlSemanticError;
 
 /// Every interception, outer state by outer state in document order, then
@@ -65,21 +73,30 @@ pub fn findings(model: &SCXMLModel, source: &str) -> Vec<Located<ForgeError>> {
                 .iter()
                 .filter(|s| reached_through_states(model, s, &outer.id))
             {
-                let Some(intercepting) = inner.transitions.iter().find(|t| {
-                    descriptors(&t.event)
-                        .any(|d| descriptors(&recording.event).any(|r| r.overlaps(&d)))
-                }) else {
+                // The first of the descendant's transitions that can be
+                // taken where the recording would run and does not record
+                // it: on the same event, under a guard that can hold where
+                // the recording's does.
+                let Some((intercepting, skipped)) = inner
+                    .transitions
+                    .iter()
+                    .filter(|t| {
+                        descriptors(&t.event)
+                            .any(|d| descriptors(&recording.event).any(|r| r.overlaps(&d)))
+                            && guards_may_both_hold(recording, t)
+                    })
+                    .find_map(|t| {
+                        let also = assigned_locations(&t.actions);
+                        let skipped: Vec<&str> = recorded
+                            .iter()
+                            .copied()
+                            .filter(|l| !also.contains(l))
+                            .collect();
+                        (!skipped.is_empty()).then_some((t, skipped))
+                    })
+                else {
                     continue;
                 };
-                let also = assigned_locations(&intercepting.actions);
-                let skipped: Vec<&str> = recorded
-                    .iter()
-                    .copied()
-                    .filter(|l| !also.contains(l))
-                    .collect();
-                if skipped.is_empty() {
-                    continue;
-                }
                 out.push(
                     model.locate(
                         ScxmlSemanticError::RecordingIntercepted {
@@ -217,6 +234,82 @@ mod tests {
   </state>
 </scxml>"#;
         assert!(found(body).is_empty(), "{:?}", found(body));
+    }
+
+    /// A transport layer's shape: the outer state records on a frame of one
+    /// type, and the descendant takes frames of another, so the two guards
+    /// are never true together and the outer transition is the one taken.
+    const FRAMES: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+        initial="occupied" datamodel="ecmascript">
+  <datamodel><data id="req" expr="0"/></datamodel>
+  <state id="occupied" initial="wait_fc">
+    <transition event="frame.in" cond="PciType(_event.data) === 0"><assign location="req" expr="_event.data"/></transition>
+    <state id="wait_fc">
+      <transition event="frame.in" cond="PciType(_event.data) === 3" target="sending"/>
+    </state>
+    <state id="sending"/>
+  </state>
+</scxml>"#;
+
+    #[test]
+    fn a_descendant_whose_guard_is_disjoint_from_the_recordings_is_not_flagged() {
+        assert!(found(FRAMES).is_empty(), "{:?}", found(FRAMES));
+        // Every guard of the descendant disjoint, the written order either way.
+        let body = FRAMES.replace(
+            r#"<transition event="frame.in" cond="PciType(_event.data) === 3" target="sending"/>"#,
+            r#"<transition event="frame.in" cond="3 === PciType(_event.data) &amp;&amp; _event.data.len &gt; 1" target="sending"/>
+      <transition event="frame.in" cond="PciType(_event.data) !== 0" target="sending"/>"#,
+        );
+        assert!(found(&body).is_empty(), "{:?}", found(&body));
+    }
+
+    /// Guards that can both hold, over the same expression, still intercept.
+    #[test]
+    fn a_descendant_whose_guard_can_hold_with_the_recordings_is_flagged() {
+        let body = FRAMES.replace("PciType(_event.data) === 3", "PciType(_event.data) < 3");
+        let f = found(&body);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(
+            f[0].contains("'occupied'") && f[0].contains("'wait_fc'"),
+            "{f:?}"
+        );
+        // A guard over another expression proves nothing of the recording's.
+        let body = FRAMES.replace("PciType(_event.data) === 3", "Kind(_event.data) === 3");
+        assert_eq!(found(&body).len(), 1, "{:?}", found(&body));
+    }
+
+    /// A descendant's transition with no guard is enabled wherever the
+    /// recording's is, and so is one under a recording that has none.
+    #[test]
+    fn an_unguarded_transition_on_either_side_is_flagged() {
+        let body = FRAMES.replace(r#" cond="PciType(_event.data) === 3""#, "");
+        assert_eq!(found(&body).len(), 1, "{:?}", found(&body));
+        let body = FRAMES.replace(r#" cond="PciType(_event.data) === 0""#, "");
+        assert_eq!(found(&body).len(), 1, "{:?}", found(&body));
+    }
+
+    /// A disjoint transition that records nothing is passed over, and the
+    /// next one that can hold and skips the record is the one reported.
+    #[test]
+    fn the_first_transition_that_can_hold_and_skips_the_record_is_reported() {
+        let body = FRAMES.replace(
+            r#"<transition event="frame.in" cond="PciType(_event.data) === 3" target="sending"/>"#,
+            r#"<transition event="frame.in" cond="PciType(_event.data) === 3" target="sending"/>
+      <transition event="frame.in" target="sending"/>"#,
+        );
+        let f = found(&body);
+        assert_eq!(f.len(), 1, "{f:?}");
+        let m = SCXMLParser::new()
+            .parse_string(&body, "interception")
+            .expect("parses");
+        let located = findings(&m, &body);
+        let second = &m.states["wait_fc"].transitions[1];
+        assert_eq!(
+            located[0].location.line,
+            second.source_location.as_ref().and_then(|l| l.line),
+            "the unguarded transition is the one that intercepts"
+        );
+        assert!(located[0].location.line.is_some());
     }
 
     /// No assignment, nothing to lose: an outer transition that only moves

@@ -952,8 +952,9 @@ pub enum ScxmlSemanticError {
     },
 
     /// An outer state records a value on an event, and a descendant's own
-    /// transition on that event is the one taken while the descendant is
-    /// active — so the value is not recorded.
+    /// transition on that event, under a guard that can be true where the
+    /// outer one's is, is the one taken while the descendant is active — so
+    /// the value is not recorded.
     ///
     /// §scxml-3.13: selection walks out from each atomic state and takes
     /// the first enabled transition, so the descendant's pre-empts the

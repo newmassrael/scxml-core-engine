@@ -11504,8 +11504,18 @@ a `<parallel>` region of its own behaved.
 
 Not flagged: an outer `<parallel>`, or a `<parallel>` between the two
 states — each region selects its own transition, and the cross-region
-case turns on conflict resolution the walk does not model; and an
-eventless transition, which records on no event.
+case turns on conflict resolution the walk does not model; an eventless
+transition, which records on no event; and a descendant's transition
+whose guard cannot be true where the recording's is. Two guards are
+proved disjoint when the facts their `&&` operands state of one term
+cannot hold of one value: `PciType(frame) === 3` beside
+`PciType(frame) === 0`, `n < 8` beside `n >= 8`, `In('a')` beside
+`!In('a')`. A term is a name, a member, an element or a call of terms,
+read as one value in both guards; a fact is a strict `===` or `!==`
+with a number, text or boolean literal, a relation with a number, or
+the term read as a condition. A guard the analysis cannot read that way
+(a disjunction, a loose `==`, native code) is taken as one that can
+hold, so the lint still reports it.
 
 Repair guidance:
 

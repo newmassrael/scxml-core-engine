@@ -36,6 +36,7 @@
 // guards (initial state resolved, reachability sound, exhaustiveness
 // satisfied) fire ahead of the guard-analysis heuristic.
 
+use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::forge::error::{ForgeError, Located};
 use crate::model::{SCXMLModel, State, Transition};
 use crate::scxml_semantic::ScxmlSemanticError;
@@ -270,6 +271,293 @@ fn triggers_overlap(earlier: &Transition, later: &Transition) -> bool {
     }
 }
 
+/// Whether the guards of `a` and `b` can both be true on one occasion: the
+/// same event, read against the same data model, as one selection reads every
+/// guard it weighs. `false` only where the two are proved disjoint.
+///
+/// Each guard is read as the conjunction of the facts its `&&` operands state
+/// of a term ([`GuardFact`]), and the two are disjoint when the facts both
+/// state of one term cannot all hold of one value: `t === 3` and `t === 0`,
+/// `t === 3` and `t !== 3`, `t < 8` and `t >= 8`, `t` and `!t`. Anything
+/// else (a disjunction, a loose `==`, a comparison of two terms, a guard in
+/// native code, one that does not parse) states no fact, so the answer is
+/// `true` wherever the build cannot decide, and a check that asks it reports
+/// every case it cannot rule out. An absent guard is `true`, and states none.
+///
+/// A term is read as one value in both guards: a guard is read for its value,
+/// and the guards one selection weighs are read with no executable content
+/// run between them. An expression that writes (`x++`, an assignment) or
+/// builds a fresh value (an array, an object, a function, `new`) is no term.
+pub fn guards_may_both_hold(a: &Transition, b: &Transition) -> bool {
+    let (Some(a), Some(b)) = (guard_facts(a), guard_facts(b)) else {
+        return true;
+    };
+    let mut by_term: Vec<(&Expr, Vec<&GuardFact>)> = Vec::new();
+    for (term, fact) in a.iter().chain(b.iter()) {
+        match by_term.iter_mut().find(|(t, _)| *t == term) {
+            Some((_, facts)) => facts.push(fact),
+            None => by_term.push((term, vec![fact])),
+        }
+    }
+    by_term.iter().all(|(_, facts)| consistent(facts))
+}
+
+/// A literal a guard compares a term with: the values whose strict equality
+/// is their value's, so two of them are one value exactly when they are equal.
+/// `null` and `undefined` are none: the parser reads both as one node, and
+/// `t === null` and `t !== undefined` both hold of `null`.
+#[derive(Debug, Clone, PartialEq)]
+enum GuardLiteral {
+    Number(f64),
+    Text(String),
+    Boolean(bool),
+}
+
+impl GuardLiteral {
+    /// ECMA-262 ToBoolean of the literal.
+    fn truthy(&self) -> bool {
+        match self {
+            GuardLiteral::Number(n) => *n != 0.0 && !n.is_nan(),
+            GuardLiteral::Text(s) => !s.is_empty(),
+            GuardLiteral::Boolean(b) => *b,
+        }
+    }
+}
+
+/// One fact a guard states of a term where it is true.
+#[derive(Debug, Clone, PartialEq)]
+enum GuardFact {
+    /// `t === v`.
+    Is(GuardLiteral),
+    /// `t !== v`.
+    IsNot(GuardLiteral),
+    /// `t > n` (`inclusive`: `t >= n`), read on the number `t` converts to.
+    Above { bound: f64, inclusive: bool },
+    /// `t < n` (`inclusive`: `t <= n`), read the same way.
+    Below { bound: f64, inclusive: bool },
+    /// `t` read as a condition (`true`), or `!t` (`false`).
+    Truthy(bool),
+}
+
+impl GuardFact {
+    /// The fact `!(c)` states where `c` states this one, when it is one: a
+    /// relation's negation is none, since every relation with `NaN` is false.
+    fn negated(&self) -> Option<GuardFact> {
+        match self {
+            GuardFact::Is(v) => Some(GuardFact::IsNot(v.clone())),
+            GuardFact::IsNot(v) => Some(GuardFact::Is(v.clone())),
+            GuardFact::Truthy(b) => Some(GuardFact::Truthy(!b)),
+            GuardFact::Above { .. } | GuardFact::Below { .. } => None,
+        }
+    }
+}
+
+/// The facts the guard of `t` states, each with its term; `None` when the
+/// guard is native code or does not parse, so nothing is known of it.
+fn guard_facts(t: &Transition) -> Option<Vec<(Expr, GuardFact)>> {
+    if t.is_cpp_condition || t.is_kt_condition {
+        return None;
+    }
+    let cond = t.cond.trim();
+    if cond.is_empty() {
+        return Some(Vec::new());
+    }
+    let expr = crate::ecmascript::parser::parse_expression(cond).ok()?;
+    let mut out = Vec::new();
+    facts_of(&expr, &mut out);
+    Some(out)
+}
+
+/// The facts `expr` states where it is true, pushed onto `out`.
+fn facts_of(expr: &Expr, out: &mut Vec<(Expr, GuardFact)>) {
+    match &expr.kind {
+        ExprKind::Logical {
+            op: LogicalOp::And,
+            left,
+            right,
+        } => {
+            facts_of(left, out);
+            facts_of(right, out);
+        }
+        ExprKind::Unary {
+            op: UnaryOp::Not,
+            operand,
+        } => {
+            let stated = match &operand.kind {
+                ExprKind::Binary { op, left, right } => comparison(*op, left, right),
+                _ if is_term(operand) => Some(((**operand).clone(), GuardFact::Truthy(true))),
+                _ => None,
+            };
+            if let Some((term, fact)) = stated {
+                if let Some(negated) = fact.negated() {
+                    out.push((term, negated));
+                }
+            }
+        }
+        ExprKind::Binary { op, left, right } => out.extend(comparison(*op, left, right)),
+        _ if is_term(expr) => out.push((expr.clone(), GuardFact::Truthy(true))),
+        _ => {}
+    }
+}
+
+/// The fact `left op right` states, when one side is a term and the other a
+/// literal the operator reads ([`GuardFact`]).
+fn comparison(op: BinOp, left: &Expr, right: &Expr) -> Option<(Expr, GuardFact)> {
+    let (term, literal, flipped) = if is_term(left) {
+        (left, guard_literal(right)?, false)
+    } else if is_term(right) {
+        (right, guard_literal(left)?, true)
+    } else {
+        return None;
+    };
+    // `3 < t` is `t > 3`.
+    let op = match (op, flipped) {
+        (BinOp::Lt, true) => BinOp::Gt,
+        (BinOp::Gt, true) => BinOp::Lt,
+        (BinOp::LtEq, true) => BinOp::GtEq,
+        (BinOp::GtEq, true) => BinOp::LtEq,
+        (op, _) => op,
+    };
+    let number = match literal {
+        GuardLiteral::Number(n) => Some(n),
+        _ => None,
+    };
+    let fact = match op {
+        BinOp::StrictEq => GuardFact::Is(literal),
+        BinOp::StrictNeq => GuardFact::IsNot(literal),
+        BinOp::Gt => GuardFact::Above {
+            bound: number?,
+            inclusive: false,
+        },
+        BinOp::GtEq => GuardFact::Above {
+            bound: number?,
+            inclusive: true,
+        },
+        BinOp::Lt => GuardFact::Below {
+            bound: number?,
+            inclusive: false,
+        },
+        BinOp::LtEq => GuardFact::Below {
+            bound: number?,
+            inclusive: true,
+        },
+        _ => return None,
+    };
+    Some((term.clone(), fact))
+}
+
+/// The literal `expr` is, when it is a number (signed or not), a text or a
+/// boolean.
+fn guard_literal(expr: &Expr) -> Option<GuardLiteral> {
+    match &expr.kind {
+        ExprKind::Number(text) => {
+            crate::ecmascript::parse_numeric_literal(text).map(GuardLiteral::Number)
+        }
+        ExprKind::Unary {
+            op: op @ (UnaryOp::Neg | UnaryOp::Pos),
+            operand,
+        } => match &operand.kind {
+            ExprKind::Number(text) => {
+                let n = crate::ecmascript::parse_numeric_literal(text)?;
+                Some(GuardLiteral::Number(if *op == UnaryOp::Neg {
+                    -n
+                } else {
+                    n
+                }))
+            }
+            _ => None,
+        },
+        ExprKind::Str(s) => Some(GuardLiteral::Text(s.clone())),
+        ExprKind::Bool(b) => Some(GuardLiteral::Boolean(*b)),
+        _ => None,
+    }
+}
+
+/// Whether `expr` is a term: a name, a member or an element of a term, or a
+/// call of a term with terms and literals, so it is read as one value
+/// wherever one selection reads it.
+fn is_term(expr: &Expr) -> bool {
+    let operand = |e: &Expr| is_term(e) || guard_literal(e).is_some();
+    match &expr.kind {
+        ExprKind::Ident(_) | ExprKind::This => true,
+        ExprKind::Member { object, .. } => is_term(object),
+        ExprKind::Index { object, index } => is_term(object) && operand(index),
+        ExprKind::Call { callee, args } => is_term(callee) && args.iter().all(operand),
+        _ => false,
+    }
+}
+
+/// Whether one value can satisfy every fact of `facts`, all stated of one
+/// term.
+fn consistent(facts: &[&GuardFact]) -> bool {
+    let mut is: Option<&GuardLiteral> = None;
+    let mut truthy: Option<bool> = None;
+    let mut lower: Option<(f64, bool)> = None;
+    let mut upper: Option<(f64, bool)> = None;
+    for fact in facts {
+        match fact {
+            GuardFact::Is(v) => {
+                if is.is_some_and(|w| w != v) {
+                    return false;
+                }
+                is = Some(v);
+            }
+            GuardFact::IsNot(_) => {}
+            GuardFact::Truthy(b) => {
+                if truthy.is_some_and(|t| t != *b) {
+                    return false;
+                }
+                truthy = Some(*b);
+            }
+            GuardFact::Above { bound, inclusive } => {
+                // The tighter of two lower bounds: the larger, and of two
+                // equal ones the exclusive.
+                if lower.is_none_or(|(lo, inc)| *bound > lo || (*bound == lo && inc && !inclusive))
+                {
+                    lower = Some((*bound, *inclusive));
+                }
+            }
+            GuardFact::Below { bound, inclusive } => {
+                if upper.is_none_or(|(hi, inc)| *bound < hi || (*bound == hi && inc && !inclusive))
+                {
+                    upper = Some((*bound, *inclusive));
+                }
+            }
+        }
+    }
+    let admits = |n: f64| {
+        lower.is_none_or(|(lo, inc)| if inc { n >= lo } else { n > lo })
+            && upper.is_none_or(|(hi, inc)| if inc { n <= hi } else { n < hi })
+    };
+    if let (Some((lo, lo_inc)), Some((hi, hi_inc))) = (lower, upper) {
+        if lo > hi || (lo == hi && !(lo_inc && hi_inc)) {
+            return false;
+        }
+    }
+    if let Some(v) = is {
+        if facts
+            .iter()
+            .any(|f| matches!(f, GuardFact::IsNot(w) if w == v))
+        {
+            return false;
+        }
+        if let GuardLiteral::Number(n) = v {
+            if !admits(*n) {
+                return false;
+            }
+        }
+        if truthy.is_some_and(|t| t != v.truthy()) {
+            return false;
+        }
+    }
+    // A value read as false converts to 0 or to NaN, and NaN satisfies no
+    // relation: a falsy term under a bound that excludes 0 is none.
+    if truthy == Some(false) && (lower.is_some() || upper.is_some()) && !admits(0.0) {
+        return false;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,6 +650,66 @@ mod tests {
         // `flag == false` is not statically false — `flag` is opaque.
         assert!(classify_always_false("flag == false").is_none());
         assert!(classify_always_false("count == 0").is_none());
+    }
+
+    // ── guards_may_both_hold ─────────────────────────────────────
+
+    fn both(a: &str, b: &str) -> bool {
+        guards_may_both_hold(&transition("e", a, ""), &transition("e", b, ""))
+    }
+
+    #[test]
+    fn equalities_of_one_term_to_different_literals_are_disjoint() {
+        assert!(!both("PciType(frame) === 3", "PciType(frame) === 0"));
+        assert!(!both("3 === PciType(frame)", "PciType(frame) === 0"));
+        assert!(!both(
+            "_event.data.kind === 'a'",
+            "_event.data.kind === 'b'"
+        ));
+        assert!(!both("x === 3", "x !== 3"));
+        assert!(!both("!(x === 3)", "x === 3"));
+        assert!(!both("x === 3 && y > 1", "x === 0"));
+        // A text and a number are never one value under `===`.
+        assert!(!both("x === 3", "x === '3'"));
+    }
+
+    #[test]
+    fn relations_whose_ranges_do_not_meet_are_disjoint() {
+        assert!(!both("n < 8", "n >= 8"));
+        assert!(!both("n <= 7", "8 <= n"));
+        assert!(!both("n > 2 && n < 3", "n === 2"));
+        assert!(!both("n === 9", "n < 8"));
+        assert!(both("n <= 8", "n >= 8"));
+        assert!(both("n < 8", "n > 2"));
+    }
+
+    #[test]
+    fn a_term_and_its_negation_are_disjoint() {
+        assert!(!both("In('a')", "!In('a')"));
+        assert!(!both("flag", "flag === 0"));
+        assert!(!both("!n", "n > 0"));
+        assert!(both("!n", "n < 1"));
+    }
+
+    #[test]
+    fn guards_the_analysis_cannot_decide_may_both_hold() {
+        // Over the same expression and overlapping, over different
+        // expressions, and in shapes that state no fact.
+        assert!(both("PciType(frame) === 3", "PciType(frame) === 3"));
+        assert!(both("PciType(frame) === 3", "PciType(other) === 0"));
+        assert!(both("x === 3 || x === 0", "x === 0"));
+        assert!(both("x == 3", "x == 0"));
+        assert!(both("x === null", "x !== undefined"));
+        assert!(both("x++ === 3", "x++ === 0"));
+        assert!(both("x === y", "x === 0"));
+        assert!(both("", "x === 0"));
+        assert!(both("x === (", "x === 0"));
+        let mut native = transition("e", "x == 3", "");
+        native.is_cpp_condition = true;
+        assert!(guards_may_both_hold(
+            &native,
+            &transition("e", "x === 0", "")
+        ));
     }
 
     // ── is_unconditional ─────────────────────────────────────────

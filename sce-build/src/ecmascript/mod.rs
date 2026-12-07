@@ -447,7 +447,7 @@ fn finite_number(value: f64) -> Option<serde_json::Value> {
 
 /// The value an ECMAScript numeric literal denotes, in every radix the
 /// grammar writes it in.
-fn parse_numeric_literal(text: &str) -> Option<f64> {
+pub(crate) fn parse_numeric_literal(text: &str) -> Option<f64> {
     let lowered = text.to_ascii_lowercase();
     for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
         if let Some(digits) = lowered.strip_prefix(prefix) {
