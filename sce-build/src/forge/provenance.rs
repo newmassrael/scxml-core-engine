@@ -701,6 +701,7 @@ mod tests {
                 name: "ln".into(),
                 class: LinkClass::Udp,
                 framer: "f".into(),
+                framing: Default::default(),
                 backpressure: BackpressurePolicy::Drop,
                 inbound: Vec::new(),
                 outbound: Vec::new(),

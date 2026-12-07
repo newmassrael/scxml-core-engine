@@ -3766,6 +3766,30 @@ pub enum ValidationError {
         framer_max_bytes: u64,
     },
 
+    /// docs/adr/0111, amendment of 2026-12-07: a link that frames a stream by
+    /// its framer (`<sce:framer framing="codec">`) names a framer whose header
+    /// does not state the length of its frame. The link writes no prefix of its
+    /// own under that framing, so a reader of the stream finds where a frame
+    /// ends only from the header: fields of fixed width up to the last, and the
+    /// last of fixed width too or a run of bytes whose length a header field
+    /// carries and whose bound the field states. `why` names what of the
+    /// framer breaks that ([`crate::forge::link_framing::frame_length`]).
+    /// Raised where the link's imports resolve, as
+    /// `link/pool-slot-smaller-than-framer-max` is, and by the link's
+    /// generation. The repair is the author's choice, a prefix of the link's
+    /// own or a framer whose header states the length, so `Fix::None`.
+    #[error(
+        "link '{link_name}': <sce:framer ref=\"{framer_alias}\" framing=\"codec\"/> frames the stream by the framer's header, and the framer frames no stream by its header: {why}; frame it by a prefix of the link's own (framing=\"prefix\") or by a framer whose header states its frame's length (docs/adr/0111, amendment of 2026-12-07)"
+    )]
+    LinkCodecFramingUnbounded {
+        /// Link document name (root `name=` attribute).
+        link_name: String,
+        /// The framer's alias (the `<sce:framer ref>` value).
+        framer_alias: String,
+        /// What of the framer leaves its frame's length unstated.
+        why: String,
+    },
+
     /// RFC §synth-5-C / §synth-5-E cross-resolution: a
     /// `<sce:rx-pool ref>`, `<sce:tx-pool ref>` or
     /// `<sce:stage-pool ref>` on a link kind names no

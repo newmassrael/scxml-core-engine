@@ -6994,6 +6994,49 @@ impl std::fmt::Display for BackpressurePolicy {
     }
 }
 
+/// How a stream link finds where one frame ends and the next begins
+/// (`<sce:framer framing="...">`, docs/adr/0111, amendment of 2026-12-07).
+/// A datagram link reads one frame per datagram under either.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkFraming {
+    /// The link writes a length prefix of its own in front of each frame and
+    /// reads it back: the framer's bytes follow the prefix.
+    #[default]
+    Prefix,
+    /// The framer's own header states the frame's length: the link writes no
+    /// prefix, and the frame is the framer's bytes.
+    Codec,
+}
+
+impl LinkFraming {
+    /// Every legal `framing` value, in declaration order.
+    pub const ALL_NAMES: &'static [&'static str] = &["prefix", "codec"];
+
+    pub fn from_attr(s: &str) -> Option<Self> {
+        match s {
+            "prefix" => Some(Self::Prefix),
+            "codec" => Some(Self::Codec),
+            _ => None,
+        }
+    }
+
+    /// Whether this is the default, which the AST leaves out.
+    pub fn is_prefix(&self) -> bool {
+        *self == Self::Prefix
+    }
+}
+
+impl std::fmt::Display for LinkFraming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Prefix => write!(f, "prefix"),
+            Self::Codec => write!(f, "codec"),
+        }
+    }
+}
+
 /// `<sce:inbound>` — RX byte-stream → SCXML event injection contract.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -7132,6 +7175,10 @@ pub struct LinkModel {
     /// wire bytes. Required; absence raises
     /// `link/framer-missing` (parser).
     pub framer: String,
+    /// `<sce:framer framing="...">`: whether a stream link's frames are bounded
+    /// by a prefix of the link's own or by the framer's header.
+    #[serde(default, skip_serializing_if = "LinkFraming::is_prefix")]
+    pub framing: LinkFraming,
     /// `<sce:backpressure>` policy. Required; absence raises the
     /// `link/backpressure-undeclared` diagnostic at parse time so
     /// authors declare `drop` / `block` / `signal-event` explicitly.

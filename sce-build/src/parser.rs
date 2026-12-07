@@ -14396,6 +14396,7 @@ mod tests {
             name: name.to_string(),
             class: LinkClass::Udp,
             framer: "scout_frame_codec".to_string(),
+            framing: Default::default(),
             backpressure: BackpressurePolicy::Drop,
             inbound: vec![],
             outbound: vec![],

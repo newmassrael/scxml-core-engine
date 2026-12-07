@@ -24,7 +24,7 @@ use crate::filters;
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};
 use crate::forge::expression_site::ExpressionSite;
-use crate::forge::model::{LinkModel, SceType};
+use crate::forge::model::{LinkFraming, LinkModel, SceType};
 use crate::forge::types::InferredType;
 use crate::generator::Language;
 
@@ -218,6 +218,9 @@ pub(super) fn resolve(
     options: &crate::ForgeCompileOptions,
 ) -> Result<Option<LinkEvents>, ForgeError> {
     transmit_side_is_whole(m)?;
+    // docs/adr/0111, amendment of 2026-12-07: a link that frames a stream by
+    // its framer's header names a framer whose header states the length.
+    crate::forge::link_framing::judge_link(m, imports)?;
     if m.inbound.is_empty() && m.outbound.is_empty() {
         return Ok(None);
     }
@@ -417,6 +420,22 @@ pub(super) fn resolve(
                 ),
             ));
         }
+        // docs/adr/0111, amendment of 2026-12-07: under codec framing the
+        // frame is the framer's bytes and the link writes nothing of its own,
+        // so a peer finds where a value ends only if the framer wrote it.
+        if m.framing == LinkFraming::Codec && row.encode != m.framer {
+            return Err(refused(
+                m,
+                format!(
+                    "it frames the stream by its framer's header (framing=\"codec\"), and its \
+                     outbound event '{event}' is encoded by '{codec}', not by the framer \
+                     '{framer}': a frame is the framer's bytes, so each value it sends is one",
+                    event = row.event,
+                    codec = row.encode,
+                    framer = m.framer
+                ),
+            ));
+        }
         let name = names.name(&row.event, Side::Outbound)?;
         let codec = imported_codec(m, imports, &row.encode, "<sce:outbound encode>")?;
         if let Some(why) = takes_caller_inputs(codec, Direction::Encode) {
@@ -508,6 +527,19 @@ pub(super) fn resolve(
 /// a batching instance, so a link that declares no stages declares none of
 /// them.
 fn transmit_side_is_whole(m: &LinkModel) -> Result<(), ForgeError> {
+    // docs/adr/0111, amendment of 2026-12-07: under codec framing the link
+    // writes nothing in front of a frame, so a slot keeps no room for it.
+    if m.framing == LinkFraming::Codec && m.tx.headroom != 0 {
+        return Err(refused(
+            m,
+            format!(
+                "it frames the stream by its framer's header (framing=\"codec\") and declares \
+                 <sce:tx-pool headroom=\"{}\">: under that framing the link writes nothing \
+                 in front of a frame, so a slot keeps no headroom",
+                m.tx.headroom
+            ),
+        ));
+    }
     if m.tx.stages.is_some() {
         if m.tx_pool.is_none() {
             return Err(refused(

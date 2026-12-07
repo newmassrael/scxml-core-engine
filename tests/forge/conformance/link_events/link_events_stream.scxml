@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A stream link its framer's header frames (docs/adr/0111, amendment of
+  2026-12-07): the frame is stream_header_frame.scxml's eight-byte header and
+  the payload whose length the header carries, and the link writes no prefix
+  of its own. A frame of payload type 1 is a keepalive, carrying the framer's
+  own value; one of payload type 2 carries a message, whose payload
+  stream_header_message.scxml decodes. A frame of any other type matches no
+  row. Each is read whole, and a frame a row's codec refuses, or that matches
+  no row, is consumed and the next is read; a header whose length is past the
+  payload's bound loses where frames start, and the instance is closed.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_stream" version="1.0">
+  <sce:import as="stream_header_frame" src="stream_header_frame.scxml" kind="codec"/>
+  <sce:import as="stream_header_message" src="stream_header_message.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="stream_header_frame" framing="codec"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:events>
+    <sce:inbound event="stream.keepalive" when="decoded.payload_type === 1"/>
+    <sce:inbound event="stream.message" when="decoded.payload_type === 2"
+                 decode="stream_header_message"/>
+    <sce:outbound event="stream.send" encode="stream_header_frame"/>
+  </sce:events>
+</scxml>

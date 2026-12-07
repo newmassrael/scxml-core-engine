@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A frame of a byte-stream protocol that frames by its own header: an 8-byte
+  header whose last field is the length of the payload after it, and no other
+  prefix. The link writes nothing of its own; the frame is these bytes.
+
+    byte 0     version
+    byte 1     inverse_version   (bitwise inverse of version)
+    byte 2..3  payload_type
+    byte 4..7  payload_length    (bytes after the header)
+    byte 8..   payload
+
+  Only payload_length decides the frame boundary. version, inverse_version and
+  payload_type are judged by the receiving machine, which discards a frame it
+  does not accept and keeps the connection, so a frame with a wrong version or
+  an unknown type must still be consumed whole.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="stream_header_frame">
+  <datamodel>
+    <sce:field id="version" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="inverse_version" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="payload_type" sce:type="uint16" sce:byte="2" sce:bit-size="16"/>
+    <sce:field id="payload_length" sce:type="uint32" sce:byte="4" sce:bit-size="32"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="8" sce:bit-size="length-ref"
+               sce:length-field="payload_length" sce:max-size="4100"/>
+  </datamodel>
+  <!-- keepalive: type 1, no payload -->
+  <sce:test-vector hex="5AA5000100000000">
+    <sce:decoded field="version" value="90"/>
+    <sce:decoded field="inverse_version" value="165"/>
+    <sce:decoded field="payload_type" value="1"/>
+    <sce:decoded field="payload_length" value="0"/>
+    <sce:decoded field="payload" hex=""/>
+  </sce:test-vector>
+  <!-- message: type 2, a 2-byte address and a body -->
+  <sce:test-vector hex="5AA50002000000060123AABBCCDD">
+    <sce:decoded field="version" value="90"/>
+    <sce:decoded field="inverse_version" value="165"/>
+    <sce:decoded field="payload_type" value="2"/>
+    <sce:decoded field="payload_length" value="6"/>
+    <sce:decoded field="payload" hex="0123AABBCCDD"/>
+  </sce:test-vector>
+  <!-- a version the machine refuses: framed and consumed like any other -->
+  <sce:test-vector hex="11EE00020000000301AA55">
+    <sce:decoded field="version" value="17"/>
+    <sce:decoded field="inverse_version" value="238"/>
+    <sce:decoded field="payload_type" value="2"/>
+    <sce:decoded field="payload_length" value="3"/>
+    <sce:decoded field="payload" hex="01AA55"/>
+  </sce:test-vector>
+</scxml>

@@ -6773,6 +6773,7 @@ pub fn compile_forge_from_parsed(
     // smaller-than-framer-max` rather than as a silently-truncated
     // emit (or a silently-stage-copying TX path).
     validate_link_pool_framer_resolution(&parsed.document, &import_ctx, label.diagnostic_label)?;
+    validate_link_framing(&parsed.document, &import_ctx, label.diagnostic_label)?;
 
     // RFC §synth-5-D worker cross-resolution. Per-doc resolution of
     // `<sce:link-rx ref>` against kind=link imports and `<sce:outbox
@@ -10010,6 +10011,10 @@ fn validate_and_enrich_imports(
                 // docs/adr/0111, D1: the codec of each list's entries, which a
                 // link row that raises an event for each entry types it by.
                 ctx.codec_lists = codec_lists(cm, &parsed.imports, &inner_base, &mut arms_visited);
+                // docs/adr/0111, amendment of 2026-12-07: the frame length the
+                // codec's header states, which a link that frames a stream by it
+                // reads.
+                ctx.codec_frame = Some(forge::link_framing::frame_length(cm));
                 // Variant-default uniformity (Go): the
                 // imported codec emits a `NewT()` constructor iff its
                 // own constructor gate fires — either any field declares a
@@ -10580,6 +10585,25 @@ fn validate_link_pool_framer_resolution(
         }
     }
     Ok(())
+}
+
+/// docs/adr/0111, amendment of 2026-12-07: a link that frames a stream by its
+/// framer's header (`<sce:framer framing="codec">`) names a framer whose header
+/// states its frame's length ([`forge::link_framing::judge_link`]). Read from the
+/// same enriched imports as [`validate_link_pool_framer_resolution`], and as
+/// tolerant of a framer the build did not read, which the reference's own check
+/// refuses.
+fn validate_link_framing(
+    doc: &forge::model::ForgeDocument,
+    import_ctx: &[forge::generator::ImportContext],
+    importing_doc: &str,
+) -> Result<(), forge::error::Located<forge::error::ForgeError>> {
+    let forge::model::ForgeDocument::Link(link) = doc else {
+        return Ok(());
+    };
+    forge::link_framing::judge_link(link, import_ctx)
+        .map(|_| ())
+        .map_err(|refusal| forge::error::Located::new(refusal.into(), importing_doc, None, None))
 }
 
 /// RFC §synth-5-C / §synth-5-E: every `<sce:rx-pool>`, `<sce:tx-pool>`
