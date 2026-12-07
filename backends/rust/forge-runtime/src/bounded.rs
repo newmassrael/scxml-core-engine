@@ -221,6 +221,15 @@ impl<L: Entries, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
     }
 }
 
+impl<'a, T, const MAX: usize> Bounded<crate::table::FrameSlice<'a, T>, MAX> {
+    /// The run of no entry, inside every bound whose fewest is none: what the
+    /// parts of a chain placed by identity forward where they forward nothing
+    /// (docs/adr/0199, D7).
+    pub const fn empty() -> Self {
+        Self(crate::table::FrameSlice::empty())
+    }
+}
+
 impl<L, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
     /// The list. Named so that it leaves the list's own `get(index)` reachable
     /// through [`Deref`].
@@ -1399,6 +1408,77 @@ impl<I: Iterator, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
     }
 }
 
+impl<I, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
+    /// The same entries as a list that is there, of at least `LEAST`: `None`
+    /// where there are none, or fewer than `LEAST`. A chain placed by identity
+    /// that a gate decides is there where its parts place an entry
+    /// (docs/adr/0199, D7), and this is how its parts present it.
+    pub fn present<const LEAST: usize>(self) -> Option<BoundedIter<I, MAX, LEAST>> {
+        (self.remaining != 0 && self.remaining >= LEAST).then_some(BoundedIter {
+            iter: self.iter,
+            remaining: self.remaining,
+        })
+    }
+}
+
+/// The entries of a chain placed by identity (docs/adr/0199, D7), in the order
+/// a codec writes them: the entry of each identity the chain knows that its
+/// parts place, in the order its document states the identities, then the
+/// entries the sender forwards unread.
+#[derive(Debug)]
+pub struct PlacedEntries<'s, T, const K: usize> {
+    known: core::array::IntoIter<Option<&'s T>, K>,
+    forwarded: core::slice::Iter<'s, T>,
+}
+
+impl<T, const K: usize> Clone for PlacedEntries<'_, T, K> {
+    fn clone(&self) -> Self {
+        Self {
+            known: self.known.clone(),
+            forwarded: self.forwarded.clone(),
+        }
+    }
+}
+
+impl<'s, T, const K: usize> Iterator for PlacedEntries<'s, T, K> {
+    type Item = &'s T;
+
+    fn next(&mut self) -> Option<&'s T> {
+        match self.known.by_ref().flatten().next() {
+            Some(entry) => Some(entry),
+            None => self.forwarded.next(),
+        }
+    }
+}
+
+/// The entries a chain placed by identity holds (docs/adr/0199, D7): `known`,
+/// the place of each identity the chain knows in the order its document states
+/// them, then `forwarded`, counted once. A chain's parts hold at most
+/// `FORWARDED` forwarded entries, which with a place for each of the `K`
+/// identities the build checks is within the chain's bound `MAX`; so the walk
+/// is inside its bounds whatever the parts hold, and holds none where they
+/// place none.
+pub fn placed_entries<'s, T, const K: usize, const FORWARDED: usize, const MAX: usize>(
+    known: [Option<&'s T>; K],
+    forwarded: &Bounded<crate::table::FrameSlice<'s, T>, FORWARDED>,
+) -> BoundedIter<PlacedEntries<'s, T, K>, MAX> {
+    const {
+        assert!(
+            MAX == usize::MAX || (K <= MAX && FORWARDED <= MAX - K),
+            "the places and the forwarded entries hold more than the chain's bound"
+        )
+    };
+    let forwarded = forwarded.inner().as_slice();
+    let remaining = known.iter().flatten().count() + forwarded.len();
+    BoundedIter {
+        iter: PlacedEntries {
+            known: known.into_iter(),
+            forwarded: forwarded.iter(),
+        },
+        remaining,
+    }
+}
+
 impl<I: Iterator, const MAX: usize, const MIN: usize> Iterator for BoundedIter<I, MAX, MIN> {
     type Item = I::Item;
 
@@ -1922,6 +2002,30 @@ mod tests {
         list.push(5).unwrap();
         let bounded: Bounded<List<u8, 4>, 4> = list.into();
         assert_eq!(bounded.iter().copied().next(), Some(5));
+    }
+
+    /// docs/adr/0199, D7: the places in their order, an empty place skipped,
+    /// then the forwarded entries, counted once; a walk of none is no list
+    /// that is there, and one of some is one of at least one.
+    ///
+    /// Turns red where `PlacedEntries::next` reads the forwarded entries
+    /// before the places, or `present` answers a walk of none.
+    #[test]
+    fn a_chain_placed_by_identity_walks_its_places_in_order_then_what_it_forwards() {
+        let (one, three) = (1u8, 3u8);
+        let forwarded_entries = [7u8, 8];
+        let forwarded = Bounded::<crate::table::FrameSlice<'_, u8>, 3>::new(
+            crate::table::FrameSlice::new(&forwarded_entries),
+        )
+        .unwrap();
+        let walk = placed_entries::<_, 3, 3, 6>([Some(&three), None, Some(&one)], &forwarded);
+        assert_eq!(walk.len(), 4);
+        assert!(walk.clone().copied().eq([3, 1, 7, 8]));
+        assert_eq!(walk.present::<1>().map(|w| w.len()), Some(4));
+        let none = placed_entries::<u8, 2, 3, 6>([None, None], &Bounded::empty());
+        assert_eq!(none.len(), 0);
+        assert!(none.clone().next().is_none());
+        assert!(none.present::<0>().is_none());
     }
 
     #[test]

@@ -329,10 +329,12 @@ pub use crate::array_sink::{ArraySink, BoundedWrite, QuicVarint, Vle};
 // A list of at most its bound (docs/adr/0065 §6 R2), and bytes and text of at
 // most theirs (docs/adr/0077 §3), a byte string as the run of slices a source
 // presents it as (docs/adr/0171, decision 7), and two lists of one count
-// (docs/adr/0065 §6 R5), spelled from the same path.
+// (docs/adr/0065 §6 R5), and the entries of a chain placed by identity
+// (docs/adr/0199, D7), spelled from the same path.
 pub use crate::bounded::{
-    try_collect_aligned, try_collect_bounded, Aligned, Bounded, BoundedIter, ByteRun, Bytes,
-    Counted, Entries, Fewest, FromEntries, RunSlices, Text, Unfilled,
+    placed_entries, try_collect_aligned, try_collect_bounded, Aligned, Bounded, BoundedIter,
+    ByteRun, Bytes, Counted, Entries, Fewest, FromEntries, PlacedEntries, RunSlices, Text,
+    Unfilled,
 };
 pub use crate::membership::{
     place_first, place_noted, Chain, ChainNotes, Key, Kinds, NotedKey, NotedKinds, OfKind, Placed,
