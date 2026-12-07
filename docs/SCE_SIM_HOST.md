@@ -148,6 +148,9 @@ A call whose requirement does not hold, or whose postcondition no combination sa
 it is a fault of the body or of the contract, not a choice. A machine's start is no step and no entry is
 written of it, so a host refuses a machine whose start calls a simulated world.
 
+How a seam's document and body are written and proved, and how a host gives a machine the checked caller of a
+body over the simulated world, is in `docs/SCE_SEAMS.md` (sections 2, 5 and 8).
+
 ### 2.5 A host invocation
 
 A machine's `<invoke>` of a type the host serves it runs until an **invocation actor** ends it. The

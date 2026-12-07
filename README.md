@@ -1331,6 +1331,7 @@ ctest -R benchmark.*quick
 
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** - Detailed design and principles
 - **[docs/SCE_CODEGEN_DETERMINISM.md](docs/SCE_CODEGEN_DETERMINISM.md)** - Reproducible output: committing generated code, pinning the generator, regeneration gates
+- **[docs/SCE_SEAMS.md](docs/SCE_SEAMS.md)** - Developing with seams: the seam document, calling it from a statechart, writing and proving its body
 - **[W3C SCXML Spec](https://www.w3.org/TR/scxml/)** - Official specification
 
 ---

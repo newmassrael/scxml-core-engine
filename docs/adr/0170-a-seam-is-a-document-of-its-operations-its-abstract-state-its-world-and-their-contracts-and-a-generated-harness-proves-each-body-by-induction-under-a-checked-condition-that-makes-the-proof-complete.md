@@ -23,6 +23,8 @@
 - Amended 2026-12-06: twelve decisions order step 5 needed, a record an operation answers and `sce:std/link/lend`
   with its bodies in both lanes, which replace the hand-written lending operations (section "Amended in order step
   5").
+- Guide: docs/SCE_SEAMS.md, how a repository writes a seam's document, calls the seam from a statechart, writes and
+  proves its body, models a machine that calls it and tests it under the simulation host.
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
   record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
   contract; D11, a deployment is thin when every property it claims holds under havoc seams; D12, the contract is
