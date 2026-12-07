@@ -45,6 +45,9 @@ use sce_forge_runtime::codec::{CodecError, SceCursor, SliceSink};
 use sce_link_runtime::batch::{Encoding, LendRefusal, LinkChannel, LinkEvent, Posts, TxLend};
 use sce_link_runtime::contract::{ContractObserver, Unobserved};
 {% endif %}
+{% if events.stream %}
+use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Read};
+{% endif %}
 {{ events.framer_include }}
 {% for line in events.includes %}
 {{ line }}
@@ -60,60 +63,75 @@ use sce_link_runtime::contract::{ContractObserver, Unobserved};
 {{ pad }}injected += 1;{% endif %}{% endmacro %}
 {% macro event_paths(owner, events) %}
 {% if events.inbound_rows %}
+{% set received_type = owner ~ "Received<'_" ~ (", '_" if events.received_borrowed else "") ~ ">" %}
+{% set framer_ref = events.framer_type ~ ("<'_>" if events.framer_borrowed else "") %}
+{% if events.stream %}
+
+    /// The receive path of a stream its framer's header frames (docs/adr/0111,
+    /// amendment of 2026-12-07): give the driver its tick of `deadline_us`,
+    /// then read what the stream holds into `slot`, the room the instance
+    /// receives into, whose length is the most a frame holds. A frame is the
+    /// framer's header and the bytes its field `{{ events.stream.field }}`
+    /// states, and each whole one is handed to the rows as a datagram is
+    /// (`deliver`). A frame whose header states a length past `slot` is read
+    /// past without being stored and refused as oversize, and the frames after
+    /// it are read as any other. A header refused loses where frames start:
+    /// its refusal says the instance closes, nothing more of the stream is
+    /// read, and [`Self::is_lost`] answers true. Answers how many events were
+    /// injected.
+    pub fn pump<I, R>(
+        &mut self,
+        slot: &mut [u8],
+        deadline_us: u32,
+        mut inject: I,
+        mut refused: R,
+    ) -> usize
+    where
+        I: FnMut(&{{ received_type }}, &{{ framer_ref }}),
+        R: FnMut(&{{ owner }}Refusal<'_>),
+    {
+        self.driver.poll(deadline_us);
+        let mut injected = 0;
+        while !self.deframe.is_lost() {
+            let Some(piece) = self.driver.rx() else {
+                break;
+            };
+            self.deframe.feed(&FRAME_LENGTH, slot, piece.data, header_ok, |read| match read {
+                Read::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
+                Read::Oversize { header, .. } => refuse_header(header, true, &mut refused),
+                Read::Lost { header } => refuse_header(header, false, &mut refused),
+            });
+        }
+        injected
+    }
+
+    /// The stream lost where its frames start, at a header refused: nothing
+    /// more of it is read, and the instance is closed.
+    pub fn is_lost(&self) -> bool {
+        self.deframe.is_lost()
+    }
+{% else %}
 
     /// The receive path (RFC §synth-5-C): give the driver its tick of
-    /// `deadline_us`, then read every frame it has, decode each with the
-    /// framer, and inject through `inject` the event of every
-    /// `<sce:inbound>` row whose `when` holds for the decoded frame, in
-    /// document order, with the value the row carries and the frame. A row
-    /// that names a codec decodes its value from the bytes after the
-    /// framer's, and a row that names a list injects its event once for each
-    /// entry (docs/adr/0111, D1). A frame the framer refuses raises no event
-    /// and is handed to `refused`, and so is a value a row's codec refuses,
-    /// which raises no event of that row. Answers how many events were
-    /// injected.
+    /// `deadline_us`, then hand every frame it has to the rows (`deliver`):
+    /// each is decoded with the framer, and `inject` is handed the event of
+    /// every `<sce:inbound>` row whose `when` holds for it, in document order,
+    /// with the value the row carries and the frame. What is refused, by the
+    /// framer, by a row's codec or by every row's `when`, is handed to
+    /// `refused` (docs/adr/0111, D2). Answers how many events were injected.
     pub fn pump<I, R>(&mut self, deadline_us: u32, mut inject: I, mut refused: R) -> usize
     where
-        I: FnMut(&{{ owner }}Received<'_{% if events.received_borrowed %}, '_{% endif %}>, &{{ events.framer_type }}{% if events.framer_borrowed %}<'_>{% endif %}),
-        R: FnMut(CodecError),
+        I: FnMut(&{{ received_type }}, &{{ framer_ref }}),
+        R: FnMut(&{{ owner }}Refusal<'_>),
     {
         self.driver.poll(deadline_us);
         let mut injected = 0;
         while let Some(frame) = self.driver.rx() {
-            let mut cursor = SceCursor::new(frame.data);
-            let decoded = match {{ events.framer_type }}::decode(&mut cursor) {
-                Ok(decoded) => decoded,
-                Err(error) => {
-                    refused(error);
-                    continue;
-                }
-            };
-{% for row in events.inbound_rows %}
-{% if row.when %}
-            // `<sce:inbound event="{{ row.event }}">` when it holds.
-            if {{ row.when }} {
-{% else %}
-            // `<sce:inbound event="{{ row.event }}">` for every frame.
-            {
-{% endif %}
-{% if row.decode %}
-                // Its value, decoded by its codec from the bytes after the
-                // framer's.
-                let mut body = cursor;
-                match {{ row.decode.codec_type }}::decode(&mut body{% for input in row.decode.inputs %}, {{ input }}{% endfor %}) {
-                    Ok(value) => {
-{{ received(owner, row, "value", "                        ") }}
-                    }
-                    Err(error) => refused(error),
-                }
-{% else %}
-{{ received(owner, row, "decoded", "                ") }}
-{% endif %}
-            }
-{% endfor %}
+            injected += deliver(frame.data, &mut inject, &mut refused);
         }
         injected
     }
+{% endif %}
 {% endif %}
 {% if events.outbound %}
 
@@ -214,6 +232,204 @@ impl<'v{{ frame_lifetime }}> {{ pascal_name }}Received<'v{{ frame_lifetime }}> {
 {% endfor %}
         }
     }
+}
+{% set refusal_header = events.framer_type ~ ("<'r>" if events.framer_borrowed else "") %}
+
+/// Where a frame this link received was refused (docs/adr/0111, D2): by a
+/// codec of the link, named after its alias, or by every row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum {{ pascal_name }}RefusalPath {
+    /// The framer `{{ events.framer_path.alias }}` refused the frame or its
+    /// header, or the frame is longer than the slot it is read into.
+    {{ events.framer_path.variant }},
+{% for path in events.row_paths %}
+    /// The codec `{{ path.alias }}` a row decodes its value by refused it.
+    {{ path.variant }},
+{% endfor %}
+    /// No row's `when` holds for the frame.
+    NoRow,
+}
+
+/// Why a frame, or a value a row decodes from it, raised no event
+/// (docs/adr/0111, D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum {{ pascal_name }}RefusalReason {
+    /// The codec's own refusal.
+    Codec(CodecError),
+    /// The frame's header states a length past the slot the instance reads
+    /// into, or the slot cannot hold a header (docs/adr/0111, amendment of
+    /// 2026-12-07).
+    Oversize,
+    /// No row's `when` holds for the frame.
+    Unmatched,
+}
+
+/// A frame, or a value of it, this link refused (docs/adr/0111, D2): where,
+/// why, how many of the frame's bytes the codec had read when it refused,
+/// and the framer's value where the framer read it, borrowed for the call
+/// only.
+#[derive(Debug, Clone, Copy)]
+pub struct {{ pascal_name }}Refusal<'r> {
+    /// The codec that refused, or every row.
+    pub path: {{ pascal_name }}RefusalPath,
+    /// Why.
+    pub reason: {{ pascal_name }}RefusalReason,
+    /// The bytes of the frame read when it was refused.
+    pub offset: usize,
+    /// The framer's value, where the framer read it.
+    pub header: Option<&'r {{ refusal_header }}>,
+    /// The refusal lost where the stream's frames start: nothing more of it
+    /// is read, and the instance is closed.
+    pub closes: bool,
+}
+{% if events.stream %}
+
+/// `<sce:framer ref="{{ events.framer_path.alias }}" length-field="{{ events.stream.field }}">`: where
+/// the framer's header states the length of its frame (docs/adr/0111,
+/// amendment of 2026-12-07).
+pub const FRAME_LENGTH: HeaderLength = HeaderLength {
+    header: {{ events.stream.header }},
+    offset: {{ events.stream.offset }},
+    width: {{ events.stream.width }},
+    big_endian: {{ "true" if events.stream.big_endian else "false" }},
+    counts: {{ "Counts::Frame" if events.stream.counts_frame else "Counts::Following" }},
+};
+
+{% if events.stream.framer_is_header %}
+/// The framer's judgment of a whole header: the framer is its header alone,
+/// so its decode of the header's bytes.
+fn header_ok(header: &[u8]) -> bool {
+    {{ events.framer_type }}::decode(&mut SceCursor::new(header)).is_ok()
+}
+{% else %}
+/// The framer's judgment of a whole header: none, since the framer reads past
+/// its header and judges the frame once the whole of it is read, when a
+/// refusal consumes that frame alone.
+fn header_ok(_header: &[u8]) -> bool {
+    true
+}
+{% endif %}
+
+/// Hand `refused` the refusal of `header`: a frame read past because its
+/// header states a length past the slot (`oversize`), the instance staying
+/// open; or a header refused, which loses where the stream's frames start and
+/// closes the instance. A slot that cannot hold a header is oversize too, and
+/// loses the stream.
+fn refuse_header<R>(header: &[u8], oversize: bool, refused: &mut R)
+where
+    R: FnMut(&{{ pascal_name }}Refusal<'_>),
+{
+{% if events.stream.framer_is_header %}
+    let decoded = {{ events.framer_type }}::decode(&mut SceCursor::new(header));
+    let reason = match &decoded {
+        _ if oversize || header.is_empty() => {{ pascal_name }}RefusalReason::Oversize,
+        Err(error) => {{ pascal_name }}RefusalReason::Codec(*error),
+        Ok(_) => {{ pascal_name }}RefusalReason::Codec(CodecError::LengthOutOfRange),
+    };
+    refused(&{{ pascal_name }}Refusal {
+        path: {{ pascal_name }}RefusalPath::{{ events.framer_path.variant }},
+        reason,
+        offset: header.len(),
+        header: decoded.as_ref().ok(),
+        closes: !oversize,
+    });
+{% else %}
+    let reason = if oversize || header.is_empty() {
+        {{ pascal_name }}RefusalReason::Oversize
+    } else {
+        {{ pascal_name }}RefusalReason::Codec(CodecError::LengthOutOfRange)
+    };
+    refused(&{{ pascal_name }}Refusal {
+        path: {{ pascal_name }}RefusalPath::{{ events.framer_path.variant }},
+        reason,
+        offset: header.len(),
+        header: None,
+        closes: !oversize,
+    });
+{% endif %}
+}
+{% endif %}
+
+/// Hand one whole frame to the rows (docs/adr/0111, D1 and D2): decode it with
+/// the framer, and hand `inject` the event of every `<sce:inbound>` row whose
+/// `when` holds for it, in document order, with the value the row carries and
+/// the frame. A row that names a codec decodes its value from the bytes after
+/// {% if events.stream %}the framer's header{% else %}the framer's{% endif %}, and a row that names a list injects its event once
+/// for each entry. A frame the framer refuses raises no event, a value a row's
+/// codec refuses raises no event of that row, and a frame no row holds for
+/// raises none: each is handed to `refused`, and the next frame is read.
+/// Answers how many events were injected.
+fn deliver<I, R>(frame: &[u8], inject: &mut I, refused: &mut R) -> usize
+where
+    I: FnMut(&{{ pascal_name }}Received<'_{% if events.received_borrowed %}, '_{% endif %}>, &{{ events.framer_type }}{% if events.framer_borrowed %}<'_>{% endif %}),
+    R: FnMut(&{{ pascal_name }}Refusal<'_>),
+{
+    let mut injected = 0;
+    let mut cursor = SceCursor::new(frame);
+    let decoded = match {{ events.framer_type }}::decode(&mut cursor) {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            refused(&{{ pascal_name }}Refusal {
+                path: {{ pascal_name }}RefusalPath::{{ events.framer_path.variant }},
+                reason: {{ pascal_name }}RefusalReason::Codec(error),
+                offset: frame.len() - cursor.remaining(),
+                header: None,
+                closes: false,
+            });
+            return injected;
+        }
+    };
+{% if not events.every_frame_holds %}
+    let mut held = false;
+{% endif %}
+{% for row in events.inbound_rows %}
+{% if row.when %}
+    // `<sce:inbound event="{{ row.event }}">` when it holds.
+    if {{ row.when }} {
+{% if not events.every_frame_holds %}
+        held = true;
+{% endif %}
+{% else %}
+    // `<sce:inbound event="{{ row.event }}">` for every frame.
+    {
+{% endif %}
+{% if row.decode %}
+        // Its value, decoded by its codec from the bytes after the
+        // {% if events.stream %}framer's header{% else %}framer's{% endif %}.
+{% if events.stream %}
+        let mut body = SceCursor::new(frame.get({{ events.stream.header }}..).unwrap_or_default());
+{% else %}
+        let mut body = cursor;
+{% endif %}
+        match {{ row.decode.codec_type }}::decode(&mut body{% for input in row.decode.inputs %}, {{ input }}{% endfor %}) {
+            Ok(value) => {
+{{ received(pascal_name, row, "value", "                ") }}
+            }
+            Err(error) => refused(&{{ pascal_name }}Refusal {
+                path: {{ pascal_name }}RefusalPath::{{ row.decode.path.variant }},
+                reason: {{ pascal_name }}RefusalReason::Codec(error),
+                offset: frame.len() - body.remaining(),
+                header: Some(&decoded),
+                closes: false,
+            }),
+        }
+{% else %}
+{{ received(pascal_name, row, "decoded", "        ") }}
+{% endif %}
+    }
+{% endfor %}
+{% if not events.every_frame_holds %}
+    if !held {
+        refused(&{{ pascal_name }}Refusal {
+            path: {{ pascal_name }}RefusalPath::NoRow,
+            reason: {{ pascal_name }}RefusalReason::Unmatched,
+            offset: frame.len() - cursor.remaining(),
+            header: Some(&decoded),
+            closes: false,
+        });
+    }
+{% endif %}
+    injected
 }
 {% endif %}
 {% if events and events.outbound %}
@@ -399,6 +615,11 @@ impl<'p, St: {{ pool.rust_module }}::SlotStore> TxLend for {{ pascal_name }}Lend
 {% endif %}
 pub struct {{ pascal_name }}<T: LinkTx<W>, W: LinkTxWorld + Link> {
     driver: Driver<T, W>,
+{% if events and events.stream %}
+    /// The reader of the stream's frames: how much of the frame being read
+    /// the slot holds, and whether the stream lost where its frames start.
+    deframe: Deframe,
+{% endif %}
 }
 
 impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}<T, W> {
@@ -406,7 +627,12 @@ impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}<T, W> {
     /// OS-native I/O primitive (`tokio_udp` / `lwip_udp` / …);
     /// SCE-side code only sees the trait surface.
     pub fn new(driver: Driver<T, W>) -> Self {
-        Self { driver }
+        Self {
+            driver,
+{% if events and events.stream %}
+            deframe: Deframe::new(),
+{% endif %}
+        }
     }
 
     /// Pull the next RX frame from the driver. Returns `None` when
@@ -499,6 +725,11 @@ impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}<T, W> {
 // SCE-EMIT: kind=link.listener.established-session
 pub struct {{ pascal_name }}EstablishedSession<T: LinkTx<W>, W: LinkTxWorld + Link> {
     driver: Driver<T, W>,
+{% if events and events.stream %}
+    /// The reader of the stream's frames: how much of the frame being read
+    /// the slot holds, and whether the stream lost where its frames start.
+    deframe: Deframe,
+{% endif %}
 }
 
 impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}EstablishedSession<T, W> {
@@ -508,7 +739,12 @@ impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}EstablishedSession<T,
     /// out of `Accepting.*` (RFC §synth-5-C); that dispatch
     /// is a runtime concern, NOT part of the listener-link codegen surface.
     pub fn new(driver: Driver<T, W>) -> Self {
-        Self { driver }
+        Self {
+            driver,
+{% if events and events.stream %}
+            deframe: Deframe::new(),
+{% endif %}
+        }
     }
 
     /// Pull the next RX frame from the driver. Same contract as the

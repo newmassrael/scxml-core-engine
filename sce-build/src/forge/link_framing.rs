@@ -49,6 +49,11 @@ pub struct FrameLength {
     pub big_endian: bool,
     /// What its value counts.
     pub counts: LengthCounts,
+    /// The framer is its header alone, so its decode of the header's bytes is
+    /// its judgment of the header. A framer that reads past its header (a
+    /// payload its length field bounds) holds no value until the whole frame
+    /// is read, and judges the frame then.
+    pub framer_is_header: bool,
 }
 
 /// The frame length the framer `codec` states by its field `length`, or why it
@@ -121,6 +126,7 @@ pub fn frame_length(codec: &CodecModel, length: &FramerLength) -> Result<FrameLe
         width: bits / 8,
         big_endian,
         counts: length.counts,
+        framer_is_header: placed.len() == codec.fields.len(),
     })
 }
 

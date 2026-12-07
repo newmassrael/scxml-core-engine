@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A stream link whose framer is its header alone and whose length counts the
+  whole frame, as an IPv4 total length does (docs/adr/0111, amendment of
+  2026-12-07): link_events_frame.scxml's three bytes, the message id and a
+  little-endian length that counts those three bytes and the payload after
+  them. The framer's decode of a header judges it; a length below the
+  header's three bytes is a header refused, which loses where frames start
+  and closes the instance. A frame whose length is past the slot the instance
+  reads into is read past and refused as oversize, with the framer's value of
+  its header, and the frames after it are read as any other.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_counted" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="link_events_frame" length-field="payload_len" length-counts="frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:events>
+    <sce:inbound event="counted.frame"/>
+  </sce:events>
+</scxml>

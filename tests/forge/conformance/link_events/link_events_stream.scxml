@@ -8,9 +8,12 @@
   of its own. A frame of payload type 1 is a keepalive, carrying the framer's
   own value; one of payload type 2 carries a message, whose payload
   stream_header_message.scxml decodes. A frame of any other type matches no
-  row. Each is read whole, and a frame a row's codec refuses, or that matches
-  no row, is consumed and the next is read; a header whose length is past the
-  payload's bound loses where frames start, and the instance is closed.
+  row. Each is read whole, and a frame the framer or a row's codec refuses, or
+  that matches no row, is consumed and the next is read. A frame whose header
+  states a length past the slot the instance reads into is read past and
+  refused as oversize, and the frames after it are read as any other. The
+  framer reads its payload too, so it judges a frame once the whole of it is
+  read, and no header alone loses where frames start.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"

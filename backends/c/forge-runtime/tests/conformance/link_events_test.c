@@ -21,9 +21,11 @@
 #include <string.h>
 
 #include "link_events_batching_over.h"
+#include "link_events_counted.h"
 #include "link_events_direct.h"
 #include "link_events_pooled.h"
 #include "link_events_session.h"
+#include "link_events_stream.h"
 #include "seams/link_lend_loopback.h"
 
 /* The seam link_lend's world calls, over the runtime's adapter to a stack. */
@@ -131,8 +133,13 @@ static void heard_direct(void *ctx, const link_events_direct_received_t *receive
     ++heard->count;
 }
 
-static void refused(void *ctx, sce_forge_codec_status_t status) {
-    (void)status;
+static void refused_pooled(void *ctx, const link_events_pooled_refusal_t *refusal) {
+    (void)refusal;
+    ++((heard_t *)ctx)->refused;
+}
+
+static void refused_direct(void *ctx, const link_events_direct_refusal_t *refusal) {
+    (void)refusal;
     ++((heard_t *)ctx)->refused;
 }
 
@@ -154,7 +161,7 @@ static void a_pump_injects_every_row_that_holds(void) {
     wire_push(&wire, short_frame, sizeof short_frame);
     link_events_pooled_link_init(&link, loopback_on(&wire));
 
-    injected = link_events_pooled_link_pump(&link, 250, heard_pooled, refused, &heard);
+    injected = link_events_pooled_link_pump(&link, 250, heard_pooled, refused_pooled, &heard);
 
     CHECK(wire.last_deadline == 250, "the pump gives the driver its tick");
     CHECK(injected == 3 && heard.count == 3, "two rows hold for the hello, one for the other frame");
@@ -207,7 +214,7 @@ static void a_send_through_the_pool_is_the_frame_the_next_pump_reads(void) {
     CHECK(link_events_tx_pool_free_count() == LINK_EVENTS_TX_POOL_SLOT_COUNT,
           "every slot is returned once the driver has copied its bytes");
 
-    injected = link_events_pooled_link_pump(&link, 0, heard_pooled, refused, &heard);
+    injected = link_events_pooled_link_pump(&link, 0, heard_pooled, refused_pooled, &heard);
     CHECK(injected == 2 && heard.count == 2, "the hello read back raises both rows");
     CHECK(heard.msg_ids[0] == 2 && heard.lengths[0] == 0x0102, "the hello sent is the hello read back");
     CHECK(heard.refused == 1, "the two-byte query is no frame of the framer");
@@ -233,7 +240,7 @@ static void a_send_without_a_pool_encodes_into_a_buffer(void) {
     CHECK(result.codec_status == SCE_FORGE_CODEC_OK && result.link_status == SCE_FORGE_LINK_OK,
           "the framer's three bytes fit the buffer");
     CHECK(sent_is(&wire, 0, hello_bytes, sizeof hello_bytes), "the hello is sent as encoded");
-    CHECK(link_events_direct_link_pump(&link, 0, heard_direct, refused, &heard) == 1,
+    CHECK(link_events_direct_link_pump(&link, 0, heard_direct, refused_direct, &heard) == 1,
           "the one guarded row raises the hello");
     CHECK(heard.events[0] == LINK_EVENTS_DIRECT_INBOUND_SCOUT_HELLO_RECEIVED && heard.lengths[0] == 7,
           "the hello sent is the hello read back");
@@ -274,8 +281,8 @@ static void heard_session(void *ctx, const link_events_session_received_t *recei
     ++heard->count;
 }
 
-static void session_refused(void *ctx, sce_forge_codec_status_t status) {
-    (void)status;
+static void session_refused(void *ctx, const link_events_session_refusal_t *refusal) {
+    (void)refusal;
     ++((session_heard_t *)ctx)->refused;
 }
 
@@ -322,6 +329,234 @@ static void a_row_decodes_its_value_behind_the_framer_and_each_entry_of_its_list
     CHECK(heard.events[7] == LINK_EVENTS_SESSION_INBOUND_SESSION_FRAME && heard.msg_ids[7] == 0x03,
           "the frame row still holds for the short list");
     CHECK(heard.refused == 1, "the short list is refused by its codec alone");
+}
+
+/* ── A stream its framer's header frames (docs/adr/0111, amendment of
+ * 2026-12-07) ─────────────────────────────────────────────────────────── */
+
+/* A driver whose receive side hands the bytes of one stream in pieces of
+ * `piece` bytes, which split frames and headers where they fall. */
+typedef struct {
+    const uint8_t *bytes;
+    size_t len;
+    size_t at;
+    size_t piece;
+} stream_t;
+
+static bool stream_rx(void *self, sce_forge_link_rx_frame_t *out) {
+    stream_t *stream = (stream_t *)self;
+    size_t left;
+    if (stream->at >= stream->len) {
+        return false;
+    }
+    left = stream->len - stream->at;
+    out->data = stream->bytes + stream->at;
+    out->len = left < stream->piece ? left : stream->piece;
+    stream->at += out->len;
+    return true;
+}
+
+static sce_forge_link_status_t stream_tx(void *self, sce_forge_link_tx_frame_t frame) {
+    (void)self;
+    (void)frame;
+    return SCE_FORGE_LINK_OK;
+}
+
+static void stream_poll(void *self, uint32_t deadline_us) {
+    (void)self;
+    (void)deadline_us;
+}
+
+static const sce_forge_link_ops_t STREAM_OPS = {stream_rx, stream_tx, stream_poll};
+
+static sce_forge_link_t stream_on(stream_t *stream) {
+    sce_forge_link_t driver;
+    driver.ops = &STREAM_OPS;
+    driver.self = stream;
+    return driver;
+}
+
+/* What a pump of a stream link read, in the order it read it: each event, or
+ * each refusal with its path, reason, codec status, the framer's value of its
+ * header where it read it (`header` -1 otherwise) and whether it closes. */
+#define STREAM_HEARD 8
+
+typedef struct {
+    char kinds[STREAM_HEARD]; /* 'e' an event, 'r' a refusal */
+    int values[STREAM_HEARD]; /* an event's value; a refusal's header */
+    int paths[STREAM_HEARD];
+    int reasons[STREAM_HEARD];
+    sce_forge_codec_status_t statuses[STREAM_HEARD];
+    bool closes[STREAM_HEARD];
+    size_t count;
+} stream_heard_t;
+
+static size_t stream_heard_next(stream_heard_t *heard) {
+    return heard->count < STREAM_HEARD ? heard->count++ : STREAM_HEARD - 1u;
+}
+
+static void heard_stream(void *ctx, const link_events_stream_received_t *received,
+                         const stream_header_frame_t *decoded) {
+    stream_heard_t *heard = (stream_heard_t *)ctx;
+    size_t at = stream_heard_next(heard);
+    (void)decoded;
+    heard->kinds[at] = 'e';
+    heard->values[at] = received->event == LINK_EVENTS_STREAM_INBOUND_STREAM_MESSAGE
+                            ? (int)received->value.ev_stream_message->address
+                            : -2;
+}
+
+static void refused_stream(void *ctx, const link_events_stream_refusal_t *refusal) {
+    stream_heard_t *heard = (stream_heard_t *)ctx;
+    size_t at = stream_heard_next(heard);
+    heard->kinds[at] = 'r';
+    heard->values[at] = refusal->header != NULL ? (int)refusal->header->payload_type : -1;
+    heard->paths[at] = (int)refusal->path;
+    heard->reasons[at] = (int)refusal->reason;
+    heard->statuses[at] = refusal->status;
+    heard->closes[at] = refusal->closes;
+}
+
+/* A frame of the consumer's protocol into `out`: version, its inverse, the
+ * type, the length of the payload after the header, big-endian, and `len`
+ * bytes of `fill`. Returns its length. */
+static size_t header_frame(uint8_t *out, uint16_t payload_type, uint8_t fill, size_t len) {
+    out[0] = 0x5A;
+    out[1] = 0xA5;
+    out[2] = (uint8_t)(payload_type >> 8);
+    out[3] = (uint8_t)payload_type;
+    out[4] = (uint8_t)(len >> 24);
+    out[5] = (uint8_t)(len >> 16);
+    out[6] = (uint8_t)(len >> 8);
+    out[7] = (uint8_t)len;
+    memset(out + 8, fill, len);
+    return 8u + len;
+}
+
+/* A stream its framer's header frames is read by the length the header
+ * states, in whatever pieces it comes. A frame whose header states a length
+ * past the slot is read past without being stored and refused as oversize,
+ * and the frames after it decode as any other; a frame no row holds for and a
+ * value a row's codec refuses are each consumed whole. The consumer's framer
+ * reads its payload too, so no header alone is refused. */
+static void a_stream_is_read_by_the_length_its_framer_s_header_states(void) {
+    static const uint8_t message[] = {0x01, 0x23, 0xAA, 0xBB, 0xCC, 0xDD};
+    uint8_t bytes[128];
+    size_t len = 0;
+    stream_t stream;
+    link_events_stream_link_t link;
+    stream_heard_t heard;
+    uint8_t slot[32];
+    size_t injected;
+    len += header_frame(bytes + len, 1, 0, 0);
+    len += header_frame(bytes + len, 2, 0, sizeof message);
+    memcpy(bytes + len - sizeof message, message, sizeof message);
+    len += header_frame(bytes + len, 2, 0x77, 40); /* past the 32-byte slot */
+    len += header_frame(bytes + len, 3, 0xEE, 1);  /* a type no row reads */
+    len += header_frame(bytes + len, 2, 0x01, 1);  /* too short for its address */
+    len += header_frame(bytes + len, 1, 0, 0);
+    memset(&heard, 0, sizeof heard);
+    stream.bytes = bytes;
+    stream.len = len;
+    stream.at = 0;
+    stream.piece = 5;
+    link_events_stream_link_init(&link, stream_on(&stream));
+
+    injected = link_events_stream_link_pump(&link, slot, sizeof slot, 0, heard_stream, refused_stream, &heard);
+
+    CHECK(injected == 3 && heard.count == 6, "three events and three refusals, in the stream's order");
+    CHECK(heard.kinds[0] == 'e' && heard.values[0] == -2, "the keepalive first");
+    CHECK(heard.kinds[1] == 'e' && heard.values[1] == 0x0123, "the message, decoded behind the header");
+    CHECK(heard.kinds[2] == 'r' && heard.paths[2] == LINK_EVENTS_STREAM_REFUSAL_PATH_STREAM_HEADER_FRAME &&
+              heard.reasons[2] == LINK_EVENTS_STREAM_REFUSAL_REASON_OVERSIZE && heard.values[2] == -1 &&
+              !heard.closes[2],
+          "the oversize frame is read past, and the instance stays open");
+    CHECK(heard.kinds[3] == 'r' && heard.paths[3] == LINK_EVENTS_STREAM_REFUSAL_PATH_NO_ROW &&
+              heard.reasons[3] == LINK_EVENTS_STREAM_REFUSAL_REASON_UNMATCHED && heard.values[3] == 3 &&
+              !heard.closes[3],
+          "a type no row reads is consumed whole");
+    CHECK(heard.kinds[4] == 'r' && heard.paths[4] == LINK_EVENTS_STREAM_REFUSAL_PATH_STREAM_HEADER_MESSAGE &&
+              heard.reasons[4] == LINK_EVENTS_STREAM_REFUSAL_REASON_CODEC &&
+              heard.statuses[4] == SCE_FORGE_CODEC_NEED_MORE_BYTES && heard.values[4] == 2 && !heard.closes[4],
+          "a message its codec refuses is consumed whole");
+    CHECK(heard.kinds[5] == 'e' && heard.values[5] == -2, "the keepalive after them is read as any other");
+    CHECK(!link_events_stream_link_is_lost(&link), "no refusal here loses the stream");
+}
+
+static void heard_counted(void *ctx, const link_events_counted_received_t *received,
+                          const link_events_frame_t *decoded) {
+    stream_heard_t *heard = (stream_heard_t *)ctx;
+    size_t at = stream_heard_next(heard);
+    (void)decoded;
+    heard->kinds[at] = 'e';
+    heard->values[at] = (int)received->value.ev_counted_frame->msg_id;
+}
+
+static void refused_counted(void *ctx, const link_events_counted_refusal_t *refusal) {
+    stream_heard_t *heard = (stream_heard_t *)ctx;
+    size_t at = stream_heard_next(heard);
+    heard->kinds[at] = 'r';
+    heard->values[at] = refusal->header != NULL ? (int)refusal->header->msg_id : -1;
+    heard->paths[at] = (int)refusal->path;
+    heard->reasons[at] = (int)refusal->reason;
+    heard->statuses[at] = refusal->status;
+    heard->closes[at] = refusal->closes;
+}
+
+/* A framer that is its header alone judges each header, and a length that
+ * counts the whole frame and is shorter than the header is a header refused:
+ * its refusal carries the framer's value and closes the instance, and nothing
+ * after it is read. An oversize frame's refusal carries the framer's value of
+ * its header. */
+static void a_header_refused_loses_the_stream_and_closes_the_instance(void) {
+    uint8_t bytes[64];
+    size_t len = 0;
+    stream_t stream;
+    link_events_counted_link_t link;
+    stream_heard_t heard;
+    uint8_t slot[16];
+    size_t injected;
+    static const uint8_t first[] = {0x07, 5, 0, 0xAA, 0xBB};
+    static const uint8_t oversize[] = {0x09, 40, 0}; /* forty bytes, past the slot */
+    static const uint8_t bare[] = {0x0A, 3, 0};      /* a frame of its header alone */
+    static const uint8_t short_length[] = {0x08, 2, 0};
+    static const uint8_t never[] = {0x0B, 3, 0};
+    memcpy(bytes + len, first, sizeof first);
+    len += sizeof first;
+    memcpy(bytes + len, oversize, sizeof oversize);
+    len += sizeof oversize;
+    memset(bytes + len, 0x55, 37);
+    len += 37;
+    memcpy(bytes + len, bare, sizeof bare);
+    len += sizeof bare;
+    memcpy(bytes + len, short_length, sizeof short_length);
+    len += sizeof short_length;
+    memcpy(bytes + len, never, sizeof never);
+    len += sizeof never;
+    memset(&heard, 0, sizeof heard);
+    stream.bytes = bytes;
+    stream.len = len;
+    stream.at = 0;
+    stream.piece = 4;
+    link_events_counted_link_init(&link, stream_on(&stream));
+
+    injected = link_events_counted_link_pump(&link, slot, sizeof slot, 0, heard_counted, refused_counted, &heard);
+
+    CHECK(injected == 2 && heard.count == 4, "two frames and two refusals");
+    CHECK(heard.kinds[0] == 'e' && heard.values[0] == 0x07, "the first frame");
+    CHECK(heard.kinds[1] == 'r' && heard.paths[1] == LINK_EVENTS_COUNTED_REFUSAL_PATH_LINK_EVENTS_FRAME &&
+              heard.reasons[1] == LINK_EVENTS_COUNTED_REFUSAL_REASON_OVERSIZE && heard.values[1] == 0x09 &&
+              !heard.closes[1],
+          "the oversize frame is read past, its header's value carried");
+    CHECK(heard.kinds[2] == 'e' && heard.values[2] == 0x0A, "a frame of its header alone after it");
+    CHECK(heard.kinds[3] == 'r' && heard.paths[3] == LINK_EVENTS_COUNTED_REFUSAL_PATH_LINK_EVENTS_FRAME &&
+              heard.reasons[3] == LINK_EVENTS_COUNTED_REFUSAL_REASON_CODEC &&
+              heard.statuses[3] == SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE && heard.values[3] == 0x08 && heard.closes[3],
+          "a length shorter than the header is a header refused, which closes the instance");
+    CHECK(link_events_counted_link_is_lost(&link), "the refused header lost the stream");
+    CHECK(link_events_counted_link_pump(&link, slot, sizeof slot, 0, heard_counted, refused_counted, &heard) == 0 &&
+              heard.count == 4,
+          "a lost stream reads nothing more");
 }
 
 /* ── A batching link (docs/adr/0111, D3 and D4) ───────────────────────── */
@@ -559,6 +794,8 @@ int main(void) {
     a_send_through_the_pool_is_the_frame_the_next_pump_reads();
     a_send_without_a_pool_encodes_into_a_buffer();
     a_row_decodes_its_value_behind_the_framer_and_each_entry_of_its_list_is_an_event();
+    a_stream_is_read_by_the_length_its_framer_s_header_states();
+    a_header_refused_loses_the_stream_and_closes_the_instance();
     a_batching_instance_sends_its_batches_and_ends_by_the_host_s_close();
     a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_idle();
     if (failures != 0) {

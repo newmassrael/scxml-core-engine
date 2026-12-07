@@ -107,12 +107,15 @@ fn the_consumer_s_framer_states_its_frame_length_in_its_header() {
             width: 4,
             big_endian: true,
             counts: LengthCounts::Following,
+            framer_is_header: false,
         }
     );
 }
 
 /// A framer of a header alone states its frame's length by a field of it, in
-/// the document's byte order.
+/// the document's byte order, and is its header: its decode of the header's
+/// bytes judges the header. Red if `framer_is_header` counts a field past the
+/// header, or none.
 #[test]
 fn a_header_only_framer_states_its_length_by_a_field_of_it() {
     let frame = frame_length(
@@ -124,6 +127,7 @@ fn a_header_only_framer_states_its_length_by_a_field_of_it() {
     assert_eq!(frame.offset, 1);
     assert_eq!(frame.width, 2);
     assert!(!frame.big_endian, "the document's order is little-endian");
+    assert!(frame.framer_is_header, "every field is the header's");
 }
 
 /// A field the header does not place states no length: the payload follows a
@@ -284,4 +288,82 @@ fn a_headroom_is_refused_under_codec_framing() {
             .expect_err("the link is refused"),
     );
     assert!(why.contains("keeps no headroom"), "{why}");
+}
+
+/// The one file of the committed link for `language`.
+fn stream_link(language: Language) -> String {
+    let generated = generate_link(&[], language)
+        .unwrap_or_else(|refused| panic!("the stream link generates for {language:?}: {refused}"));
+    let [(_, code)] = generated.files.as_slice() else {
+        panic!("a link with no transmit pool writes one file");
+    };
+    code.clone()
+}
+
+fn assert_has(code: &str, needle: &str) {
+    assert!(
+        code.contains(needle),
+        "expected `{needle}` in the generated link; full source:\n{code}"
+    );
+}
+
+/// The Rust link reads the stream by the length its framer's header states:
+/// eight bytes, the length a big-endian four-byte field at byte 4, counting
+/// what follows the header; the framer reads past its header (its payload),
+/// so it judges a frame once the whole of it is read and no header alone; and
+/// a row decodes the bytes after the header, not after the framer's value.
+/// Red if `FRAME_LENGTH` or `header_ok` is written from another fact, or the
+/// row decodes behind the framer's cursor.
+#[test]
+fn the_rust_stream_link_reads_by_its_framer_s_header() {
+    let code = stream_link(Language::Rust);
+    assert_has(
+        &code,
+        "use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Read};",
+    );
+    assert_has(
+        &code,
+        "pub const FRAME_LENGTH: HeaderLength = HeaderLength {\n    header: 8,\n    offset: 4,\n    \
+         width: 4,\n    big_endian: true,\n    counts: Counts::Following,\n};",
+    );
+    assert_has(&code, "fn header_ok(_header: &[u8]) -> bool {\n    true\n}");
+    assert_has(&code, "slot: &mut [u8],");
+    assert_has(&code, "deframe: Deframe::new(),");
+    assert_has(
+        &code,
+        "let mut body = SceCursor::new(frame.get(8..).unwrap_or_default());",
+    );
+    assert_has(
+        &code,
+        "path: LinkEventsStreamRefusalPath::StreamHeaderMessage,",
+    );
+    assert_has(&code, "pub fn is_lost(&self) -> bool {");
+    // Both rows have a `when`, so a frame of another type is unmatched.
+    assert_has(&code, "path: LinkEventsStreamRefusalPath::NoRow,");
+}
+
+/// The C11 link reads the stream as the Rust one does.
+#[test]
+fn the_c11_stream_link_reads_by_its_framer_s_header() {
+    let code = stream_link(Language::C11);
+    assert_has(&code, "#include \"sce/forge/link_stream.h\"");
+    assert_has(
+        &code,
+        "    length.header = 8u;\n    length.offset = 4u;\n    length.width = 4u;",
+    );
+    assert_has(
+        &code,
+        "    length.big_endian = true;\n    length.counts = SCE_LINK_COUNTS_FOLLOWING;",
+    );
+    assert_has(&code, "    sce_link_deframe_t deframe;");
+    assert_has(&code, "sce_link_deframe_init(&self->deframe);");
+    assert_has(
+        &code,
+        "sce_forge_cursor_t body = sce_forge_cursor_init(data + 8u, len - 8u);",
+    );
+    assert_has(
+        &code,
+        "uint8_t *slot, size_t slot_len, uint32_t deadline_us,",
+    );
+    assert_has(&code, "LINK_EVENTS_STREAM_REFUSAL_PATH_NO_ROW,");
 }

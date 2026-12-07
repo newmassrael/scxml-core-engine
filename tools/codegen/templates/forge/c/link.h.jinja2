@@ -51,6 +51,9 @@
 #include "sce/forge/link.h"
 {% if events %}
 #include "sce/forge/codec.h"
+{% if events.stream %}
+#include "sce/forge/link_stream.h"
+{% endif %}
 {{ events.framer_include }}
 {% for line in events.includes %}
 {{ line }}
@@ -129,8 +132,50 @@ typedef struct {
 typedef void (*{{ snake_name }}_inject_fn)(void *ctx, const {{ snake_name }}_received_t *received,
     const {{ events.framer_type }} *decoded);
 
-/* Where the receive path hands a frame the framer refused. */
-typedef void (*{{ snake_name }}_refused_fn)(void *ctx, sce_forge_codec_status_t status);
+/* Where a frame this link received was refused (docs/adr/0111, D2): by a
+ * codec of the link, named after its alias, or by every row. */
+typedef enum {
+    /* The framer `{{ events.framer_path.alias }}` refused the frame or its
+     * header, or the frame is longer than the slot it is read into. */
+    {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }} = 0,
+{% for path in events.row_paths %}
+    /* The codec `{{ path.alias }}` a row decodes its value by refused it. */
+    {{ upper_name }}_REFUSAL_PATH_{{ path.constant }} = {{ loop.index }},
+{% endfor %}
+    /* No row's `when` holds for the frame. */
+    {{ upper_name }}_REFUSAL_PATH_NO_ROW = {{ events.row_paths | length + 1 }}
+} {{ snake_name }}_refusal_path_t;
+
+/* Why a frame, or a value a row decodes from it, raised no event
+ * (docs/adr/0111, D2). */
+typedef enum {
+    /* The codec's own refusal, `status`. */
+    {{ upper_name }}_REFUSAL_REASON_CODEC = 0,
+    /* The frame's header states a length past the slot the instance reads
+     * into, or the slot cannot hold a header (docs/adr/0111, amendment of
+     * 2026-12-07). */
+    {{ upper_name }}_REFUSAL_REASON_OVERSIZE = 1,
+    /* No row's `when` holds for the frame. */
+    {{ upper_name }}_REFUSAL_REASON_UNMATCHED = 2
+} {{ snake_name }}_refusal_reason_t;
+
+/* A frame, or a value of it, this link refused (docs/adr/0111, D2): where,
+ * why (`status` the codec's refusal, `SCE_FORGE_CODEC_OK` for any other
+ * reason), how many of the frame's bytes were read when it was refused, the
+ * framer's value where the framer read it (NULL otherwise), each valid for
+ * the call only, and whether the refusal lost where the stream's frames
+ * start, so that nothing more of it is read and the instance is closed. */
+typedef struct {
+    {{ snake_name }}_refusal_path_t path;
+    {{ snake_name }}_refusal_reason_t reason;
+    sce_forge_codec_status_t status;
+    size_t offset;
+    const {{ events.framer_type }} *header;
+    bool closes;
+} {{ snake_name }}_refusal_t;
+
+/* Where the receive path hands what it refused. */
+typedef void (*{{ snake_name }}_refused_fn)(void *ctx, const {{ snake_name }}_refusal_t *refusal);
 {% endif %}
 {% if events and events.outbound %}
 
@@ -154,18 +199,214 @@ typedef struct {
 {{ pad }}received.value.{{ row.member }} = &{{ value }};
 {{ pad }}inject(ctx, &received, &decoded);
 {{ pad }}++injected;{% endif %}{% endmacro %}
+{% if events and events.inbound_rows %}
+
+/* Hand `refused` the refusal of a frame or of a value of it. */
+static inline void {{ snake_name }}_refuse({{ snake_name }}_refused_fn refused, void *ctx,
+    {{ snake_name }}_refusal_path_t path, {{ snake_name }}_refusal_reason_t reason,
+    sce_forge_codec_status_t status, size_t offset, const {{ events.framer_type }} *header, bool closes) {
+    {{ snake_name }}_refusal_t refusal;
+    refusal.path = path;
+    refusal.reason = reason;
+    refusal.status = status;
+    refusal.offset = offset;
+    refusal.header = header;
+    refusal.closes = closes;
+    refused(ctx, &refusal);
+}
+
+/* Hand one whole frame, `len` bytes at `data`, to the rows (docs/adr/0111,
+ * D1 and D2): decode it with the framer, and call `inject` with the event of
+ * every `<sce:inbound>` row whose `when` holds for it, in document order, with
+ * the value the row carries. A row that names a codec decodes its value from
+ * the bytes after {% if events.stream %}the framer's header{% else %}the framer's{% endif %}, and a row that names a list
+ * injects its event once for each entry. A frame the framer refuses raises
+ * no event, a value a row's codec refuses raises no event of that row, and a
+ * frame no row holds for raises none: each is handed to `refused`. Returns
+ * how many events were injected. */
+static inline size_t {{ snake_name }}_deliver(const uint8_t *data, size_t len,
+    {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
+    size_t injected = 0;
+{% if not events.every_frame_holds %}
+    bool held = false;
+{% endif %}
+    sce_forge_cursor_t cursor = sce_forge_cursor_init(data, len);
+    {{ events.framer_type }} decoded;
+    sce_forge_codec_status_t status = {{ events.framer_prefix }}_decode(&cursor, &decoded);
+    if (status != SCE_FORGE_CODEC_OK) {
+        {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+            {{ upper_name }}_REFUSAL_REASON_CODEC, status, cursor.pos, NULL, false);
+        return injected;
+    }
+{% for row in events.inbound_rows %}
+{% if row.when %}
+    /* `<sce:inbound event="{{ row.event }}">` when it holds. */
+    if ({{ row.when }}) {
+{% else %}
+    /* `<sce:inbound event="{{ row.event }}">` for every frame. */
+    {
+{% endif %}
+        {{ snake_name }}_received_t received;
+{% if row.when and not events.every_frame_holds %}
+        held = true;
+{% endif %}
+        received.event = {{ upper_name }}_INBOUND_{{ row.constant }};
+{% if row.decode %}
+        /* Its value, decoded by its codec from the bytes after the
+         * {% if events.stream %}framer's header{% else %}framer's{% endif %}. */
+{% if events.stream %}
+        sce_forge_cursor_t body = sce_forge_cursor_init(data + {{ events.stream.header }}u, len - {{ events.stream.header }}u);
+        size_t behind = {{ events.stream.header }}u;
+{% else %}
+        sce_forge_cursor_t body = cursor;
+        size_t behind = 0u;
+{% endif %}
+        {{ row.decode.codec_type }} value;
+        sce_forge_codec_status_t row_status = {{ row.decode.codec_prefix }}_decode(&body, &value{% for input in row.decode.inputs %}, {{ input }}{% endfor %});
+        if (row_status != SCE_FORGE_CODEC_OK) {
+            {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ row.decode.path.constant }},
+                {{ upper_name }}_REFUSAL_REASON_CODEC, row_status, behind + body.pos, &decoded, false);
+        } else {
+{{ received(row, "value", "            ") }}
+        }
+{% else %}
+{{ received(row, "decoded", "        ") }}
+{% endif %}
+    }
+{% endfor %}
+{% if not events.every_frame_holds %}
+    if (!held) {
+        {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_NO_ROW,
+            {{ upper_name }}_REFUSAL_REASON_UNMATCHED, SCE_FORGE_CODEC_OK, cursor.pos, &decoded, false);
+    }
+{% endif %}
+    return injected;
+}
+{% if events.stream %}
+
+/* `<sce:framer ref="{{ events.framer_path.alias }}" length-field="{{ events.stream.field }}">`: where the
+ * framer's header states the length of its frame (docs/adr/0111, amendment
+ * of 2026-12-07). */
+static inline sce_link_header_length_t {{ snake_name }}_frame_length(void) {
+    sce_link_header_length_t length;
+    length.header = {{ events.stream.header }}u;
+    length.offset = {{ events.stream.offset }}u;
+    length.width = {{ events.stream.width }}u;
+    length.big_endian = {{ "true" if events.stream.big_endian else "false" }};
+    length.counts = {{ "SCE_LINK_COUNTS_FRAME" if events.stream.counts_frame else "SCE_LINK_COUNTS_FOLLOWING" }};
+    return length;
+}
+
+/* The framer's judgment of a whole header: {% if events.stream.framer_is_header %}the framer is its header alone,
+ * so its decode of the header's bytes{% else %}none, since the framer reads
+ * past its header and judges the frame once the whole of it is read, when a
+ * refusal consumes that frame alone{% endif %}. */
+static inline bool {{ snake_name }}_header_ok(void *ctx, const uint8_t *header, size_t len) {
+{% if events.stream.framer_is_header %}
+    {{ events.framer_type }} decoded;
+    sce_forge_cursor_t cursor = sce_forge_cursor_init(header, len);
+    (void)ctx;
+    return {{ events.framer_prefix }}_decode(&cursor, &decoded) == SCE_FORGE_CODEC_OK;
+{% else %}
+    (void)ctx;
+    (void)header;
+    (void)len;
+    return true;
+{% endif %}
+}
+
+/* What one pump of a stream hands each frame it reads. */
+typedef struct {
+    {{ snake_name }}_inject_fn inject;
+    {{ snake_name }}_refused_fn refused;
+    void *ctx;
+    size_t injected;
+} {{ snake_name }}_reading_t;
+
+/* A frame the stream's reader ended: a whole one goes to the rows; one whose
+ * header states a length past the slot was read past, and is refused as
+ * oversize with the instance staying open; a header refused loses where the
+ * stream's frames start, and its refusal closes the instance. A slot that
+ * cannot hold a header is oversize too, and loses the stream. */
+static inline void {{ snake_name }}_read(void *ctx, const sce_link_read_t *read) {
+    {{ snake_name }}_reading_t *reading = ({{ snake_name }}_reading_t *)ctx;
+    bool oversize = read->kind == SCE_LINK_READ_OVERSIZE;
+    {{ snake_name }}_refusal_reason_t reason =
+        (oversize || read->len == 0u) ? {{ upper_name }}_REFUSAL_REASON_OVERSIZE : {{ upper_name }}_REFUSAL_REASON_CODEC;
+    sce_forge_codec_status_t status = SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;
+    const {{ events.framer_type }} *header = NULL;
+{% if events.stream.framer_is_header %}
+    {{ events.framer_type }} decoded;
+    sce_forge_cursor_t cursor;
+{% endif %}
+    if (read->kind == SCE_LINK_READ_FRAME) {
+        reading->injected += {{ snake_name }}_deliver(read->bytes, read->len, reading->inject, reading->refused, reading->ctx);
+        return;
+    }
+{% if events.stream.framer_is_header %}
+    cursor = sce_forge_cursor_init(read->bytes, read->len);
+    status = {{ events.framer_prefix }}_decode(&cursor, &decoded);
+    if (status == SCE_FORGE_CODEC_OK) {
+        header = &decoded;
+        status = SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;
+    }
+{% endif %}
+    if (reason == {{ upper_name }}_REFUSAL_REASON_OVERSIZE) {
+        status = SCE_FORGE_CODEC_OK;
+    }
+    {{ snake_name }}_refuse(reading->refused, reading->ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }}, reason,
+        status, read->len, header, !oversize);
+}
+{% endif %}
+{% endif %}
 {% macro event_paths(self_type, prefix, events, snake_name, upper_name) %}
 {% if events.inbound_rows %}
+{% if events.stream %}
+
+/* The receive path of a stream its framer's header frames (docs/adr/0111,
+ * amendment of 2026-12-07): give the driver its tick of `deadline_us`, then
+ * read what the stream holds into `slot`, `slot_len` bytes of room the
+ * instance receives into, the most a frame holds. A frame is the framer's
+ * header and the bytes its field `{{ events.stream.field }}` states, and each
+ * whole one is handed to the rows as a datagram is (`{{ snake_name }}_deliver`).
+ * A frame whose header states a length past the slot is read past without
+ * being stored and refused as oversize, and the frames after it are read as
+ * any other. A header refused loses where frames start: its refusal says the
+ * instance closes, nothing more of the stream is read, and
+ * `{{ prefix }}_is_lost` answers true. Returns how many events were injected. */
+static inline size_t {{ prefix }}_pump(
+    {{ self_type }} *self, uint8_t *slot, size_t slot_len, uint32_t deadline_us,
+    {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
+    {{ snake_name }}_reading_t reading;
+    sce_link_header_length_t length = {{ snake_name }}_frame_length();
+    sce_forge_link_rx_frame_t piece;
+    reading.inject = inject;
+    reading.refused = refused;
+    reading.ctx = ctx;
+    reading.injected = 0;
+    self->driver.ops->poll(self->driver.self, deadline_us);
+    while (!self->deframe.lost && self->driver.ops->rx(self->driver.self, &piece)) {
+        sce_link_deframe_feed(&self->deframe, &length, slot, slot_len, piece.data, piece.len,
+            {{ snake_name }}_header_ok, {{ snake_name }}_read, &reading);
+    }
+    return reading.injected;
+}
+
+/* The stream lost where its frames start, at a header refused: nothing more
+ * of it is read, and the instance is closed. */
+static inline bool {{ prefix }}_is_lost(const {{ self_type }} *self) {
+    return self->deframe.lost;
+}
+{% else %}
 
 /* The receive path (RFC §synth-5-C): give the driver its tick of
- * `deadline_us`, then read every frame it has, decode each with the framer,
- * and call `inject` with the event of every `<sce:inbound>` row whose `when`
- * holds for the decoded frame, in document order, with the value the row
- * carries. A row that names a codec decodes its value from the bytes after
- * the framer's, and a row that names a list injects its event once for each
- * entry (docs/adr/0111, D1). A frame the framer refuses raises no event and
- * is handed to `refused`, and so is a value a row's codec refuses, which
- * raises no event of that row. Returns how many events were injected. */
+ * `deadline_us`, then hand every frame it has to the rows
+ * (`{{ snake_name }}_deliver`): each is decoded with the framer, and `inject`
+ * is called with the event of every `<sce:inbound>` row whose `when` holds
+ * for it, in document order, with the value the row carries. What is
+ * refused, by the framer, by a row's codec or by every row's `when`, is
+ * handed to `refused` (docs/adr/0111, D2). Returns how many events were
+ * injected. */
 static inline size_t {{ prefix }}_pump(
     {{ self_type }} *self, uint32_t deadline_us,
     {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
@@ -173,42 +414,11 @@ static inline size_t {{ prefix }}_pump(
     sce_forge_link_rx_frame_t frame;
     self->driver.ops->poll(self->driver.self, deadline_us);
     while (self->driver.ops->rx(self->driver.self, &frame)) {
-        sce_forge_cursor_t cursor = sce_forge_cursor_init(frame.data, frame.len);
-        {{ events.framer_type }} decoded;
-        sce_forge_codec_status_t status = {{ events.framer_prefix }}_decode(&cursor, &decoded);
-        if (status != SCE_FORGE_CODEC_OK) {
-            refused(ctx, status);
-            continue;
-        }
-{% for row in events.inbound_rows %}
-{% if row.when %}
-        /* `<sce:inbound event="{{ row.event }}">` when it holds. */
-        if ({{ row.when }}) {
-{% else %}
-        /* `<sce:inbound event="{{ row.event }}">` for every frame. */
-        {
-{% endif %}
-            {{ snake_name }}_received_t received;
-            received.event = {{ upper_name }}_INBOUND_{{ row.constant }};
-{% if row.decode %}
-            /* Its value, decoded by its codec from the bytes after the
-             * framer's. */
-            sce_forge_cursor_t body = cursor;
-            {{ row.decode.codec_type }} value;
-            sce_forge_codec_status_t row_status = {{ row.decode.codec_prefix }}_decode(&body, &value{% for input in row.decode.inputs %}, {{ input }}{% endfor %});
-            if (row_status != SCE_FORGE_CODEC_OK) {
-                refused(ctx, row_status);
-            } else {
-{{ received(row, "value", "                ") }}
-            }
-{% else %}
-{{ received(row, "decoded", "            ") }}
-{% endif %}
-        }
-{% endfor %}
+        injected += {{ snake_name }}_deliver(frame.data, frame.len, inject, refused, ctx);
     }
     return injected;
 }
+{% endif %}
 {% endif %}
 {% for row in events.outbound %}
 
@@ -277,6 +487,11 @@ static inline {{ snake_name }}_send_result_t {{ prefix }}_send_{{ row.snake }}(
 {% endif %}
 typedef struct {
     sce_forge_link_t driver;
+{% if events and events.stream %}
+    /* The reader of the stream's frames: how much of the frame being read
+     * the slot holds, and whether the stream lost where its frames start. */
+    sce_link_deframe_t deframe;
+{% endif %}
 } {{ snake_name }}_link_t;
 
 /* Build the link wrapper from a driver handle. The driver owns the
@@ -285,6 +500,9 @@ typedef struct {
 static inline void {{ snake_name }}_link_init(
     {{ snake_name }}_link_t *self, sce_forge_link_t driver) {
     self->driver = driver;
+{% if events and events.stream %}
+    sce_link_deframe_init(&self->deframe);
+{% endif %}
 }
 
 /* Pull the next RX frame from the driver. Returns `false` when no
@@ -344,6 +562,9 @@ static inline void {{ snake_name }}_link_poll(
 /* SCE-EMIT: kind=link.listener.established-session */
 typedef struct {
     sce_forge_link_t driver;
+{% if events and events.stream %}
+    sce_link_deframe_t deframe;
+{% endif %}
 } {{ snake_name }}_established_session_t;
 
 /* Build the Sibling wrapper from a driver handle sharing the same
@@ -354,6 +575,9 @@ typedef struct {
 static inline void {{ snake_name }}_established_session_init(
     {{ snake_name }}_established_session_t *self, sce_forge_link_t driver) {
     self->driver = driver;
+{% if events and events.stream %}
+    sce_link_deframe_init(&self->deframe);
+{% endif %}
 }
 
 /* Pull the next RX frame from the driver. Same contract as the

@@ -77,6 +77,22 @@ mod link_modules {
     pub mod link_events_session {
         include!(concat!(env!("OUT_DIR"), "/link_events_session.rs"));
     }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod stream_header_frame {
+        include!(concat!(env!("OUT_DIR"), "/stream_header_frame.rs"));
+    }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod stream_header_message {
+        include!(concat!(env!("OUT_DIR"), "/stream_header_message.rs"));
+    }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    pub mod link_events_stream {
+        include!(concat!(env!("OUT_DIR"), "/link_events_stream.rs"));
+    }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    pub mod link_events_counted {
+        include!(concat!(env!("OUT_DIR"), "/link_events_counted.rs"));
+    }
 }
 
 // The statechart of Step 12, written as the module `link_events_subscribers_sm`
@@ -99,6 +115,10 @@ use std::sync::Mutex;
 use link_modules::link_events_batching::{
     event_name, LinkEventsBatchingLend, LinkEventsBatchingOutbound,
 };
+use link_modules::link_events_counted::{
+    LinkEventsCounted, LinkEventsCountedReceived, LinkEventsCountedRefusalPath,
+    LinkEventsCountedRefusalReason,
+};
 use link_modules::link_events_direct::{
     LinkEventsDirect, LinkEventsDirectInbound, LinkEventsDirectOutbound, LinkEventsDirectSendError,
 };
@@ -108,11 +128,16 @@ use link_modules::link_events_pooled::{
 };
 use link_modules::link_events_query::LinkEventsQuery;
 use link_modules::link_events_session::{LinkEventsSession, LinkEventsSessionReceived};
+use link_modules::link_events_stream::{
+    LinkEventsStream, LinkEventsStreamReceived, LinkEventsStreamRefusalPath,
+    LinkEventsStreamRefusalReason,
+};
 use link_modules::link_events_tx_pool::{LinkEventsTxPool, SlotIndex, SLOT_COUNT};
 use machine_modules::link_events_subscribers_sm::{
     LinkEventsSubscribersHostHandleStorage, LinkEventsSubscribersHostHandles,
     LinkEventsSubscribersPolicy,
 };
+use sce_forge_runtime::codec::CodecError;
 use sce_link_runtime::batch::{LendStack, LendWorld, LinkEvent, Opened, Stage};
 use sce_link_runtime::contract::{ContractObserver, Counting, DoorStep, Report, REPORTS};
 use sce_link_runtime::link_lend_bodies::LoopbackLinkLend;
@@ -396,6 +421,212 @@ fn a_row_decodes_its_value_behind_the_framer_and_each_entry_of_its_list_is_an_ev
     );
     assert_eq!(count, 8);
     assert_eq!(refused, 1, "the short list is refused by its codec alone");
+}
+
+/// What a pump of a stream link read, in the order it read it: each event
+/// with what its value says, and each refusal with where, why, the framer's
+/// value of its header where it read it, and whether it lost the stream.
+#[derive(Debug, PartialEq)]
+enum Streamed {
+    /// `stream.keepalive`, the framer's own value.
+    Keepalive,
+    /// `stream.message`, decoded behind the header.
+    Message { address: u16 },
+    /// `counted.frame`, the framer's own value.
+    Counted { msg_id: u8 },
+    /// A refusal of the stream link.
+    Refused {
+        path: LinkEventsStreamRefusalPath,
+        reason: LinkEventsStreamRefusalReason,
+        payload_type: Option<u16>,
+        closes: bool,
+    },
+    /// A refusal of the counted link.
+    CountedRefused {
+        path: LinkEventsCountedRefusalPath,
+        reason: LinkEventsCountedRefusalReason,
+        msg_id: Option<u8>,
+        closes: bool,
+    },
+}
+
+/// A frame of the consumer's protocol: version, its inverse, the type, the
+/// length of the payload after the header, big-endian, and the payload.
+fn header_frame(payload_type: u16, payload: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0x5A, 0xA5];
+    frame.extend_from_slice(&payload_type.to_be_bytes());
+    frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    frame.extend_from_slice(payload);
+    frame
+}
+
+/// `bytes`, staged on `wire` as the stream hands it: pieces of `piece` bytes,
+/// which split frames and headers where they fall.
+fn stream_in_pieces(wire: &Rc<RefCell<Wire>>, bytes: &[u8], piece: usize) {
+    let mut wire = wire.borrow_mut();
+    for chunk in bytes.chunks(piece) {
+        wire.pending.push_back(chunk.to_vec());
+    }
+}
+
+/// docs/adr/0111, amendment of 2026-12-07: a stream its framer's header frames
+/// is read by the length the header states, in whatever pieces it comes. A
+/// frame whose header states a length past the slot is read past without
+/// being stored and refused as oversize, and the frames after it decode as any
+/// other; a frame no row holds for and a value a row's codec refuses are each
+/// consumed whole, and the stream reads on. The consumer's framer reads its
+/// payload too, so no header alone is refused and none closes the instance.
+/// Red if the pump loses the stream at an oversize frame, or decodes a row
+/// behind the framer's value rather than its header.
+#[test]
+fn a_stream_is_read_by_the_length_its_framer_s_header_states() {
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    let mut stream = Vec::new();
+    stream.extend(header_frame(1, &[]));
+    stream.extend(header_frame(2, &[0x01, 0x23, 0xAA, 0xBB, 0xCC, 0xDD]));
+    // Forty bytes of payload: past the 32-byte slot.
+    stream.extend(header_frame(2, &[0x77; 40]));
+    // A type no row reads.
+    stream.extend(header_frame(3, &[0xEE]));
+    // A message too short for its address: its codec refuses it.
+    stream.extend(header_frame(2, &[0x01]));
+    stream.extend(header_frame(1, &[]));
+    stream_in_pieces(&wire, &stream, 5);
+    let mut link = LinkEventsStream::new(copying(&wire));
+    let mut slot = [0u8; 32];
+
+    let read = RefCell::new(Vec::new());
+    let count = link.pump(
+        &mut slot,
+        0,
+        |received, _frame| {
+            read.borrow_mut().push(match received {
+                LinkEventsStreamReceived::StreamKeepalive(_) => Streamed::Keepalive,
+                LinkEventsStreamReceived::StreamMessage(message) => Streamed::Message {
+                    address: message.address,
+                },
+            })
+        },
+        |refusal| {
+            read.borrow_mut().push(Streamed::Refused {
+                path: refusal.path,
+                reason: refusal.reason,
+                payload_type: refusal.header.map(|header| header.payload_type),
+                closes: refusal.closes,
+            })
+        },
+    );
+
+    assert_eq!(
+        read.into_inner(),
+        [
+            Streamed::Keepalive,
+            Streamed::Message { address: 0x0123 },
+            Streamed::Refused {
+                path: LinkEventsStreamRefusalPath::StreamHeaderFrame,
+                reason: LinkEventsStreamRefusalReason::Oversize,
+                payload_type: None,
+                closes: false,
+            },
+            Streamed::Refused {
+                path: LinkEventsStreamRefusalPath::NoRow,
+                reason: LinkEventsStreamRefusalReason::Unmatched,
+                payload_type: Some(3),
+                closes: false,
+            },
+            Streamed::Refused {
+                path: LinkEventsStreamRefusalPath::StreamHeaderMessage,
+                reason: LinkEventsStreamRefusalReason::Codec(CodecError::NeedMoreBytes),
+                payload_type: Some(2),
+                closes: false,
+            },
+            Streamed::Keepalive,
+        ],
+        "each frame in the stream's order: the oversize one read past, the unmatched \
+         and the refused one consumed whole, and the frames after each read as any other"
+    );
+    assert_eq!(count, 3);
+    assert!(!link.is_lost(), "no refusal here loses the stream");
+}
+
+/// docs/adr/0111, amendment of 2026-12-07: a framer that is its header alone
+/// judges each header, and a length that counts the whole frame and is shorter
+/// than the header is a header refused. Its refusal carries the framer's value
+/// and closes the instance, and nothing after it is read. An oversize frame's
+/// refusal carries the framer's value of its header. Red if a refused header
+/// is consumed as a frame, or the pump reads on past it.
+#[test]
+fn a_header_refused_loses_the_stream_and_closes_the_instance() {
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    let mut stream = vec![0x07, 5, 0, 0xAA, 0xBB];
+    // Forty bytes, the header among them: past the 16-byte slot.
+    stream.extend([0x09, 40, 0]);
+    stream.extend([0x55; 37]);
+    // A frame of its header alone.
+    stream.extend([0x0A, 3, 0]);
+    // A length of two counts less than the header's three bytes.
+    stream.extend([0x08, 2, 0]);
+    // Never read.
+    stream.extend([0x0B, 3, 0]);
+    stream_in_pieces(&wire, &stream, 4);
+    let mut link = LinkEventsCounted::new(copying(&wire));
+    let mut slot = [0u8; 16];
+
+    let read = RefCell::new(Vec::new());
+    let pump = |link: &mut LinkEventsCounted<CopyingLinkTx, Loopback>, slot: &mut [u8]| {
+        link.pump(
+            slot,
+            0,
+            |received, _frame| match received {
+                LinkEventsCountedReceived::CountedFrame(frame) => {
+                    read.borrow_mut().push(Streamed::Counted {
+                        msg_id: frame.msg_id,
+                    })
+                }
+            },
+            |refusal| {
+                read.borrow_mut().push(Streamed::CountedRefused {
+                    path: refusal.path,
+                    reason: refusal.reason,
+                    msg_id: refusal.header.map(|header| header.msg_id),
+                    closes: refusal.closes,
+                })
+            },
+        )
+    };
+    let count = pump(&mut link, &mut slot);
+
+    assert_eq!(
+        *read.borrow(),
+        [
+            Streamed::Counted { msg_id: 0x07 },
+            Streamed::CountedRefused {
+                path: LinkEventsCountedRefusalPath::LinkEventsFrame,
+                reason: LinkEventsCountedRefusalReason::Oversize,
+                msg_id: Some(0x09),
+                closes: false,
+            },
+            Streamed::Counted { msg_id: 0x0A },
+            Streamed::CountedRefused {
+                path: LinkEventsCountedRefusalPath::LinkEventsFrame,
+                reason: LinkEventsCountedRefusalReason::Codec(CodecError::LengthOutOfRange),
+                msg_id: Some(0x08),
+                closes: true,
+            },
+        ],
+        "the frames before the refused header, the oversize one read past, and the \
+         refusal that closes the instance last"
+    );
+    assert_eq!(count, 2);
+    assert!(link.is_lost(), "the refused header lost the stream");
+
+    wire.borrow_mut().pending.push_back(vec![0x0C, 3, 0]);
+    assert_eq!(
+        pump(&mut link, &mut slot),
+        0,
+        "a lost stream reads nothing more"
+    );
+    assert_eq!(read.borrow().len(), 4);
 }
 
 #[test]

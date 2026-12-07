@@ -72,6 +72,8 @@ pub(super) struct LinkInboundRow {
 pub(super) struct LinkRowDecode {
     /// The codec's value type: Rust `Pascal`, C11 `snake_t`.
     codec_type: String,
+    /// Where a value the codec refuses was refused ([`LinkRefusalPath`]).
+    path: LinkRefusalPath,
     /// The codec's function prefix in C11 (`snake`, for `snake_decode`).
     codec_prefix: String,
     /// Each flag input its decode takes, in its order: the row's `<sce:input>`
@@ -93,6 +95,58 @@ pub(super) struct LinkReceivedEvent {
     value_borrowed: bool,
     /// The C11 member of the received value's union that points at it.
     member: String,
+}
+
+/// One place a frame the link receives may be refused (docs/adr/0111, D2): the
+/// framer, or a codec a row decodes its value by, each named after the codec's
+/// alias; a frame no row's `when` holds for is a place of its own, which the
+/// templates spell themselves (`NoRow`, `NO_ROW`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(super) struct LinkRefusalPath {
+    /// The codec's alias in the link.
+    alias: String,
+    /// The Rust enum variant (`LinkEventsGreeting`).
+    variant: String,
+    /// The C11 enumerator's suffix (`LINK_EVENTS_GREETING`).
+    constant: String,
+}
+
+/// The spelling the template gives a frame no row's `when` holds for, which no
+/// codec's path may take.
+const NO_ROW_PATH: &str = "NoRow";
+
+impl LinkRefusalPath {
+    fn of(alias: &str) -> Self {
+        Self {
+            alias: alias.to_string(),
+            variant: filters::to_pascal_case(alias.to_string()),
+            constant: filters::to_upper_snake_case(alias.to_string()),
+        }
+    }
+}
+
+/// How a link that frames a stream by its framer's header finds each frame's
+/// length (docs/adr/0111, amendment of 2026-12-07): the
+/// [`crate::forge::link_framing::FrameLength`] the templates write as the
+/// runtime's `HeaderLength`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(super) struct LinkStream {
+    /// The bytes of the framer's header.
+    header: u32,
+    /// The length field's first byte within it.
+    offset: u32,
+    /// The length field's bytes.
+    width: u32,
+    /// The length field's byte order.
+    big_endian: bool,
+    /// The length counts the whole frame, the header among it, and not the
+    /// bytes that follow the header.
+    counts_frame: bool,
+    /// The length field's name.
+    field: String,
+    /// The framer is its header alone, so decoding the header's bytes judges
+    /// the header, and an oversize frame's refusal carries the framer's value.
+    framer_is_header: bool,
 }
 
 /// The type of the value a row's event carries, as [`LinkReceivedEvent`] holds
@@ -181,6 +235,18 @@ pub(super) struct LinkEvents {
     tx_pool: Option<LinkTxPool>,
     /// The batching transmit side, when the link declares its stages.
     batching: Option<LinkBatching>,
+    /// Where a frame the framer refuses, or its header, was refused.
+    framer_path: LinkRefusalPath,
+    /// Where a value a row's codec refuses was refused: one for each codec the
+    /// rows decode by other than the framer, in the order the rows first name
+    /// them.
+    row_paths: Vec<LinkRefusalPath>,
+    /// Some `<sce:inbound>` row has no `when`, so it raises its event for every
+    /// frame the framer decodes and no frame is one no row holds for.
+    every_frame_holds: bool,
+    /// How the link finds each frame's length in the stream, when it frames a
+    /// stream by its framer's header.
+    stream: Option<LinkStream>,
 }
 
 /// A link's batching transmit side (docs/adr/0111, D3 and D4): its stages,
@@ -220,7 +286,7 @@ pub(super) fn resolve(
     transmit_side_is_whole(m)?;
     // docs/adr/0111, amendment of 2026-12-07: a link that frames a stream by
     // its framer's header names a framer whose header states the length.
-    crate::forge::link_framing::judge_link(m, imports)?;
+    let frame_length = crate::forge::link_framing::judge_link(m, imports)?;
     if m.inbound.is_empty() && m.outbound.is_empty() {
         return Ok(None);
     }
@@ -266,6 +332,10 @@ pub(super) fn resolve(
 
     let mut inbound_events: Vec<LinkReceivedEvent> = Vec::new();
     let mut inbound_rows = Vec::with_capacity(m.inbound.len());
+    // docs/adr/0111, D2: each codec that can refuse a frame or a value is a
+    // place a refusal names, the framer first.
+    let framer_path = LinkRefusalPath::of(&framer.alias);
+    let mut row_paths: Vec<LinkRefusalPath> = Vec::new();
     for row in &m.inbound {
         let name = names.name(&row.event, Side::Inbound)?;
         let when = match &row.when {
@@ -324,8 +394,27 @@ pub(super) fn resolve(
                     .map_err(|refusal| site.place(refusal))?,
                 );
             }
+            let path = LinkRefusalPath::of(&codec.alias);
+            if path != framer_path && !row_paths.contains(&path) {
+                if let Some(other) = std::iter::once(&framer_path)
+                    .chain(&row_paths)
+                    .find(|given| given.variant == path.variant || given.constant == path.constant)
+                {
+                    return Err(refused(
+                        m,
+                        format!(
+                            "the codecs '{}' and '{}' it decodes by are spelled alike in \
+                             generated code ('{}'), and a refusal names the codec it came \
+                             from; import one under another alias",
+                            other.alias, path.alias, path.variant
+                        ),
+                    ));
+                }
+                row_paths.push(path.clone());
+            }
             Some(LinkRowDecode {
                 codec_type: codec.member_type.clone(),
+                path,
                 codec_prefix: codec.namespace.clone(),
                 inputs,
             })
@@ -501,6 +590,32 @@ pub(super) fn resolve(
         None => None,
     };
 
+    // A frame no row holds for is a place of its own, which no codec's path
+    // may be spelled as.
+    if let Some(path) = std::iter::once(&framer_path)
+        .chain(&row_paths)
+        .find(|path| path.variant == NO_ROW_PATH)
+    {
+        return Err(refused(
+            m,
+            format!(
+                "the codec '{}' is spelled '{NO_ROW_PATH}' in generated code, which names a \
+                 frame no row holds for; import it under another alias",
+                path.alias
+            ),
+        ));
+    }
+    let every_frame_holds = m.inbound.iter().any(|row| row.when.is_none());
+    let stream = frame_length.map(|length| LinkStream {
+        header: length.header,
+        offset: length.offset,
+        width: length.width,
+        big_endian: length.big_endian,
+        counts_frame: matches!(length.counts, crate::forge::model::LengthCounts::Frame),
+        framer_is_header: length.framer_is_header,
+        field: length.field,
+    });
+
     let outbound_borrowed = outbound.iter().any(|row| row.codec_borrowed);
     let received_borrowed = inbound_events.iter().any(|e| e.value_borrowed);
     Ok(Some(LinkEvents {
@@ -517,6 +632,10 @@ pub(super) fn resolve(
         tx_bytes,
         tx_pool,
         batching,
+        framer_path,
+        row_paths,
+        every_frame_holds,
+        stream,
     }))
 }
 
