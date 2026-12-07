@@ -410,6 +410,15 @@ target_include_directories(vle_runtime_test PRIVATE "${RUNTIME_INCLUDE_DIR}")
 target_compile_options(vle_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME vle_runtime COMMAND vle_runtime_test)
 
+# The cursor's and the sink's QUIC variable-length integers on their own
+# (sce/forge/codec.h, RFC 9000 section 16, docs/adr/0198), at C++17 and under
+# the same blanket -Werror, with the vectors of RFC 9000 Appendix A.1.
+add_executable(quic_varint_runtime_test "${CMAKE_CURRENT_SOURCE_DIR}/quic_varint_runtime_test.cpp")
+set_target_properties(quic_varint_runtime_test PROPERTIES CXX_STANDARD 17)
+target_include_directories(quic_varint_runtime_test PRIVATE "${RUNTIME_INCLUDE_DIR}")
+target_compile_options(quic_varint_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME quic_varint_runtime COMMAND quic_varint_runtime_test)
+
 # The runtime's bounded list on its own (sce/forge/bounded.h, docs/adr/0077
 # section 3, docs/adr/0081 step 4), at C++17 and under the same blanket -Werror:
 # what converts to what is asserted at compile time, what `make` admits and what
