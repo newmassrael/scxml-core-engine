@@ -420,6 +420,15 @@ Arguments:
 The files are the generator's to name, and its plan names them when the build
 is configured: the call names documents, never files.
 
+For LANGUAGE c11 the target is linked with what the C11 includes of SCE's, the
+C forge runtime and the C seam runtime (SCE::forge_runtime_c,
+SCE::seam_runtime_c): an installed SCE declares them with
+find_package(SCE COMPONENTS seam_runtime_c), and the call refuses a
+configuration that declares neither. Each is installed under an include root of
+its own, apart from the C++ runtime whose headers have the same names, and a
+target that links both forge runtimes is refused when the build is generated:
+generated C11 is compiled by a target of its own.
+
 Example:
   sce_add_state_machine(TARGET my_app SCXML_FILE thermostat.scxml)
   sce_add_forge(TARGET my_app DOCUMENTS clamp.scxml reading.scxml LANGUAGE cpp)
@@ -447,6 +456,27 @@ function(sce_add_forge)
     endif()
     if(NOT SCE_OUTPUT_DIR)
         set(SCE_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    endif()
+
+    # What the C11 a generation writes includes of SCE's: the C forge runtime
+    # (a byte string's `sce/forge/bytes.h`, a codec's, a link's) and the C seam
+    # runtime (the standard seams' `seams/generated/*.h`, which a link's pump
+    # reaches). Each is an exported target of its own whose include root holds
+    # its headers alone (docs/adr/0111, the amendments of 2026-12-07), so the
+    # target links them by name, and its `sce/forge/*.h` is the C runtime's and
+    # never the C++ runtime's of the same names. C++ gets its runtime from the
+    # tier the target links.
+    if(SCE_LANGUAGE STREQUAL "c11")
+        foreach(_sce_c_runtime IN ITEMS SCE::forge_runtime_c SCE::seam_runtime_c)
+            if(NOT TARGET ${_sce_c_runtime})
+                message(FATAL_ERROR
+                    "sce_add_forge: LANGUAGE c11 compiles against ${_sce_c_runtime}, which "
+                    "no package or directory declared here: find an installed SCE with "
+                    "find_package(SCE COMPONENTS seam_runtime_c), or add SCE's top-level "
+                    "directory")
+            endif()
+        endforeach()
+        target_link_libraries(${SCE_TARGET} PRIVATE SCE::forge_runtime_c SCE::seam_runtime_c)
     endif()
 
     set(_SCE_FORGE_DOCUMENTS "")

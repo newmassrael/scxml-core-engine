@@ -1731,6 +1731,83 @@ fn a_forge_document_is_added_through_one_function() {
     );
 }
 
+/// `sce_add_forge` links what the C11 it generates includes of SCE's, the C
+/// forge runtime and the C seam runtime, for `LANGUAGE c11` and for no other
+/// language, and refuses a configuration that declares neither (docs/adr/0111,
+/// the amendments of 2026-12-07). A seam of a byte string includes the C forge
+/// runtime's `sce/forge/bytes.h`, so a C project that builds one against an
+/// installed SCE has that runtime's include root from this link and from
+/// nothing else.
+/// Red if the link is dropped, loses either target, is made for every
+/// language, or is no longer guarded by the refusal.
+#[test]
+fn a_c11_forge_generation_links_the_c_runtimes() {
+    let files = tracked_cmake_files();
+    let (_, text) = files
+        .iter()
+        .find(|(path, _)| path == "cmake/SCECodegen.cmake")
+        .expect("cmake/SCECodegen.cmake is not tracked");
+    let code = cmake_code(text);
+    let forge = function_body(&code, "sce_add_forge");
+
+    let links = invocations(forge, "target_link_libraries");
+    assert_eq!(
+        links.len(),
+        1,
+        "sce_add_forge links one set of runtimes, the C ones for c11"
+    );
+    assert_eq!(
+        links[0].args,
+        [
+            "${SCE_TARGET}",
+            "PRIVATE",
+            "SCE::forge_runtime_c",
+            "SCE::seam_runtime_c"
+        ],
+        "sce_add_forge does not link the target with the C forge and seam runtimes"
+    );
+
+    let branch = forge
+        .find("if(SCE_LANGUAGE STREQUAL \"c11\")")
+        .expect("sce_add_forge has no branch of LANGUAGE c11 alone");
+    let link = forge
+        .find("target_link_libraries(")
+        .expect("sce_add_forge links nothing");
+    assert!(
+        branch < link && ends_inside_a_block(&forge[branch..link]),
+        "sce_add_forge links the C runtimes outside its branch of LANGUAGE c11, so a C++ \
+         target would link them too"
+    );
+    in_order(
+        &forge[branch..link],
+        &[
+            "foreach(",
+            "SCE::forge_runtime_c",
+            "SCE::seam_runtime_c",
+            "if(NOT TARGET",
+            "FATAL_ERROR",
+        ],
+    )
+    .unwrap_or_else(|missing| {
+        panic!(
+            "sce_add_forge links the C runtimes without refusing a configuration that \
+             declares neither: {missing}"
+        )
+    });
+}
+
+/// Whether the end of `code` is inside an `if` block that opens in it: more
+/// `if(` than `endif(` (an `elseif(` is neither).
+fn ends_inside_a_block(code: &str) -> bool {
+    let bounded = |at: usize| !code[..at].chars().next_back().is_some_and(is_identifier);
+    let count = |token: &str| {
+        code.match_indices(token)
+            .filter(|&(at, _)| bounded(at))
+            .count()
+    };
+    count("if(") > count("endif(")
+}
+
 /// One C runtime as the top-level CMakeLists.txt installs it.
 struct InstalledCRuntime {
     /// The CMake file that defines its target.
