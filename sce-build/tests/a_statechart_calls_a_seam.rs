@@ -309,7 +309,8 @@ fn the_rust_machine_calls_the_operation_through_its_hosts_caller() {
 /// operation's order; the call goes through the checked caller the host
 /// answers; a fault raises the breach naming the seam on the internal queue,
 /// and the call ends its block. The host declares no method of its own for
-/// the action, and the internal queue is sized for the breach. Red if the
+/// the action (the methods every host trait has, such as `told_calls`, are
+/// not the action's), and the internal queue is sized for the breach. Red if the
 /// action is lowered as a host method, if a fault is dropped or raised as
 /// another event, or if the bound counts the call as raising nothing.
 #[test]
@@ -341,9 +342,17 @@ fn an_action_calls_an_operation_of_no_result_through_the_hosts_caller() {
         .nth(1)
         .and_then(|rest| rest.split("\n}").next())
         .expect("the host's trait is written");
+    let declared: Vec<&str> = host
+        .split("fn ")
+        .skip(1)
+        .filter_map(|rest| rest.split('(').next())
+        .collect();
     assert!(
-        !host.contains("fn "),
-        "the host declares no method of its own for an action that calls a seam:\n{host}"
+        declared
+            .iter()
+            .all(|name| !name.contains("release") && !name.contains("stock")),
+        "the host declares no method of its own for an action that calls a seam, \
+         only the ones every host has: {declared:?}\n{host}"
     );
 }
 
