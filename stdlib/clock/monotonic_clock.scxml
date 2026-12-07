@@ -23,18 +23,26 @@
       <sce:field name="samples" type="uint32" initial="0"/>
     </sce:world-state>
     <sce:call name="sample">
+      <sce:modifies field="seconds"/>
+      <sce:modifies field="nanoseconds"/>
+      <sce:modifies field="samples"/>
       <sce:ensure cond="samples === old(samples) + 1"/>
       <sce:ensure cond="nanoseconds &lt; 1000000000"/>
       <sce:ensure cond="seconds * 1000000000 + nanoseconds &gt;= old(seconds) * 1000000000 + old(nanoseconds)"/>
     </sce:call>
     <sce:call name="read_seconds" result="uint32">
+      <sce:modifies field="seconds"/>
       <sce:ensure cond="result === seconds &amp;&amp; seconds === old(seconds)"/>
     </sce:call>
     <sce:call name="read_nanoseconds" result="uint32">
+      <sce:modifies field="nanoseconds"/>
       <sce:ensure cond="result === nanoseconds &amp;&amp; nanoseconds === old(nanoseconds)"/>
     </sce:call>
   </sce:world>
   <sce:operation name="now_ms" result="uint64">
+    <sce:modifies field="world.seconds"/>
+    <sce:modifies field="world.nanoseconds"/>
+    <sce:modifies field="world.samples"/>
     <sce:ensure cond="world.samples === old(world.samples) + 1"/>
     <sce:ensure cond="result === world.seconds * 1000 + world.nanoseconds / 1000000"/>
   </sce:operation>

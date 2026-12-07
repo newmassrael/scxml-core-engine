@@ -59,12 +59,19 @@
       <sce:field name="returned_generation" type="uint64" initial="0"/>
     </sce:world-state>
     <sce:call name="accepts" result="bool">
+      <sce:modifies field="accepting"/>
       <sce:ensure cond="accepting === result"/>
     </sce:call>
     <sce:call name="transmit" result="enum:lend_outcome">
       <sce:param name="slot" type="uint32"/>
       <sce:param name="generation" type="uint64"/>
       <sce:param name="length" type="uint32"/>
+      <sce:modifies field="frames"/>
+      <sce:modifies field="sent_slot"/>
+      <sce:modifies field="sent_generation"/>
+      <sce:modifies field="sent_length"/>
+      <sce:modifies field="finished_slot"/>
+      <sce:modifies field="finished_generation"/>
       <sce:ensure cond="result === lend_outcome.refused ? frames === old(frames) : frames === old(frames) + 1"/>
       <sce:ensure cond="result === lend_outcome.refused ? sent_slot === old(sent_slot) &amp;&amp; sent_generation === old(sent_generation) &amp;&amp; sent_length === old(sent_length) : sent_slot === slot &amp;&amp; sent_generation === generation &amp;&amp; sent_length === length"/>
       <sce:ensure cond="result === lend_outcome.held ? finished_slot === old(finished_slot) &amp;&amp; finished_generation === old(finished_generation) : finished_slot === slot &amp;&amp; finished_generation === generation"/>
@@ -72,12 +79,17 @@
     <sce:call name="finished" result="enum:lend_outcome">
       <sce:param name="slot" type="uint32"/>
       <sce:param name="generation" type="uint64"/>
+      <sce:modifies field="finished_slot"/>
+      <sce:modifies field="finished_generation"/>
       <sce:ensure cond="result === lend_outcome.held ? finished_slot === old(finished_slot) &amp;&amp; finished_generation === old(finished_generation) : finished_slot === slot &amp;&amp; finished_generation === generation"/>
     </sce:call>
     <sce:call name="tx_complete">
       <sce:param name="slot" type="uint32"/>
       <sce:param name="generation" type="uint64"/>
       <sce:require cond="finished_slot === slot &amp;&amp; finished_generation === generation"/>
+      <sce:modifies field="returned"/>
+      <sce:modifies field="returned_slot"/>
+      <sce:modifies field="returned_generation"/>
       <sce:ensure cond="returned === old(returned) + 1"/>
       <sce:ensure cond="returned_slot === slot &amp;&amp; returned_generation === generation"/>
     </sce:call>
@@ -92,9 +104,12 @@
     <sce:fails outcome="refused"/>
   </sce:init>
   <sce:operation name="ready" result="bool">
+    <sce:modifies field="busy"/>
+    <sce:modifies field="world.accepting"/>
     <sce:ensure cond="result === (world.accepting &amp;&amp; busy &lt; 4)"/>
   </sce:operation>
   <sce:operation name="holds" result="bool">
+    <sce:modifies field="busy"/>
     <sce:ensure cond="result === (busy &gt; 0)"/>
   </sce:operation>
   <sce:operation name="take" result="enum:lend_outcome">
@@ -102,6 +117,18 @@
     <sce:param name="generation" type="uint64"/>
     <sce:param name="length" type="uint32"/>
     <sce:require cond="busy &lt; 4"/>
+    <sce:modifies field="busy"/>
+    <sce:modifies field="slots"/>
+    <sce:modifies field="generations"/>
+    <sce:modifies field="world.frames"/>
+    <sce:modifies field="world.sent_slot"/>
+    <sce:modifies field="world.sent_generation"/>
+    <sce:modifies field="world.sent_length"/>
+    <sce:modifies field="world.finished_slot"/>
+    <sce:modifies field="world.finished_generation"/>
+    <sce:modifies field="world.returned"/>
+    <sce:modifies field="world.returned_slot"/>
+    <sce:modifies field="world.returned_generation"/>
     <sce:ensure cond="result === lend_outcome.refused ? world.frames === old(world.frames) : world.frames === old(world.frames) + 1"/>
     <sce:ensure cond="result === lend_outcome.refused ? world.sent_slot === old(world.sent_slot) &amp;&amp; world.sent_generation === old(world.sent_generation) &amp;&amp; world.sent_length === old(world.sent_length) : world.sent_slot === slot &amp;&amp; world.sent_generation === generation &amp;&amp; world.sent_length === length"/>
     <sce:ensure cond="result === lend_outcome.held ? world.finished_slot === old(world.finished_slot) &amp;&amp; world.finished_generation === old(world.finished_generation) : world.finished_slot === slot &amp;&amp; world.finished_generation === generation"/>
@@ -118,6 +145,13 @@
   </sce:operation>
   <sce:operation name="complete" result="record:lend_completion">
     <sce:require cond="busy &gt; 0"/>
+    <sce:modifies field="busy"/>
+    <sce:modifies field="first"/>
+    <sce:modifies field="world.finished_slot"/>
+    <sce:modifies field="world.finished_generation"/>
+    <sce:modifies field="world.returned"/>
+    <sce:modifies field="world.returned_slot"/>
+    <sce:modifies field="world.returned_generation"/>
     <sce:ensure cond="result.slot === old(slots[first]) &amp;&amp; result.generation === old(generations[first])"/>
     <sce:ensure cond="result.outcome === lend_outcome.held ? busy === old(busy) &amp;&amp; first === old(first) : busy === old(busy) - 1 &amp;&amp; first === (old(first) + 1) % 4"/>
     <sce:ensure cond="result.outcome === lend_outcome.held ? world.finished_slot === old(world.finished_slot) &amp;&amp; world.finished_generation === old(world.finished_generation) : world.finished_slot === result.slot &amp;&amp; world.finished_generation === result.generation"/>

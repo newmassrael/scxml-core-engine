@@ -23,6 +23,7 @@
     </sce:world-state>
     <sce:call name="show">
       <sce:param name="text" type="string[8]"/>
+      <sce:modifies field="shown"/>
       <sce:ensure cond="shown === text"/>
     </sce:call>
   </sce:world>
@@ -32,6 +33,8 @@
   <sce:operation name="issue">
     <sce:param name="name" type="string[8]"/>
     <sce:require cond="len(name) &gt; 0"/>
+    <sce:modifies field="holder"/>
+    <sce:modifies field="world.shown"/>
     <sce:ensure cond="holder === name &amp;&amp; world.shown === name"/>
   </sce:operation>
   <sce:operation name="read" result="string[8]">

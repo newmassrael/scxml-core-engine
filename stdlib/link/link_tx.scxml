@@ -31,6 +31,8 @@
     </sce:world-state>
     <sce:call name="transmit" result="enum:tx_result">
       <sce:param name="bytes" type="bytes[frame_max=64]"/>
+      <sce:modifies field="sent"/>
+      <sce:modifies field="frames"/>
       <sce:ensure cond="result === tx_result.sent ? sent === bytes : sent === old(sent)"/>
       <sce:ensure cond="result === tx_result.sent ? frames === old(frames) + 1 : frames === old(frames)"/>
     </sce:call>
@@ -44,6 +46,8 @@
   <sce:operation name="tx" result="enum:tx_result">
     <sce:param name="frame" type="bytes[frame_max=64]"/>
     <sce:require cond="open"/>
+    <sce:modifies field="world.sent"/>
+    <sce:modifies field="world.frames"/>
     <sce:ensure cond="result === tx_result.sent ? world.sent === frame : world.sent === old(world.sent)"/>
     <sce:ensure cond="result === tx_result.sent ? world.frames === old(world.frames) + 1 : world.frames === old(world.frames)"/>
   </sce:operation>

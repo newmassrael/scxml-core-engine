@@ -46,6 +46,9 @@
       <sce:field name="returned" type="uint64" initial="0"/>
     </sce:world-state>
     <sce:call name="lend" result="bool">
+      <sce:modifies field="lent"/>
+      <sce:modifies field="lent_slot"/>
+      <sce:modifies field="lent_size"/>
       <sce:ensure cond="result === !old(lent)"/>
       <sce:ensure cond="lent"/>
       <sce:ensure cond="result ? lent_size &gt; 0 : lent_slot === old(lent_slot) &amp;&amp; lent_size === old(lent_size)"/>
@@ -60,11 +63,17 @@
     <sce:call name="transmit" result="bool">
       <sce:param name="slot" type="uint32"/>
       <sce:param name="length" type="uint16"/>
+      <sce:modifies field="lent"/>
+      <sce:modifies field="frames"/>
+      <sce:modifies field="sent_slot"/>
+      <sce:modifies field="sent_length"/>
       <sce:ensure cond="result === (old(lent) &amp;&amp; slot === old(lent_slot) &amp;&amp; length &lt;= old(lent_size))"/>
       <sce:ensure cond="result ? frames === old(frames) + 1 &amp;&amp; sent_slot === slot &amp;&amp; sent_length === length &amp;&amp; !lent : frames === old(frames) &amp;&amp; sent_slot === old(sent_slot) &amp;&amp; sent_length === old(sent_length) &amp;&amp; lent === old(lent)"/>
     </sce:call>
     <sce:call name="release" result="bool">
       <sce:param name="slot" type="uint32"/>
+      <sce:modifies field="lent"/>
+      <sce:modifies field="returned"/>
       <sce:ensure cond="result === (old(lent) &amp;&amp; slot === old(lent_slot))"/>
       <sce:ensure cond="result ? returned === old(returned) + 1 &amp;&amp; !lent : returned === old(returned) &amp;&amp; lent === old(lent)"/>
     </sce:call>
@@ -73,6 +82,10 @@
     <sce:field name="held" type="uint32" initial="0"/>
   </sce:state>
   <sce:operation name="acquire" result="enum:slot_outcome">
+    <sce:modifies field="held"/>
+    <sce:modifies field="world.lent"/>
+    <sce:modifies field="world.lent_slot"/>
+    <sce:modifies field="world.lent_size"/>
     <sce:ensure cond="result === slot_outcome.done ? !old(world.lent) : old(world.lent)"/>
     <sce:ensure cond="world.lent &amp;&amp; held === world.lent_slot"/>
     <sce:ensure cond="result === slot_outcome.done ? world.lent_size &gt; 0 : world.lent_slot === old(world.lent_slot) &amp;&amp; world.lent_size === old(world.lent_size)"/>
@@ -82,10 +95,16 @@
   </sce:operation>
   <sce:operation name="send" result="enum:slot_outcome">
     <sce:param name="length" type="uint16"/>
+    <sce:modifies field="world.lent"/>
+    <sce:modifies field="world.frames"/>
+    <sce:modifies field="world.sent_slot"/>
+    <sce:modifies field="world.sent_length"/>
     <sce:ensure cond="result === slot_outcome.done ? old(world.lent) &amp;&amp; old(held) === old(world.lent_slot) &amp;&amp; length &lt;= old(world.lent_size) : !(old(world.lent) &amp;&amp; old(held) === old(world.lent_slot) &amp;&amp; length &lt;= old(world.lent_size))"/>
     <sce:ensure cond="result === slot_outcome.done ? world.frames === old(world.frames) + 1 &amp;&amp; world.sent_slot === old(held) &amp;&amp; world.sent_length === length &amp;&amp; !world.lent : world.frames === old(world.frames) &amp;&amp; world.sent_slot === old(world.sent_slot) &amp;&amp; world.sent_length === old(world.sent_length) &amp;&amp; world.lent === old(world.lent)"/>
   </sce:operation>
   <sce:operation name="abort" result="enum:slot_outcome">
+    <sce:modifies field="world.lent"/>
+    <sce:modifies field="world.returned"/>
     <sce:ensure cond="result === slot_outcome.done ? old(world.lent) &amp;&amp; old(held) === old(world.lent_slot) : !(old(world.lent) &amp;&amp; old(held) === old(world.lent_slot))"/>
     <sce:ensure cond="result === slot_outcome.done ? world.returned === old(world.returned) + 1 &amp;&amp; !world.lent : world.returned === old(world.returned) &amp;&amp; world.lent === old(world.lent)"/>
   </sce:operation>
