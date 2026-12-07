@@ -1,7 +1,8 @@
 # ADR 0196 — A landing judges the checks that finish in two minutes, and hosted CI audits every gate that builds
 
 - Status: Accepted (2026-12-07), on the owner's instruction "pre-push 가 너무 무거운거 아니야? 무거운건 전부 ci로
-  옮겨", under the standing rule: the most long-term correct, textbook structure, recommended and decided.
+  옮겨" (isn't pre-push too heavy? move every heavy one to CI), under the standing rule: the most long-term correct,
+  textbook structure, recommended and decided.
 - Amends: ADR 0160 D1 and D2 (which gates a landing judges, and the ceiling that says so). D3 to D7 stand.
 - Related: ADR 0120 (a landing is judged by every gate its change reaches), bx RFC 0024 (the landing queue),
   bx RFC 0084 (a verdict reused by what it read).

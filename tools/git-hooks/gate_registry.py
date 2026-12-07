@@ -178,7 +178,8 @@ from trigger_globs import (  # noqa: E402
 # gate to `ci_only` — the same greedy rule that produced today's set —
 # never to raise this constant without the owner saying so.
 #
-# 300 -> 120 on 2026-12-07, by the owner ("무거운건 전부 ci로 옮겨", docs/adr/0196).
+# 300 -> 120 on 2026-12-07, by the owner, who asked that every heavy gate move to CI
+# (docs/adr/0196 quotes the instruction).
 # At 300 the judgment the model priced at 295s took a median 987s a round in
 # the queue's own record, and four units carried it: `clippy` 260s,
 # `ecma262-lowered-kotlin` 187s, `w3c-go` 143s and `nl-ir-closure` 117s,

@@ -230,6 +230,14 @@ const THE_SCRIPT_IS_THE_SUBJECT: &[(&str, &str)] = &[
          with the writer's reading",
     ),
     (
+        "docs/adr/0196-a-landing-judges-the-checks-that-finish-in-two-minutes-and-hosted-ci-audits-every-gate-that-builds.md",
+        "quotes word for word the owner's instruction the record was \
+         accepted on, beside an English reading: an acceptance is evidenced \
+         by the owner's own words, and a reader who checks the reading against \
+         them needs the sentence, which an escape would hide and a paraphrase \
+         would replace with the writer's reading",
+    ),
+    (
         "docs/adr/0197-a-shared-seam-is-linearizable-to-its-contract-a-monitor-the-generator-writes-proves-it-by-construction-and-a-body-with-its-own-atomics-is-proved-as-adr-0147-proves-the-door.md",
         "quotes word for word the owner's standing rule the record was \
          accepted under, beside an English reading: an acceptance is evidenced \
