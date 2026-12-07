@@ -88,6 +88,7 @@ use crate::helpers::configuration::ConfigurationRejection;
 use crate::helpers::event_queue::{EventQueueMut, EventQueueStorage, QueuedEvent};
 use crate::helpers::microstep::{self, Behaviour, Buffers, Entered};
 use crate::helpers::run_store::{RunStorage, RunStoreMut};
+use crate::helpers::send::delay_ticks_ms;
 use crate::helpers::state_policy_concepts as concepts;
 use crate::helpers::tables::{DocumentTables, EventId, HistoryId, StateId, TransitionId};
 use crate::helpers::unique_id_generator::AUTO_SEND_ID_MAX_LEN;
@@ -3557,19 +3558,19 @@ impl<P: StatePolicy> EngineState<P> {
 
     /// Resolve `now + delay` for scheduling.
     ///
-    /// Adds `delay.as_millis() as u64` to [`sched_now`](Self::sched_now) via
-    /// `saturating_add`, clamping a pathologically large delay to `u64::MAX`
-    /// rather than wrapping (`u64::MAX` ms ≈ 584 million years, so the clamp is
-    /// operationally indistinguishable from "infinity").
+    /// Adds the delay's ticks ([`delay_ticks_ms`]) to
+    /// [`sched_now`](Self::sched_now) via `saturating_add`, clamping a
+    /// pathologically large delay to `u64::MAX` rather than wrapping
+    /// (`u64::MAX` ms ≈ 584 million years, so the clamp is operationally
+    /// indistinguishable from "infinity").
     ///
-    /// Resolution is milliseconds on both profiles — the W3C SCXML `<send
-    /// delay>` grammar is integer ms/s/min/h, so sub-ms truncation does not
-    /// affect spec-conformant state machines. Internal call sites that need
-    /// finer resolution should not route through the scheduler at all.
+    /// The clock ticks in milliseconds on both profiles, coarser than the
+    /// microseconds a delay is read to, so a delay that is no whole number of
+    /// ticks waits the next one: rounded up, never down, since §scxml-6.2
+    /// delivers a delayed event no earlier than its delay.
     #[inline]
     fn sched_now_plus(&self, delay: Duration) -> SchedTimePoint {
-        let delay_ms = delay.as_millis() as u64;
-        self.sched_now().saturating_add(delay_ms)
+        self.sched_now().saturating_add(delay_ticks_ms(delay))
     }
 
     // ════════════════════════════════════════

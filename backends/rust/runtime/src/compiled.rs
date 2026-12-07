@@ -89,6 +89,7 @@ use crate::hal::Hal;
 use crate::helpers::event_queue::EventQueueStorage;
 #[cfg(feature = "std")]
 use crate::helpers::invoke_processing::{InvokingSession, ParentEventQueue, SessionEvent};
+use crate::helpers::send::delay_ticks_ms;
 use crate::helpers::tables::EventId;
 use crate::policy::{CurrentEventData, StatePolicy};
 use crate::scheduler_storage::sealed::SchedulerOps;
@@ -717,7 +718,7 @@ impl<P: StatePolicy> CompiledClock<P> {
         event_data: &str,
         sender: &str,
     ) {
-        let ready_at = self.now().saturating_add(delay.as_millis() as u64);
+        let ready_at = self.now().saturating_add(delay_ticks_ms(delay));
         self.scheduler.schedule_event_as(
             P::event_id(event),
             ready_at,

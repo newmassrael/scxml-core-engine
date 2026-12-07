@@ -344,10 +344,10 @@ pub fn generate_send_id() -> SceString {
     unique_id_generator::generate_send_id()
 }
 
-/// The largest delay any engine can hold, in milliseconds: the positive range
+/// The largest delay any engine can hold, in microseconds: the positive range
 /// of a signed 64-bit count, because Kotlin's `Long` is signed and every
 /// engine answers the same text the same way.
-pub const MAX_DELAY_MS: u64 = i64::MAX as u64;
+pub const MAX_DELAY_US: u64 = i64::MAX as u64;
 
 /// §scxml-6.2: a `<send>` delay, read as the CSS2 time the clause names.
 ///
@@ -355,19 +355,21 @@ pub const MAX_DELAY_MS: u64 = i64::MAX as u64;
 /// surrounding ASCII whitespace aside, a non-negative number (digits with an
 /// optional fraction of at least one digit, or a leading `.` and digits; no
 /// sign, no exponent) followed directly by `ms` or `s`, either case. The
-/// milliseconds are computed in exact decimal and truncated, never through a
-/// float. `tests/durations/css2_time.json` holds the cases every engine is
-/// measured against.
+/// microseconds are computed in exact decimal, never through a float: a delay
+/// is held at the precision its text states, and a digit past the
+/// microsecond that is not zero rounds it up to the next one, since a delayed
+/// event is delivered no earlier than its delay. `tests/durations/css2_time.json`
+/// holds the cases every engine is measured against.
 ///
 /// Returns `None` when the text is not a time — a bare number included — so
 /// the caller raises the argument error rather than choosing a wait.
-pub fn parse_delay_to_ms(s: &str) -> Option<u64> {
+pub fn parse_delay_to_us(s: &str) -> Option<u64> {
     let s = s.trim_matches(|c: char| c.is_ascii_whitespace()).as_bytes();
     let (number, unit) = match strip_suffix_ignore_case(s, b"ms") {
         Some(n) => (n, DelayUnit::Milliseconds),
         None => (strip_suffix_ignore_case(s, b"s")?, DelayUnit::Seconds),
     };
-    let scale = unit.milliseconds();
+    let scale = unit.microseconds();
     let (whole, fraction) = match number.iter().position(|&b| b == b'.') {
         Some(dot) => (&number[..dot], Some(&number[dot + 1..])),
         None => (number, None),
@@ -381,22 +383,37 @@ pub fn parse_delay_to_ms(s: &str) -> Option<u64> {
     if whole.is_empty() && fraction.is_none() {
         return None;
     }
-    let mut ms: u64 = 0;
+    let mut us: u64 = 0;
     for &digit in whole {
-        ms = ms.checked_mul(10)?.checked_add(u64::from(digit - b'0'))?;
+        us = us.checked_mul(10)?.checked_add(u64::from(digit - b'0'))?;
     }
-    ms = ms.checked_mul(scale)?;
-    // Only the fraction digits that name whole milliseconds count; the rest
-    // truncate.
+    us = us.checked_mul(scale)?;
+    // The fraction digits that name whole microseconds count; any other that
+    // is not zero leaves a part of one, which rounds the delay up.
     let mut place = scale / 10;
+    let mut part = false;
     for &digit in fraction.unwrap_or(&[]) {
         if place == 0 {
-            break;
+            part |= digit != b'0';
+        } else {
+            us = us.checked_add(u64::from(digit - b'0') * place)?;
+            place /= 10;
         }
-        ms = ms.checked_add(u64::from(digit - b'0') * place)?;
-        place /= 10;
     }
-    (ms <= MAX_DELAY_MS).then_some(ms)
+    if part {
+        us = us.checked_add(1)?;
+    }
+    (us <= MAX_DELAY_US).then_some(us)
+}
+
+/// The whole milliseconds of the scheduler's clock a delay waits: `delay`
+/// rounded up to the next tick, never down, since §scxml-6.2 delivers a
+/// delayed event no earlier than its delay. The clock of every profile ticks
+/// in milliseconds ([`crate::hal::Hal::now_ticks_ms`]), coarser than the
+/// microseconds [`parse_delay_to_us`] holds, so a delay of `0.3ms` waits one
+/// tick rather than none. A delay past `u64::MAX` ticks waits `u64::MAX`.
+pub fn delay_ticks_ms(delay: core::time::Duration) -> u64 {
+    u64::try_from(delay.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX)
 }
 
 fn strip_suffix_ignore_case<'a>(text: &'a [u8], suffix: &[u8]) -> Option<&'a [u8]> {
@@ -406,9 +423,9 @@ fn strip_suffix_ignore_case<'a>(text: &'a [u8], suffix: &[u8]) -> Option<&'a [u8
         .then(|| &text[..split])
 }
 
-/// The unit a CSS2 time is written in, and the milliseconds one of it is.
+/// The unit a CSS2 time is written in, and the microseconds one of it is.
 ///
-/// The one table of units: [`parse_delay_to_ms`] reads the suffix of a text
+/// The one table of units: [`parse_delay_to_us`] reads the suffix of a text
 /// by it and [`delay_of_count`] scales a count by it, so the two readings of a
 /// delay cannot differ in what a unit is worth (docs/adr/0134).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -420,11 +437,11 @@ pub enum DelayUnit {
 }
 
 impl DelayUnit {
-    /// The milliseconds one of this unit is.
-    pub const fn milliseconds(self) -> u64 {
+    /// The microseconds one of this unit is.
+    pub const fn microseconds(self) -> u64 {
         match self {
-            Self::Milliseconds => 1,
-            Self::Seconds => 1000,
+            Self::Milliseconds => 1_000,
+            Self::Seconds => 1_000_000,
         }
     }
 }
@@ -433,10 +450,10 @@ impl DelayUnit {
 /// it counts (`wait + 'ms'`), computed from the integer with no text in
 /// between (docs/adr/0134, decision 1).
 ///
-/// The answer is [`parse_delay_to_ms`]'s of the text the join spells, for
-/// every value of every integer type: a negative count is a text with a sign,
-/// which is no time, and is `None` here because it is no `u64`; a count whose
-/// milliseconds do not fit a `u64`, or exceed [`MAX_DELAY_MS`], is `None` as
+/// The answer, in microseconds, is [`parse_delay_to_us`]'s of the text the join
+/// spells, for every value of every integer type: a negative count is a text
+/// with a sign, which is no time, and is `None` here because it is no `u64`; a
+/// count whose microseconds do not fit a `u64`, or exceed [`MAX_DELAY_US`], is `None` as
 /// the text's are. `None` is the argument error the caller raises, as it is
 /// for the text. `tests/durations/count_unit.json` names the unit literals a
 /// count may be joined to, and the tests below hold the two readings equal
@@ -445,8 +462,8 @@ pub fn delay_of_count<T: TryInto<u64>>(count: T, unit: DelayUnit) -> Option<u64>
     count
         .try_into()
         .ok()?
-        .checked_mul(unit.milliseconds())
-        .filter(|ms| *ms <= MAX_DELAY_MS)
+        .checked_mul(unit.microseconds())
+        .filter(|us| *us <= MAX_DELAY_US)
 }
 
 /// The text of a `<send>`'s delay, written where the send runs from the parts
@@ -458,7 +475,7 @@ pub fn delay_of_count<T: TryInto<u64>>(count: T, unit: DelayUnit) -> Option<u64>
 /// literal's bytes, the longest decimal text of an integer's type), so every
 /// text the expression computes fits. A text that would not fit, which that
 /// sizing rules out, reads as no text at all and never as a cut one: an empty
-/// text is no time to [`parse_delay_to_ms`], the argument error, where a cut
+/// text is no time to [`parse_delay_to_us`], the argument error, where a cut
 /// text could read as a shorter delay.
 #[derive(Debug, Clone)]
 pub struct DelayText<const N: usize> {
@@ -634,8 +651,9 @@ mod mesh_target_table {
 
 #[cfg(all(test, feature = "std"))]
 mod duration_table {
-    use super::parse_delay_to_ms;
+    use super::{delay_ticks_ms, parse_delay_to_us};
     use crate::json::{parse, Value};
+    use core::time::Duration;
 
     fn member<'a>(fields: &'a [(String, Value)], key: &str) -> &'a Value {
         &fields
@@ -671,19 +689,34 @@ mod duration_table {
             let Value::Text(text) = member(fields, "text") else {
                 panic!("{name}: text is text");
             };
-            let want = match member(fields, "ms") {
+            let want = match member(fields, "us") {
                 Value::Null => None,
-                Value::Number(n) => Some(n.parse::<u64>().expect("ms is a count")),
-                other => panic!("{name}: ms is a count or null, got {other:?}"),
+                Value::Number(n) => Some(n.parse::<u64>().expect("us is a count")),
+                other => panic!("{name}: us is a count or null, got {other:?}"),
             };
-            assert_eq!(parse_delay_to_ms(text), want, "{name}: {text:?}");
+            assert_eq!(parse_delay_to_us(text), want, "{name}: {text:?}");
         }
+    }
+
+    /// A delay below a millisecond is held as its microseconds, and the
+    /// scheduler's clock, which ticks in milliseconds, waits the next whole
+    /// tick for it and never none: a delayed event is delivered no earlier
+    /// than its delay.
+    #[test]
+    fn a_delay_below_a_tick_waits_a_whole_tick() {
+        assert_eq!(parse_delay_to_us("0.3ms"), Some(300));
+        assert_eq!(delay_ticks_ms(Duration::from_micros(300)), 1);
+        assert_eq!(delay_ticks_ms(Duration::from_micros(1_500)), 2);
+        assert_eq!(delay_ticks_ms(Duration::from_micros(2_000)), 2);
+        assert_eq!(delay_ticks_ms(Duration::from_nanos(1)), 1);
+        assert_eq!(delay_ticks_ms(Duration::ZERO), 0);
+        assert_eq!(delay_ticks_ms(Duration::MAX), u64::MAX);
     }
 }
 
 #[cfg(all(test, feature = "std"))]
 mod a_count_and_its_text {
-    use super::{delay_of_count, parse_delay_to_ms, DelayText, DelayUnit, MAX_DELAY_MS};
+    use super::{delay_of_count, parse_delay_to_us, DelayText, DelayUnit, MAX_DELAY_US};
     use crate::json::{parse, Value};
 
     /// tests/durations/count_unit.json: each literal a count may be joined to,
@@ -738,7 +771,7 @@ mod a_count_and_its_text {
     }
 
     /// The count `count` joined to each literal, read both ways: the
-    /// milliseconds computed from the count, and the text the join spells read
+    /// microseconds computed from the count, and the text the join spells read
     /// by the one reader. Equal, or the count's reading is not the text's.
     fn both_readings_agree<T>(count: T, literals: &[(String, DelayUnit)])
     where
@@ -748,7 +781,7 @@ mod a_count_and_its_text {
             let text = format!("{count}{literal}");
             assert_eq!(
                 delay_of_count(count, *unit),
-                parse_delay_to_ms(&text),
+                parse_delay_to_us(&text),
                 "{text:?}"
             );
         }
@@ -768,15 +801,17 @@ mod a_count_and_its_text {
     }
 
     /// The values of the type at each edge either reading has: the type's
-    /// own ends, a sign, zero, the count of seconds whose milliseconds pass
-    /// [`MAX_DELAY_MS`], and the count of milliseconds that passes it.
+    /// own ends, a sign, zero, the counts of seconds and of milliseconds whose
+    /// microseconds pass [`MAX_DELAY_US`], and the count of microseconds that
+    /// passes it.
     fn every_edge<T>(min: T, max: T, literals: &[(String, DelayUnit)])
     where
         T: Copy + core::fmt::Display + TryInto<u64> + TryFrom<i128> + Into<i128>,
     {
         let (lo, hi): (i128, i128) = (min.into(), max.into());
-        let seconds = i128::from(MAX_DELAY_MS / 1000);
-        let most = i128::from(MAX_DELAY_MS);
+        let seconds = i128::from(MAX_DELAY_US / 1_000_000);
+        let millis = i128::from(MAX_DELAY_US / 1000);
+        let most = i128::from(MAX_DELAY_US);
         let edges = [
             lo,
             lo + 1,
@@ -792,6 +827,9 @@ mod a_count_and_its_text {
             seconds - 1,
             seconds,
             seconds + 1,
+            millis - 1,
+            millis,
+            millis + 1,
             most - 1,
             most,
             most + 1,
@@ -824,19 +862,26 @@ mod a_count_and_its_text {
 
     /// The agreement above is between answers, and both kinds are among them:
     /// a time, and the argument error of a sign, of a count past the largest
-    /// delay, and of milliseconds past it.
+    /// delay, and of microseconds past it.
     #[test]
     fn a_count_is_a_time_or_the_argument_error() {
-        assert_eq!(delay_of_count(250u32, DelayUnit::Milliseconds), Some(250));
-        assert_eq!(delay_of_count(3i8, DelayUnit::Seconds), Some(3000));
+        assert_eq!(
+            delay_of_count(250u32, DelayUnit::Milliseconds),
+            Some(250_000)
+        );
+        assert_eq!(delay_of_count(3i8, DelayUnit::Seconds), Some(3_000_000));
         assert_eq!(delay_of_count(-1i64, DelayUnit::Milliseconds), None);
         assert_eq!(delay_of_count(u64::MAX, DelayUnit::Milliseconds), None);
         assert_eq!(
-            delay_of_count(MAX_DELAY_MS, DelayUnit::Milliseconds),
-            Some(MAX_DELAY_MS)
+            delay_of_count(MAX_DELAY_US / 1000, DelayUnit::Milliseconds),
+            Some(MAX_DELAY_US / 1000 * 1000)
         );
         assert_eq!(
-            delay_of_count(MAX_DELAY_MS / 1000 + 1, DelayUnit::Seconds),
+            delay_of_count(MAX_DELAY_US / 1000 + 1, DelayUnit::Milliseconds),
+            None
+        );
+        assert_eq!(
+            delay_of_count(MAX_DELAY_US / 1_000_000 + 1, DelayUnit::Seconds),
             None
         );
     }
@@ -848,14 +893,14 @@ mod a_count_and_its_text {
     fn a_delay_text_is_its_parts_in_order_and_never_a_cut_one() {
         let text = DelayText::<12>::new().with(&u32::MAX).with("ms");
         assert_eq!(&*text, "4294967295ms");
-        assert_eq!(parse_delay_to_ms(&text), Some(u64::from(u32::MAX)));
+        assert_eq!(parse_delay_to_us(&text), Some(u64::from(u32::MAX) * 1000));
         let signed = DelayText::<6>::new().with(&-5i8).with("s");
         assert_eq!(&*signed, "-5s");
-        assert_eq!(parse_delay_to_ms(&signed), None);
+        assert_eq!(parse_delay_to_us(&signed), None);
         // "1000ms" is six bytes: in three, the text is none, not "100".
         let short = DelayText::<3>::new().with(&1000u32).with("ms");
         assert_eq!(&*short, "");
-        assert_eq!(parse_delay_to_ms(&short), None);
+        assert_eq!(parse_delay_to_us(&short), None);
         let wait = 250u32;
         let unit = "ms";
         assert_eq!(&*crate::sce_delay_text!(12, wait, unit), "250ms");

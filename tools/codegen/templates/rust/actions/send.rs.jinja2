@@ -75,8 +75,8 @@
    every backend at once. The scheduled form performs the same act from
    `Engine::tick` when the deadline arrives, including the §scxml-6.2 report
    for an act nobody performed. #}
-{% set host_delay_ms = action.delay_ms if (action.delay_ms is defined and action.delay_ms is not none and action.delay_ms > 0) else 0 %}
-{% set host_is_delayed = action.delayexpr or host_delay_ms > 0 %}
+{% set host_delay_us = action.delay_us if (action.delay_us is defined and action.delay_us is not none and action.delay_us > 0) else 0 %}
+{% set host_is_delayed = action.delayexpr or host_delay_us > 0 %}
     // W3C SCXML 6.2.5: "{{ processor_type }}" is served by the host,
     // which declared it to this build. Dispatch rather than refuse.
     {
@@ -119,9 +119,9 @@
         };
 {% if host_is_delayed %}
 {% if action.delayexpr %}
-        let __sce_delay_ms = _send_delay_ms;
+        let __sce_delay_us = _send_delay_us;
 {% else %}
-        let __sce_delay_ms = {{ host_delay_ms }}_u64;
+        let __sce_delay_us = {{ host_delay_us }}_u64;
 {% endif %}
         // W3C SCXML 6.2.4: arm it. The engine performs the act when the
         // deadline arrives and reports it there if nobody does, so the
@@ -131,7 +131,7 @@
         // so a `<cancel>` reaches it and the host never sees the act at all.
         engine.schedule_host_send(
             __sce_request,
-            core::time::Duration::from_millis(__sce_delay_ms),
+            core::time::Duration::from_micros(__sce_delay_us),
             &send_id,
         );
 {% else %}
@@ -245,10 +245,10 @@
    still goes, which the payload below keeps. #}
 {# Under `datamodel="sce-static"` an `eventexpr` and a `targetexpr` are lowered to
    the strings they compute (`Action::native_event`, `Action::native_target`), and a
-   `delayexpr` to the milliseconds it computes (`Action::native_delay_ms`,
+   `delayexpr` to the microseconds it computes (`Action::native_delay_us`,
    docs/adr/0134), so each is an argument like the others but needs no engine to
    be read. #}
-{% set send_prologue = (model.needs_script_engine and (action.eventexpr or action.targetexpr or action.typeexpr or action.delayexpr or has_namelist or action.idlocation)) or (action.native_delay_ms and not action.native_delay_ms_total) or action.native_event or action.native_target or action.native_idlocation %}
+{% set send_prologue = (model.needs_script_engine and (action.eventexpr or action.targetexpr or action.typeexpr or action.delayexpr or has_namelist or action.idlocation)) or (action.native_delay_us and not action.native_delay_us_total) or action.native_event or action.native_target or action.native_idlocation %}
 {% if send_prologue %}
 {% if model.needs_script_engine %}
     self.assert_script_session();
@@ -386,17 +386,17 @@
         }
     }
 {% endif %}
-{% if action.native_delay_ms and not action.native_delay_ms_total %}
-    // docs/adr/0134: the delay's milliseconds, computed from the machine's fields
+{% if action.native_delay_us and not action.native_delay_us_total %}
+    // docs/adr/0134: the delay's microseconds, computed from the machine's fields
     // now with no heap: an integer joined to its unit by checked arithmetic, any
     // other delay's text from a buffer on the stack, each answering as the one
     // duration reader reads the text (ARCHITECTURE.md, "Durations"). An
     // operation that fails, or a value that is no time, is the argument error,
     // and the message is not scheduled under some default wait.
-    let _send_delay_ms: u64 = if _send_arg_error.is_none() {
-{% if action.native_delay_ms_fails %}
+    let _send_delay_us: u64 = if _send_arg_error.is_none() {
+{% if action.native_delay_us_fails %}
         match (|| -> Result<Option<u64>, sce_forge_runtime::algorithm::AlgorithmError> {
-            Ok({{ action.native_delay_ms | rust_in_predicate }})
+            Ok({{ action.native_delay_us | rust_in_predicate }})
         })() {
             Ok(Some(ms)) => ms,
             Ok(None) => {
@@ -409,7 +409,7 @@
             }
         }
 {% else %}
-        {{ action.native_delay_ms | rust_in_predicate }}.unwrap_or_else(|| {
+        {{ action.native_delay_us | rust_in_predicate }}.unwrap_or_else(|| {
             _send_arg_error = Some((::sce_rust_runtime::ErrorReason::SendDelayInvalid, "<send> delayexpr is not a CSS2 time"));
             0
         })
@@ -417,15 +417,15 @@
     } else {
         0
     };
-{% elif action.delayexpr and not action.native_delay_ms %}
+{% elif action.delayexpr and not action.native_delay_us %}
     // The expression failing is the argument error, and so is a value that is
     // not the CSS2 time the clause names (ARCHITECTURE.md, "Durations"): the
     // message is not scheduled under some default wait.
-    let _send_delay_ms: u64 = if _send_arg_error.is_none() {
+    let _send_delay_us: u64 = if _send_arg_error.is_none() {
         match __sce_arg_se.evaluate_expression(&__sce_arg_sid, "{{ action.delayexpr | to_lua_expr | escape_rust }}") {
             Ok(val) => {
                 let s = ::sce_rust_runtime::helpers::event_data::script_value_to_wire_string(&val);
-                sce_rust_runtime::helpers::send::parse_delay_to_ms(&s).unwrap_or_else(|| {
+                sce_rust_runtime::helpers::send::parse_delay_to_us(&s).unwrap_or_else(|| {
                     _send_arg_error = Some((::sce_rust_runtime::ErrorReason::SendDelayInvalid, "<send> delayexpr is not a CSS2 time"));
                     0
                 })
@@ -846,20 +846,20 @@
 {# W3C SCXML 6.2: the wait, as a `Duration`, or none for an immediate send. A
    delay postpones a send and does not change where it goes, so each delivery
    arm below takes it rather than one arm taking every delayed send. #}
-{% if action.native_delay_ms_total %}
+{% if action.native_delay_us_total %}
     // docs/adr/0168, stage 2: the build proved the delay a time wherever the send
-    // runs (`Action::native_delay_ms_total`): a count computed by no operation
+    // runs (`Action::native_delay_us_total`): a count computed by no operation
     // that can fail, every value of which is a time, so it is no argument error
     // and nothing is raised for it.
-    let _send_delay_ms: u64 = match {{ action.native_delay_ms | rust_in_predicate }} {
+    let _send_delay_us: u64 = match {{ action.native_delay_us | rust_in_predicate }} {
         ::core::option::Option::Some(ms) => ms,
         ::core::option::Option::None => unreachable!("the build proved this delay a time for every value its count can take"),
     };
-{% set delay_rs = 'core::time::Duration::from_millis(_send_delay_ms)' %}
-{% elif (action.delayexpr and model.needs_script_engine) or action.native_delay_ms %}
-{% set delay_rs = 'core::time::Duration::from_millis(_send_delay_ms)' %}
-{% elif (action.delay_ms is defined and action.delay_ms is not none and action.delay_ms > 0) or (action.delay and action.delay != '0s' and action.delay != '0ms') %}
-{% set delay_rs = 'core::time::Duration::from_millis(' ~ (action.delay_ms | default(0, true)) ~ '_u64)' %}
+{% set delay_rs = 'core::time::Duration::from_micros(_send_delay_us)' %}
+{% elif (action.delayexpr and model.needs_script_engine) or action.native_delay_us %}
+{% set delay_rs = 'core::time::Duration::from_micros(_send_delay_us)' %}
+{% elif (action.delay_us is defined and action.delay_us is not none and action.delay_us > 0) or (action.delay and action.delay != '0s' and action.delay != '0ms') %}
+{% set delay_rs = 'core::time::Duration::from_micros(' ~ (action.delay_us | default(0, true)) ~ '_u64)' %}
 {% else %}
 {% set delay_rs = none %}
 {% endif %}

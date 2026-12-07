@@ -1214,8 +1214,8 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
 }
 
 /// The lease of a ranged lease's host: any value of its declared range, from one
-/// millisecond to the largest delay (docs/adr/0172, D1a).
-type Lease = RangedU64<1, 9_223_372_036_854_775_807>;
+/// millisecond to the largest delay in whole milliseconds (docs/adr/0172, D1a).
+type Lease = RangedU64<1, 9_223_372_036_854_775>;
 
 /// One call the ranged lease's machine made of its host: a read of each of its
 /// inputs, with what it read, or an act.
