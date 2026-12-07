@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15 and docs/adr/0156, D17: one connection of ISO 15765-2
+     transport, in the shape a diagnostic server's is written in. Frames come
+     from outside as `cantp.frame`, the identifier each came on and its
+     bytes, and each is read by the protocol control information its first
+     byte holds (cantp_pci_type.scxml).
+
+     Receiving. A single frame is a request, handed on (`pending`) while no
+     request is. The tester present that asks for no response, 02 3E 80
+     (cantp_tester_present.scxml), is answered here and never handed on, and
+     `request.answered` says the request handed on has its answer. A first
+     frame opens a reception of as many consecutive frames as its length asks
+     for, its length read from its second byte (the frames explored are
+     shorter than 256 bytes), and is answered by a flow control frame
+     (cantp_flow_control.scxml) that lets `block` consecutive frames come
+     before the next one. Each consecutive frame must come within N_Cr
+     (`ncr`), else the reception is dropped; the last one hands the request
+     on.
+
+     Sending. `cantp.send` sends a first frame and waits N_Bs (`nbs`) for
+     the flow control: a clear to send completes the sending, a wait waits
+     again, and any other flow status ends it, as N_Bs passing does.
+
+     The deployment gives the identifier the connection listens on and the
+     block size (cantp_config.scxml); the host says, as each turn opens,
+     whether the connection listens (`listening`), and a frame that comes
+     while it does not is not read. `cantp.close` closes the connection from
+     idle. Built with `relay-every-request` the connection hands a request on
+     while one is pending, the defect CANTP-1 of cantp_properties.scxml finds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="cantp" initial="open">
+  <sce:import kind="feature-model" src="cantp_features.scxml" as="features"/>
+  <sce:import kind="event-schema" src="cantp_frame.scxml" as="Frame"/>
+  <sce:import kind="event-schema" src="cantp_config.scxml" as="Config"/>
+  <sce:import kind="algorithm" src="cantp_pci_type.scxml" as="PciType"/>
+  <sce:import kind="algorithm" src="cantp_tester_present.scxml" as="TesterPresent"/>
+  <sce:import kind="algorithm" src="cantp_flow_control.scxml" as="FlowControl"/>
+  <datamodel>
+    <data id="config" sce:type="record:Config" sce:from="deployment"/>
+    <data id="listening" sce:type="bool" sce:direction="in"/>
+    <data id="block" sce:type="uint8" expr="config.block_size"/>
+    <data id="pending" sce:type="uint8" expr="0"/>
+    <data id="left" sce:type="uint8" expr="0"/>
+    <data id="since_fc" sce:type="uint8" expr="0"/>
+    <data id="sent" sce:type="bytes[8]" expr="''"/>
+  </datamodel>
+  <state id="open" initial="idle">
+    <transition event="request.answered" type="internal">
+      <assign location="pending" expr="0"/>
+    </transition>
+    <state id="idle">
+      <transition event="cantp.frame"
+                  cond="listening &amp;&amp; _event.data.can_id === config.rx_id &amp;&amp; TesterPresent(_event.data.frame)"
+                  type="internal"/>
+      <transition event="cantp.frame"
+                  cond="listening &amp;&amp; _event.data.can_id === config.rx_id &amp;&amp; PciType(_event.data.frame) === 0 &amp;&amp; pending === 0"
+                  type="internal">
+        <assign location="pending" expr="1"/>
+      </transition>
+      <transition event="cantp.frame" sce:requires="relay-every-request"
+                  cond="listening &amp;&amp; _event.data.can_id === config.rx_id &amp;&amp; PciType(_event.data.frame) === 0"
+                  type="internal">
+        <assign location="pending" expr="pending + 1"/>
+      </transition>
+      <transition event="cantp.frame"
+                  cond="listening &amp;&amp; _event.data.can_id === config.rx_id &amp;&amp; PciType(_event.data.frame) === 1 &amp;&amp; pending === 0"
+                  target="receiving">
+        <assign location="left" expr="_event.data.frame[1] / 7"/>
+        <assign location="since_fc" expr="0"/>
+        <assign location="sent" expr="FlowControl(0, block)"/>
+      </transition>
+      <transition event="cantp.send" target="sending"/>
+      <transition event="cantp.close" target="closed"/>
+    </state>
+    <state id="receiving">
+      <onentry>
+        <send event="ncr" id="ncr" delay="1s"/>
+      </onentry>
+      <onexit>
+        <cancel sendid="ncr"/>
+      </onexit>
+      <transition event="cantp.frame"
+                  cond="listening &amp;&amp; _event.data.can_id === config.rx_id &amp;&amp; PciType(_event.data.frame) === 2 &amp;&amp; left &gt; 1"
+                  type="internal">
+        <assign location="left" expr="left - 1"/>
+        <assign location="since_fc" expr="since_fc + 1"/>
+        <if cond="since_fc === block">
+          <assign location="since_fc" expr="0"/>
+          <assign location="sent" expr="FlowControl(0, block)"/>
+        </if>
+        <cancel sendid="ncr"/>
+        <send event="ncr" id="ncr" delay="1s"/>
+      </transition>
+      <transition event="cantp.frame"
+                  cond="listening &amp;&amp; _event.data.can_id === config.rx_id &amp;&amp; PciType(_event.data.frame) === 2"
+                  target="idle">
+        <assign location="pending" expr="1"/>
+        <assign location="since_fc" expr="0"/>
+      </transition>
+      <transition event="ncr" target="idle">
+        <assign location="since_fc" expr="0"/>
+      </transition>
+    </state>
+    <state id="sending">
+      <onentry>
+        <send event="nbs" id="nbs" delay="1s"/>
+      </onentry>
+      <onexit>
+        <cancel sendid="nbs"/>
+      </onexit>
+      <transition event="cantp.frame"
+                  cond="listening &amp;&amp; _event.data.can_id === config.rx_id &amp;&amp; PciType(_event.data.frame) === 3 &amp;&amp; (_event.data.frame[0] &amp; 15) === 1"
+                  type="internal">
+        <cancel sendid="nbs"/>
+        <send event="nbs" id="nbs" delay="1s"/>
+      </transition>
+      <transition event="cantp.frame"
+                  cond="listening &amp;&amp; _event.data.can_id === config.rx_id &amp;&amp; PciType(_event.data.frame) === 3"
+                  target="idle"/>
+      <transition event="nbs" target="idle"/>
+    </state>
+  </state>
+  <final id="closed"/>
+</scxml>

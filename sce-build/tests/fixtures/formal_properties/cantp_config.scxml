@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0109, D12: what the deployment of cantp.scxml supplies, the
+     identifier the connection listens on and the block size its flow control
+     frames state. An event schema used as a record type: no machine sends
+     `cantp.config`. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="cantp_config"
+       sce:event-name="cantp.config">
+  <datamodel>
+    <data id="rx_id" sce:type="uint16" sce:direction="in"/>
+    <data id="block_size" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

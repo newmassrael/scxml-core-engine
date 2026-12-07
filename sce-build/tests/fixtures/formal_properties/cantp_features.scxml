@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15 and ADR 0057: the features cantp.scxml is written
+     against. `relay-every-request` builds the connection with a defect, so a
+     property is judged of the variant that has it as well as of the one that
+     does not. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="cantp_features">
+  <sce:feature name="relay-every-request"/>
+</scxml>
