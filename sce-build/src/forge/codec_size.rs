@@ -716,6 +716,34 @@ mod tests {
         assert_eq!(largest_encoded_bytes(&sized(&xml, Vec::new())), Ok(137));
     }
 
+    /// A bound that names a limit is counted at the number the build gives the
+    /// name (docs/adr/0077 section 8): the model holds that number, so the size
+    /// moves with the limit, and is the number written when the build gives none.
+    #[test]
+    fn a_named_max_size_is_counted_at_the_number_the_build_gives_it() {
+        let xml = locator_xml(r#"sce:max-size="128" sce:limit="locator""#);
+        {
+            let _as_written = crate::limits::scope(&crate::limits::Limits::none());
+            assert_eq!(largest_encoded_bytes(&sized(&xml, Vec::new())), Ok(137));
+        }
+        let given = crate::limits::Limits::parse(["locator=262148"]).expect("a limit");
+        let _scope = crate::limits::scope(&given);
+        let model = model_of(&xml);
+        let locator = model
+            .fields
+            .iter()
+            .find(|f| f.id == "locator")
+            .expect("the field is declared");
+        assert_eq!(locator.max_size, Some(262_148));
+        assert_eq!(locator.limit.as_deref(), Some("locator"));
+        // A u64 VLE is at most 9 bytes: 9 + 262148.
+        assert_eq!(largest_encoded_bytes(&sized(&xml, Vec::new())), Ok(262_157));
+        assert!(
+            crate::limits::unused().is_empty(),
+            "the field took the limit"
+        );
+    }
+
     #[test]
     fn a_quic_varint_counts_at_the_longest_length_its_width_takes() {
         // RFC 9000 §16: a uint8 past 63 takes 2 bytes, a uint16 past 16383
@@ -781,6 +809,46 @@ mod tests {
             largest_encoded_bytes(&sized(&xml, vec![("entry", entry)])),
             Ok(273)
         );
+    }
+
+    /// A repeat's `max-count` and a chain's `max-depth` that name a limit are
+    /// counted at the numbers the build gives them, as a field's `sce:max-size`
+    /// is.
+    #[test]
+    fn a_named_count_and_depth_are_counted_at_the_numbers_the_build_gives_them() {
+        let entry = body(&positional_xml(
+            "",
+            r#"<sce:field id="entry_type" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="entry_len"  sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="entry_body" sce:type="bytes" sce:byte="2"
+               sce:bit-size="length-ref" sce:length-field="entry_len"
+               sce:max-size="32"/>"#,
+        ));
+        let repeated = positional_xml(
+            r#"<sce:import src="elem.scxml" kind="codec" as="elem"/>"#,
+            r#"<sce:field id="num_frags" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:repeat id="frags" type="elem" sce:byte="1" count="num_frags" max-count="32"
+                sce:limit="frags"/>"#,
+        );
+        let chained = positional_xml(
+            r#"<sce:import src="entry.scxml" kind="codec" as="entry"/>"#,
+            r#"<sce:field id="header_flags" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="extensions" type="entry" sce:byte="1"
+                   max-depth="8" sce:limit="depth"/>"#,
+        );
+        let given = crate::limits::Limits::parse(["frags=100", "depth=16"]).expect("limits");
+        let _scope = crate::limits::scope(&given);
+        // num_frags (1) + at most 100 entries of a uint16 (2 each) = 201.
+        assert_eq!(
+            largest_encoded_bytes(&sized(&repeated, vec![("elem", uint16_body())])),
+            Ok(201)
+        );
+        // header (1) + at most 16 entries of 34 = 545.
+        assert_eq!(
+            largest_encoded_bytes(&sized(&chained, vec![("entry", entry)])),
+            Ok(545)
+        );
+        assert!(crate::limits::unused().is_empty(), "both took their limits");
     }
 
     #[test]

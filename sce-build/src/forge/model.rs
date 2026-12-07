@@ -3263,6 +3263,15 @@ pub struct CodecField {
     /// Maximum size for variable-length fields (tail, length-ref).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size: Option<u32>,
+    /// The limit that names this field's bound, as `sce:limit` beside it
+    /// writes it (docs/adr/0077 section 8): the bound of a field's
+    /// `sce:max-size`, a repeat's `max-count` or a chain's `max-depth` is the
+    /// number a build gives the name, and the number written where it gives
+    /// none. The bound this model holds is already that number; the name is
+    /// kept so the page that renders the field, and a reader of the AST, see
+    /// which bound a deployment moves. `None` for a bound no limit names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
     /// Named bits — RFC §synth-5-B flags primitive. Empty for plain
     /// fields; populated when the field was authored as a `<sce:flags>`
     /// container with `<sce:flag name=... bit=N/>` children. Codegen

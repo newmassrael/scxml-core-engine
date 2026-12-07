@@ -1000,6 +1000,9 @@ fn a_codec_renders_every_field_it_can_carry() {
         },
         endian: Some(Endian::Little),
         max_size: Some(64),
+        // The limit the chain's bound is: one line of its own, after the
+        // numbers it may name.
+        limit: Some("depth".to_string()),
         // No `length-field`: the field a length is read from is part of a
         // length-ref's size, which this chain's size is not.
         flags: vec![FlagDef {
@@ -1130,6 +1133,7 @@ terminate entry-flag more
     max-size 64
     length-arith -2
     max-count 9
+    limit depth
     repeat-body rb
     tlv-body tb
     entry-id ctl.kind
@@ -1186,6 +1190,26 @@ fn a_length_ref_reads_back_only_with_the_field_its_length_is_read_from() {
     );
 }
 
+/// The limit a codec field's bound names is a line of its own and reads back
+/// beside the number it names (docs/adr/0077 section 8).
+#[test]
+fn a_codec_fields_limit_reads_back_beside_its_bound() {
+    let page = "codec env endian big
+  field len: uint32 at byte 0 size fixed 32
+  field payload: bytes at byte 4 size length-ref
+    max-size 1024
+    length-field len
+    limit frame
+";
+    let doc = unpseudo::parse(page).expect("the page reads back");
+    assert_eq!(render(&doc).expect("a codec renders"), page);
+    let ForgeDocument::Codec(m) = doc else {
+        panic!("a codec page reads back as a codec");
+    };
+    assert_eq!(m.fields[1].max_size, Some(1024));
+    assert_eq!(m.fields[1].limit.as_deref(), Some("frame"));
+}
+
 /// A chain identifier that leaves flags out of its field: the field on the
 /// `entry-id` line, then one `entry-id-except` line per flag in the order the
 /// author listed them. The other shape of identifier — a single flag — is the
@@ -1236,6 +1260,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         },
         endian: None,
         max_size: None,
+        limit: None,
         flags: Vec::new(),
         present_if: None,
         repeat_body_alias: None,

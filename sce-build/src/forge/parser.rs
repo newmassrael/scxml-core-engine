@@ -9069,7 +9069,17 @@ pub fn parse_codec_field_from_node(
     // `sce:max-size` is bounded by the width of the field that carries its
     // length, or, for a `tail`, by nothing; what cannot hold such a field
     // refuses it by name.
-    let max_size = sce_attr(node, "max-size").and_then(|s| parse_int(&s));
+    //
+    // `sce:limit` beside the bound names it for the deployment (docs/adr/0077
+    // section 8): the number a build gives the name is the bound every analysis
+    // and every generator reads.
+    let (max_size, limit) = codec_bound_under_limit(
+        node,
+        doc_name,
+        &format!("Codec field '{id}'"),
+        "sce:max-size",
+        sce_attr(node, "max-size").and_then(|s| parse_int(&s)),
+    )?;
     let length_field = sce_attr(node, "length-field");
 
     // RFC §synth-5-B — `sce:length-arith="+1"|"-1"` arithmetic
@@ -9334,6 +9344,7 @@ pub fn parse_codec_field_from_node(
         bit_size,
         endian,
         max_size,
+        limit,
         flags: Vec::new(),
         present_if,
         // RFC §synth-5-B B2/B3: `<sce:field>` carriers never hold a body
@@ -9939,12 +9950,18 @@ fn parse_codec_repeat_from_node(
         None => CountRef::UntilEof,
     };
 
-    let max_count = read_unsigned_attr(
+    let (max_count, limit) = codec_bound_under_limit(
         node,
         doc_name,
         &format!("<sce:repeat id='{id}'>"),
-        ("max-count", false),
-        UnsignedInt::NonNegative,
+        "max-count",
+        read_unsigned_attr(
+            node,
+            doc_name,
+            &format!("<sce:repeat id='{id}'>"),
+            ("max-count", false),
+            UnsignedInt::NonNegative,
+        )?,
     )?;
     // `max-count` is the protocol's bound on the list, stated only where the
     // protocol states one (docs/adr/0077 §7). A list with none and an entry that
@@ -9975,6 +9992,7 @@ fn parse_codec_repeat_from_node(
         bit_size: BitSize::Repeat { count_ref },
         endian: None,
         max_size: None,
+        limit,
         flags: Vec::new(),
         present_if,
         repeat_body_alias: Some(body_alias),
@@ -10264,7 +10282,7 @@ fn parse_codec_tlv_chain_from_node(
     // `max-depth` is the protocol's bound on the chain, stated only where the
     // protocol states one (docs/adr/0077 §7): a chain with none reads entries
     // until it ends, and what a node holds of it is its deployment's capacity.
-    let max_depth = match node.attribute("max-depth") {
+    let written_depth = match node.attribute("max-depth") {
         None => None,
         Some(raw) => {
             let depth = parse_int(raw).ok_or_else(|| {
@@ -10294,6 +10312,13 @@ fn parse_codec_tlv_chain_from_node(
             Some(depth)
         }
     };
+    let (max_depth, limit) = codec_bound_under_limit(
+        node,
+        doc_name,
+        &format!("<sce:tlv-chain id='{id}'>"),
+        "max-depth",
+        written_depth,
+    )?;
 
     // RFC §synth-5-B — `sce:terminate-on` selects chain termination.
     // Default: cursor-exhaust + max_depth (B3 trunk shape — used when
@@ -10518,6 +10543,7 @@ fn parse_codec_tlv_chain_from_node(
         },
         endian: None,
         max_size: None,
+        limit,
         flags: Vec::new(),
         present_if,
         repeat_body_alias: None,
@@ -10651,6 +10677,7 @@ fn parse_codec_embed_from_node(
         bit_size: BitSize::Embed,
         endian: None,
         max_size: None,
+        limit: None,
         flags: Vec::new(),
         present_if,
         repeat_body_alias: None,
@@ -20113,8 +20140,9 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     "length-arith",
     "length-field",
     "length-from",
-    // Names the bound a `capacity`, a `returns-max-size` or a field's `max-size` is, so
-    // that a build can give it another number than the one written (`crate::limits`).
+    // Names the bound a `capacity`, a `returns-max-size`, a field's `max-size`, or a
+    // codec repeat's `max-count` or chain's `max-depth` is, so that a build can give it
+    // another number than the one written (`crate::limits`, docs/adr/0077 section 8).
     "limit",
     // The most lines of a repeated property a content-line codec holds, beside
     // `repeated`.
@@ -21077,6 +21105,42 @@ fn under_the_deployments_limit(node: &roxmltree::Node, attr: &str, written: u32)
     match crate::sce_attr::read(node, "limit") {
         Some(name) => crate::limits::resolve(name.trim(), written),
         None => written,
+    }
+}
+
+/// The bound a positional codec element writes, and the limit that names it
+/// (docs/adr/0077 section 8). A `sce:limit` beside the bound names it for the
+/// deployment (`crate::limits`): the number a build gives the name replaces
+/// the one written, so the model holds the number the build has and every
+/// analysis and generator reads that one. The name is kept beside it, as a
+/// schema field keeps it (docs/adr/0050). A `sce:limit` on an element that
+/// writes no `attr` names no bound and is refused.
+fn codec_bound_under_limit(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    element: &str,
+    attr: &str,
+    written: Option<u32>,
+) -> Result<(Option<u32>, Option<String>), Located<ForgeError>> {
+    let Some(name) = sce_attr(node, "limit") else {
+        return Ok((written, None));
+    };
+    let name = name.trim().to_string();
+    match written {
+        Some(written) => Ok((Some(crate::limits::resolve(&name, written)), Some(name))),
+        None => Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: element.to_string(),
+                attr: "sce:limit".into(),
+                value: name,
+                rule: format!(
+                    "sce:limit names the bound {attr} writes beside it, and this element \
+                     writes no {attr}"
+                ),
+            },
+        )),
     }
 }
 

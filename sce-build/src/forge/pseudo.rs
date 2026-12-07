@@ -281,7 +281,8 @@
 //!     flag-input <name> width <n>
 //!     field <id>: <type> at byte <n> [bit <n>] size <bit-size>
 //!       endian <e> / max-size <n> / length-field <f> / length-arith <i>
-//!       max-count <n> / repeat-body <a> / tlv-body <a> / embed-body <a>
+//!       max-count <n> / limit <name> / repeat-body <a> / tlv-body <a>
+//!       embed-body <a>
 //!       entry-id <f>[.<flag>] / entry-id-except <f>.<flag> (one per flag)
 //!       admit unknown-mandatory refuse mandatory-flag <carrier>.<flag>
 //!       known <id> repeat <last|refuse> [keep <field>] (one per identity, after admit)
@@ -4991,6 +4992,12 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
         }
         if let Some(n) = f.max_count {
             out.line(&format!("max-count {n}"));
+        }
+        // The limit that names the field's bound, whichever of `max-size`,
+        // `max-count` or the chain's `max-depth` it writes (docs/adr/0077
+        // section 8); the number above is the one the build gave it.
+        if let Some(name) = &f.limit {
+            out.line(&format!("limit {}", text(name)));
         }
         if let Some(v) = &f.repeat_body_alias {
             out.line(&format!("repeat-body {}", text(v)));

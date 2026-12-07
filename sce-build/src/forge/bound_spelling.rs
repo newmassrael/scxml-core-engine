@@ -18,8 +18,10 @@
 //! whose record does not stop the run unless `--lint` makes it.
 //!
 //! The attributes that are not bounds of a value type are none of this: a
-//! positional codec field's `sce:max-size` and a `<sce:repeat max-count>`
-//! describe a foreign frame (docs/adr/0077), a content-line entry's
+//! positional codec field's `sce:max-size`, a `<sce:repeat max-count>` and a
+//! `<sce:tlv-chain max-depth>` describe a foreign frame (docs/adr/0077), and the
+//! `sce:limit` beside one is that bound's one spelling, not a legacy one
+//! (docs/adr/0077, section 8), a content-line entry's
 //! `sce:max-size` and `sce:max-count` belong to its codec, a CBOR entry's
 //! `sce:length` is the exact length of its byte string, and `sce:capacity` on
 //! `<scxml>` is the depth of the event queue.

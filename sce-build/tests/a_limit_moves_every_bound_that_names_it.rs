@@ -874,6 +874,107 @@ fn an_algorithm_reads_a_bound_by_its_name() {
     assert!(out.contains("rooms"), "the refusal names the read:\n{out}");
 }
 
+/// A codec whose length is held in a `uint32` and whose payload's bound names the
+/// limit `frame`: the bound of a foreign frame (docs/adr/0077 section 8), which a
+/// deployment sizes to the largest block it sends.
+const NAMED_FRAME: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="framed">
+  <datamodel>
+    <sce:field id="payload_len" sce:type="uint32" sce:byte="0" sce:bit-size="32"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="4" sce:bit-size="length-ref"
+               sce:length-field="payload_len" sce:max-size="1024" sce:limit="frame"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// Every file `generate -l rust` writes for the codec `text` under the limits
+/// `given`, in one text.
+fn generated_codec(text: &str, given: &[&str]) -> String {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("framed.scxml");
+    std::fs::write(&path, text).expect("write the codec");
+    let out = tempdir().expect("tempdir");
+    let mut args: Vec<&str> = Vec::new();
+    for limit in given {
+        args.push("--limit");
+        args.push(limit);
+    }
+    args.extend([
+        "generate",
+        "-l",
+        "rust",
+        "-o",
+        out.path().to_str().expect("utf-8"),
+    ]);
+    let (ok, written) = codegen(&args, &path);
+    assert!(ok, "{given:?}:\n{written}");
+    // In the order of their names, so the first header is the same file's in
+    // every run.
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut pending = vec![out.path().to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).expect("the output directory") {
+            let file = entry.expect("an entry").path();
+            if file.is_dir() {
+                pending.push(file);
+            } else {
+                files.push(file);
+            }
+        }
+    }
+    files.sort();
+    files
+        .iter()
+        .map(|file| std::fs::read_to_string(file).unwrap_or_default())
+        .collect()
+}
+
+/// A codec field's bound names a limit as a list's does (docs/adr/0077 section 8):
+/// `--limit` moves it, the size the generated codec states is read from the number
+/// the build gave, and a tree built larger is not the tree built as written.
+#[test]
+fn a_name_moves_the_bound_of_a_codec_field_and_the_size_read_from_it() {
+    let as_written = generated_codec(NAMED_FRAME, &[]);
+    assert!(
+        as_written.contains("pub const MAX_ENCODED_BYTES: usize = 1028;"),
+        "as written the frame is its length and 1024 bytes:\n{as_written}"
+    );
+    let moved = generated_codec(NAMED_FRAME, &["frame=262148"]);
+    assert!(
+        moved.contains("pub const MAX_ENCODED_BYTES: usize = 262152;")
+            && !moved.contains("pub const MAX_ENCODED_BYTES: usize = 1028;"),
+        "`frame=262148` moves the frame to its length and 262148 bytes:\n{moved}"
+    );
+    let hash = |text: &str| -> String {
+        text.lines()
+            .find(|line| line.contains("source-hash:"))
+            .expect("a header")
+            .to_string()
+    };
+    assert_ne!(hash(&as_written), hash(&moved));
+}
+
+/// `sce:limit` on a codec element that writes no bound names nothing, and
+/// `check` refuses it on the attribute.
+#[test]
+fn a_codec_limit_beside_no_bound_is_refused() {
+    let stray = NAMED_FRAME.replace(
+        r#"sce:bit-size="32"/>"#,
+        r#"sce:bit-size="32" sce:limit="frame"/>"#,
+    );
+    assert_ne!(stray, NAMED_FRAME, "the length field names the limit");
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("framed.scxml");
+    std::fs::write(&path, &stray).expect("write the codec");
+    let (ok, out) = codegen(&["check", "-l", "rust"], &path);
+    assert!(!ok, "a limit beside no bound was taken:\n{out}");
+    assert!(
+        out.contains("validation/attribute-rule-violated") && out.contains("sce:limit"),
+        "the refusal names the attribute:\n{out}"
+    );
+}
+
 const SCE_NS: &str = "http://sce.dev/ext";
 
 /// Every named bound the repository's own documents write, with its number: a
@@ -940,7 +1041,10 @@ fn named_bounds_in_types(path: &Path, node: roxmltree::Node) -> Vec<(String, u32
     named
 }
 
-/// A legacy `sce:limit="name"` with the number of the attribute beside it.
+/// A `sce:limit="name"` with the number of the attribute beside it: the legacy
+/// spelling on a value type, and the one spelling on a codec's foreign frame (a
+/// field's `sce:max-size`, a repeat's `max-count`, a chain's `max-depth`,
+/// docs/adr/0077 section 8).
 fn legacy_named_bound(path: &Path, node: roxmltree::Node) -> Option<(String, u32)> {
     let name = node.attribute((SCE_NS, "limit"))?;
     let bound = node
@@ -948,9 +1052,12 @@ fn legacy_named_bound(path: &Path, node: roxmltree::Node) -> Option<(String, u32
         .or_else(|| node.attribute((SCE_NS, "capacity")))
         .or_else(|| node.attribute("returns-max-size"))
         .or_else(|| node.attribute((SCE_NS, "max-size")))
+        .or_else(|| node.attribute("max-count"))
+        .or_else(|| node.attribute("max-depth"))
         .unwrap_or_else(|| {
             panic!(
-                "{}: sce:limit=\"{name}\" is beside no capacity, returns-max-size or max-size",
+                "{}: sce:limit=\"{name}\" is beside no capacity, returns-max-size, max-size, \
+                 max-count or max-depth",
                 path.display()
             )
         })

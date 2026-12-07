@@ -466,3 +466,53 @@ fn the_build_crate_runs_this_program_as_a_build_script_would() {
         Ok(Checked::Changed(_))
     ));
 }
+
+/// A codec whose payload's bound names the limit `frame` (docs/adr/0077
+/// section 8), its length held in a `uint32`.
+const FRAMED: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" xmlns:sce=\"http://sce.dev/ext\"\n\
+       sce:kind=\"codec\" sce:default-endian=\"little\" name=\"framed\">\n\
+  <datamodel>\n\
+    <sce:field id=\"payload_len\" sce:type=\"uint32\" sce:byte=\"0\" sce:bit-size=\"32\"/>\n\
+    <sce:field id=\"payload\" sce:type=\"bytes\" sce:byte=\"4\" sce:bit-size=\"length-ref\"\n\
+               sce:length-field=\"payload_len\" sce:max-size=\"1024\" sce:limit=\"frame\"/>\n\
+  </datamodel>\n\
+</scxml>\n";
+
+/// A build script moves a codec's named bound with `Generation::limit`, as the
+/// command line's `--limit` does: the size the generated codec states is read
+/// from the number the build gave the name, and is the number written when it
+/// gives none.
+#[test]
+fn the_build_crate_moves_a_codec_bound_by_its_name() {
+    let scratch = Scratch::new("codec-limit");
+    let framed = scratch.path().join("framed.scxml");
+    fs::write(&framed, FRAMED).expect("write the codec");
+    let generator = Generator::at(codegen()).expect("this program's interface is known");
+    let built = |label: &str, generation: Generation| -> String {
+        let out_dir = scratch.path().join(label);
+        fs::create_dir_all(&out_dir).expect("an OUT_DIR");
+        let built = generation
+            .build_with(&generator, &out_dir)
+            .expect("the run is built");
+        built
+            .files
+            .iter()
+            .map(|file| fs::read_to_string(file).expect("read a written file"))
+            .collect()
+    };
+    let as_written = built("as-written", Generation::new().document(&framed));
+    assert!(
+        as_written.contains("pub const MAX_ENCODED_BYTES: usize = 1028;"),
+        "as written the frame is its length and 1024 bytes:\n{as_written}"
+    );
+    let moved = built(
+        "moved",
+        Generation::new().document(&framed).limit("frame", 262_148),
+    );
+    assert!(
+        moved.contains("pub const MAX_ENCODED_BYTES: usize = 262152;")
+            && !moved.contains("pub const MAX_ENCODED_BYTES: usize = 1028;"),
+        "`limit(\"frame\", 262148)` moves the frame to its length and 262148 bytes:\n{moved}"
+    );
+}

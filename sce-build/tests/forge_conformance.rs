@@ -18060,6 +18060,60 @@ fn forge_codec_length_field_beside_another_size_rejects() {
     );
 }
 
+/// `sce:limit` names the bound its element writes beside it (docs/adr/0077
+/// section 8): on a codec field that writes no `sce:max-size`, a repeat with
+/// no `max-count` or a chain with no `max-depth` it names nothing, and is
+/// refused on the attribute rather than left unread.
+#[test]
+fn forge_codec_limit_beside_no_bound_rejects() {
+    use sce_build::forge::error::{ForgeError, ValidationError};
+
+    for (imports, body, what) in [
+        (
+            "",
+            r#"<sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:limit="frame"/>"#,
+            "a fixed field",
+        ),
+        (
+            r#"<sce:import src="codec_simple_frame.scxml" kind="codec" as="elem"/>"#,
+            r#"<sce:field id="n" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:repeat id="items" type="elem" sce:byte="1" count="n" sce:limit="frame"/>"#,
+            "a repeat with no max-count",
+        ),
+    ] {
+        let scxml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="stray_limit">
+  {imports}
+  <datamodel>
+    {body}
+  </datamodel>
+</scxml>"#
+        );
+        let err = match sce_build::compile_forge_with_imports(
+            &scxml,
+            sce_build::DocumentLabel::symmetric("stray_limit"),
+            sce_build::generator::Language::Rust,
+            &resource_dir(),
+            &sce_build::ForgeCompileOptions::default(),
+        ) {
+            Ok(_) => panic!("{what}: a limit beside no bound must reject"),
+            Err(e) => e,
+        };
+        assert!(
+            matches!(
+                err.error,
+                ForgeError::Validation(ref boxed)
+                    if matches!(**boxed, ValidationError::AttributeRuleViolated { ref attr, .. } if attr == "sce:limit")
+            ),
+            "{what}: must surface as AttributeRuleViolated on sce:limit; got: {:?}",
+            err.error
+        );
+    }
+}
+
 /// RFC §synth-5-B length-arith validation: arithmetic offset must be ±1.
 /// v1 grammar restricts the value (parser rejects 0 and `|x|>1`);
 /// widening defers to a reachable consumer.
