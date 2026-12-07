@@ -1194,3 +1194,80 @@ entry are read with them.
   `bytes[code_max=8]`, and the probe `seam` finds the C runtimes alone, generates it beside the dispenser with
   `code_max` at 12, and runs its C11 body. The probe `mixed` links `SCE::sce_base` and `SCE::forge_runtime_c` in
   one target, and `tests/install_tree_consumer/run.sh` holds its configure to failing on `SCE_FORGE_RUNTIME`.
+
+## Amendment, 2026-12-07: a stream is framed by its framer's header, and what the pump refuses is a record
+
+Order step 5 is begun, in Rust and C11, at the link: how a stream link finds its frames, and what its pump hands on
+when a frame raises no event. A consumer's protocol frames a byte stream by its own header, an eight-byte header whose
+last field is the length of the payload after it, and writes no prefix of SCE's; its documents are committed as
+`tests/forge/conformance/link_events/stream_header_frame.scxml`, `stream_header_message.scxml` and
+`stream_header_link.scxml`, as given. Writing it decided what D2 and D4 left open. Each decision is recorded here,
+and D2 and D4 are read with them. The receive coupling into the machine is not written: its design is decided below,
+and it is the next step.
+
+- **A stream link says how its frames are bounded.** By a prefix of its own, the default: the link writes a length
+  into the headroom in front of each frame (D4) and reads it back. Or by its framer's header,
+  `<sce:framer ref="C" length-field="F" length-counts="following|frame"/>`: the frame is the framer's header and the
+  bytes its field `F` counts (`following`, the default), or as many bytes as `F` counts, the header among them
+  (`frame`, an IPv4 total length). The link then writes nothing of its own: a frame is the bytes its outbound codec
+  writes, so every outbound row encodes by the framer and a slot keeps no headroom (`LinkChannel::framed_by_header`,
+  `sce_link_channel_init_framed_by_header`); the generation refuses either otherwise. `length-counts` without
+  `length-field` is refused at parse. `sce:std/link/opened.scxml` says both framings.
+- **The header is the framer's leading fields of fixed width.** It is the run of the framer's fields from its first
+  byte that are each of fixed width and present in every frame, so the header alone places each of them; the length
+  field is one of them, an unsigned integer of one to four whole bytes in a byte order a peer reads. Anything else is
+  refused at generation, `link/framing-length-field`, naming the link, the framer, the field and why
+  (`forge::link_framing`). That is a length field decoder's textbook shape: a header of fixed length, a length field
+  at a fixed offset and width, and what it counts.
+- **A frame is held to the slot, not to a codec.** The bound a frame is read into is the length of the slot the
+  instance receives into, which the deployment chooses and `opened` states; no codec bound of the framer stands in
+  for it. The reader (`sce_link_runtime::stream::Deframe`, `sce/forge/link_stream.h`) takes the stream in whatever
+  pieces it comes, waits for the header, reads the length, and waits for the rest, gathering the frame into the lent
+  slot.
+- **An oversize frame is read past, and the stream goes on.** A header that states a length past the slot leaves the
+  boundary known: the reader reads that many bytes without storing them, the pump hands on a refusal of path the
+  framer and reason `oversize`, and the frames after it are read as any other. The instance stays open. A slot that
+  cannot hold a header is oversize too, and loses the stream.
+- **Only a header refused loses the boundary.** A framer that is its header alone judges each header by its decode of
+  the header's bytes, and a length that counts the frame and is shorter than the header is a header refused. Either
+  loses where frames start: the refusal says it closes the instance, the pump reads nothing more of the stream, and
+  `is_lost` answers true for the host to close it. A framer that reads past its header, as the consumer's does (its
+  payload, bounded by the length field), holds no value until the whole frame is read, so it judges the frame then:
+  its refusal consumes that frame alone and the instance stays open, and such a framer's header is never refused
+  alone. Its oversize refusal carries no framer value, since none exists without the payload; a header-only framer's
+  carries the value of its header.
+- **A row decodes behind the header.** Under header framing a row's codec reads the frame from the end of the
+  framer's header, not from where the framer's decode stopped: a framer that reads its payload has read it already.
+  Under a prefix, or for a datagram, a row reads after the framer's value as step 4 decided.
+- **A row's codec refusal and a frame no row holds for consume that frame.** The frame's boundary is known, so each
+  is refused and the next frame is read.
+- **What the pump refuses is a record.** Every frame or value that raises no event is handed to the pump's `refused`
+  as `<Link>Refusal` (C11 `<link>_refusal_t`): `path`, an enum the generator writes from the link's codec set,
+  one value named after the alias of the framer and of each codec a row decodes by, and `NoRow` for a frame no
+  row's `when` holds for (a link with a row of no `when` has none); `reason`, the codec's refusal, `oversize`, or
+  `unmatched`; `offset`, the bytes of the frame read when it was refused; `header`, the framer's value where the
+  framer read it; and `closes`. A codec alias spelled as another's path, or as `NoRow`, is refused at generation.
+  D2's `dropped` is not carried: a row's codec decodes its list whole, so a refusal raises none of its entries and
+  no count of the rest is read; it returns if a list is ever decoded entry by entry.
+- **A document's own judgments depend only on the document.** A link checked alone and through a machine that
+  imports it is judged alike: the event `<sce:closed event>` names is read as its instances' (`LinkInstances`),
+  not as its batching transmit side's, so a link with no stages declares it too. Every link fixture is generated
+  alone in both lanes (`a_link_document_checks_the_same_alone_as_through_its_importer`).
+- **A link declares its listeners.** `<sce:listeners><sce:listener name="N"/></sce:listeners>` names each endpoint the
+  host accepts instances on; the deployment binds each name to its endpoint, and the host's accept names the one an
+  instance came in on. `opened` then carries `listener`, an enum of the link's names, absent for a dialed instance
+  and for a link that declares none, and the machine reads `_event.data.listener` to choose per-listener values.
+  `LinkChannel.tla` holds the listener as part of the instance. Rejected: two link kinds whose rows are the same,
+  one per endpoint, which duplicates every row and every handle type for a fact of where the instance came from. Not
+  written yet: it lands with the coupling.
+- **The coupling's design.** The receive coupling is generated in the machine, which names the link module's types
+  by the sibling convention every import uses (`super::<document>`, `#include "<document>.h"`). Under the drive it
+  lends each row's event its record for the event's turn, by reference (ADR 0124, amendment of 2026-12-07): a bytes
+  or text field of the record borrows the instance's rx slot and is not copied, an assignment to a variable copies it
+  under that variable's bound, and the slot returns when the last event of its frame and every output borrowing from
+  it are done (D4). Off the drive it posts the owned record through ADR 0084's door. The refusal record crosses into
+  the machine as `sce:std/link/refusal.scxml` with the link's own `path` enum and its framer's view as `header`.
+- **What remains**, as the next step, in this order: the receive coupling in Rust and C11; the refusal latch; the
+  backpressure policies of the inbox; `<send type="sce:link">`; listeners in the machine and in `LinkChannel.tla`;
+  and `link_events_sessions` talking to itself over a loopback link in Rust and C11, the same scenario's trace
+  compared between them.
