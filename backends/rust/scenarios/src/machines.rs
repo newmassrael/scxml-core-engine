@@ -47,6 +47,17 @@ macro_rules! policy {
         $policy::new_with_session_id_in_place($slot, REPLAY_SESSION_ID, $deployment.clone())
             .expect("the replay's session id is an Nmtoken")
     };
+    // ... after the host that only simulates its duties, for a machine that states
+    // one.
+    ($slot:ident, $policy:ident, simulated $host:ident, deployed $values:ident, $deployment:ident) => {
+        $policy::new_simulated_with_session_id_in_place(
+            $slot,
+            REPLAY_SESSION_ID,
+            $host::default(),
+            $deployment.clone(),
+        )
+        .expect("the replay's session id is an Nmtoken")
+    };
 }
 
 /// The values a row's machine is built from: for a row marked `^ <Values>`, the
@@ -302,6 +313,7 @@ scenarios! {
     "static_composed_relay" => static_composed_relay_sm::{StaticComposedRelayPolicy, StaticComposedRelayPersist};
     "static_counter" => static_counter_sm::{StaticCounterPolicy, StaticCounterPersist};
     "static_counter_bound" => static_counter_sm::{StaticCounterPolicy, StaticCounterPersist};
+    "static_deployed_frames" => static_deployed_frames_sm::{StaticDeployedFramesPolicy, StaticDeployedFramesPersist} @ Manual ~ RecordingStaticDeployedFramesActions => static_deployed_frames ^ StaticDeployedFramesDeployment;
     "static_deployment" => static_deployment_sm::{StaticDeploymentPolicy, StaticDeploymentPersist} ^ StaticDeploymentDeployment;
     "static_donedata" => static_donedata_sm::{StaticDonedataPolicy, StaticDonedataPersist};
     "static_donedata_content" => static_donedata_content_sm::{StaticDonedataContentPolicy, StaticDonedataContentPersist};

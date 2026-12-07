@@ -1176,6 +1176,38 @@ fn static_host_duty_gives_its_host_the_duty_and_its_release() {
     });
 }
 
+// A machine built from the values its deployment supplies (docs/adr/0109, D12) that
+// lends a byte string to an algorithm in a guard and in an assignment and to a duty
+// its host takes (docs/adr/0038), and paces itself with delayed sends to its own
+// internal queue. The recording host only simulates, so the machine is built
+// through `new_simulated`, on a manual clock the scenario's `advance_ms` steps move.
+#[test]
+fn static_deployed_frames_lends_its_frame_and_paces_itself_by_its_deployment() {
+    on_a_stack_the_machine_fits(|| {
+        use scenarios_tree::static_deployed_frames_sm::{
+            RecordingStaticDeployedFramesActions, StaticDeployedFramesDeployment,
+            StaticDeployedFramesPersist, StaticDeployedFramesPolicy,
+        };
+        let text = include_str!(
+            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_deployed_frames.json"
+        );
+        let deployment =
+            sce_rust_scenarios::deployment_of(text, StaticDeployedFramesDeployment::read);
+        let mut engine = Engine::new(StaticDeployedFramesPolicy::new_simulated(
+            RecordingStaticDeployedFramesActions::default(),
+            deployment,
+        ));
+        engine.set_clock(SceClock::Manual(0));
+        let mut seen = 0usize;
+        replay_with_host(
+            engine,
+            |engine| engine.save().expect("saves"),
+            |engine| hosts::static_deployed_frames(engine, &mut seen),
+            text,
+        );
+    });
+}
+
 // A lease re-armed lazily (docs/adr/0172, D1 to D4): the host writes the instant its
 // peer was last heard into its own row, `heard_ms`, which the machine reads as each
 // turn opens, and the lease's event reads it and the turn's instant, `_x.now_ms`, and

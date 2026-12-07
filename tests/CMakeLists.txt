@@ -801,6 +801,12 @@ sce_add_algorithm(
     TARGET static_datamodel_generated_cpp_test
     SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/algorithm_item_pick_first.scxml
 )
+# static_deployed_frames's `hotp_truncate`, which a guard and an assignment lend a byte
+# string the machine holds (docs/adr/0187).
+sce_add_algorithm(
+    TARGET static_datamodel_generated_cpp_test
+    SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/algorithm_hotp_truncate.scxml
+)
 foreach(_STD_SYNC_RULE sync_failure sync_retry_at sync_delete_outcome sync_upload_outcome)
     sce_add_algorithm(
         TARGET static_datamodel_generated_cpp_test
