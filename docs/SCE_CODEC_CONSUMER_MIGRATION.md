@@ -5544,3 +5544,32 @@ view document is printed over, is compiled under the runtime's new `view-mainten
 - **A crate that turns on `alloc` and prints no view compiles none of the operators**, and links nothing they
   call, such as the floating remainder of a view's expression (`fmod`, `fmodf` on a target whose `core` takes them
   from the C library). Nothing changes in how it is written.
+
+## A lending driver is a body of the seam `sce:std/link/link_lend` over its stack (ADR 0170, order step 5)
+
+Landing: the commits of ADR 0170 order step 5, `a9d1e589fa3` to `04768018f3b`. The world below a batching link that
+lends its slots was a set of three host operations the pump called itself. It is now the world of the seam
+`sce:std/link/link_lend.scxml`, and the pump runs a body of that seam, proved against its contracts
+(`sce-codegen formal seams`), over it. What the stack is asked is the same three questions; who decides when a slot
+returns to the pool is the proved body, and a slot the stack still reads never returns whatever a body does.
+
+- **Rust.** The trait `LinkLend<T>` (`tx_ready`, `tx_lend`, `tx_completed`) and the enum `Lending` are gone. A
+  stack implements `LendStack`: `accepts(&mut self) -> bool` where `tx_ready` was; `send(&mut self, index:
+  SlotIndex, range: &[u8]) -> LendOutcome` where `tx_lend` was, answering `Held`, `Done` or `Refused` (a refusal
+  is an answer now, where it was `Err(LinkError)`); and `finished(&mut self, index: SlotIndex) -> LendOutcome` where
+  `tx_completed` was, asked about one range the stack holds rather than polled for any. The pump takes a body and a
+  world: `instance.pump(&mut body, &mut LendWorld::new(stack))`, where it took the lender. The body is
+  `link_lend_bodies::LoopbackLinkLend` unless the consumer proves one of its own; `LinkLend<W>` is now the seam's
+  generated operations trait, and `LendOutcome`, `LendCompletionPayload` and `LinkLendWorld` are re-exported at
+  the crate root. A `Driver` is a `LendStack` as it was a lender, done with each range when its `tx` returns.
+- **C11.** `sce_link_lend_ops_t` (`tx_ready`, `tx_lend`, `tx_completed`), `sce_link_lender_t` and
+  `sce_link_lending_t` (`SCE_LINK_LENDING_DONE`, `_HELD`, `_REFUSED`) are gone. A stack fills
+  `sce_link_stack_ops_t`: `accepts`, `send(self, index, range)` answering `LEND_OUTCOME_HELD`, `_DONE` or
+  `_REFUSED`, and `finished(self, index)`. The program makes the world once, `sce_link_lend_world_init(&world,
+  &ops, stack)`, and the body with the seam's generated init, and calls `sce_link_pump(instance, &lend, &world)`
+  where it called `sce_link_pump(instance, lender)`. `link_batch.h` includes the seam's generated
+  `seams/generated/link_lend.h`, and a program defines the seam's world calls over `struct link_lend_world` once,
+  by `SCE_LINK_LEND_WORLD_CALLS`. A copying driver's world is `sce_link_copying_world(&world, driver)`, where it was
+  `sce_link_copying_lender(driver)`.
+- **A slot index or a range length past 32 bits** is refused by the pump and its slot returned, since the seam names
+  a range by a `uint32` index and length; the pools the generator writes never reach it.
