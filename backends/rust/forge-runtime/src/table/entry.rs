@@ -215,6 +215,11 @@ impl<K: SceSink> SceSink for ErasedSink<'_, K> {
         let written = self.sink.write_vle_inner(value, max_bits);
         self.keep(written)
     }
+
+    fn write_quic_varint_inner(&mut self, value: u64) -> Result<(), CodecError> {
+        let written = self.sink.write_quic_varint_inner(value);
+        self.keep(written)
+    }
 }
 
 /// Read a `T` from `reader`, made where the call puts it: every read total, the

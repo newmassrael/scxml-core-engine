@@ -265,6 +265,14 @@ target_include_directories(vle_runtime_test_c PRIVATE "${RUNTIME_INCLUDE_DIR}" "
 target_compile_options(vle_runtime_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME vle_runtime_c COMMAND vle_runtime_test_c)
 
+# The cursor's and the writer's QUIC variable-length integers on their own
+# (sce/forge/codec.h, RFC 9000 section 16, docs/adr/0198), under the same
+# -Werror bar, with the vectors of RFC 9000 Appendix A.1.
+add_executable(quic_varint_runtime_test_c "${CMAKE_CURRENT_SOURCE_DIR}/quic_varint_runtime_test.c")
+target_include_directories(quic_varint_runtime_test_c PRIVATE "${RUNTIME_INCLUDE_DIR}" "${CORE_RUNTIME_INCLUDE_DIR}")
+target_compile_options(quic_varint_runtime_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME quic_varint_runtime_c COMMAND quic_varint_runtime_test_c)
+
 # The runtime's content lines on their own (sce/forge/content_line.h), under the
 # same -Werror bar; what a generated content-line codec does with them is judged
 # by the harness above (codec_content_line_event).

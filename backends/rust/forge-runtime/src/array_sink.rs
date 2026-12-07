@@ -28,7 +28,7 @@
 
 use core::convert::Infallible;
 
-use crate::codec::{vle_len_u16, vle_len_u32, vle_len_u64, SceSink};
+use crate::codec::{quic_varint_len, vle_len_u16, vle_len_u32, vle_len_u64, SceSink};
 
 mod sealed {
     /// How a bounded write puts its bytes into its array. This crate's alone,
@@ -96,6 +96,38 @@ macro_rules! vle_write {
 vle_write!(u16, write_vle_u16, vle_len_u16);
 vle_write!(u32, write_vle_u32, vle_len_u32);
 vle_write!(u64, write_vle_u64, vle_len_u64);
+
+/// A value written as a QUIC variable-length integer (RFC 9000 §16), as
+/// [`SceSink::write_quic_varint_u8`] and its kin write it: one or two bytes for
+/// a `u8`, one to four for a `u16`, one to eight for a `u32` (docs/adr/0198).
+///
+/// No `u64` is one: a value past [`crate::codec::QUIC_VARINT_MAX`] has no
+/// encoding, so its write is one an encode can refuse, and a bounded write is
+/// one that cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuicVarint<T>(pub T);
+
+/// A QUIC variable-length integer of one width: written through the sink's own
+/// method, and bounded by the length that method writes for the width's
+/// largest value.
+macro_rules! quic_varint_write {
+    ($ty:ty, $write:ident) => {
+        impl sealed::Sealed for QuicVarint<$ty> {
+            fn put(&self, out: &mut sealed::Fill<'_>) {
+                let Ok(()) = out.$write(self.0);
+            }
+        }
+
+        impl BoundedWrite for QuicVarint<$ty> {
+            const MAX_BYTES: usize = quic_varint_len(<$ty>::MAX as u64);
+            const MIN_BYTES: usize = 1;
+        }
+    };
+}
+
+quic_varint_write!(u8, write_quic_varint_u8);
+quic_varint_write!(u16, write_quic_varint_u16);
+quic_varint_write!(u32, write_quic_varint_u32);
 
 impl sealed::Sealed for u8 {
     fn put(&self, out: &mut sealed::Fill<'_>) {
@@ -316,6 +348,27 @@ mod tests {
         // And the fewest: a value of seven bits is one byte of itself.
         let one: ArraySink<9, 1> = ArraySink::written(&Vle(0x7Fu64));
         assert_eq!(one.as_slice(), &[0x7Fu8][..]);
+    }
+
+    #[test]
+    fn a_quic_varint_states_the_most_and_fewest_bytes_its_width_writes() {
+        // RFC 9000 §16: 255 takes two bytes, 65535 four, 2^32 - 1 eight.
+        assert_eq!(<QuicVarint<u8> as BoundedWrite>::MAX_BYTES, 2);
+        assert_eq!(<QuicVarint<u16> as BoundedWrite>::MAX_BYTES, 4);
+        assert_eq!(<QuicVarint<u32> as BoundedWrite>::MAX_BYTES, 8);
+        assert_eq!(<QuicVarint<u8> as BoundedWrite>::MIN_BYTES, 1);
+        let wide: ArraySink<2> = ArraySink::written(&QuicVarint(u8::MAX));
+        assert_eq!(wide.as_slice(), &[0x40u8, 0xFF][..]);
+        let wide: ArraySink<4> = ArraySink::written(&QuicVarint(u16::MAX));
+        assert_eq!(wide.as_slice(), &[0x80u8, 0x00, 0xFF, 0xFF][..]);
+        let wide: ArraySink<8> = ArraySink::written(&QuicVarint(u32::MAX));
+        assert_eq!(
+            wide.as_slice(),
+            &[0xC0u8, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF][..]
+        );
+        // RFC 9000 Appendix A.1: 37 is the one byte 0x25.
+        let one: ArraySink<8, 1> = ArraySink::written(&QuicVarint(37u32));
+        assert_eq!(one.as_slice(), &[0x25u8][..]);
     }
 
     #[test]

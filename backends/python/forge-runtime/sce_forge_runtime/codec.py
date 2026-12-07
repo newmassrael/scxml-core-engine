@@ -226,6 +226,56 @@ class SceCursor:
         """Read a vle_u64 field: a ZInt of 1-9 wire bytes."""
         return self._read_vle_inner(64)
 
+    def _read_quic_varint_inner(self, max_bits: int) -> int:
+        """Read a ``quic_varint_u<N>`` field of ``max_bits`` width: one QUIC
+        variable-length integer (RFC 9000 §16, docs/adr/0198), whose first
+        byte's two highest bits name a length of 1, 2, 4 or 8 bytes and
+        whose remaining bits hold the value, most significant first, and
+        then the value held to the width. Every length is read, a longer one
+        than the value needs included. Raises :class:`NeedMoreBytes` when
+        the buffer ends inside the integer, the cursor where it was, and
+        :class:`VleWidthOverflow` for a value past ``2**max_bits - 1``, the
+        cursor past the integer.
+        """
+        if self.remaining() < 1:
+            raise NeedMoreBytes()
+        first = self._buf[self._pos]
+        length = 1 << (first >> 6)
+        if self.remaining() < length:
+            raise NeedMoreBytes()
+        value = first & 0x3F
+        for i in range(1, length):
+            value = (value << 8) | self._buf[self._pos + i]
+        self._pos += length
+        if value >> max_bits != 0:
+            raise VleWidthOverflow()
+        return value
+
+    def read_quic_varint_u8(self) -> int:
+        """Read a quic_varint_u8 field: a QUIC integer of 1-8 wire bytes
+        whose value is at most 0xFF."""
+        return self._read_quic_varint_inner(8)
+
+    def read_quic_varint_u16(self) -> int:
+        """Read a quic_varint_u16 field: a QUIC integer of 1-8 wire bytes
+        whose value is at most 0xFFFF."""
+        return self._read_quic_varint_inner(16)
+
+    def read_quic_varint_u32(self) -> int:
+        """Read a quic_varint_u32 field: a QUIC integer of 1-8 wire bytes
+        whose value is at most 0xFFFFFFFF."""
+        return self._read_quic_varint_inner(32)
+
+    def read_quic_varint_u64(self) -> int:
+        """Read a quic_varint_u64 field: a QUIC integer of 1-8 wire bytes,
+        at most :data:`QUIC_VARINT_MAX`."""
+        return self._read_quic_varint_inner(64)
+
+
+QUIC_VARINT_MAX = (1 << 62) - 1
+"""The largest value a QUIC variable-length integer holds, ``2**62 - 1``
+(RFC 9000 §16, docs/adr/0198)."""
+
 
 # ── Write-side sink ──────────────────────────────────────────────
 
@@ -297,6 +347,46 @@ class SceSink(_abc.ABC):
     def write_vle_u64(self, v: int) -> None:
         """Append a vle_u64 field (1-9 wire bytes). Canonical Zenoh ZInt."""
         self._write_vle_inner(v, 64)
+
+    def _write_quic_varint_inner(self, value: int) -> None:
+        """Append ``value`` as a QUIC variable-length integer of the
+        shortest length that holds it: one byte below 2**6, two below
+        2**14, four below 2**30, eight from there (RFC 9000 §16,
+        docs/adr/0198). The write-side counterpart of
+        :meth:`SceCursor._read_quic_varint_inner`. A value past
+        :data:`QUIC_VARINT_MAX` has no encoding and raises
+        :class:`VleWidthOverflow`, writing nothing; the integer is handed
+        to :meth:`write_bytes` whole."""
+        if value > QUIC_VARINT_MAX:
+            raise VleWidthOverflow()
+        if value < 1 << 6:
+            length, prefix = 1, 0x00
+        elif value < 1 << 14:
+            length, prefix = 2, 0x40
+        elif value < 1 << 30:
+            length, prefix = 4, 0x80
+        else:
+            length, prefix = 8, 0xC0
+        encoded = bytearray(value.to_bytes(length, "big"))
+        encoded[0] |= prefix
+        self.write_bytes(encoded)
+
+    def write_quic_varint_u8(self, v: int) -> None:
+        """Append a quic_varint_u8 field (1-2 wire bytes)."""
+        self._write_quic_varint_inner(v)
+
+    def write_quic_varint_u16(self, v: int) -> None:
+        """Append a quic_varint_u16 field (1-4 wire bytes)."""
+        self._write_quic_varint_inner(v)
+
+    def write_quic_varint_u32(self, v: int) -> None:
+        """Append a quic_varint_u32 field (1-8 wire bytes)."""
+        self._write_quic_varint_inner(v)
+
+    def write_quic_varint_u64(self, v: int) -> None:
+        """Append a quic_varint_u64 field (1-8 wire bytes); raises
+        :class:`VleWidthOverflow` for a value past :data:`QUIC_VARINT_MAX`."""
+        self._write_quic_varint_inner(v)
 
     def write_u16_le(self, v: int) -> None:
         self.write_bytes(bytes(((v & 0xFF), ((v >> 8) & 0xFF))))

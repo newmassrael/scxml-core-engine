@@ -407,6 +407,91 @@ impl<'a> SceReader<'a> {
         self.read_vle_held(64)
     }
 
+    /// One QUIC variable-length integer held to `max_bits`, consumed, and its
+    /// refusal recorded: a value past `2^max_bits - 1` records
+    /// `VleWidthOverflow` and reads as zero, a longer encoding of a value the
+    /// width holds is that value, and an integer the input ends inside records
+    /// `NeedMoreBytes` (see [`SceCursor::read_quic_varint_u64`],
+    /// docs/adr/0198).
+    ///
+    /// The reader's one read of it, out of line, a call of the cursor's one
+    /// read over the reader's place in its input, so the two readers run one
+    /// decode, as they do a ZInt (docs/adr/0138).
+    #[inline(never)]
+    fn read_quic_varint_inner(&mut self, max_bits: u32) -> u64 {
+        match self.place.read_quic_varint_inner(max_bits) {
+            (value, None) => value,
+            (_, Some(refused)) => {
+                self.fail(refused);
+                0
+            }
+        }
+    }
+
+    /// The reader's read of a QUIC variable-length integer held in place where
+    /// it is called: one of a single byte, what a small id or length is, is
+    /// answered here, and a longer one is a call of
+    /// [`Self::read_quic_varint_inner`] (docs/adr/0140).
+    #[inline(always)]
+    fn read_quic_varint_held(&mut self, max_bits: u32) -> u64 {
+        let rest = self.place.rest;
+        match rest.split_first() {
+            Some((&first, after)) if first < 0x40 => {
+                self.place.rest = after;
+                u64::from(first)
+            }
+            _ => self.read_quic_varint_inner(max_bits),
+        }
+    }
+
+    /// A `quic-varint` `u8` field: a value of at most `u8::MAX`.
+    #[inline]
+    pub fn read_quic_varint_u8(&mut self) -> u8 {
+        self.read_quic_varint_inner(8) as u8
+    }
+
+    /// A `quic-varint` `u16` field: a value of at most `u16::MAX`.
+    #[inline]
+    pub fn read_quic_varint_u16(&mut self) -> u16 {
+        self.read_quic_varint_inner(16) as u16
+    }
+
+    /// A `quic-varint` `u32` field: a value of at most `u32::MAX`.
+    #[inline]
+    pub fn read_quic_varint_u32(&mut self) -> u32 {
+        self.read_quic_varint_inner(32) as u32
+    }
+
+    /// A `quic-varint` `u64` field: a value of at most sixty-two bits.
+    #[inline]
+    pub fn read_quic_varint_u64(&mut self) -> u64 {
+        self.read_quic_varint_inner(64)
+    }
+
+    /// [`Self::read_quic_varint_u8`] held in place (docs/adr/0140).
+    #[inline(always)]
+    pub fn read_quic_varint_u8_inline(&mut self) -> u8 {
+        self.read_quic_varint_held(8) as u8
+    }
+
+    /// [`Self::read_quic_varint_u16`] held in place (docs/adr/0140).
+    #[inline(always)]
+    pub fn read_quic_varint_u16_inline(&mut self) -> u16 {
+        self.read_quic_varint_held(16) as u16
+    }
+
+    /// [`Self::read_quic_varint_u32`] held in place (docs/adr/0140).
+    #[inline(always)]
+    pub fn read_quic_varint_u32_inline(&mut self) -> u32 {
+        self.read_quic_varint_held(32) as u32
+    }
+
+    /// [`Self::read_quic_varint_u64`] held in place (docs/adr/0140).
+    #[inline(always)]
+    pub fn read_quic_varint_u64_inline(&mut self) -> u64 {
+        self.read_quic_varint_held(64)
+    }
+
     /// Where the reader stands, to come back to with [`Self::rewind`]: how a
     /// decode reads a span again.
     pub const fn mark(&self) -> usize {
@@ -724,6 +809,73 @@ mod tests {
         let mut cut = SceReader::new(&[0x80u8]);
         assert_eq!(cut.read_vle_u64(), 0);
         assert_eq!(cut.verdict(), Err(CodecError::NeedMoreBytes));
+    }
+
+    #[test]
+    fn the_reader_and_the_cursor_read_every_quic_varint_alike() {
+        // Each length of RFC 9000 Appendix A.1, a padded one and a value past
+        // the narrow widths, cut at every byte, at every width: the reader's
+        // value and verdict are the cursor's, held in place or called.
+        let integers: [&[u8]; 6] = [
+            &[0x25],
+            &[0x40, 0x25],
+            &[0x7B, 0xBD],
+            &[0x9D, 0x7F, 0x3E, 0x7D],
+            &[0xC2, 0x19, 0x7C, 0x5E, 0xFF, 0x14, 0xE8, 0x8C],
+            &[0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00],
+        ];
+        for integer in integers {
+            for cut in 0..=integer.len() {
+                let bytes = &integer[..cut];
+                for bits in [8u32, 16, 32, 64] {
+                    let mut cursor = SceCursor::new(bytes);
+                    let expected = match bits {
+                        8 => cursor.read_quic_varint_u8().map(u64::from),
+                        16 => cursor.read_quic_varint_u16().map(u64::from),
+                        32 => cursor.read_quic_varint_u32().map(u64::from),
+                        _ => cursor.read_quic_varint_u64(),
+                    };
+                    let (mut called, mut held) = (SceReader::new(bytes), SceReader::new(bytes));
+                    let (by_call, in_place) = match bits {
+                        8 => (
+                            u64::from(called.read_quic_varint_u8()),
+                            u64::from(held.read_quic_varint_u8_inline()),
+                        ),
+                        16 => (
+                            u64::from(called.read_quic_varint_u16()),
+                            u64::from(held.read_quic_varint_u16_inline()),
+                        ),
+                        32 => (
+                            u64::from(called.read_quic_varint_u32()),
+                            u64::from(held.read_quic_varint_u32_inline()),
+                        ),
+                        _ => (
+                            called.read_quic_varint_u64(),
+                            held.read_quic_varint_u64_inline(),
+                        ),
+                    };
+                    for (value, r) in [(by_call, &called), (in_place, &held)] {
+                        match expected {
+                            Ok(v) => {
+                                assert_eq!(
+                                    (value, r.verdict()),
+                                    (v, Ok(())),
+                                    "{bytes:?} at {bits}"
+                                );
+                                assert_eq!(r.position(), bytes.len() - cursor.remaining());
+                            }
+                            Err(e) => {
+                                assert_eq!(
+                                    (value, r.verdict()),
+                                    (0, Err(e)),
+                                    "{bytes:?} at {bits}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

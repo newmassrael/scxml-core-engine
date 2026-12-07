@@ -344,6 +344,120 @@ fn a_zint_past_its_width_is_refused() {
     assert_eq!(value, Zints { a: 0, b: 0, c: 0 });
 }
 
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct QuicVarints {
+    a: u8,
+    b: u16,
+    c: u32,
+    d: u64,
+}
+
+const QUIC_VARINTS_ROWS: [CodecRow; 4] = [
+    CodecRow::new(
+        offset_of!(QuicVarints, a),
+        Form::QuicVarint {
+            bits: 8,
+            into: Some(u8::SCALAR),
+        },
+    ),
+    CodecRow::new(
+        offset_of!(QuicVarints, b),
+        Form::QuicVarint {
+            bits: 16,
+            into: Some(u16::SCALAR),
+        },
+    ),
+    CodecRow::new(
+        offset_of!(QuicVarints, c),
+        Form::QuicVarint {
+            bits: 32,
+            into: Some(u32::SCALAR),
+        },
+    ),
+    CodecRow::new(
+        offset_of!(QuicVarints, d),
+        Form::QuicVarint {
+            bits: 64,
+            into: Some(u64::SCALAR),
+        },
+    ),
+];
+const QUIC_VARINTS: CodecTable = CodecTable::new(
+    owned("QuicVarints"),
+    size_of::<QuicVarints>(),
+    align_of::<QuicVarints>(),
+    &QUIC_VARINTS_ROWS,
+);
+laid_out!(QuicVarints, QUIC_VARINTS);
+
+// A QUIC variable-length integer of each width is read and written in its
+// shortest form: the vectors of RFC 9000 Appendix A.1 (docs/adr/0198).
+#[test]
+fn a_quic_varint_of_each_width_is_read_and_written_shortest() {
+    let frame = [
+        0x25, 0x7B, 0xBD, 0x9D, 0x7F, 0x3E, 0x7D, 0xC2, 0x19, 0x7C, 0x5E, 0xFF, 0x14, 0xE8, 0x8C,
+    ];
+    let mut reader = SceReader::new(&frame);
+    let value: QuicVarints = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(
+        value,
+        QuicVarints {
+            a: 37,
+            b: 15_293,
+            c: 494_878_333,
+            d: 151_288_809_941_952_652,
+        }
+    );
+    round_trips(&value, &frame);
+}
+
+// A QUIC variable-length integer past the width it is held to is refused, and
+// the rest reads as zero; a padded encoding of a value the width holds is read.
+#[test]
+fn a_quic_varint_past_its_width_is_refused() {
+    // 256, two bytes, past a u8.
+    let mut reader = SceReader::new(&[0x41, 0x00, 0x01, 0x01, 0x01]);
+    let value: QuicVarints = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::VleWidthOverflow));
+    assert_eq!(
+        value,
+        QuicVarints {
+            a: 0,
+            b: 0,
+            c: 0,
+            d: 0
+        }
+    );
+    // 37 in two bytes, then three of the one byte.
+    let mut reader = SceReader::new(&[0x40, 0x25, 0x01, 0x02, 0x03]);
+    let value: QuicVarints = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(
+        value,
+        QuicVarints {
+            a: 37,
+            b: 1,
+            c: 2,
+            d: 3
+        }
+    );
+}
+
+// A value of a 64-bit place past sixty-two bits has no encoding: refused before
+// the sink is written.
+#[test]
+fn a_quic_varint_past_62_bits_is_refused_by_the_encode() {
+    let value = QuicVarints {
+        a: 0,
+        b: 0,
+        c: 0,
+        d: 1 << 62,
+    };
+    assert_eq!(refused(&value), CodecError::VleWidthOverflow);
+}
+
 // ── byte strings and texts ──────────────────────────────────────────────────
 
 #[repr(C)]

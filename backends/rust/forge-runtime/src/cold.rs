@@ -49,6 +49,33 @@ pub fn read_vle_u64(r: &mut SceReader<'_>) -> u64 {
     r.read_vle_u64()
 }
 
+/// A `quic-varint` `u8` field: [`SceReader::read_quic_varint_u8`] out of line.
+#[inline(never)]
+pub fn read_quic_varint_u8(r: &mut SceReader<'_>) -> u8 {
+    r.read_quic_varint_u8()
+}
+
+/// A `quic-varint` `u16` field: [`SceReader::read_quic_varint_u16`] out of
+/// line.
+#[inline(never)]
+pub fn read_quic_varint_u16(r: &mut SceReader<'_>) -> u16 {
+    r.read_quic_varint_u16()
+}
+
+/// A `quic-varint` `u32` field: [`SceReader::read_quic_varint_u32`] out of
+/// line.
+#[inline(never)]
+pub fn read_quic_varint_u32(r: &mut SceReader<'_>) -> u32 {
+    r.read_quic_varint_u32()
+}
+
+/// A `quic-varint` `u64` field: [`SceReader::read_quic_varint_u64`] out of
+/// line.
+#[inline(never)]
+pub fn read_quic_varint_u64(r: &mut SceReader<'_>) -> u64 {
+    r.read_quic_varint_u64()
+}
+
 /// The next `n` bytes, consumed: [`SceReader::take_slice`] out of line, no
 /// bytes and `NeedMoreBytes` recorded where fewer remain.
 #[inline(never)]
@@ -74,6 +101,18 @@ pub fn put_vle<E: core::fmt::Debug>(
     max_bits: u32,
 ) -> Result<(), E> {
     sink.write_vle_inner(value, max_bits)
+}
+
+/// A QUIC variable-length integer written: the sink's own write
+/// ([`SceSink::write_quic_varint_inner`], which each `write_quic_varint_u<N>`
+/// is) out of line, so one that does not fit writes none of its bytes, as in
+/// place (docs/adr/0198).
+#[inline(never)]
+pub fn put_quic_varint<E: core::fmt::Debug>(
+    sink: &mut dyn SceSink<Error = E>,
+    value: u64,
+) -> Result<(), E> {
+    sink.write_quic_varint_inner(value)
 }
 
 /// `bytes` written by one write: [`SceSink::write_bytes`] out of line.
@@ -130,6 +169,34 @@ mod tests {
                 let (mut cold, mut held) = (SceReader::new(bytes), SceReader::new(bytes));
                 assert_eq!(read_vle_u64(&mut cold), held.read_vle_u64_inline());
                 alike(&cold, &held, "a vle_u64", bytes);
+
+                let (mut cold, mut held) = (SceReader::new(bytes), SceReader::new(bytes));
+                assert_eq!(
+                    read_quic_varint_u8(&mut cold),
+                    held.read_quic_varint_u8_inline()
+                );
+                alike(&cold, &held, "a quic_varint_u8", bytes);
+
+                let (mut cold, mut held) = (SceReader::new(bytes), SceReader::new(bytes));
+                assert_eq!(
+                    read_quic_varint_u16(&mut cold),
+                    held.read_quic_varint_u16_inline()
+                );
+                alike(&cold, &held, "a quic_varint_u16", bytes);
+
+                let (mut cold, mut held) = (SceReader::new(bytes), SceReader::new(bytes));
+                assert_eq!(
+                    read_quic_varint_u32(&mut cold),
+                    held.read_quic_varint_u32_inline()
+                );
+                alike(&cold, &held, "a quic_varint_u32", bytes);
+
+                let (mut cold, mut held) = (SceReader::new(bytes), SceReader::new(bytes));
+                assert_eq!(
+                    read_quic_varint_u64(&mut cold),
+                    held.read_quic_varint_u64_inline()
+                );
+                alike(&cold, &held, "a quic_varint_u64", bytes);
 
                 for n in 0..=frame.len() {
                     let (mut cold, mut held) = (SceReader::new(bytes), SceReader::new(bytes));
@@ -228,6 +295,60 @@ mod tests {
                 };
                 assert_eq!(said, Ok(()));
                 assert_eq!(counted.len(), count.len(), "{value:#x} at {bits}");
+            }
+        }
+    }
+
+    /// A cold QUIC variable-length integer write, at every width and into a
+    /// window of every room up to its longest, writes the bytes the write in
+    /// place of that width writes and refuses where it refuses, writing nothing
+    /// then; into a counter it counts what that write counts (docs/adr/0198).
+    #[test]
+    fn a_cold_quic_varint_writes_what_its_write_in_place_writes() {
+        let values: [u64; 8] = [
+            0,
+            0x25,
+            0x3F,
+            0x40,
+            0x3FFF,
+            0x4000,
+            0x3FFF_FFFF,
+            0x4000_0000,
+        ];
+        for value in values {
+            for bits in [8u32, 16, 32, 64] {
+                let value = match bits {
+                    8 => value & u64::from(u8::MAX),
+                    16 => value & u64::from(u16::MAX),
+                    32 => value & u64::from(u32::MAX),
+                    _ => value,
+                };
+                let mut cold = [0u8; 8];
+                let mut held = [0u8; 8];
+                for room in 0..=8 {
+                    let mut c = SliceSink::new(&mut cold[..room]);
+                    let mut h = SliceSink::new(&mut held[..room]);
+                    let cold_said = put_quic_varint(&mut c, value);
+                    let held_said = match bits {
+                        8 => h.write_quic_varint_u8(value as u8),
+                        16 => h.write_quic_varint_u16(value as u16),
+                        32 => h.write_quic_varint_u32(value as u32),
+                        _ => h.write_quic_varint_u64(value),
+                    };
+                    assert_eq!(cold_said, held_said, "{value:#x} at {bits} in {room}");
+                    assert_eq!(
+                        c.into_written(),
+                        h.into_written(),
+                        "{value:#x} at {bits} in {room}"
+                    );
+                }
+                let mut counted = CountSink::new();
+                assert_eq!(put_quic_varint(&mut counted, value), Ok(()));
+                assert_eq!(
+                    counted.len(),
+                    crate::codec::quic_varint_len(value),
+                    "{value:#x} at {bits}"
+                );
             }
         }
     }
