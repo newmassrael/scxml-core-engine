@@ -23,6 +23,8 @@
 - Amended 2026-12-06: twelve decisions order step 5 needed, a record an operation answers and `sce:std/link/lend`
   with its bodies in both lanes, which replace the hand-written lending operations (section "Amended in order step
   5").
+- Amended 2026-12-07: the frame is stated by `<sce:modifies>`, which settles the record's one open question (section
+  "Amended 2026-12-07: the frame is stated").
 - Guide: docs/SCE_SEAMS.md, how a repository writes a seam's document, calls the seam from a statechart, writes and
   proves its body, models a machine that calls it and tests it under the simulation host.
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
@@ -159,8 +161,8 @@ where a document or a deployment already names it, declared once.
   outcome of the result's enumeration the caller must handle), its eventual return (`<sce:returns within="..."/>`, a
   duration the contract owns: a deployment may tighten it and never loosen it, ADR 0169), a precondition `<sce:require>` over the parameters and the state, and a postcondition
   `<sce:ensure>` over the parameters, the result, the state and the world state after, `old(e)` (the value of `e`
-  when the operation was called) and `world.<field>`. A field no postcondition names is unchanged (the frame
-  condition, Borgida, Mylopoulos and Reiter 1995).
+  when the operation was called) and `world.<field>`. What it may change, its frame, is the list of fields its
+  `<sce:modifies>` states, and it changes nothing else (section "Amended 2026-12-07: the frame is stated").
 - **A result that lends storage** (a slice of a buffer) is compared through a declared abstraction of it, its length
   and the range it covers, and its contents as `bytes[N]`; never as a pointer.
 - **One expression language.** `cond` is ADR 0115 D10's language, the one an algorithm's `<sce:require>` is written
@@ -403,11 +405,13 @@ own manifest at the revision it pins, through the runners `formal::kani` and `fo
 6. A statechart's host operations through imported seams; host invocations; the unjudged-premise list.
 7. A pure seam's Verus specification.
 8. ADR 0156 D8: a machine's model composed with its seams' contract modules.
+9. The frame stated by `<sce:modifies>`, its refusals and the migration of every seam document, with a mutant per
+   reader (section "Amended 2026-12-07: the frame is stated", item 6).
 
 ## Open questions
 
-- Whether a seam's frame condition (a field no postcondition names is unchanged) stays implicit or is stated by
-  `<sce:modifies>`. It is implicit here because a postcondition that repeats every unchanged field is one nobody reads.
+None. The one this record held, whether a seam's frame stays implicit or is stated by `<sce:modifies>`, is settled:
+it is stated (section "Amended 2026-12-07: the frame is stated").
 
 ## Review
 
@@ -1291,3 +1295,120 @@ No diagnostic code is added: each refusal below is one D6 or the amendment of or
     module records the count of states TLC must confirm (item 13 of the amendment of order step 2), and that count is
     measured by a run of the command and of TLC, which this step did not make. The lending operations shared with
     another context (the consumer's case 6) remain D5 clause 5's, a later record's.
+
+## Amended 2026-12-07: the frame is stated
+
+The record's one open question asked whether a seam's frame condition stays implicit, a field no postcondition names
+being unchanged, or is stated by `<sce:modifies>`. It is decided here under the owner's standing rule for what no
+record has decided, given on 2026-12-07 (the most long-term correct structure, ultimate, textbook in its academic
+foundations, cost ignored): the frame is stated. Item 1 replaces D1's sentence on the frame; item 2 gives the reasons;
+item 3 replaces the reading of the frame wherever the amendments before this one read it (item 10 of the amendment of
+order step 2, item 4 of the amendment of order step 3, item 2 of the amendment for the first seam written above
+another, item 3 of the amendment in order step 8, item 2 of the amendment of order step 4); item 4 adds the refusals;
+item 5 is the migration; item 6 is order step 9.
+
+1. **A frame is a list of fields, and an absent list is empty.** An operation, the init and a world call may each
+   carry `<sce:modifies field="..."/>`, one element per field it may change, named as its contracts name it (item 4 of
+   the amendment of order step 2; item 2 of the amendment for the first seam written above another):
+   - an operation names a field of the abstract state by its name, a field of the world state as `world.<field>`,
+     and a field of a seam below as `world.<alias>.<field>` (its abstract state) or `world.<alias>.world.<field>`
+     (its world state);
+   - the init names fields of the world state alone, as `world.<field>` and the forms of a seam below: on success
+     its abstract state is the declared initial state (D1), set whole, so a frame has nothing to say of it, and its
+     contract reads no field of the abstract state by name;
+   - a world call names fields of the world state by their names, as its contract reads them.
+
+   An operation, an init or a call with no `<sce:modifies>` changes nothing. The granularity is the field: a
+   `bytes[N]`, a `string[N]` and a fixed array are listed whole and change whole. A field listed that no
+   postcondition constrains may change to any value of its type; a field not listed keeps its value, and a
+   postcondition that reads it after the call (`result === count`) reads the value it had before. The frame of a call
+   of an operation below is that operation's own frame, under the names the seam above gives its fields (item 3).
+2. **Why the frame is stated.**
+   - **The implicit rule makes the frame a matter of phrasing.** Under it a field is free where a postcondition names
+     it outside `old`. A postcondition that only reads a field after the call, `result === count`, therefore frees
+     `count`: the contract module's action chooses any `count` equal to the result, the generated world chooses it
+     anew, and a caller loses the guarantee that `count` did not move, which `result === old(count)`, meaning the same
+     to a reader, keeps. Two postcondition texts of one meaning give two frames, and nothing tells the author which
+     one was taken. A stated frame is read the same way by the person and by every check.
+   - **The source D1 cites says so.** Borgida, Mylopoulos and Reiter ("On the frame problem in procedure
+     specifications", IEEE TSE 21(10), 1995) show that a frame inferred from what a specification mentions is
+     ambiguous in exactly this way, and ask that a procedure's specification state what it may change, with a closure
+     saying nothing else does. The specification languages of the line D3 stands in state it: Larch's `modifies`
+     (Guttag and Horning, "Larch: Languages and Tools for Formal Specification", 1993), JML's `assignable` (Leavens,
+     Baker and Ruby), ACSL's `assigns`, and Dafny's `modifies` (Leino, LPAR-16, 2010). JML and ACSL read an absent
+     clause as everything, the default of a language that annotates code first written without a frame; Dafny reads it
+     as nothing, the default of a language whose every method is specified from the start, which every seam is. This
+     record takes Dafny's.
+   - **ADR 0169 already asks for it.** Its D13 declares a seam's state as an external resource "with the frame of each
+     operation (what it may read and write, McCarthy and Hayes 1969; Reynolds 2002)": a declaration, not an inference.
+   - **The objection the open question gave does not apply.** It held that a stated frame meant a postcondition
+     repeating every unchanged field. `<sce:modifies>` lists what changes, and its closure keeps the rest, so nothing
+     is repeated; this is why the frame is a list of the changing fields and not a list of equalities (Borgida,
+     Mylopoulos and Reiter's change axioms and their closure).
+3. **One definition, read by every check.** The seam model holds each operation's, the init's and each world call's
+   frame as the list it declares (`forge::parser::seam`), and every check reads that list. Today two readers infer it,
+   each from the postconditions: `forge::generator::seam_contract::Translator::named`, which the generated worlds and
+   the Kani and CBMC harnesses read, and `formal::seam_model`'s own `named`, which the contract module and the
+   document model read. Both give way to the declared list, and the frame then has one definition:
+   - **the contract module** (item 10 of the amendment of order step 2): an operation's action chooses its result and
+     the fields it lists, and leaves the complement `UNCHANGED`;
+   - **the generated world of each harness** (item 4 of the amendment of order step 3; item 2 of the amendment of
+     order step 4): a world call chooses only the fields it lists and keeps every other;
+   - **the frame obligation of each harness**: after the init and after each operation, every field the frame does not
+     list, of the abstract state, of the world state and of each seam below, equals its value before. It is a proof
+     obligation of ADR 0169's kind, its own entry in the manifest ADR 0169 D5 generates beside the postcondition's, so
+     a refusal names the frame and the field rather than a postcondition; Kani and CBMC discharge it in the harness
+     that discharges the step;
+   - **Verus**: a specification that holds state carries the frame in its `ensures`, an equality of each unlisted
+     field with its value before; a pure seam's has no state (item 1 of the amendment in order step 7) and is
+     unchanged;
+   - **the simulated world** of ADR 0178 D6 (`forge::generator::seam_sim_world`): a call answers by changing only the
+     fields it lists;
+   - **a seam above** (item 2 of the amendment for the first seam written above another): a call of an operation below
+     changes only what that operation lists, so the generated world of the seam above reads the frame of the seam
+     below from the operations below, and an operation above lists every field below that the calls it makes may
+     change, its frame obligation holding it to that list as to any other;
+   - **ADR 0156 D8's composition** (item 3 of the amendment in order step 8): under `SeamsKeepContracts`, the outcomes
+     of a call keep every field its operation does not list. That item's words "the frame is a postcondition the
+     document leaves implicit" now read: the frame is the one the operation declares.
+
+   The checked caller (item 5 of the amendment of order step 6) checks no frame: a frame reads the abstract state or
+   the world, which the caller does not hold, so it is the body's proof's, as every such clause is.
+4. **Refusals.** Each is a `validation` code (exit 3, spec `ADR 0170 D1`), refused when the document is read, and
+   enters `DiagnosticCode`, the catalog of `SCE_ERROR_CONTRACT.md` section 5.1 and the appendix of
+   `docs/SCE_ACCEPTED_SUBSET.md` (`acceptance_doc_covers_every_code`) in the step that first emits it:
+   - `validation/seam-modifies-undeclared`: a name that is no field in the scope of the element: a field neither the
+     abstract state nor, as `world.<field>`, the world state declares; a `world.` field of a seam that declares no
+     world state, the message saying the seam has none; `world.<alias>.` of an alias no seam import names, or of a
+     field that seam does not declare; a field of the abstract state in an init's or a world call's frame;
+   - `validation/seam-modifies-not-a-field`: a value that is no field's name: `old(...)`, `result`, a parameter, a
+     part of a field (`frame[0]`, `slice(frame, 0, 4)`), or any other expression; the message says a frame lists
+     whole fields;
+   - `validation/seam-modifies-repeated`: a field listed twice in one frame.
+
+   A postcondition that constrains an unlisted field to differ from its value before cannot hold under the frame: no
+   body meets it, and the harness refuses every body. The fault is then the contract's, and its repair is the frame
+   or the postcondition, not the body.
+5. **The migration keeps every verdict.** Order step 9 gives every seam document of the tree, on each operation, the
+   init and each world call, exactly the fields the implicit rule freed, those a postcondition names outside `old`:
+   `stdlib/link/link_tx.scxml`, `stdlib/clock/monotonic_clock.scxml`, the seams of
+   `backends/rust/seam-conformance/documents` (`badge`, `label`, `measure`, `sender`, `stock`), of
+   `sce-build/tests/fixtures/formal_seam_call` (`gate`, `stamp`, `tape`) and of `sce-build/tests/fixtures/seam`
+   (`every_form`, `transport`), `sce-build/kind-examples/seam.scxml`, `tests/forge/conformance/sim_host/latch.scxml`
+   and `tests/forge/resources/seam_ast_export_min.scxml`. So every contract module, world, harness and recorded
+   verdict is what it was, and the step shows it: the committed contract modules under `docs/formal` and the
+   generated units are written again and differ only in the source hash a changed document moves (the trees
+   `link-runtime`, `runtime-c` and `seam-conformance`, and the expected outputs under
+   `sce-build/tests/fixtures/seam/expected`). A field the implicit rule freed only because a postcondition reads it
+   after the call stays listed by the migration; narrowing such a frame is a change of its document's contract,
+   judged as any such change is.
+6. **Order step 9** (section "Order of work"): the grammar (`<sce:modifies>` in `schemas/sce-forge-ext.xsd`'s
+   `operation`, `init` and `call`, the forge XSDs being `pre-release` in `SCE_WIRE_CONTRACTS.md`), the parser and
+   the model; the forge AST export of a seam gains the frame (`apis/forge-ast.v1.schema.json`, `pre-release`); the
+   readers of item 3 moved onto the declared list, and the two inferences removed; the refusals of item 4, each with a
+   fixture and a golden record that fail without it; the migration of item 5; and a mutant per reader: a body that
+   changes an unlisted field of its abstract state, and one that changes an unlisted field of its world, each refused
+   by Kani and by CBMC (a body of each lane in `docs/formal/seams.json`), and by Verus once a Verus specification
+   holds state (ADR 0197's order step 6); a generated world that changes a field its call does not list, refused by the
+   harness of a body that relies on the frame; and the contract module `LinkTx.tla` with an unlisted field's
+   `UNCHANGED` removed, refused by TLC, which reports a successor state its action does not completely specify.
