@@ -10539,7 +10539,7 @@ mod tests {
         let set = WrittenType::read("set<uint16, order:B>[n=8]").unwrap();
         assert_eq!(set.to_string(), "set<uint16, order:B>[n=8]");
         assert_eq!(
-            set.bounded().unwrap().to_string(),
+            set.clone().bounded().unwrap().to_string(),
             "set<uint16, order:B>[n=8]"
         );
         // The put order is the default, and is not printed.
