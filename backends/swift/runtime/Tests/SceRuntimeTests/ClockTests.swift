@@ -6,13 +6,13 @@ import Testing
 @testable import SceRuntime
 
 @Test func aManualClockMovesOnlyWhenTheHostMovesIt() {
-    let clock = ManualClock(startMs: 40)
-    #expect(clock.elapsedMs() == 40)
-    #expect(clock.elapsedMs() == 40)
+    let clock = ManualClock(startUs: 40)
+    #expect(clock.elapsedUs() == 40)
+    #expect(clock.elapsedUs() == 40)
     clock.advance(0)
-    #expect(clock.elapsedMs() == 40)
+    #expect(clock.elapsedUs() == 40)
     clock.advance(25)
-    #expect(clock.elapsedMs() == 65)
+    #expect(clock.elapsedUs() == 65)
 }
 
 @Test func oneManualClockIsReadByEveryEngineThatSharesIt() {
@@ -20,16 +20,16 @@ import Testing
     let parent: any SceClock = shared
     let child: any SceClock = shared
     shared.advance(7)
-    #expect(parent.elapsedMs() == 7)
-    #expect(child.elapsedMs() == 7)
+    #expect(parent.elapsedUs() == 7)
+    #expect(child.elapsedUs() == 7)
 }
 
 @Test func aMonotonicClockNeverReadsBackwards() {
     let clock = MonotonicClock()
-    var last = clock.elapsedMs()
+    var last = clock.elapsedUs()
     #expect(last >= 0)
     for _ in 0..<1000 {
-        let now = clock.elapsedMs()
+        let now = clock.elapsedUs()
         #expect(now >= last)
         last = now
     }

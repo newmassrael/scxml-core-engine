@@ -103,8 +103,8 @@ public struct ReadyAct<Event> {
 /// An entry still waiting in the scheduler, with the moment of the engine's clock it
 /// comes due: what a save reads (SCE Accepted Subset §2.15).
 public struct PendingAct<Event> {
-    /// When it comes due, in milliseconds on the engine's clock.
-    public var readyAtMs: Int64
+    /// When it comes due, in microseconds on the engine's clock.
+    public var readyAtUs: Int64
 
     /// What it does when it comes due.
     public var act: ReadyAct<Event>
@@ -113,7 +113,7 @@ public struct PendingAct<Event> {
 /// The ready entry `PullScheduler.nextReadyAt` reports, left where it is.
 public struct NextReady<Event> {
     /// The instant it came due.
-    public var dueMs: Int64
+    public var dueUs: Int64
 
     /// The event it delivers to this machine's own queues; nil for an entry that
     /// delivers no event of this machine's: a send routed to a child or a parent,
@@ -129,7 +129,7 @@ public struct NextReady<Event> {
 public struct PullScheduler<Event> {
     /// A single scheduled event with its metadata.
     ///
-    /// `readyAtMs` is milliseconds on the engine's `SceClock`, not an instant: the
+    /// `readyAtUs` is microseconds on the engine's `SceClock`, not an instant: the
     /// queue must not know which clock the engine reads, or it would be reading one
     /// of its own and the host could not own time. Every method below is handed the
     /// reading instead of taking one.
@@ -152,7 +152,7 @@ public struct PullScheduler<Event> {
         /// the document writes, or its wildcard. Empty when the member's own name is
         /// the name sent; `_event.name` is the whole name when the wait ends.
         var name: String
-        var readyAtMs: Int64
+        var readyAtUs: Int64
 
         /// The target a delayed send resolved when it was made (§scxml-6.2), or nil
         /// for this session's own external queue.
@@ -178,7 +178,7 @@ public struct PullScheduler<Event> {
         return "auto_send_\(nextAutoSendID)"
     }
 
-    /// Queues an event to come due at `readyAtMs` on the engine's clock
+    /// Queues an event to come due at `readyAtUs` on the engine's clock
     /// (§scxml-6.2).
     ///
     /// If `sendID` is empty, an automatic id is generated. Returns the id used (the
@@ -188,7 +188,7 @@ public struct PullScheduler<Event> {
     @discardableResult
     public mutating func scheduleEvent(
         _ event: Event,
-        readyAtMs: Int64,
+        readyAtUs: Int64,
         sendID: String,
         eventData: String,
         sender: String,
@@ -196,7 +196,7 @@ public struct PullScheduler<Event> {
     ) -> String {
         append(
             event: event,
-            readyAtMs: readyAtMs,
+            readyAtUs: readyAtUs,
             sendID: sendID,
             eventData: eventData,
             sender: sender,
@@ -207,7 +207,7 @@ public struct PullScheduler<Event> {
 
     private mutating func append(
         event: Event?,
-        readyAtMs: Int64,
+        readyAtUs: Int64,
         sendID: String,
         eventData: String,
         sender: String,
@@ -222,7 +222,7 @@ public struct PullScheduler<Event> {
                 sendID: id,
                 sender: sender,
                 name: name,
-                readyAtMs: readyAtMs,
+                readyAtUs: readyAtUs,
                 route: route
             )
         )
@@ -230,16 +230,16 @@ public struct PullScheduler<Event> {
     }
 
     /// Queues a delayed send whose target is not this session's own external queue,
-    /// to be delivered there at `readyAtMs` (§scxml-6.2).
+    /// to be delivered there at `readyAtUs` (§scxml-6.2).
     ///
     /// The same queue as `scheduleEvent`, so one deadline order, one
-    /// `<cancel sendid>` path (§scxml-6.3) and one `nextReadyAtMs` cover it. `event`
+    /// `<cancel sendid>` path (§scxml-6.3) and one `nextReadyAtUs` cover it. `event`
     /// is this machine's own spelling of the event, used when the route is this
     /// session's internal queue; nil when the other machine resolves the name.
     @discardableResult
     public mutating func scheduleRouted(
         _ event: Event?,
-        readyAtMs: Int64,
+        readyAtUs: Int64,
         sendID: String,
         eventData: String,
         sender: String,
@@ -247,7 +247,7 @@ public struct PullScheduler<Event> {
     ) -> String {
         append(
             event: event,
-            readyAtMs: readyAtMs,
+            readyAtUs: readyAtUs,
             sendID: sendID,
             eventData: eventData,
             sender: sender,
@@ -257,11 +257,11 @@ public struct PullScheduler<Event> {
     }
 
     /// Queues the end of the time the host-run invocation `deadline` names was given,
-    /// at `readyAtMs` (§scxml-6.4.1).
+    /// at `readyAtUs` (§scxml-6.4.1).
     ///
     /// The same queue as a delayed send, so the two come due in one order and
-    /// `nextReadyAtMs` covers both. It has no send id, so `<cancel>` cannot reach it.
-    public mutating func scheduleHostInvokeDeadline(_ deadline: HostInvokeDeadline, readyAtMs: Int64) {
+    /// `nextReadyAtUs` covers both. It has no send id, so `<cancel>` cannot reach it.
+    public mutating func scheduleHostInvokeDeadline(_ deadline: HostInvokeDeadline, readyAtUs: Int64) {
         entries.append(
             Entry(
                 event: nil,
@@ -269,7 +269,7 @@ public struct PullScheduler<Event> {
                 sendID: "",
                 sender: "",
                 name: "",
-                readyAtMs: readyAtMs,
+                readyAtUs: readyAtUs,
                 route: nil,
                 hostDeadline: deadline
             )
@@ -289,17 +289,17 @@ public struct PullScheduler<Event> {
         return entries.count < before
     }
 
-    /// Whether any scheduled event is ready to fire (`readyAtMs <= nowMs`).
-    public func hasReadyEvents(at nowMs: Int64) -> Bool {
-        entries.contains { $0.readyAtMs <= nowMs }
+    /// Whether any scheduled event is ready to fire (`readyAtUs <= nowUs`).
+    public func hasReadyEvents(at nowUs: Int64) -> Bool {
+        entries.contains { $0.readyAtUs <= nowUs }
     }
 
     /// The index of the ready entry that came due first, ties keeping insertion
     /// order.
-    private func firstReadyIndex(at nowMs: Int64) -> Int? {
+    private func firstReadyIndex(at nowUs: Int64) -> Int? {
         var best: Int?
-        for (i, entry) in entries.enumerated() where entry.readyAtMs <= nowMs {
-            if best == nil || entry.readyAtMs < entries[best!].readyAtMs {
+        for (i, entry) in entries.enumerated() where entry.readyAtUs <= nowUs {
+            if best == nil || entry.readyAtUs < entries[best!].readyAtUs {
                 best = i
             }
         }
@@ -314,17 +314,17 @@ public struct PullScheduler<Event> {
     /// the only kind a handler can arm during the tick that pops it, and a cut reports
     /// the event it was still popping (ARCHITECTURE.md "External-Event Budget").
     /// Matches Rust `PullScheduler::next_ready_at_with_event`.
-    public func nextReadyAt(_ nowMs: Int64) -> NextReady<Event>? {
-        guard let best = firstReadyIndex(at: nowMs) else {
+    public func nextReadyAt(_ nowUs: Int64) -> NextReady<Event>? {
+        guard let best = firstReadyIndex(at: nowUs) else {
             return nil
         }
         let entry = entries[best]
         let own = entry.route == nil || entry.route?.kind == .internalQueue
-        return NextReady(dueMs: entry.readyAtMs, event: own ? entry.event : nil)
+        return NextReady(dueUs: entry.readyAtUs, event: own ? entry.event : nil)
     }
 
     /// Pops the act that came due first (§scxml-6.2.4 + §scxml-6.2.5), judged
-    /// against `nowMs`. Deadline order is the queue's, so the kinds interleave by when
+    /// against `nowUs`. Deadline order is the queue's, so the kinds interleave by when
     /// they were due and by nothing else.
     ///
     /// Deadline order, not insertion order: the caller dispatches these one at a time
@@ -335,8 +335,8 @@ public struct PullScheduler<Event> {
     /// Ties keep insertion order.
     ///
     /// Matches Rust `PullScheduler::pop_ready_act_at`.
-    public mutating func popReadyAct(at nowMs: Int64) -> ReadyAct<Event>? {
-        guard let best = firstReadyIndex(at: nowMs) else {
+    public mutating func popReadyAct(at nowUs: Int64) -> ReadyAct<Event>? {
+        guard let best = firstReadyIndex(at: nowUs) else {
             return nil
         }
         let entry = entries.remove(at: best)
@@ -356,7 +356,7 @@ public struct PullScheduler<Event> {
         !entries.isEmpty
     }
 
-    /// When the earliest still-queued entry comes due, in milliseconds on the
+    /// When the earliest still-queued entry comes due, in microseconds on the
     /// engine's clock, whether or not it is ready yet. Nil when nothing is
     /// scheduled.
     ///
@@ -364,8 +364,8 @@ public struct PullScheduler<Event> {
     /// without this it can only guess an interval; see
     /// `Engine.timeUntilNextScheduled` for what guessing costs. Matches Rust
     /// `PullScheduler::next_ready_at`.
-    public var nextReadyAtMs: Int64? {
-        entries.map(\.readyAtMs).min()
+    public var nextReadyAtUs: Int64? {
+        entries.map(\.readyAtUs).min()
     }
 
     /// Every entry still waiting, in the order the queue would deliver them when each
@@ -374,10 +374,10 @@ public struct PullScheduler<Event> {
     /// caller cannot change the queue through it.
     public func pending() -> [PendingAct<Event>] {
         entries.enumerated()
-            .sorted { ($0.element.readyAtMs, $0.offset) < ($1.element.readyAtMs, $1.offset) }
+            .sorted { ($0.element.readyAtUs, $0.offset) < ($1.element.readyAtUs, $1.offset) }
             .map { _, entry in
                 PendingAct(
-                    readyAtMs: entry.readyAtMs,
+                    readyAtUs: entry.readyAtUs,
                     act: ReadyAct(
                         event: entry.event,
                         data: entry.eventData,

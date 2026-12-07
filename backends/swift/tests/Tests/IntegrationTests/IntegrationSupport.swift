@@ -74,7 +74,9 @@ func driveOnVirtualTime<Policy: StatePolicy>(
     until done: ((Engine<Policy>) -> Bool)? = nil
 ) -> Bool {
     let reached = done ?? { $0.isInFinalState }
-    var remaining = budgetMs
+    // Counted in the microseconds the clock reads, so a deadline that is no whole
+    // millisecond is reached at it rather than stepped past.
+    var remaining = budgetMs * 1000
     var steps = 0
     while !reached(engine) {
         engine.tick()
@@ -87,12 +89,12 @@ func driveOnVirtualTime<Policy: StatePolicy>(
             break
         }
         let (seconds, attoseconds) = due.components
-        let dueMs = seconds * 1000 + (attoseconds + 999_999_999_999_999) / 1_000_000_000_000_000
-        if dueMs > remaining {
+        let dueUs = seconds * 1_000_000 + (attoseconds + 999_999_999_999) / 1_000_000_000_000
+        if dueUs > remaining {
             break
         }
-        engine.advanceTimeMs(dueMs)
-        remaining -= dueMs
+        engine.advanceTimeUs(dueUs)
+        remaining -= dueUs
         steps += 1
         if steps > maxSteps {
             Issue.record(

@@ -37,17 +37,18 @@ private let pastBothDeadlines: Int64 = 400
 /// sends, which is exactly the condition under which per-statement readings reorder them.
 private final class SteppingClock: SceClock {
     private let stepMs: Int64
-    private var nowMs: Int64 = 0
+    private var nowUs: Int64 = 0
     private(set) var readings = 0
 
     init(stepMs: Int64) {
         self.stepMs = stepMs
     }
 
-    func elapsedMs() -> Int64 {
+    /// Steps `stepMs` milliseconds, in the microseconds a reading is.
+    func elapsedUs() -> Int64 {
         readings += 1
-        nowMs += stepMs
-        return nowMs
+        nowUs += stepMs * 1000
+        return nowUs
     }
 }
 
@@ -60,9 +61,9 @@ private func started(on clock: any SceClock) -> Machine {
     return engine
 }
 
-private func milliseconds(_ duration: Duration) -> Int64 {
+private func microseconds(_ duration: Duration) -> Int64 {
     let (seconds, attoseconds) = duration.components
-    return seconds * 1000 + attoseconds / 1_000_000_000_000_000
+    return seconds * 1_000_000 + attoseconds / 1_000_000_000_000
 }
 
 /// Walks a host-owned clock by the engine's own answer, one deadline at a time, and says how many
@@ -72,7 +73,7 @@ private func driveByDeadlines(_ engine: Machine, limit: Int = 10) -> Int {
     while !engine.isInFinalState && steps < limit {
         steps += 1
         let next = engine.timeUntilNextScheduled() ?? .milliseconds(1)
-        engine.advanceTimeMs(max(milliseconds(next), 1))
+        engine.advanceTimeUs(max(microseconds(next), 1))
     }
     return steps
 }

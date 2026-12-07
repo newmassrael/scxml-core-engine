@@ -162,7 +162,7 @@ private func replay(_ name: String, _ inputs: [ScenarioInput]) throws -> RunTrac
             // deadline, and the steps compared say whether it did.
             guard let wait = engine.timeUntilNextScheduled() else { continue }
             let (seconds, attoseconds) = wait.components
-            engine.advanceTimeMs(seconds * 1000 + (attoseconds + 999_999_999_999_999) / 1_000_000_000_000_000)
+            engine.advanceTimeUs(seconds * 1_000_000 + (attoseconds + 999_999_999_999) / 1_000_000_000_000)
         }
     }
     return trace

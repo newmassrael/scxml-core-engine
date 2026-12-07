@@ -311,9 +311,29 @@ import Testing
     #expect(engine.timeUntilNextScheduled() == .milliseconds(1))
     engine.advanceTimeMs(1)
     #expect(engine.getCurrentState() == .busy)
-    #expect(clock.elapsedMs() == 100)
+    #expect(clock.elapsedUs() == 100_000)
     #expect(engine.timeUntilNextScheduled() == nil)
     #expect(policy.log.last == "enter busy")
+}
+
+// A delay is held to its microsecond from the send to the deadline (docs/adr/0134,
+// "Amended 2026-12-08"): a send 300 microseconds ahead is not delivered a
+// microsecond before then and is delivered at it, not at the next whole millisecond.
+@Test func aDelayBelowAMillisecondIsDueAtItsMicrosecond() throws {
+    let (engine, _, _) = makeEngine { policy in
+        policy.onEntry[.idle] = { engine in
+            engine.scheduleEvent(.go, delay: .microseconds(300), sendID: "s1", eventData: "", sender: "")
+        }
+        policy.transitions[.idle] = [FlatTransition(event: .go, target: .busy)]
+    }
+    try engine.initialize()
+    #expect(engine.timeUntilNextScheduled() == .microseconds(300))
+    engine.advanceTimeUs(299)
+    #expect(engine.getCurrentState() == .idle)
+    engine.advanceTimeUs(1)
+    #expect(engine.getCurrentState() == .busy)
+    #expect(engine.nowUs() == 300)
+    #expect(engine.nowMs() == 0)
 }
 
 @Test func aCancelledSendIsNeverDelivered() throws {

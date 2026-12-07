@@ -145,7 +145,7 @@ private let maxMacrostepMicrosteps = 1000
 /// The rule is ARCHITECTURE.md "Engine Threading" (docs/adr/0084). An engine is not
 /// `Sendable`, so the compiler confines it to the thread that drives it, its owner.
 /// Its owner-thread operations are every call on it, among them driving it
-/// (`initialize`, `enterAt`, `step`, `tick`, `processEvent`, `advanceTimeMs`, `stop`),
+/// (`initialize`, `enterAt`, `step`, `tick`, `processEvent`, `advanceTimeUs`, `advanceTimeMs`, `stop`),
 /// raising an external event (`raiseExternal`, `raiseExternalByName` and their
 /// spellings), ending or cancelling a host-run invocation (`completeHostInvoke`,
 /// `failHostInvoke`, `cancelHostInvoke`) and applying a Mesh delivery
@@ -258,9 +258,9 @@ public final class Engine<Policy: StatePolicy> {
     /// `MonotonicClock` default.
     private var installedClock: (any SceClock)?
 
-    /// The reading the clock gave when the current turn began, valid only while
-    /// `inTurn`; see `beginTurn`.
-    private var turnNowMs: Int64 = 0
+    /// The reading the clock gave when the current turn began, in microseconds, valid
+    /// only while `inTurn`; see `beginTurn`.
+    private var turnNowUs: Int64 = 0
     private var inTurn = false
 
     /// Counts events taken off the external queue that no transition matched
@@ -647,14 +647,14 @@ public final class Engine<Policy: StatePolicy> {
         // entries the host had not yet reached, in a loop the host cannot get between
         // (see `beginTurn`).
         while true {
-            if let next = scheduler.nextReadyAt(turnNowMs), next.dueMs == turnNowMs {
+            if let next = scheduler.nextReadyAt(turnNowUs), next.dueUs == turnNowUs {
                 if poppedDueAtReading >= maxExternalEventsPerCall {
                     recordTruncatedEventChain(head: next.event)
                     break
                 }
                 poppedDueAtReading += 1
             }
-            guard let act = scheduler.popReadyAct(at: turnNowMs) else {
+            guard let act = scheduler.popReadyAct(at: turnNowUs) else {
                 break
             }
             if let deadline = act.hostInvokeDeadline {
@@ -1126,7 +1126,7 @@ public final class Engine<Policy: StatePolicy> {
     ) -> String {
         scheduler.scheduleEvent(
             event,
-            readyAtMs: readyAtMs(after: delay),
+            readyAtUs: readyAtUs(after: delay),
             sendID: sendID,
             eventData: eventData,
             sender: sender
@@ -1156,7 +1156,7 @@ public final class Engine<Policy: StatePolicy> {
         if delay > .zero {
             scheduler.scheduleEvent(
                 event,
-                readyAtMs: readyAtMs(after: delay),
+                readyAtUs: readyAtUs(after: delay),
                 sendID: sendID,
                 eventData: eventData,
                 sender: sender,
@@ -1246,7 +1246,7 @@ public final class Engine<Policy: StatePolicy> {
                 if delayed {
                     scheduler.scheduleEvent(
                         event,
-                        readyAtMs: readyAtMs(after: delay),
+                        readyAtUs: readyAtUs(after: delay),
                         sendID: sendID,
                         eventData: eventData,
                         sender: sender,
@@ -1423,7 +1423,7 @@ public final class Engine<Policy: StatePolicy> {
     ) -> String {
         scheduler.scheduleRouted(
             event,
-            readyAtMs: readyAtMs(after: delay),
+            readyAtUs: readyAtUs(after: delay),
             sendID: sendID,
             eventData: eventData,
             sender: sender,
@@ -1476,17 +1476,18 @@ public final class Engine<Policy: StatePolicy> {
     /// `timeUntilNextScheduled` that counts it. Held at the largest instant when the sum
     /// would pass it, so a deadline as large as `Int64.max` is never in the past.
     func armHostInvokeDeadline(_ deadline: HostInvokeDeadline, afterMs ms: Int64) {
-        let now = schedNowMs()
+        let us = microseconds(ofMs: ms)
+        let now = schedNowUs()
         scheduler.scheduleHostInvokeDeadline(
             deadline,
-            readyAtMs: ms > Int64.max - now ? Int64.max : now + ms
+            readyAtUs: us > Int64.max - now ? Int64.max : now + us
         )
     }
 
-    /// Arms the deadline of a start to come due at `atMs` of this engine's clock: the moment a restore carried over
+    /// Arms the deadline of a start to come due at `atUs` of this engine's clock: the moment a restore carried over
     /// from a saved state, which is already a reading of this clock and not a wait.
-    func armHostInvokeDeadline(_ deadline: HostInvokeDeadline, atMs: Int64) {
-        scheduler.scheduleHostInvokeDeadline(deadline, readyAtMs: atMs)
+    func armHostInvokeDeadline(_ deadline: HostInvokeDeadline, atUs: Int64) {
+        scheduler.scheduleHostInvokeDeadline(deadline, readyAtUs: atUs)
     }
 
     /// Takes back the deadline of the start `token` names, if it is still armed.
@@ -1496,7 +1497,7 @@ public final class Engine<Policy: StatePolicy> {
 
     /// Whether the scheduler has events ready to fire.
     public func hasReadyEvents() -> Bool {
-        scheduler.hasReadyEvents(at: schedNowMs())
+        scheduler.hasReadyEvents(at: schedNowUs())
     }
 
     /// How long until this machine next needs `tick`. Zero means something is due now;
@@ -1526,8 +1527,8 @@ public final class Engine<Policy: StatePolicy> {
             return .zero
         }
         var soonest: Duration?
-        if let nextMs = scheduler.nextReadyAtMs {
-            soonest = .milliseconds(max(0, nextMs - schedNowMs()))
+        if let nextUs = scheduler.nextReadyAtUs {
+            soonest = .microseconds(max(0, nextUs - schedNowUs()))
         }
         if let due = policy.nextChildDeadline(), soonest == nil || due < soonest! {
             soonest = due
@@ -1564,8 +1565,8 @@ public final class Engine<Policy: StatePolicy> {
         installedClock = clock
     }
 
-    /// Moves this engine's clock forward by `ms` and runs whatever that made due
-    /// (§scxml-6.2).
+    /// Moves this engine's clock forward by `us` microseconds and runs whatever that
+    /// made due (§scxml-6.2).
     ///
     /// The host-owned twin of `tick`: `tick` asks a clock that moves on its own what
     /// time it is, this one sets what time it is and then ticks. A machine driven
@@ -1576,27 +1577,53 @@ public final class Engine<Policy: StatePolicy> {
     /// clock a host can move. Calling it against the monotonic default is a programming
     /// error, not a no-op: it means the caller believes it owns time and it does not,
     /// and the events it is waiting for will arrive on a schedule it did not choose.
-    public func advanceTimeMs(_ ms: Int64) {
+    public func advanceTimeUs(_ us: Int64) {
         guard let manual = clock() as? ManualClock else {
             preconditionFailure(
-                "sce: Engine.advanceTimeMs needs a ManualClock as clock(); this engine's time is not the "
+                "sce: Engine.advanceTimeUs needs a ManualClock as clock(); this engine's time is not the "
                     + "host's to move. Call setClock(ManualClock()) before initialize(), or drive this machine "
                     + "with tick() and timeUntilNextScheduled()"
             )
         }
-        manual.advance(ms)
+        manual.advance(us)
         tick()
     }
 
-    /// This engine's current reading of its clock, in milliseconds since that clock's
+    /// `advanceTimeUs` by `ms` whole milliseconds, for a host whose steps are counted
+    /// in them.
+    public func advanceTimeMs(_ ms: Int64) {
+        advanceTimeUs(microseconds(ofMs: ms))
+    }
+
+    /// This engine's current reading of its clock, in microseconds since that clock's
     /// origin.
     ///
     /// The absolute counterpart of `timeUntilNextScheduled`'s relative answer. A host
     /// owning time through a `ManualClock` uses it to say where in the run it is; a
     /// host on the wall clock uses it to correlate an engine's deadlines with its own
     /// log.
+    public func nowUs() -> Int64 {
+        schedNowUs()
+    }
+
+    /// `nowUs` in the whole milliseconds that have passed: the reading rounded down,
+    /// as a clock's face shows the last mark it passed.
     public func nowMs() -> Int64 {
-        schedNowMs()
+        schedNowUs() / 1000
+    }
+
+    /// A non-negative count of milliseconds in the microseconds every reading of the
+    /// clock is, held at `Int64.max` where the product would pass it.
+    private func microseconds(ofMs ms: Int64) -> Int64 {
+        let (us, overflow) = ms.multipliedReportingOverflow(by: 1000)
+        return overflow ? Int64.max : us
+    }
+
+    /// A non-negative wait of `us` microseconds in whole milliseconds, rounded up: a
+    /// saved due is a wall-clock millisecond, the finest two hosts agree on, and a
+    /// wait rounded down would deliver a restored send before its delay.
+    private func wholeMsCeil(ofUs us: Int64) -> Int64 {
+        us / 1000 + (us % 1000 > 0 ? 1 : 0)
     }
 
     /// Answers §scxml-3.13's question: what time it is, for everything this turn arms
@@ -1605,17 +1632,17 @@ public final class Engine<Policy: StatePolicy> {
     /// The clause executes a microstep's executable content as one unit and a
     /// macrostep as a chain of those, so "now" is a property of the turn the engine is
     /// in and not of the statement asking for it. Between turns there is no turn for it
-    /// to be a property of, and the host's queries (`timeUntilNextScheduled`, `nowMs`)
+    /// to be a property of, and the host's queries (`timeUntilNextScheduled`, `nowUs`)
     /// read the clock live.
-    private func schedNowMs() -> Int64 {
-        inTurn ? turnNowMs : clock().elapsedMs()
+    private func schedNowUs() -> Int64 {
+        inTurn ? turnNowUs : clock().elapsedUs()
     }
 
     /// The deadline of a send delayed by `delay`: this turn's instant plus the delay's
-    /// ticks, rounded up to the next whole tick (`delayTicksMs`), and the latest
-    /// instant the clock holds where the sum would pass it.
-    private func readyAtMs(after delay: Duration) -> Int64 {
-        let (sum, overflow) = schedNowMs().addingReportingOverflow(delayTicksMs(delay))
+    /// microseconds (`delayTicksUs`), and the latest instant the clock holds where the
+    /// sum would pass it.
+    private func readyAtUs(after delay: Duration) -> Int64 {
+        let (sum, overflow) = schedNowUs().addingReportingOverflow(delayTicksUs(delay))
         return overflow ? Int64.max : sum
     }
 
@@ -1647,10 +1674,11 @@ public final class Engine<Policy: StatePolicy> {
         if inTurn {
             return false
         }
-        turnNowMs = clock().elapsedMs()
+        turnNowUs = clock().elapsedUs()
         inTurn = true
-        // docs/adr/0172, D2 and D3: the turn's sample, taken from the same reading.
-        policy.openTurn(nowMs: turnNowMs)
+        // docs/adr/0172, D2 and D3: the turn's sample, taken from the same reading, in
+        // its whole milliseconds.
+        policy.openTurn(nowMs: turnNowUs / 1000)
         return true
     }
 
@@ -2695,7 +2723,7 @@ extension Engine {
     /// A `raise`, `parent` or `child` act is this session's own send, so it is saved as sent by `sessionID`, the
     /// session saved (docs/adr/0090, section 7, "Text form").
     func savedPendingSends(wallNowMs: Int64, sessionID: String) throws -> [SavedSend] {
-        let now = schedNowMs()
+        let now = schedNowUs()
         return try scheduler.pending().compactMap { waiting -> SavedSend? in
             let act = waiting.act
             if let deadline = act.hostInvokeDeadline {
@@ -2707,7 +2735,8 @@ extension Engine {
                     "the end of the time the invocation '\(deadline.invokeID)' was given belongs to no "
                         + "invocation this machine is running")
             }
-            let (due, overflowed) = wallNowMs.addingReportingOverflow(max(0, waiting.readyAtMs - now))
+            let left = wholeMsCeil(ofUs: max(0, waiting.readyAtUs - now))
+            let (due, overflowed) = wallNowMs.addingReportingOverflow(left)
             return SavedSend(due: overflowed ? Int64.max : due, act: try savedAct(act, sessionID: sessionID))
         }
     }
@@ -2767,21 +2796,21 @@ extension Engine {
     /// for one without. One a restore re-armed and has not started again is saved as it was read. Ordered by type
     /// and then id, which is the order every backend writes them in.
     func savedHostInvokes(wallNowMs: Int64) -> [SavedHostInvoke] {
-        let now = schedNowMs()
-        func due(at ms: Int64) -> Int64 {
-            let (sum, overflowed) = wallNowMs.addingReportingOverflow(max(0, ms - now))
+        let now = schedNowUs()
+        func due(at us: Int64) -> Int64 {
+            let (sum, overflowed) = wallNowMs.addingReportingOverflow(wholeMsCeil(ofUs: max(0, us - now)))
             return overflowed ? Int64.max : sum
         }
         let waiting = scheduler.pending()
         var running: [(request: HostInvokeRequest, due: Int64?)] = []
         for request in hostInvokes.requests.values {
-            let deadlineAt = waiting.first { $0.act.hostInvokeDeadline?.token == request.token }?.readyAtMs
+            let deadlineAt = waiting.first { $0.act.hostInvokeDeadline?.token == request.token }?.readyAtUs
             running.append((request, deadlineAt.map(due(at:))))
         }
         for restored in hostInvokes.restored {
             switch restored.deadline {
             case .none: running.append((restored.request, nil))
-            case .at(let ms): running.append((restored.request, due(at: ms)))
+            case .at(let us): running.append((restored.request, due(at: us)))
             case .passed: running.append((restored.request, due(at: now)))
             }
         }
@@ -2870,17 +2899,17 @@ extension Engine {
     /// now, and one already due comes due now, behind the ones due before it. Armed in the order they were
     /// saved, which is the order they are delivered in, and entries due at the same moment keep it.
     func armSavedSends(_ arms: [SavedArm], wallNowMs: Int64) {
-        let now = schedNowMs()
+        let now = schedNowUs()
         for arm in arms {
-            let (at, overflowed) = now.addingReportingOverflow(max(0, arm.due - wallNowMs))
-            let readyAtMs = overflowed ? Int64.max : at
+            let (at, overflowed) = now.addingReportingOverflow(microseconds(ofMs: max(0, arm.due - wallNowMs)))
+            let readyAtUs = overflowed ? Int64.max : at
             if let route = arm.route {
                 scheduler.scheduleRouted(
-                    arm.event, readyAtMs: readyAtMs, sendID: arm.sendID, eventData: arm.data, sender: arm.sender,
+                    arm.event, readyAtUs: readyAtUs, sendID: arm.sendID, eventData: arm.data, sender: arm.sender,
                     route: route)
             } else if let event = arm.event {
                 scheduler.scheduleEvent(
-                    event, readyAtMs: readyAtMs, sendID: arm.sendID, eventData: arm.data, sender: arm.sender,
+                    event, readyAtUs: readyAtUs, sendID: arm.sendID, eventData: arm.data, sender: arm.sender,
                     name: arm.name)
             }
         }

@@ -27,15 +27,17 @@ import Testing
 }
 
 // A delay below a millisecond is held as its microseconds, and the scheduler's
-// clock, which ticks in milliseconds, waits the next whole tick for it and never
-// none (ARCHITECTURE.md, "Durations").
-@Test func aDelayBelowATickWaitsAWholeTick() {
+// clock, which reads microseconds, waits exactly that long; a Duration finer than
+// a microsecond waits the next whole one and never none (ARCHITECTURE.md,
+// "Durations").
+@Test func aDelayIsWaitedToItsMicrosecond() {
     #expect(parseDelayToUs("0.3ms") == 300)
-    #expect(delayTicksMs(.microseconds(300)) == 1)
-    #expect(delayTicksMs(.microseconds(1500)) == 2)
-    #expect(delayTicksMs(.microseconds(2000)) == 2)
-    #expect(delayTicksMs(.nanoseconds(1)) == 1)
-    #expect(delayTicksMs(.zero) == 0)
+    #expect(delayTicksUs(.microseconds(300)) == 300)
+    #expect(delayTicksUs(.microseconds(1500)) == 1500)
+    #expect(delayTicksUs(.microseconds(2000)) == 2000)
+    #expect(delayTicksUs(.nanoseconds(1)) == 1)
+    #expect(delayTicksUs(.nanoseconds(1001)) == 2)
+    #expect(delayTicksUs(.zero) == 0)
 }
 
 // MeshPeer holds to tests/mesh/mesh_target_cases.json, the table the C++ core's

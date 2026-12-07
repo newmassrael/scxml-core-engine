@@ -558,6 +558,17 @@ private func queuedText(origin: String, sender: String) -> String {
         ])
 }
 
+@Test func aWaitBelowAWholeMillisecondIsSavedAsTheNextWholeOne() throws {
+    // docs/adr/0134, "Amended 2026-12-08": a saved due is a wall-clock millisecond while the engine's clock counts
+    // microseconds, so a wait of 1.5 ms is saved as due 2 ms after the save, never 1, and a restored machine
+    // delivers no send before its delay.
+    let (engine, _, _) = makeEngine { _ in }
+    engine.scheduleEvent(.go, delay: .microseconds(1500), sendID: "s", eventData: "", sender: "")
+    engine.scheduleEvent(.go, delay: .microseconds(2000), sendID: "t", eventData: "", sender: "")
+    let saved = try engine.savedPendingSends(wallNowMs: 1000, sessionID: "root")
+    #expect(saved.map(\.due) == [1002, 1002])
+}
+
 @Test func aWaitingHostSendThatCarriesAValueRefusesTheSaveByName() throws {
     // docs/SCE_TEST_PROFILE.md §12.3: a value is the generated code's own and has no text, so a save that finds
     // a host send waiting with one refuses rather than restore the send without it; the same send with no value

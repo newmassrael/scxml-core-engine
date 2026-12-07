@@ -17,13 +17,19 @@
 /// outright, which is what a simulation, a replay, a discrete-event scheduler and
 /// a deterministic test all want. Both are on the shipped surface: a consumer can
 /// install either, or write a third.
+///
+/// Every reading is microseconds, the unit a delay is read to (`parseDelayToUs`),
+/// so a deadline is the delay itself added to the reading and a delay below a
+/// millisecond is waited to its microsecond. A clock whose own source is coarser
+/// answers its readings in microseconds all the same; a deadline between two of its
+/// steps is reached at the later one, never before it.
 public protocol SceClock {
-    /// Milliseconds since this clock's origin.
+    /// Microseconds since this clock's origin.
     ///
     /// Must be non-decreasing: the scheduler compares readings taken at different
     /// moments, and a reading that went backwards would make an entry that was due
     /// stop being due.
-    func elapsedMs() -> Int64
+    func elapsedUs() -> Int64
 }
 
 /// The default clock: the host's monotonic reading, measured from the moment this
@@ -40,10 +46,10 @@ public struct MonotonicClock: SceClock {
         origin = SuspendingClock.now
     }
 
-    public func elapsedMs() -> Int64 {
+    public func elapsedUs() -> Int64 {
         let elapsed = origin.duration(to: SuspendingClock.now)
         let (seconds, attoseconds) = elapsed.components
-        return seconds * 1000 + attoseconds / 1_000_000_000_000_000
+        return seconds * 1_000_000 + attoseconds / 1_000_000_000_000
     }
 }
 
@@ -57,36 +63,38 @@ public struct MonotonicClock: SceClock {
 /// the build machine.
 ///
 /// Install it before `Engine.initialize`, and drive the machine with
-/// `Engine.advanceTimeMs` and not by calling `advance` directly: the engine's
+/// `Engine.advanceTimeUs` and not by calling `advance` directly: the engine's
 /// entry point moves this clock and then runs whatever that made due, which is
 /// the whole of the contract.
 ///
 /// One instance may be shared by several engines, so a parent and the sessions it
 /// invokes read the same absolute time (§scxml-6.4).
 public final class ManualClock: SceClock {
-    private var nowMs: Int64
+    private var nowUs: Int64
 
-    /// A clock reading `startMs`.
+    /// A clock reading `startUs` microseconds.
     ///
-    /// A negative origin traps: `elapsedMs` is required to be non-decreasing and
+    /// A negative origin traps: `elapsedUs` is required to be non-decreasing and
     /// the scheduler's deadlines are computed by addition, so a negative origin is
     /// a caller error and not a choice of coordinates.
-    public init(startMs: Int64 = 0) {
-        precondition(startMs >= 0, "sce: ManualClock origin must not be negative")
-        nowMs = startMs
+    public init(startUs: Int64 = 0) {
+        precondition(startUs >= 0, "sce: ManualClock origin must not be negative")
+        nowUs = startUs
     }
 
-    public func elapsedMs() -> Int64 {
-        nowMs
+    public func elapsedUs() -> Int64 {
+        nowUs
     }
 
-    /// Moves this clock forward by `ms` milliseconds.
+    /// Moves this clock forward by `us` microseconds, held at `Int64.max` where the
+    /// sum would pass it.
     ///
-    /// A negative delta traps and is not accepted: `SceClock.elapsedMs` is
+    /// A negative delta traps and is not accepted: `SceClock.elapsedUs` is
     /// required to be non-decreasing, and a clock that went backwards would un-due
     /// an entry the scheduler had already judged ready.
-    public func advance(_ ms: Int64) {
-        precondition(ms >= 0, "sce: ManualClock.advance requires a non-negative delta")
-        nowMs += ms
+    public func advance(_ us: Int64) {
+        precondition(us >= 0, "sce: ManualClock.advance requires a non-negative delta")
+        let (sum, overflow) = nowUs.addingReportingOverflow(us)
+        nowUs = overflow ? Int64.max : sum
     }
 }

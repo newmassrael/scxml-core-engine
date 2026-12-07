@@ -213,7 +213,7 @@ enum RestoredHostDeadline: Equatable {
     /// The invocation had none.
     case none
 
-    /// It comes due at this reading of the engine's own clock, in milliseconds.
+    /// It comes due at this reading of the engine's own clock, in microseconds.
     case at(Int64)
 
     /// It came due while the machine was away.
@@ -341,8 +341,8 @@ extension Engine {
         return startHostInvoke(request, handler: handler, deadline: deadlineMs.map { .after($0) } ?? .none)
     }
 
-    /// The deadline a start arms: none, a wait from now, or the reading of the engine's own clock a restore
-    /// carried over.
+    /// The deadline a start arms: none, a wait from now in milliseconds, or the reading of the engine's own
+    /// clock, in microseconds, a restore carried over.
     enum HostStartDeadline {
         case none
         case after(Int64)
@@ -374,7 +374,7 @@ extension Engine {
         switch deadline {
         case .none: break
         case .after(let ms): armHostInvokeDeadline(armed, afterMs: ms)
-        case .at(let atMs): armHostInvokeDeadline(armed, atMs: atMs)
+        case .at(let atUs): armHostInvokeDeadline(armed, atUs: atUs)
         }
 
         let response = handler(.start(request))

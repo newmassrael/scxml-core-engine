@@ -465,7 +465,7 @@ extension Engine where Policy: SavedPolicy {
             // Re-armed, not started: a host registers its invokers after restoring, so each starts at the top of the
             // first macrostep the host drives. A deadline comes due `due - wallNowMs` after now on this machine's
             // own clock, and one already due ends the invocation without a start.
-            let now = nowMs()
+            let now = nowUs()
             hostInvokes.nextToken = UInt64(saved.hostInvokeToken) + 1
             hostInvokes.starts = Dictionary(
                 saved.hostInvokeStarts.map { ($0.key, UInt64($0.value)) }, uniquingKeysWith: { _, last in last })
@@ -477,8 +477,9 @@ extension Engine where Policy: SavedPolicy {
                     if due <= wallNowMs {
                         deadline = .passed
                     } else {
-                        let (at, overflowed) = now.addingReportingOverflow(due - wallNowMs)
-                        deadline = .at(overflowed ? Int64.max : at)
+                        let (wait, tooLong) = (due - wallNowMs).multipliedReportingOverflow(by: 1000)
+                        let (at, overflowed) = now.addingReportingOverflow(wait)
+                        deadline = .at(tooLong || overflowed ? Int64.max : at)
                     }
                 } else {
                     deadline = .none

@@ -308,22 +308,23 @@ public func parseDelayToUs(_ text: String) -> UInt64? {
     return us
 }
 
-/// The whole milliseconds of the scheduler's clock a delay waits: `delay` rounded up
-/// to the next tick, never down, since §scxml-6.2 delivers a delayed event no earlier
-/// than its delay. The clock ticks in milliseconds, coarser than the microseconds
-/// `parseDelayToUs` holds, so a delay of `0.3ms` waits one tick rather than none. A
-/// delay of no time waits none, and one past `Int64.max` ticks waits `Int64.max`.
-public func delayTicksMs(_ delay: Duration) -> Int64 {
+/// The microseconds of the scheduler's clock a delay waits. The clock reads
+/// microseconds (`SceClock`), the unit `parseDelayToUs` holds, so a delay of `0.3ms`
+/// waits 300 of them. A `Duration` finer than that is rounded up to the next
+/// microsecond, never down, since §scxml-6.2 delivers a delayed event no earlier than
+/// its delay. A delay of no time waits none, and one past `Int64.max` ticks waits
+/// `Int64.max`.
+public func delayTicksUs(_ delay: Duration) -> Int64 {
     let (seconds, attoseconds) = delay.components
     if seconds < 0 || (seconds == 0 && attoseconds <= 0) {
         return 0
     }
-    let attosecondsPerMs: Int64 = 1_000_000_000_000_000
-    let (millis, overflow) = seconds.multipliedReportingOverflow(by: 1000)
+    let attosecondsPerUs: Int64 = 1_000_000_000_000
+    let (micros, overflow) = seconds.multipliedReportingOverflow(by: 1_000_000)
     if overflow {
         return Int64.max
     }
-    let part: Int64 = attoseconds % attosecondsPerMs > 0 ? 1 : 0
-    let (ticks, past) = millis.addingReportingOverflow(attoseconds / attosecondsPerMs + part)
+    let part: Int64 = attoseconds % attosecondsPerUs > 0 ? 1 : 0
+    let (ticks, past) = micros.addingReportingOverflow(attoseconds / attosecondsPerUs + part)
     return past ? Int64.max : ticks
 }
