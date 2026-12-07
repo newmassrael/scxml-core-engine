@@ -771,6 +771,7 @@ references against a real document and drift silently.
 | `algorithm/call-arg-count-mismatch` | `validation` | no | SCE Protocol-Synthesis RFC §5.A + §5.L |
 | `algorithm/call-target-method-unknown` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.A + §5.L |
 | `algorithm/call-target-unknown` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.A + §5.L |
+| `algorithm/codec-call-without-may-fail` | `validation` | no | ADR 0205 D3 |
 | `algorithm/const-fold-budget-exceeded` | `generate` | no | SCE Protocol-Synthesis RFC §5.F |
 | `algorithm/const-integer-failure` | `generate` | no | SCE Forge §3.4.1 |
 | `algorithm/const-not-foldable` | `generate` | no | SCE Protocol-Synthesis RFC §5.F |

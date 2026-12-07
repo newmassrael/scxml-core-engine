@@ -2989,6 +2989,22 @@ pub enum ValidationError {
     )]
     AlgorithmRequireWithoutMayFail { algorithm: String, cond: String },
 
+    /// docs/adr/0205, D3: a call of an imported codec's decode, or of an
+    /// encode its codec declares `sce:encode-may-fail` for, in an algorithm
+    /// that does not declare `<sce:return may-fail="true">`. The call fails
+    /// to the algorithm, and without the declaration the algorithm has no
+    /// failure to hand its caller. `call` is the call as `<alias>.<method>`.
+    ///
+    /// No `fix`: two repairs are right — declare `may-fail`, or take the
+    /// call out of the body — and the record cannot choose.
+    ///
+    /// Wire code: `algorithm/codec-call-without-may-fail`.
+    #[error(
+        "algorithm '{algorithm}': `{call}` can fail, and the algorithm does not declare \
+         <sce:return may-fail=\"true\"> — declare it, or take the call out of the body"
+    )]
+    AlgorithmCodecCallWithoutMayFail { algorithm: String, call: String },
+
     /// docs/adr/0108, D6 item 2: an `inout` map or set parameter on an
     /// algorithm that declares `<sce:return may-fail="true">`. A failure ends
     /// a statechart's statement with its state as it was, and a call that had

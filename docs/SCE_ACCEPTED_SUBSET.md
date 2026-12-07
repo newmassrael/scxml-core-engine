@@ -12755,7 +12755,7 @@ as the field counts, the header among them (`length-counts="frame"`).
   `validation/attribute-rule-violated`; an outbound row of another codec, or a
   headroom, is `generate/invalid-config`.
 
-## Appendix — `DiagnosticCode` index (685 codes)
+## Appendix — `DiagnosticCode` index (686 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12964,6 +12964,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `algorithm/append-type-mismatch` | Validation |
 | `algorithm/undeclared-integer-failure` | Validation |
 | `algorithm/require-without-may-fail` | Validation |
+| `algorithm/codec-call-without-may-fail` | Validation |
 | `algorithm/inout-on-may-fail` | Validation |
 | `algorithm/statement-after-else` | Validation |
 | `codec/undeclared-encode-refusal` | Validation |
