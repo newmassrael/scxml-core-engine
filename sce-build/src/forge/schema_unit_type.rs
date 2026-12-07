@@ -126,13 +126,13 @@ pub(crate) fn unit_type(
             ValueType::Scalar(t) => names.scalar(t),
             ValueType::Text { max } => {
                 format!(
-                    "::sce_portable_bytes::SceString<{}, {RUST_STORAGE}>",
+                    "::sce_forge_runtime::portable::SceString<{}, {RUST_STORAGE}>",
                     max.max
                 )
             }
             ValueType::Bytes { max } => {
                 format!(
-                    "::sce_portable_bytes::SceBytes<{}, {RUST_STORAGE}>",
+                    "::sce_forge_runtime::portable::SceBytes<{}, {RUST_STORAGE}>",
                     max.max
                 )
             }
@@ -145,7 +145,7 @@ pub(crate) fn unit_type(
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, max } => format!(
-                "::sce_portable_bytes::BoundedList<{}, {}, {RUST_STORAGE}>",
+                "::sce_forge_runtime::portable::BoundedList<{}, {}, {RUST_STORAGE}>",
                 inner(elem, c11)?,
                 max.max
             ),
@@ -518,8 +518,8 @@ mod tests {
         for (lang, want) in [
             (
                 Language::Rust,
-                "::sce_portable_bytes::BoundedList<Option<::sce_portable_bytes::BoundedList<\
-                 ::sce_portable_bytes::SceString<8, SceStorage>, 4, SceStorage>>, 3, SceStorage>",
+                "::sce_forge_runtime::portable::BoundedList<Option<::sce_forge_runtime::portable::BoundedList<\
+                 ::sce_forge_runtime::portable::SceString<8, SceStorage>, 4, SceStorage>>, 3, SceStorage>",
             ),
             (Language::Kotlin, "List<List<String>?>"),
             (
@@ -575,7 +575,7 @@ mod tests {
         assert_eq!(spelled(Language::Rust, "union:Shape"), "UnionShape");
         assert_eq!(
             spelled(Language::Rust, "list<optional<union:Shape>>[3]"),
-            "::sce_portable_bytes::BoundedList<Option<UnionShape>, 3, SceStorage>"
+            "::sce_forge_runtime::portable::BoundedList<Option<UnionShape>, 3, SceStorage>"
         );
         // Go names its value struct inside its slice and the runtime's
         // optional (docs/adr/0092, section 7 item 4).

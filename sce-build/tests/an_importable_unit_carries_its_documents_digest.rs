@@ -202,7 +202,7 @@ fn import_spelling(lang: Language) -> (&'static str, &'static str, &'static [&'s
         ),
         // A `may-fail` algorithm names its error by path, so the list's type alone.
         Language::Rust => (
-            "use sce_portable_bytes::BoundedList;",
+            "use sce_forge_runtime::portable::BoundedList;",
             "use ",
             &["pub const ", "pub static ", "pub fn ", "fn "],
         ),

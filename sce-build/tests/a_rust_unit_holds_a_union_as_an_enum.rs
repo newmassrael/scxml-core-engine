@@ -132,9 +132,9 @@ fn a_payload_names_the_enum_at_every_depth() {
     assert_eq!(file, "event_shapes_minimal.rs");
     for fragment in [
         "use super::union_shape_minimal;\n",
-        "#[derive(Debug, Clone, PartialEq)]\npub struct EventShapesMinimalPayload<SceStorage: ::sce_portable_bytes::ListStorage> {\n",
+        "#[derive(Debug, Clone, PartialEq)]\npub struct EventShapesMinimalPayload<SceStorage: ::sce_forge_runtime::portable::ListStorage> {\n",
         "    pub one: union_shape_minimal::UnionShapeMinimal,\n",
-        "    pub many: ::sce_portable_bytes::BoundedList<union_shape_minimal::UnionShapeMinimal, 3, SceStorage>,\n",
+        "    pub many: ::sce_forge_runtime::portable::BoundedList<union_shape_minimal::UnionShapeMinimal, 3, SceStorage>,\n",
         "    pub maybe: Option<union_shape_minimal::UnionShapeMinimal>,\n",
         "pub const MANY_MAX_COUNT: u32 = 3;\n",
         "pub const JSON_SCHEMA: &str = \"",

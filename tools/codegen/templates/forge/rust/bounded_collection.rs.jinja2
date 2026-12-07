@@ -23,7 +23,7 @@
 //   insert / remove / get / find_by_index (if index-by set) / iter /
 //   len / capacity.
 //
-// Handle: SCE's one generational index, `sce_portable_bytes::SlotIndex`
+// Handle: SCE's one generational index, `portable::SlotIndex`
 // (docs/adr/0154 as accepted, item 3 of its amendment), reached through the
 // runtime's `portable` re-export. A slot's generation is 64 bits and a slot
 // whose generation would reach `SlotIndex::RETIRED` is retired: it is never
@@ -32,7 +32,7 @@
 //
 // Walk: `walk()` names the occupied slots in the order the table is walked,
 // and `iter()` and an algorithm's `<sce:foreach>` over the table follow it.
-// The table keeps that order as `sce_portable_bytes::SlotOrder`
+// The table keeps that order as `portable::SlotOrder`
 // (docs/adr/0154, item 7 of its amendment), an intrusive doubly linked list
 // over the slots; a remove or an eviction unlinks its slot in O(1).
 {% if ordering_is_sorted %}

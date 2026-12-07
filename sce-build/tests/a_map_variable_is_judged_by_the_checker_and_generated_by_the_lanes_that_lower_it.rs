@@ -664,7 +664,7 @@ impl<'ast> syn::visit::Visit<'ast> for FieldsOf {
 }
 
 /// Each type `text`, a Rust file, makes a key of the runtime's map
-/// (`impl ::sce_portable_bytes::MapKey for <type>`), with the fields of it whose
+/// (`impl ::sce_forge_runtime::portable::MapKey for <type>`), with the fields of it whose
 /// atoms the key is, in order; read off the syntax tree. The impl's `ATOMS`
 /// counts the fields its `atom` reads, in the same order.
 fn map_key_impls(text: &str) -> Vec<(String, Vec<String>)> {
@@ -682,7 +682,7 @@ fn map_key_impls(text: &str) -> Vec<(String, Vec<String>)> {
                 .iter()
                 .map(|segment| segment.ident.to_string())
                 .collect();
-            if named != ["sce_portable_bytes", "MapKey"] {
+            if named != ["sce_forge_runtime", "portable", "MapKey"] {
                 return None;
             }
             let mut atoms = FieldsOf("key", Vec::new());
@@ -1234,7 +1234,7 @@ fn a_map_is_keyed_by_a_record_with_a_bounded_byte_string() {
         .collect();
     let unit = rust_unit(&fixtures().join("map_frame.scxml"));
     assert!(
-        unit.contains("pub body: ::sce_portable_bytes::SceBytes<16, SceStorage>,"),
+        unit.contains("pub body: ::sce_forge_runtime::portable::SceBytes<16, SceStorage>,"),
         "the unit holds the body in the SceBytes of its bound:\n{unit}"
     );
     assert_eq!(
@@ -3198,13 +3198,13 @@ fn rust_lowers_an_algorithm_that_writes_a_map_it_is_lent_in_place() {
         generics,
         [
             "const N0 : usize",
-            "S0 : :: sce_portable_bytes :: MapStorage"
+            "S0 : :: sce_forge_runtime :: portable :: MapStorage"
         ]
     );
     assert_eq!(
         inputs.first().map(String::as_str),
         Some(
-            "& mut :: sce_portable_bytes :: BoundedMap < schema_map_peer :: \
+            "& mut :: sce_forge_runtime :: portable :: BoundedMap < schema_map_peer :: \
              SchemaMapPeerPayload , u64 , N0 , S0 >"
         ),
         "{inputs:?}"
@@ -3212,8 +3212,8 @@ fn rust_lowers_an_algorithm_that_writes_a_map_it_is_lent_in_place() {
     let mut called = Called::default();
     syn::visit::Visit::visit_item_fn(&mut called, take);
     for read in [
-        ":: sce_portable_bytes :: map :: found_holds",
-        ":: sce_portable_bytes :: map :: found_held_cloned",
+        ":: sce_forge_runtime :: portable :: map :: found_holds",
+        ":: sce_forge_runtime :: portable :: map :: found_held_cloned",
     ] {
         assert!(
             called.0.iter().any(|path| path == read),
@@ -3222,8 +3222,8 @@ fn rust_lowers_an_algorithm_that_writes_a_map_it_is_lent_in_place() {
         );
     }
     for searched_again in [
-        ":: sce_portable_bytes :: map :: holds",
-        ":: sce_portable_bytes :: map :: held_cloned",
+        ":: sce_forge_runtime :: portable :: map :: holds",
+        ":: sce_forge_runtime :: portable :: map :: held_cloned",
     ] {
         assert!(
             !called.0.iter().any(|path| path == searched_again),
@@ -3374,16 +3374,16 @@ fn rust_copies_no_map_it_reads_and_only_the_map_a_walk_writes() {
         generics,
         [
             "const N0 : usize",
-            "S0 : :: sce_portable_bytes :: MapStorage",
+            "S0 : :: sce_forge_runtime :: portable :: MapStorage",
             "const N1 : usize",
-            "S1 : :: sce_portable_bytes :: MapStorage",
+            "S1 : :: sce_forge_runtime :: portable :: MapStorage",
         ]
     );
     assert_eq!(
         inputs,
         [
-            "& mut :: sce_portable_bytes :: BoundedMap < u32 , u64 , N0 , S0 >",
-            "& :: sce_portable_bytes :: BoundedMap < u32 , u64 , N1 , S1 >",
+            "& mut :: sce_forge_runtime :: portable :: BoundedMap < u32 , u64 , N0 , S0 >",
+            "& :: sce_forge_runtime :: portable :: BoundedMap < u32 , u64 , N1 , S1 >",
         ]
     );
     let mut methods = MethodCalls::default();
@@ -3468,15 +3468,15 @@ fn a_rust_algorithm_returns_a_map_into_its_callers_destination() {
         generics,
         [
             "const N0 : usize",
-            "S0 : :: sce_portable_bytes :: MapStorage",
-            "SR : :: sce_portable_bytes :: MapStorage",
+            "S0 : :: sce_forge_runtime :: portable :: MapStorage",
+            "SR : :: sce_forge_runtime :: portable :: MapStorage",
         ]
     );
     assert_eq!(
         inputs,
         [
-            "& :: sce_portable_bytes :: BoundedMap < u32 , u64 , N0 , S0 >",
-            "& mut :: sce_portable_bytes :: BoundedMap < u32 , u64 , 4 , SR >",
+            "& :: sce_forge_runtime :: portable :: BoundedMap < u32 , u64 , N0 , S0 >",
+            "& mut :: sce_forge_runtime :: portable :: BoundedMap < u32 , u64 , 4 , SR >",
         ]
     );
     assert_eq!(
@@ -3511,7 +3511,7 @@ fn a_rust_algorithm_returns_a_map_into_its_callers_destination() {
         called
             .0
             .iter()
-            .any(|path| path == ":: sce_portable_bytes :: FromSeed :: from_seed"),
+            .any(|path| path == ":: sce_forge_runtime :: portable :: FromSeed :: from_seed"),
         "the set local is built under a seed: {:?}",
         called.0
     );
@@ -3526,13 +3526,13 @@ fn a_rust_algorithm_returns_a_map_into_its_callers_destination() {
     // slots are lent by its host gets a set of its own.
     assert!(
         text.contains(
-            "seen: ::sce_portable_bytes::BoundedSet<u32, 4, \
-             <S0 as ::sce_portable_bytes::MapStorage>::Owned> ="
+            "seen: ::sce_forge_runtime::portable::BoundedSet<u32, 4, \
+             <S0 as ::sce_forge_runtime::portable::MapStorage>::Owned> ="
         ),
         "the set local is kept in the owned storage of the map it is lent:\n{text}"
     );
     assert!(
-        text.contains("== ::sce_portable_bytes::PutOutcome::Full {")
+        text.contains("== ::sce_forge_runtime::portable::PutOutcome::Full {")
             && text.contains(
                 "return Err(sce_forge_runtime::algorithm::AlgorithmError::CapacityExceeded);"
             )
@@ -3607,18 +3607,18 @@ fn a_map_keyed_by_a_text_is_lent_to_a_rust_algorithm() {
         generics,
         [
             "const N0 : usize",
-            "S0 : :: sce_portable_bytes :: MapStorage",
+            "S0 : :: sce_forge_runtime :: portable :: MapStorage",
             "const N1 : usize",
-            "S1 : :: sce_portable_bytes :: MapStorage",
-            "SceStorage : :: sce_portable_bytes :: ListStorage",
+            "S1 : :: sce_forge_runtime :: portable :: MapStorage",
+            "SceStorage : :: sce_forge_runtime :: portable :: ListStorage",
         ]
     );
     assert_eq!(
         inputs,
         [
-            "& mut :: sce_portable_bytes :: BoundedMap < :: sce_portable_bytes :: SceString < 8 , \
+            "& mut :: sce_forge_runtime :: portable :: BoundedMap < :: sce_forge_runtime :: portable :: SceString < 8 , \
              SceStorage > , u32 , N0 , S0 >",
-            "& :: sce_portable_bytes :: BoundedMap < :: sce_portable_bytes :: SceString < 8 , \
+            "& :: sce_forge_runtime :: portable :: BoundedMap < :: sce_forge_runtime :: portable :: SceString < 8 , \
              SceStorage > , u32 , N1 , S1 >",
         ]
     );
@@ -3627,8 +3627,8 @@ fn a_map_keyed_by_a_text_is_lent_to_a_rust_algorithm() {
         .find(|(_, text)| text.contains("pub fn keep"))
         .expect("the algorithm's file");
     for part in [
-        "::sce_portable_bytes::SceString::<8, SceStorage>::widened(&name)",
-        "::sce_portable_bytes::SceString::<8, SceStorage>::proven::<{ \"zz\".len() }>(\"zz\")",
+        "::sce_forge_runtime::portable::SceString::<8, SceStorage>::widened(&name)",
+        "::sce_forge_runtime::portable::SceString::<8, SceStorage>::proven::<{ \"zz\".len() }>(\"zz\")",
     ] {
         assert!(text.contains(part), "no `{part}` in:\n{text}");
     }
@@ -3720,7 +3720,7 @@ fn a_rust_machine_hands_its_seed_to_an_algorithm_that_builds_a_map() {
     let (generics, inputs) = signature_of(distinct);
     assert_eq!(
         inputs.last().map(String::as_str),
-        Some(":: sce_portable_bytes :: MapSeed"),
+        Some(":: sce_forge_runtime :: portable :: MapSeed"),
         "{inputs:?}"
     );
     // Lent no map, it has no storage to follow: its set is kept in the
@@ -3737,7 +3737,7 @@ fn a_rust_machine_hands_its_seed_to_an_algorithm_that_builds_a_map() {
         .expect("the algorithm's file");
     assert!(
         text.contains(
-            "seen: ::sce_portable_bytes::BoundedSet<u32, 4, ::sce_portable_bytes::Inline> ="
+            "seen: ::sce_forge_runtime::portable::BoundedSet<u32, 4, ::sce_forge_runtime::portable::Inline> ="
         ),
         "the set local of an algorithm lent no map is held in the value:\n{text}"
     );
@@ -3858,7 +3858,7 @@ fn an_algorithm_that_calls_one_that_takes_a_seed_takes_one_itself() {
         let (_, inputs) = signature_of(function_named(&functions, name));
         assert_eq!(
             inputs.last().map(String::as_str),
-            Some(":: sce_portable_bytes :: MapSeed"),
+            Some(":: sce_forge_runtime :: portable :: MapSeed"),
             "`{name}` takes no seed from its caller: {inputs:?}"
         );
     }

@@ -14921,14 +14921,14 @@ pub(crate) const SWIFT_STATE_ADAPTER_PREFIX: &str = "call_";
 /// (`SceStorage`, docs/adr/0086, section 16.3). Its element and bound are the
 /// algorithm's parameter's, which the call infers.
 pub(crate) const RUST_LIST_DESTINATION: &str =
-    "<SceStorage as ::sce_portable_bytes::ListStorage>::empty_list()";
+    "<SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_list()";
 
 /// The empty destination a Rust caller hands an algorithm that returns a text
 /// (docs/adr/0184, D1), in the storage the caller names its collections in, as
 /// [`RUST_LIST_DESTINATION`] is a list's and a byte string's. Its bound is the
 /// algorithm's return's, which the call infers.
 pub(crate) const RUST_TEXT_DESTINATION: &str =
-    "<SceStorage as ::sce_portable_bytes::ListStorage>::empty_text()";
+    "<SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_text()";
 
 /// `call` — a call to a `may-fail` algorithm, spelled `symbol(args)` in
 /// `target` — as the calling `may-fail` body passes its failure on and keeps
@@ -17082,13 +17082,13 @@ mod tests {
         let block = rust_list_call_into_destination("run_days", &["first", "&self.shown"]);
         assert_eq!(
             block,
-            "{ let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); \
+            "{ let mut sce_out = <SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_list(); \
              run_days(first, &self.shown, &mut sce_out)?; sce_out }"
         );
         assert_eq!(
             rust_destination_statements(&block),
             Some((
-                "let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); \
+                "let mut sce_out = <SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_list(); \
                  run_days(first, &self.shown, &mut sce_out)?;",
                 "sce_out"
             ))
@@ -17097,7 +17097,7 @@ mod tests {
             "run_days(first)?",
             "{ let held = run_days(first)?; held }",
             "{ let mut sce_out = Vec::new(); run_days(first, &mut sce_out)?; sce_out }",
-            "{ let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); \
+            "{ let mut sce_out = <SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_list(); \
              run_days(first, &mut sce_out)?; sce_out.len() }",
         ] {
             assert_eq!(rust_destination_statements(other), None, "{other}");
@@ -18129,13 +18129,13 @@ mod tests {
         let nfkc = tp_with("nfkc(name)", ExprTarget::Rust, &ctx);
         assert!(
             nfkc.contains(
-                "::sce_portable_bytes::SceString::<352, SceStorage>::written(\
+                "::sce_forge_runtime::portable::SceString::<352, SceStorage>::written(\
                  ::core::ops::Deref::deref(&"
-            ) && nfkc.contains("::sce_rust_regexp::nfkc)"),
+            ) && nfkc.contains("::sce_forge_runtime::regexp::nfkc)"),
             "{nfkc}"
         );
         assert!(
-            nfkc.contains("::sce_rust_regexp::is_unicode_version(UNICODE_VERSION)"),
+            nfkc.contains("::sce_forge_runtime::regexp::is_unicode_version(UNICODE_VERSION)"),
             "{nfkc}"
         );
         let nfc = tp_with("nfc(name)", ExprTarget::Rust, &ctx);
@@ -18146,15 +18146,15 @@ mod tests {
         for (written, function) in [
             (
                 "is_nfc(name)",
-                "::sce_rust_regexp::is_nfc(::core::ops::Deref::deref(&",
+                "::sce_forge_runtime::regexp::is_nfc(::core::ops::Deref::deref(&",
             ),
             (
                 "is_nfkc(name)",
-                "::sce_rust_regexp::is_nfkc(::core::ops::Deref::deref(&",
+                "::sce_forge_runtime::regexp::is_nfkc(::core::ops::Deref::deref(&",
             ),
             (
                 "is_stabilized(name)",
-                "::sce_rust_regexp::is_stabilized(::core::ops::Deref::deref(&",
+                "::sce_forge_runtime::regexp::is_stabilized(::core::ops::Deref::deref(&",
             ),
         ] {
             let tested = tp_with(written, ExprTarget::Rust, &ctx);

@@ -18,7 +18,7 @@ use vm::Atom;
 /// The value of the view `{{ view_name }}` (docs/adr/0151, D2): the first rows of
 /// its result in its total order, at most {{ bound }}, and the count of every row.
 {{ value_derives_attr }}
-pub struct {{ struct_name }}Value<SceStorage: ::sce_portable_bytes::ListStorage> {
+pub struct {{ struct_name }}Value<SceStorage: ::sce_forge_runtime::portable::ListStorage> {
     /// The first rows, in the order of the view.
     pub rows: {{ rows_type }},
     /// The count of every row of the result, before the cut.
@@ -56,7 +56,7 @@ impl {{ struct_name }} {
 {% for m in methods %}
 
     /// {{ m.doc }}
-    pub fn {{ m.name }}{% if m.generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif %}(&mut self, {{ m.params }}) -> vm::Updates {
+    pub fn {{ m.name }}{% if m.generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %}(&mut self, {{ m.params }}) -> vm::Updates {
 {% for line in m.lines %}
         {{ line }}
 {% endfor %}
@@ -64,7 +64,7 @@ impl {{ struct_name }} {
 {% endfor %}
 
     /// The value of the view, as the tables are now.
-    pub fn value<SceStorage: ::sce_portable_bytes::ListStorage>(&self) -> {{ struct_name }}Value<SceStorage> {
+    pub fn value<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&self) -> {{ struct_name }}Value<SceStorage> {
         {{ struct_name }}Value {
             rows: vm::list_in(self.op{{ cut }}.rows(), |row| {{ result_of_atom }}(&Self::record_of_row(row))),
             total: vm::count(self.op{{ cut }}.total()),
@@ -88,7 +88,7 @@ impl {{ struct_name }} {
 
 /// {{ c.doc }}
 #[allow(dead_code)]
-fn {{ c.name }}{% if c.generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif %}({{ c.param }}) -> {{ c.ret }} {
+fn {{ c.name }}{% if c.generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %}({{ c.param }}) -> {{ c.ret }} {
     {{ c.body }}
 }
 {% endfor %}

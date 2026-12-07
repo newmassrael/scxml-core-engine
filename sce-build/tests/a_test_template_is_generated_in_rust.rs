@@ -156,8 +156,8 @@ fn a_specific_templates_value_is_its_record() {
         &[
             "pub fn value() -> Value {",
             "super::job_status::JobStatusPayload::<SceStorage> { elapsed_ms: 0, \
-             note: Some(::sce_portable_bytes::sce_text!(32, SceStorage, \"started on time\")), \
-             codes: ::sce_portable_bytes::BoundedList::proven(&[7]), \
+             note: Some(::sce_forge_runtime::portable::sce_text!(32, SceStorage, \"started on time\")), \
+             codes: ::sce_forge_runtime::portable::BoundedList::proven(&[7]), \
              tag: None, retry: None, count: 1 }",
             "(match &value.note { Some(present_0) => *present_0 == \"started on time\", \
              None => false })",
@@ -171,7 +171,7 @@ fn a_specific_templates_value_is_its_record() {
         &[
             // A number is passed by value, a text lent.
             "pub fn value(param_elapsed: u32, \
-             param_note: &::sce_portable_bytes::SceString<32, SceStorage>, param_code: u8) -> Value {",
+             param_note: &::sce_forge_runtime::portable::SceString<32, SceStorage>, param_code: u8) -> Value {",
             "value.elapsed_ms == param_elapsed",
             "(match &value.note { Some(present_0) => *present_0 == *param_note, None => false })",
             "value.codes[0] == param_code",
@@ -179,7 +179,7 @@ fn a_specific_templates_value_is_its_record() {
             "(match &value.retry { Some(present_0) => *present_0 == 2, None => false })",
             "value.count == 4294967295",
             "note: Some(param_note.clone())",
-            "codes: ::sce_portable_bytes::BoundedList::proven(&[param_code, 255])",
+            "codes: ::sce_forge_runtime::portable::BoundedList::proven(&[param_code, 255])",
             "retry: Some(2)",
             "count: 4294967295",
         ],
@@ -200,7 +200,7 @@ fn an_enum_a_reference_and_bytes_are_spelled_by_their_units() {
             "value.sku == \"A-1\"",
             "super::quantity_two::matches(&value.quantity)",
             "value.color == super::paint_color::PaintColor::Red",
-            "sku: ::sce_portable_bytes::sce_text!(16, SceStorage, \"A-1\")",
+            "sku: ::sce_forge_runtime::portable::sce_text!(16, SceStorage, \"A-1\")",
             "quantity: super::quantity_two::value()",
             "color: super::paint_color::PaintColor::Red",
         ],
@@ -210,7 +210,7 @@ fn an_enum_a_reference_and_bytes_are_spelled_by_their_units() {
         &voucher,
         &[
             r#"value.voucher_code[..] == b"\x00\xff\x10\xa0"[..]"#,
-            r#"voucher_code: ::sce_portable_bytes::sce_bytes!(4, SceStorage, b"\x00\xff\x10\xa0")"#,
+            r#"voucher_code: ::sce_forge_runtime::portable::sce_bytes!(4, SceStorage, b"\x00\xff\x10\xa0")"#,
         ],
     );
 }

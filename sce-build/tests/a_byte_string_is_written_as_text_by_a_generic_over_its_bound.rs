@@ -195,7 +195,7 @@ fn each_instance_is_written_at_the_bound_its_argument_makes() {
                 ],
                 Generic::Base64url | Generic::Hex | Generic::Base32 => vec![
                     format!(
-                        "out:&mut::sce_portable_bytes::SceString<{returned},SceStorage>)\
+                        "out:&mut::sce_forge_runtime::portable::SceString<{returned},SceStorage>)\
                          ->Result<(),CapacityExceeded>"
                     ),
                     "&[u8]".to_string(),
@@ -454,8 +454,8 @@ fn every_instance_writes_and_reads_the_texts_the_model_does() {
         dir.join("main.rs"),
         format!(
             "{modules}\n\
-             type Text<const M: usize> = ::sce_portable_bytes::SceString<M, ::sce_portable_bytes::Inline>;\n\
-             type Bytes<const M: usize> = ::sce_portable_bytes::SceBytes<M, ::sce_portable_bytes::Inline>;\n\
+             type Text<const M: usize> = ::sce_forge_runtime::portable::SceString<M, ::sce_forge_runtime::portable::Inline>;\n\
+             type Bytes<const M: usize> = ::sce_forge_runtime::portable::SceBytes<M, ::sce_forge_runtime::portable::Inline>;\n\
              fn hex(bytes: &[u8]) -> String {{\n\
              \x20   bytes.iter().map(|b| format!(\"{{b:02x}}\")).collect()\n\
              }}\n\

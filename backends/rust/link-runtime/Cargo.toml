@@ -5,7 +5,9 @@
 name = "sce-link-runtime"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# The forge runtime's number: the generated seam units name it (below), and a
+# package builds with no Rust older than a dependency asks.
+rust-version = "1.85"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
@@ -25,8 +27,12 @@ std = []
 
 [dependencies]
 # The byte string of the seam `link_tx` (`LinkTxBytesFrameMax`, an Inline `SceBytes`),
-# which its generated interface names by this crate's own name. No allocator:
-# an Inline collection holds its bound in the value.
+# the `MapKey` impls of the enumerations and records of `src/generated`, which
+# the generated units name through the forge runtime's `portable` re-export: a
+# generated unit names no crate but its runtime (docs/adr/0053, amendment of
+# 2026-12-07). No allocator: an Inline collection holds its bound in the value.
+sce-forge-runtime = { path = "../forge-runtime", default-features = false }
+# The slot index the batch of a link names in this crate's own code.
 sce-portable-bytes = { path = "../portable-bytes", default-features = false }
 # The observer of a host's contract (docs/adr/0111, D3), shared with the door's
 # host handles in sce-rust-runtime; re-exported as `contract`.

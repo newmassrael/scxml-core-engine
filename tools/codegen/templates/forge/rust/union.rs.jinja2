@@ -43,7 +43,7 @@ pub const JSON_SCHEMA: &str = "{{ json_schema }}";
 /// value of `{{ kind_type }}`. Two values are equal when they are in one case and
 /// their records are equal.
 {{ union_derives_attr }}
-pub enum {{ union_type }}{% if rust_generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif %} {
+pub enum {{ union_type }}{% if rust_generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %} {
 {% for c in cases %}
 {% if c.record %}
     /// The case `{{ c.variant }}`, holding its record.
@@ -57,7 +57,7 @@ pub enum {{ union_type }}{% if rust_generic %}<SceStorage: ::sce_portable_bytes:
 
 {# The accessors are the type's API, read or not (see the enum's template). #}
 #[allow(dead_code)]
-impl{% if rust_generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif %} {{ union_type }}{% if rust_generic %}<SceStorage>{% endif %} {
+impl{% if rust_generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %} {{ union_type }}{% if rust_generic %}<SceStorage>{% endif %} {
     /// The case this value is in: the tag its text writes under `{{ tag }}`.
     pub fn {{ tag_method }}(&self) -> {{ kind_type }} {
         match self {
@@ -92,7 +92,7 @@ impl{% if rust_generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif
     /// The same value in the storage `R`, at the same bounds: the record of its
     /// case moved into `R`, which cannot fail (docs/adr/0086, section 16.3,
     /// item 3).
-    pub fn into_storage<R: ::sce_portable_bytes::ListStorage>(self) -> {{ union_type }}<R> {
+    pub fn into_storage<R: ::sce_forge_runtime::portable::ListStorage>(self) -> {{ union_type }}<R> {
         match self {
 {% for c in cases %}
 {% if c.record and c.generic %}

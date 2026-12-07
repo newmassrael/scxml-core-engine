@@ -38,8 +38,9 @@ default = ["gated-arm"]
 cbor-pin = ["alloc"]
 
 [dependencies]
-# A generated `bytes`-returning algorithm imports `SceBytes` from the shared
-# leaf crate by its own name, so the crate compiling it must name it too.
+# The bounded types the hand-written tests build values with (`forge_view`).
+# Generated code names them through the runtime's `portable` re-export
+# (docs/adr/0053, amendment of 2026-12-07); the tests name the crate.
 sce-portable-bytes = { path = "../portable-bytes", default-features = false }
 
 # The generator runs here at build time, in-process, to write the fixtures and

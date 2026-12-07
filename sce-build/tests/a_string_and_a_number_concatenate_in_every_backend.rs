@@ -560,8 +560,8 @@ fn the_generated_rust_compiles_and_returns_the_identifier() {
         dir.join("main.rs"),
         format!(
             "mod probe {{\n{source}\n}}\n\
-             fn text(n: i32) -> ::sce_portable_bytes::SceString<32, ::sce_portable_bytes::Inline> {{\n\
-             \x20   let mut out = ::sce_portable_bytes::SceString::new();\n\
+             fn text(n: i32) -> ::sce_forge_runtime::portable::SceString<32, ::sce_forge_runtime::portable::Inline> {{\n\
+             \x20   let mut out = ::sce_forge_runtime::portable::SceString::new();\n\
              \x20   probe::{function}(n, &mut out).expect(\"the text fits its bound\");\n\
              \x20   out\n\
              }}\n\

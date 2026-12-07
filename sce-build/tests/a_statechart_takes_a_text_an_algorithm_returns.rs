@@ -351,12 +351,12 @@ fn the_interpreter_refuses_a_text_call_by_name() {
 /// Rust reads as the `&[u8]` the parameter takes.
 const RUST_SPELLINGS: [&[&str]; 3] = [
     &[
-        "letmutsce_out=<SceStorageas::sce_portable_bytes::ListStorage>::empty_text();",
+        "letmutsce_out=<SceStorageas::sce_forge_runtime::portable::ListStorage>::empty_text();",
         ",&mutsce_out)?;sce_out}",
         "SceString::<16,SceStorage>::within::<16>(",
     ],
     &[
-        "letmutsce_out=<SceStorageas::sce_portable_bytes::ListStorage>::empty_list();",
+        "letmutsce_out=<SceStorageas::sce_forge_runtime::portable::ListStorage>::empty_list();",
         ",&mutsce_out)?;sce_out}",
         "SceBytes::<16,SceStorage>::from_slice(",
     ],

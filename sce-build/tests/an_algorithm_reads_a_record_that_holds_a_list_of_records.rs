@@ -247,9 +247,9 @@ fn the_rust_of_a_records_list_of_records_compiles_and_runs() {
             "{modules}\n\
              fn main() {{\n\
              \x20   let grant = |action: u8, allowed: bool| probe_permission::ProbePermissionPayload {{ action, allowed }};\n\
-             \x20   let request: probe_request::ProbeRequestPayload<sce_portable_bytes::Inline> = probe_request::ProbeRequestPayload {{\n\
+             \x20   let request: probe_request::ProbeRequestPayload<sce_forge_runtime::portable::Inline> = probe_request::ProbeRequestPayload {{\n\
              \x20       id: 7,\n\
-             \x20       grants: sce_portable_bytes::BoundedList::from_slice(&[grant(1, false), grant(2, true)])\n\
+             \x20       grants: sce_forge_runtime::portable::BoundedList::from_slice(&[grant(1, false), grant(2, true)])\n\
              \x20           .expect(\"two grants fit\"),\n\
              \x20   }};\n\
              \x20   assert!(probe_checker::probe_checker(&request, 2));\n\

@@ -254,7 +254,7 @@ fn rust_holds_each_list_of_enum_values_in_the_enums_own_type() {
 const MAIN: &str = r#"
 use probe_level::ProbeLevel;
 use probe_status::ProbeStatus::{self, Done, Open};
-use sce_portable_bytes::{Inline, ListStorage};
+use sce_forge_runtime::portable::{Inline, ListStorage};
 
 fn kept(xs: &[ProbeStatus], wanted: ProbeStatus, at: u32) -> Option<Vec<ProbeStatus>> {
     let mut out = <Inline as ListStorage>::empty_list();

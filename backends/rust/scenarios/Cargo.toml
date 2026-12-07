@@ -39,15 +39,15 @@ sce-rust-runtime = { path = "../runtime", default-features = false, features = [
 # machine that holds a view keeps it by the circuit the view's unit prints over
 # the runtime's view operators, which keep their state on the heap
 # (docs/adr/0151, D4 and D9).
-sce-forge-runtime = { path = "../forge-runtime", features = ["grammar-text", "view-maintenance"] }
-# An algorithm that returns a list answers in the owned list this leaf crate
-# holds, which a machine that assigns one names by path.
-sce-portable-bytes = { path = "../portable-bytes" }
-# A machine that normalises a text, or tests whether one is normalised or
-# stabilised, calls the normal forms of the pinned Unicode data this crate
-# holds, and asserts at compile time that it holds the version the machine was
-# built against (docs/adr/0188, D5). `no_std`, so a wasm32 build takes it.
-sce-rust-regexp = { path = "../regexp" }
+# `regexp`: a machine that normalises a text, or tests whether one is
+# normalised or stabilised, calls the normal forms of the pinned Unicode data
+# through the runtime's `regexp` re-export, and asserts at compile time that it
+# holds the version the machine was built against (docs/adr/0188, D5). An
+# algorithm that returns a list answers in the owned list the runtime's
+# `portable` re-exports. Generated code names no crate but the runtimes
+# (docs/adr/0053, amendment of 2026-12-07), so this crate declares neither
+# crate itself.
+sce-forge-runtime = { path = "../forge-runtime", features = ["grammar-text", "regexp", "view-maintenance"] }
 # `float_roundtrip` makes a JSON real parse to the nearest double, as the
 # conformance harness's own parse does (backends/rust/forge-conformance).
 serde_json = { version = "1", features = ["float_roundtrip"] }

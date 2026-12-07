@@ -9,7 +9,7 @@ use super::tx_result;
 use super::init_outcome;
 
 /// A byte string of at most 16 bytes, held in place: every `bytes[16]` of the seam.
-pub type EveryFormBytes16 = ::sce_portable_bytes::SceBytes<16, ::sce_portable_bytes::Inline>;
+pub type EveryFormBytes16 = ::sce_forge_runtime::portable::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 
 /// The world below the seam `every_form` (docs/adr/0170, D1 and D2): the calls an
 /// implementation makes, each a precondition it keeps and a postcondition it may

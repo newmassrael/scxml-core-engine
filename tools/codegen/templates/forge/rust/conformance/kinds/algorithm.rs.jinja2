@@ -61,11 +61,11 @@
    own maps and copies in the owned storage of the one it is lent (D3). #}
 {% set arguments %}{% for arg_ty in f.args %}{% if arg_ty == "bytes" or arg_ty.list_of is defined %}&arg{{ loop.index0 }}{% elif arg_ty.map is defined %}&{% if arg_ty.inout %}mut {% endif %}arg{{ loop.index0 }}{% else %}arg{{ loop.index0 }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endset %}
 {% if f.output.list_of is defined or f.output.type == "bytes" %}
-{% set call %}{ let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); let written = fixtures::{{ f.name }}::{{ f.function }}({{ arguments }}{% if f.args %}, {% endif %}&mut sce_out); written.map(|()| sce_out) }{% endset %}
+{% set call %}{ let mut sce_out = <SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_list(); let written = fixtures::{{ f.name }}::{{ f.function }}({{ arguments }}{% if f.args %}, {% endif %}&mut sce_out); written.map(|()| sce_out) }{% endset %}
 {# A text output is written into a destination the caller holds too
    (docs/adr/0184, D1), its bound the one the algorithm's signature states. #}
 {% elif f.output.type == "string" %}
-{% set call %}{ let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_text(); let written = fixtures::{{ f.name }}::{{ f.function }}({{ arguments }}{% if f.args %}, {% endif %}&mut sce_out); written.map(|()| sce_out) }{% endset %}
+{% set call %}{ let mut sce_out = <SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_text(); let written = fixtures::{{ f.name }}::{{ f.function }}({{ arguments }}{% if f.args %}, {% endif %}&mut sce_out); written.map(|()| sce_out) }{% endset %}
 {% else %}
 {% set call %}fixtures::{{ f.name }}::{{ f.function }}({{ arguments }}){% endset %}
 {% endif %}
@@ -114,26 +114,26 @@
             .collect();
 {% elif arg_ty.map is defined %}
 {% if storage == "Lent" %}
-        let mut arg{{ i }}_slots: [::sce_portable_bytes::LentSlot<{{ values.part_type(arg_ty.map.key) }}, {{ values.part_type(arg_ty.map.value) }}>; {{ arg_ty.capacity }}] =
-            ::core::array::from_fn(|_| ::sce_portable_bytes::LentSlot::empty());
-        let mut arg{{ i }} = ::sce_portable_bytes::BoundedMap::<{{ values.part_type(arg_ty.map.key) }}, {{ values.part_type(arg_ty.map.value) }}, {{ arg_ty.capacity }}, ::sce_portable_bytes::Lent<'_>>::over(
-            ::sce_portable_bytes::MapSeed::from_halves(0x5CE0_0000_0000_0001, 0x5CE0_0000_0000_0002),
+        let mut arg{{ i }}_slots: [::sce_forge_runtime::portable::LentSlot<{{ values.part_type(arg_ty.map.key) }}, {{ values.part_type(arg_ty.map.value) }}>; {{ arg_ty.capacity }}] =
+            ::core::array::from_fn(|_| ::sce_forge_runtime::portable::LentSlot::empty());
+        let mut arg{{ i }} = ::sce_forge_runtime::portable::BoundedMap::<{{ values.part_type(arg_ty.map.key) }}, {{ values.part_type(arg_ty.map.value) }}, {{ arg_ty.capacity }}, ::sce_forge_runtime::portable::Lent<'_>>::over(
+            ::sce_forge_runtime::portable::MapSeed::from_halves(0x5CE0_0000_0000_0001, 0x5CE0_0000_0000_0002),
             &mut arg{{ i }}_slots,
         )
         .expect("{{ f.name }} arg{{ i }}: a run as long as the bound");
 {% elif storage == "LentIndexed" %}
-        let mut arg{{ i }}_slots: [::sce_portable_bytes::LentIndexedSlot<{{ values.part_type(arg_ty.map.key) }}, {{ values.part_type(arg_ty.map.value) }}>; {{ arg_ty.capacity }}] =
-            ::core::array::from_fn(|_| ::sce_portable_bytes::LentIndexedSlot::empty());
-        let mut arg{{ i }}_cells = [::sce_portable_bytes::LentCell::EMPTY; {{ arg_ty.capacity * 2 }}];
-        let mut arg{{ i }} = ::sce_portable_bytes::BoundedMap::<{{ values.part_type(arg_ty.map.key) }}, {{ values.part_type(arg_ty.map.value) }}, {{ arg_ty.capacity }}, ::sce_portable_bytes::LentIndexed<'_>>::over(
-            ::sce_portable_bytes::MapSeed::from_halves(0x5CE0_0000_0000_0001, 0x5CE0_0000_0000_0002),
+        let mut arg{{ i }}_slots: [::sce_forge_runtime::portable::LentIndexedSlot<{{ values.part_type(arg_ty.map.key) }}, {{ values.part_type(arg_ty.map.value) }}>; {{ arg_ty.capacity }}] =
+            ::core::array::from_fn(|_| ::sce_forge_runtime::portable::LentIndexedSlot::empty());
+        let mut arg{{ i }}_cells = [::sce_forge_runtime::portable::LentCell::EMPTY; {{ arg_ty.capacity * 2 }}];
+        let mut arg{{ i }} = ::sce_forge_runtime::portable::BoundedMap::<{{ values.part_type(arg_ty.map.key) }}, {{ values.part_type(arg_ty.map.value) }}, {{ arg_ty.capacity }}, ::sce_forge_runtime::portable::LentIndexed<'_>>::over(
+            ::sce_forge_runtime::portable::MapSeed::from_halves(0x5CE0_0000_0000_0001, 0x5CE0_0000_0000_0002),
             &mut arg{{ i }}_slots,
             &mut arg{{ i }}_cells,
         )
         .expect("{{ f.name }} arg{{ i }}: a run as long as the bound, its index twice as long");
 {% else %}
-        let mut arg{{ i }}: ::sce_portable_bytes::BoundedMap<{{ values.part_type(arg_ty.map.key) }}, {{ values.part_type(arg_ty.map.value) }}, {{ arg_ty.capacity }}, ::sce_portable_bytes::Inline> =
-            ::sce_portable_bytes::BoundedMap::with_seed(::sce_portable_bytes::MapSeed::from_halves(
+        let mut arg{{ i }}: ::sce_forge_runtime::portable::BoundedMap<{{ values.part_type(arg_ty.map.key) }}, {{ values.part_type(arg_ty.map.value) }}, {{ arg_ty.capacity }}, ::sce_forge_runtime::portable::Inline> =
+            ::sce_forge_runtime::portable::BoundedMap::with_seed(::sce_forge_runtime::portable::MapSeed::from_halves(
                 0x5CE0_0000_0000_0001,
                 0x5CE0_0000_0000_0002,
             ));
@@ -147,7 +147,7 @@
                     {{ values.saved_part(arg_ty.map.key, "entry[0]") }},
                     {{ values.saved_part(arg_ty.map.value, "entry[1]") }},
                 ),
-                ::sce_portable_bytes::PutOutcome::Inserted,
+                ::sce_forge_runtime::portable::PutOutcome::Inserted,
                 "{{ f.name }} arg{{ i }} ({{ storage }}): a saved map holds each key once, within its bound"
             );
         }

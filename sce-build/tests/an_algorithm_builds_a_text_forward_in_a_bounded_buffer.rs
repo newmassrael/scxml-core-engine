@@ -186,7 +186,7 @@ fn rust_builds_the_text_in_the_callers_destination() {
     let source = rust_unit("key_of", &key_of());
     let code = compact(&source);
     for held in [
-        "out:&mut::sce_portable_bytes::SceString<8,SceStorage>)->Result<(),CapacityExceeded>",
+        "out:&mut::sce_forge_runtime::portable::SceString<8,SceStorage>)->Result<(),CapacityExceeded>",
         "out.clear();",
         "out.try_push_str(&(\"K-\"))?;",
         "out.try_push_char(char::from_u32(",
@@ -215,7 +215,7 @@ fn a_may_fail_body_checks_the_code_point_it_appends() {
     let source = rust_unit("point_of", &point_of());
     let code = compact(&source);
     for held in [
-        "out:&mut::sce_portable_bytes::SceString<4,SceStorage>)\
+        "out:&mut::sce_forge_runtime::portable::SceString<4,SceStorage>)\
          ->Result<(),sce_forge_runtime::algorithm::AlgorithmError>",
         "out.try_push_char(char::from_u32(",
         ".ok_or(sce_forge_runtime::algorithm::AlgorithmError::OutOfRange)?)?;",
@@ -257,7 +257,7 @@ fn the_text_built_in_the_buffer_is_the_one_returned() {
             "mod key {{\n{key}\n}}\n\
              mod point {{\n{point}\n}}\n\
              mod pair {{\n{pair}\n}}\n\
-             type Text<const M: usize> = ::sce_portable_bytes::SceString<M, ::sce_portable_bytes::Inline>;\n\
+             type Text<const M: usize> = ::sce_forge_runtime::portable::SceString<M, ::sce_forge_runtime::portable::Inline>;\n\
              fn key(b: u8) -> Text<8> {{\n\
              \x20   let mut out = Text::<8>::new();\n\
              \x20   key::key_of(b, &mut out).expect(\"the key fits its bound\");\n\

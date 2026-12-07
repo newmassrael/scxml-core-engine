@@ -123,9 +123,9 @@ fn a_normal_form_is_written_into_a_text_of_its_operands_bound_times_its_growth()
     let bound = 32 * pinned_nfkc_growth();
     let unit = rust_unit(&format!("string[{bound}]"), "nfkc(name)");
     for printed in [
-        format!("::sce_portable_bytes::SceString::<{bound}, SceStorage>::written("),
+        format!("::sce_forge_runtime::portable::SceString::<{bound}, SceStorage>::written("),
         "::core::ops::Deref::deref(&".to_string(),
-        "::sce_rust_regexp::nfkc)".to_string(),
+        "::sce_forge_runtime::regexp::nfkc)".to_string(),
         // A place of the normal form's bound is proven to hold it.
         format!("SceString::<{bound}, SceStorage>::within::<{bound}>("),
     ] {
@@ -137,8 +137,8 @@ fn a_normal_form_is_written_into_a_text_of_its_operands_bound_times_its_growth()
 
     let unit = rust_unit("string[96]", "nfc(name)");
     for printed in [
-        "::sce_portable_bytes::SceString::<96, SceStorage>::written(",
-        "::sce_rust_regexp::nfc)",
+        "::sce_forge_runtime::portable::SceString::<96, SceStorage>::written(",
+        "::sce_forge_runtime::regexp::nfc)",
         "SceString::<96, SceStorage>::within::<96>(",
     ] {
         assert!(
@@ -167,7 +167,7 @@ fn a_test_of_a_text_answers_a_bool() {
         "is_stabilized(name) && is_nfkc(name) && !is_nfc(name)",
     );
     for function in ["is_stabilized", "is_nfkc", "is_nfc"] {
-        let call = format!("::sce_rust_regexp::{function}(::core::ops::Deref::deref(&");
+        let call = format!("::sce_forge_runtime::regexp::{function}(::core::ops::Deref::deref(&");
         assert!(unit.contains(&call), "the unit holds `{call}`:\n{unit}");
     }
     assert!(
@@ -229,7 +229,7 @@ fn a_unit_that_normalises_declares_the_pins_version() {
         );
         assert!(
             unit.contains(
-                "const _: () = assert!(::sce_rust_regexp::is_unicode_version(UNICODE_VERSION)"
+                "const _: () = assert!(::sce_forge_runtime::regexp::is_unicode_version(UNICODE_VERSION)"
             ) && unit.contains(
                 "a unit built against one Unicode version normalises on a runtime of another"
             ),

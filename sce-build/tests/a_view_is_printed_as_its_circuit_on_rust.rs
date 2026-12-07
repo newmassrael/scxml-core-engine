@@ -57,14 +57,14 @@ fn rust_prints_the_circuit_of_a_view_that_selects_and_orders() {
         &[
             "// Runtime: sce_forge_runtime with its `view-maintenance` feature\n",
             "use ::sce_forge_runtime::view_maintenance as vm;",
-            "#[derive(Debug, Clone, PartialEq)]\npub struct TopTasksValue<SceStorage: ::sce_portable_bytes::ListStorage> {",
-            "pub rows: ::sce_portable_bytes::BoundedList<super::task_due::TaskDuePayload::<SceStorage>, 3, SceStorage>,",
+            "#[derive(Debug, Clone, PartialEq)]\npub struct TopTasksValue<SceStorage: ::sce_forge_runtime::portable::ListStorage> {",
+            "pub rows: ::sce_forge_runtime::portable::BoundedList<super::task_due::TaskDuePayload::<SceStorage>, 3, SceStorage>,",
             "#[derive(Debug, Clone)]\npub struct TopTasks {",
-            "pub fn tasks<SceStorage: ::sce_portable_bytes::ListStorage>(&mut self, key: &u64, old: Option<&super::task::TaskPayload::<SceStorage>>, new: Option<&super::task::TaskPayload::<SceStorage>>) -> vm::Updates {",
+            "pub fn tasks<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&mut self, key: &u64, old: Option<&super::task::TaskPayload::<SceStorage>>, new: Option<&super::task::TaskPayload::<SceStorage>>) -> vm::Updates {",
             "let key = Atom::Integer(i128::from(*key));",
             "vm::Cut::new(3)",
-            "fn atom_of_task<SceStorage: ::sce_portable_bytes::ListStorage>(record: &super::task::TaskPayload::<SceStorage>) -> Atom {",
-            "fn task_due_of_atom<SceStorage: ::sce_portable_bytes::ListStorage>(atom: &Atom) -> super::task_due::TaskDuePayload::<SceStorage> {",
+            "fn atom_of_task<SceStorage: ::sce_forge_runtime::portable::ListStorage>(record: &super::task::TaskPayload::<SceStorage>) -> Atom {",
+            "fn task_due_of_atom<SceStorage: ::sce_forge_runtime::portable::ListStorage>(atom: &Atom) -> super::task_due::TaskDuePayload::<SceStorage> {",
             "pub fn record_of_row(row: &Atom) -> Atom {",
         ],
     );
@@ -102,17 +102,17 @@ fn rust_prints_the_circuit_of_two_joins_a_group_and_a_nest() {
     assert_holds(
         &unit,
         &[
-            "pub fn tasks<SceStorage: ::sce_portable_bytes::ListStorage>(&mut self, key: &u64,",
-            "pub fn projects<SceStorage: ::sce_portable_bytes::ListStorage>(&mut self, key: &u64,",
-            "pub fn people<SceStorage: ::sce_portable_bytes::ListStorage>(&mut self, key: &u64,",
+            "pub fn tasks<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&mut self, key: &u64,",
+            "pub fn projects<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&mut self, key: &u64,",
+            "pub fn people<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&mut self, key: &u64,",
             "vm::Join::new(false, 1)",
             "vm::Join::new(true, 1)",
             "vm::JoinRule { left_on: &left_on, right_on: &right_on, on: &on, key: &key }",
             "vm::Aggregate::Count",
             "bound: 5, rows_first: true }",
             "vm::Cut::new(3)",
-            "fn atom_of_person<SceStorage: ::sce_portable_bytes::ListStorage>(record: &super::person::PersonPayload::<SceStorage>) -> Atom {",
-            "fn board_row_of_atom<SceStorage: ::sce_portable_bytes::ListStorage>(atom: &Atom) -> super::board_row::BoardRowPayload::<SceStorage> {",
+            "fn atom_of_person<SceStorage: ::sce_forge_runtime::portable::ListStorage>(record: &super::person::PersonPayload::<SceStorage>) -> Atom {",
+            "fn board_row_of_atom<SceStorage: ::sce_forge_runtime::portable::ListStorage>(atom: &Atom) -> super::board_row::BoardRowPayload::<SceStorage> {",
         ],
     );
 }

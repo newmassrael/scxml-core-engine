@@ -50,8 +50,9 @@ use crate::forge::value_type::{
 use crate::generator::Language;
 
 /// The crate whose bounded text, byte string and list a Rust unit holds a
-/// composition in, as [`unit_type`] names it.
-const PORTABLE: &str = "::sce_portable_bytes";
+/// composition in, as [`unit_type`] names it: through the forge runtime's
+/// re-export, so the unit names no crate but the runtime.
+const PORTABLE: &str = "::sce_forge_runtime::portable";
 
 /// The unit of the test template `m`, whose imports are `imports`.
 pub(super) fn render_test_template_rust(

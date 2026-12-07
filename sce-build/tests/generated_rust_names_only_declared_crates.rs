@@ -378,3 +378,151 @@ fn a_consumer_declaring_only_the_runtime_compiles_a_datamodel_machine() {
         String::from_utf8_lossy(&output.stderr),
     );
 }
+
+/// The crates a printed forge unit may name, by the kind of its document,
+/// besides the toolchain's (`core`, `std`, `alloc`).
+///
+/// Every forge unit names the forge runtime and nothing past it: the bounded
+/// types of `sce-portable-bytes`, the walks and normal forms of
+/// `sce-rust-regexp` and the critical section of a buffer pool are reached
+/// through the runtime's re-exports (`portable`, `regexp`,
+/// `critical_section`; docs/adr/0053, amendment of 2026-12-07), so a crate that
+/// includes one declares `sce-forge-runtime` alone. A unit of the test profile
+/// is run by a machine's runtime, whose contract it is part of, and a link's
+/// unit is implemented against the link runtime and the host's `tokio`, both of
+/// which its public signatures name, so the consumer writes them itself: the
+/// discriminator [`ALLOWED_CRATE_ROOTS`] states.
+fn forge_crates_allowed(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "test-case" | "test-configuration" | "test-suite" | "test-template" | "test-port-type" => {
+            &["sce_forge_runtime", "sce_rust_runtime"]
+        }
+        "link" => &["sce_forge_runtime", "sce_link_runtime", "tokio"],
+        _ => &["sce_forge_runtime"],
+    }
+}
+
+/// The name `rustc` links each package of the workspace's lock file under:
+/// every crate a build of this repository can link, so every root a printed
+/// unit could name and a consumer would have to declare.
+fn locked_crate_names() -> Vec<String> {
+    let lock = fs::read_to_string(repo_root().join("Cargo.lock")).expect("read Cargo.lock");
+    let mut names: Vec<String> = lock
+        .lines()
+        .filter_map(|line| line.strip_prefix("name = \""))
+        .filter_map(|rest| rest.strip_suffix('"'))
+        .map(|name| name.replace('-', "_"))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The kind a forge document declares on its root, `None` for a statechart.
+fn declared_kind(text: &str) -> Option<String> {
+    let at = text.find("sce:kind=\"")? + "sce:kind=\"".len();
+    let len = text[at..].find('"')?;
+    Some(text[at..at + len].to_string())
+}
+
+#[test]
+fn a_printed_forge_unit_names_no_crate_but_its_runtime() {
+    let locked = locked_crate_names();
+    for named in [
+        "sce_forge_runtime",
+        "sce_portable_bytes",
+        "sce_rust_regexp",
+        "heapless",
+    ] {
+        assert!(
+            locked.iter().any(|name| name == named),
+            "Cargo.lock holds no `{named}`, so this gate would not see a unit that names it"
+        );
+    }
+    let resources = repo_root().join("tests/forge/resources");
+    let mut paths: Vec<PathBuf> = fs::read_dir(&resources)
+        .expect("read tests/forge/resources")
+        .map(|entry| entry.expect("a directory entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "scxml"))
+        .collect();
+    paths.sort();
+
+    let mut printed = 0usize;
+    let mut naming_the_runtime = 0usize;
+    let mut violations: Vec<String> = Vec::new();
+    for path in paths {
+        let text = fs::read_to_string(&path).expect("read a resource");
+        let Some(kind) = declared_kind(&text) else {
+            continue;
+        };
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("a resource has a UTF-8 stem")
+            .to_string();
+        let plain = ForgeCompileOptions::default();
+        let viewed = ForgeCompileOptions {
+            views: true,
+            ..ForgeCompileOptions::default()
+        };
+        let options: &[&ForgeCompileOptions] = if kind == "codec" {
+            &[&plain, &viewed]
+        } else {
+            &[&plain]
+        };
+        let allowed = forge_crates_allowed(&kind);
+        for options in options {
+            let Ok(output) = sce_build::compile_forge_with_imports(
+                &text,
+                sce_build::DocumentLabel::symmetric(&stem),
+                Language::Rust,
+                &resources,
+                options,
+            ) else {
+                continue;
+            };
+            for (name, source) in output
+                .files
+                .iter()
+                .filter(|(name, _)| name.ends_with(".rs"))
+            {
+                printed += 1;
+                let code = strip_comments(source);
+                if code.contains("sce_forge_runtime::") {
+                    naming_the_runtime += 1;
+                }
+                for (lineno, root) in crate_roots(&code) {
+                    if !locked.contains(&root)
+                        || allowed.contains(&root.as_str())
+                        || ["core", "std", "alloc"].contains(&root.as_str())
+                    {
+                        continue;
+                    }
+                    let line = code.lines().nth(lineno - 1).unwrap_or("").trim();
+                    violations.push(format!(
+                        "  {name} ({kind}) line {lineno}: `{root}::` in `{line}`"
+                    ));
+                }
+            }
+        }
+    }
+    // Lower bounds, so a route that stopped printing cannot pass by printing
+    // nothing: the resources print hundreds of Rust files, and the units that
+    // hold a bounded type, a map or a checked operation name the runtime.
+    assert!(
+        printed >= 200,
+        "only {printed} Rust files were printed from tests/forge/resources"
+    );
+    assert!(
+        naming_the_runtime >= 20,
+        "only {naming_the_runtime} printed files name the forge runtime"
+    );
+    assert!(
+        violations.is_empty(),
+        "a printed forge unit names {} crate(s) past its runtime, which a consumer that \
+         declares `sce-forge-runtime` alone has not got; reach them through the \
+         runtime's re-exports (`portable`, `regexp`, `critical_section`):\n{}",
+        violations.len(),
+        violations.join("\n"),
+    );
+}
