@@ -154,3 +154,52 @@ Each a commit with its test.
 3. D5.
 4. D3, with `sce-build/tests/a_statechart_takes_a_text_an_algorithm_returns.rs`.
 5. D4: the document, its fixture and its cases.
+
+## Amendment (2026-12-07): a guard on a length proves a literal index, and the relations are a zone
+
+D5 extended an analysis that kept three relations beside the ranges: a name below or at most a length, a name
+holding a length, and two lengths a guard showed equal. A guard added one only where a side named a value, so an
+index with no name in it was never related to a length. In an algorithm of `frame: bytes` returning `uint8`,
+`<sce:if cond="len(frame) > 0"><sce:return expr="frame[0]"/></sce:if>` was refused as an index that can read
+outside its collection, and so were `0 < len(frame)` and `len(frame) >= 2` guarding `frame[0]` and `frame[1]`
+(in a nested initialiser too) and the early return `<sce:if cond="len(frame) < 2"><sce:return expr="0"/></sce:if>`
+before `frame[1]`; `i < len(frame)` guarding `frame[i]` was accepted.
+
+- **The relations are a zone.** Beside the ranges the analysis keeps bounds `x - y <= c` for `x` and `y` each 0,
+  a name or the length of a text, a byte string or a list (a difference-bound matrix), closed as each bound is added,
+  so every bound a sum of two held ones implies is held, and a bound that contradicts the ones held leaves no
+  execution at that point. The three relations are bounds of it: `i < len(a)` is `i - len(a) <= -1`, a name that
+  holds a length is two bounds of 0, two equal lengths are two bounds of 0 between them, and `len(frame) > 1` is
+  `0 - len(frame) <= -2`. Every length is at least 0 from the start, and a parameter that states its bound holds
+  at most that bound.
+- **A condition is read where it holds and where it fails.** A comparison whose sides are each a name, a length or
+  a literal, plus a constant, is one bound on their difference whichever way it is written: `<`, `<=`, `>`, `>=`
+  and `===`, and `!==` where one side is already known at least the other. `a && b` holds where both held, its
+  right side judged where the left held, and fails where the left failed or the right did (the join of the two);
+  `a || b` is its dual; `!` swaps the two. An `<sce:if>` gives each branch its side, an early return leaves the
+  failing side past it, a loop's guard holds in its body and fails after it, and a precondition holds below it.
+- **A store ends what it said.** A store of a name plus a constant (`i = i + 1`) moves every bound on the name by
+  that constant; a store of another term plus a constant makes the name exactly that; any other value is related to
+  nothing. A collection stored anew holds a length related to nothing but 0. An append of one element moves every
+  bound on the buffer's length by one, which is D5's second item; any other append drops the bounds above the
+  length; a buffer declared again holds exactly 0; a map put to, removed from, cleared, or handed to a call that can
+  write it in place keeps nothing of its length.
+- **An index is proven when the facts entail `0 <= e < len(xs)`.** For an index that is a term plus a constant
+  (`i`, `1`, `t - 16`) the bound on that term against the length is the shortest path to it over the zone and each
+  name's range taken as two bounds against 0; D5's first item, `y - k` below a length `y` is at most, is the case
+  of the term `y` and the constant `-k`. Any other index is proven when the top of its range is below the least
+  the length is known to hold. Past a guard, `len(xs)` itself is read at the bounds the zone gives it, so
+  `len(frame) - 2` under `len(frame) >= 2` does not overflow.
+- **Loops still end.** A loop's bounds join round by round as its ranges do; a bound still growing after the rounds
+  before widening is dropped, so a bound only stays or goes, and narrowing recovers what a guard imposes.
+- **Every lane agrees by construction.** The analysis is the one judge, run before any backend renders
+  (`int_ranges::check`): an algorithm that does not declare `may-fail` is refused at the first read it does not
+  prove, and every read of one that is not refused is proven, printed by Rust through the proved read and by every
+  other lane as its plain read; a `may-fail` body checks every read on every lane. No emitter changes.
+- **Refused still.** A guard on another collection, a guard in the other branch, a guard a store to the collection
+  or to the index ended, a disjunction or a failed conjunction that does not keep the bound, and `len(xs) > k`
+  guarding `xs[k + 1]`.
+- **Rejected: a rule for the reported shapes.** A literal index under `len(xs) > k` read as one more relation beside
+  the three would leave `0 < len(xs)`, the early return, `k + 1` forms and a length guard reached through a name
+  each a rule of its own; the zone reads all of them as the one bound they are.
+- **Scope.** `sce-build/src/forge/int_ranges.rs` and SCE_FORGE.md §3.4.1, the paragraph on the proof.

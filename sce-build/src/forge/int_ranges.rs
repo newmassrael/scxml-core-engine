@@ -22,9 +22,16 @@
 // by interval analysis over the body. Each integer value is tracked as the
 // range it can hold — a parameter as its whole type, a local from its
 // initialiser — and narrowed by the conditions that guard it (inside
-// `while i < 8`, `i` is at most 7). A loop is iterated until its ranges stop
-// growing; a range still growing after a few rounds is widened to its whole
-// type, which the guarding condition then narrows again. What remains is an
+// `while i < 8`, `i` is at most 7). Beside the ranges it keeps what the
+// conditions and stores that reach each point prove of differences, `x - y <= c`
+// for `x` and `y` each 0, a name or the length of a collection (a zone,
+// docs/adr/0187, the amendment of 2026-12-07): `len(frame) > 1` holds
+// `frame[1]` inside `frame` as `i < len(frame)` holds `frame[i]`, along the
+// branch, past the early return and through the loop the condition guards, and
+// a store to either side ends what it said. A loop is iterated until its ranges
+// and bounds stop growing; a range still growing after a few rounds is widened
+// to its whole type, which the guarding condition then narrows again, and a
+// bound still growing is dropped. What remains is an
 // over-approximation: every hazard it reports is an operation the analysis
 // could not prove safe, and every one it does not report is proven safe.
 //
@@ -127,24 +134,6 @@ pub(crate) fn judge(
     ctx: &TypeCtx<'_>,
     arrays: &BTreeMap<String, i128>,
 ) -> Option<Judgement> {
-    // Every name a length can be taken of: a `bytes` or `list<T>` parameter
-    // or buffer. A build-time array's length is its declared one instead.
-    let mut collections: Vec<String> = ctx
-        .vars
-        .iter()
-        .filter(|(_, ty)| {
-            matches!(
-                ty,
-                InferredType::Bytes
-                    | InferredType::BytesBuffer
-                    | InferredType::TextBuffer
-                    | InferredType::List(_)
-                    | InferredType::ListBuffer(_)
-            )
-        })
-        .map(|(name, _)| name.to_string())
-        .collect();
-    collections.sort();
     let mut analysis = Analysis {
         ctx,
         ret: ret
@@ -154,7 +143,6 @@ pub(crate) fn judge(
             ret,
             Some(AlgorithmValueType::Record { .. } | AlgorithmValueType::Union { .. })
         ),
-        collections,
         arrays: arrays.clone(),
         stated_lengths: params
             .iter()
@@ -177,6 +165,20 @@ pub(crate) fn judge(
         if let Some(range) = scalar_range(ty) {
             env.vars.insert(name.clone(), range);
         }
+    }
+    // Every name a length can be taken of — a text, a `bytes` or a
+    // `list<T>` parameter or buffer — holds at least 0 elements from the
+    // start, so a bound a loop moves (an append, a counter) is related to it
+    // at the loop's head. A build-time array's length is its declared one
+    // instead. A parameter that states the bound of what it takes holds at
+    // most that bound (docs/adr/0192, D3).
+    for (name, ty) in &ctx.vars {
+        if is_sequence(ty) {
+            env.admit(&Term::Len(name.to_string()));
+        }
+    }
+    for (name, max) in &analysis.stated_lengths {
+        env.constrain(&Term::Len(name.clone()), &Term::Zero, *max);
     }
     analysis.block(body, &mut env);
     (!analysis.untyped.get()).then_some(Judgement {
@@ -249,6 +251,20 @@ fn is_integer_literal(node: &TypedExpr) -> bool {
     }
 }
 
+/// Whether a value of `ty` is a sequence `len` counts the elements of and an
+/// index reads inside: a text, a byte string or a list, or a buffer of one.
+fn is_sequence(ty: &InferredType) -> bool {
+    matches!(
+        ty,
+        InferredType::Str
+            | InferredType::Bytes
+            | InferredType::BytesBuffer
+            | InferredType::TextBuffer
+            | InferredType::List(_)
+            | InferredType::ListBuffer(_)
+    )
+}
+
 /// The values an integer type holds; `None` for any other type.
 fn type_range(ty: InferredType) -> Option<Interval> {
     ty.int_bounds().map(|(lo, hi)| Interval { lo, hi })
@@ -257,6 +273,15 @@ fn type_range(ty: InferredType) -> Option<Interval> {
 fn scalar_range(ty: &AlgorithmValueType) -> Option<Interval> {
     ty.scalar()
         .and_then(|t| type_range(InferredType::from_sce_type(t)))
+}
+
+/// A value the analysis relates others to: `0`, a tracked name, or the length
+/// of a collection (`len(xs)`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Term {
+    Zero,
+    Name(String),
+    Len(String),
 }
 
 /// The range each tracked name holds at one point of the body, or none at a
@@ -268,18 +293,15 @@ struct Env {
     /// but 0" of a signed type, and `if (b !== 0) … a / b` is the idiom a
     /// divisor is guarded by, so the fact is kept beside the range.
     nonzero: std::collections::BTreeSet<String>,
-    /// What a name is known to be against a collection's length: keyed by
-    /// `(name, collection)`, `true` for `name < len(collection)` and `false`
-    /// for `name <= len(collection)`. A range cannot hold a relation between
-    /// two values, and an index is safe exactly when it is below its
-    /// collection's length — so the fact is kept beside the range, as
-    /// `nonzero` is.
-    below_len: BTreeMap<(String, String), bool>,
-    /// Names holding exactly a collection's length (`var n = len(data)`).
-    length_of: BTreeMap<String, String>,
-    /// Pairs of collections a guard has shown to be equally long, each pair
-    /// in sorted order.
-    same_len: std::collections::BTreeSet<(String, String)>,
+    /// What the conditions and stores that reach this point prove of
+    /// differences: `(a, b) -> c` is `a - b <= c`, for `a` and `b` each 0, a
+    /// name or a length (a zone, kept closed: every bound a sum of two others
+    /// implies is held). A range cannot hold a relation between two values,
+    /// and an index is safe exactly when it is below its collection's length —
+    /// so the facts are kept beside the ranges, as `nonzero` is. `i < len(a)`
+    /// is `i - len(a) <= -1`, `len(frame) > 1` is `0 - len(frame) <= -2`, and
+    /// `n = len(a)` is two bounds of 0 between `n` and `len(a)`.
+    rel: BTreeMap<(Term, Term), i128>,
     /// Pairs `(map, key)` a guard has shown `has(map, key)` of
     /// (docs/adr/0108, D3 and D6): the value read at the key is read inside the
     /// map exactly where it is held, so the fact is kept beside the range, as
@@ -297,9 +319,9 @@ impl Env {
     }
 
     /// The ranges either of two paths can leave. A name only one path tracks
-    /// is dropped: after the join it is known only by its type. A relation
-    /// holds after the join only where it held on both paths, and at the
-    /// weaker of its two strengths.
+    /// is dropped: after the join it is known only by its type. A bound on a
+    /// difference holds after the join only where it held on both paths, at
+    /// the weaker of its two values; two closed zones join into a closed one.
     fn join(&self, other: &Self) -> Self {
         if self.unreachable {
             return other.clone();
@@ -312,27 +334,15 @@ impl Env {
             .iter()
             .filter_map(|(k, a)| other.vars.get(k).map(|b| (k.clone(), a.join(*b))))
             .collect();
-        let below_len = self
-            .below_len
+        let rel = self
+            .rel
             .iter()
-            .filter_map(|(k, a)| other.below_len.get(k).map(|b| (k.clone(), *a && *b)))
-            .collect();
-        let length_of = self
-            .length_of
-            .iter()
-            .filter(|(k, c)| other.length_of.get(*k) == Some(*c))
-            .map(|(k, c)| (k.clone(), c.clone()))
+            .filter_map(|(k, a)| other.rel.get(k).map(|b| (k.clone(), (*a).max(*b))))
             .collect();
         Self {
             vars,
             nonzero: self.nonzero.intersection(&other.nonzero).cloned().collect(),
-            below_len,
-            length_of,
-            same_len: self
-                .same_len
-                .intersection(&other.same_len)
-                .cloned()
-                .collect(),
+            rel,
             held_keys: self
                 .held_keys
                 .intersection(&other.held_keys)
@@ -348,52 +358,134 @@ impl Env {
         self.held_keys.retain(|(held, _)| held != map);
     }
 
-    /// Whether two collections are known to be equally long: they are one
-    /// collection, or a guard showed it.
-    fn same_length(&self, a: &str, b: &str) -> bool {
-        a == b
-            || self
-                .same_len
-                .iter()
-                .any(|(x, y)| (x == a && y == b) || (x == b && y == a))
+    /// The least `c` with `a - b <= c` held, `0` of a term against itself.
+    fn bound(&self, a: &Term, b: &Term) -> Option<i128> {
+        if a == b {
+            return Some(0);
+        }
+        self.rel.get(&(a.clone(), b.clone())).copied()
     }
 
-    /// Record `name op len(collection)` for `op` one of `<` (strict) or
-    /// `<=`, keeping the stronger of what is already known.
-    fn relate(&mut self, name: &str, collection: &str, strict: bool) {
-        let entry = self
-            .below_len
-            .entry((name.to_string(), collection.to_string()))
-            .or_insert(strict);
-        *entry = *entry || strict;
+    /// Whether any bound names `term`.
+    fn mentions(&self, term: &Term) -> bool {
+        self.rel.keys().any(|(a, b)| a == term || b == term)
     }
 
-    /// Every name at most the length of `collection`, now below it: the
-    /// collection grew by one element.
-    fn below_len_now_strict(&mut self, collection: &str) {
-        for ((_, c), strict) in self.below_len.iter_mut() {
-            if c == collection {
-                *strict = true;
+    /// Every term a bound names, and `also`.
+    fn terms(&self, also: [&Term; 2]) -> BTreeSet<Term> {
+        self.rel
+            .keys()
+            .flat_map(|(a, b)| [a.clone(), b.clone()])
+            .chain(also.into_iter().cloned())
+            .collect()
+    }
+
+    /// A length the zone does not name yet, entered with what every length
+    /// is: at least 0, so at least whatever is at most 0.
+    fn admit(&mut self, term: &Term) {
+        if !matches!(term, Term::Len(_)) || self.mentions(term) {
+            return;
+        }
+        let at_most_zero: Vec<(Term, i128)> = self
+            .rel
+            .iter()
+            .filter(|((_, b), _)| *b == Term::Zero)
+            .map(|((a, _), c)| (a.clone(), *c))
+            .collect();
+        self.rel.insert((Term::Zero, term.clone()), 0);
+        for (a, c) in at_most_zero {
+            self.rel.insert((a, term.clone()), c);
+        }
+    }
+
+    /// Record `a - b <= c`, closing the zone over it: each `x - y` is at most
+    /// `(x - a) + c + (b - y)` besides what it was (the incremental closure of
+    /// a difference-bound matrix), and a bound that contradicts one held
+    /// (`b - a <= d` with `c + d < 0`) leaves no execution here.
+    fn constrain(&mut self, a: &Term, b: &Term, c: i128) {
+        if self.unreachable {
+            return;
+        }
+        if a == b {
+            if c < 0 {
+                *self = Env::dead();
+            }
+            return;
+        }
+        self.admit(a);
+        self.admit(b);
+        if self
+            .bound(b, a)
+            .is_some_and(|back| back.saturating_add(c) < 0)
+        {
+            *self = Env::dead();
+            return;
+        }
+        if self.bound(a, b).is_some_and(|known| known <= c) {
+            return;
+        }
+        let terms = self.terms([a, b]);
+        let mut tighter = Vec::new();
+        for x in &terms {
+            let Some(to_a) = self.bound(x, a) else {
+                continue;
+            };
+            for y in &terms {
+                let Some(from_b) = self.bound(b, y) else {
+                    continue;
+                };
+                if x == y {
+                    continue;
+                }
+                let through = to_a.saturating_add(c).saturating_add(from_b);
+                if self.bound(x, y).is_none_or(|known| through < known) {
+                    tighter.push(((x.clone(), y.clone()), through));
+                }
+            }
+        }
+        self.rel.extend(tighter);
+    }
+
+    /// `term` grew by `k` (`i = i + 1`, one element appended): each bound
+    /// it is the left side of grows by `k`, each it is the right side of
+    /// shrinks by `k`. A translation keeps the zone closed.
+    fn shift(&mut self, term: &Term, k: i128) {
+        self.admit(term);
+        for ((a, b), c) in self.rel.iter_mut() {
+            if a == term {
+                *c = c.saturating_add(k);
+            } else if b == term {
+                *c = c.saturating_sub(k);
             }
         }
     }
 
-    /// Everything known against the length of `collection`, dropped: it is
-    /// declared again, empty, and no name is related to it yet.
-    fn forget_collection(&mut self, collection: &str) {
-        self.below_len.retain(|(_, c), _| c != collection);
-        self.length_of.retain(|_, c| c != collection);
-        self.same_len
-            .retain(|(a, b)| a != collection && b != collection);
+    /// Every bound naming `term`, dropped: it holds a value nothing here
+    /// relates. What is left of a closed zone is closed.
+    fn forget_term(&mut self, term: &Term) {
+        self.rel.retain(|(a, b), _| a != term && b != term);
     }
 
-    /// Everything known about `name` against a length, dropped: it holds a
-    /// new value.
+    /// Every bound above `term` (`term - y <= c`), dropped: it grew by an
+    /// amount nothing here bounds, so what was below it still is.
+    fn forget_upper_bounds(&mut self, term: &Term) {
+        self.rel.retain(|(a, _), _| a != term);
+    }
+
+    /// Everything known about `name` against another value, and about its
+    /// length, dropped: it holds a new value.
     fn forget_relations(&mut self, name: &str) {
-        self.below_len.retain(|(n, _), _| n != name);
-        self.length_of.remove(name);
+        self.forget_term(&Term::Name(name.to_string()));
+        self.forget_term(&Term::Len(name.to_string()));
         self.held_keys
             .retain(|(map, key)| map != name && key != name);
+    }
+
+    /// `collection` holds exactly `len` elements: declared empty, say.
+    fn length_is(&mut self, collection: &str, len: i128) {
+        let term = Term::Len(collection.to_string());
+        self.constrain(&term, &Term::Zero, len);
+        self.constrain(&Term::Zero, &term, -len);
     }
 }
 
@@ -406,9 +498,6 @@ struct Analysis<'c, 'a> {
     /// hands back by the name that holds it (SCE_FORGE.md §4.12;
     /// docs/adr/0092): no value, and nothing in it to judge.
     returns_by_name: bool,
-    /// Every `bytes` or `list<T>` name in scope, sorted — what `0` is at most
-    /// the length of.
-    collections: Vec<String>,
     /// Each build-time array's declared length.
     arrays: BTreeMap<String, i128>,
     /// The most each parameter that states the bound of the text or byte
@@ -493,10 +582,12 @@ impl Analysis<'_, '_> {
                     Some(e) => self.relate_store(env, name, e),
                     // A buffer, declared empty: a relation to the length it had
                     // where it was declared before (a loop's earlier round)
-                    // says nothing of the length it has now.
+                    // says nothing of the length it has now, which is 0.
                     None => {
                         env.forget_relations(name);
-                        env.forget_collection(name);
+                        if self.declared_type(name).as_ref().is_some_and(is_sequence) {
+                            env.length_is(name, 0);
+                        }
                     }
                 }
             }
@@ -614,12 +705,13 @@ impl Analysis<'_, '_> {
                         }
                     }
                 }
-                // The buffer grew: what was below its length still is, but a
-                // name that held its length now holds less, and an equal
-                // length no longer is one. An append of one element (a list's
-                // element, or a byte a byte buffer takes) grows it by exactly
-                // one, so a name at most its length before is below it after:
-                // the append either wrote the element or ended the body.
+                // The buffer grew: what was below its length still is. An
+                // append of one element (a list's element, or a byte a byte
+                // buffer takes) grows it by exactly one, so every bound on its
+                // length moves by one — a name at most its length before is
+                // below it after: the append either wrote the element or ended
+                // the body. Any other append grows it by what nothing here
+                // bounds, and no bound above it is left.
                 let one_element = match self.declared_type(target) {
                     Some(InferredType::List(_) | InferredType::ListBuffer(_)) => true,
                     Some(InferredType::BytesBuffer) => self.typed(expr, None).is_some_and(|tree| {
@@ -627,18 +719,20 @@ impl Analysis<'_, '_> {
                     }),
                     _ => false,
                 };
+                let length = Term::Len(target.to_string());
                 if one_element {
-                    env.below_len_now_strict(target);
+                    env.shift(&length, 1);
+                } else {
+                    env.forget_upper_bounds(&length);
                 }
-                env.length_of.retain(|_, c| c != target);
-                env.same_len.retain(|(a, b)| a != target && b != target);
             }
             // A map's key and value are judged like any expression
             // (docs/adr/0108, D3): each lands in an entry whose type no guard
             // here bounds, and the outcome is a value of an enum, which holds
             // no range.
             // The map is written, so no key a guard held is known held after
-            // it, and the outcome holds a new value.
+            // it, nothing known of its length holds, and the outcome holds a
+            // new value.
             AlgorithmStmt::Put {
                 target,
                 key,
@@ -653,6 +747,7 @@ impl Analysis<'_, '_> {
                     self.stored(e, expr_spelling.as_ref(), env, None);
                 }
                 env.forget_held_keys(target.trim());
+                env.forget_term(&Term::Len(target.trim().to_string()));
                 if let Some(outcome) = outcome {
                     env.forget_relations(outcome.trim());
                 }
@@ -666,11 +761,15 @@ impl Analysis<'_, '_> {
             } => {
                 self.stored(key, key_spelling.as_ref(), env, None);
                 env.forget_held_keys(target.trim());
+                env.forget_term(&Term::Len(target.trim().to_string()));
                 if let Some(outcome) = outcome {
                     env.forget_relations(outcome.trim());
                 }
             }
-            AlgorithmStmt::Clear { target, .. } => env.forget_held_keys(target.trim()),
+            AlgorithmStmt::Clear { target, .. } => {
+                env.forget_held_keys(target.trim());
+                env.forget_term(&Term::Len(target.trim().to_string()));
+            }
             AlgorithmStmt::Return {
                 expr,
                 expr_spelling,
@@ -715,6 +814,15 @@ impl Analysis<'_, '_> {
                     }
                     let place = params.get(i).copied();
                     self.stored(&arg.expr, arg.spelling.as_ref(), env, place);
+                }
+                // A map handed to a call can be one it writes in place
+                // (docs/adr/0108, D6), so nothing known of its length holds
+                // past the call.
+                for arg in args {
+                    let name = arg.expr.trim();
+                    if self.is_keyed(name) {
+                        env.forget_term(&Term::Len(name.to_string()));
+                    }
                 }
             }
             AlgorithmStmt::If {
@@ -840,8 +948,9 @@ impl Analysis<'_, '_> {
     }
 
     /// `next` with every range that grew from `prev` widened to its whole
-    /// type — the step that ends a loop whose ranges would grow for as many
-    /// rounds as its type has values.
+    /// type, and every bound on a difference that grew dropped — the step that
+    /// ends a loop whose ranges would grow for as many rounds as its type has
+    /// values.
     fn widened(&self, prev: &Env, next: &Env) -> Env {
         let mut out = next.clone();
         for (name, range) in out.vars.iter_mut() {
@@ -851,6 +960,10 @@ impl Analysis<'_, '_> {
                 }
             }
         }
+        // A bound on a difference that grew is dropped: the zone's widening,
+        // after which a bound only stays or goes, so the loop ends.
+        out.rel
+            .retain(|key, c| prev.rel.get(key).is_some_and(|before| *c <= *before));
         out
     }
 
@@ -1270,7 +1383,22 @@ impl Analysis<'_, '_> {
                     lo: 0,
                     hi: stated.unwrap_or(i128::from(u32::MAX)),
                 };
-                Some(own.map_or(contract, |own| contract.clamp(own)))
+                // What the conditions that reach here prove of the length
+                // narrows it further: past `len(frame) >= 2`, it is at least 2.
+                let known = match args.as_slice() {
+                    [arg] => collection_name_of(arg).map(|c| {
+                        let length = Term::Len(c);
+                        let lo = entailed(env, &Term::Zero, &length)
+                            .map_or(contract.lo, i128::saturating_neg);
+                        let hi = entailed(env, &length, &Term::Zero).unwrap_or(contract.hi);
+                        Interval { lo, hi }
+                    }),
+                    _ => None,
+                }
+                .map(|known| known.clamp(contract))
+                .filter(|known| known.lo <= known.hi)
+                .unwrap_or(contract);
+                Some(own.map_or(known, |own| known.clamp(own)))
             }
             // A wrapping or saturating operation never fails (docs/adr/0063,
             // section 5): its value is the image of its operands' ranges
@@ -1295,15 +1423,13 @@ impl Analysis<'_, '_> {
             // in a local's.
             // An index reads inside its collection only where it is at least
             // 0 and below the length: a build-time array's declared one, or
-            // a length the index is known strictly below. The index is judged
-            // by the facts a store of it would record, so `a[n - 1]` with
-            // `n = len(a)` reads inside `a` wherever `last = n - 1; a[last]`
-            // does, and a guard related a name to it (`i < len(a)`, `q < n`
-            // with `n = len(data)`).
+            // a length the facts that reach here hold the index below
+            // ([`within_length`]): `i < len(a)` for `a[i]`,
+            // `len(frame) > 1` for `frame[1]`, `n > 0` with `n = len(a)` for
+            // `a[n - 1]`.
             ExprKind::Index { object, index } => {
                 self.eval(object, expr, spelling, env);
                 let i = self.eval(index, expr, spelling, env);
-                let non_negative = i.is_some_and(|i| i.lo >= 0);
                 let in_range = match collection_name_of(object) {
                     // A value read at a key of a map is read inside it where a
                     // guard holds the key (docs/adr/0108, D3 and D6).
@@ -1312,7 +1438,7 @@ impl Analysis<'_, '_> {
                     }
                     Some(c) => match self.arrays.get(&c) {
                         Some(len) => i.is_some_and(|i| i.lo >= 0 && i.hi < *len),
-                        None => non_negative && self.strictly_below_len(index, &c, env),
+                        None => within_length(index, i, &c, env),
                     },
                     None => false,
                 };
@@ -1340,64 +1466,94 @@ impl Analysis<'_, '_> {
     /// `env` with the names `cond` compares narrowed to the ranges that make
     /// it `truth`, or a dead environment when no value can.
     fn narrowed(&mut self, cond: Option<&TypedExpr>, env: &Env, truth: bool) -> Env {
-        let mut out = env.clone();
-        if let Some(cond) = cond {
-            let recording = std::mem::replace(&mut self.recording, false);
-            self.narrow(cond, &mut out, truth);
-            self.recording = recording;
+        let Some(cond) = cond else {
+            return env.clone();
+        };
+        let recording = std::mem::replace(&mut self.recording, false);
+        let (held, failed) = self.branches(cond, env);
+        self.recording = recording;
+        if truth {
+            held
+        } else {
+            failed
         }
-        out
     }
 
-    fn narrow(&mut self, cond: &TypedExpr, env: &mut Env, truth: bool) {
+    /// `env` where `cond` holds and where it does not, each narrowed to what
+    /// the condition says there, or dead where no value can make it so. A
+    /// conjunction holds where both sides do, its right side judged where the
+    /// left held, and fails where the left failed or, past a left that held,
+    /// where the right failed; a disjunction is its dual, and a negation swaps
+    /// the two. Each side is read once, so a chain of `&&` costs its length.
+    fn branches(&mut self, cond: &TypedExpr, env: &Env) -> (Env, Env) {
         if env.unreachable {
-            return;
+            return (env.clone(), env.clone());
         }
         match &cond.kind {
             ExprKind::Unary {
                 op: UnaryOp::Not,
                 operand,
-            } => self.narrow(operand, env, !truth),
-            ExprKind::Binary { op, left, right } => match (op, truth) {
-                (BinOp::And, true) | (BinOp::Or, false) => {
-                    self.narrow(left, env, truth);
-                    self.narrow(right, env, truth);
-                }
-                (
-                    BinOp::Lt
+            } => {
+                let (held, failed) = self.branches(operand, env);
+                (failed, held)
+            }
+            ExprKind::Binary {
+                op: BinOp::And,
+                left,
+                right,
+            } => {
+                let (left_held, left_failed) = self.branches(left, env);
+                let (held, right_failed) = self.branches(right, &left_held);
+                (held, left_failed.join(&right_failed))
+            }
+            ExprKind::Binary {
+                op: BinOp::Or,
+                left,
+                right,
+            } => {
+                let (left_held, left_failed) = self.branches(left, env);
+                let (right_held, failed) = self.branches(right, &left_failed);
+                (left_held.join(&right_held), failed)
+            }
+            _ => (
+                self.narrow_atom(cond, env, true),
+                self.narrow_atom(cond, env, false),
+            ),
+        }
+    }
+
+    /// `env` narrowed to where `cond`, a comparison or a `has()`, is `truth`;
+    /// `env` itself for any other condition, which says nothing the analysis
+    /// keeps.
+    fn narrow_atom(&mut self, cond: &TypedExpr, env: &Env, truth: bool) -> Env {
+        let mut out = env.clone();
+        match &cond.kind {
+            ExprKind::Binary {
+                op:
+                    op @ (BinOp::Lt
                     | BinOp::LtEq
                     | BinOp::Gt
                     | BinOp::GtEq
                     | BinOp::StrictEq
-                    | BinOp::StrictNeq,
-                    _,
-                ) => {
-                    let op = if truth { *op } else { negate(*op) };
-                    // Narrow whichever side names a tracked value, against
-                    // the range of the other.
-                    if let (Some(key), Some(bound)) =
-                        (name_of(left), self.eval(right, "", None, env))
-                    {
-                        restrict(env, &key, op, bound);
-                    }
-                    if let (Some(key), Some(bound)) =
-                        (name_of(right), self.eval(left, "", None, env))
-                    {
-                        restrict(env, &key, flip(op), bound);
-                    }
-                    if !env.unreachable {
-                        relate_guard(env, left, op, right);
-                        relate_guard(env, right, flip(op), left);
-                        if op == BinOp::StrictEq {
-                            if let (Some(a), Some(b)) = (length_call(left), length_call(right)) {
-                                let pair = if a <= b { (a, b) } else { (b, a) };
-                                env.same_len.insert(pair);
-                            }
-                        }
-                    }
+                    | BinOp::StrictNeq),
+                left,
+                right,
+            } => {
+                let op = if truth { *op } else { negate(*op) };
+                // Narrow whichever side names a tracked value, against
+                // the range of the other.
+                if let (Some(key), Some(bound)) = (name_of(left), self.eval(right, "", None, &out))
+                {
+                    restrict(&mut out, &key, op, bound);
                 }
-                _ => {}
-            },
+                if let (Some(key), Some(bound)) = (name_of(right), self.eval(left, "", None, &out))
+                {
+                    restrict(&mut out, &key, flip(op), bound);
+                }
+                if !out.unreachable {
+                    compare(&mut out, left, op, right);
+                }
+            }
             // `has(m, k)` where it is true: the value at `k` is held by `m`
             // (docs/adr/0108, D3), so a read of `m[k]` there reads inside it.
             ExprKind::Call { callee, args, .. } if truth && args.len() == 2 => {
@@ -1406,11 +1562,12 @@ impl Analysis<'_, '_> {
                     .filter(|map| self.is_keyed(map))
                     .zip(name_of(&args[1]));
                 if let (true, Some(pair)) = (is_has, held) {
-                    env.held_keys.insert(pair);
+                    out.held_keys.insert(pair);
                 }
             }
             _ => {}
         }
+        out
     }
 
     /// Whether `name` is a map or a set the scope holds (docs/adr/0108, D5).
@@ -1420,167 +1577,214 @@ impl Analysis<'_, '_> {
             .is_some_and(|place| place.is_keyed())
     }
 
-    /// Record what storing `expr` in `name` makes `name` against a length —
-    /// computed from the facts that held before the store, which then stop
-    /// holding of `name`.
+    /// Record what storing `expr` in `name` makes `name` against the values
+    /// the zone relates — computed from the facts that held before the store,
+    /// which then stop holding of `name`. A store of `name` plus a constant
+    /// (`i = i + 1`) moves every bound on it by that constant; a store of
+    /// another term plus a constant (`n = len(a)`, `back = t - 16`) makes
+    /// `name` exactly that; any other value is related to nothing. A
+    /// collection stored anew holds a length nothing here relates but that it
+    /// is at least 0.
     fn relate_store(&mut self, env: &mut Env, name: &str, expr: &str) {
-        let facts = self
+        let form = self
             .typed(expr, self.declared_type(name))
-            .map(|tree| self.length_relations(&tree, env))
-            .unwrap_or_default();
-        env.forget_relations(name);
-        for (collection, relation) in facts {
-            match relation {
-                LengthRelation::Is => {
-                    env.length_of.insert(name.to_string(), collection.clone());
-                    env.relate(name, &collection, false);
+            .and_then(|tree| linear_form(&tree));
+        let me = Term::Name(name.to_string());
+        match form {
+            Some((term, k)) if term == me => {
+                env.shift(&me, k);
+                env.held_keys
+                    .retain(|(map, key)| map != name && key != name);
+            }
+            form => {
+                env.forget_relations(name);
+                if let Some((term, k)) = form {
+                    env.constrain(&me, &term, k);
+                    if let Some(minus_k) = k.checked_neg() {
+                        env.constrain(&term, &me, minus_k);
+                    }
                 }
-                LengthRelation::Below(strict) => env.relate(name, &collection, strict),
-            }
-        }
-    }
-
-    /// Whether the value of `index` is known strictly below the length of
-    /// `collection`, directly or through a collection a guard showed equally
-    /// long: what [`Analysis::length_relations`] makes of it.
-    fn strictly_below_len(&self, index: &TypedExpr, collection: &str, env: &Env) -> bool {
-        self.length_relations(index, env)
-            .iter()
-            .any(|(c, relation)| {
-                *relation == LengthRelation::Below(true) && env.same_length(c, collection)
-            })
-    }
-
-    /// What the value of `node` is against each collection's length: `len(c)`
-    /// is it, `0` is at most every one, a name carries its own facts, `y + 1`
-    /// is at most a length `y` was below, and `y - k`, `k` a literal of at
-    /// least 1, is below a length `y` was at most (whether it is at least 0
-    /// is its range's to say, which an index asks too).
-    fn length_relations(&self, node: &TypedExpr, env: &Env) -> Vec<(String, LengthRelation)> {
-        if let Some(c) = length_call(node) {
-            return vec![(c, LengthRelation::Is)];
-        }
-        match &node.kind {
-            ExprKind::NumberLit(text) if integer_literal(text) == Some(Interval::point(0)) => self
-                .collections
-                .iter()
-                .map(|c| (c.clone(), LengthRelation::Below(false)))
-                .collect(),
-            ExprKind::Ident(_) | ExprKind::Raw(_) | ExprKind::Member { .. } => {
-                let Some(y) = name_of(node) else {
-                    return Vec::new();
-                };
-                let mut out: Vec<(String, LengthRelation)> = env
-                    .below_len
-                    .iter()
-                    .filter(|((n, _), _)| *n == y)
-                    .map(|((_, c), strict)| (c.clone(), LengthRelation::Below(*strict)))
-                    .collect();
-                if let Some(c) = env.length_of.get(&y) {
-                    out.push((c.clone(), LengthRelation::Is));
+                if self.declared_type(name).as_ref().is_some_and(is_sequence) {
+                    env.admit(&Term::Len(name.to_string()));
                 }
-                out
             }
-            ExprKind::Binary {
-                op: BinOp::Add,
-                left,
-                right,
-            } => {
-                let one = |n: &TypedExpr| matches!(&n.kind, ExprKind::NumberLit(t) if integer_literal(t) == Some(Interval::point(1)));
-                let base = if one(right) {
-                    left
-                } else if one(left) {
-                    right
-                } else {
-                    return Vec::new();
-                };
-                let Some(y) = name_of(base) else {
-                    return Vec::new();
-                };
-                env.below_len
-                    .iter()
-                    .filter(|((n, _), strict)| *n == y && **strict)
-                    .map(|((_, c), _)| (c.clone(), LengthRelation::Below(false)))
-                    .collect()
-            }
-            ExprKind::Binary {
-                op: BinOp::Sub,
-                left,
-                right,
-            } => {
-                let at_least_one = matches!(&right.kind, ExprKind::NumberLit(t) if integer_literal(t).is_some_and(|k| k.lo >= 1));
-                let Some(y) = name_of(left).filter(|_| at_least_one) else {
-                    return Vec::new();
-                };
-                let mut out: Vec<(String, LengthRelation)> = env
-                    .below_len
-                    .iter()
-                    .filter(|((n, _), _)| *n == y)
-                    .map(|((_, c), _)| (c.clone(), LengthRelation::Below(true)))
-                    .collect();
-                if let Some(c) = env.length_of.get(&y) {
-                    out.push((c.clone(), LengthRelation::Below(true)));
-                }
-                out
-            }
-            _ => Vec::new(),
         }
     }
 }
 
-/// A value against a collection's length ([`Analysis::length_relations`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LengthRelation {
-    /// Exactly the length.
-    Is,
-    /// Below it (`true`, strictly) or at most it (`false`).
-    Below(bool),
-}
-
-/// The collection `node` takes the length of, when it is `len(<name>)`.
-fn length_call(node: &TypedExpr) -> Option<String> {
-    let ExprKind::Call { callee, args, .. } = &node.kind else {
-        return None;
-    };
-    if !matches!(&callee.kind, ExprKind::Ident(n) | ExprKind::Raw(n) if n == "len") {
+/// `node` as a term plus a constant, when it is one: an integer literal is
+/// `0` plus itself, a name or `len(xs)` is itself plus 0, and `e + k`,
+/// `k + e` and `e - k`, `k` a constant, move `e`'s constant by `k`. The
+/// form is the exact value wherever the operations in it did not fail, which
+/// is every place a value of it is read: one that can fail is a hazard of its
+/// own.
+fn linear_form(node: &TypedExpr) -> Option<(Term, i128)> {
+    if !node.ty.is_integer_like() {
         return None;
     }
-    match args.as_slice() {
-        [arg] => name_of(arg),
+    match &node.kind {
+        ExprKind::NumberLit(text) => integer_literal(text).map(|v| (Term::Zero, v.lo)),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => match &operand.kind {
+            ExprKind::NumberLit(text) => integer_literal(text)?
+                .lo
+                .checked_neg()
+                .map(|v| (Term::Zero, v)),
+            _ => None,
+        },
+        ExprKind::Unary {
+            op: UnaryOp::Pos,
+            operand,
+        } => linear_form(operand),
+        ExprKind::Ident(_) | ExprKind::Raw(_) | ExprKind::Member { .. } => {
+            name_of(node).map(|name| (Term::Name(name), 0))
+        }
+        ExprKind::Call { callee, args, .. } if matches!(&callee.kind, ExprKind::Ident(n) | ExprKind::Raw(n) if n == "len") => {
+            match args.as_slice() {
+                [arg] => collection_name_of(arg).map(|c| (Term::Len(c), 0)),
+                _ => None,
+            }
+        }
+        ExprKind::Binary {
+            op: BinOp::Add,
+            left,
+            right,
+        } => match (linear_form(left)?, linear_form(right)?) {
+            ((Term::Zero, k), (term, j)) | ((term, j), (Term::Zero, k)) => {
+                Some((term, j.checked_add(k)?))
+            }
+            _ => None,
+        },
+        ExprKind::Binary {
+            op: BinOp::Sub,
+            left,
+            right,
+        } => match (linear_form(left)?, linear_form(right)?) {
+            ((term, j), (Term::Zero, k)) => Some((term, j.checked_sub(k)?)),
+            _ => None,
+        },
         _ => None,
     }
 }
 
-/// Record what the guard `x op r` (held) makes `x` against a length: `r` is
-/// `len(c)`, a name holding it, or a name already below one.
-fn relate_guard(env: &mut Env, x: &TypedExpr, op: BinOp, r: &TypedExpr) {
-    let strict = match op {
-        BinOp::Lt => true,
-        BinOp::LtEq => false,
-        _ => return,
-    };
-    let Some(x) = name_of(x) else {
-        return;
-    };
-    if let Some(c) = length_call(r) {
-        env.relate(&x, &c, strict);
-        return;
+/// The least bound the facts at `env` prove on `a - b`, `None` when none
+/// does: the shortest path to `a` from `b` (Bellman-Ford), each bound
+/// `x - y <= c` of the zone an edge from `y` to `x` of weight `c`, and each
+/// tracked name's range two edges against 0 — so a range and a bound combine
+/// (`i` in `0..3` and `len(a) >= 4` prove `i - len(a) <= -1`). A point the
+/// zone and the ranges together contradict is reached by no execution, and
+/// what is answered there is never wrong.
+fn entailed(env: &Env, a: &Term, b: &Term) -> Option<i128> {
+    if a == b {
+        return Some(0);
     }
-    let Some(n) = name_of(r) else {
-        return;
-    };
-    if let Some(c) = env.length_of.get(&n).cloned() {
-        env.relate(&x, &c, strict);
-    }
-    // `x < n <= len` and `x <= n < len` are both strict; `x <= n <= len` is not.
-    let through: Vec<(String, bool)> = env
-        .below_len
+    let zero = Term::Zero;
+    let names: Vec<(Term, Interval)> = env
+        .vars
         .iter()
-        .filter(|((m, _), _)| *m == n)
-        .map(|((_, c), s)| (c.clone(), strict || *s))
+        .map(|(name, range)| (Term::Name(name.clone()), *range))
         .collect();
-    for (c, s) in through {
-        env.relate(&x, &c, s);
+    let mut edges: Vec<(&Term, &Term, i128)> =
+        env.rel.iter().map(|((x, y), c)| (y, x, *c)).collect();
+    for (name, range) in &names {
+        edges.push((&zero, name, range.hi));
+        edges.push((name, &zero, range.lo.saturating_neg()));
+    }
+    let mut dist: BTreeMap<&Term, i128> = BTreeMap::new();
+    dist.insert(b, 0);
+    // A shortest path visits each term once, and there are at most one more
+    // terms than edges; the zone is closed, so most paths are a hop or two and
+    // the rounds stop as soon as one changes nothing.
+    for _ in 0..=edges.len() {
+        let mut changed = false;
+        for (from, to, weight) in &edges {
+            let Some(at) = dist.get(from).copied() else {
+                continue;
+            };
+            let through = at.saturating_add(*weight);
+            if dist.get(to).is_none_or(|known| through < *known) {
+                dist.insert(*to, through);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    dist.get(a).copied()
+}
+
+/// Whether `index`, whose range is `range`, is proven inside `collection` at
+/// `env`: at least 0, and below `len(collection)` by what the facts entail —
+/// for an index that is a term plus a constant (`i`, `1`, `t - 16`), by the
+/// bound on that term against the length; for any other, by the top of its
+/// range against the least the length is known to hold.
+fn within_length(index: &TypedExpr, range: Option<Interval>, collection: &str, env: &Env) -> bool {
+    let length = Term::Len(collection.to_string());
+    let at_least_zero = range.is_some_and(|r| r.lo >= 0);
+    match linear_form(index) {
+        Some((term, k)) => {
+            let below = entailed(env, &term, &length).is_some_and(|d| d.saturating_add(k) <= -1);
+            let non_negative =
+                at_least_zero || entailed(env, &Term::Zero, &term).is_some_and(|d| d <= k);
+            below && non_negative
+        }
+        None => {
+            at_least_zero
+                && range.is_some_and(|r| {
+                    entailed(env, &Term::Zero, &length)
+                        .is_some_and(|d| r.hi.saturating_add(d) <= -1)
+                })
+        }
+    }
+}
+
+/// Record what the comparison `left op right`, held, says of the difference
+/// of its sides when each is a term plus a constant ([`linear_form`]): `l - r`
+/// is at most -1 under `<`, at most 0 under `<=`, at least 1 under `>`, at
+/// least 0 under `>=`, and 0 under `===`; under `!==`, a side already known
+/// at least the other is above it (`len(a) !== 0` makes `len(a)` at least
+/// 1). Both operand orders, and `k + 1` forms, are one difference.
+fn compare(env: &mut Env, left: &TypedExpr, op: BinOp, right: &TypedExpr) {
+    let (Some((lt, lk)), Some((rt, rk))) = (linear_form(left), linear_form(right)) else {
+        return;
+    };
+    // `l - r <= d` is `lt - rt <= d - lk + rk`, and `l - r >= d` is
+    // `rt - lt <= lk - rk - d`.
+    let at_most = |env: &mut Env, d: i128| {
+        if let Some(c) = d.checked_sub(lk).and_then(|c| c.checked_add(rk)) {
+            env.constrain(&lt, &rt, c);
+        }
+    };
+    let at_least = |env: &mut Env, d: i128| {
+        if let Some(c) = lk.checked_sub(rk).and_then(|c| c.checked_sub(d)) {
+            env.constrain(&rt, &lt, c);
+        }
+    };
+    match op {
+        BinOp::Lt => at_most(env, -1),
+        BinOp::LtEq => at_most(env, 0),
+        BinOp::Gt => at_least(env, 1),
+        BinOp::GtEq => at_least(env, 0),
+        BinOp::StrictEq => {
+            at_most(env, 0);
+            at_least(env, 0);
+        }
+        BinOp::StrictNeq => {
+            // `r - l` is at most `(rt - lt) + rk - lk`, and `l - r` at most
+            // `(lt - rt) + lk - rk`.
+            let at_most_zero = |d: i128, plus: i128, minus: i128| {
+                d.saturating_add(plus).saturating_sub(minus) <= 0
+            };
+            if entailed(env, &rt, &lt).is_some_and(|d| at_most_zero(d, rk, lk)) {
+                at_least(env, 1);
+            } else if entailed(env, &lt, &rt).is_some_and(|d| at_most_zero(d, lk, rk)) {
+                at_most(env, -1);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1934,7 +2138,6 @@ fn statechart_analysis<'c, 'a>(tree: &TypedExpr, ctx: &'c TypeCtx<'a>) -> (Analy
         ctx,
         ret: None,
         returns_by_name: false,
-        collections: Vec::new(),
         arrays: BTreeMap::new(),
         stated_lengths: BTreeMap::new(),
         found: Vec::new(),
@@ -2667,6 +2870,327 @@ mod tests {
             vec![("s ^ b[i]".to_string(), HazardKind::IndexOutOfRange)],
             "past a guard that returned when they WERE equal, they are not"
         );
+    }
+
+    /// The hazards of a body of the parameters `frame` and `other`, two byte
+    /// strings, and `x`, a `uint32`, with the locals `i` (`uint32`) and `b`
+    /// (`uint8`), returning a `uint8`.
+    fn framed(body: &[AlgorithmStmt]) -> Vec<(String, HazardKind)> {
+        analyse_returning(
+            &[
+                ("frame", SceType::Bytes),
+                ("other", SceType::Bytes),
+                ("x", SceType::Uint32),
+            ],
+            &[("i", SceType::Uint32), ("b", SceType::Uint8)],
+            Some(SceType::Uint8),
+            body,
+        )
+    }
+
+    fn if_else(
+        cond: &str,
+        then_body: Vec<AlgorithmStmt>,
+        else_body: Vec<AlgorithmStmt>,
+    ) -> AlgorithmStmt {
+        AlgorithmStmt::If {
+            cond: cond.into(),
+            cond_spelling: None,
+            then_body,
+            else_body: Some(else_body),
+        }
+    }
+
+    /// A guard on a collection's length holds a literal index inside it, as
+    /// `i < len(frame)` holds `frame[i]`: the comparison is a bound on a
+    /// difference whichever way it is written, and it holds along the branch,
+    /// past an early return, inside a nested initialiser, through a loop it
+    /// guards and on either side of a `&&`.
+    #[test]
+    fn a_literal_index_under_a_length_guard_is_proven() {
+        let u32t = || AlgorithmValueType::Scalar(SceType::Uint32);
+        for (cond, read) in [
+            ("len(frame) > 0", "frame[0]"),
+            ("0 < len(frame)", "frame[0]"),
+            ("len(frame) >= 2", "frame[1]"),
+            ("len(frame) >= 2", "frame[0]"),
+            ("2 <= len(frame)", "frame[1]"),
+            ("len(frame) > 1 && x > 0", "frame[1]"),
+            ("x > 0 && 1 < len(frame)", "frame[1]"),
+            ("!(len(frame) < 2)", "frame[1]"),
+            ("len(frame) !== 0", "frame[0]"),
+            ("len(frame) >= len(other) && len(other) > 3", "frame[3]"),
+        ] {
+            assert!(
+                framed(&[if_(cond, vec![ret(read)]), ret("0")]).is_empty(),
+                "{read} under {cond}"
+            );
+        }
+        let nested = [
+            if_(
+                "len(frame) >= 2",
+                vec![var("b", u8t(), "frame[1]"), ret("b")],
+            ),
+            ret("0"),
+        ];
+        assert!(framed(&nested).is_empty(), "a nested initialiser");
+        for early in ["len(frame) < 2", "len(frame) <= 1", "1 >= len(frame)"] {
+            let body = [if_(early, vec![ret("0")]), ret("frame[1]")];
+            assert!(framed(&body).is_empty(), "past {early}");
+        }
+        let emptiness = [if_("len(frame) === 0", vec![ret("0")]), ret("frame[0]")];
+        assert!(framed(&emptiness).is_empty(), "past an empty frame");
+        let either = [
+            if_("len(frame) < 2 || x > 0", vec![ret("0")]),
+            ret("frame[1]"),
+        ];
+        assert!(
+            framed(&either).is_empty(),
+            "past a disjunction, every side of it failed"
+        );
+        let shifted = [
+            var("i", u32t(), "x"),
+            if_(
+                "i < 100 && i + 1 < len(frame)",
+                vec![var("b", u8t(), "frame[i]"), ret("frame[i + 1]")],
+            ),
+            ret("0"),
+        ];
+        assert!(framed(&shifted).is_empty(), "an index plus one");
+        let looped = [
+            var("i", u32t(), "0"),
+            var("b", u8t(), "0"),
+            while_(
+                "len(frame) > 3 && i < 4",
+                4,
+                vec![assign("b", "frame[3]"), assign("i", "i + 1")],
+            ),
+            ret("b"),
+        ];
+        assert!(
+            framed(&looped).is_empty(),
+            "inside the loop the guard holds"
+        );
+    }
+
+    /// A guard proves nothing of an index it does not hold inside: one on
+    /// another collection, one in the other branch, one a store to the
+    /// collection or to the index ended, one a disjunction or a failed
+    /// conjunction does not keep, and `len(frame) > k` for `frame[k + 1]`.
+    #[test]
+    fn a_literal_index_no_guard_holds_inside_is_refused() {
+        let u32t = || AlgorithmValueType::Scalar(SceType::Uint32);
+        let refused = |label: &str, body: &[AlgorithmStmt], read: &str| {
+            assert_eq!(
+                framed(body),
+                vec![(read.to_string(), HazardKind::IndexOutOfRange)],
+                "{label}"
+            );
+        };
+        refused(
+            "a guard on another collection",
+            &[if_("len(other) > 0", vec![ret("frame[0]")]), ret("0")],
+            "frame[0]",
+        );
+        refused(
+            "a guard in the other branch",
+            &[if_else(
+                "len(frame) > 0",
+                vec![ret("0")],
+                vec![ret("frame[0]")],
+            )],
+            "frame[0]",
+        );
+        refused(
+            "len(frame) > k guarding frame[k + 1]",
+            &[if_("len(frame) > 1", vec![ret("frame[2]")]), ret("0")],
+            "frame[2]",
+        );
+        refused(
+            "i < len(frame) guarding frame[i + 1]",
+            &[
+                var("i", u32t(), "0"),
+                if_("i < len(frame)", vec![ret("frame[i + 1]")]),
+                ret("0"),
+            ],
+            "frame[i + 1]",
+        );
+        refused(
+            "a guard a store to the index ended",
+            &[
+                var("i", u32t(), "0"),
+                if_("i < len(frame)", vec![assign("i", "x"), ret("frame[i]")]),
+                ret("0"),
+            ],
+            "frame[i]",
+        );
+        refused(
+            "a guard an increment of the index ended",
+            &[
+                var("i", u32t(), "0"),
+                if_(
+                    "i < len(frame)",
+                    vec![assign("i", "i + 1"), ret("frame[i]")],
+                ),
+                ret("0"),
+            ],
+            "frame[i]",
+        );
+        refused(
+            "a guard a store to the collection ended",
+            &[
+                if_(
+                    "len(frame) > 0",
+                    vec![assign("frame", "other"), ret("frame[0]")],
+                ),
+                ret("0"),
+            ],
+            "frame[0]",
+        );
+        refused(
+            "a disjunction",
+            &[
+                if_("len(frame) > 1 || x > 0", vec![ret("frame[1]")]),
+                ret("0"),
+            ],
+            "frame[1]",
+        );
+        refused(
+            "past a conjunction that failed",
+            &[
+                if_("len(frame) > 1 && x > 0", vec![ret("0")]),
+                ret("frame[1]"),
+            ],
+            "frame[1]",
+        );
+    }
+
+    /// A branch two guards on one length contradict is reached by no
+    /// execution, and nothing in it is judged.
+    #[test]
+    fn a_branch_two_length_guards_contradict_is_not_judged() {
+        let body = [
+            if_(
+                "len(frame) < 1",
+                vec![if_("len(frame) > 0", vec![ret("frame[5]")])],
+            ),
+            ret("0"),
+        ];
+        assert!(framed(&body).is_empty());
+        let reachable = [
+            if_(
+                "len(frame) < 2",
+                vec![if_("len(frame) > 0", vec![ret("frame[5]")])],
+            ),
+            ret("0"),
+        ];
+        assert_eq!(
+            framed(&reachable),
+            vec![("frame[5]".to_string(), HazardKind::IndexOutOfRange)]
+        );
+    }
+
+    /// What a guard proves of a length bounds `len` itself: past
+    /// `len(frame) >= 2`, `len(frame) - 2` cannot pass below 0.
+    #[test]
+    fn a_length_a_guard_bounds_from_below_is_read_at_that_bound() {
+        let run = |cond: &str| {
+            framed(&[
+                if_(
+                    cond,
+                    vec![var(
+                        "i",
+                        AlgorithmValueType::Scalar(SceType::Uint32),
+                        "len(frame) - 2",
+                    )],
+                ),
+                ret("0"),
+            ])
+        };
+        assert!(run("len(frame) >= 2").is_empty());
+        assert_eq!(
+            run("len(other) >= 2"),
+            vec![("len(frame) - 2".to_string(), HazardKind::Overflow)]
+        );
+    }
+
+    /// An analysis of no body, in `ctx`: what a test hands one statement to.
+    fn bare_analysis<'c, 'a>(ctx: &'c TypeCtx<'a>) -> Analysis<'c, 'a> {
+        Analysis {
+            ctx,
+            ret: None,
+            returns_by_name: false,
+            arrays: BTreeMap::new(),
+            stated_lengths: BTreeMap::new(),
+            found: Vec::new(),
+            safe: BTreeSet::new(),
+            shifts: ShiftCounts::new(),
+            recording: true,
+            untyped: std::cell::Cell::new(false),
+            proven: Facts::none(),
+        }
+    }
+
+    /// A map written in place — put, removed from, cleared, or handed to a
+    /// call that can write it (docs/adr/0108, D6) — keeps nothing a guard said
+    /// of its length.
+    #[test]
+    fn a_written_map_keeps_nothing_known_of_its_length() {
+        use crate::forge::model::CallArg;
+        use crate::forge::value_path::Place;
+        use crate::forge::value_type::{Bound, ValueType};
+        let mut ctx = TypeCtx::new();
+        ctx.insert_value(
+            "m",
+            Place::of(ValueType::Map {
+                key: Box::new(ValueType::Scalar(SceType::Uint8)),
+                value: Box::new(ValueType::Scalar(SceType::Uint8)),
+                max: Bound::of(8),
+            }),
+        );
+        ctx.insert_var("k", InferredType::from_sce_type(&SceType::Uint8));
+        let writes = [
+            AlgorithmStmt::Put {
+                target: "m".into(),
+                target_spelling: None,
+                key: "k".into(),
+                key_spelling: None,
+                expr: Some("k".into()),
+                expr_spelling: None,
+                outcome: None,
+                outcome_spelling: None,
+            },
+            AlgorithmStmt::Remove {
+                target: "m".into(),
+                target_spelling: None,
+                key: "k".into(),
+                key_spelling: None,
+                outcome: None,
+                outcome_spelling: None,
+            },
+            AlgorithmStmt::Clear {
+                target: "m".into(),
+                target_spelling: None,
+            },
+            AlgorithmStmt::Call {
+                target: "fill".into(),
+                target_spelling: None,
+                args: vec![CallArg {
+                    expr: "m".into(),
+                    spelling: None,
+                }],
+                args_spelling: None,
+            },
+        ];
+        let length = Term::Len("m".to_string());
+        for written in &writes {
+            let mut analysis = bare_analysis(&ctx);
+            let mut env = Env::default();
+            env.constrain(&Term::Zero, &length, -4);
+            assert_eq!(entailed(&env, &Term::Zero, &length), Some(-4));
+            analysis.stmt(written, &mut env);
+            assert_eq!(entailed(&env, &Term::Zero, &length), None, "{written:?}");
+        }
     }
 
     /// A build-time array's length is its declared one: a masked index fits
