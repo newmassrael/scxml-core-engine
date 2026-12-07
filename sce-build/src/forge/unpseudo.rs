@@ -53,10 +53,10 @@ use crate::forge::model::{
     CapacitySource, CollectionOrdering, ConcurrencyMode, ConditionModel, Direction, EntryType,
     EnumModel, EnumVariant, EventSchemaModel, FilterModel, FilterType, ForgeDocument, ForgeField,
     InboxConfig, InterpolationAxis, InterpolationMethod, InterpolationModel, LinkClass,
-    LinkInboundEvent, LinkModel, LinkOutboundEvent, LinkTransmit, LookupEntry, LookupModel,
-    MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, RangeRule, RateOfChangeRule,
-    ReassemblyConfig, SceType, SchemaField, ThresholdMonitor, TimerModel, TransformModel,
-    ValidatorModel, ValidatorRules, WorkerModel,
+    LinkInboundEvent, LinkModel, LinkOutboundEvent, LinkRowInput, LinkTransmit, LookupEntry,
+    LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, RangeRule,
+    RateOfChangeRule, ReassemblyConfig, SceType, SchemaField, ThresholdMonitor, TimerModel,
+    TransformModel, ValidatorModel, ValidatorRules, WorkerModel,
 };
 use crate::forge::value_type::ValueType;
 use crate::provenance::RequirementId;
@@ -1465,14 +1465,49 @@ fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseErr
             }
             Some("inbound") => {
                 let rest = l.text.strip_prefix("inbound ").unwrap_or("");
-                let (event, when) = match rest.split_once(" when ") {
-                    Some((e, w)) => (e, Some(undo(w, l.number)?)),
+                let (head, when) = match rest.split_once(" when ") {
+                    Some((h, w)) => (h, Some(undo(w, l.number)?)),
                     None => (rest, None),
                 };
+                let mut words = head.split_whitespace();
+                let event = undo(words.next().unwrap_or(""), l.number)?;
+                let (mut decode, mut each) = (None, None);
+                while let Some(word) = words.next() {
+                    let value = undo(words.next().unwrap_or(""), l.number)?;
+                    match word {
+                        "decode" => decode = Some(value),
+                        "each" => each = Some(value),
+                        other => {
+                            return Err(ParseError {
+                                line: l.number,
+                                why: format!("`{other}` is not a word of an inbound row"),
+                            })
+                        }
+                    }
+                }
                 m.inbound.push(LinkInboundEvent {
-                    event: undo(event, l.number)?,
+                    event,
                     when,
                     when_spelling: None,
+                    decode,
+                    each,
+                    inputs: Vec::new(),
+                });
+            }
+            Some("input") => {
+                let rest = l.text.strip_prefix("input ").unwrap_or("");
+                let (name, expr) = rest.split_once(' ').ok_or_else(|| ParseError {
+                    line: l.number,
+                    why: "an input needs a name and a value".to_string(),
+                })?;
+                let row = m.inbound.last_mut().ok_or_else(|| ParseError {
+                    line: l.number,
+                    why: "an input follows the inbound row it binds".to_string(),
+                })?;
+                row.inputs.push(LinkRowInput {
+                    name: undo(name, l.number)?,
+                    expr: undo(expr, l.number)?,
+                    expr_spelling: None,
                 });
             }
             Some("outbound") => {

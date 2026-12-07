@@ -535,6 +535,10 @@ impl Names<'_> {
                 self.opt_name(m.stage_pool.as_deref());
                 for inbound in &m.inbound {
                     self.opt_expr(inbound.when.as_deref(), None)?;
+                    self.opt_name(inbound.decode.as_deref());
+                    for input in &inbound.inputs {
+                        self.expr(&input.expr, input.expr_spelling.as_ref())?;
+                    }
                 }
                 for outbound in &m.outbound {
                     self.name(&outbound.encode);

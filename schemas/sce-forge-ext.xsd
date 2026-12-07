@@ -3336,10 +3336,29 @@
     </xs:complexType>
   </xs:element>
 
+  <!--
+    docs/adr/0111, D1: `decode` names the codec the row's event carries the
+    value of, which reads the bytes after the framer's; `each` names a list
+    field of the row's value, each entry of which is an event of its own; each
+    `<sce:input>` binds a flag input of the `decode` codec to an expression
+    over `decoded`, the framer's decoded frame.
+  -->
   <xs:element name="inbound">
     <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="sce:input" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
       <xs:attribute name="event" type="xs:string" use="required"/>
       <xs:attribute name="when" type="xs:string"/>
+      <xs:attribute name="decode" type="xs:NCName"/>
+      <xs:attribute name="each" type="xs:NCName"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="input">
+    <xs:complexType>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+      <xs:attribute name="expr" type="xs:string" use="required"/>
     </xs:complexType>
   </xs:element>
 

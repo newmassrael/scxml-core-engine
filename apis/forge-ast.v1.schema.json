@@ -7212,9 +7212,30 @@
     "LinkInboundEvent": {
       "description": "`<sce:inbound>` — RX byte-stream → SCXML event injection contract.",
       "properties": {
+        "decode": {
+          "description": "`decode=\"C\"`: the codec the row's event carries the value of, which reads the bytes of the frame after those the framer read (docs/adr/0111, D1). `None` for a row whose event carries the framer's value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "each": {
+          "description": "`each=\"F\"`: the list field of the row's value each entry of which is an event of its own (docs/adr/0111, D1). `None` for a row whose event carries its value whole.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "event": {
           "description": "SCXML event name to inject when the framer decode + `when` predicate succeed.",
           "type": "string"
+        },
+        "inputs": {
+          "description": "The `<sce:input>` children: each flag input of the `decode` codec, bound from the framer's decoded frame (docs/adr/0111, D1).",
+          "items": {
+            "$ref": "#/definitions/LinkRowInput"
+          },
+          "type": "array"
         },
         "when": {
           "description": "Optional decode-side predicate (`when=\"decoded.msg_id === 0x02\"`). `None` means inject every successful decode.",
@@ -7305,6 +7326,24 @@
       "required": [
         "encode",
         "event"
+      ],
+      "type": "object"
+    },
+    "LinkRowInput": {
+      "description": "`<sce:input name expr>` of an `<sce:inbound>` row: the value a flag input of the row's codec takes, read from the framer's decoded frame (docs/adr/0111, D1).",
+      "properties": {
+        "expr": {
+          "description": "The value, an expression over `decoded`, the framer's decoded frame.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The flag input of the row's codec it binds.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "expr",
+        "name"
       ],
       "type": "object"
     },

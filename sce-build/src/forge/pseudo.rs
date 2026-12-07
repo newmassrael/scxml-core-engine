@@ -5319,10 +5319,25 @@ fn render_link(m: &LinkModel) -> Vec<Node> {
         }
         for e in &m.inbound {
             let mut line = format!("inbound {}", text(&e.event));
+            if let Some(c) = &e.decode {
+                let _ = write!(line, " decode {}", text(c));
+            }
+            if let Some(f) = &e.each {
+                let _ = write!(line, " each {}", text(f));
+            }
             if let Some(w) = &e.when {
                 let _ = write!(line, " when {}", text(w));
             }
             out.line(&line);
+            // Each input of the row on a line of its own after it, its value
+            // last, since an expression may hold a space.
+            for input in &e.inputs {
+                out.line(&format!(
+                    "input {} {}",
+                    text(&input.name),
+                    text(&input.expr)
+                ));
+            }
         }
         for e in &m.outbound {
             out.line(&format!(

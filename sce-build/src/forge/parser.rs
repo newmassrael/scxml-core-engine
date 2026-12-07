@@ -16061,16 +16061,7 @@ fn parse_link(
         let event_rows: &'static [&'static str] = &["inbound", "outbound"];
         for child in sce_children_among(&events_node, event_rows) {
             match child.tag_name().name() {
-                "inbound" => {
-                    let event = require_attr(&child, "event", "<sce:inbound>", doc_name)?;
-                    let when = child.attribute("when").map(|s| s.to_string());
-                    let when_spelling = AttributeSpelling::of(&child, None, "when");
-                    inbound.push(LinkInboundEvent {
-                        event,
-                        when,
-                        when_spelling,
-                    });
-                }
+                "inbound" => inbound.push(parse_link_inbound(&child, label)?),
                 "outbound" => {
                     let event = require_attr(&child, "event", "<sce:outbound>", doc_name)?;
                     let encode = require_attr(&child, "encode", "<sce:outbound>", doc_name)?;
@@ -16144,6 +16135,69 @@ fn parse_link(
         tx,
         instances,
         source_location: forge_source_location_of(root, label.diagnostic_label),
+    })
+}
+
+/// One `<sce:inbound>` row (docs/adr/0111, D1): the event it injects, the
+/// `when` that chooses it, the codec `decode` names, which reads the bytes after
+/// the framer's, the list field `each` names, each entry of which is an event of
+/// its own, and the `<sce:input>` children, each the value of a flag input of
+/// that codec, read from the framer's decoded frame. An input of a row that
+/// names no codec is refused, since the framer's value is decoded from the bytes
+/// alone; an input bound twice is refused. What `decode`, `each` and each input
+/// name is judged where the link's codecs are read.
+fn parse_link_inbound(
+    row: &roxmltree::Node,
+    label: DocumentLabel<'_>,
+) -> Result<LinkInboundEvent, Located<ForgeError>> {
+    let doc_name = label.identifier;
+    let event = require_attr(row, "event", "<sce:inbound>", doc_name)?;
+    let decode = row.attribute("decode").map(str::to_string);
+    let mut inputs: Vec<LinkRowInput> = Vec::new();
+    for node in sce_children_among(row, &["input"]) {
+        let name = require_attr(&node, "name", "<sce:input>", doc_name)?;
+        let expr = require_attr(&node, "expr", "<sce:input>", doc_name)?;
+        if decode.is_none() {
+            return Err(located(
+                &node,
+                label.diagnostic_label,
+                ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:inbound event=\"{event}\">"),
+                    attr: "decode".into(),
+                    value: String::new(),
+                    rule: format!(
+                        "a row that binds the input '{name}' names the codec it is an input of: \
+                         a row that names none carries the framer's value, whose decode takes \
+                         the bytes alone (docs/adr/0111, D1)"
+                    ),
+                },
+            ));
+        }
+        if inputs.iter().any(|given| given.name == name) {
+            return Err(located(
+                &node,
+                label.diagnostic_label,
+                ValidationError::DuplicateId {
+                    kind: ForgeKind::Link,
+                    what: format!("<sce:input> of <sce:inbound event=\"{event}\">"),
+                    id: name,
+                },
+            ));
+        }
+        let expr_spelling = AttributeSpelling::of(&node, None, "expr");
+        inputs.push(LinkRowInput {
+            name,
+            expr,
+            expr_spelling,
+        });
+    }
+    Ok(LinkInboundEvent {
+        when: row.attribute("when").map(str::to_string),
+        when_spelling: AttributeSpelling::of(row, None, "when"),
+        each: row.attribute("each").map(str::to_string),
+        decode,
+        inputs,
+        event,
     })
 }
 

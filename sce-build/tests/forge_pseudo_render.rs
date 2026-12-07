@@ -20,12 +20,12 @@ use sce_build::forge::model::{
     DecodedField, DecodedFieldValue, DecodedValue, Direction, Endian, EnumModel, EnumVariant,
     EventSchemaModel, FilterModel, FilterType, FlagDef, FlagInput, FoldBody, ForgeDocument,
     ForgeField, InboxConfig, InterpolationAxis, InterpolationMethod, InterpolationModel, LinkClass,
-    LinkInboundEvent, LinkInstances, LinkModel, LinkOutboundEvent, LinkTransmit, LookupEntry,
-    LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PeekByteSpec, PoolSharing,
-    PresentIfPredicate, PresentIfScope, ProcedureAssign, ProcedureDoneParam, ProcedureHelper,
-    ProcedureModel, ProcedureSendAction, ProcedureState, ProcedureTransition, RangeRule,
-    RateOfChangeRule, ReassemblyConfig, SceType, TestVector, TestVectorValue, ThresholdMonitor,
-    TimerModel, TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat,
+    LinkInboundEvent, LinkInstances, LinkModel, LinkOutboundEvent, LinkRowInput, LinkTransmit,
+    LookupEntry, LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PeekByteSpec,
+    PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureAssign, ProcedureDoneParam,
+    ProcedureHelper, ProcedureModel, ProcedureSendAction, ProcedureState, ProcedureTransition,
+    RangeRule, RateOfChangeRule, ReassemblyConfig, SceType, TestVector, TestVectorValue,
+    ThresholdMonitor, TimerModel, TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat,
     TlvTerminateStrategy, TransformModel, ValidatorModel, ValidatorRules, VariantArm, WorkerModel,
 };
 use sce_build::forge::pseudo::{render, Unsupported};
@@ -1301,6 +1301,9 @@ fn each_mcu_kind_renders_every_field_it_can_carry() {
             event: "rx".to_string(),
             when: Some("len > 0".to_string()),
             when_spelling: None,
+            decode: None,
+            each: None,
+            inputs: Vec::new(),
         }],
         outbound: vec![LinkOutboundEvent {
             event: "tx".to_string(),
@@ -1320,6 +1323,75 @@ fn each_mcu_kind_renders_every_field_it_can_carry() {
          accept-stage-copy-rate\n  rx-pool rp\n  tx-pool tp\n  \
          stage-pool sp\n  inbound rx when len > 0\n  \
          outbound tx encode enc\n"
+    );
+}
+
+/// An inbound row that decodes its body by a codec of its own, raises an event
+/// per entry of a list of it and binds the codec's flag inputs from the
+/// framer's frame (docs/adr/0111, D1) is on its page, each input a line after
+/// the row, and reads back to the same model.
+#[test]
+fn an_inbound_row_renders_its_codec_its_list_and_its_inputs_and_reads_back() {
+    let lk = ForgeDocument::Link(LinkModel {
+        name: "session".to_string(),
+        class: LinkClass::Tcp,
+        framer: "header".to_string(),
+        backpressure: BackpressurePolicy::Drop,
+        inbound: vec![
+            LinkInboundEvent {
+                event: "peer.said".to_string(),
+                when: Some("decoded.id === 2".to_string()),
+                when_spelling: None,
+                decode: Some("body".to_string()),
+                each: Some("items".to_string()),
+                inputs: vec![
+                    LinkRowInput {
+                        name: "wide".to_string(),
+                        expr: "decoded.flags & 1".to_string(),
+                        expr_spelling: None,
+                    },
+                    LinkRowInput {
+                        name: "more".to_string(),
+                        expr: "decoded.flags >> 1".to_string(),
+                        expr_spelling: None,
+                    },
+                ],
+            },
+            LinkInboundEvent {
+                event: "peer.any".to_string(),
+                when: None,
+                when_spelling: None,
+                decode: None,
+                each: None,
+                inputs: Vec::new(),
+            },
+        ],
+        outbound: vec![],
+        rx_pool: None,
+        tx_pool: None,
+        stage_pool: None,
+        accept_stage_copy_rate: false,
+        tx: Default::default(),
+        instances: Default::default(),
+        source_location: None,
+    });
+    let page = render(&lk).unwrap();
+    assert_eq!(
+        page,
+        "link session class tcp framer header backpressure drop
+  \
+         inbound peer.said decode body each items when decoded.id === 2
+  \
+         input wide decoded.flags & 1
+  input more decoded.flags >> 1
+  \
+         inbound peer.any
+"
+    );
+    let back = unpseudo::parse(&page).expect("the page reads back");
+    assert_eq!(
+        unpseudo::ir_for_comparison(&back).expect("serializes"),
+        unpseudo::ir_for_comparison(&lk).expect("serializes"),
     );
 }
 

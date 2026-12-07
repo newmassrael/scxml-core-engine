@@ -6921,6 +6921,37 @@ pub struct LinkInboundEvent {
     /// part of the IR. See [`crate::attribute_spelling`].
     #[serde(skip)]
     pub when_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
+    /// `decode="C"`: the codec the row's event carries the value of, which
+    /// reads the bytes of the frame after those the framer read
+    /// (docs/adr/0111, D1). `None` for a row whose event carries the framer's
+    /// value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decode: Option<String>,
+    /// `each="F"`: the list field of the row's value each entry of which is
+    /// an event of its own (docs/adr/0111, D1). `None` for a row whose event
+    /// carries its value whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub each: Option<String>,
+    /// The `<sce:input>` children: each flag input of the `decode` codec,
+    /// bound from the framer's decoded frame (docs/adr/0111, D1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<LinkRowInput>,
+}
+
+/// `<sce:input name expr>` of an `<sce:inbound>` row: the value a flag input
+/// of the row's codec takes, read from the framer's decoded frame
+/// (docs/adr/0111, D1).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct LinkRowInput {
+    /// The flag input of the row's codec it binds.
+    pub name: String,
+    /// The value, an expression over `decoded`, the framer's decoded frame.
+    pub expr: String,
+    /// The `expr` attribute as written and where, so a refusal of it names
+    /// the row. Not part of the IR.
+    #[serde(skip)]
+    pub expr_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
 }
 
 /// `<sce:outbound>` — SCXML event → framer encode + driver send contract.
