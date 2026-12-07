@@ -14,8 +14,12 @@
 //! C11 lowers a byte string returned or lent on the plain call path
 //! (`codegen_matrix::ALGORITHM_BYTES_CALL_BACKENDS`, docs/adr/0187, D3): it
 //! hands the algorithm the destination its machine holds for the call and
-//! lends a byte string as `sce_forge_bytes_view_t`.
-//! Every other lane, and C11 for a text and for a call through an adapter,
+//! lends a byte string as `sce_forge_bytes_view_t`. C++ lowers the same calls
+//! (docs/adr/0187, D3 as amended): it takes the `std::vector<std::uint8_t>` the
+//! algorithm answers and holds it to the variable's bound, and lends a byte
+//! string as the `SCE::Forge::Span<const std::uint8_t>` the parameter takes.
+//! Every other lane, and C11 and C++ for a text and for a call through an
+//! adapter,
 //! refuses the document by one refusal naming the callee and the slot
 //! (`static_lowering::text_call_unlowered`, `generate/unsupported-feature`),
 //! asked where its lowering of the document begins. Before it, Rust generated a machine whose call of a `bytes[N]`
@@ -518,11 +522,11 @@ fn c11_hands_a_may_fail_algorithm_its_failure_record_after_the_destination() {
     );
 }
 
-/// C11 lowers no call made through an adapter that returns or takes a byte
-/// string, and refuses it by name, the callee, the slot and the adapter's
-/// reason, where its lowering of the document begins.
+/// C11 and C++ lower no call made through an adapter that returns or takes a
+/// byte string, and refuse it by name, the callee, the slot and the adapter's
+/// reason, where their lowering of the document begins.
 #[test]
-fn c11_refuses_a_byte_string_call_through_an_adapter_by_name() {
+fn a_byte_string_call_through_an_adapter_is_refused_by_name() {
     let algorithm = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="bytes_of" version="1.0">
@@ -548,21 +552,72 @@ fn c11_refuses_a_byte_string_call_through_an_adapter_by_name() {
             r#"<data id="n" sce:type="uint8" expr="3"/>"#,
             r#"<data id="ids" sce:type="list&lt;uint32&gt;[4]"/>"#,
         );
-    let out_dir = tempfile::tempdir().expect("an output directory");
-    let (ok, out) = case.run_document(
-        &statechart,
-        &["generate", "-l", "c11"],
-        Some(out_dir.path()),
-    );
+    for lane in ["c11", "cpp"] {
+        let out_dir = tempfile::tempdir().expect("an output directory");
+        let (ok, out) =
+            case.run_document(&statechart, &["generate", "-l", lane], Some(out_dir.path()));
+        assert!(
+            !ok,
+            "{lane} lowers no byte string call through an adapter:\n{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "`BytesOf(…)`: an imported algorithm that returns a byte string and takes a \
+                 record, a list or a value of an enum has no {lane} lowering of the call yet"
+            )),
+            "{lane} refuses the call by the slot and the adapter:\n{out}"
+        );
+    }
+}
+
+/// What C++ spells for the byte string calls of [`CASES`], every space
+/// removed: the `std::vector<std::uint8_t>` `BytesOf` answers is held to the
+/// variable's bound by the runtime's checked holding, which records a byte string
+/// past the bound in the statement's failure record; the byte string `SizeOf` is
+/// handed is lent as the span of the variable that holds it.
+const CPP_SPELLINGS: [&[&str]; 2] = [
+    &["::SCE::Forge::Checked::held<::SCE::Forge::OwnedBytes<16>>(sce_failure_,"],
+    &["SCE::Forge::Span<conststd::uint8_t>(frame)"],
+];
+
+/// C++ lowers each byte string call of the plain path (docs/adr/0187, D3 as
+/// amended): the value of a byte string returned, held to the variable's bound,
+/// and the view of a byte string handed over.
+#[test]
+fn cpp_takes_each_byte_string_returned_and_lends_each_byte_string() {
     assert!(
-        !ok,
-        "C11 lowers no byte string call through an adapter:\n{out}"
+        ALGORITHM_BYTES_CALL_BACKENDS.contains(&Language::Cpp)
+            && !ALGORITHM_TEXT_CALL_BACKENDS.contains(&Language::Cpp),
+        "C++ lowers a byte string's call and no text's"
     );
+    for (case, spellings) in CASES[1..].iter().zip(CPP_SPELLINGS) {
+        let code = case.generated(Language::Cpp, &["h", "hpp", "cpp"]);
+        for held in spellings {
+            assert!(
+                code.contains(held),
+                "no `{held}` in the C++ of {}:\n{code}",
+                case.alias
+            );
+        }
+    }
+    let code = CASES[1].generated(Language::Cpp, &["h", "hpp", "cpp"]);
     assert!(
-        out.contains(
-            "`BytesOf(…)`: an imported algorithm that returns a byte string and takes a \
-             record, a list or a value of an enum has no c11 lowering of the call yet"
-        ),
-        "the refusal names the slot and the adapter:\n{out}"
+        !code.contains("SCE::Forge::Checked::take(sce_failure_,"),
+        "an algorithm that declares no `may-fail` answers no result to take:\n{code}"
+    );
+}
+
+/// An algorithm that declares `may-fail` answers the runtime's result, whose
+/// failure the statement's failure record takes before the bytes are held.
+#[test]
+fn cpp_takes_a_may_fail_algorithm_s_bytes_out_of_its_result() {
+    let case = Case {
+        algorithm: BYTES_OF_CHECKED,
+        ..CASES[1]
+    };
+    let code = case.generated(Language::Cpp, &["h", "hpp", "cpp"]);
+    assert!(
+        code.contains("SCE::Forge::Checked::take(sce_failure_,"),
+        "the result is taken by the failure record:\n{code}"
     );
 }

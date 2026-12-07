@@ -654,7 +654,14 @@ pub const ALGORITHM_TEXT_CALL_BACKENDS: &[Language] = &[Language::Rust];
 /// is copied from once the call has answered that it was; a byte string is
 /// lent as the `sce_forge_bytes_view_t` the parameter takes, the pointer and
 /// the length the machine's byte string is made of (docs/adr/0187, D3).
-pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
+///
+/// C++ takes the `std::vector<std::uint8_t>` the algorithm answers and holds
+/// it to the variable's bound as any byte string is held, the call failing
+/// only where the algorithm declares `may-fail`; a byte string is lent as the
+/// `SCE::Forge::Span<const std::uint8_t>` the parameter takes, a view of the
+/// bytes where the machine holds them (docs/adr/0187, D3 as amended).
+pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] =
+    &[Language::Rust, Language::C11, Language::Cpp];
 
 /// The backends that lower an algorithm whose body calls the decode or the
 /// encode of a codec it imports (docs/adr/0205, D2 to D4): `Frame.decode(b)` as
