@@ -38,6 +38,10 @@
 - Amended 2026-12-06 by the main session under the owner's standing rule (the most long-term correct structure, textbook
   in its foundations, cost ignored), in building order step 8: D9's Houdini, a model's candidates pruned to their
   largest inductive subset, which the manifest records ("Amended: D9 as built (2026-12-06)").
+- Amended 2026-12-07 by the main session under the owner's standing rule (the most long-term correct structure, textbook
+  in its foundations, cost ignored), in building order step 2a: a symbolic run leaves out a transition a step cannot
+  take and gives its solver the larger part of its memory, and a run that judged nothing is told by the signal that
+  ended it and the memory it was given ("Decided in order step 2a (D17)", item 18).
 - Amended (2026-11-29), and accepted the same day: the `sce-static` data model is translated (D17, and order steps 2a
   to 2c). Four independent reviews found that ADR 0151 D7 (a model per document, `<sce:noninterference>`), ADR 0162
   (a decimal), ADR 0164 (recursive types), ADR 0165 (graphs) and ADR 0167 (a value as an internal event's data, an
@@ -1262,6 +1266,41 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     when the manifest gains a unit the eight cannot give a part of its own. The gate gives the judge 14000 megabytes,
     an Apalache heap of 8400, and not `auto`, which on a hosted runner of 16 GB after the build can leave less than 8 GB
     of heap.
+18. **A symbolic run leaves out what a step cannot take, and gives its solver the larger part of its memory.** Amends
+    item 15 where it runs a symbolic run, and item 16 where a search keeps every transition. Measured 2026-12-06: the
+    lane `formal-symbolic.yml` ended red on main from b3d7400693a (run 47663721784), its part 7 reporting that Apalache
+    did not judge `W3CTest388Flat.cfg` (status -1, a signal) about 2 hours 40 minutes into the job, on a hosted runner
+    of 16 GB; on a build machine, one core, the same run held within 8 steps in 3 hours 25 minutes with at most 18.4 GB
+    resident (`/usr/bin/time -v`), where on 2026-12-04 (81a75bb0dbb) it took about 95 minutes and passed on the hosted
+    runner. Neither what it asks nor its bound moved: `W3CTest388Flat.cfg` checks the same five invariants, which
+    Apalache splits into conditions numbered 0 to 17; the depth its run records is 9, as before; and the candidates
+    Houdini prunes (`TypedActive` and the other parts of `VariablesTyped`, d517b88caeb) are no invariant the
+    configuration names. Two things moved. The heap: since 378bac59129 (2026-12-05) Apalache's heap is two thirds of
+    what the overhead leaves of the memory the judge was given, where on 2026-12-04 the launcher gave it 4096; Z3 runs
+    in the same process outside the heap, and a virtual machine frees no memory until its heap reaches its limit, as
+    Apalache's launcher says of the periodic collection it asks for. The step: since 81a75bb0dbb the flat module's step
+    gained the timers that run on the sends pending (f02d11a26cb), the calls a chart makes of a seam (7bdb51e83ff: the
+    action `Call` and two variables) and entry that skips active states (fcf01c8f28c). The search kept every transition
+    (`--discard-disabled=false`), and Apalache checks the invariants of a step on each transition's successor apart (its
+    invariant mode `before`), so at each of the 8 steps every transition of `Next`, those no state at that depth takes
+    among them, was asked every invariant, each query proving again that no execution takes it, and was joined into the
+    state every later step starts from: at step 7 the fifteen queries of one transition took 91 minutes, one of them 33.
+    TLC's search of `W3CTest388.cfg` reaches 17 states over a depth of 9, so at each step most transitions cannot be
+    taken. So a symbolic run leaves out a transition a step cannot take (`--discard-disabled=true`, Apalache's own
+    default, "to make SMT queries smaller"): each is asked once whether it can be taken, and one that cannot is asked no
+    invariant and joined into no state; every execution is left, so the run checks the same states. Item 16's
+    measurement was of a search of a trace module, whose states the solver constructs at every step, and stands for that
+    search; a check of one step from every value of a type (inductive invariants, Houdini) keeps every transition, since
+    any may be taken. A symbolic run's memory is split for a virtual machine beside a solver
+    (`tlc::Memory::solver_first`): a third of what the overhead leaves is the heap, and the rest is left to Z3; on a
+    hosted runner after the build that heap is about the launcher's own 4096 megabytes. A run that judged nothing is
+    reported with the signal that ended it, by number and name, and the heap and the total it was given
+    (`apalache::Answer::ending`, `sce-build/src/formal/signals.rs`), so a run ended from outside for the memory it took
+    is told from one that failed of itself. Memory is no weight of the plan: a part runs its units one after another,
+    and each part of the lane holds one symbolic run, so a part's peak is its run's, a need of the runner the part runs
+    on and not a load the plan spreads; the plan keeps one part per symbolic run. Splitting a run by its invariants was
+    weighed and not taken: Apalache asks each condition in a query of its own already, and each run would encode every
+    step again.
 
 ## Amended for delayed sends and their cancellation (2026-12-04)
 

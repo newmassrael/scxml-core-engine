@@ -381,7 +381,10 @@ guessed length. Its cost is the SMT solver's at its bound, not its run's count o
 `W3CTest388Flat` at 8 steps, measured 2026-12-04 on one core), so the symbolic runs are judged apart: the gate
 `formal-models` judges `models.json` with `--units runs`, the TLC search that records each depth among them, and the
 gate `formal-symbolic` with `--units symbolic`, one job of `formal-symbolic.yml` per symbolic run, each reading the
-depth its run records (docs/adr/0156, D17, item 15 of step 2a). Apalache types the value a configuration gives a
+depth its run records (docs/adr/0156, D17, item 15 of step 2a). Apalache leaves out of each step of a symbolic run
+every transition it cannot take there, which it would otherwise ask every invariant, and is given a third of what the
+overhead leaves as its heap, the rest left to its solver; a run it did not judge is told with the signal that ended it
+and the memory it was given (D17, item 18). Apalache types the value a configuration gives a
 constant by the value alone, and an empty set or sequence types no element: such a constant (`Outside = {}`) is
 given to it as the predicate it starts from (`--cinit`), written by the judge in a module that extends the one
 checked, where the constant's own type types it. A constant the configuration gives by a definition

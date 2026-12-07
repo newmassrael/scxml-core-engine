@@ -26,6 +26,9 @@
 - Amended 2026-12-05: every Java virtual machine the judge runs is sized from the one memory it is given (D4).
   Apalache's launcher gave its heap 4096 megabytes whatever the judge was given, and the symbolic runs of
   `docs/formal/traces.json` ran out of that heap on a run given 24 GB.
+- Amended 2026-12-07: a run of Apalache whose solver holds the larger part of its memory, a symbolic run's (ADR 0156,
+  D17, item 18), is given the same total split for a virtual machine beside a solver: a third of what the overhead
+  leaves is the heap, and the rest is left to Z3 (D4).
 - Date: 2026-11-26
 - Also amends `SCE_ERROR_CONTRACT.md` (the stage `formal`, its three codes, and the exit status 15) and
   `docs/SCE_ACCEPTED_SUBSET.md` (its appendix of codes).
@@ -175,7 +178,8 @@ and the number of steps, in a directory of its own with an empty settings file i
 the base, the step and the implication of an inductive invariant with it. Its virtual machine's heap is the heap of
 the memory the judge was given, as TLC's is (amended 2026-12-05): the launcher is given `JVM_ARGS=-Xmx<heap>m`, which
 it reads in place of its own 4096 megabytes, and neither `JVM_ARGS` nor `JVM_GC_ARGS` is inherited. The rest of the
-total is left to Z3, which runs in Apalache's process outside the heap. TLC holds no module `Apalache`, which a
+total is left to Z3, which runs in Apalache's process outside the heap; a symbolic run, whose solver holds the larger
+part, is given a third of what the overhead leaves as its heap (amended 2026-12-07). TLC holds no module `Apalache`, which a
 model extends for Apalache's types (`MkSeq`, `Gen`); TLC is given the pinned release's (SANY's `TLA-Library`),
 taken out of its jar by `formal install`, so both tools read one release's module. Level 2 uses these runners now.
 Level 4 (D7's generated module) and level 5 (D4 and D8's trace modules) use the same runners when they are built, and so
