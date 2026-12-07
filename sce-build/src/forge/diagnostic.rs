@@ -1059,6 +1059,12 @@ pub enum DiagnosticCode {
     /// event schema's field, a codec's entry, a test message's type.
     #[serde(rename = "validation/map-in-wire-position")]
     ValidationMapInWirePosition,
+    /// The order a map's or a set's type names (docs/adr/0207, D2) that is no
+    /// comparison of its key: no algorithm imported under the alias, or one
+    /// that does not take two keys and answer `bool`, may fail, or writes a
+    /// slot in place.
+    #[serde(rename = "validation/map-order-comparison")]
+    ValidationMapOrderComparison,
     /// A statement that writes a value the deployment supplies
     /// (`<data sce:from="deployment">`, docs/adr/0109, D12), which the
     /// machine reads and never writes.
@@ -4750,6 +4756,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationUnionTagCollision,
         ValidationMapKeyType,
         ValidationMapInWirePosition,
+        ValidationMapOrderComparison,
         ValidationDeploymentValueAssigned,
         ValidationInputAssigned,
         ValidationInputInitialized,
@@ -5778,6 +5785,8 @@ impl DiagnosticCode {
             ValidationHostHandleScope | ValidationHostHandleType => Some("ADR 0111 D3"),
             ValidationLinkDialInvoke | ValidationLinkRowTypedTwice => Some("ADR 0111 D1"),
             ValidationMapInWirePosition => Some("ADR 0108 D7"),
+            // ── The order a map's type names (docs/adr/0207, D2) ──
+            ValidationMapOrderComparison => Some("ADR 0207 D2"),
 
             // ── A value the deployment supplies (docs/adr/0109, D12) ──
             ValidationDeploymentValueAssigned => Some("ADR 0109 D12"),
@@ -6849,6 +6858,7 @@ impl DiagnosticCode {
             | ValidationUnionTagCollision
             | ValidationMapKeyType
             | ValidationMapInWirePosition
+            | ValidationMapOrderComparison
             | ValidationDeploymentValueAssigned
             | ValidationInputAssigned
             | ValidationInputInitialized
@@ -7531,6 +7541,7 @@ impl DiagnosticCode {
             ValidationUnionTagCollision => "validation/union-tag-collision",
             ValidationMapKeyType => "validation/map-key-type",
             ValidationMapInWirePosition => "validation/map-in-wire-position",
+            ValidationMapOrderComparison => "validation/map-order-comparison",
             ValidationDeploymentValueAssigned => "validation/deployment-value-assigned",
             ValidationInputAssigned => "validation/input-assigned",
             ValidationInputInitialized => "validation/input-initialized",
@@ -10544,6 +10555,21 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             place: _,
         } => DiagnosticPayload {
             code: DiagnosticCode::ValidationMapInWirePosition,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), attr.clone(), value.clone()],
+        },
+        // docs/adr/0207, D2: the type as written is `actual`; which comparison
+        // the author meant is theirs, so neither `expected` nor `fix`.
+        ValidationError::MapOrderComparison {
+            element,
+            attr,
+            value,
+            rule: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationMapOrderComparison,
             stage: Stage::Validation,
             expected: None,
             actual: Some(value.clone()),
@@ -17617,6 +17643,24 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:30e65a588afd39ce","code":"validation/map-in-wire-position","stage":"validation","spec":"ADR 0108 D7","message":"field 'faces': sce:type 'map&lt;uint32, bool&gt;[4]' holds `map<uint32, bool>[4]`, and a map or a set has no wire form yet, so no event schema's field, codec's entry or payload holds one (docs/adr/0108, D7): a table crosses the wire as a list of its entries","actual":"map&lt;uint32, bool&gt;[4]"}"#,
+            ),
+            (
+                // A set whose order names a comparison that may fail
+                // (docs/adr/0207, D2): the type as written is `actual`.
+                "forge/map-order-comparison",
+                ValidationError::MapOrderComparison {
+                    element: "<data id=\"offered\">".into(),
+                    attr: "sce:type".into(),
+                    value: "set&lt;uint16, order:ProtocolBefore&gt;[16]".into(),
+                    rule: "`ProtocolBefore`, the order of `set<uint16, order:ProtocolBefore>[16]`, \
+                           is no comparison of its key `uint16`: it declares may-fail; a \
+                           comparison is an algorithm the document imports that takes two keys \
+                           of the key's type, answers bool, declares no may-fail and writes no \
+                           slot in place (docs/adr/0207, D2)"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:0e0c8b6e2f6249ac","code":"validation/map-order-comparison","stage":"validation","spec":"ADR 0207 D2","message":"<data id=\"offered\">: sce:type 'set&lt;uint16, order:ProtocolBefore&gt;[16]' has a map or a set whose order is no comparison of its key: `ProtocolBefore`, the order of `set<uint16, order:ProtocolBefore>[16]`, is no comparison of its key `uint16`: it declares may-fail; a comparison is an algorithm the document imports that takes two keys of the key's type, answers bool, declares no may-fail and writes no slot in place (docs/adr/0207, D2)","actual":"set&lt;uint16, order:ProtocolBefore&gt;[16]"}"#,
             ),
             (
                 // An assignment to a field of a value the deployment supplies
@@ -25487,6 +25531,7 @@ mod tests {
             | ValidationUnionTagCollision
             | ValidationMapKeyType
             | ValidationMapInWirePosition
+            | ValidationMapOrderComparison
             | ValidationDeploymentValueAssigned
             | ValidationInputAssigned
             | ValidationInputInitialized
@@ -26672,6 +26717,7 @@ mod tests {
                 | ValidationRenderHoles | ValidationRenderBound
                 | ValidationUnionCases | ValidationUnionTagCollision
                 | ValidationMapKeyType | ValidationMapInWirePosition
+                | ValidationMapOrderComparison
                 | ValidationDeploymentValueAssigned
                 | ValidationInputAssigned | ValidationInputInitialized
                 | ValidationInputType | ValidationInputRange
@@ -27234,9 +27280,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            681,
+            682,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 681 distinct variants to match the DiagnosticCode \
+             expected 682 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -27898,6 +27944,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ValidationUnionTagCollision
             | ValidationMapKeyType
             | ValidationMapInWirePosition
+            | ValidationMapOrderComparison
             | ValidationDeploymentValueAssigned
             | ValidationInputAssigned
             | ValidationInputInitialized

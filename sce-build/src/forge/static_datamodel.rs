@@ -611,6 +611,9 @@ pub fn check(
     // refused rather than dropped in silence — a statechart keeps no import
     // for later, and a stale one would outlive the call it was for.
     //
+    // The comparison a map's type names as its order is the document's use of
+    // it (docs/adr/0207, D2), read where the type is judged (`map_variable`).
+    //
     // A `<sce:convert>` of a declared migration calls the algorithm it names, on
     // the value a state an earlier version saved holds (docs/adr/0109, D11): the
     // document's call of it, though no expression spells it.
@@ -4617,7 +4620,11 @@ impl<'a> Judge<'a> {
     /// (docs/adr/0108): every key is judged against the records the document
     /// imports, through every record a field names, and one that is no key is
     /// refused on the type (`validation/map-key-type`, D1), what the reader of
-    /// the type could not ask without the records.
+    /// the type could not ask without the records. Each order a map's or a
+    /// set's type names, at any depth, is judged against the comparison it
+    /// names, an algorithm the document imports of two keys that answers
+    /// `bool` (`validation/map-order-comparison`, docs/adr/0207, D2), and is
+    /// the document's use of that import.
     ///
     /// A variable that is itself a map or a set, starting empty (D3), is then
     /// accepted, its reads, statements and loop judged where they are written,
@@ -4665,6 +4672,40 @@ impl<'a> Judge<'a> {
                 line,
                 col,
             ));
+        }
+        // docs/adr/0207, D2: each order a map's type names is a comparison of
+        // its key, judged here, where the type is declared, and not where the
+        // map is walked.
+        for ordered in ty.ordered_maps() {
+            let alias = ordered.comparison;
+            self.read.borrow_mut().insert(alias.to_string());
+            let why = match self.scope.callees.iter().find(|c| c.alias == alias) {
+                None => Some("no algorithm the document imports goes by that alias".to_string()),
+                Some(callee) => comparison_refusal(callee, ordered.key),
+            };
+            if let Some(why) = why {
+                let value = spelling
+                    .and_then(|s| s.value())
+                    .map_or_else(|| ty.as_attr(), |written| written.text.to_string());
+                return Err(Located::new(
+                    crate::forge::error::ValidationError::MapOrderComparison {
+                        element,
+                        attr: "sce:type".into(),
+                        value,
+                        rule: format!(
+                            "`{alias}`, the order of `{}`, is no comparison of its key `{}`: \
+                             {why}; a comparison is an algorithm the document imports that takes \
+                             two keys of the key's type, answers bool, declares no may-fail and \
+                             writes no slot in place (docs/adr/0207, D2)",
+                            ordered.map, ordered.key
+                        ),
+                    }
+                    .into(),
+                    self.diag_label,
+                    line,
+                    col,
+                ));
+            }
         }
         let unread = |sentence: String| {
             Located::new(
@@ -8699,6 +8740,93 @@ impl<'a> Judge<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// Why the callee a map's order names is no comparison of the key `key`
+/// (docs/adr/0207, D2), or `None` for one that is: an algorithm the
+/// statechart calls that takes two keys of the key's type, each parameter
+/// holding the longest text the key holds, answers `bool`, declares no
+/// may-fail and writes no slot in place. That it orders the keys totally is
+/// the obligation its proof discharges (D3), not this judgment.
+fn comparison_refusal(
+    callee: &crate::forge::type_ctx::StaticCallee,
+    key: &crate::forge::model::AlgorithmValueType,
+) -> Option<String> {
+    use crate::forge::model::SceType;
+    use crate::forge::type_ctx::StaticSlot;
+    if !callee.kind.is_algorithm() {
+        return Some(format!(
+            "it is imported as a {}, not an algorithm",
+            callee.kind.forge_kind()
+        ));
+    }
+    if callee.may_fail {
+        return Some("it declares may-fail".to_string());
+    }
+    // An algorithm that takes or returns a record, a list, a map or an enum
+    // states its slots in the statechart's reading of them, one of scalars
+    // only as scalars, and one with a slot a statechart cannot pass states
+    // none. A slot written in place is a map's, which is no key: the
+    // parameters' types refuse it.
+    let (params, ret) = match (&callee.value, &callee.host_only) {
+        (Some(value), _) => (value.params.clone(), value.ret.clone()),
+        (None, Some(why)) => return Some(format!("no statechart calls it: {why}")),
+        (None, None) => (
+            callee
+                .params
+                .iter()
+                .cloned()
+                .map(StaticSlot::Scalar)
+                .collect::<Vec<_>>(),
+            callee.ret.clone().map(StaticSlot::Scalar),
+        ),
+    };
+    if params.len() != 2 {
+        return Some(format!(
+            "it takes {} parameters, and a comparison takes two keys",
+            params.len()
+        ));
+    }
+    if ret != Some(StaticSlot::Scalar(SceType::Bool)) {
+        return Some("it answers no bool".to_string());
+    }
+    if let Some(at) = params.iter().position(|slot| !slot_holds_key(slot, key)) {
+        return Some(format!("its parameter {} takes no `{key}`", at + 1));
+    }
+    let longest = key.stated_outer_bound().map(|bound| bound.max);
+    for (at, bound) in callee.param_bounds.iter().enumerate() {
+        let Some(bound) = bound else {
+            continue;
+        };
+        if !matches!(longest, Some(longest) if longest <= bound.max) {
+            return Some(format!(
+                "its parameter {} holds at most {} bytes, and a key of `{key}` may hold more",
+                at + 1,
+                bound.max
+            ));
+        }
+    }
+    None
+}
+
+/// Whether the parameter `slot` of an algorithm takes a key of the type
+/// `key` (docs/adr/0207, D2): the same scalar, enum, text or byte string,
+/// or a record of the schema the statechart imports under the same alias.
+fn slot_holds_key(
+    slot: &crate::forge::type_ctx::StaticSlot,
+    key: &crate::forge::model::AlgorithmValueType,
+) -> bool {
+    use crate::forge::type_ctx::StaticSlot;
+    match slot {
+        StaticSlot::Scalar(taken) => key.scalar() == Some(taken),
+        StaticSlot::Record(alias) => key.record_alias() == Some(alias.as_str()),
+        StaticSlot::ScalarList(_)
+        | StaticSlot::RecordList(_)
+        | StaticSlot::Optional(_)
+        | StaticSlot::OptionalRecord(_)
+        | StaticSlot::Union(_)
+        | StaticSlot::Map(_) => false,
     }
 }
 

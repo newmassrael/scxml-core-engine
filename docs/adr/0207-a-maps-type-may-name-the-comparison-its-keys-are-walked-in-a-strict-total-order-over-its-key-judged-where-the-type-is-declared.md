@@ -225,13 +225,14 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
 
 ## Order of work
 
-1. This record.
+1. This record. (Landed 2026-12-08.)
 2. The grammar, the type's identity and the judgment: `order:<alias>` read, printed, serialized (the forge-AST's
    `order`), mangled, substituted in an instance and held by the fit (a misfit of order) in
    `sce-build/src/forge/value_type.rs` and its readers; `validation/map-order-comparison` judged on a statechart's
    map variable at every depth, the comparison counted as a use of its import; and the row `map_orders` of
    `ComposedLowering`, `false` on every lowering, so every lane refuses an ordered map by name. Tests: the reading
-   and printing of each spelling and its refusals, each refusal of the judgment, and each lane's refusal.
+   and printing of each spelling and its refusals, each refusal of the judgment, and each lane's refusal. (Landed
+   2026-12-08: the generic's type argument and the algorithm's slot refuse an ordered map by name until step 7.)
 3. The Interpreter: the library's put of an absent key inserts at the place the binary search finds, the descriptor
    of an ordered map names the comparison, and a restore puts each entry. The scenario `static_map_key_order.json`:
    puts out of order walked in order, a replace that keeps its place, a remove and a put again that takes its place by
