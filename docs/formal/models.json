@@ -2945,6 +2945,16 @@
           "config": "LinkTx.cfg",
           "expect": "holds",
           "states": 8
+        },
+        {
+          "config": "LinkTx_without_frame.cfg",
+          "expect": "incomplete",
+          "unassigned": "state",
+          "mutant": {
+            "breaks": "the action of tx gives no value to the abstract state, which its frame does not list",
+            "from": "               /\\ UNCHANGED state\n",
+            "to": ""
+          }
         }
       ]
     },

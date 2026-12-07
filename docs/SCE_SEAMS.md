@@ -896,6 +896,15 @@ A mutant may name `in`, the seam's document as the implementation's `seam` names
 that document exactly once, and the harness is written from the changed document over the body as the tree holds it.
 Any other file is refused as a declaration.
 
+Such a mutant shows that a proof rests on a frame: `LentTxSlot`'s mutant lists `lent_size` in the frame of the world
+call `capacity`, so the generated world changes the room of the slot when the body asks for it, and the frame of
+`storage`, which lists no field, is refused. The frame has a mutant of each reader ("Amended 2026-12-07: the frame is
+stated", item 6): a body that changes a field of its abstract state its frame does not list, and one that changes a
+field of its world, each refused by Kani and by CBMC (`badge`'s `read`, in both lanes); that world call; and the
+contract module `LinkTx.tla` with the `UNCHANGED` of its unlisted `state` taken out, which the models manifest
+declares as an `incomplete` run that TLC must refuse to explore, naming `state` as the variable the action leaves
+unassigned.
+
 ### 6.2 The tools
 
 The judge runs only pinned tools, each admitted by its digest, as `sce-build/src/formal/toolchain.json` pins them

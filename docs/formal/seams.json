@@ -143,6 +143,16 @@
           "breaks": "the display is handed the name held before, not the one given",
           "from": "        self.holder.clone_from(name);\n        world.show(&self.holder);\n",
           "to": "        world.show(&self.holder);\n        self.holder.clone_from(name);\n"
+        },
+        {
+          "breaks": "a read empties the name held, a field its frame does not list",
+          "from": "        self.holder.clone()\n",
+          "to": "        core::mem::take(&mut self.holder)\n"
+        },
+        {
+          "breaks": "a read has the display show the name, a field its frame does not list",
+          "from": "    fn read(&mut self, _world: &mut W) -> BadgeText8 {\n        self.holder.clone()\n",
+          "to": "    fn read(&mut self, world: &mut W) -> BadgeText8 {\n        world.show(&self.holder);\n        self.holder.clone()\n"
         }
       ]
     },
@@ -198,6 +208,12 @@
           "breaks": "the driver refuses an abort by a book of its own, a decision on its state",
           "from": "        let returned = world.release(self.held);\n",
           "to": "        let returned = self.held != 0 && world.release(self.held);\n"
+        },
+        {
+          "breaks": "the pool's answer of the room changes the room, which its frame does not list",
+          "in": "backends/rust/seam-conformance/documents/tx_slot.scxml",
+          "from": "    <sce:call name=\"capacity\" result=\"uint16\">\n      <sce:param name=\"slot\" type=\"uint32\"/>\n",
+          "to": "    <sce:call name=\"capacity\" result=\"uint16\">\n      <sce:param name=\"slot\" type=\"uint32\"/>\n      <sce:modifies field=\"lent_size\"/>\n"
         }
       ]
     },
@@ -287,6 +303,16 @@
           "breaks": "a name of eight bytes is answered with no terminator within its buffer",
           "from": "    return self->holder;\n",
           "to": "    sce_static_string_8_t answer = self->holder;\n    answer.data[8] = 'x';\n    return answer;\n"
+        },
+        {
+          "breaks": "a read empties the name held, a field its frame does not list",
+          "from": "    (void)world;\n    return self->holder;\n",
+          "to": "    (void)world;\n    sce_static_string_8_t answer = self->holder;\n    self->holder.data[0] = '\\0';\n    return answer;\n"
+        },
+        {
+          "breaks": "a read has the display show the name, a field its frame does not list",
+          "from": "    (void)world;\n    return self->holder;\n",
+          "to": "    badge_world_show(world, &self->holder);\n    return self->holder;\n"
         }
       ]
     }
