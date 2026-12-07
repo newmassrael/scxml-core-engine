@@ -13,14 +13,16 @@
 # codec answers no third call and each call takes one argument. A route that
 # does not lower the call refuses the algorithm by name at its first call, and a
 # statechart's call of a codec is refused by name where its expression is
-# judged. Each case below breaks one of these and is killed by
+# judged. The value of a codec, `record:<alias>`, is a type of an algorithm that
+# imports it, refused by name where a backend that does not hold it renders it.
+# Each case below breaks one of these and is killed by
 # `an_algorithm_calls_the_decode_and_encode_of_a_codec_it_imports`.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test an_algorithm_calls_the_decode_and_encode_of_a_codec_it_imports
-mutation_targets sce-build/src/forge/codec_call.rs sce-build/src/forge/static_datamodel.rs sce-build/src/lib.rs
+mutation_targets sce-build/src/forge/codec_call.rs sce-build/src/forge/static_datamodel.rs sce-build/src/lib.rs sce-build/src/forge/parser.rs
 mutation_oracles sce-build/tests/an_algorithm_calls_the_decode_and_encode_of_a_codec_it_imports.rs
 
 mutation_case "a call that can fail stands in an algorithm that cannot" <<'PY'
@@ -106,4 +108,16 @@ edit("sce-build/src/lib.rs",
      r'''        forge::codec_call::reject_in_unsupported_lang(m, &import_ctx, language)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;''',
      r'''        let _ = language;''')
+PY
+
+mutation_case "an algorithm reads no record of a codec it imports" <<'PY'
+edit("sce-build/src/forge/parser.rs",
+     r'''        records.extend(import_aliases_of(node, ForgeKind::Codec));''',
+     r'''        records.extend(import_aliases_of(node, ForgeKind::Codec).into_iter().filter(|_| false));''')
+PY
+
+mutation_case "a backend that holds no record of a codec is not asked why" <<'PY'
+edit("sce-build/src/lib.rs",
+     r'''                ctx.record_composed = Some(forge::codec_call::record_unheld(&cm.name, &ctx.alias));''',
+     r'''                let _ = forge::codec_call::record_unheld(&cm.name, &ctx.alias);''')
 PY

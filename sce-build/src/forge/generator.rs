@@ -1115,9 +1115,12 @@ pub struct ImportContext {
     /// For an imported `sce:kind="event-schema"` whose field is a list, a
     /// record or an optional over either: the sentence an algorithm that names
     /// the record is refused by, since no algorithm of this backend holds such
-    /// a record yet (docs/adr/0086, section 7.3). `None` for every other import,
-    /// and for a schema whose lists are of numbers or `bool`s on a backend that
-    /// holds one ([`RecordImport::lists`]).
+    /// a record yet (docs/adr/0086, section 7.3). For an imported codec, whose
+    /// value an algorithm names as `record:<alias>` (docs/adr/0205, D1), the
+    /// sentence a backend that does not hold that value refuses it by
+    /// ([`crate::forge::codec_call::record_unheld`]). `None` for every other
+    /// import, and for a schema whose lists are of numbers or `bool`s on a
+    /// backend that holds one ([`RecordImport::lists`]).
     #[serde(skip)]
     pub record_composed: Option<String>,
 

@@ -17,6 +17,9 @@
 //!   by name (`generate/unsupported-feature`), at the first call;
 //!   `codegen_matrix::CODEC_CALL_BACKENDS` lists the lanes that lower it, and a
 //!   lane that joins it is held to generating the algorithm the day it joins.
+//! * The value of a codec, `record:<alias>`, is a type of the algorithm's scope
+//!   (D1): a route that holds no such value refuses an algorithm that names it
+//!   by name, where it renders the record.
 //! * A statechart's call of a codec is refused by name where its expression is
 //!   judged, on every lane, until its lowering lands (D7).
 
@@ -126,6 +129,22 @@ fn placed(body: &str) -> String {
 "#
     )
 }
+
+/// Reads the first field of a hello it is handed: an algorithm that names the
+/// value of the codec, `record:Hello`, and calls no codec.
+const READ_ID: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="read_id" version="1.0">
+  <sce:import kind="codec" src="hello.scxml" as="Hello"/>
+  <sce:signature>
+    <sce:param name="value" type="record:Hello"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="value.msgId"/>
+  </sce:body>
+</scxml>
+"#;
 
 /// A `sce-static` machine that answers a frame it holds with the frame its
 /// codec writes again: an action that encodes a frame.
@@ -255,6 +274,37 @@ fn every_route_refuses_by_name(path: &Path, call: &str, line: u32) {
                 if at != Some(line) {
                     failures.push(format!(
                         "{route:?}: refused at line {at:?}, not at the call on line {line}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The value of a codec is `record:<alias>` in an algorithm that imports it
+/// (D1), a type of the algorithm's scope whether or not its body calls the
+/// codec: a route that holds no such value refuses the algorithm by name where
+/// it renders the record, and a lane that lowers a call of a codec generates it.
+#[test]
+fn the_value_of_a_codec_is_a_record_of_the_algorithm_on_every_route() {
+    let dir = staged(&[("hello.scxml", HELLO), ("read_id.scxml", READ_ID)]);
+    let path = dir.path().join("read_id.scxml");
+    let mut failures = Vec::new();
+    for route in routes() {
+        match (route.lowers(), route.first_said(&path)) {
+            (true, None) => {}
+            (true, Some(said)) => failures.push(format!("{route:?}: refused: {}", said.message)),
+            (false, None) => failures.push(format!("{route:?}: the record is held")),
+            (false, Some(said)) => {
+                if said.code != DiagnosticCode::GenerateUnsupportedFeature
+                    || !said
+                        .message
+                        .contains("`record:Hello` is the value of the codec `hello`")
+                {
+                    failures.push(format!(
+                        "{route:?}: not refused by name: {:?} {}",
+                        said.code, said.message
                     ));
                 }
             }

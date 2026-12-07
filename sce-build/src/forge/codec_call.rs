@@ -165,25 +165,43 @@ fn unlowered(
     let Some(call) = first else {
         return Ok(());
     };
-    let served: Vec<&'static str> = CODEC_CALL_BACKENDS
-        .iter()
-        .map(|candidate| candidate.canonical_name())
-        .collect();
     let refusal = GenerateError::unsupported_at(
         format!(
             "algorithm '{}' calls `{}` of a codec it imports, and {lane} does not lower a call \
              of a codec in an algorithm yet (docs/adr/0205, D7; lowered for: {})",
             m.name,
             call.written,
-            if served.is_empty() {
-                "no backend".to_string()
-            } else {
-                served.join(", ")
-            }
+            served()
         ),
         m.source_location.clone(),
     );
     Err(call.at.place(refusal.into()))
+}
+
+/// The backends [`CODEC_CALL_BACKENDS`] lists, as a refusal names them.
+fn served() -> String {
+    let served: Vec<&'static str> = CODEC_CALL_BACKENDS
+        .iter()
+        .map(|candidate| candidate.canonical_name())
+        .collect();
+    if served.is_empty() {
+        "no backend".to_string()
+    } else {
+        served.join(", ")
+    }
+}
+
+/// Why `record:<alias>`, the value of the codec `codec` an algorithm imports
+/// under `alias` (D1), is no record the backend at hand holds in an algorithm:
+/// the sentence the backend refuses an algorithm that names the record by
+/// ([`ImportContext::record_composed`]), where it renders the record, whether or
+/// not the body calls the codec.
+pub(crate) fn record_unheld(codec: &str, alias: &str) -> String {
+    format!(
+        "`record:{alias}` is the value of the codec `{codec}`, which this backend does not \
+         hold in an algorithm yet (docs/adr/0205, D7; held by: {})",
+        served()
+    )
 }
 
 /// A call of a codec in a statechart's expression `expr`, `codecs` the
