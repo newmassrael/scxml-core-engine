@@ -306,12 +306,6 @@ pub struct Transition {
     /// because §synth-5-E gives `cpu-mut → free` and
     /// `cpu-ref → free` a single author-visible operation.
     pub op_name: &'static str,
-    /// Line in `docs/spec/synth/rfc-sce-protocol-synthesis.md` declaring this
-    /// edge. `spec_line_quotes_its_own_edge` reads the spec body at
-    /// this line and fails if the citation drifts off its target — a
-    /// misaimed line number is otherwise invisible, since nothing
-    /// else reads it.
-    pub spec_line: u32,
 }
 
 /// The eleven legal transitions, verbatim from spec §synth-5-E.
@@ -324,7 +318,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::CpuMut,
         trigger: "pool_acquire_for_encode()",
         op_name: "pool_acquire_for_encode",
-        spec_line: 1141,
         cache_op: CacheOp::None,
         author_callable: true,
     },
@@ -333,7 +326,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::DmaArmedTx,
         trigger: "link_arm_tx(slot)",
         op_name: "link_arm_tx",
-        spec_line: 1142,
         cache_op: CacheOp::CleanIfMaintain,
         author_callable: true,
     },
@@ -342,7 +334,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::DmaBusyTx,
         trigger: "DMA controller signal",
         op_name: "dma_start_tx",
-        spec_line: 1144,
         cache_op: CacheOp::None,
         author_callable: false,
     },
@@ -351,7 +342,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::Free,
         trigger: "TX-complete IRQ; pool_return(slot)",
         op_name: "tx_complete",
-        spec_line: 1145,
         cache_op: CacheOp::None,
         author_callable: false,
     },
@@ -360,7 +350,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::DmaArmedRx,
         trigger: "link_arm_rx(slot)",
         op_name: "link_arm_rx",
-        spec_line: 1146,
         cache_op: CacheOp::InvalidateIfMaintain {
             gated_speculative: true,
         },
@@ -371,7 +360,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::DmaBusyRx,
         trigger: "peripheral start",
         op_name: "dma_start_rx",
-        spec_line: 1149,
         cache_op: CacheOp::None,
         author_callable: false,
     },
@@ -380,7 +368,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::CpuRef,
         trigger: "RX-complete IRQ",
         op_name: "rx_complete",
-        spec_line: 1150,
         cache_op: CacheOp::InvalidateIfMaintain {
             gated_speculative: false,
         },
@@ -391,7 +378,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::Free,
         trigger: "handler complete; pool_return(slot)",
         op_name: "pool_return",
-        spec_line: 1152,
         cache_op: CacheOp::None,
         author_callable: true,
     },
@@ -400,7 +386,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::CpuMut,
         trigger: "in-place mutate",
         op_name: "mutate_in_place",
-        spec_line: 1153,
         cache_op: CacheOp::CleanOnNextHandOff,
         author_callable: false,
     },
@@ -409,7 +394,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::Free,
         trigger: "abort encode (error path)",
         op_name: "pool_return",
-        spec_line: 1155,
         cache_op: CacheOp::None,
         author_callable: true,
     },
@@ -418,7 +402,6 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::CpuMut,
         trigger: "un-arm before DMA start (error path)",
         op_name: "un_arm_tx",
-        spec_line: 1156,
         cache_op: CacheOp::None,
         author_callable: false,
     },
@@ -665,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_annotations_match_spec_lines_1182_1228() {
+    fn cache_annotations_match_the_spec() {
         // cpu-mut → dma-armed-tx: clean if maintain (§synth-5-E)
         let tx_arm = TRANSITIONS
             .iter()
@@ -706,7 +689,7 @@ mod tests {
     }
 
     #[test]
-    fn author_callable_transitions_match_spec_lines_1232_1237() {
+    fn author_callable_transitions_match_the_spec() {
         // §synth-5-E lists four author-visible operations:
         //   pool_acquire_for_encode  (free → cpu-mut)
         //   pool_return              (cpu-mut|cpu-ref → free) — two edges
@@ -1111,43 +1094,82 @@ mod tests {
         }
     }
 
-    /// Read the spec body at each `spec_line` and require that the
-    /// line declares the edge it is attached to.
-    ///
-    /// A line number that drifts off its target is invisible
-    /// otherwise: nothing dereferences it, so a wrong one stays wrong
-    /// and reads as documentation. This is the only check that can
-    /// catch a misaimed citation, so it reads the file rather than a
-    /// copy of it.
-    #[test]
-    fn spec_line_quotes_its_own_edge() {
+    /// The spec's table of transitions (§synth-5-E), read from the spec
+    /// itself: the rows of the fenced block after the line that opens
+    /// it, each `<from> → <to> : <trigger>`, a continuation line (a
+    /// cache annotation) belonging to the row above it. Found by its
+    /// content, so an edit anywhere else in the spec does not move it.
+    fn spec_transition_rows() -> Vec<(String, String, String)> {
+        const OPENS: &str = "Transitions (allowed; everything else is a violation):";
         let spec = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../docs/spec/synth/rfc-sce-protocol-synthesis.md");
         let body = std::fs::read_to_string(&spec)
             .unwrap_or_else(|e| panic!("spec must be readable at {}: {e}", spec.display()));
-        let lines: Vec<&str> = body.lines().collect();
-        let mut checked = 0usize;
-        for t in TRANSITIONS.iter() {
-            let idx = t.spec_line as usize - 1;
-            let line = lines.get(idx).unwrap_or_else(|| {
-                panic!(
-                    "spec has no line {} (file has {})",
-                    t.spec_line,
-                    lines.len()
+        let mut lines = body.lines().skip_while(|line| line.trim() != OPENS);
+        assert!(
+            lines.next().is_some(),
+            "the spec has no line {OPENS:?} opening its table of transitions"
+        );
+        let mut lines = lines.skip_while(|line| line.trim().is_empty());
+        assert_eq!(
+            lines.next().map(str::trim),
+            Some("```"),
+            "the table of transitions is a fenced block"
+        );
+        lines
+            .take_while(|line| line.trim() != "```")
+            .filter_map(|line| {
+                let (edge, trigger) = line.split_once(" : ")?;
+                let (from, to) = edge.split_once('→')?;
+                Some((
+                    from.trim().to_string(),
+                    to.trim().to_string(),
+                    trigger.trim().to_string(),
+                ))
+            })
+            .collect()
+    }
+
+    /// Every edge of [`TRANSITIONS`] is a row of the spec's table of
+    /// transitions, its trigger as the row states it, and every row is an
+    /// edge: the table here and the spec's are one set. The spec is read
+    /// rather than a copy of it, and each edge is found by what it says,
+    /// so the check holds wherever the table stands in the spec.
+    #[test]
+    fn every_edge_is_a_row_of_the_specs_table_and_every_row_an_edge() {
+        let rows = spec_transition_rows();
+        let edges: Vec<(String, String, String)> = TRANSITIONS
+            .iter()
+            .map(|t| {
+                (
+                    t.from.spec_name().to_string(),
+                    t.to.spec_name().to_string(),
+                    t.trigger.to_string(),
                 )
-            });
+            })
+            .collect();
+        for edge in &edges {
             assert!(
-                line.contains(t.from.spec_name()) && line.contains(t.to.spec_name()),
-                "spec line {} does not declare {} → {}; it reads:\n  {line}",
-                t.spec_line,
-                t.from.spec_name(),
-                t.to.spec_name(),
+                rows.contains(edge),
+                "the spec's table of transitions has no row {} → {} : {}; its rows: {rows:#?}",
+                edge.0,
+                edge.1,
+                edge.2,
             );
-            checked += 1;
+        }
+        for row in &rows {
+            assert!(
+                edges.contains(row),
+                "the spec's row {} → {} : {} is no edge of TRANSITIONS",
+                row.0,
+                row.1,
+                row.2,
+            );
         }
         assert_eq!(
-            checked, TRANSITION_COUNT,
-            "every edge must have had its citation checked",
+            rows.len(),
+            TRANSITION_COUNT,
+            "the spec's table has one row per edge"
         );
     }
 

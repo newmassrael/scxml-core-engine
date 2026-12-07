@@ -34084,7 +34084,6 @@ fn buffer_pool_fsm_context(
             serde_json::json!({
                 "op_name": t.op_name,
                 "trigger": t.trigger,
-                "spec_line": t.spec_line,
                 "from_pascal": t.from.pascal_name(),
                 "to_pascal": t.to.pascal_name(),
                 "from_spec": t.from.spec_name(),
