@@ -2850,7 +2850,7 @@ fn encode_source(
                             varint_encode_block(&value, varint, l.lang).trim()
                         )
                     }
-                    BitSize::Tail | BitSize::LengthRef => {
+                    BitSize::Tail | BitSize::LengthRef { .. } => {
                         format!("    w.write_bytes({})\n", wire_bytes(field, &read(field)))
                     }
                     // A body: the buffer its length was measured over, or its

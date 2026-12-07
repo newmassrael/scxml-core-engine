@@ -294,7 +294,7 @@ fn streamed_fields(codec: &SizedCodec) -> Result<u64, Unbounded> {
         let site = format!("field '{}'", field.id);
         let bytes = match &field.bit_size {
             BitSize::Fixed { bits } => u64::from(bits.div_ceil(8)),
-            BitSize::Tail | BitSize::LengthRef => payload_bytes(field, &codec.model.fields)?,
+            BitSize::Tail | BitSize::LengthRef { .. } => payload_bytes(field, &codec.model.fields)?,
             BitSize::Vle { width_bits } => u64::from(vle_cap_bytes(*width_bits)),
             BitSize::QuicVarint { width_bits } => u64::from(quic_varint_cap_bytes(*width_bits)),
             BitSize::Repeat { .. } => {
@@ -404,7 +404,7 @@ fn always_writes(codec: &SizedCodec, field: &CodecField) -> bool {
             BitSize::Fixed { bits } => *bits > 0,
             BitSize::Vle { .. } | BitSize::QuicVarint { .. } => true,
             BitSize::Tail
-            | BitSize::LengthRef
+            | BitSize::LengthRef { .. }
             | BitSize::Repeat { .. }
             | BitSize::TlvChain { .. } => false,
             BitSize::Embed => !body_can_take_no_bytes(

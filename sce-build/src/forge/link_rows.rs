@@ -287,7 +287,7 @@ impl Views {
                     scalar => ValueType::Scalar(scalar.clone()),
                 }
             }
-            BitSize::Tail | BitSize::LengthRef => match &field.sce_type {
+            BitSize::Tail | BitSize::LengthRef { .. } => match &field.sce_type {
                 SceType::String => ValueType::Text {
                     max: bound(field.declared_bound())?,
                 },

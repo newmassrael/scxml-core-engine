@@ -11692,7 +11692,13 @@ fn extract_bounded_collection_element_field_sce_types(
         ForgeDocument::Codec(codec) => codec
             .fields
             .iter()
-            .map(|f| (f.id.clone(), f.sce_type.clone(), f.length_field.clone()))
+            .map(|f| {
+                (
+                    f.id.clone(),
+                    f.sce_type.clone(),
+                    f.length_field().map(str::to_string),
+                )
+            })
             .collect(),
         ForgeDocument::Procedure(proc) => proc
             .inputs

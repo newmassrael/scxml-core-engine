@@ -1000,7 +1000,8 @@ fn a_codec_renders_every_field_it_can_carry() {
         },
         endian: Some(Endian::Little),
         max_size: Some(64),
-        length_field: Some("len".to_string()),
+        // No `length-field`: the field a length is read from is part of a
+        // length-ref's size, which this chain's size is not.
         flags: vec![FlagDef {
             name: "more".to_string(),
             bit: 7,
@@ -1127,7 +1128,6 @@ codec env endian big input-length 32
 terminate entry-flag more
     endian little
     max-size 64
-    length-field len
     length-arith -2
     max-count 9
     repeat-body rb
@@ -1149,6 +1149,41 @@ terminate entry-flag more
 ";
 
     assert_eq!(render(&ForgeDocument::Codec(m)).unwrap(), expected);
+}
+
+/// The field a length-ref reads its length from is part of its size: a page
+/// that names it reads back to a length-ref carrying it, and a page that
+/// leaves the `length-field` line out is refused on the field's own line,
+/// as the document's parser refuses the attribute left out.
+#[test]
+fn a_length_ref_reads_back_only_with_the_field_its_length_is_read_from() {
+    let named = "codec env endian big
+  field len: uint8 at byte 0 size fixed 8
+  field payload: bytes at byte 1 size length-ref
+    length-field len
+";
+    let ForgeDocument::Codec(m) = unpseudo::parse(named).expect("the page reads back") else {
+        panic!("a codec page reads back as a codec");
+    };
+    match &m.fields[1].bit_size {
+        BitSize::LengthRef { length_field } => assert_eq!(length_field, "len"),
+        other => panic!("payload reads back as a length-ref, not {other:?}"),
+    }
+    assert_eq!(m.fields[1].length_field(), Some("len"));
+
+    let unnamed = "codec env endian big
+  field len: uint8 at byte 0 size fixed 8
+  field payload: bytes at byte 1 size length-ref
+";
+    let refused = unpseudo::parse(unnamed).expect_err("a length-ref names its length field");
+    assert_eq!(
+        refused.line, 3,
+        "the refusal names the field's line: {refused:?}"
+    );
+    assert!(
+        refused.why.contains("length-field"),
+        "the refusal names the clause left out: {refused:?}"
+    );
 }
 
 /// A chain identifier that leaves flags out of its field: the field on the
@@ -1201,7 +1236,6 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         },
         endian: None,
         max_size: None,
-        length_field: None,
         flags: Vec::new(),
         present_if: None,
         repeat_body_alias: None,

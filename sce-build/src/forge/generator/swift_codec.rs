@@ -348,10 +348,10 @@ fn field_unlowered(
     if f.is_varint() {
         return varint_field_unlowered(f);
     }
-    if matches!(f.bit_size, BitSize::Tail | BitSize::LengthRef) {
+    if matches!(f.bit_size, BitSize::Tail | BitSize::LengthRef { .. }) {
         return variable_field_unlowered(m, f);
     }
-    if f.is_variable_length() || f.length_field.is_some() {
+    if f.is_variable_length() {
         return what("a variable-length field");
     }
     // A number is an integer of a native width, or a value of an imported enum, which the wire
@@ -551,7 +551,7 @@ fn embed_unlowered(
 
 /// Whether `f` runs to the end of the frame or for the length an earlier field states.
 fn is_variable(f: &CodecField) -> bool {
-    matches!(f.bit_size, BitSize::Tail | BitSize::LengthRef)
+    matches!(f.bit_size, BitSize::Tail | BitSize::LengthRef { .. })
 }
 
 /// Whether the frame of `m` is read and written field by field.
@@ -659,10 +659,7 @@ fn variable_field_unlowered(m: &CodecModel, f: &CodecField) -> Option<String> {
             f.sce_type.as_attr()
         ));
     }
-    if matches!(f.bit_size, BitSize::LengthRef) {
-        let Some(name) = f.length_field.as_deref() else {
-            return what("a length-ref with no length field");
-        };
+    if let Some(name) = f.length_field() {
         // A length held in the bits of a flag is read from a carrier the frame has already
         // read, which validation holds to a flags carrier of an unsigned type that every frame
         // carries; only a length held in a field of its own has more to be held to.
@@ -1652,7 +1649,7 @@ pub(super) fn render(
                 // declares, made before the bytes are cut so a frame that says too many is
                 // refused and never waited on (docs/adr/0077 §2). A `tail` says its length by
                 // the bytes that are left.
-                let (carried, held) = match &f.length_field {
+                let (carried, held) = match f.length_field() {
                     Some(name) => (
                         carried_length_expr(m, name),
                         length_guard::carried_held(name, &m.fields, Language::Swift),
@@ -1687,7 +1684,7 @@ pub(super) fn render(
                     "variable": {
                         "kind": kind,
                         "text": text,
-                        "length_field": f.length_field.clone().unwrap_or_default(),
+                        "length_field": f.length_field().unwrap_or_default(),
                         "carried": carried,
                         "arith": f.length_arith.unwrap_or(0),
                         "guard": guard,

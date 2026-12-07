@@ -2772,8 +2772,11 @@ pub enum BitSize {
     Fixed { bits: u32 },
     /// Remaining bytes from byte offset to end of frame.
     Tail,
-    /// Size determined by another field's value (see CodecField::length_field).
-    LengthRef,
+    /// Size held by another field, the one `sce:length-field` names: a
+    /// sibling's id, or `<carrier>.<flag>`. The parser refuses a
+    /// `length-ref` field that names none, so every length-ref field has the
+    /// field its length is read from.
+    LengthRef { length_field: String },
     /// Variable-length encoded integer (RFC §synth-5-B Appendix B). The
     /// `width_bits` cap (16/32/64) names the value-type max width; the
     /// wire occupies at most `ceil((width_bits - 1) / 7)` bytes — the
@@ -2868,7 +2871,7 @@ impl BitSize {
         match self {
             Self::Fixed { bits } => bits.to_string(),
             Self::Tail => "tail".into(),
-            Self::LengthRef => "length-ref".into(),
+            Self::LengthRef { .. } => "length-ref".into(),
             Self::Vle { .. } => "vle".into(),
             Self::QuicVarint { .. } => "quic-varint".into(),
             Self::Repeat { .. } => "<sce:repeat>".into(),
@@ -3260,9 +3263,6 @@ pub struct CodecField {
     /// Maximum size for variable-length fields (tail, length-ref).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size: Option<u32>,
-    /// Referenced field ID for LengthRef bit size.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub length_field: Option<String>,
     /// Named bits — RFC §synth-5-B flags primitive. Empty for plain
     /// fields; populated when the field was authored as a `<sce:flags>`
     /// container with `<sce:flag name=... bit=N/>` children. Codegen
@@ -3389,7 +3389,7 @@ impl CodecField {
         matches!(
             self.bit_size,
             BitSize::Tail
-                | BitSize::LengthRef
+                | BitSize::LengthRef { .. }
                 | BitSize::Vle { .. }
                 | BitSize::QuicVarint { .. }
                 | BitSize::Repeat { .. }
@@ -3467,6 +3467,22 @@ impl CodecField {
         matches!(self.sce_type, SceType::String)
     }
 
+    /// The field that carries this field's length on the wire, as
+    /// `sce:length-field` names it: a sibling's id, or `<carrier>.<flag>`.
+    /// `Some` exactly for a `length-ref` field.
+    pub fn length_field(&self) -> Option<&str> {
+        match &self.bit_size {
+            BitSize::LengthRef { length_field } => Some(length_field.as_str()),
+            BitSize::Fixed { .. }
+            | BitSize::Tail
+            | BitSize::Vle { .. }
+            | BitSize::QuicVarint { .. }
+            | BitSize::Repeat { .. }
+            | BitSize::TlvChain { .. }
+            | BitSize::Embed => None,
+        }
+    }
+
     /// Fixed bit count, or None for variable-length.
     pub fn fixed_bits(&self) -> Option<u32> {
         match &self.bit_size {
@@ -3481,7 +3497,7 @@ impl CodecField {
     /// document states none. What storage is sized from (docs/adr/0077 §5).
     pub fn declared_bound(&self) -> Option<u64> {
         match &self.bit_size {
-            BitSize::Tail | BitSize::LengthRef => self.max_size.map(u64::from),
+            BitSize::Tail | BitSize::LengthRef { .. } => self.max_size.map(u64::from),
             BitSize::Repeat { .. } => self.max_count.map(u64::from),
             BitSize::TlvChain { max_depth, .. } => max_depth.map(u64::from),
             BitSize::Fixed { .. }
@@ -3546,7 +3562,10 @@ impl CodecField {
     pub fn takes_capacity(&self) -> bool {
         matches!(
             self.bit_size,
-            BitSize::Tail | BitSize::LengthRef | BitSize::Repeat { .. } | BitSize::TlvChain { .. }
+            BitSize::Tail
+                | BitSize::LengthRef { .. }
+                | BitSize::Repeat { .. }
+                | BitSize::TlvChain { .. }
         )
     }
 
@@ -3560,8 +3579,8 @@ impl CodecField {
     pub fn length_bound(&self, fields: &[CodecField]) -> Option<LengthBound> {
         let carried = |name: &str| LengthCarrier::resolve(name, fields);
         match &self.bit_size {
-            BitSize::LengthRef => {
-                let carrier = self.length_field.as_deref().and_then(carried);
+            BitSize::LengthRef { length_field } => {
+                let carrier = carried(length_field.as_str());
                 Some(LengthBound::of(
                     carrier,
                     self.length_arith.unwrap_or(0),
@@ -4524,7 +4543,7 @@ pub fn fields_lay_out_by_byte(fields: &[CodecField]) -> bool {
         // `tail` not-last is rejected upstream
         // (`validate_codec_tail_is_last`); the bound here keeps the
         // predicate self-contained.
-        BitSize::Tail | BitSize::LengthRef => i == last,
+        BitSize::Tail | BitSize::LengthRef { .. } => i == last,
         // VLE / repeat / TLV-chain / embed have no positional form at
         // all — they always stream.
         BitSize::Vle { .. }
@@ -4709,7 +4728,7 @@ impl CodecModel {
                 }
                 BitSize::Repeat { .. } | BitSize::TlvChain { .. } | BitSize::Embed => 0,
                 // A byte string held by no number of bytes has no largest frame.
-                BitSize::Tail | BitSize::LengthRef => {
+                BitSize::Tail | BitSize::LengthRef { .. } => {
                     f.storage_bytes(&self.fields).map_or(u64::MAX, u64::from)
                 }
                 BitSize::Fixed { .. } => 0,

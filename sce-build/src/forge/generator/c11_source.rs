@@ -763,7 +763,7 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                         ))
                     }
                     // Written whole from the view the source presents.
-                    BitSize::Tail | BitSize::LengthRef => {}
+                    BitSize::Tail | BitSize::LengthRef { .. } => {}
                     // A body or a list, which the elements above name.
                     BitSize::Embed | BitSize::Repeat { .. } | BitSize::TlvChain { .. } => {}
                 }
@@ -2418,7 +2418,7 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                     }
                     // Its length, where the frame carries one, a field of its
                     // own the program writes before it.
-                    BitSize::Tail | BitSize::LengthRef => body.push_str(&view_bytes(field)),
+                    BitSize::Tail | BitSize::LengthRef { .. } => body.push_str(&view_bytes(field)),
                     // A body, by its codec's encode over the source the value
                     // presents it as, alone or as a member of a group.
                     BitSize::Embed => {

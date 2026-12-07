@@ -1131,7 +1131,7 @@ pub(crate) fn unlowered_positional(
                 | BitSize::Vle { .. }
                 | BitSize::QuicVarint { .. }
                 | BitSize::Tail
-                | BitSize::LengthRef
+                | BitSize::LengthRef { .. }
                 | BitSize::Embed
         ) =>
         {
@@ -2908,7 +2908,7 @@ pub(super) fn context(
                 // A byte string or a text appends its bytes; a number, those of its carrier or its
                 // chain.
                 let append = |value: &str| {
-                    if matches!(f.bit_size, BitSize::Tail | BitSize::LengthRef) {
+                    if matches!(f.bit_size, BitSize::Tail | BitSize::LengthRef { .. }) {
                         format!("{value}.append(to: &frame)")
                     } else {
                         super::streamed_append(

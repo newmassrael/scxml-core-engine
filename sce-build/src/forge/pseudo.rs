@@ -4600,7 +4600,7 @@ fn bit_size_words(b: &BitSize) -> String {
     match b {
         BitSize::Fixed { bits } => format!("fixed {bits}"),
         BitSize::Tail => "tail".to_string(),
-        BitSize::LengthRef => "length-ref".to_string(),
+        BitSize::LengthRef { .. } => "length-ref".to_string(),
         BitSize::Vle { width_bits } => format!("vle {width_bits}"),
         BitSize::QuicVarint { width_bits } => format!("quic-varint {width_bits}"),
         BitSize::Repeat { count_ref } => match count_ref {
@@ -4983,7 +4983,7 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
         if let Some(n) = f.max_size {
             out.line(&format!("max-size {n}"));
         }
-        if let Some(v) = &f.length_field {
+        if let Some(v) = f.length_field() {
             out.line(&format!("length-field {}", text(v)));
         }
         if let Some(n) = f.length_arith {

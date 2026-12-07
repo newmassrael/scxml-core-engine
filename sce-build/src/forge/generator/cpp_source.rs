@@ -5124,7 +5124,7 @@ pub(super) fn render(
                         }
                     }
                     BitSize::Fixed { .. } => fixed_write(plan, field, &read(field)),
-                    BitSize::Tail | BitSize::LengthRef => bytes_write(field),
+                    BitSize::Tail | BitSize::LengthRef { .. } => bytes_write(field),
                     BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
                         let varint = Varint::of(&field.bit_size)
                             .filter(|varint| varint.supported())

@@ -1130,18 +1130,16 @@ pub fn classify_with(
             }
         }
         match &field.bit_size {
-            BitSize::LengthRef => {
-                if let Some(length) = &field.length_field {
-                    derive(
-                        ElementId::of_reference(length),
-                        Derivation::LengthOf {
-                            contents: vec![Measured {
-                                field: field.id.clone(),
-                                arith: field.length_arith.unwrap_or(0),
-                            }],
-                        },
-                    );
-                }
+            BitSize::LengthRef { length_field } => {
+                derive(
+                    ElementId::of_reference(length_field),
+                    Derivation::LengthOf {
+                        contents: vec![Measured {
+                            field: field.id.clone(),
+                            arith: field.length_arith.unwrap_or(0),
+                        }],
+                    },
+                );
             }
             BitSize::Repeat {
                 count_ref: CountRef::LengthField(count),

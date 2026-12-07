@@ -372,7 +372,7 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                         width_bits: 8 | 16 | 32 | 64,
                     }
                     | BitSize::Tail
-                    | BitSize::LengthRef => {}
+                    | BitSize::LengthRef { .. } => {}
                     BitSize::Vle { width_bits } | BitSize::QuicVarint { width_bits } => {
                         forms.push(format!(
                             "field '{}': a variable-length integer of {width_bits} bits",
@@ -408,7 +408,7 @@ fn value_forms(
         Value::Scalar(t) => forms.push(format!("field '{id}': a `{}` field", t.as_attr())),
         // Written whole, to the end of the frame or by its length.
         Value::Bytes(_) | Value::Text(_) => {
-            if !matches!(field.bit_size, BitSize::Tail | BitSize::LengthRef) {
+            if !matches!(field.bit_size, BitSize::Tail | BitSize::LengthRef { .. }) {
                 forms.push(format!(
                     "field '{id}': a byte string or a text of a fixed size"
                 ));
@@ -3946,7 +3946,7 @@ fn encode_source(
                         let value = l.codec_carrier_expr(&field.sce_type, &read(field));
                         format!("{}\n", varint_encode_block(&value, varint, l.lang))
                     }
-                    BitSize::Tail | BitSize::LengthRef => write_slice(&slice(field)),
+                    BitSize::Tail | BitSize::LengthRef { .. } => write_slice(&slice(field)),
                     // By the body's codec's own encode, into the same sink.
                     BitSize::Embed => {
                         let Value::Body { codec } = plan.value(field) else {

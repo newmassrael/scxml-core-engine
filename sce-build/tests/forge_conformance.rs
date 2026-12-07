@@ -17992,6 +17992,74 @@ fn forge_codec_length_arith_without_length_field_rejects() {
     );
 }
 
+/// A `length-ref` field reads its length from the field `sce:length-field`
+/// names, and the model holds that name inside the size: a length-ref field
+/// that names none is refused by the parser as a missing attribute, so no
+/// generator is handed a length with nowhere to read it from.
+#[test]
+fn forge_codec_length_ref_without_length_field_rejects() {
+    use sce_build::forge::error::{ForgeError, ValidationError};
+
+    let scxml = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="codec" name="x"><datamodel><sce:field id="a" sce:type="uint8" sce:byte="0" sce:bit-size="length-ref"/></datamodel></scxml>"#;
+    let err = match sce_build::compile_forge_with_imports(
+        scxml,
+        sce_build::DocumentLabel::symmetric("x"),
+        sce_build::generator::Language::Rust,
+        &resource_dir(),
+        &sce_build::ForgeCompileOptions::default(),
+    ) {
+        Ok(_) => panic!("a length-ref field that names no length field must reject"),
+        Err(e) => e,
+    };
+    assert!(
+        matches!(
+            err.error,
+            ForgeError::Validation(ref boxed)
+                if matches!(**boxed, ValidationError::MissingAttribute { ref attr, .. } if attr == "sce:length-field")
+        ),
+        "must surface as MissingAttribute of sce:length-field; got: {:?}",
+        err.error
+    );
+}
+
+/// `sce:length-field` names where a `length-ref` field's length is read
+/// from, and no other size reads one: beside a `tail` it would be read by
+/// nothing, so it is refused on the attribute rather than dropped.
+#[test]
+fn forge_codec_length_field_beside_another_size_rejects() {
+    use sce_build::forge::error::{ForgeError, ValidationError};
+
+    let scxml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="stray_length_field">
+  <datamodel>
+    <sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="1" sce:bit-size="tail"
+               sce:length-field="len" sce:max-size="16"/>
+  </datamodel>
+</scxml>"#;
+    let err = match sce_build::compile_forge_with_imports(
+        scxml,
+        sce_build::DocumentLabel::symmetric("stray_length_field"),
+        sce_build::generator::Language::Rust,
+        &resource_dir(),
+        &sce_build::ForgeCompileOptions::default(),
+    ) {
+        Ok(_) => panic!("a length field beside a tail must reject"),
+        Err(e) => e,
+    };
+    assert!(
+        matches!(
+            err.error,
+            ForgeError::Validation(ref boxed)
+                if matches!(**boxed, ValidationError::AttributeRuleViolated { ref attr, .. } if attr == "sce:length-field")
+        ),
+        "must surface as AttributeRuleViolated on sce:length-field; got: {:?}",
+        err.error
+    );
+}
+
 /// RFC §synth-5-B length-arith validation: arithmetic offset must be ±1.
 /// v1 grammar restricts the value (parser rejects 0 and `|x|>1`);
 /// widening defers to a reachable consumer.

@@ -37,7 +37,7 @@ impl BoundKind {
     pub fn of(field: &crate::forge::model::CodecField) -> Option<Self> {
         use crate::forge::model::BitSize;
         Some(match field.bit_size {
-            BitSize::Tail | BitSize::LengthRef => BoundKind::Length,
+            BitSize::Tail | BitSize::LengthRef { .. } => BoundKind::Length,
             BitSize::Repeat { .. } | BitSize::TlvChain { .. } => BoundKind::Count,
             BitSize::Fixed { .. }
             | BitSize::Vle { .. }

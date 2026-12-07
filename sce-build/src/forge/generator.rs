@@ -12826,7 +12826,7 @@ fn codec_scalar_type(l: &LangCtx, f: &CodecField, fields: &[CodecField]) -> Stri
         // wire shape, and its own branch names its type; only a field that
         // holds a length is a byte string or text.
         (crate::generator::Language::Rust, SceType::Bytes | SceType::String)
-            if matches!(f.bit_size, BitSize::Tail | BitSize::LengthRef) =>
+            if matches!(f.bit_size, BitSize::Tail | BitSize::LengthRef { .. }) =>
         {
             rust_borrowed_text_type(f, fields, "'a")
         }
@@ -16977,7 +16977,7 @@ fn render_codec(
                         obj.insert("max_size".into(), resolved.into());
                         let kind = match &f.bit_size {
                             BitSize::Tail => "tail",
-                            BitSize::LengthRef => "length-ref",
+                            BitSize::LengthRef { .. } => "length-ref",
                             BitSize::Fixed { .. }
                             | BitSize::Vle { .. }
                             | BitSize::QuicVarint { .. }
@@ -17035,15 +17035,14 @@ fn render_codec(
                                 );
                             }
                         }
-                        if matches!(f.bit_size, BitSize::LengthRef) {
+                        if let Some(lf) = f.length_field() {
                             // Where the field ends in the frame: the positional
                             // decode checks the frame is that long before it
                             // slices (see `length_ref_end`).
                             obj.insert(
                                 "length_ref_end".into(),
-                                length_ref_end(f, &m.fields, lang).into(),
+                                length_ref_end(f, lf, &m.fields, lang).into(),
                             );
-                            if let Some(lf) = &f.length_field {
                                 obj.insert("length_field".into(), l.codec_field_id(lf).into());
                                 // RFC §synth-5-B `sce:length-arith` + dotted-path `sce:length-field`:
                                 // positional-decode `_n` expression honoring
@@ -17125,7 +17124,6 @@ fn render_codec(
                                     }
                                 };
                                 obj.insert("length_n_expr_encode".into(), n_expr_encode.into());
-                            }
                         }
                     }
                 }
@@ -17845,7 +17843,10 @@ fn render_codec(
     let has_memcpy_fields = m.fields.iter().any(|f| {
         matches!(
             f.bit_size,
-            BitSize::Tail | BitSize::LengthRef | BitSize::Repeat { .. } | BitSize::TlvChain { .. }
+            BitSize::Tail
+                | BitSize::LengthRef { .. }
+                | BitSize::Repeat { .. }
+                | BitSize::TlvChain { .. }
         )
     });
     ctx.insert("has_memcpy_fields".into(), has_memcpy_fields.into());
@@ -25806,7 +25807,9 @@ fn present_if_streaming_decode_stmt(
             present_if_decode_fixed(l, field, fields, default_endian, *bits, derived, site)
         }
         BitSize::Tail => present_if_decode_tail(field, fields, lang, derived, site),
-        BitSize::LengthRef => present_if_decode_length_ref(field, fields, lang, derived, site),
+        BitSize::LengthRef { length_field } => {
+            present_if_decode_length_ref(field, length_field, fields, lang, derived, site)
+        }
         BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
             let varint = Varint::of(&field.bit_size).expect("a VLE or a QUIC integer is a varint");
             present_if_decode_varint(field, fields, lang, varint, derived, site)
@@ -26445,6 +26448,7 @@ fn present_if_decode_tail(
 ///   zenoh-pico Scout/Hello/Init `zid` packing.
 fn present_if_decode_length_ref(
     field: &CodecField,
+    len_field: &str,
     fields: &[CodecField],
     lang: crate::generator::Language,
     derived: &c11_source::Derived,
@@ -26453,10 +26457,6 @@ fn present_if_decode_length_ref(
     use crate::generator::Language;
     let id_owned = codec_field_decode_local(&field.id, lang);
     let id = id_owned.as_str();
-    let len_field = field
-        .length_field
-        .as_deref()
-        .expect("LengthRef bit_size requires sce:length-field attribute");
     let sibling_gated = sibling_field_gated(fields, len_field);
     let arith = field.length_arith.unwrap_or(0);
     // RFC §synth-5-B — `sce:type="string"` UTF-8 decode.
@@ -27309,8 +27309,8 @@ fn positional_bound_guard(
     let Some(guard) = Guard::of(field, fields) else {
         return String::new();
     };
-    let (value, held) = match (&field.bit_size, field.length_field.as_deref()) {
-        (BitSize::LengthRef, Some(name)) => {
+    let (value, held) = match field.length_field() {
+        Some(name) => {
             let (sibling, bits) = match dotted_length_field(name) {
                 Some((c, f)) => (c, Some(dotted_length_resolve(c, f, fields))),
                 None => (name, None),
@@ -27331,7 +27331,7 @@ fn positional_bound_guard(
             };
             (value, carried_held(name, fields, lang))
         }
-        _ => (
+        None => (
             format!("({frame_len} - {})", field.byte_offset),
             Held::HostInt,
         ),
@@ -27639,12 +27639,12 @@ fn c11_positional_bound_guard(
     let Some(guard) = Guard::of(field, fields) else {
         return String::new();
     };
-    let (value, held) = match (&field.bit_size, field.length_field.as_deref()) {
-        (BitSize::LengthRef, Some(name)) => (
+    let (value, held) = match field.length_field() {
+        Some(name) => (
             carried_length(name, fields, false, Language::C11, derived),
             carried_held(name, fields, Language::C11),
         ),
-        _ => ("_n".to_string(), Held::HostInt),
+        None => ("_n".to_string(), Held::HostInt),
     };
     let stmt = guard.stmt(Language::C11, &value, held, indent);
     stmt.strip_suffix(&format!("\n{indent}"))
@@ -27933,7 +27933,9 @@ fn present_if_streaming_encode_block(
     match &field.bit_size {
         BitSize::Fixed { bits } => present_if_encode_fixed(l, field, default_endian, *bits),
         BitSize::Tail => present_if_encode_tail(field, lang),
-        BitSize::LengthRef => present_if_encode_length_ref(field, fields, lang),
+        BitSize::LengthRef { length_field } => {
+            present_if_encode_length_ref(field, length_field, fields, lang)
+        }
         BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
             let varint = Varint::of(&field.bit_size).expect("a VLE or a QUIC integer is a varint");
             present_if_encode_varint(field, lang, varint)
@@ -28171,16 +28173,13 @@ fn present_if_encode_string_length_ref(
 /// value holds it until the backend prints the plan (docs/adr/0081 §3).
 fn present_if_encode_length_ref(
     field: &CodecField,
+    len_field: &str,
     fields: &[CodecField],
     lang: crate::generator::Language,
 ) -> String {
     use crate::generator::Language;
     let id_owned = codec_field_local_name(&field.id, lang);
     let id = id_owned.as_str();
-    let len_field = field
-        .length_field
-        .as_deref()
-        .expect("LengthRef bit_size requires sce:length-field attribute");
     // RFC §synth-5-B — `sce:type="string"` UTF-8 encode.
     // The parser ban on gated String is lifted, so the gated arm
     // ships for every backend (mirrors
@@ -30200,7 +30199,7 @@ fn generate_decode_expr(
             Language::C11 => String::new(),
             Language::Swift => no_swift_emitter("generate_decode_expr"),
         },
-        BitSize::LengthRef => {
+        BitSize::LengthRef { length_field } => {
             // Per-field let-binding emit: the sibling length-source is
             // already bound as a named local before this length-ref
             // field's let-binding runs (field declaration order is
@@ -30220,7 +30219,7 @@ fn generate_decode_expr(
             // dotted-path form `<carrier>.<flag>`, the carrier local
             // is shifted + masked to extract the multi-bit subfield
             // value. Plain bare-id form reads the sibling local as-is.
-            let end = length_ref_end(field, fields, lang);
+            let end = length_ref_end(field, length_field, fields, lang);
             match lang {
                 // C++, Go and Python read the slice as written, so the
                 // template guards the frame first (`length_ref_end` on the
@@ -30234,7 +30233,7 @@ fn generate_decode_expr(
                 // decode refuses a short frame with `NeedMoreBytes`.
                 Language::Rust => format!(
                     "cursor.settle({}.ok_or(CodecError::NeedMoreBytes))",
-                    rust_length_ref_slice(field, fields)
+                    rust_length_ref_slice(field, length_field, fields)
                 ),
                 Language::Go => format!("raw[{byte_off}:{end}]"),
                 Language::Python => format!("raw[{byte_off}:{end}]"),
@@ -30279,6 +30278,7 @@ fn generate_decode_expr(
 /// Swift has no emitter: the three get nothing.
 fn length_ref_end(
     field: &CodecField,
+    length_field: &str,
     fields: &[CodecField],
     lang: crate::generator::Language,
 ) -> String {
@@ -30296,15 +30296,12 @@ fn length_ref_end(
     // dotted-path form `<carrier>.<flag>`, the carrier local is shifted +
     // masked to extract the multi-bit subfield value. Plain bare-id form reads
     // the sibling local as-is.
-    let (sibling_id, shift_opt, mask_opt) = match field.length_field.as_deref() {
-        Some(s) => match dotted_length_field(s) {
-            Some((c, f)) => {
-                let (shift, mask) = dotted_length_resolve(c, f, fields);
-                (c, Some(shift), Some(mask))
-            }
-            None => (s, None, None),
-        },
-        None => unreachable!("LengthRef bit_size requires sce:length-field attribute"),
+    let (sibling_id, shift_opt, mask_opt) = match dotted_length_field(length_field) {
+        Some((c, f)) => {
+            let (shift, mask) = dotted_length_resolve(c, f, fields);
+            (c, Some(shift), Some(mask))
+        }
+        None => (length_field, None, None),
     };
     let sibling_local = codec_field_decode_local(sibling_id, lang);
     let bits = shift_opt.zip(mask_opt);
@@ -30360,12 +30357,8 @@ fn length_ref_end(
 /// no slice. Where the bound does not prove the length fits the host's (a 32-
 /// or 64-bit length with no bound that small), it is narrowed by a checked
 /// conversion, so a 32-bit host does not read a length past it as its low bits.
-fn rust_length_ref_slice(field: &CodecField, fields: &[CodecField]) -> String {
+fn rust_length_ref_slice(field: &CodecField, name: &str, fields: &[CodecField]) -> String {
     let byte_off = field.byte_offset;
-    let name = field
-        .length_field
-        .as_deref()
-        .expect("LengthRef bit_size requires sce:length-field attribute");
     let carried = match dotted_length_field(name) {
         Some((c, f)) => {
             let (shift, mask) = dotted_length_resolve(c, f, fields);
@@ -43065,7 +43058,7 @@ fn c11_gated_list_member(body_type: &str, max: u32) -> String {
 /// codec's field list.
 fn c11_over_bound_condition(id: &str, field: &CodecField, fields: &[CodecField]) -> Option<String> {
     let bound = match &field.bit_size {
-        BitSize::Tail | BitSize::LengthRef => c11_held_bytes(field, fields),
+        BitSize::Tail | BitSize::LengthRef { .. } => c11_held_bytes(field, fields),
         BitSize::Repeat { .. } | BitSize::TlvChain { .. } => c11_held_entries(field, fields),
         BitSize::Fixed { .. }
         | BitSize::Vle { .. }

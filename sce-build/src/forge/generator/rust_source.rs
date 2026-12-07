@@ -7544,7 +7544,7 @@ impl<'a> Plan<'a> {
                     }
                 }
             }
-            BitSize::Tail | BitSize::LengthRef => {
+            BitSize::Tail | BitSize::LengthRef { .. } => {
                 body.extend(self.bytes_write(field, &value));
             }
             BitSize::Vle { width_bits } => {

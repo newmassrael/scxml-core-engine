@@ -401,7 +401,7 @@ fn number_bound(m: &CodecModel, by: &Derivation) -> Option<u64> {
 /// no length.
 pub fn byte_bound(field: &CodecField, fields: &[CodecField]) -> Option<LengthBound> {
     if !matches!(field.sce_type, SceType::Bytes | SceType::String)
-        || !matches!(field.bit_size, BitSize::Tail | BitSize::LengthRef)
+        || !matches!(field.bit_size, BitSize::Tail | BitSize::LengthRef { .. })
     {
         return None;
     }

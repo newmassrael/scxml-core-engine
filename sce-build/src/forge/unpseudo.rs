@@ -2596,7 +2596,12 @@ fn parse_bit_size(w: &[&str], line: usize) -> Result<BitSize, ParseError> {
             bits: w.get(1).and_then(|v| v.parse().ok()).unwrap_or(0),
         },
         Some("tail") => BitSize::Tail,
-        Some("length-ref") => BitSize::LengthRef,
+        // The field a length-ref reads its length from is the `length-field`
+        // clause line under it, which fills this in; a field that writes none
+        // is refused once its clauses are read.
+        Some("length-ref") => BitSize::LengthRef {
+            length_field: String::new(),
+        },
         Some("embed") => BitSize::Embed,
         Some("vle") => BitSize::Vle {
             width_bits: w.get(1).and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -3244,7 +3249,6 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
         bit_size: parse_bit_size(&w[size_at + 1..], line.number)?,
         endian: None,
         max_size: None,
-        length_field: None,
         flags: Vec::new(),
         present_if: None,
         repeat_body_alias: None,
@@ -3264,7 +3268,15 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
         match kw.first().copied() {
             Some("endian") => f.endian = Some(endian_of(kw[1], k.number)?),
             Some("max-size") => f.max_size = kw.get(1).and_then(|v| v.parse().ok()),
-            Some("length-field") => f.length_field = Some(undo(tail(1), k.number)?),
+            Some("length-field") => {
+                let BitSize::LengthRef { length_field } = &mut f.bit_size else {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: "`length-field` belongs to a length-ref field".to_string(),
+                    });
+                };
+                *length_field = undo(tail(1), k.number)?;
+            }
             Some("length-arith") => f.length_arith = kw.get(1).and_then(|v| v.parse().ok()),
             Some("max-count") => f.max_count = kw.get(1).and_then(|v| v.parse().ok()),
             Some("repeat-body") => f.repeat_body_alias = Some(undo(tail(1), k.number)?),
@@ -3467,6 +3479,13 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                 })
             }
         }
+    }
+    if matches!(&f.bit_size, BitSize::LengthRef { length_field } if length_field.is_empty()) {
+        return Err(ParseError {
+            line: line.number,
+            why: "a length-ref field names the field its length is read from: `length-field <id>`"
+                .to_string(),
+        });
     }
     Ok(f)
 }

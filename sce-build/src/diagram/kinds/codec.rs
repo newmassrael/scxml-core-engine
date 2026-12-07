@@ -320,10 +320,11 @@ fn legend(m: &CodecModel, lexicon: &Lexicon) -> Result<Vec<(String, String)>, Re
                     parts.push(say(lexicon, order)?.to_string());
                 }
             }
-            BitSize::LengthRef => {
-                if let Some(field) = &f.length_field {
-                    parts.push(format!("{} {field}", say(lexicon, Phrase::LengthIn)?));
-                }
+            BitSize::LengthRef { length_field } => {
+                parts.push(format!(
+                    "{} {length_field}",
+                    say(lexicon, Phrase::LengthIn)?
+                ));
                 if let Some(max) = f.max_size {
                     parts.push(format!(
                         "{} {max} {}",
@@ -633,7 +634,6 @@ mod tests {
         f.byte_offset = byte;
         f.bit_offset = bit_offset;
         f.bit_size = BitSize::Fixed { bits };
-        f.length_field = None;
         f.max_size = None;
         f
     }

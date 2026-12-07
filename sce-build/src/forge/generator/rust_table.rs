@@ -905,7 +905,7 @@ fn read_of(
                 None,
             ))
         }
-        BitSize::LengthRef | BitSize::Tail => {
+        BitSize::LengthRef { .. } | BitSize::Tail => {
             let text = match f.sce_type {
                 SceType::String => true,
                 SceType::Bytes => false,
@@ -916,19 +916,17 @@ fn read_of(
                     ))
                 }
             };
-            let counted = if matches!(f.bit_size, BitSize::Tail) {
-                if m.fields.last().map(|last| last.id.as_str()) != Some(f.id.as_str()) {
-                    return no(format!(
-                        "the field `{}` takes the frame's rest before another field",
-                        f.id
-                    ));
+            let counted = match f.length_field() {
+                Some(reference) => Some(Counted::of(m, reference)?),
+                None => {
+                    if m.fields.last().map(|last| last.id.as_str()) != Some(f.id.as_str()) {
+                        return no(format!(
+                            "the field `{}` takes the frame's rest before another field",
+                            f.id
+                        ));
+                    }
+                    None
                 }
-                None
-            } else {
-                let Some(reference) = &f.length_field else {
-                    return no(format!("the field `{}` names no length", f.id));
-                };
-                Some(Counted::of(m, reference)?)
             };
             if f.length_arith
                 .is_some_and(|arith| i8::try_from(arith).is_err())

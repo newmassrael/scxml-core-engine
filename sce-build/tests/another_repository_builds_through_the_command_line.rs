@@ -181,6 +181,62 @@ fn validate_reads_each_document_and_writes_nothing() {
     );
 }
 
+/// A codec whose `length-ref` field names no `sce:length-field` is refused
+/// by the parser, so `validate`, `check` and `generate` each refuse it with
+/// the one record, and none of them reaches a generator that would have no
+/// field to read the length from.
+#[test]
+fn a_length_ref_that_names_no_length_field_is_refused_alike_by_every_command() {
+    const NO_LENGTH_FIELD: &str = "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
+         xmlns:sce=\"http://sce.dev/ext\" sce:kind=\"codec\" name=\"x\"><datamodel>\
+         <sce:field id=\"a\" sce:type=\"uint8\" sce:byte=\"0\" sce:bit-size=\"length-ref\"/>\
+         </datamodel></scxml>";
+    let scratch = Scratch::new("length-ref-without-field");
+    let codec = scratch.path().join("x.scxml");
+    fs::write(&codec, NO_LENGTH_FIELD).expect("write the codec");
+    let out = scratch.path().join("out");
+    let codec = codec.display().to_string();
+    let out = out.display().to_string();
+    let record = |args: &[&str]| -> (String, String) {
+        let output = run(args);
+        assert!(
+            !output.status.success(),
+            "{args:?} took the codec: {}",
+            stderr(&output)
+        );
+        assert_ne!(
+            output.status.code(),
+            Some(101),
+            "{args:?} panicked: {}",
+            stderr(&output)
+        );
+        let first = stderr(&output)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|record| record["code"].is_string())
+            .unwrap_or_else(|| panic!("{args:?} wrote no record: {}", stderr(&output)));
+        (
+            first["code"].as_str().unwrap_or_default().to_string(),
+            first["message"].as_str().unwrap_or_default().to_string(),
+        )
+    };
+    let validated = record(&["validate", codec.as_str()]);
+    assert_eq!(validated.0, "validation/missing-attribute", "{validated:?}");
+    assert!(validated.1.contains("sce:length-field"), "{validated:?}");
+    assert_eq!(record(&["check", "-l", "rust", codec.as_str()]), validated);
+    assert_eq!(
+        record(&[
+            "generate",
+            codec.as_str(),
+            "-l",
+            "rust",
+            "--output-dir",
+            out.as_str()
+        ]),
+        validated
+    );
+}
+
 /// The include form plans the module form's files less the ones a module
 /// tree holds for a crate's own sources (a `mod.rs`, a unit's tests), and a
 /// declaration beside each unit; the declaration of a machine names its file

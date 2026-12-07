@@ -9046,88 +9046,20 @@ pub fn parse_codec_field_from_node(
 
     let bit_offset = sce_attr(node, "bit-offset").and_then(|s| parse_int(&s));
 
-    let bit_size = {
-        let bs = sce_attr(node, "bit-size").ok_or_else(|| {
-            located(
-                node,
-                doc_name,
-                ValidationError::MissingAttribute {
-                    element: format!("Codec field '{id}'"),
-                    attr: "sce:bit-size".into(),
-                },
-            )
-        })?;
-        match bs.as_str() {
-            "tail" => BitSize::Tail,
-            "length-ref" => BitSize::LengthRef,
-            "vle" => {
-                // VLE bit-size pairs with the value type to derive the
-                // continuation-chain cap (RFC §synth-5-B Appendix B). Only
-                // unsigned ints are valid carriers; item B1 ships u16/u32/u64.
-                let width_bits = match sce_type {
-                    SceType::Uint16 => 16,
-                    SceType::Uint32 => 32,
-                    SceType::Uint64 => 64,
-                    _ => {
-                        return Err(located(
-                            node,
-                            doc_name,
-                            ValidationError::AttributeRuleViolated {
-                                element: format!("field '{id}'"),
-                                attr: "sce:bit-size".into(),
-                                value: "vle".into(),
-                                rule: "vle requires sce:type ∈ {uint16, uint32, uint64}".into(),
-                            },
-                        ));
-                    }
-                };
-                BitSize::Vle { width_bits }
-            }
-            "quic-varint" => {
-                // A QUIC variable-length integer (RFC 9000 §16) is held in an
-                // unsigned type, whose width bounds the value a decode accepts
-                // (docs/adr/0198); a type of another kind is refused as `vle`
-                // refuses one.
-                let width_bits = match sce_type {
-                    SceType::Uint8 => 8,
-                    SceType::Uint16 => 16,
-                    SceType::Uint32 => 32,
-                    SceType::Uint64 => 64,
-                    _ => {
-                        return Err(located(
-                            node,
-                            doc_name,
-                            ValidationError::AttributeRuleViolated {
-                                element: format!("field '{id}'"),
-                                attr: "sce:bit-size".into(),
-                                value: "quic-varint".into(),
-                                rule: "quic-varint requires sce:type ∈ {uint8, uint16, uint32, uint64}"
-                                    .into(),
-                            },
-                        ));
-                    }
-                };
-                BitSize::QuicVarint { width_bits }
-            }
-            _ => {
-                let n = parse_int(&bs).ok_or_else(|| {
-                    located(
-                        node,
-                        doc_name,
-                        ValidationError::NumericParse {
-                            element: format!("field '{id}'"),
-                            attr: "sce:bit-size".into(),
-                            value: bs.clone(),
-                            detail:
-                                "expected integer, 'tail', 'length-ref', 'vle', or 'quic-varint'"
-                                    .into(),
-                        },
-                    )
-                })?;
-                BitSize::Fixed { bits: n }
-            }
-        }
-    };
+    let bs = sce_attr(node, "bit-size").ok_or_else(|| {
+        located(
+            node,
+            doc_name,
+            ValidationError::MissingAttribute {
+                element: format!("Codec field '{id}'"),
+                attr: "sce:bit-size".into(),
+            },
+        )
+    })?;
+    // The size itself is read once the attributes that adjust a length are
+    // judged, since a `length-ref` size holds the field its length is read
+    // from.
+    let length_ref = bs == "length-ref";
 
     let endian = sce_attr(node, "endian").and_then(|s| Endian::from_attr(&s));
     // A variable-length field's bound is the protocol's, stated where the
@@ -9182,7 +9114,7 @@ pub fn parse_codec_field_from_node(
                     },
                 ));
             }
-            if !matches!(bit_size, BitSize::LengthRef) {
+            if !length_ref {
                 return Err(located(
                     node,
                     doc_name,
@@ -9198,6 +9130,108 @@ pub fn parse_codec_field_from_node(
                 ));
             }
             Some(n)
+        }
+    };
+
+    // A `length-ref` field's size is the field `sce:length-field` names, and
+    // no other size names one: the model holds the name inside the size, so a
+    // length-ref field that names none is refused here, by `validate`,
+    // `check` and `generate` alike, and a name beside any other size, which
+    // would be read by nothing, is refused too.
+    if let (Some(raw), false) = (&length_field, length_ref) {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("Codec field '{id}'"),
+                attr: "sce:length-field".into(),
+                value: raw.clone(),
+                rule: format!(
+                    "sce:length-field names the field a sce:bit-size=\"length-ref\" field \
+                     reads its length from; a field of sce:bit-size=\"{bs}\" reads its size \
+                     from no other field"
+                ),
+            },
+        ));
+    }
+    let bit_size = match bs.as_str() {
+        "tail" => BitSize::Tail,
+        "length-ref" => BitSize::LengthRef {
+            length_field: length_field.ok_or_else(|| {
+                located(
+                    node,
+                    doc_name,
+                    ValidationError::MissingAttribute {
+                        element: format!("Codec field '{id}'"),
+                        attr: "sce:length-field".into(),
+                    },
+                )
+            })?,
+        },
+        "vle" => {
+            // VLE bit-size pairs with the value type to derive the
+            // continuation-chain cap (RFC §synth-5-B Appendix B). Only
+            // unsigned ints are valid carriers; item B1 ships u16/u32/u64.
+            let width_bits = match sce_type {
+                SceType::Uint16 => 16,
+                SceType::Uint32 => 32,
+                SceType::Uint64 => 64,
+                _ => {
+                    return Err(located(
+                        node,
+                        doc_name,
+                        ValidationError::AttributeRuleViolated {
+                            element: format!("field '{id}'"),
+                            attr: "sce:bit-size".into(),
+                            value: "vle".into(),
+                            rule: "vle requires sce:type ∈ {uint16, uint32, uint64}".into(),
+                        },
+                    ));
+                }
+            };
+            BitSize::Vle { width_bits }
+        }
+        "quic-varint" => {
+            // A QUIC variable-length integer (RFC 9000 §16) is held in an
+            // unsigned type, whose width bounds the value a decode accepts
+            // (docs/adr/0198); a type of another kind is refused as `vle`
+            // refuses one.
+            let width_bits = match sce_type {
+                SceType::Uint8 => 8,
+                SceType::Uint16 => 16,
+                SceType::Uint32 => 32,
+                SceType::Uint64 => 64,
+                _ => {
+                    return Err(located(
+                        node,
+                        doc_name,
+                        ValidationError::AttributeRuleViolated {
+                            element: format!("field '{id}'"),
+                            attr: "sce:bit-size".into(),
+                            value: "quic-varint".into(),
+                            rule: "quic-varint requires sce:type ∈ {uint8, uint16, uint32, uint64}"
+                                .into(),
+                        },
+                    ));
+                }
+            };
+            BitSize::QuicVarint { width_bits }
+        }
+        _ => {
+            let n = parse_int(&bs).ok_or_else(|| {
+                located(
+                    node,
+                    doc_name,
+                    ValidationError::NumericParse {
+                        element: format!("field '{id}'"),
+                        attr: "sce:bit-size".into(),
+                        value: bs.clone(),
+                        detail: "expected integer, 'tail', 'length-ref', 'vle', or 'quic-varint'"
+                            .into(),
+                    },
+                )
+            })?;
+            BitSize::Fixed { bits: n }
         }
     };
 
@@ -9268,7 +9302,7 @@ pub fn parse_codec_field_from_node(
     // 5243) already cover the gated-String emit path and dispatch
     // automatically via `field.is_string()`. Mirror zenoh-pico
     // `_z_string_encode/decode` (codec.c:324-343).
-    if matches!(sce_type, SceType::String) && !matches!(bit_size, BitSize::LengthRef) {
+    if matches!(sce_type, SceType::String) && !matches!(bit_size, BitSize::LengthRef { .. }) {
         return Err(located(
             node,
             doc_name,
@@ -9300,7 +9334,6 @@ pub fn parse_codec_field_from_node(
         bit_size,
         endian,
         max_size,
-        length_field,
         flags: Vec::new(),
         present_if,
         // RFC §synth-5-B B2/B3: `<sce:field>` carriers never hold a body
@@ -9942,7 +9975,6 @@ fn parse_codec_repeat_from_node(
         bit_size: BitSize::Repeat { count_ref },
         endian: None,
         max_size: None,
-        length_field: None,
         flags: Vec::new(),
         present_if,
         repeat_body_alias: Some(body_alias),
@@ -10486,7 +10518,6 @@ fn parse_codec_tlv_chain_from_node(
         },
         endian: None,
         max_size: None,
-        length_field: None,
         flags: Vec::new(),
         present_if,
         repeat_body_alias: None,
@@ -10620,7 +10651,6 @@ fn parse_codec_embed_from_node(
         bit_size: BitSize::Embed,
         endian: None,
         max_size: None,
-        length_field: None,
         flags: Vec::new(),
         present_if,
         repeat_body_alias: None,
@@ -10892,7 +10922,7 @@ fn validate_codec_length_field_refs(
     use std::collections::BTreeMap;
     let mut by_id_so_far: BTreeMap<&str, &CodecField> = BTreeMap::new();
     for field in fields {
-        if let Some(raw) = field.length_field.as_deref() {
+        if let Some(raw) = field.length_field() {
             let invalid = |rule: String| {
                 located(
                     &field_element(datamodel, &field.id),
@@ -10995,7 +11025,7 @@ fn validate_codec_length_field_refs(
                     other => {
                         let kind = match other {
                             BitSize::Tail => "tail",
-                            BitSize::LengthRef => "length-ref",
+                            BitSize::LengthRef { .. } => "length-ref",
                             BitSize::Repeat { .. } => "repeat",
                             BitSize::TlvChain { .. } => "tlv-chain",
                             BitSize::Embed => "embed",
@@ -11269,7 +11299,7 @@ fn validate_codec_length_present_if_co_gating(
     datamodel: &roxmltree::Node,
 ) -> Result<(), Located<ForgeError>> {
     for field in fields {
-        let Some(target) = field.length_field.as_deref().map(str::trim) else {
+        let Some(target) = field.length_field().map(str::trim) else {
             continue;
         };
         if target.contains('.') {
@@ -11400,7 +11430,7 @@ fn validate_codec_dma_alignment(
             if !matches!(prev.bit_size, BitSize::Fixed { .. }) {
                 let kind = match &prev.bit_size {
                     BitSize::Tail => "tail",
-                    BitSize::LengthRef => "length-ref",
+                    BitSize::LengthRef { .. } => "length-ref",
                     BitSize::Vle { .. } => "vle",
                     BitSize::QuicVarint { .. } => "quic-varint",
                     BitSize::Repeat { .. } => "repeat",

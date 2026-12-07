@@ -266,7 +266,7 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                         width_bits: 8 | 16 | 32 | 64,
                     }
                     | BitSize::Tail
-                    | BitSize::LengthRef => {}
+                    | BitSize::LengthRef { .. } => {}
                     BitSize::Vle { width_bits } | BitSize::QuicVarint { width_bits } => {
                         forms.push(format!(
                             "field '{}': a variable-length integer of {width_bits} bits",
@@ -2567,7 +2567,7 @@ fn encode_source(
                             l.codec_carrier_expr(&field.sce_type, &read(field))
                         ))
                     }
-                    BitSize::Tail | BitSize::LengthRef => written(&format!(
+                    BitSize::Tail | BitSize::LengthRef { .. } => written(&format!(
                         "{sink}.writeBytes({})",
                         wire_bytes(&read(field), is_text(field))
                     )),
