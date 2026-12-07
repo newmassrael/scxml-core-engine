@@ -26,6 +26,13 @@
 # tests/install_tree_consumer builds a generated machine from an installed SCE
 # this way.
 #
+# What the generated C11 compiles against: the C runtimes, each an exported
+# target of its own (SCE::forge_runtime_c, SCE::seam_runtime_c), which
+# sce_add_forge links for LANGUAGE c11 and which a C project finds with
+# find_package(SCE COMPONENTS seam_runtime_c). Their headers are installed
+# apart from the C++ runtime's, whose names they share, and a target links one
+# forge runtime or the other.
+#
 # Every function below declares its generation through
 # `sce_codegen_generation` (SCECodegenPlan.cmake, installed beside this file),
 # the one declaration the SCE tree's own builds use: the files a generation
