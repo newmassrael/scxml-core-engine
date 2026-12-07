@@ -97,15 +97,17 @@ fn refusal(text: &str, extra: &[(&str, &str)]) -> ForgeError {
     }
 }
 
-/// The document importing a copy of the committed link, edited by `edit`, as
-/// `edited.scxml`, refused.
+/// The document importing a copy of the committed link, edited by `edit`,
+/// refused. The copy is written in the committed link's place: a document is
+/// named by its file, so the link keeps its name, and a refusal names it as
+/// it names the committed one.
 fn refusal_of_link(edit: impl Fn(&str) -> String) -> ForgeError {
     let committed = session_link();
     let edited = edit(&committed);
     assert_ne!(edited, committed, "the copy is edited");
     refusal(
-        &document("edited.scxml", "", ""),
-        &[("edited.scxml", &edited)],
+        &document("link_events_session.scxml", "", ""),
+        &[("link_events_session.scxml", &edited)],
     )
 }
 
@@ -411,18 +413,29 @@ fn templates() -> PathBuf {
 }
 
 /// The two lanes that keep a machine's link table write the machine whose
-/// events carry the record views of the rows of its link.
+/// events carry the record views of the rows of its link. The Rust machine
+/// reads its own lane's templates, and the C11 machine the tree of every
+/// lane's. A row's event has no inject seam: the link that receives the frame
+/// raises it.
 #[test]
 fn the_lanes_that_keep_the_table_write_a_machine_that_receives_rows() {
     let mut m = sessions();
     sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
         .expect("nothing of the host's own is declared");
-    let templates = templates();
-    if let Err(refused) = sce_build::generator::generate(&m, &templates, false) {
-        panic!("the Rust machine is written: {refused:?}");
+    let rust = sce_build::generator::generate(
+        &m,
+        &sce_build::find_template_dir_for(sce_build::generator::Language::Rust),
+        false,
+    )
+    .unwrap_or_else(|refused| panic!("the Rust machine is written: {refused:?}"));
+    for event in ["session_greeting", "session_item", "session_frame"] {
+        assert!(
+            !rust.contains(&format!("fn raise_{event}(")),
+            "no inject seam raises {event}"
+        );
     }
     if let Err(refused) =
-        sce_build::generator::generate_c11(&m, &templates, "link_events_sessions", None)
+        sce_build::generator::generate_c11(&m, &templates(), "link_events_sessions", None)
     {
         panic!("the C11 machine is written: {refused:?}");
     }
