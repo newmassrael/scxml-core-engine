@@ -86,6 +86,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use regex::Regex;
 use serde::Deserialize;
@@ -2307,7 +2308,10 @@ impl Judge<'_> {
         let harnesses = prover.harnesses();
 
         outcome.runs += 1;
+        let step = format!("{label}: the body read against the rule");
+        let at = started(report, &step);
         let (read, messages) = prover.read(source, None)?;
+        ended(report, &step, at);
         let harness = match read {
             Read::Unbuilt(messages) => {
                 let kept = self.keep(implementation, 0, &messages)?;
@@ -2368,7 +2372,10 @@ impl Judge<'_> {
             }
             (report.out)(&format!("ok   {label}: covered (cached)"));
         } else {
+            let step = format!("{label}: the proof of the body by {}", checker.name);
+            let at = started(report, &step);
             let (proved, output) = prover.prove()?;
+            ended(report, &step, at);
             let kept = self.keep(implementation, 0, &format!("{messages}\n{output}"))?;
             let judged = match &proved {
                 Some(proved) => verdicts(proved, harnesses, checker),
@@ -2407,125 +2414,134 @@ impl Judge<'_> {
                 }
             }
         }
+        let step = format!("{label}: the specification of the body");
+        let at = started(report, &step);
         prover.specify(source, outcome, report)?;
+        ended(report, &step, at);
 
         for (n, mutant) in implementation.mutants.iter().enumerate() {
             outcome.runs += 1;
             let run = n + 1;
             let what = format!("{label}: refused: {}", mutant.breaks);
-            // A mutant made `in` the seam's document changes the frame the
-            // body is proved against, and leaves the body as the tree holds it.
-            let (text, seam) = match &mutant.within {
-                None => (source.replacen(&mutant.from, &mutant.to, 1), None),
-                Some(_) => {
-                    let path = self.root.join(&implementation.seam);
-                    match std::fs::read_to_string(&path) {
-                        Ok(held) => (
-                            source.to_string(),
-                            Some(held.replacen(&mutant.from, &mutant.to, 1)),
-                        ),
-                        Err(e) => {
-                            outcome.refuse(
-                                report,
-                                format!(
-                                    "{label}: mutant \"{}\": cannot read {}: {e}",
-                                    mutant.breaks,
-                                    path.display()
-                                ),
-                            );
-                            continue;
+            let step = format!("{label}: mutant \"{}\"", mutant.breaks);
+            let at = started(report, &step);
+            'mutant: {
+                // A mutant made `in` the seam's document changes the frame the
+                // body is proved against, and leaves the body as the tree holds it.
+                let (text, seam) = match &mutant.within {
+                    None => (source.replacen(&mutant.from, &mutant.to, 1), None),
+                    Some(_) => {
+                        let path = self.root.join(&implementation.seam);
+                        match std::fs::read_to_string(&path) {
+                            Ok(held) => (
+                                source.to_string(),
+                                Some(held.replacen(&mutant.from, &mutant.to, 1)),
+                            ),
+                            Err(e) => {
+                                outcome.refuse(
+                                    report,
+                                    format!(
+                                        "{label}: mutant \"{}\": cannot read {}: {e}",
+                                        mutant.breaks,
+                                        path.display()
+                                    ),
+                                );
+                                break 'mutant;
+                            }
                         }
                     }
-                }
-            };
-            let (read, messages) = prover.read(&text, seam.as_deref())?;
-            let unbuilt = |kept: PathBuf| {
-                format!(
+                };
+                let (read, messages) = prover.read(&text, seam.as_deref())?;
+                let unbuilt = |kept: PathBuf| {
+                    format!(
                     "{label}: mutant \"{}\": does not build, so it shows nothing (the whole output: {})",
                     mutant.breaks,
                     kept.display()
                 )
-            };
-            let (by, admitted) = match read {
-                Read::Unbuilt(messages) => {
-                    let kept = self.keep(implementation, run, &messages)?;
-                    outcome.refuse(report, unbuilt(kept));
-                    continue;
-                }
-                Read::Refused(refusals) => (
-                    Some(format!(
-                        "by the rule: {}",
-                        refusals.first().map_or("", String::as_str)
-                    )),
-                    false,
-                ),
-                Read::Admitted(Err(why)) => {
-                    outcome.refuse(
-                        report,
-                        format!(
-                            "{label}: mutant \"{}\": its harness cannot be written: {why}",
-                            mutant.breaks
-                        ),
-                    );
-                    continue;
-                }
-                Read::Admitted(Ok(_)) => {
-                    let (proved, output) = prover.prove()?;
-                    let kept = self.keep(implementation, run, &format!("{messages}\n{output}"))?;
-                    let Some(proved) = proved else {
+                };
+                let (by, admitted) = match read {
+                    Read::Unbuilt(messages) => {
+                        let kept = self.keep(implementation, run, &messages)?;
                         outcome.refuse(report, unbuilt(kept));
-                        continue;
-                    };
-                    (
-                        verdicts(&proved, harnesses, checker).into_iter().find_map(
-                            |(verdict, why)| why.map(|why| format!("by {verdict}: {why}")),
-                        ),
-                        true,
-                    )
+                        break 'mutant;
+                    }
+                    Read::Refused(refusals) => (
+                        Some(format!(
+                            "by the rule: {}",
+                            refusals.first().map_or("", String::as_str)
+                        )),
+                        false,
+                    ),
+                    Read::Admitted(Err(why)) => {
+                        outcome.refuse(
+                            report,
+                            format!(
+                                "{label}: mutant \"{}\": its harness cannot be written: {why}",
+                                mutant.breaks
+                            ),
+                        );
+                        break 'mutant;
+                    }
+                    Read::Admitted(Ok(_)) => {
+                        let (proved, output) = prover.prove()?;
+                        let kept =
+                            self.keep(implementation, run, &format!("{messages}\n{output}"))?;
+                        let Some(proved) = proved else {
+                            outcome.refuse(report, unbuilt(kept));
+                            break 'mutant;
+                        };
+                        (
+                            verdicts(&proved, harnesses, checker).into_iter().find_map(
+                                |(verdict, why)| why.map(|why| format!("by {verdict}: {why}")),
+                            ),
+                            true,
+                        )
+                    }
+                };
+                // A mutant the rule admits is refused by the lane's second checker
+                // too, where it has one: Verus, of a pure seam's Rust body (the
+                // amendment in order step 7).
+                let specified = if admitted {
+                    prover.mutant_specified(&text, seam.as_deref(), run)?
+                } else {
+                    None
+                };
+                if specified.is_some() {
+                    outcome.runs += 1;
                 }
-            };
-            // A mutant the rule admits is refused by the lane's second checker
-            // too, where it has one: Verus, of a pure seam's Rust body (the
-            // amendment in order step 7).
-            let specified = if admitted {
-                prover.mutant_specified(&text, seam.as_deref(), run)?
-            } else {
-                None
-            };
-            if specified.is_some() {
-                outcome.runs += 1;
-            }
-            let mut refused_by = Vec::new();
-            let mut held = Vec::new();
-            match by {
-                Some(by) => refused_by.push(by),
-                None => held.push(
-                    "the proof holds of it, so it says nothing of what the mutant breaks"
-                        .to_string(),
-                ),
-            }
-            match specified {
-                Some(MutantSpecified::Unwritten(why)) => {
-                    outcome.refuse(
-                        report,
-                        format!(
+                let mut refused_by = Vec::new();
+                let mut held = Vec::new();
+                match by {
+                    Some(by) => refused_by.push(by),
+                    None => held.push(
+                        "the proof holds of it, so it says nothing of what the mutant breaks"
+                            .to_string(),
+                    ),
+                }
+                match specified {
+                    Some(MutantSpecified::Unwritten(why)) => {
+                        outcome.refuse(
+                            report,
+                            format!(
                             "{label}: mutant \"{}\": its specification cannot be written: {why}",
                             mutant.breaks
                         ),
-                    );
-                    continue;
+                        );
+                        break 'mutant;
+                    }
+                    Some(MutantSpecified::Refused(by)) => refused_by.push(by),
+                    Some(MutantSpecified::Held(why)) => held.push(format!("specified: {why}")),
+                    None => {}
                 }
-                Some(MutantSpecified::Refused(by)) => refused_by.push(by),
-                Some(MutantSpecified::Held(why)) => held.push(format!("specified: {why}")),
-                None => {}
+                if held.is_empty() {
+                    (report.out)(&format!("ok   {what} ({})", refused_by.join("; ")));
+                }
+                for why in held {
+                    (report.out)(&format!("FAIL {what}: {why}"));
+                    outcome.failures.push(format!("{what}: {why}"));
+                }
             }
-            if held.is_empty() {
-                (report.out)(&format!("ok   {what} ({})", refused_by.join("; ")));
-            }
-            for why in held {
-                (report.out)(&format!("FAIL {what}: {why}"));
-                outcome.failures.push(format!("{what}: {why}"));
-            }
+            ended(report, &step, at);
         }
         Ok(())
     }
@@ -2538,6 +2554,23 @@ fn unadmitted(checker: &str) -> FormalError {
         tool: checker.to_string(),
         detail: "the judge admitted no checker for this lane".to_string(),
     }
+}
+
+/// Say on the detail channel that `step` of a judgement starts, as it starts.
+/// The verdicts are reported when the judgement ends, and one proof can run
+/// for an hour, so a judgement that stalls names the step it stalls in.
+fn started(report: &mut Report<'_>, step: &str) -> Instant {
+    (report.detail)(&format!("..   {step}: started"));
+    Instant::now()
+}
+
+/// Say on the detail channel that `step`, started at `at`, has ended, and
+/// how long it took.
+fn ended(report: &mut Report<'_>, step: &str, at: Instant) {
+    (report.detail)(&format!(
+        "..   {step}: ended in {:.1} s",
+        at.elapsed().as_secs_f64()
+    ));
 }
 
 /// The last lines of `output`, which a failure's report shows.
