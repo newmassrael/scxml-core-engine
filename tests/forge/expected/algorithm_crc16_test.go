@@ -10,7 +10,7 @@ func TestVectorAlgorithmCrc16L47(t *testing.T) {
     expected := uint16(0x29b1)
     if actual != expected {
         t.Errorf(
-            "<sce:test-vector> at SCXML L47: AlgorithmCrc16(<313233343536373839>) = %v, want %v",
+            "<sce:test-vector> at SCXML L47: AlgorithmCrc16(data=0x313233343536373839) = %v, want %v",
             actual, expected)
     }
 }

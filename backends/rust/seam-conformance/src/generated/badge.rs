@@ -9,7 +9,8 @@
 // Do not edit — regenerate from the source SCXML file.
 
 /// A UTF-8 text of at most 8 bytes, held in place: every `string[8]` of the seam.
-pub type BadgeText8 = ::sce_portable_bytes::SceString<8, ::sce_portable_bytes::Inline>;
+pub type BadgeText8 =
+    ::sce_forge_runtime::portable::SceString<8, ::sce_forge_runtime::portable::Inline>;
 
 /// The world below the seam `badge` (docs/adr/0170, D1 and D2): the calls an
 /// implementation makes, each a precondition it keeps and a postcondition it may

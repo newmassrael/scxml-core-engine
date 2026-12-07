@@ -13,5 +13,5 @@ class AlgorithmCrc16TestVectors(unittest.TestCase):
         self.assertEqual(
             actual,
             expected,
-            f"<sce:test-vector> at SCXML L47: algorithm_crc16(<313233343536373839>) returned {actual!r}, expected {expected!r}",
+            f"<sce:test-vector> at SCXML L47: algorithm_crc16(data=0x313233343536373839) returned {actual!r}, expected {expected!r}",
         )

@@ -9,12 +9,12 @@
 // function, no instance state. `#![no_std]`-clean when no `bytes`
 // parameter (this fixture: no_std_clean = false).
 
-use sce_portable_bytes::{SceBytes, CapacityExceeded};
+use sce_forge_runtime::portable::{SceBytes, CapacityExceeded};
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]
-pub fn algorithm_cobs_encode<SceStorage: ::sce_portable_bytes::ListStorage>(data: &[u8], out: &mut SceBytes<32, SceStorage>) -> Result<(), CapacityExceeded> {
+pub fn algorithm_cobs_encode<SceStorage: ::sce_forge_runtime::portable::ListStorage>(data: &[u8], out: &mut SceBytes<32, SceStorage>) -> Result<(), CapacityExceeded> {
     let n: u32 = data.len() as u32;
     out.clear();
     out.reserve(32);

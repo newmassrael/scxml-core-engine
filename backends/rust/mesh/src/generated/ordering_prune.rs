@@ -5,14 +5,14 @@
 // SCE-MAP: ordering_prune.scxml:11 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
-// Runtime: none
+// Runtime: sce_forge_runtime
 // Do not edit — regenerate from the source SCXML file.
 //
 // RFC §synth-5-A: pure synchronous function with bounded loops. Free
 // function, no instance state. `#![no_std]`-clean when no `bytes`
 // parameter (this fixture: no_std_clean = true).
 
-use sce_portable_bytes::{BoundedList, CapacityExceeded};
+use sce_forge_runtime::portable::{BoundedList, CapacityExceeded};
 
 use super::ordering_slot;
 
@@ -24,7 +24,7 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0x84ff81b033009528;
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]
-pub fn ordering_prune<SceStorage: ::sce_portable_bytes::ListStorage>(
+pub fn ordering_prune<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     pending: &[ordering_slot::OrderingSlotPayload],
     next: u64,
     out: &mut BoundedList<ordering_slot::OrderingSlotPayload, 256, SceStorage>,
