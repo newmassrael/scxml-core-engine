@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A list the body holds and does not return (SCE_FORGE.md §4.12,
+  byte-buffer-build v2): `seen` is a working list of its own bound, built by
+  `<sce:append>` and read by `<sce:foreach>`, `len` and an index, while the
+  signature returns a scalar. The sum of the distinct values of `xs`, in the
+  order each first appears, plus the last of them once more when there is one.
+
+  It declares may-fail because an append past the bound fails, and an algorithm
+  that returns no list reports that failure only through its return; the
+  oracle's cases hold at most eight distinct values, so none fails, and one
+  case fills the bound exactly. The empty list is a case: the working list is
+  then never appended to and is read empty.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:return type="int64" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="seen" type="list&lt;int32&gt;[8]"/>
+    <sce:foreach item="x" in="xs">
+      <sce:var name="known" type="bool" init="false"/>
+      <sce:foreach item="s" in="seen">
+        <sce:if cond="s === x">
+          <sce:assign target="known" expr="true"/>
+        </sce:if>
+      </sce:foreach>
+      <sce:if cond="!known">
+        <sce:append target="seen" expr="x"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:var name="total" type="int64" init="0"/>
+    <sce:foreach item="v" in="seen">
+      <sce:assign target="total" expr="total + v"/>
+    </sce:foreach>
+    <sce:var name="n" type="uint32" init="len(seen)"/>
+    <sce:if cond="n &gt; 0">
+      <sce:assign target="total" expr="total + seen[n - 1]"/>
+    </sce:if>
+    <sce:return expr="total"/>
+  </sce:body>
+</scxml>

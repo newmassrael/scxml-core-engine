@@ -2731,6 +2731,17 @@ def list_param_sum(values: list):
     return ("ok", sum(values) + (values[-1] if values else 0))
 
 
+def list_local_distinct(values: list):
+    """algorithm_list_local_distinct — the sum of the distinct values, in the
+    order each first appears, and the last of them once more. The body holds
+    them in a working list of eight; its arguments never hold more."""
+    seen: list = []
+    for value in values:
+        if value not in seen:
+            seen.append(value)
+    return ("ok", sum(seen) + (seen[-1] if seen else 0))
+
+
 def legacy_hlc_compare(a: dict, b: dict):
     """algorithm_hlc_compare — 1 when `a` is the later stamp, else 0."""
     return ("ok", 1 if hlc_key(a) > hlc_key(b) else 0)
@@ -4551,6 +4562,14 @@ def list_sum_args(rng: SplitMix64):
     return [[rng.pick(I32_EDGES) if rng.below(3) == 0 else rng.between(I32_MIN, I32_MAX) for _ in range(rng.between(0, longest))]]
 
 
+def list_distinct_args(rng: SplitMix64):
+    """A list drawn from a pool of at most eight values, so its distinct values
+    fit the working list's bound; repeats are the point, and a pool of eight
+    drawn long enough fills the bound exactly."""
+    pool = [rng.pick(I32_EDGES) if rng.below(3) == 0 else rng.between(I32_MIN, I32_MAX) for _ in range(rng.between(1, 8))]
+    return [[rng.pick(pool) for _ in range(rng.between(0, 40))]]
+
+
 def weekly_args(rng: SplitMix64):
     """A recurrence and a window of at most 366 days at or after day 0: the
     usual week, a window at the end of int64, and a start far enough before it
@@ -5028,6 +5047,12 @@ FIXTURES = {
     "algorithm_checked_index": (lambda args: checked_index(*args), index_args, 300, 0xE110_0033),
     "algorithm_bytes_squeeze": (lambda args: bytes_squeeze(*args), squeeze_args, 300, 0xE110_0034),
     "algorithm_list_param_sum": (lambda args: list_param_sum(*args), list_sum_args, 200, 0xE110_0035),
+    "algorithm_list_local_distinct": (
+        lambda args: list_local_distinct(*args),
+        list_distinct_args,
+        200,
+        0xE110_0094,
+    ),
     "algorithm_hlc_compare": (lambda args: legacy_hlc_compare(*args), compare_args, 200, 0xE110_0036),
     "algorithm_hlc_tick": (lambda args: hlc_send(*args), send_args, 300, 0xE110_0037),
     "algorithm_weekly_expand": (lambda args: answering(weekly_expand)(*args), weekly_args, 500, 0xE110_0038),
