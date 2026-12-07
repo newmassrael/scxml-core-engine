@@ -5,7 +5,9 @@
 name = "sce-rust-lua"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.79"
+# The runtime's number (1.85), past what mlua asks (1.79): a package builds
+# with no Rust older than a dependency asks.
+rust-version = "1.85"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

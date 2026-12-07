@@ -427,11 +427,20 @@ the machine's runtime and names it too; a link's unit names `sce-link-runtime` a
   the server's test crate, and `sce-rust-regexp` from `sce-rust-scenarios` and `sce-rust-tests`,
   which ask for the runtime's `regexp` instead. A crate whose own code names `sce-portable-bytes`
   keeps the dependency for that code.
-- **`sce-link-runtime` and `sce-seam-conformance` depend on `sce-forge-runtime`**, since the seam
-  units they hold name it, and so declare its Rust, 1.85, past the workspace's floor of 1.75: a
-  package builds with no Rust older than a dependency asks. Every crate in this repository that
-  depends on either declares 1.87 already; a downstream world of the link meets the 1.85 every
-  consumer of a generated unit meets.
+- **The runtimes' floor is Rust 1.85**, the forge runtime's number, because a generated unit names
+  only its runtime. `sce-rust-runtime` holds a generated enumeration (`generated/error_reason.rs`,
+  the reasons an engine raises an error for), `sce-link-runtime` the seams of the link and
+  `sce-seam-conformance` the seams it proves, and each of those units names
+  `sce_forge_runtime::portable`. So each depends on `sce-forge-runtime`, `sce-rust-runtime`
+  unconditionally with no feature (`record-cbor` adds its `alloc`), since the bare-metal profile
+  holds the enumeration too; and each declares 1.85, past the workspace's 1.75, as does
+  `sce-rust-lua`, which depends on `sce-rust-runtime`: a package builds with no Rust older than a
+  dependency asks. The leaf crates the runtimes are built from (`sce-portable-bytes`,
+  `sce-json-text`, `sce-decimal`, `sce-contract-observer` and the others that name no generated
+  unit) keep 1.75. The alternative, a generator argument only a runtime's own tree passes naming
+  the path its units reach the portable types by, was declined: it would thread a knob through
+  every printer for one crate, and a unit would no longer be the same text in every crate that
+  holds it.
 - **A unit of the tier `none` (an enum, a union, a seam) names the runtime too**, for its
   portable types alone. Its `Runtime:` header line keeps stating the tier, the runtime calls the
   unit makes, and not the crates it names: those are the contract's.
