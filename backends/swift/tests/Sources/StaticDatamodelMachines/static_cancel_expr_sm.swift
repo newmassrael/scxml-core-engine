@@ -577,7 +577,7 @@ public final class StaticCancelExprPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticCancelExprEvent.aDue,
-                            delay: Duration.milliseconds(200),
+                            delay: Duration.microseconds(200000),
                             sendID: "a",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -595,7 +595,7 @@ public final class StaticCancelExprPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticCancelExprEvent.bDue,
-                            delay: Duration.milliseconds(200),
+                            delay: Duration.microseconds(200000),
                             sendID: "b",
                             eventData: sendEventData,
                             sender: self.sessionID

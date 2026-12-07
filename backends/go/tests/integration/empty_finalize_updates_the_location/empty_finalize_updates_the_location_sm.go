@@ -1610,7 +1610,7 @@ func (p *EmptyFinalizeUpdatesTheLocationPolicy) ExecuteEntryActions(state EmptyF
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("timeoutAbsent"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(3000) * time.Millisecond, "__send_1", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(3000000), "__send_1", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1643,7 +1643,7 @@ func (p *EmptyFinalizeUpdatesTheLocationPolicy) ExecuteEntryActions(state EmptyF
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("timeoutEmpty"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(3000) * time.Millisecond, "__send_0", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(3000000), "__send_0", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1676,7 +1676,7 @@ func (p *EmptyFinalizeUpdatesTheLocationPolicy) ExecuteEntryActions(state EmptyF
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("timeoutUnmatched"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(3000) * time.Millisecond, "__send_2", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(3000000), "__send_2", eventDataStr, p.SessionID)
 	}
 
 	}

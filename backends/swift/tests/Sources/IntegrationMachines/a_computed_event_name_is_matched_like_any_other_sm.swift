@@ -905,7 +905,7 @@ public final class AComputedEventNameIsMatchedLikeAnyOtherPolicy: InvocablePolic
                         // document's names resolve it to, and `_event.name` is the whole name.
                         engine.sendNamedExternal(
                             sendEventName,
-                            delay: Duration.milliseconds(20),
+                            delay: Duration.microseconds(20000),
                             sendID: "__send_1",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -994,7 +994,7 @@ public final class AComputedEventNameIsMatchedLikeAnyOtherPolicy: InvocablePolic
                     // document's names resolve it to, and `_event.name` is the whole name.
                     engine.sendNamedInternal(
                         sendEventName,
-                        delay: Duration.milliseconds(20),
+                        delay: Duration.microseconds(20000),
                         sendID: "__send_3",
                         eventData: sendEventData,
                         sender: self.sessionID
@@ -1185,7 +1185,7 @@ public final class AComputedEventNameIsMatchedLikeAnyOtherPolicy: InvocablePolic
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
-                    engine.scheduleHostSend(delay: Duration.milliseconds(20), request: sendRequest, sender: self.sessionID)
+                    engine.scheduleHostSend(delay: Duration.microseconds(20000), request: sendRequest, sender: self.sessionID)
 
                     } else {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
@@ -1197,7 +1197,7 @@ public final class AComputedEventNameIsMatchedLikeAnyOtherPolicy: InvocablePolic
                         eventName: sendEventName,
                         target: sendTarget,
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(20),
+                        delay: Duration.microseconds(20000),
                         sendID: "__send_5",
                         eventData: sendEventData,
                         sender: self.sessionID

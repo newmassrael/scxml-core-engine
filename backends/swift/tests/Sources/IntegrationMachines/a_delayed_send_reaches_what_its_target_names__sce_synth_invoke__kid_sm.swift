@@ -739,7 +739,7 @@ public final class ADelayedSendReachesWhatItsTargetNamesSceSynthInvokeKidPolicy:
                     // queue, so `<cancel>` reaches it and a child that ended first drops it.
                     engine.scheduleRoutedEvent(
                         nil,
-                        delay: Duration.milliseconds(20),
+                        delay: Duration.microseconds(20000),
                         sendID: "__send_2",
                         eventData: sendEventData,
                         sender: self.sessionID,

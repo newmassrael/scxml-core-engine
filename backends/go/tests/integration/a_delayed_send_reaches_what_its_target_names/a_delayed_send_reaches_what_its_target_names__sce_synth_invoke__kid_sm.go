@@ -721,7 +721,7 @@ func (p *ADelayedSendReachesWhatItsTargetNamesSceSynthInvokeKidPolicy) ExecuteEn
 	// W3C SCXML 6.2 + 6.4: delayed to the parent. It waits in this child's own
 	// queue, so `<cancel>` reaches it and a child that ends first drops it, and
 	// it carries its payload when the delay has elapsed.
-	engine.ScheduleRoutedEvent(*new(ADelayedSendReachesWhatItsTargetNamesSceSynthInvokeKidEvent), time.Duration(20) * time.Millisecond, "__send_2", eventDataStr, p.SessionID,
+	engine.ScheduleRoutedEvent(*new(ADelayedSendReachesWhatItsTargetNamesSceSynthInvokeKidEvent), sce.DelayOfUs(20000), "__send_2", eventDataStr, p.SessionID,
 		sce.ScheduledRoute{Kind: sce.RouteParent, EventName: "late"})
 		// W3C SCXML 4.9: the <param> error ends the block, from however deep a
 		// <foreach> it came — the block is its own function.

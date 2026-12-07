@@ -442,7 +442,7 @@ class ADelayedHttpSendIsPostedWhenDueStateMachine(
             val sendWireParams = emptyMap<String, List<String>>()
             // W3C SCXML C.2: BasicHTTP send — one arm for a static and a dynamic target
             val httpContent = ""
-            scheduleHttpSend(0L, "http://127.0.0.1:18081/zero", "zero", httpContent, sendWireParams, "__send_1")
+            scheduleHttpSend(com.sce.runtime.SendHelper.delayTicksMs(0L), "http://127.0.0.1:18081/zero", "zero", httpContent, sendWireParams, "__send_1")
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -464,7 +464,7 @@ class ADelayedHttpSendIsPostedWhenDueStateMachine(
                 raisePlatformError(ADelayedHttpSendIsPostedWhenDueEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "__send_2")
                 return@send true
             }
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(ADelayedHttpSendIsPostedWhenDueEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "__send_2")
                 return@send true
             }
@@ -472,7 +472,7 @@ class ADelayedHttpSendIsPostedWhenDueStateMachine(
             val sendWireParams = emptyMap<String, List<String>>()
             // W3C SCXML C.2: BasicHTTP send — one arm for a static and a dynamic target
             val httpContent = ""
-            scheduleHttpSend(sendDelayMs, "http://127.0.0.1:18081/zeroexpr", "zeroexpr", httpContent, sendWireParams, "__send_2")
+            scheduleHttpSend(com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), "http://127.0.0.1:18081/zeroexpr", "zeroexpr", httpContent, sendWireParams, "__send_2")
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -486,7 +486,7 @@ class ADelayedHttpSendIsPostedWhenDueStateMachine(
             val sendWireParams = emptyMap<String, List<String>>()
             // W3C SCXML C.2: BasicHTTP send — one arm for a static and a dynamic target
             val httpContent = ""
-            scheduleHttpSend(100L, "http://127.0.0.1:18081/later", "later", httpContent, sendWireParams, "later")
+            scheduleHttpSend(com.sce.runtime.SendHelper.delayTicksMs(100000L), "http://127.0.0.1:18081/later", "later", httpContent, sendWireParams, "later")
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -500,7 +500,7 @@ class ADelayedHttpSendIsPostedWhenDueStateMachine(
             val sendWireParams = emptyMap<String, List<String>>()
             // W3C SCXML C.2: BasicHTTP send — one arm for a static and a dynamic target
             val httpContent = ""
-            scheduleHttpSend(100L, "http://127.0.0.1:18081/dropped", "dropped", httpContent, sendWireParams, "dropped")
+            scheduleHttpSend(com.sce.runtime.SendHelper.delayTicksMs(100000L), "http://127.0.0.1:18081/dropped", "dropped", httpContent, sendWireParams, "dropped")
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -550,7 +550,7 @@ class ADelayedHttpSendIsPostedWhenDueStateMachine(
                 return@send true
             }
             val httpContent = ""
-            scheduleHttpSend(200L, _rt, "dynamic", httpContent, sendWireParams, "dynamic")
+            scheduleHttpSend(com.sce.runtime.SendHelper.delayTicksMs(200000L), _rt, "dynamic", httpContent, sendWireParams, "dynamic")
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -562,7 +562,7 @@ class ADelayedHttpSendIsPostedWhenDueStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_3", 300L, ADelayedHttpSendIsPostedWhenDueEvent.Settle, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
+            scheduleSend("__send_3", com.sce.runtime.SendHelper.delayTicksMs(300000L), ADelayedHttpSendIsPostedWhenDueEvent.Settle, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

@@ -217,7 +217,7 @@ class LateTickHonoursCancelStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_1", 100L, LateTickHonoursCancelEvent.Finish, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
+            scheduleSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(100000L), LateTickHonoursCancelEvent.Finish, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -248,7 +248,7 @@ class LateTickHonoursCancelStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("s1", 200L, LateTickHonoursCancelEvent.Settle, EventMetadata.sentBy(sessionId, sendId = "s1", data = sendData))
+            scheduleSend("s1", com.sce.runtime.SendHelper.delayTicksMs(200000L), LateTickHonoursCancelEvent.Settle, EventMetadata.sentBy(sessionId, sendId = "s1", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -260,7 +260,7 @@ class LateTickHonoursCancelStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_0", 100L, LateTickHonoursCancelEvent.Poke, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
+            scheduleSend("__send_0", com.sce.runtime.SendHelper.delayTicksMs(100000L), LateTickHonoursCancelEvent.Poke, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

@@ -1063,7 +1063,7 @@ func (p *ASelfSentEventNamesItsOriginPolicy) ExecuteEntryActions(state ASelfSent
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("later"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(10) * time.Millisecond, "__send_2", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(10000), "__send_2", eventDataStr, p.SessionID)
 	}
 
 	}

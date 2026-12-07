@@ -856,7 +856,7 @@ func (p *AComputedEventNameIsMatchedLikeAnyOtherPolicy) ExecuteEntryActions(stat
 	// sender is this session, as on the immediate path.
 	// W3C SCXML 3.12.1 + 5.10: a computed name is delivered as the event the
 	// document's names resolve it to, and `_event.name` is the whole name.
-	engine.SendNamedExternal(sendEventName, time.Duration(20) * time.Millisecond, "__send_1", eventDataStr, p.SessionID)
+	engine.SendNamedExternal(sendEventName, sce.DelayOfUs(20000), "__send_1", eventDataStr, p.SessionID)
 
 	}
 	}
@@ -943,7 +943,7 @@ func (p *AComputedEventNameIsMatchedLikeAnyOtherPolicy) ExecuteEntryActions(stat
 	// and does not change the queue.
 	// W3C SCXML 3.12.1 + 5.10: a computed name is delivered as the event the
 	// document's names resolve it to, and `_event.name` is the whole name.
-	engine.SendNamedInternal(sendEventName, time.Duration(20) * time.Millisecond, "__send_3", eventDataStr, p.SessionID)
+	engine.SendNamedInternal(sendEventName, sce.DelayOfUs(20000), "__send_3", eventDataStr, p.SessionID)
 	}
 	}
 		}()
@@ -1164,14 +1164,14 @@ func (p *AComputedEventNameIsMatchedLikeAnyOtherPolicy) ExecuteEntryActions(stat
 			// every machine with a host-served send.
 			InvokeID: p.pendingEventInvokeid,
 		}
-		hostDelayMs := int64(20)
+		hostDelayUs := uint64(20000)
 		// W3C SCXML 6.2.4: arm it. The engine performs the act when the
 		// deadline arrives and reports it there if nobody does, so the
 		// unregistered-handler branch belongs only to the immediate form —
 		// this site has returned long before the deadline. W3C SCXML 6.3: it
 		// lands in the delayed-send queue under SendID, so a <cancel> reaches
 		// it and the host never sees the act.
-		engine.ScheduleHostSend(hostRequest, time.Duration(hostDelayMs)*time.Millisecond, "__send_5")
+		engine.ScheduleHostSend(hostRequest, sce.DelayOfUs(hostDelayUs), "__send_5")
 	}
 	} else {
 	// W3C SCXML 6.2: External send
@@ -1181,7 +1181,7 @@ func (p *AComputedEventNameIsMatchedLikeAnyOtherPolicy) ExecuteEntryActions(stat
 	{
 		sendEvt, sendHasEvt := engine.ResolveEventByName(sendEventName)
 		routed := engine.SendToTarget(sendEvt, sendHasEvt, sendEventName, sendTarget, p.SessionID,
-time.Duration(20) * time.Millisecond, "__send_5", eventDataStr, p.SessionID)
+sce.DelayOfUs(20000), "__send_5", eventDataStr, p.SessionID)
 		if routed == sce.TargetNotSupported {
 			errEvt := sce.NewPlatformError(AComputedEventNameIsMatchedLikeAnyOtherEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
 			errEvt.Metadata.SendID = "__send_5"

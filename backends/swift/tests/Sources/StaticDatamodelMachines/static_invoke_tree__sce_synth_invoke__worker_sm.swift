@@ -950,7 +950,7 @@ public final class StaticInvokeTreeSceSynthInvokeWorkerPolicy: InvocablePolicy {
                     // queue, so `<cancel>` reaches it and a child that ended first drops it.
                     engine.scheduleRoutedEvent(
                         nil,
-                        delay: Duration.milliseconds(5000),
+                        delay: Duration.microseconds(5000000),
                         sendID: "report",
                         eventData: sendEventData,
                         sender: self.sessionID,

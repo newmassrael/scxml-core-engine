@@ -480,7 +480,7 @@ func (p *LateTickHonoursCancelPolicy) ExecuteEntryActions(state LateTickHonoursC
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("finish"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(100) * time.Millisecond, "__send_1", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(100000), "__send_1", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -501,7 +501,7 @@ func (p *LateTickHonoursCancelPolicy) ExecuteEntryActions(state LateTickHonoursC
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("settle"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(200) * time.Millisecond, "s1", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(200000), "s1", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -516,7 +516,7 @@ func (p *LateTickHonoursCancelPolicy) ExecuteEntryActions(state LateTickHonoursC
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("poke"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(100) * time.Millisecond, "__send_0", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(100000), "__send_0", eventDataStr, p.SessionID)
 	}
 
 	}

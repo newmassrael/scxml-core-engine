@@ -517,7 +517,7 @@ class StaticCancelExprStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("a", 200L, StaticCancelExprEvent.A.Due, EventMetadata.sentBy(sessionId, sendId = "a", data = sendData))
+            scheduleSend("a", com.sce.runtime.SendHelper.delayTicksMs(200000L), StaticCancelExprEvent.A.Due, EventMetadata.sentBy(sessionId, sendId = "a", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -529,7 +529,7 @@ class StaticCancelExprStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("b", 200L, StaticCancelExprEvent.B.Due, EventMetadata.sentBy(sessionId, sendId = "b", data = sendData))
+            scheduleSend("b", com.sce.runtime.SendHelper.delayTicksMs(200000L), StaticCancelExprEvent.B.Due, EventMetadata.sentBy(sessionId, sendId = "b", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

@@ -1463,7 +1463,7 @@ class StaticModelHarnessStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("overall", 20000L, StaticModelHarnessEvent.Harness.Timeout, EventMetadata.sentBy(sessionId, sendId = "overall", data = sendData))
+            scheduleSend("overall", com.sce.runtime.SendHelper.delayTicksMs(20000000L), StaticModelHarnessEvent.Harness.Timeout, EventMetadata.sentBy(sessionId, sendId = "overall", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

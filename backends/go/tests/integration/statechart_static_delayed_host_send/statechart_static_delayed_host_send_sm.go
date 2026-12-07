@@ -788,14 +788,14 @@ func (p *StatechartStaticDelayedHostSendPolicy) ExecuteEntryActions(state Statec
 			// every machine with a host-served send.
 			InvokeID: p.pendingEventInvokeid,
 		}
-		hostDelayMs := int64(500)
+		hostDelayUs := uint64(500000)
 		// W3C SCXML 6.2.4: arm it. The engine performs the act when the
 		// deadline arrives and reports it there if nobody does, so the
 		// unregistered-handler branch belongs only to the immediate form —
 		// this site has returned long before the deadline. W3C SCXML 6.3: it
 		// lands in the delayed-send queue under SendID, so a <cancel> reaches
 		// it and the host never sees the act.
-		engine.ScheduleHostSend(hostRequest, time.Duration(hostDelayMs)*time.Millisecond, "a")
+		engine.ScheduleHostSend(hostRequest, sce.DelayOfUs(hostDelayUs), "a")
 	}
 		// W3C SCXML 4.9: the <param> error ends the block, from however deep a
 		// <foreach> it came — the block is its own function.

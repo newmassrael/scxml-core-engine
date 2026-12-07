@@ -1291,7 +1291,7 @@ public final class EmptyFinalizeUpdatesTheLocationPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             EmptyFinalizeUpdatesTheLocationEvent.timeoutAbsent,
-                            delay: Duration.milliseconds(3000),
+                            delay: Duration.microseconds(3000000),
                             sendID: "__send_1",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -1324,7 +1324,7 @@ public final class EmptyFinalizeUpdatesTheLocationPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             EmptyFinalizeUpdatesTheLocationEvent.timeoutEmpty,
-                            delay: Duration.milliseconds(3000),
+                            delay: Duration.microseconds(3000000),
                             sendID: "__send_0",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -1357,7 +1357,7 @@ public final class EmptyFinalizeUpdatesTheLocationPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             EmptyFinalizeUpdatesTheLocationEvent.timeoutUnmatched,
-                            delay: Duration.milliseconds(3000),
+                            delay: Duration.microseconds(3000000),
                             sendID: "__send_2",
                             eventData: sendEventData,
                             sender: self.sessionID

@@ -983,7 +983,7 @@ func (p *StaticCancelExprPolicy) ExecuteTransitionContent(source StaticCancelExp
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("a.due"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(200) * time.Millisecond, "a", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(200000), "a", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -998,7 +998,7 @@ func (p *StaticCancelExprPolicy) ExecuteTransitionContent(source StaticCancelExp
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("b.due"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(200) * time.Millisecond, "b", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(200000), "b", eventDataStr, p.SessionID)
 	}
 
 	}

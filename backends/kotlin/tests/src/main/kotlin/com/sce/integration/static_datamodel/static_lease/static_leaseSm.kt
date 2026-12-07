@@ -574,13 +574,13 @@ class StaticLeaseStateMachine(
                 raisePlatformError(StaticLeaseEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "lease")
                 return@send true
             }
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(StaticLeaseEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "lease")
                 return@send true
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("lease", sendDelayMs, StaticLeaseEvent.Lease.Check, EventMetadata.sentBy(sessionId, sendId = "lease", data = sendData))
+            scheduleSend("lease", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), StaticLeaseEvent.Lease.Check, EventMetadata.sentBy(sessionId, sendId = "lease", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -655,13 +655,13 @@ class StaticLeaseStateMachine(
                 raisePlatformError(StaticLeaseEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "lease")
                 return@send true
             }
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(StaticLeaseEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "lease")
                 return@send true
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("lease", sendDelayMs, StaticLeaseEvent.Lease.Check, EventMetadata.sentBy(sessionId, sendId = "lease", data = sendData))
+            scheduleSend("lease", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), StaticLeaseEvent.Lease.Check, EventMetadata.sentBy(sessionId, sendId = "lease", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

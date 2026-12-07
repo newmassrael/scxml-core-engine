@@ -792,7 +792,7 @@ func (p *ADelayedHttpSendIsPostedWhenDuePolicy) ExecuteEntryActions(state ADelay
 			// W3C SCXML 6.2.4: a delay postpones the POST, not the processor that
 			// makes it — the request waits in the queue every delayed send does (so
 			// <cancel> reaches it) and its deadline dispatches it.
-			engine.ScheduleHTTPSend(httpTarget, "zero", eventDataStr, httpParams, time.Duration(0) * time.Millisecond, "__send_1")
+			engine.ScheduleHTTPSend(httpTarget, "zero", eventDataStr, httpParams, sce.DelayOfUs(0), "__send_1")
 		}
 	}
 	}
@@ -806,20 +806,20 @@ func (p *ADelayedHttpSendIsPostedWhenDuePolicy) ExecuteEntryActions(state ADelay
 	// (docs/adr/0106 #111), set with every sentence below.
 	var sendArgReason sce.ErrorReason
 	_ = sendArgReason
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The expression failing is the argument error, and so is a value that
 		// is not the CSS2 time the clause names (ARCHITECTURE.md, "Durations"):
 		// the message is not scheduled under some default wait.
 		if v, err := p.ScriptEngine.EvaluateExpression(p.SessionID, `"0ms"`); err != nil {
 			sendArgError, sendArgReason = "<send> delayexpr could not be evaluated", sceerrorreason.ErrorReasonExpressionFailed
-		} else if ms, ok := sce.ParseDelayToMs(sce.ToWireString(v)); ok {
-			sendDelayMs = ms
+		} else if us, ok := sce.ParseDelayToUs(sce.ToWireString(v)); ok {
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(ADelayedHttpSendIsPostedWhenDueEventErrorExecution, sendArgReason, sendArgError)
 		errEvt.Metadata.SendID = "__send_2"
@@ -844,7 +844,7 @@ func (p *ADelayedHttpSendIsPostedWhenDuePolicy) ExecuteEntryActions(state ADelay
 			// W3C SCXML 6.2.4: a delay postpones the POST, not the processor that
 			// makes it — the request waits in the queue every delayed send does (so
 			// <cancel> reaches it) and its deadline dispatches it.
-			engine.ScheduleHTTPSend(httpTarget, "zeroexpr", eventDataStr, httpParams, time.Duration(sendDelayMs) * time.Millisecond, "__send_2")
+			engine.ScheduleHTTPSend(httpTarget, "zeroexpr", eventDataStr, httpParams, sce.DelayOfUs(sendDelayUs), "__send_2")
 		}
 	}
 	}
@@ -870,7 +870,7 @@ func (p *ADelayedHttpSendIsPostedWhenDuePolicy) ExecuteEntryActions(state ADelay
 			// W3C SCXML 6.2.4: a delay postpones the POST, not the processor that
 			// makes it — the request waits in the queue every delayed send does (so
 			// <cancel> reaches it) and its deadline dispatches it.
-			engine.ScheduleHTTPSend(httpTarget, "later", eventDataStr, httpParams, time.Duration(100) * time.Millisecond, "later")
+			engine.ScheduleHTTPSend(httpTarget, "later", eventDataStr, httpParams, sce.DelayOfUs(100000), "later")
 		}
 	}
 	}
@@ -896,7 +896,7 @@ func (p *ADelayedHttpSendIsPostedWhenDuePolicy) ExecuteEntryActions(state ADelay
 			// W3C SCXML 6.2.4: a delay postpones the POST, not the processor that
 			// makes it — the request waits in the queue every delayed send does (so
 			// <cancel> reaches it) and its deadline dispatches it.
-			engine.ScheduleHTTPSend(httpTarget, "dropped", eventDataStr, httpParams, time.Duration(100) * time.Millisecond, "dropped")
+			engine.ScheduleHTTPSend(httpTarget, "dropped", eventDataStr, httpParams, sce.DelayOfUs(100000), "dropped")
 		}
 	}
 	}
@@ -979,7 +979,7 @@ func (p *ADelayedHttpSendIsPostedWhenDuePolicy) ExecuteEntryActions(state ADelay
 			// W3C SCXML 6.2.4: a delay postpones the POST, not the processor that
 			// makes it — the request waits in the queue every delayed send does (so
 			// <cancel> reaches it) and its deadline dispatches it.
-			engine.ScheduleHTTPSend(httpTarget, "dynamic", "", httpParams, time.Duration(200) * time.Millisecond, "dynamic")
+			engine.ScheduleHTTPSend(httpTarget, "dynamic", "", httpParams, sce.DelayOfUs(200000), "dynamic")
 		}
 	}
 	}
@@ -994,7 +994,7 @@ func (p *ADelayedHttpSendIsPostedWhenDuePolicy) ExecuteEntryActions(state ADelay
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("settle"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(300) * time.Millisecond, "__send_3", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(300000), "__send_3", eventDataStr, p.SessionID)
 	}
 
 	}

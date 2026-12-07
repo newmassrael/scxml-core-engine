@@ -1120,7 +1120,7 @@ func (p *StaticSchemaPendingPolicy) ExecuteTransitionContent(source StaticSchema
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("signal.raised"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(1000) * time.Millisecond, "later", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(1000000), "later", eventDataStr, p.SessionID)
 	}
 
 		// W3C SCXML 4.9: the <param> error ends the block, from however deep a

@@ -727,7 +727,7 @@ func (p *StaticTimersPolicy) ExecuteEntryActions(state StaticTimersState, engine
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("timeout"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(5000) * time.Millisecond, "timer", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(5000000), "timer", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -742,7 +742,7 @@ func (p *StaticTimersPolicy) ExecuteEntryActions(state StaticTimersState, engine
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("beat"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(2000) * time.Millisecond, "__send_0", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(2000000), "__send_0", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -757,7 +757,7 @@ func (p *StaticTimersPolicy) ExecuteEntryActions(state StaticTimersState, engine
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("echo"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(2000) * time.Millisecond, "__send_1", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(2000000), "__send_1", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -770,7 +770,7 @@ func (p *StaticTimersPolicy) ExecuteEntryActions(state StaticTimersState, engine
 		_ = eventDataStr
 	// W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
 	// and does not change the queue.
-	engine.ScheduleRoutedEvent(StaticTimersEventInner, time.Duration(1000) * time.Millisecond, "__send_2", eventDataStr, p.SessionID,
+	engine.ScheduleRoutedEvent(StaticTimersEventInner, sce.DelayOfUs(1000000), "__send_2", eventDataStr, p.SessionID,
 		sce.ScheduledRoute{Kind: sce.RouteInternalQueue})
 	}
 	}

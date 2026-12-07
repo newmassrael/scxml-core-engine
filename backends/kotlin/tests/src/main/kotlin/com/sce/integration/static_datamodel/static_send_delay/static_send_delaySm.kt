@@ -473,13 +473,13 @@ class StaticSendDelayStateMachine(
             // argument error, and the message is not scheduled under some
             // default wait.
             val sendDelayText: String = vWait.toString() + "ms"
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(StaticSendDelayEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "__send_0")
                 return@send true
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_0", sendDelayMs, StaticSendDelayEvent.Beat, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
+            scheduleSend("__send_0", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), StaticSendDelayEvent.Beat, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -507,13 +507,13 @@ class StaticSendDelayStateMachine(
             // argument error, and the message is not scheduled under some
             // default wait.
             val sendDelayText: String = "soon"
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(StaticSendDelayEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "__send_1")
                 return@send true
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_1", sendDelayMs, StaticSendDelayEvent.Beat, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
+            scheduleSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), StaticSendDelayEvent.Beat, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -538,13 +538,13 @@ class StaticSendDelayStateMachine(
                 raisePlatformError(StaticSendDelayEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "__send_2")
                 return@send true
             }
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(StaticSendDelayEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "__send_2")
                 return@send true
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_2", sendDelayMs, StaticSendDelayEvent.Beat, EventMetadata.sentBy(sessionId, sendId = "__send_2", data = sendData))
+            scheduleSend("__send_2", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), StaticSendDelayEvent.Beat, EventMetadata.sentBy(sessionId, sendId = "__send_2", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

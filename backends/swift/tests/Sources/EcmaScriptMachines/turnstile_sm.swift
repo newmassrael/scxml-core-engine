@@ -715,7 +715,7 @@ public final class TurnstilePolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             TurnstileEvent.relock,
-                            delay: Duration.milliseconds(5000),
+                            delay: Duration.microseconds(5000000),
                             sendID: "__send_0",
                             eventData: sendEventData,
                             sender: self.sessionID

@@ -964,7 +964,7 @@ public final class InvokeParamErrorStartsTheChildPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             InvokeParamErrorStartsTheChildEvent.timeout,
-                            delay: Duration.milliseconds(3000),
+                            delay: Duration.microseconds(3000000),
                             sendID: "__send_0",
                             eventData: sendEventData,
                             sender: self.sessionID

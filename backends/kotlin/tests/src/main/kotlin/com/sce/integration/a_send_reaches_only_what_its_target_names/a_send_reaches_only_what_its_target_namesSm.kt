@@ -952,7 +952,7 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_7", 10L, hostRequest)
+            scheduleHostSend("__send_7", com.sce.runtime.SendHelper.delayTicksMs(10000L), hostRequest)
             } else {
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
@@ -963,7 +963,7 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
 ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
 "lost",
                 sendData,
-10L,
+com.sce.runtime.SendHelper.delayTicksMs(10000L),
                 "__send_7",
                 ASendReachesOnlyWhatItsTargetNamesEvent.Error.Communication,
             )) {

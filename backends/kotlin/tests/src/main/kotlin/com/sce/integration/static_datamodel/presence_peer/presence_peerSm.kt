@@ -1029,7 +1029,7 @@ class PresencePeerStateMachine(
             // argument error, and the message is not scheduled under some
             // default wait.
             val sendDelayText: String = vLease.toString() + "ms"
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(PresencePeerEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "__send_3")
                 return@send true
             }
@@ -1038,7 +1038,7 @@ class PresencePeerStateMachine(
 
             val sendData = buildJsonFromParams(sendPayload)
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_3", sendDelayMs, PresencePeerEvent.Presence.Expire, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
+            scheduleSend("__send_3", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), PresencePeerEvent.Presence.Expire, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

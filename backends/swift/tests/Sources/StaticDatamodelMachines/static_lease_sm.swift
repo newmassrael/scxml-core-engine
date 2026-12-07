@@ -555,7 +555,7 @@ public final class StaticLeasePolicy: InvocablePolicy {
                     // the same enum under the same name, generated from the document.
                     var sendArgReason = SceRuntime.ErrorReason.expressionFailed
                     _ = sendArgReason
-                    var sendDelayMs: UInt64 = 0
+                    var sendDelayUs: UInt64 = 0
                     if sendArgError.isEmpty {
                         // The delay is a string computed from the machine's fields now, and
                         // read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
@@ -563,8 +563,8 @@ public final class StaticLeasePolicy: InvocablePolicy {
                         // error, and the message is not scheduled under some default wait.
                         do {
                             let sceDelay = String(try Checked.sub(try Checked.add(self.sceInputs.vHeardMs, self.vLeaseMs), self.sceNowMs)) + "ms"
-                            if let ms = parseDelayToMs(sceDelay) {
-                                sendDelayMs = ms
+                            if let us = parseDelayToUs(sceDelay) {
+                                sendDelayUs = us
                             } else {
                                 sendArgError = "<send> delayexpr is not a CSS2 time"; sendArgReason = .sendDelayInvalid
                             }
@@ -587,7 +587,7 @@ public final class StaticLeasePolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticLeaseEvent.leaseCheck,
-                            delay: Duration.milliseconds(Int64(sendDelayMs)),
+                            delay: Duration.microseconds(Int64(sendDelayUs)),
                             sendID: "lease",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -702,7 +702,7 @@ public final class StaticLeasePolicy: InvocablePolicy {
                     // the same enum under the same name, generated from the document.
                     var sendArgReason = SceRuntime.ErrorReason.expressionFailed
                     _ = sendArgReason
-                    var sendDelayMs: UInt64 = 0
+                    var sendDelayUs: UInt64 = 0
                     if sendArgError.isEmpty {
                         // The delay is a string computed from the machine's fields now, and
                         // read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
@@ -710,8 +710,8 @@ public final class StaticLeasePolicy: InvocablePolicy {
                         // error, and the message is not scheduled under some default wait.
                         do {
                             let sceDelay = String(try Checked.sub(try Checked.add(self.sceInputs.vHeardMs, self.vLeaseMs), self.sceNowMs)) + "ms"
-                            if let ms = parseDelayToMs(sceDelay) {
-                                sendDelayMs = ms
+                            if let us = parseDelayToUs(sceDelay) {
+                                sendDelayUs = us
                             } else {
                                 sendArgError = "<send> delayexpr is not a CSS2 time"; sendArgReason = .sendDelayInvalid
                             }
@@ -734,7 +734,7 @@ public final class StaticLeasePolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticLeaseEvent.leaseCheck,
-                            delay: Duration.milliseconds(Int64(sendDelayMs)),
+                            delay: Duration.microseconds(Int64(sendDelayUs)),
                             sendID: "lease",
                             eventData: sendEventData,
                             sender: self.sessionID

@@ -1071,7 +1071,7 @@ public final class ADelayedSendReachesWhatItsTargetNamesPolicy: InvocablePolicy 
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             ADelayedSendReachesWhatItsTargetNamesEvent.early,
-                            delay: Duration.milliseconds(10),
+                            delay: Duration.microseconds(10000),
                             sendID: "__send_4",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -1086,7 +1086,7 @@ public final class ADelayedSendReachesWhatItsTargetNamesPolicy: InvocablePolicy 
                     // and does not change the queue.
                     engine.scheduleRoutedEvent(
                         ADelayedSendReachesWhatItsTargetNamesEvent.inner,
-                        delay: Duration.milliseconds(20),
+                        delay: Duration.microseconds(20000),
                         sendID: "__send_5",
                         eventData: sendEventData,
                         sender: self.sessionID,
@@ -1116,7 +1116,7 @@ public final class ADelayedSendReachesWhatItsTargetNamesPolicy: InvocablePolicy 
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             ADelayedSendReachesWhatItsTargetNamesEvent.lost,
-                            delay: Duration.milliseconds(20),
+                            delay: Duration.microseconds(20000),
                             sendID: "__send_6",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -1436,7 +1436,7 @@ public final class ADelayedSendReachesWhatItsTargetNamesPolicy: InvocablePolicy 
                         eventName: "ping",
                         target: "#_kid",
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(20),
+                        delay: Duration.microseconds(20000),
                         sendID: "__send_0",
                         eventData: sendEventData,
                         sender: self.sessionID
@@ -1474,7 +1474,7 @@ public final class ADelayedSendReachesWhatItsTargetNamesPolicy: InvocablePolicy 
                         eventName: "lost",
                         target: "#_gone",
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(100),
+                        delay: Duration.microseconds(100000),
                         sendID: "__send_1",
                         eventData: sendEventData,
                         sender: self.sessionID
@@ -1579,7 +1579,7 @@ public final class ADelayedSendReachesWhatItsTargetNamesPolicy: InvocablePolicy 
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             ADelayedSendReachesWhatItsTargetNamesEvent.settle,
-                            delay: Duration.milliseconds(300),
+                            delay: Duration.microseconds(300000),
                             sendID: "__send_3",
                             eventData: sendEventData,
                             sender: self.sessionID

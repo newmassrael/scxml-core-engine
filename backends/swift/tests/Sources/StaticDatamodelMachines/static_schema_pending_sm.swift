@@ -633,7 +633,7 @@ public final class StaticSchemaPendingPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticSchemaPendingEvent.signalRaised,
-                            delay: Duration.milliseconds(1000),
+                            delay: Duration.microseconds(1000000),
                             sendID: "later",
                             eventData: sendEventData,
                             sender: self.sessionID

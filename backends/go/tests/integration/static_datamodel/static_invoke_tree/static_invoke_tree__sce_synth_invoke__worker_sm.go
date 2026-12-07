@@ -1834,7 +1834,7 @@ func (p *StaticInvokeTreeSceSynthInvokeWorkerPolicy) ExecuteTransitionContent(so
 	// W3C SCXML 6.2 + 6.4: delayed to the parent. It waits in this child's own
 	// queue, so `<cancel>` reaches it and a child that ends first drops it, and
 	// it carries its payload when the delay has elapsed.
-	engine.ScheduleRoutedEvent(*new(StaticInvokeTreeSceSynthInvokeWorkerEvent), time.Duration(5000) * time.Millisecond, "report", eventDataStr, p.SessionID,
+	engine.ScheduleRoutedEvent(*new(StaticInvokeTreeSceSynthInvokeWorkerEvent), sce.DelayOfUs(5000000), "report", eventDataStr, p.SessionID,
 		sce.ScheduledRoute{Kind: sce.RouteParent, EventName: "report"})
 	}
 	}

@@ -735,7 +735,7 @@ func (p *TurnstilePolicy) ExecuteEntryActions(state TurnstileState, engine *sce.
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("relock"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(5000) * time.Millisecond, "__send_0", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(5000000), "__send_0", eventDataStr, p.SessionID)
 	}
 
 	}

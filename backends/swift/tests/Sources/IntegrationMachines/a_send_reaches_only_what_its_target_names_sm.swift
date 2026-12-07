@@ -1253,7 +1253,7 @@ public final class ASendReachesOnlyWhatItsTargetNamesPolicy: InvocablePolicy {
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
-                    engine.scheduleHostSend(delay: Duration.milliseconds(10), request: sendRequest, sender: self.sessionID)
+                    engine.scheduleHostSend(delay: Duration.microseconds(10000), request: sendRequest, sender: self.sessionID)
 
                     } else {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
@@ -1265,7 +1265,7 @@ public final class ASendReachesOnlyWhatItsTargetNamesPolicy: InvocablePolicy {
                         eventName: "lost",
                         target: sendTarget,
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(10),
+                        delay: Duration.microseconds(10000),
                         sendID: "__send_7",
                         eventData: sendEventData,
                         sender: self.sessionID

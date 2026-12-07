@@ -1041,7 +1041,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("pulse"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(1) * time.Millisecond, "__send_10", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(1000), "__send_10", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1056,7 +1056,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("pulse"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(2) * time.Millisecond, "__send_11", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(2000), "__send_11", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1071,7 +1071,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("pulse"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(3) * time.Millisecond, "__send_12", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(3000), "__send_12", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1086,7 +1086,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("pulse"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(4) * time.Millisecond, "__send_13", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(4000), "__send_13", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1101,7 +1101,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("pulse"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(5) * time.Millisecond, "__send_14", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(5000), "__send_14", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1116,7 +1116,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("pulse"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(6) * time.Millisecond, "__send_15", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(6000), "__send_15", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1131,7 +1131,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("pulse"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(7) * time.Millisecond, "__send_16", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(7000), "__send_16", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1146,7 +1146,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("pulse"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(8) * time.Millisecond, "__send_17", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(8000), "__send_17", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1167,7 +1167,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("blink"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(0) * time.Millisecond, "__send_7", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(0), "__send_7", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1187,20 +1187,20 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// (docs/adr/0106 #111), set with every sentence below.
 	var sendArgReason sce.ErrorReason
 	_ = sendArgReason
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The expression failing is the argument error, and so is a value that
 		// is not the CSS2 time the clause names (ARCHITECTURE.md, "Durations"):
 		// the message is not scheduled under some default wait.
 		if v, err := p.ScriptEngine.EvaluateExpression(p.SessionID, `"0ms"`); err != nil {
 			sendArgError, sendArgReason = "<send> delayexpr could not be evaluated", sceerrorreason.ErrorReasonExpressionFailed
-		} else if ms, ok := sce.ParseDelayToMs(sce.ToWireString(v)); ok {
-			sendDelayMs = ms
+		} else if us, ok := sce.ParseDelayToUs(sce.ToWireString(v)); ok {
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(ExternalChainIsBoundedEventErrorExecution, sendArgReason, sendArgError)
 		errEvt.Metadata.SendID = "__send_9"
@@ -1214,7 +1214,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteEntryActions(state ExternalChainIs
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("blink"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(sendDelayMs) * time.Millisecond, "__send_9", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(sendDelayUs), "__send_9", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1731,7 +1731,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteTransitionContent(source ExternalC
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("blink"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(0) * time.Millisecond, "__send_6", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(0), "__send_6", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1772,20 +1772,20 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteTransitionContent(source ExternalC
 	// (docs/adr/0106 #111), set with every sentence below.
 	var sendArgReason sce.ErrorReason
 	_ = sendArgReason
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The expression failing is the argument error, and so is a value that
 		// is not the CSS2 time the clause names (ARCHITECTURE.md, "Durations"):
 		// the message is not scheduled under some default wait.
 		if v, err := p.ScriptEngine.EvaluateExpression(p.SessionID, `"0ms"`); err != nil {
 			sendArgError, sendArgReason = "<send> delayexpr could not be evaluated", sceerrorreason.ErrorReasonExpressionFailed
-		} else if ms, ok := sce.ParseDelayToMs(sce.ToWireString(v)); ok {
-			sendDelayMs = ms
+		} else if us, ok := sce.ParseDelayToUs(sce.ToWireString(v)); ok {
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(ExternalChainIsBoundedEventErrorExecution, sendArgReason, sendArgError)
 		errEvt.Metadata.SendID = "__send_8"
@@ -1799,7 +1799,7 @@ func (p *ExternalChainIsBoundedPolicy) ExecuteTransitionContent(source ExternalC
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("blink"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(sendDelayMs) * time.Millisecond, "__send_8", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(sendDelayUs), "__send_8", eventDataStr, p.SessionID)
 	}
 
 	}

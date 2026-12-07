@@ -516,7 +516,7 @@ class StaticSendIdlocationStateMachine(
             val sendIdGenerated: String = vFirst
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend(sendIdGenerated, 200L, StaticSendIdlocationEvent.First.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
+            scheduleSend(sendIdGenerated, com.sce.runtime.SendHelper.delayTicksMs(200000L), StaticSendIdlocationEvent.First.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -534,7 +534,7 @@ class StaticSendIdlocationStateMachine(
             val sendIdGenerated: String = vSecond
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend(sendIdGenerated, 200L, StaticSendIdlocationEvent.Second.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
+            scheduleSend(sendIdGenerated, com.sce.runtime.SendHelper.delayTicksMs(200000L), StaticSendIdlocationEvent.Second.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -565,13 +565,13 @@ class StaticSendIdlocationStateMachine(
                 raisePlatformError(StaticSendIdlocationEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", sendIdGenerated)
                 return@send true
             }
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(StaticSendIdlocationEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", sendIdGenerated)
                 return@send true
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend(sendIdGenerated, sendDelayMs, StaticSendIdlocationEvent.First.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
+            scheduleSend(sendIdGenerated, com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), StaticSendIdlocationEvent.First.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

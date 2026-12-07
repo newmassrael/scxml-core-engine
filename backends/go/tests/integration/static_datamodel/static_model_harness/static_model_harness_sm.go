@@ -2368,7 +2368,7 @@ func (p *StaticModelHarnessPolicy) ExecuteEntryActions(state StaticModelHarnessS
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("harness.timeout"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(20000) * time.Millisecond, "overall", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(20000000), "overall", eventDataStr, p.SessionID)
 	}
 
 	}

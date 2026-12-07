@@ -482,7 +482,7 @@ class Test186StateMachine(
 
             val sendData = buildJsonFromParams(sendPayload)
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_0", 1000L, Test186Event.Event1, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
+            scheduleSend("__send_0", com.sce.runtime.SendHelper.delayTicksMs(1000000L), Test186Event.Event1, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
             paramFailed
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

@@ -573,13 +573,13 @@ class ADelayIsACss2TimeStateMachine(
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "__send_1")
                 return@send true
             }
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "__send_1")
                 return@send true
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_1", sendDelayMs, ADelayIsACss2TimeEvent.Bad, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
+            scheduleSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), ADelayIsACss2TimeEvent.Bad, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -609,13 +609,13 @@ class ADelayIsACss2TimeStateMachine(
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "__send_2")
                 return@send true
             }
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "__send_2")
                 return@send true
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_2", sendDelayMs, ADelayIsACss2TimeEvent.A, EventMetadata.sentBy(sessionId, sendId = "__send_2", data = sendData))
+            scheduleSend("__send_2", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), ADelayIsACss2TimeEvent.A, EventMetadata.sentBy(sessionId, sendId = "__send_2", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -627,7 +627,7 @@ class ADelayIsACss2TimeStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_3", 569L, ADelayIsACss2TimeEvent.B, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
+            scheduleSend("__send_3", com.sce.runtime.SendHelper.delayTicksMs(569000L), ADelayIsACss2TimeEvent.B, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

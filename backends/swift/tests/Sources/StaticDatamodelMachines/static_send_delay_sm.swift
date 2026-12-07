@@ -520,15 +520,15 @@ public final class StaticSendDelayPolicy: InvocablePolicy {
                     // the same enum under the same name, generated from the document.
                     var sendArgReason = SceRuntime.ErrorReason.expressionFailed
                     _ = sendArgReason
-                    var sendDelayMs: UInt64 = 0
+                    var sendDelayUs: UInt64 = 0
                     if sendArgError.isEmpty {
                         // The delay is a string computed from the machine's fields now, and
                         // read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
                         // operation that fails, or a value that is no time, is the argument
                         // error, and the message is not scheduled under some default wait.
                         let sceDelay = String(self.vWait) + "ms"
-                        if let ms = parseDelayToMs(sceDelay) {
-                            sendDelayMs = ms
+                        if let us = parseDelayToUs(sceDelay) {
+                            sendDelayUs = us
                         } else {
                             sendArgError = "<send> delayexpr is not a CSS2 time"; sendArgReason = .sendDelayInvalid
                         }
@@ -548,7 +548,7 @@ public final class StaticSendDelayPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticSendDelayEvent.beat,
-                            delay: Duration.milliseconds(Int64(sendDelayMs)),
+                            delay: Duration.microseconds(Int64(sendDelayUs)),
                             sendID: "__send_0",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -579,15 +579,15 @@ public final class StaticSendDelayPolicy: InvocablePolicy {
                     // the same enum under the same name, generated from the document.
                     var sendArgReason = SceRuntime.ErrorReason.expressionFailed
                     _ = sendArgReason
-                    var sendDelayMs: UInt64 = 0
+                    var sendDelayUs: UInt64 = 0
                     if sendArgError.isEmpty {
                         // The delay is a string computed from the machine's fields now, and
                         // read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
                         // operation that fails, or a value that is no time, is the argument
                         // error, and the message is not scheduled under some default wait.
                         let sceDelay = "soon"
-                        if let ms = parseDelayToMs(sceDelay) {
-                            sendDelayMs = ms
+                        if let us = parseDelayToUs(sceDelay) {
+                            sendDelayUs = us
                         } else {
                             sendArgError = "<send> delayexpr is not a CSS2 time"; sendArgReason = .sendDelayInvalid
                         }
@@ -607,7 +607,7 @@ public final class StaticSendDelayPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticSendDelayEvent.beat,
-                            delay: Duration.milliseconds(Int64(sendDelayMs)),
+                            delay: Duration.microseconds(Int64(sendDelayUs)),
                             sendID: "__send_1",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -628,7 +628,7 @@ public final class StaticSendDelayPolicy: InvocablePolicy {
                     // the same enum under the same name, generated from the document.
                     var sendArgReason = SceRuntime.ErrorReason.expressionFailed
                     _ = sendArgReason
-                    var sendDelayMs: UInt64 = 0
+                    var sendDelayUs: UInt64 = 0
                     if sendArgError.isEmpty {
                         // The delay is a string computed from the machine's fields now, and
                         // read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
@@ -636,8 +636,8 @@ public final class StaticSendDelayPolicy: InvocablePolicy {
                         // error, and the message is not scheduled under some default wait.
                         do {
                             let sceDelay = String(try Checked.mul(self.vWait, 100000000)) + "ms"
-                            if let ms = parseDelayToMs(sceDelay) {
-                                sendDelayMs = ms
+                            if let us = parseDelayToUs(sceDelay) {
+                                sendDelayUs = us
                             } else {
                                 sendArgError = "<send> delayexpr is not a CSS2 time"; sendArgReason = .sendDelayInvalid
                             }
@@ -660,7 +660,7 @@ public final class StaticSendDelayPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticSendDelayEvent.beat,
-                            delay: Duration.milliseconds(Int64(sendDelayMs)),
+                            delay: Duration.microseconds(Int64(sendDelayUs)),
                             sendID: "__send_2",
                             eventData: sendEventData,
                             sender: self.sessionID

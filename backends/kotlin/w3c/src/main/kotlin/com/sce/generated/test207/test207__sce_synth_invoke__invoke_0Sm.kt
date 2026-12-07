@@ -188,7 +188,7 @@ class Test207SceSynthInvokeInvoke0StateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("foo", 1000L, Test207SceSynthInvokeInvoke0Event.Event1, EventMetadata.sentBy(sessionId, sendId = "foo", data = sendData))
+            scheduleSend("foo", com.sce.runtime.SendHelper.delayTicksMs(1000000L), Test207SceSynthInvokeInvoke0Event.Event1, EventMetadata.sentBy(sessionId, sendId = "foo", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -200,7 +200,7 @@ class Test207SceSynthInvokeInvoke0StateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_2", 1500L, Test207SceSynthInvokeInvoke0Event.Event2, EventMetadata.sentBy(sessionId, sendId = "__send_2", data = sendData))
+            scheduleSend("__send_2", com.sce.runtime.SendHelper.delayTicksMs(1500000L), Test207SceSynthInvokeInvoke0Event.Event2, EventMetadata.sentBy(sessionId, sendId = "__send_2", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

@@ -1166,7 +1166,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
-                    engine.scheduleHostSend(delay: Duration.milliseconds(10), request: sendRequest, sender: self.sessionID)
+                    engine.scheduleHostSend(delay: Duration.microseconds(10000), request: sendRequest, sender: self.sessionID)
 
                     } else {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
@@ -1178,7 +1178,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventName: "lost",
                         target: sendTarget,
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(10),
+                        delay: Duration.microseconds(10000),
                         sendID: "__send_8",
                         eventData: sendEventData,
                         sender: self.sessionID
@@ -1376,7 +1376,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
-                    engine.scheduleHostSend(delay: Duration.milliseconds(10), request: sendRequest, sender: self.sessionID)
+                    engine.scheduleHostSend(delay: Duration.microseconds(10000), request: sendRequest, sender: self.sessionID)
 
                     } else {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
@@ -1388,7 +1388,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventName: "lost",
                         target: sendTarget,
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(10),
+                        delay: Duration.microseconds(10000),
                         sendID: "__send_10",
                         eventData: sendEventData,
                         sender: self.sessionID
@@ -1586,7 +1586,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
-                    engine.scheduleHostSend(delay: Duration.milliseconds(10), request: sendRequest, sender: self.sessionID)
+                    engine.scheduleHostSend(delay: Duration.microseconds(10000), request: sendRequest, sender: self.sessionID)
 
                     } else {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
@@ -1598,7 +1598,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventName: "lost",
                         target: sendTarget,
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(10),
+                        delay: Duration.microseconds(10000),
                         sendID: "__send_12",
                         eventData: sendEventData,
                         sender: self.sessionID
@@ -2008,7 +2008,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
-                    engine.scheduleHostSend(delay: Duration.milliseconds(10), request: sendRequest, sender: self.sessionID)
+                    engine.scheduleHostSend(delay: Duration.microseconds(10000), request: sendRequest, sender: self.sessionID)
 
                     } else {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
@@ -2020,7 +2020,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventName: "inLater",
                         target: sendTarget,
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(10),
+                        delay: Duration.microseconds(10000),
                         sendID: "__send_1",
                         eventData: sendEventData,
                         sender: self.sessionID
@@ -2198,7 +2198,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
-                    engine.scheduleHostSend(delay: Duration.milliseconds(10), request: sendRequest, sender: self.sessionID)
+                    engine.scheduleHostSend(delay: Duration.microseconds(10000), request: sendRequest, sender: self.sessionID)
 
                     } else {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
@@ -2210,7 +2210,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventName: "kLater",
                         target: sendTarget,
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(10),
+                        delay: Duration.microseconds(10000),
                         sendID: "__send_3",
                         eventData: sendEventData,
                         sender: self.sessionID
@@ -2388,7 +2388,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
-                    engine.scheduleHostSend(delay: Duration.milliseconds(10), request: sendRequest, sender: self.sessionID)
+                    engine.scheduleHostSend(delay: Duration.microseconds(10000), request: sendRequest, sender: self.sessionID)
 
                     } else {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
@@ -2400,7 +2400,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         eventName: "sLater",
                         target: sendTarget,
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(10),
+                        delay: Duration.microseconds(10000),
                         sendID: "__send_5",
                         eventData: sendEventData,
                         sender: self.sessionID
@@ -2432,7 +2432,7 @@ public final class ATargetExpressionIsRoutedAsItsLiteralIsPolicy: InvocablePolic
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             ATargetExpressionIsRoutedAsItsLiteralIsEvent.settle,
-                            delay: Duration.milliseconds(300),
+                            delay: Duration.microseconds(300000),
                             sendID: "__send_6",
                             eventData: sendEventData,
                             sender: self.sessionID

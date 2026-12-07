@@ -1924,20 +1924,20 @@ func (p *PresencePeerPolicy) ExecuteTransitionContent(source PresencePeerState, 
 	// (docs/adr/0106 #111), set with every sentence below.
 	var sendArgReason sce.ErrorReason
 	_ = sendArgReason
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The delay is a string computed from the machine's fields now, and
 		// read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
 		// operation that fails, or a value that is no time, is the argument
 		// error, and the message is not scheduled under some default wait.
 		sceDelay := strconv.FormatUint(uint64(p.vLease), 10) + "ms"
-		if ms, ok := sce.ParseDelayToMs(sceDelay); ok {
-			sendDelayMs = ms
+		if us, ok := sce.ParseDelayToUs(sceDelay); ok {
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(PresencePeerEventErrorExecution, sendArgReason, sendArgError)
 		errEvt.Metadata.SendID = "__send_3"
@@ -1965,7 +1965,7 @@ func (p *PresencePeerPolicy) ExecuteTransitionContent(source PresencePeerState, 
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("presence.expire"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(sendDelayMs) * time.Millisecond, "__send_3", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(sendDelayUs), "__send_3", eventDataStr, p.SessionID)
 	}
 
 		// W3C SCXML 4.9: the <param> error ends the block, from however deep a

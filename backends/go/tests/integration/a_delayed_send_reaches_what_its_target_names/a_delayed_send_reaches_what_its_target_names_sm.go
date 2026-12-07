@@ -1423,7 +1423,7 @@ func (p *ADelayedSendReachesWhatItsTargetNamesPolicy) ExecuteEntryActions(state 
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("early"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(10) * time.Millisecond, "__send_4", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(10000), "__send_4", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1436,7 +1436,7 @@ func (p *ADelayedSendReachesWhatItsTargetNamesPolicy) ExecuteEntryActions(state 
 		_ = eventDataStr
 	// W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
 	// and does not change the queue.
-	engine.ScheduleRoutedEvent(ADelayedSendReachesWhatItsTargetNamesEventInner, time.Duration(20) * time.Millisecond, "__send_5", eventDataStr, p.SessionID,
+	engine.ScheduleRoutedEvent(ADelayedSendReachesWhatItsTargetNamesEventInner, sce.DelayOfUs(20000), "__send_5", eventDataStr, p.SessionID,
 		sce.ScheduledRoute{Kind: sce.RouteInternalQueue})
 	}
 	}
@@ -1463,7 +1463,7 @@ func (p *ADelayedSendReachesWhatItsTargetNamesPolicy) ExecuteEntryActions(state 
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("lost"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(20) * time.Millisecond, "__send_6", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(20000), "__send_6", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1815,7 +1815,7 @@ func (p *ADelayedSendReachesWhatItsTargetNamesPolicy) ExecuteTransitionContent(s
 	if child := p.childKid; child != nil && !child.IsInFinalState() {
 		// W3C SCXML 6.2: named now, reached when the delay has elapsed — or
 		// reported then, if the invocation has ended by that time (C.1).
-		engine.ScheduleRoutedEvent(*new(ADelayedSendReachesWhatItsTargetNamesEvent), time.Duration(20) * time.Millisecond, "__send_0", eventDataStr, p.SessionID,
+		engine.ScheduleRoutedEvent(*new(ADelayedSendReachesWhatItsTargetNamesEvent), sce.DelayOfUs(20000), "__send_0", eventDataStr, p.SessionID,
 			sce.ScheduledRoute{Kind: sce.RouteInvocation, EventName: "ping", InvokeID: "kid"})
 	} else {
 		// W3C SCXML C.1: the invocation is not running, so the session the
@@ -1845,7 +1845,7 @@ func (p *ADelayedSendReachesWhatItsTargetNamesPolicy) ExecuteTransitionContent(s
 	if child := p.childGone; child != nil && !child.IsInFinalState() {
 		// W3C SCXML 6.2: named now, reached when the delay has elapsed — or
 		// reported then, if the invocation has ended by that time (C.1).
-		engine.ScheduleRoutedEvent(*new(ADelayedSendReachesWhatItsTargetNamesEvent), time.Duration(100) * time.Millisecond, "__send_1", eventDataStr, p.SessionID,
+		engine.ScheduleRoutedEvent(*new(ADelayedSendReachesWhatItsTargetNamesEvent), sce.DelayOfUs(100000), "__send_1", eventDataStr, p.SessionID,
 			sce.ScheduledRoute{Kind: sce.RouteInvocation, EventName: "lost", InvokeID: "gone"})
 	} else {
 		// W3C SCXML C.1: the invocation is not running, so the session the
@@ -1940,7 +1940,7 @@ func (p *ADelayedSendReachesWhatItsTargetNamesPolicy) ExecuteTransitionContent(s
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("settle"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(300) * time.Millisecond, "__send_3", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(300000), "__send_3", eventDataStr, p.SessionID)
 	}
 
 	}

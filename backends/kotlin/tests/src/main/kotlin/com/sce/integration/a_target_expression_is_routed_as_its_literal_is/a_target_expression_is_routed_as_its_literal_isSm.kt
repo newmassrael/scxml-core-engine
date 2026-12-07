@@ -1081,7 +1081,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_8", 10L, hostRequest)
+            scheduleHostSend("__send_8", com.sce.runtime.SendHelper.delayTicksMs(10000L), hostRequest)
             } else {
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
@@ -1092,7 +1092,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 "lost",
                 sendData,
-10L,
+com.sce.runtime.SendHelper.delayTicksMs(10000L),
                 "__send_8",
                 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Communication,
             )) {
@@ -1269,7 +1269,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_10", 10L, hostRequest)
+            scheduleHostSend("__send_10", com.sce.runtime.SendHelper.delayTicksMs(10000L), hostRequest)
             } else {
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
@@ -1280,7 +1280,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 "lost",
                 sendData,
-10L,
+com.sce.runtime.SendHelper.delayTicksMs(10000L),
                 "__send_10",
                 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Communication,
             )) {
@@ -1457,7 +1457,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_12", 10L, hostRequest)
+            scheduleHostSend("__send_12", com.sce.runtime.SendHelper.delayTicksMs(10000L), hostRequest)
             } else {
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
@@ -1468,7 +1468,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 "lost",
                 sendData,
-10L,
+com.sce.runtime.SendHelper.delayTicksMs(10000L),
                 "__send_12",
                 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Communication,
             )) {
@@ -1755,7 +1755,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.InNow,
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_1", 10L, hostRequest)
+            scheduleHostSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(10000L), hostRequest)
             } else {
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
@@ -1766,7 +1766,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.InNow,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.InLater,
 "inLater",
                 sendData,
-10L,
+com.sce.runtime.SendHelper.delayTicksMs(10000L),
                 "__send_1",
                 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Communication,
             )) {
@@ -1927,7 +1927,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.KNow,
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_3", 10L, hostRequest)
+            scheduleHostSend("__send_3", com.sce.runtime.SendHelper.delayTicksMs(10000L), hostRequest)
             } else {
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
@@ -1938,7 +1938,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.KNow,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.KLater,
 "kLater",
                 sendData,
-10L,
+com.sce.runtime.SendHelper.delayTicksMs(10000L),
                 "__send_3",
                 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Communication,
             )) {
@@ -2099,7 +2099,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SNow,
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_5", 10L, hostRequest)
+            scheduleHostSend("__send_5", com.sce.runtime.SendHelper.delayTicksMs(10000L), hostRequest)
             } else {
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
@@ -2110,7 +2110,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SNow,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.SLater,
 "sLater",
                 sendData,
-10L,
+com.sce.runtime.SendHelper.delayTicksMs(10000L),
                 "__send_5",
                 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Communication,
             )) {
@@ -2136,7 +2136,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SLater,
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_6", 300L, ATargetExpressionIsRoutedAsItsLiteralIsEvent.Settle, EventMetadata.sentBy(sessionId, sendId = "__send_6", data = sendData))
+            scheduleSend("__send_6", com.sce.runtime.SendHelper.delayTicksMs(300000L), ATargetExpressionIsRoutedAsItsLiteralIsEvent.Settle, EventMetadata.sentBy(sessionId, sendId = "__send_6", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

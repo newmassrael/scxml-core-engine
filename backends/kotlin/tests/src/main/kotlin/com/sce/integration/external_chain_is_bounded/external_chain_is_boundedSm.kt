@@ -878,7 +878,7 @@ class ExternalChainIsBoundedStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_10", 1L, ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_10", data = sendData))
+            scheduleSend("__send_10", com.sce.runtime.SendHelper.delayTicksMs(1000L), ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_10", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -890,7 +890,7 @@ class ExternalChainIsBoundedStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_11", 2L, ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_11", data = sendData))
+            scheduleSend("__send_11", com.sce.runtime.SendHelper.delayTicksMs(2000L), ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_11", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -902,7 +902,7 @@ class ExternalChainIsBoundedStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_12", 3L, ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_12", data = sendData))
+            scheduleSend("__send_12", com.sce.runtime.SendHelper.delayTicksMs(3000L), ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_12", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -914,7 +914,7 @@ class ExternalChainIsBoundedStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_13", 4L, ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_13", data = sendData))
+            scheduleSend("__send_13", com.sce.runtime.SendHelper.delayTicksMs(4000L), ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_13", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -926,7 +926,7 @@ class ExternalChainIsBoundedStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_14", 5L, ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_14", data = sendData))
+            scheduleSend("__send_14", com.sce.runtime.SendHelper.delayTicksMs(5000L), ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_14", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -938,7 +938,7 @@ class ExternalChainIsBoundedStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_15", 6L, ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_15", data = sendData))
+            scheduleSend("__send_15", com.sce.runtime.SendHelper.delayTicksMs(6000L), ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_15", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -950,7 +950,7 @@ class ExternalChainIsBoundedStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_16", 7L, ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_16", data = sendData))
+            scheduleSend("__send_16", com.sce.runtime.SendHelper.delayTicksMs(7000L), ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_16", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -962,7 +962,7 @@ class ExternalChainIsBoundedStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_17", 8L, ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_17", data = sendData))
+            scheduleSend("__send_17", com.sce.runtime.SendHelper.delayTicksMs(8000L), ExternalChainIsBoundedEvent.Pulse, EventMetadata.sentBy(sessionId, sendId = "__send_17", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -981,7 +981,7 @@ class ExternalChainIsBoundedStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_7", 0L, ExternalChainIsBoundedEvent.Blink, EventMetadata.sentBy(sessionId, sendId = "__send_7", data = sendData))
+            scheduleSend("__send_7", com.sce.runtime.SendHelper.delayTicksMs(0L), ExternalChainIsBoundedEvent.Blink, EventMetadata.sentBy(sessionId, sendId = "__send_7", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -1010,13 +1010,13 @@ class ExternalChainIsBoundedStateMachine(
                 raisePlatformError(ExternalChainIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "__send_9")
                 return@send true
             }
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(ExternalChainIsBoundedEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "__send_9")
                 return@send true
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_9", sendDelayMs, ExternalChainIsBoundedEvent.Blink, EventMetadata.sentBy(sessionId, sendId = "__send_9", data = sendData))
+            scheduleSend("__send_9", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), ExternalChainIsBoundedEvent.Blink, EventMetadata.sentBy(sessionId, sendId = "__send_9", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -1318,7 +1318,7 @@ class ExternalChainIsBoundedStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_6", 0L, ExternalChainIsBoundedEvent.Blink, EventMetadata.sentBy(sessionId, sendId = "__send_6", data = sendData))
+            scheduleSend("__send_6", com.sce.runtime.SendHelper.delayTicksMs(0L), ExternalChainIsBoundedEvent.Blink, EventMetadata.sentBy(sessionId, sendId = "__send_6", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -1372,13 +1372,13 @@ class ExternalChainIsBoundedStateMachine(
                 raisePlatformError(ExternalChainIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "__send_8")
                 return@send true
             }
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError(ExternalChainIsBoundedEvent.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", "__send_8")
                 return@send true
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_8", sendDelayMs, ExternalChainIsBoundedEvent.Blink, EventMetadata.sentBy(sessionId, sendId = "__send_8", data = sendData))
+            scheduleSend("__send_8", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), ExternalChainIsBoundedEvent.Blink, EventMetadata.sentBy(sessionId, sendId = "__send_8", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

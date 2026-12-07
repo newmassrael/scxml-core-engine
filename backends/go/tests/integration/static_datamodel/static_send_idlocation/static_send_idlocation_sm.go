@@ -1001,7 +1001,7 @@ func (p *StaticSendIdlocationPolicy) ExecuteTransitionContent(source StaticSendI
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("first.due"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(200) * time.Millisecond, sendID, eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(200000), sendID, eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1022,7 +1022,7 @@ func (p *StaticSendIdlocationPolicy) ExecuteTransitionContent(source StaticSendI
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("second.due"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(200) * time.Millisecond, sendID, eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(200000), sendID, eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1046,7 +1046,7 @@ func (p *StaticSendIdlocationPolicy) ExecuteTransitionContent(source StaticSendI
 	// (docs/adr/0106 #111), set with every sentence below.
 	var sendArgReason sce.ErrorReason
 	_ = sendArgReason
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The delay is a string computed from the machine's fields now, and
 		// read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
@@ -1056,13 +1056,13 @@ func (p *StaticSendIdlocationPolicy) ExecuteTransitionContent(source StaticSendI
 		sceDelay := func() string { if scealgorithm.MulUint32(&sceFailure, p.vScale, 2000000000) > 1 { return "200ms" }; return "300ms" }()
 		if sceFailure.Failed() {
 			sendArgError, sendArgReason = "<send> delayexpr could not be evaluated", sceerrorreason.ErrorReasonExpressionFailed
-		} else if ms, ok := sce.ParseDelayToMs(sceDelay); ok {
-			sendDelayMs = ms
+		} else if us, ok := sce.ParseDelayToUs(sceDelay); ok {
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(StaticSendIdlocationEventErrorExecution, sendArgReason, sendArgError)
 		errEvt.Metadata.SendID = sendID
@@ -1076,7 +1076,7 @@ func (p *StaticSendIdlocationPolicy) ExecuteTransitionContent(source StaticSendI
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("first.due"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(sendDelayMs) * time.Millisecond, sendID, eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(sendDelayUs), sendID, eventDataStr, p.SessionID)
 	}
 
 	}

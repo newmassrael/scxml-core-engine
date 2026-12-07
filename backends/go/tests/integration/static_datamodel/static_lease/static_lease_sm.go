@@ -930,7 +930,7 @@ func (p *StaticLeasePolicy) ExecuteEntryActions(state StaticLeaseState, engine *
 	// (docs/adr/0106 #111), set with every sentence below.
 	var sendArgReason sce.ErrorReason
 	_ = sendArgReason
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The delay is a string computed from the machine's fields now, and
 		// read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
@@ -940,13 +940,13 @@ func (p *StaticLeasePolicy) ExecuteEntryActions(state StaticLeaseState, engine *
 		sceDelay := strconv.FormatUint(uint64(scealgorithm.SubUint64(&sceFailure, scealgorithm.AddUint64(&sceFailure, p.sceInputs.vHeardMs, p.vLeaseMs), p.sceNowMs)), 10) + "ms"
 		if sceFailure.Failed() {
 			sendArgError, sendArgReason = "<send> delayexpr could not be evaluated", sceerrorreason.ErrorReasonExpressionFailed
-		} else if ms, ok := sce.ParseDelayToMs(sceDelay); ok {
-			sendDelayMs = ms
+		} else if us, ok := sce.ParseDelayToUs(sceDelay); ok {
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(StaticLeaseEventErrorExecution, sendArgReason, sendArgError)
 		errEvt.Metadata.SendID = "lease"
@@ -960,7 +960,7 @@ func (p *StaticLeasePolicy) ExecuteEntryActions(state StaticLeaseState, engine *
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("lease.check"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(sendDelayMs) * time.Millisecond, "lease", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(sendDelayUs), "lease", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -1078,7 +1078,7 @@ func (p *StaticLeasePolicy) ExecuteTransitionContent(source StaticLeaseState, tr
 	// (docs/adr/0106 #111), set with every sentence below.
 	var sendArgReason sce.ErrorReason
 	_ = sendArgReason
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The delay is a string computed from the machine's fields now, and
 		// read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
@@ -1088,13 +1088,13 @@ func (p *StaticLeasePolicy) ExecuteTransitionContent(source StaticLeaseState, tr
 		sceDelay := strconv.FormatUint(uint64(scealgorithm.SubUint64(&sceFailure, scealgorithm.AddUint64(&sceFailure, p.sceInputs.vHeardMs, p.vLeaseMs), p.sceNowMs)), 10) + "ms"
 		if sceFailure.Failed() {
 			sendArgError, sendArgReason = "<send> delayexpr could not be evaluated", sceerrorreason.ErrorReasonExpressionFailed
-		} else if ms, ok := sce.ParseDelayToMs(sceDelay); ok {
-			sendDelayMs = ms
+		} else if us, ok := sce.ParseDelayToUs(sceDelay); ok {
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(StaticLeaseEventErrorExecution, sendArgReason, sendArgError)
 		errEvt.Metadata.SendID = "lease"
@@ -1108,7 +1108,7 @@ func (p *StaticLeasePolicy) ExecuteTransitionContent(source StaticLeaseState, tr
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("lease.check"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(sendDelayMs) * time.Millisecond, "lease", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(sendDelayUs), "lease", eventDataStr, p.SessionID)
 	}
 
 	}

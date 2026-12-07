@@ -1265,7 +1265,7 @@ public final class StaticModelHarnessPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticModelHarnessEvent.harnessTimeout,
-                            delay: Duration.milliseconds(20000),
+                            delay: Duration.microseconds(20000000),
                             sendID: "overall",
                             eventData: sendEventData,
                             sender: self.sessionID

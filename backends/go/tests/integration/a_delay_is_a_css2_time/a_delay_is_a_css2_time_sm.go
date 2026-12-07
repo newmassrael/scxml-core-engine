@@ -878,20 +878,20 @@ func (p *ADelayIsACss2TimePolicy) ExecuteEntryActions(state ADelayIsACss2TimeSta
 	// (docs/adr/0106 #111), set with every sentence below.
 	var sendArgReason sce.ErrorReason
 	_ = sendArgReason
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The expression failing is the argument error, and so is a value that
 		// is not the CSS2 time the clause names (ARCHITECTURE.md, "Durations"):
 		// the message is not scheduled under some default wait.
 		if v, err := p.ScriptEngine.EvaluateExpression(p.SessionID, `bare`); err != nil {
 			sendArgError, sendArgReason = "<send> delayexpr could not be evaluated", sceerrorreason.ErrorReasonExpressionFailed
-		} else if ms, ok := sce.ParseDelayToMs(sce.ToWireString(v)); ok {
-			sendDelayMs = ms
+		} else if us, ok := sce.ParseDelayToUs(sce.ToWireString(v)); ok {
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(ADelayIsACss2TimeEventErrorExecution, sendArgReason, sendArgError)
 		errEvt.Metadata.SendID = "__send_1"
@@ -905,7 +905,7 @@ func (p *ADelayIsACss2TimePolicy) ExecuteEntryActions(state ADelayIsACss2TimeSta
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("bad"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(sendDelayMs) * time.Millisecond, "__send_1", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(sendDelayUs), "__send_1", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -930,20 +930,20 @@ func (p *ADelayIsACss2TimePolicy) ExecuteEntryActions(state ADelayIsACss2TimeSta
 	// (docs/adr/0106 #111), set with every sentence below.
 	var sendArgReason sce.ErrorReason
 	_ = sendArgReason
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The expression failing is the argument error, and so is a value that
 		// is not the CSS2 time the clause names (ARCHITECTURE.md, "Durations"):
 		// the message is not scheduled under some default wait.
 		if v, err := p.ScriptEngine.EvaluateExpression(p.SessionID, `"0.57s"`); err != nil {
 			sendArgError, sendArgReason = "<send> delayexpr could not be evaluated", sceerrorreason.ErrorReasonExpressionFailed
-		} else if ms, ok := sce.ParseDelayToMs(sce.ToWireString(v)); ok {
-			sendDelayMs = ms
+		} else if us, ok := sce.ParseDelayToUs(sce.ToWireString(v)); ok {
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(ADelayIsACss2TimeEventErrorExecution, sendArgReason, sendArgError)
 		errEvt.Metadata.SendID = "__send_2"
@@ -957,7 +957,7 @@ func (p *ADelayIsACss2TimePolicy) ExecuteEntryActions(state ADelayIsACss2TimeSta
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("a"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(sendDelayMs) * time.Millisecond, "__send_2", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(sendDelayUs), "__send_2", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -972,7 +972,7 @@ func (p *ADelayIsACss2TimePolicy) ExecuteEntryActions(state ADelayIsACss2TimeSta
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("b"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(569) * time.Millisecond, "__send_3", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(569000), "__send_3", eventDataStr, p.SessionID)
 	}
 
 	}

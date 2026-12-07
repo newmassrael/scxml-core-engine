@@ -868,7 +868,7 @@ public final class StaticInvokeTreePolicy: InvocablePolicy {
                         eventName: "nudge",
                         target: "#_worker",
                         ownSessionID: self.sessionID,
-                        delay: Duration.milliseconds(5000),
+                        delay: Duration.microseconds(5000000),
                         sendID: "poke",
                         eventData: sendEventData,
                         sender: self.sessionID

@@ -648,7 +648,7 @@ class StaticInvokeTreeStateMachine(
             // W3C SCXML 6.2.4 + 6.4: a delayed send to an invoked child. Whether
             // it is still running is judged when the send comes due; if not,
             // the sender hears error.communication then (W3C SCXML C.1).
-            scheduleChildSend("poke", 5000L, "worker", "nudge", sendData, StaticInvokeTreeEvent.Error.Communication)
+            scheduleChildSend("poke", com.sce.runtime.SendHelper.delayTicksMs(5000000L), "worker", "nudge", sendData, StaticInvokeTreeEvent.Error.Communication)
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

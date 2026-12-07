@@ -926,7 +926,7 @@ public final class ASelfSentEventNamesItsOriginPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             ASelfSentEventNamesItsOriginEvent.later,
-                            delay: Duration.milliseconds(10),
+                            delay: Duration.microseconds(10000),
                             sendID: "__send_2",
                             eventData: sendEventData,
                             sender: self.sessionID

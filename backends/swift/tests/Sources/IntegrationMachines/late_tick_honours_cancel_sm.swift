@@ -362,7 +362,7 @@ public final class LateTickHonoursCancelPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             LateTickHonoursCancelEvent.finish,
-                            delay: Duration.milliseconds(100),
+                            delay: Duration.microseconds(100000),
                             sendID: "__send_1",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -384,7 +384,7 @@ public final class LateTickHonoursCancelPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             LateTickHonoursCancelEvent.settle,
-                            delay: Duration.milliseconds(200),
+                            delay: Duration.microseconds(200000),
                             sendID: "s1",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -402,7 +402,7 @@ public final class LateTickHonoursCancelPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             LateTickHonoursCancelEvent.poke,
-                            delay: Duration.milliseconds(100),
+                            delay: Duration.microseconds(100000),
                             sendID: "__send_0",
                             eventData: sendEventData,
                             sender: self.sessionID

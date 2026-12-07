@@ -381,7 +381,7 @@ public final class StaticTimersPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticTimersEvent.timeout,
-                            delay: Duration.milliseconds(5000),
+                            delay: Duration.microseconds(5000000),
                             sendID: "timer",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -399,7 +399,7 @@ public final class StaticTimersPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticTimersEvent.beat,
-                            delay: Duration.milliseconds(2000),
+                            delay: Duration.microseconds(2000000),
                             sendID: "__send_0",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -417,7 +417,7 @@ public final class StaticTimersPolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             StaticTimersEvent.echo,
-                            delay: Duration.milliseconds(2000),
+                            delay: Duration.microseconds(2000000),
                             sendID: "__send_1",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -432,7 +432,7 @@ public final class StaticTimersPolicy: InvocablePolicy {
                     // and does not change the queue.
                     engine.scheduleRoutedEvent(
                         StaticTimersEvent.inner,
-                        delay: Duration.milliseconds(1000),
+                        delay: Duration.microseconds(1000000),
                         sendID: "__send_2",
                         eventData: sendEventData,
                         sender: self.sessionID,

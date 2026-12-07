@@ -328,7 +328,7 @@ class StatechartDelayedHostSendStateMachine(
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("h2", 200L, hostRequest)
+            scheduleHostSend("h2", com.sce.runtime.SendHelper.delayTicksMs(200000L), hostRequest)
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -340,7 +340,7 @@ class StatechartDelayedHostSendStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_2", 100L, StatechartDelayedHostSendEvent.Settle, EventMetadata.sentBy(sessionId, sendId = "__send_2", data = sendData))
+            scheduleSend("__send_2", com.sce.runtime.SendHelper.delayTicksMs(100000L), StatechartDelayedHostSendEvent.Settle, EventMetadata.sentBy(sessionId, sendId = "__send_2", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -368,7 +368,7 @@ class StatechartDelayedHostSendStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_3", 200L, StatechartDelayedHostSendEvent.Finish, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
+            scheduleSend("__send_3", com.sce.runtime.SendHelper.delayTicksMs(200000L), StatechartDelayedHostSendEvent.Finish, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -429,7 +429,7 @@ class StatechartDelayedHostSendStateMachine(
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_0", 200L, hostRequest)
+            scheduleHostSend("__send_0", com.sce.runtime.SendHelper.delayTicksMs(200000L), hostRequest)
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -441,7 +441,7 @@ class StatechartDelayedHostSendStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_1", 100L, StatechartDelayedHostSendEvent.Probe, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
+            scheduleSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(100000L), StatechartDelayedHostSendEvent.Probe, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

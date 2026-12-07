@@ -743,15 +743,15 @@ public final class ADelayIsACss2TimePolicy: InvocablePolicy {
                     // the same enum under the same name, generated from the document.
                     var sendArgReason = SceRuntime.ErrorReason.expressionFailed
                     _ = sendArgReason
-                    var sendDelayMs: UInt64 = 0
+                    var sendDelayUs: UInt64 = 0
                     if sendArgError.isEmpty {
                         // The delay is a string computed from the machine's fields now, and
                         // read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
                         // operation that fails, or a value that is no time, is the argument
                         // error, and the message is not scheduled under some default wait.
                         let sceDelay = (evaluateText("bare") ?? "")
-                        if let ms = parseDelayToMs(sceDelay) {
-                            sendDelayMs = ms
+                        if let us = parseDelayToUs(sceDelay) {
+                            sendDelayUs = us
                         } else {
                             sendArgError = "<send> delayexpr is not a CSS2 time"; sendArgReason = .sendDelayInvalid
                         }
@@ -771,7 +771,7 @@ public final class ADelayIsACss2TimePolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             ADelayIsACss2TimeEvent.bad,
-                            delay: Duration.milliseconds(Int64(sendDelayMs)),
+                            delay: Duration.microseconds(Int64(sendDelayUs)),
                             sendID: "__send_1",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -798,15 +798,15 @@ public final class ADelayIsACss2TimePolicy: InvocablePolicy {
                     // the same enum under the same name, generated from the document.
                     var sendArgReason = SceRuntime.ErrorReason.expressionFailed
                     _ = sendArgReason
-                    var sendDelayMs: UInt64 = 0
+                    var sendDelayUs: UInt64 = 0
                     if sendArgError.isEmpty {
                         // The delay is a string computed from the machine's fields now, and
                         // read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
                         // operation that fails, or a value that is no time, is the argument
                         // error, and the message is not scheduled under some default wait.
                         let sceDelay = (evaluateText("\"0.57s\"") ?? "")
-                        if let ms = parseDelayToMs(sceDelay) {
-                            sendDelayMs = ms
+                        if let us = parseDelayToUs(sceDelay) {
+                            sendDelayUs = us
                         } else {
                             sendArgError = "<send> delayexpr is not a CSS2 time"; sendArgReason = .sendDelayInvalid
                         }
@@ -826,7 +826,7 @@ public final class ADelayIsACss2TimePolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             ADelayIsACss2TimeEvent.a,
-                            delay: Duration.milliseconds(Int64(sendDelayMs)),
+                            delay: Duration.microseconds(Int64(sendDelayUs)),
                             sendID: "__send_2",
                             eventData: sendEventData,
                             sender: self.sessionID
@@ -844,7 +844,7 @@ public final class ADelayIsACss2TimePolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             ADelayIsACss2TimeEvent.b,
-                            delay: Duration.milliseconds(569),
+                            delay: Duration.microseconds(569000),
                             sendID: "__send_3",
                             eventData: sendEventData,
                             sender: self.sessionID

@@ -552,14 +552,14 @@ func (p *StatechartDelayedHostSendPolicy) ExecuteEntryActions(state StatechartDe
 			// every machine with a host-served send.
 			InvokeID: p.pendingEventInvokeid,
 		}
-		hostDelayMs := int64(200)
+		hostDelayUs := uint64(200000)
 		// W3C SCXML 6.2.4: arm it. The engine performs the act when the
 		// deadline arrives and reports it there if nobody does, so the
 		// unregistered-handler branch belongs only to the immediate form —
 		// this site has returned long before the deadline. W3C SCXML 6.3: it
 		// lands in the delayed-send queue under SendID, so a <cancel> reaches
 		// it and the host never sees the act.
-		engine.ScheduleHostSend(hostRequest, time.Duration(hostDelayMs)*time.Millisecond, "h2")
+		engine.ScheduleHostSend(hostRequest, sce.DelayOfUs(hostDelayUs), "h2")
 	}
 	}
 	}
@@ -573,7 +573,7 @@ func (p *StatechartDelayedHostSendPolicy) ExecuteEntryActions(state StatechartDe
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("settle"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(100) * time.Millisecond, "__send_2", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(100000), "__send_2", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -597,7 +597,7 @@ func (p *StatechartDelayedHostSendPolicy) ExecuteEntryActions(state StatechartDe
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("finish"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(200) * time.Millisecond, "__send_3", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(200000), "__send_3", eventDataStr, p.SessionID)
 	}
 
 	}
@@ -636,14 +636,14 @@ func (p *StatechartDelayedHostSendPolicy) ExecuteEntryActions(state StatechartDe
 			// every machine with a host-served send.
 			InvokeID: p.pendingEventInvokeid,
 		}
-		hostDelayMs := int64(200)
+		hostDelayUs := uint64(200000)
 		// W3C SCXML 6.2.4: arm it. The engine performs the act when the
 		// deadline arrives and reports it there if nobody does, so the
 		// unregistered-handler branch belongs only to the immediate form —
 		// this site has returned long before the deadline. W3C SCXML 6.3: it
 		// lands in the delayed-send queue under SendID, so a <cancel> reaches
 		// it and the host never sees the act.
-		engine.ScheduleHostSend(hostRequest, time.Duration(hostDelayMs)*time.Millisecond, "__send_0")
+		engine.ScheduleHostSend(hostRequest, sce.DelayOfUs(hostDelayUs), "__send_0")
 	}
 	}
 	}
@@ -657,7 +657,7 @@ func (p *StatechartDelayedHostSendPolicy) ExecuteEntryActions(state StatechartDe
 	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
 	// sender is this session, as on the immediate path.
 	if delayEvt, delayOk := p.GetEventFromName("probe"); delayOk {
-		engine.ScheduleEvent(delayEvt, time.Duration(100) * time.Millisecond, "__send_1", eventDataStr, p.SessionID)
+		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(100000), "__send_1", eventDataStr, p.SessionID)
 	}
 
 	}

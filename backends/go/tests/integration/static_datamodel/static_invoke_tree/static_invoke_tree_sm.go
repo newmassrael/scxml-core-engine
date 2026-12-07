@@ -1463,7 +1463,7 @@ func (p *StaticInvokeTreePolicy) ExecuteTransitionContent(source StaticInvokeTre
 	if child := p.childWorker; child != nil && !child.IsInFinalState() {
 		// W3C SCXML 6.2: named now, reached when the delay has elapsed — or
 		// reported then, if the invocation has ended by that time (C.1).
-		engine.ScheduleRoutedEvent(*new(StaticInvokeTreeEvent), time.Duration(5000) * time.Millisecond, "poke", eventDataStr, p.SessionID,
+		engine.ScheduleRoutedEvent(*new(StaticInvokeTreeEvent), sce.DelayOfUs(5000000), "poke", eventDataStr, p.SessionID,
 			sce.ScheduledRoute{Kind: sce.RouteInvocation, EventName: "nudge", InvokeID: "worker"})
 	} else {
 		// W3C SCXML C.1: the invocation is not running, so the session the

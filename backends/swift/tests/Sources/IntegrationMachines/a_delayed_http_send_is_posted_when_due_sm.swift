@@ -757,7 +757,7 @@ public final class ADelayedHttpSendIsPostedWhenDuePolicy: InvocablePolicy {
                     // names. The request is made when the wait is over, `<cancel>` reaches it while it
                     // waits, and a wait of zero is no deferral.
                     engine.scheduleHTTPSend(
-                        delay: Duration.milliseconds(0),
+                        delay: Duration.microseconds(0),
                         target: "http://127.0.0.1:18081/zero",
                         eventName: "zero",
                         params: [:],
@@ -775,15 +775,15 @@ public final class ADelayedHttpSendIsPostedWhenDuePolicy: InvocablePolicy {
                     // the same enum under the same name, generated from the document.
                     var sendArgReason = SceRuntime.ErrorReason.expressionFailed
                     _ = sendArgReason
-                    var sendDelayMs: UInt64 = 0
+                    var sendDelayUs: UInt64 = 0
                     if sendArgError.isEmpty {
                         // The delay is a string computed from the machine's fields now, and
                         // read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
                         // operation that fails, or a value that is no time, is the argument
                         // error, and the message is not scheduled under some default wait.
                         let sceDelay = (evaluateText("\"0ms\"") ?? "")
-                        if let ms = parseDelayToMs(sceDelay) {
-                            sendDelayMs = ms
+                        if let us = parseDelayToUs(sceDelay) {
+                            sendDelayUs = us
                         } else {
                             sendArgError = "<send> delayexpr is not a CSS2 time"; sendArgReason = .sendDelayInvalid
                         }
@@ -803,7 +803,7 @@ public final class ADelayedHttpSendIsPostedWhenDuePolicy: InvocablePolicy {
                     // names. The request is made when the wait is over, `<cancel>` reaches it while it
                     // waits, and a wait of zero is no deferral.
                     engine.scheduleHTTPSend(
-                        delay: Duration.milliseconds(Int64(sendDelayMs)),
+                        delay: Duration.microseconds(Int64(sendDelayUs)),
                         target: "http://127.0.0.1:18081/zeroexpr",
                         eventName: "zeroexpr",
                         params: [:],
@@ -822,7 +822,7 @@ public final class ADelayedHttpSendIsPostedWhenDuePolicy: InvocablePolicy {
                     // names. The request is made when the wait is over, `<cancel>` reaches it while it
                     // waits, and a wait of zero is no deferral.
                     engine.scheduleHTTPSend(
-                        delay: Duration.milliseconds(100),
+                        delay: Duration.microseconds(100000),
                         target: "http://127.0.0.1:18081/later",
                         eventName: "later",
                         params: [:],
@@ -841,7 +841,7 @@ public final class ADelayedHttpSendIsPostedWhenDuePolicy: InvocablePolicy {
                     // names. The request is made when the wait is over, `<cancel>` reaches it while it
                     // waits, and a wait of zero is no deferral.
                     engine.scheduleHTTPSend(
-                        delay: Duration.milliseconds(100),
+                        delay: Duration.microseconds(100000),
                         target: "http://127.0.0.1:18081/dropped",
                         eventName: "dropped",
                         params: [:],
@@ -921,7 +921,7 @@ public final class ADelayedHttpSendIsPostedWhenDuePolicy: InvocablePolicy {
                     // names. The request is made when the wait is over, `<cancel>` reaches it while it
                     // waits, and a wait of zero is no deferral.
                     engine.scheduleHTTPSend(
-                        delay: Duration.milliseconds(200),
+                        delay: Duration.microseconds(200000),
                         target: sendTarget,
                         eventName: "dynamic",
                         params: sendForm,
@@ -946,7 +946,7 @@ public final class ADelayedHttpSendIsPostedWhenDuePolicy: InvocablePolicy {
                         // W3C SCXML 6.2: delayed to this session's external queue.
                         engine.scheduleEvent(
                             ADelayedHttpSendIsPostedWhenDueEvent.settle,
-                            delay: Duration.milliseconds(300),
+                            delay: Duration.microseconds(300000),
                             sendID: "__send_3",
                             eventData: sendEventData,
                             sender: self.sessionID

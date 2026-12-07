@@ -1072,14 +1072,14 @@ func (p *ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidPolicy) Execute
 			// every machine with a host-served send.
 			InvokeID: p.pendingEventInvokeid,
 		}
-		hostDelayMs := int64(10)
+		hostDelayUs := uint64(10000)
 		// W3C SCXML 6.2.4: arm it. The engine performs the act when the
 		// deadline arrives and reports it there if nobody does, so the
 		// unregistered-handler branch belongs only to the immediate form —
 		// this site has returned long before the deadline. W3C SCXML 6.3: it
 		// lands in the delayed-send queue under SendID, so a <cancel> reaches
 		// it and the host never sees the act.
-		engine.ScheduleHostSend(hostRequest, time.Duration(hostDelayMs)*time.Millisecond, "__send_1")
+		engine.ScheduleHostSend(hostRequest, sce.DelayOfUs(hostDelayUs), "__send_1")
 	}
 	} else {
 	// W3C SCXML 6.2: External send
@@ -1089,7 +1089,7 @@ func (p *ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidPolicy) Execute
 	{
 		sendEvt, sendHasEvt := engine.ResolveEventByName("kAckLater")
 		routed := engine.SendToTarget(sendEvt, sendHasEvt, "kAckLater", sendTarget, p.SessionID,
-time.Duration(10) * time.Millisecond, "__send_1", eventDataStr, p.SessionID)
+sce.DelayOfUs(10000), "__send_1", eventDataStr, p.SessionID)
 		if routed == sce.TargetNotSupported {
 			errEvt := sce.NewPlatformError(ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
 			errEvt.Metadata.SendID = "__send_1"
@@ -1298,14 +1298,14 @@ time.Duration(10) * time.Millisecond, "__send_1", eventDataStr, p.SessionID)
 			// every machine with a host-served send.
 			InvokeID: p.pendingEventInvokeid,
 		}
-		hostDelayMs := int64(10)
+		hostDelayUs := uint64(10000)
 		// W3C SCXML 6.2.4: arm it. The engine performs the act when the
 		// deadline arrives and reports it there if nobody does, so the
 		// unregistered-handler branch belongs only to the immediate form —
 		// this site has returned long before the deadline. W3C SCXML 6.3: it
 		// lands in the delayed-send queue under SendID, so a <cancel> reaches
 		// it and the host never sees the act.
-		engine.ScheduleHostSend(hostRequest, time.Duration(hostDelayMs)*time.Millisecond, "__send_3")
+		engine.ScheduleHostSend(hostRequest, sce.DelayOfUs(hostDelayUs), "__send_3")
 	}
 	} else {
 	// W3C SCXML 6.2: External send
@@ -1315,7 +1315,7 @@ time.Duration(10) * time.Millisecond, "__send_1", eventDataStr, p.SessionID)
 	{
 		sendEvt, sendHasEvt := engine.ResolveEventByName("sAckLater")
 		routed := engine.SendToTarget(sendEvt, sendHasEvt, "sAckLater", sendTarget, p.SessionID,
-time.Duration(10) * time.Millisecond, "__send_3", eventDataStr, p.SessionID)
+sce.DelayOfUs(10000), "__send_3", eventDataStr, p.SessionID)
 		if routed == sce.TargetNotSupported {
 			errEvt := sce.NewPlatformError(ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
 			errEvt.Metadata.SendID = "__send_3"
