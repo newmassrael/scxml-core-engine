@@ -276,6 +276,12 @@ fn the_parts_of_this_repositorys_traces_manifest_hold_every_run_once() {
                 .iter()
                 .map(|decl| (decl.module.clone(), decl.config.clone())),
         )
+        .chain(
+            parsed
+                .links
+                .iter()
+                .map(|decl| (decl.module.clone(), decl.config.clone())),
+        )
         .collect();
     for count in [1, 2, 3, TRACES_LANE_PARTS, every.len() + 1] {
         let parts = sce_build::formal::traces::shard_runs(&parsed, count).expect("a plan");

@@ -2888,7 +2888,7 @@ fn units_of(manifest: &Manifest) -> Vec<(u64, String, UnitName)> {
 /// the module of a model and one of its configurations ([`UnitName`]), spread
 /// by [`shards::plan`] as the parts of a models manifest are.
 ///
-/// A unit is every run, recorded, observed or of a door, of that model judged
+/// A unit is every run, recorded, observed, of a door or of a link's table, of that model judged
 /// under that configuration, each with its altered runs. The lanes record the same run of
 /// a document, each a declaration of its own, and a judgement makes each run of
 /// a checker once for everything that decides it (`Answers`): a plan that put
