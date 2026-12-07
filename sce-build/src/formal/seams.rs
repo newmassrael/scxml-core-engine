@@ -810,7 +810,7 @@ fn texts_of(entry: &BTreeMap<String, Value>, key: &str) -> Vec<String> {
         .collect()
 }
 
-fn implementations_of(manifest: &Manifest) -> Vec<Implementation> {
+pub(crate) fn implementations_of(manifest: &Manifest) -> Vec<Implementation> {
     manifest
         .implementations
         .iter()
@@ -958,7 +958,7 @@ fn premises_of(
 
 /// The manifest at `manifest_path`, read and held to its declaration, and
 /// the root of the work tree its paths are read from.
-fn read_manifest(manifest_path: &Path) -> Result<(Manifest, PathBuf), FormalError> {
+pub(crate) fn read_manifest(manifest_path: &Path) -> Result<(Manifest, PathBuf), FormalError> {
     let shown = manifest_path.display().to_string();
     let text = std::fs::read_to_string(manifest_path).map_err(|e| FormalError::Declaration {
         manifest: shown.clone(),
@@ -1104,6 +1104,16 @@ fn is_pure(root: &Path, implementation: &Implementation) -> Result<bool, String>
     if !matches!(implementation.lane, Lane::Rust { .. }) {
         return Ok(false);
     }
+    reading(root, implementation).map(|reading| reading.pure)
+}
+
+/// The seam of `implementation` as a body of it is read, under the limits the
+/// implementation is built with: the names of its Rust unit, whether it is
+/// pure, and the documents it is a function of; or why it cannot be read.
+pub(crate) fn reading(
+    root: &Path,
+    implementation: &Implementation,
+) -> Result<crate::SeamReading, String> {
     let _limits = crate::limits::scope(&implementation.limits);
     let label = implementation.label();
     match crate::seam_reading_file(
@@ -1111,7 +1121,7 @@ fn is_pure(root: &Path, implementation: &Implementation) -> Result<bool, String>
         &[],
         &crate::ForgeCompileOptions::default(),
     ) {
-        Ok(Some(reading)) => Ok(reading.pure),
+        Ok(Some(reading)) => Ok(reading),
         Ok(None) => Err(format!("{label}: {} is no seam", implementation.seam)),
         Err(err) => Err(format!("{label}: {}: {err}", implementation.seam)),
     }

@@ -315,6 +315,21 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // The documents the operator names on the command line (`formal obligations`), read whole
     // for the kind their root declares before they are parsed.
     ("src/formal/obligations.rs", Why::Operator, &[("derive", 1)]),
+    // The allowlist manifest the operator names (`formal allowlist`).
+    ("src/formal/allowlist.rs", Why::Operator, &[("check", 1)]),
+    // The work tree an allowlist is read in (docs/adr/0169, D14): the files git tracks there,
+    // the first bytes of each to tell a script by its `#!`, the trees it declares and the files
+    // of each the pinned generator writes, and the body of each seam its seams manifest declares.
+    (
+        "src/formal/allowlist.rs",
+        Why::Repository,
+        &[
+            ("language", 1),
+            ("generated", 2),
+            ("bodies", 1),
+            ("tracked", 1),
+        ],
+    ),
     // The seams manifest the operator names (docs/adr/0170, D6), and what it declares in the
     // operator's work tree: the statecharts and seam documents it names, the seam document read
     // again where a mutant made in it is judged.

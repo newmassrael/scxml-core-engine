@@ -2459,6 +2459,13 @@ name = "a_statechart_lists_its_obligations"
 path = "tests/a_statechart_lists_its_obligations.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen materialize` and `formal allowlist` in a downstream
+# checkout it builds and commits, so it carries the `cli` gate.
+[[test]]
+name = "a_downstream_checkout_is_held_to_its_allowlist"
+path = "tests/a_downstream_checkout_is_held_to_its_allowlist.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen generate --timings` and compares its files with a run's
 # that did not ask.
 [[test]]
