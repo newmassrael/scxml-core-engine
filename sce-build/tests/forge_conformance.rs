@@ -1024,6 +1024,8 @@ const LONG_RUN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 fn a_rust_list_far_larger_than_the_stack_is_written_where_its_caller_holds_it() {
     const CALL: &str = r#"extern crate std;
 
+use crate::long_run::long_run;
+
 #[test]
 fn the_list_is_written_where_the_caller_holds_it() {
     // Made on the test's own thread, whose stack holds it, and moved to the heap.
@@ -1086,6 +1088,7 @@ fn a_rust_list_a_machine_takes_from_a_call_is_held_once_on_the_stack() {
 
     const PROBES: &str = r#"extern crate std;
 
+use crate::long_run::long_run;
 use sce_forge_runtime::portable::{BoundedList, Inline};
 use std::boxed::Box;
 use std::process::Command;
@@ -29276,6 +29279,8 @@ fn axis1_inversion_embed_dispatcher_arg_order() {
     // both bug and fix (included for completeness so future regressions
     // surface as a partial test failure rather than total).
     let sidecar = r#"
+use ::sce_forge_runtime::codec::SceCursor;
+use crate::codec_axis1_embed_disp_parent::CodecAxis1EmbedDispParent;
 use crate::codec_axis1_embed_disp::{CodecAxis1EmbedDisp, CodecAxis1EmbedDispVariant};
 use crate::codec_axis1_arm_a::CodecAxis1ArmA;
 use crate::codec_axis1_arm_b::CodecAxis1ArmB;
@@ -29593,6 +29598,8 @@ fn axis1_inversion_multi_flag_input_order() {
     // skipped because M=0). A swapped arg pair would either skip the
     // wrong byte at encode or read the wrong byte at decode.
     let sidecar = r#"
+use ::sce_forge_runtime::codec::SceCursor;
+use crate::codec_multi_parent::CodecMultiParent;
 use crate::codec_multi_disp::{CodecMultiDisp, CodecMultiDispVariant};
 use crate::codec_multi_arm_a::CodecMultiArmA;
 use crate::codec_multi_arm_b::CodecMultiArmB;
