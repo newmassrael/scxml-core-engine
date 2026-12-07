@@ -3767,26 +3767,29 @@ pub enum ValidationError {
     },
 
     /// docs/adr/0111, amendment of 2026-12-07: a link that frames a stream by
-    /// its framer (`<sce:framer framing="codec">`) names a framer whose header
-    /// does not state the length of its frame. The link writes no prefix of its
-    /// own under that framing, so a reader of the stream finds where a frame
-    /// ends only from the header: fields of fixed width up to the last, and the
-    /// last of fixed width too or a run of bytes whose length a header field
-    /// carries and whose bound the field states. `why` names what of the
-    /// framer breaks that ([`crate::forge::link_framing::frame_length`]).
+    /// its framer's header (`<sce:framer length-field="F">`) names a field by
+    /// which the framer's header states no frame length. The link writes no
+    /// prefix of its own under that framing, so a reader of the stream finds
+    /// where a frame ends only from the header: the field is an unsigned integer
+    /// of one to four whole bytes in the run of the framer's leading fields
+    /// each of fixed width and present in every frame, so that the header alone
+    /// places it, in a byte order the document states. `why` names what of
+    /// the framer breaks that ([`crate::forge::link_framing::frame_length`]).
     /// Raised where the link's imports resolve, as
     /// `link/pool-slot-smaller-than-framer-max` is, and by the link's
-    /// generation. The repair is the author's choice, a prefix of the link's
-    /// own or a framer whose header states the length, so `Fix::None`.
+    /// generation. The repair, another field, another framer or a prefix of the
+    /// link's own, is the author's choice, so `Fix::None`.
     #[error(
-        "link '{link_name}': <sce:framer ref=\"{framer_alias}\" framing=\"codec\"/> frames the stream by the framer's header, and the framer frames no stream by its header: {why}; frame it by a prefix of the link's own (framing=\"prefix\") or by a framer whose header states its frame's length (docs/adr/0111, amendment of 2026-12-07)"
+        "link '{link_name}': <sce:framer ref=\"{framer_alias}\" length-field=\"{length_field}\"/> frames the stream by the framer's header, and the header states no frame length by that field: {why}; name an unsigned field of whole bytes the header places, or frame the stream by a prefix of the link's own by naming no length-field (docs/adr/0111, amendment of 2026-12-07)"
     )]
-    LinkCodecFramingUnbounded {
+    LinkFramingLengthField {
         /// Link document name (root `name=` attribute).
         link_name: String,
         /// The framer's alias (the `<sce:framer ref>` value).
         framer_alias: String,
-        /// What of the framer leaves its frame's length unstated.
+        /// The field the link names (the `<sce:framer length-field>` value).
+        length_field: String,
+        /// What of the framer leaves the frame's length unstated by it.
         why: String,
     },
 

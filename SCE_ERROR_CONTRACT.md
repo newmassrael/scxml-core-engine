@@ -917,10 +917,10 @@ references against a real document and drift silently.
 | `io/filesystem` | `io` | no |  |
 | `link/backpressure-undeclared` | `validation` | no | SCE Protocol-Synthesis RFC §5.C |
 | `link/class-unsupported-on-target` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.C |
-| `link/codec-framing-unbounded` | `validation` | no | ADR 0111 D2 |
 | `link/deploy-role-listener-without-scxml-accept-side-role` | `validation` | no |  |
 | `link/framer-missing` | `validation` | no | SCE Protocol-Synthesis RFC §5.C |
 | `link/framer-ref-not-declared` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.C |
+| `link/framing-length-field` | `validation` | no | ADR 0111 D2 |
 | `link/inbound-event-queue-unsized` | `validation` | no | SCE Protocol-Synthesis RFC §5.N |
 | `link/link-class-unknown` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.C |
 | `link/listener-link-not-paired-with-established-sibling` | `validation` | no | SCE Protocol-Synthesis RFC §5.C |

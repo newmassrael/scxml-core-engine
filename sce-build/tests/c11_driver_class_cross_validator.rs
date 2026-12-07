@@ -64,7 +64,7 @@ fn link_model_with_class(name: &str, class: LinkClass) -> LinkModel {
         name: name.to_string(),
         class,
         framer: "test_framer".to_string(),
-        framing: Default::default(),
+        framer_length: None,
         backpressure: BackpressurePolicy::Drop,
         inbound: vec![],
         outbound: vec![],

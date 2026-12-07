@@ -335,7 +335,7 @@ fn validate_reassembly_with_empty_listener_links_still_rejects_untrusted() {
         name: "udp_data".to_string(),
         class: LinkClass::Udp,
         framer: "test_framer".to_string(),
-        framing: Default::default(),
+        framer_length: None,
         backpressure: BackpressurePolicy::Drop,
         inbound: vec![],
         outbound: vec![],

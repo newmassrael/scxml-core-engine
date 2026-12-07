@@ -1296,7 +1296,7 @@ fn each_mcu_kind_renders_every_field_it_can_carry() {
         name: "eth".to_string(),
         class: LinkClass::RawEth,
         framer: "frame".to_string(),
-        framing: Default::default(),
+        framer_length: None,
         backpressure: BackpressurePolicy::SignalEvent,
         inbound: vec![LinkInboundEvent {
             event: "rx".to_string(),
@@ -1337,7 +1337,7 @@ fn an_inbound_row_renders_its_codec_its_list_and_its_inputs_and_reads_back() {
         name: "session".to_string(),
         class: LinkClass::Tcp,
         framer: "header".to_string(),
-        framing: Default::default(),
+        framer_length: None,
         backpressure: BackpressurePolicy::Drop,
         inbound: vec![
             LinkInboundEvent {
@@ -1405,7 +1405,7 @@ fn a_batching_link_renders_its_transmit_side_and_reads_back() {
         name: "batched".to_string(),
         class: LinkClass::Tcp,
         framer: "frame".to_string(),
-        framing: Default::default(),
+        framer_length: None,
         backpressure: BackpressurePolicy::Drop,
         inbound: vec![],
         outbound: vec![LinkOutboundEvent {

@@ -10011,10 +10011,9 @@ fn validate_and_enrich_imports(
                 // docs/adr/0111, D1: the codec of each list's entries, which a
                 // link row that raises an event for each entry types it by.
                 ctx.codec_lists = codec_lists(cm, &parsed.imports, &inner_base, &mut arms_visited);
-                // docs/adr/0111, amendment of 2026-12-07: the frame length the
-                // codec's header states, which a link that frames a stream by it
-                // reads.
-                ctx.codec_frame = Some(forge::link_framing::frame_length(cm));
+                // docs/adr/0111, amendment of 2026-12-07: the codec itself, whose
+                // header a link that frames a stream by it reads its length from.
+                ctx.codec_model = Some(std::sync::Arc::new(cm.clone()));
                 // Variant-default uniformity (Go): the
                 // imported codec emits a `NewT()` constructor iff its
                 // own constructor gate fires — either any field declares a
@@ -10588,8 +10587,8 @@ fn validate_link_pool_framer_resolution(
 }
 
 /// docs/adr/0111, amendment of 2026-12-07: a link that frames a stream by its
-/// framer's header (`<sce:framer framing="codec">`) names a framer whose header
-/// states its frame's length ([`forge::link_framing::judge_link`]). Read from the
+/// framer's header (`<sce:framer length-field="F">`) names a field by which the
+/// header states its frame's length ([`forge::link_framing::judge_link`]). Read from the
 /// same enriched imports as [`validate_link_pool_framer_resolution`], and as
 /// tolerant of a framer the build did not read, which the reference's own check
 /// refuses.
