@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/crypto/random_source.scxml - a source of random bytes, the host
+  feature random-bytes as a seam (docs/adr/0170, the amendment of 2026-12-07).
+
+  Below the seam is the world: the system's random source, which a contract
+  knows by what it answers and no more. A draw is nondeterministic, the
+  standard environment of a model checker: the world call fill answers any
+  byte string of the length asked for, or none when the source draws nothing,
+  and no two draws are related. The bound of the bytes a draw answers is the
+  named bound random_bytes, 256 unless the deployment gives it another number;
+  a draw of more than it answers no byte, since no byte string of the type is
+  that long, and so is no draw. The world call admits says whether the source
+  draws at all, and refuses a draw of no byte as an invalid argument.
+
+  The operation draw answers the record sce:std/crypto/random_drawn.scxml:
+  when its outcome is `drawn` the bytes are as many as were asked for, and
+  otherwise there are none. A body that answers `drawn` with fewer bytes, or
+  hands back bytes with a refusal, breaks the postcondition and is refused by
+  its proof (docs/adr/0170, D4).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="random_source">
+  <sce:import kind="enum" src="sce:std/crypto/random_outcome.scxml" as="random_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/crypto/random_drawn.scxml" as="random_drawn"/>
+  <sce:world>
+    <sce:call name="admits" result="enum:random_outcome">
+      <sce:param name="length" type="uint16"/>
+      <sce:ensure cond="length !== 0 || result === random_outcome.invalid_argument"/>
+    </sce:call>
+    <sce:call name="fill" result="bytes[random_bytes=256]">
+      <sce:param name="length" type="uint16"/>
+      <sce:ensure cond="len(result) === length || len(result) === 0"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="draw" result="record:random_drawn">
+    <sce:param name="length" type="uint16"/>
+    <sce:ensure cond="result.outcome !== random_outcome.drawn || len(result.bytes) === length"/>
+    <sce:ensure cond="result.outcome === random_outcome.drawn || len(result.bytes) === 0"/>
+    <sce:ensure cond="length !== 0 || result.outcome === random_outcome.invalid_argument"/>
+  </sce:operation>
+</scxml>

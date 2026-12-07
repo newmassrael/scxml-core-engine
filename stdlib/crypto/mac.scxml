@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/crypto/mac.scxml - a message authentication code of a key the
+  keystore holds, the host feature sce-host-mac as a seam (docs/adr/0170, the
+  amendment of 2026-12-07).
+
+  Below the seam is the world: the keystore, whose keys a contract never reads.
+  The code is the function hmac of the world, uninterpreted and functional: a
+  contract knows of it only that it answers the same 32 bytes for the same key
+  and message, the standard environment of a model checker for a primitive it
+  does not compute (an uninterpreted function, a random oracle sampled
+  lazily). The world call key says whether the keystore tags with the key
+  named, and refuses a key named by no name as an invalid argument.
+
+  The operation tag answers the record sce:std/crypto/mac_tagged.scxml: when
+  its outcome is `tagged` the tag is hmac of the key and the message, so two
+  tags of one message under one key are equal and a statechart may compare a
+  tag it computed with one it was given; otherwise there is no tag. The
+  message's bound is the named bound mac_message, as the host feature's
+  request (sce:std/host/mac_request.scxml) bounds it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="mac">
+  <sce:import kind="enum" src="sce:std/crypto/mac_outcome.scxml" as="mac_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/crypto/mac_tagged.scxml" as="mac_tagged"/>
+  <sce:world>
+    <sce:function name="hmac" result="bytes[32]">
+      <sce:param name="key_id" type="string[64]"/>
+      <sce:param name="message" type="bytes[mac_message=4096]"/>
+    </sce:function>
+    <sce:call name="key" result="enum:mac_outcome">
+      <sce:param name="key_id" type="string[64]"/>
+      <sce:ensure cond="len(key_id) !== 0 || result === mac_outcome.invalid_argument"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="tag" result="record:mac_tagged">
+    <sce:param name="key_id" type="string[64]"/>
+    <sce:param name="message" type="bytes[mac_message=4096]"/>
+    <sce:ensure cond="result.outcome !== mac_outcome.tagged || result.tag === hmac(key_id, message)"/>
+    <sce:ensure cond="result.outcome === mac_outcome.tagged || len(result.tag) === 0"/>
+    <sce:ensure cond="len(key_id) !== 0 || result.outcome === mac_outcome.invalid_argument"/>
+  </sce:operation>
+</scxml>

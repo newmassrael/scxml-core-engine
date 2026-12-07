@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/crypto/cose_verify.scxml - the verification of a COSE_Sign1 message
+  (RFC 9052) against a trust set of keys, the host feature cose-verify1 as a
+  seam (docs/adr/0170, the amendment of 2026-12-07).
+
+  Below the seam is the world: the verifier and the trust sets it holds, whose
+  keys a contract never reads. What a verification finds is three functions
+  of the world, uninterpreted and functional: verifies, whether the message's
+  signature holds under a key of the trust set for the external data given;
+  signer, the key that signed it; and payload, the payload it carries. A
+  contract knows of each only that it answers the same for the same
+  arguments, the standard environment of a model checker for a primitive it
+  does not compute. The world call trust says whether the verifier reads the
+  trust set named, and refuses a trust set named by no name, or an empty
+  message, as an invalid argument.
+
+  The operation verify1 answers the record sce:std/crypto/cose_verified.scxml:
+  when its outcome is `verified` its valid is what verifies answers, and when
+  the signature holds its key_id and payload are what signer and payload
+  answer; otherwise valid is false and both are empty. The message's bound is
+  the named bound cose_signed and the payload's cose_payload, as the host
+  feature's records (sce:std/host/cose_verify1_request.scxml and
+  sce:std/host/cose_verify1_result.scxml) bound them.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="cose_verify">
+  <sce:import kind="enum" src="sce:std/crypto/cose_outcome.scxml" as="cose_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/crypto/cose_verified.scxml" as="cose_verified"/>
+  <sce:world>
+    <sce:function name="verifies" result="bool">
+      <sce:param name="trust_set" type="string[64]"/>
+      <sce:param name="cose" type="bytes[cose_signed=4352]"/>
+      <sce:param name="external_aad" type="bytes[256]"/>
+    </sce:function>
+    <sce:function name="signer" result="string[64]">
+      <sce:param name="trust_set" type="string[64]"/>
+      <sce:param name="cose" type="bytes[cose_signed=4352]"/>
+    </sce:function>
+    <sce:function name="payload" result="bytes[cose_payload=4096]">
+      <sce:param name="cose" type="bytes[cose_signed=4352]"/>
+    </sce:function>
+    <sce:call name="trust" result="enum:cose_outcome">
+      <sce:param name="trust_set" type="string[64]"/>
+      <sce:param name="cose" type="bytes[cose_signed=4352]"/>
+      <sce:ensure cond="(len(trust_set) !== 0 &amp;&amp; len(cose) !== 0) || result === cose_outcome.invalid_argument"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="verify1" result="record:cose_verified">
+    <sce:param name="trust_set" type="string[64]"/>
+    <sce:param name="cose" type="bytes[cose_signed=4352]"/>
+    <sce:param name="external_aad" type="bytes[256]"/>
+    <sce:ensure cond="result.outcome !== cose_outcome.verified || result.valid === verifies(trust_set, cose, external_aad)"/>
+    <sce:ensure cond="!result.valid || result.key_id === signer(trust_set, cose)"/>
+    <sce:ensure cond="!result.valid || result.payload === payload(cose)"/>
+    <sce:ensure cond="result.outcome === cose_outcome.verified || !result.valid"/>
+    <sce:ensure cond="result.valid || (len(result.key_id) === 0 &amp;&amp; len(result.payload) === 0)"/>
+    <sce:ensure cond="(len(trust_set) !== 0 &amp;&amp; len(cose) !== 0) || result.outcome === cose_outcome.invalid_argument"/>
+  </sce:operation>
+</scxml>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/crypto/random_drawn.scxml - the record the operation draw of the seam
+  sce:std/crypto/random_source.scxml answers (docs/adr/0170, the amendment of
+  2026-12-07): what the source did (sce:std/crypto/random_outcome.scxml) and the
+  bytes it drew, as many as were asked for when the outcome is `drawn` and
+  none otherwise. Their bound is the named bound `random_bytes`, as the host
+  feature's result (sce:std/host/random_bytes_result.scxml) bounds them.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="random_drawn"
+       sce:event-name="crypto.random-drawn">
+  <sce:import kind="enum" src="sce:std/crypto/random_outcome.scxml" as="random_outcome"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:random_outcome" sce:direction="in"/>
+    <data id="bytes" sce:type="bytes[random_bytes=256]" sce:direction="in" sce:sensitivity="secret"/>
+  </datamodel>
+</scxml>

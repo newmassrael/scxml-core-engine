@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/crypto/random_outcome.scxml - what the random source did with a draw
+  (docs/adr/0170, the amendment of 2026-12-07), the outcome of the record the
+  operation draw of the seam sce:std/crypto/random_source.scxml answers and the
+  result of the world call admits it makes:
+
+  - `drawn`: the source drew the bytes asked for;
+  - `invalid_argument`: the draw asked for no byte, or for more than the
+    bound of the bytes a draw answers;
+  - `unavailable`: the source could not draw.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="random_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="drawn" value="0"/>
+      <sce:variant name="invalid_argument" value="1"/>
+      <sce:variant name="unavailable" value="2"/>
+    </data>
+  </datamodel>
+</scxml>

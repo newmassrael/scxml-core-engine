@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/crypto/cose_outcome.scxml - what the verifier did with a COSE_Sign1
+  message (docs/adr/0170, the amendment of 2026-12-07), the outcome of the
+  record the operation verify1 of the seam sce:std/crypto/cose_verify.scxml
+  answers and the result of the world call trust it makes:
+
+  - `verified`: the message was checked against the trust set, whether or
+    not its signature holds;
+  - `invalid_argument`: the trust set was named by no name, or the message
+    is empty;
+  - `unknown_key`: the trust set holds no key of the name;
+  - `unavailable`: the verifier could not be reached.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="cose_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="verified" value="0"/>
+      <sce:variant name="invalid_argument" value="1"/>
+      <sce:variant name="unknown_key" value="2"/>
+      <sce:variant name="unavailable" value="3"/>
+    </data>
+  </datamodel>
+</scxml>

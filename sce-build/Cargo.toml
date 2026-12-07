@@ -2522,6 +2522,12 @@ name = "a_statechart_calls_a_seam"
 path = "tests/a_statechart_calls_a_seam.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen check` on each standard seam of a host feature, so it carries the `cli` gate.
+[[test]]
+name = "a_host_feature_is_a_standard_seam"
+path = "tests/a_host_feature_is_a_standard_seam.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen generate` on every lane for a text an algorithm returns, so it carries the `cli` gate.
 [[test]]
 name = "a_statechart_takes_a_text_an_algorithm_returns"

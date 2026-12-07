@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/crypto/mac_tagged.scxml - the record the operation tag of the seam
+  sce:std/crypto/mac.scxml answers (docs/adr/0170, the amendment of
+  2026-12-07): what the keystore did (sce:std/crypto/mac_outcome.scxml) and the
+  tag, the 32 bytes of the key's MAC of the message when the outcome is
+  `tagged` and none otherwise.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="mac_tagged"
+       sce:event-name="crypto.mac-tagged">
+  <sce:import kind="enum" src="sce:std/crypto/mac_outcome.scxml" as="mac_outcome"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:mac_outcome" sce:direction="in"/>
+    <data id="tag" sce:type="bytes[32]" sce:direction="in"/>
+  </datamodel>
+</scxml>

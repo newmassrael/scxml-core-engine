@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/crypto/cose_verified.scxml - the record the operation verify1 of the
+  seam sce:std/crypto/cose_verify.scxml answers (docs/adr/0170, the amendment
+  of 2026-12-07): what the verifier did (sce:std/crypto/cose_outcome.scxml),
+  whether the signature holds, and, when it holds, the key that signed and the
+  payload it signed, as the host feature's result
+  (sce:std/host/cose_verify1_result.scxml) holds them; both are empty when it
+  does not. The payload's bound is the named bound `cose_payload`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="cose_verified"
+       sce:event-name="crypto.cose-verified">
+  <sce:import kind="enum" src="sce:std/crypto/cose_outcome.scxml" as="cose_outcome"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:cose_outcome" sce:direction="in"/>
+    <data id="valid" sce:type="bool" sce:direction="in"/>
+    <data id="key_id" sce:type="string[64]" sce:direction="in"/>
+    <data id="payload" sce:type="bytes[cose_payload=4096]" sce:direction="in"/>
+  </datamodel>
+</scxml>
