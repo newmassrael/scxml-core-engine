@@ -9182,11 +9182,6 @@
           "kind": "implements"
         },
         {
-          "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/SendHelper.kt",
-          "symbol": "parseDelayMs",
-          "kind": "implements"
-        },
-        {
           "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "raiseScheduled",
           "kind": "implements"
@@ -9343,6 +9338,16 @@
         {
           "file": "backends/python/runtime/sce_runtime/send.py",
           "symbol": "parse_delay_us",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/SendHelper.kt",
+          "symbol": "parseDelayUs",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/SendHelper.kt",
+          "symbol": "delayTicksMs",
           "kind": "implements"
         }
       ],
@@ -22911,6 +22916,12 @@
       "target_kind": "section",
       "target_id": "scxml-6.2",
       "reason": "renamed parse_delay_us: a delay is read to its microsecond"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "renamed parseDelayUs: a delay is read to its microsecond"
     }
   ],
   "frames": {},

@@ -110,7 +110,7 @@ object SendHelper {
 
     /**
      * A `<send>` delay, read as the CSS2 time §scxml-6.2 names, in
-     * milliseconds — or `null` when the text is not a time, a bare number
+     * microseconds — or `null` when the text is not a time, a bare number
      * included, so the caller raises the argument error rather than choosing
      * a wait.
      *
@@ -118,18 +118,20 @@ object SendHelper {
      * surrounding ASCII whitespace aside, a non-negative number (digits with
      * an optional fraction of at least one digit, or a leading `.` and
      * digits; no sign, no exponent) followed directly by `ms` or `s`, either
-     * case. The milliseconds are computed in exact decimal and truncated,
-     * never through a `Double`, and never exceed [Long.MAX_VALUE].
-     * `tests/durations/css2_time.json` holds the cases every engine is
-     * measured against.
+     * case. The microseconds are computed in exact decimal, never through a
+     * `Double`, and never exceed [Long.MAX_VALUE]: a delay is held at the
+     * precision its text states, and a digit past the microsecond that is not
+     * zero rounds it up to the next one, since a delayed event is delivered no
+     * earlier than its delay. `tests/durations/css2_time.json` holds the cases
+     * every engine is measured against.
      */
-    fun parseDelayMs(text: String): Long? {
+    fun parseDelayUs(text: String): Long? {
         val s = text.trim { it == ' ' || it == '\t' || it == '\n' || it == '\r' || it == '\u000C' || it == '\u000B' }
         val number: String
         val scale: Long
         when {
-            s.length >= 2 && s.endsWith("ms", ignoreCase = true) -> { number = s.dropLast(2); scale = 1L }
-            s.length >= 1 && s.endsWith("s", ignoreCase = true) -> { number = s.dropLast(1); scale = 1000L }
+            s.length >= 2 && s.endsWith("ms", ignoreCase = true) -> { number = s.dropLast(2); scale = 1_000L }
+            s.length >= 1 && s.endsWith("s", ignoreCase = true) -> { number = s.dropLast(1); scale = 1_000_000L }
             else -> return null
         }
         val point = number.indexOf('.')
@@ -140,24 +142,41 @@ object SendHelper {
         // never empty, and there is at least one digit somewhere.
         if (!allDigits(whole) || (fraction != null && (fraction.isEmpty() || !allDigits(fraction)))) return null
         if (whole.isEmpty() && fraction == null) return null
-        var ms = 0L
+        var us = 0L
         for (c in whole) {
             val digit = (c - '0').toLong()
-            if (ms > (Long.MAX_VALUE - digit) / 10) return null
-            ms = ms * 10 + digit
+            if (us > (Long.MAX_VALUE - digit) / 10) return null
+            us = us * 10 + digit
         }
-        if (ms > Long.MAX_VALUE / scale) return null
-        ms *= scale
-        // Only the fraction digits that name whole milliseconds count; the
-        // rest truncate.
+        if (us > Long.MAX_VALUE / scale) return null
+        us *= scale
+        // The fraction digits that name whole microseconds count; any other
+        // that is not zero leaves a part of one, which rounds the delay up.
         var place = scale / 10
+        var part = false
         for (c in fraction.orEmpty()) {
-            if (place == 0L) break
+            if (place == 0L) {
+                part = part || c != '0'
+                continue
+            }
             val add = (c - '0').toLong() * place
-            if (ms > Long.MAX_VALUE - add) return null
-            ms += add
+            if (us > Long.MAX_VALUE - add) return null
+            us += add
             place /= 10
         }
-        return ms
+        if (part) {
+            if (us == Long.MAX_VALUE) return null
+            us += 1
+        }
+        return us
     }
+
+    /**
+     * The whole milliseconds of the scheduler's clock a delay of [us]
+     * microseconds ([parseDelayUs]) waits: rounded up to the next tick, never
+     * down, since §scxml-6.2 delivers a delayed event no earlier than its
+     * delay. The engine's clock ticks in milliseconds, coarser than a delay is
+     * read to, so a delay of `0.3ms` waits one tick rather than none.
+     */
+    fun delayTicksMs(us: Long): Long = us / 1000 + (if (us % 1000 > 0) 1 else 0)
 }

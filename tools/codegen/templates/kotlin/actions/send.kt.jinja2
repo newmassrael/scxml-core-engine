@@ -106,8 +106,8 @@
                 value = {{ action.native_message }}
 {% endif %}
             )
-{% set host_delay_ms = action.delay_ms if (action.delay_ms is defined and action.delay_ms is not none and action.delay_ms > 0) else 0 %}
-{% if dyn_delay or host_delay_ms > 0 %}
+{% set host_delay_us = action.delay_us if (action.delay_us is defined and action.delay_us is not none and action.delay_us > 0) else 0 %}
+{% if dyn_delay or host_delay_us > 0 %}
             // W3C SCXML 6.2.4: a `delay` is a property of the SEND, not of the
             // processor it named. The engine performs the act from its
             // scheduler drain at the deadline, including the W3C SCXML 6.2
@@ -337,7 +337,7 @@
 {% else %}
             val sendDelayText: String = {{ action.native_delay }}
 {% endif %}
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", {{ send_id_kt }})
                 return@send true
             }
@@ -351,7 +351,7 @@
                 raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", {{ send_id_kt }})
                 return@send true
             }
-            val sendDelayMs = com.sce.runtime.SendHelper.parseDelayMs(sendDelayText) ?: run {
+            val sendDelayUs = com.sce.runtime.SendHelper.parseDelayUs(sendDelayText) ?: run {
                 raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.SEND_DELAY_INVALID, "<send> delayexpr is not a CSS2 time", {{ send_id_kt }})
                 return@send true
             }
@@ -530,10 +530,12 @@
             // is the whole name when the member is not called that.
             val sendEvent = resolveArrivingEvent(sendEventName)
 {% endif %}
+{# The delay in the engine's ticks: its microseconds rounded up to the next
+   whole millisecond, never down (ARCHITECTURE.md, "Durations"). #}
 {% if dyn_delay %}
-{% set delay_kt = 'sendDelayMs' %}
+{% set delay_kt = 'com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs)' %}
 {% else %}
-{% set delay_kt = (action.delay_ms | default(0, true)) ~ 'L' %}
+{% set delay_kt = 'com.sce.runtime.SendHelper.delayTicksMs(' ~ (action.delay_us | default(0, true)) ~ 'L)' %}
 {% endif %}
 {# ── The delivery ──
    W3C SCXML C.1 + docs/adr/0090: an event this session puts on its own
