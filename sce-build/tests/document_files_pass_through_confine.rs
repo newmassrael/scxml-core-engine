@@ -440,6 +440,22 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("check_observed", 2),
         ],
     ),
+    // The configuration and the recorded run a door or a link table declares beside the traces
+    // manifest: read where the declaration is judged, and again where its run is.
+    (
+        "src/formal/traces/door.rs",
+        Why::Operator,
+        &[
+            ("door_problems", 1),
+            ("handles_problems", 2),
+            ("check_handles", 2),
+        ],
+    ),
+    (
+        "src/formal/traces/link.rs",
+        Why::Operator,
+        &[("link_problems", 1)],
+    ),
     // The file `generate --timings` names, which the run appends its report to: the operator
     // chose it, and a timing is never written into the output tree.
     ("src/timings.rs", Why::Operator, &[("drop", 1)]),
