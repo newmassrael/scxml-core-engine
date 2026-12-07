@@ -1271,3 +1271,37 @@ and it is the next step.
   backpressure policies of the inbox; `<send type="sce:link">`; listeners in the machine and in `LinkChannel.tla`;
   and `link_events_sessions` talking to itself over a loopback link in Rust and C11, the same scenario's trace
   compared between them.
+
+## Amendment, 2026-12-07: the receive coupling, in Rust
+
+The first piece of order step 5's coupling is written in Rust: a machine receives the events its links' rows raise,
+under the drive and off it. Writing it decided what the coupling's design above left open. Each decision is recorded
+here.
+
+- **The coupling is two traits the machine writes.** `<Machine>Receive`, implemented for the machine's `Engine`, has
+  `receive_<alias>(link, received, header)` for each link the document imports whose rows raise events: the pump's
+  `inject` calls it, and the event is processed within that call, its record lent by reference
+  (`process_event_with`). `<Machine>Post`, implemented for its `EngineInbox`, has `post_<alias>` with the same
+  arguments: the record is posted with the event (ADR 0084), and the engine takes it at its next boundary. `link` is
+  the handle of the instance the host opened or a dial completed; `received` and `header` are what the pump hands
+  on. A post the inbox does not take answers the inbox's refusal without its input
+  (`InboxRefusal::map`): the host still holds the frame.
+- **Every row's event rides the typed channel**, whether or not a transition reads its data, as D3's ends do: the
+  record names the instance it came from, and the engine reads that back when it takes the event.
+- **The handle is held to the table where the event is taken.** `StatePolicy::link_row` answers the instance a row's
+  event came from. An event of an instance the link's table no longer holds, posted before its close or handed on
+  after it, is discarded where the engine takes it, as a delivery its door refused is, and counted among the
+  discarded external events. That is what a generational index is for: a handle outlives its instance, and every
+  read of it is checked.
+- **Rust copies a text and a byte string of a row's value into the record, for now.** The record is lent by
+  reference, and its numbers, optional values, records and lists are made of the link's value field by field. A text
+  or a byte string is copied into the record's own, of the bound the codec states, so the codec's decode refuses a
+  longer one first. Every reader of a row's data is written against the owned record the typed channel holds, so
+  the borrowed form of ADR 0124's amendment of 2026-12-07, where a text borrows the rx slot, lands with a row
+  variant of `<Machine>EventData` that is that form, and changes no host call.
+- **A machine whose own readers read the wire gets the wire too.** A script engine or an autoforwarded child reads
+  `_event.data` as JSON, so for such a machine the coupling writes it beside the typed data, lent
+  (`process_event_with_wire`) or posted (`InboxInput::external_typed_with_data`).
+- **What remains of the coupling**, before the rest of step 5's order: C11, which waits on ADR 0124's lend in the
+  C11 machine (`process_with`); and the refusal record crossing into the machine as `sce:std/link/refusal.scxml`,
+  with the link's own path enum and its framer's view as `header`.
