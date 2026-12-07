@@ -18315,7 +18315,8 @@ enum FormalCommand {
         #[arg(long)]
         record: bool,
         /// Write each theorem's skeleton into this directory, and the run
-        /// without its part into a directory beside them, and prove nothing.
+        /// without its part into a directory beside them, each staged with the
+        /// modules tlapm reads as the judge stages a run, and prove nothing.
         #[arg(long, value_name = "DIR", conflicts_with = "record")]
         emit_skeleton: Option<PathBuf>,
         /// The seconds a tlapm process may run before the judge ends it (14400

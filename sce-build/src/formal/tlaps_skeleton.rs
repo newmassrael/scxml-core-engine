@@ -64,6 +64,14 @@ pub struct Skeleton {
 }
 
 impl Skeleton {
+    /// Each module as the file tlapm reads it from: its name and its text.
+    pub fn files(&self) -> Vec<(String, String)> {
+        self.modules
+            .iter()
+            .map(|(name, text)| (format!("{name}.tla"), text.clone()))
+            .collect()
+    }
+
     /// The text of the module `name`.
     pub fn text(&self, name: &str) -> Option<&str> {
         self.modules

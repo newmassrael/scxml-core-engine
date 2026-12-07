@@ -1239,11 +1239,7 @@ pub fn check(
             let mut indices = Vec::new();
             for module in modules {
                 let needs_apalache = reads_apalache(&with, &module);
-                let mut extra: Vec<(String, String)> = skeleton
-                    .modules
-                    .iter()
-                    .map(|(name, text)| (format!("{name}.tla"), text.clone()))
-                    .collect();
+                let mut extra = skeleton.files();
                 if needs_apalache {
                     if apalache.is_none() {
                         apalache = Some(apalache_modules(&pins.apalache)?);
@@ -1531,7 +1527,10 @@ fn apalache_modules(pin: &toolchain::ApalachePin) -> Result<Vec<(String, String)
 }
 
 /// Write each skeleton into `dir`, the run without a part into a directory
-/// of its own beside it, and prove nothing.
+/// of its own beside it, and prove nothing. Each directory is staged as a run
+/// of tlapm is ([`stage_modules`]): the modules of `formal`, the semantics as
+/// tlapm reads it and the skeleton's modules, so that tlapm can be run in it
+/// as the judge runs it.
 fn emit(
     dir: &Path,
     (formal, imported): (&Path, &[(String, String)]),
@@ -1541,18 +1540,13 @@ fn emit(
     // The modules the manifest imports are not in `formal`, so each skeleton's
     // directory holds them beside its own (docs/adr/0220).
     let write = |into: &Path, skeleton: &Skeleton| -> Result<(), FormalError> {
-        let failed = |e: std::io::Error| FormalError::ToolUnavailable {
+        std::fs::create_dir_all(into).map_err(|e| FormalError::ToolUnavailable {
             tool: "the skeleton's directory".to_string(),
             detail: format!("cannot write into {}: {e}", into.display()),
-        };
-        std::fs::create_dir_all(into).map_err(failed)?;
-        for (name, text) in &skeleton.modules {
-            std::fs::write(into.join(format!("{name}.tla")), text).map_err(failed)?;
-        }
-        for (file, text) in imported {
-            std::fs::write(into.join(file), text).map_err(failed)?;
-        }
-        Ok(())
+        })?;
+        let mut extra = skeleton.files();
+        extra.extend(imported.iter().cloned());
+        stage_modules(formal, into, &extra, Reader::Prover)
     };
     for judging in judged {
         let theorem = judging.theorem;
@@ -1568,7 +1562,9 @@ fn emit(
         ));
     }
     (report.out)(&format!(
-        "the skeletons read the modules of {}: run tlapm there with -I naming it",
+        "each directory holds the modules of {}, those the manifest imports and the semantics \
+         as tlapm reads them: run tlapm in it, with -I naming Apalache's standard modules \
+         where a module reads Variants",
         formal.display()
     ));
     Ok(())

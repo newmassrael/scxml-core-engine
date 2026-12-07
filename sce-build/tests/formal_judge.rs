@@ -2262,10 +2262,13 @@ fn an_invariant_defined_otherwise_than_declared_is_refused_with_exit_1() {
     }
 }
 
-/// Turns red if `--emit-skeleton` admits TLAPS, proves anything, or does
-/// not write every module of the skeleton and of the run without its part.
+/// Turns red if `--emit-skeleton` admits TLAPS, proves anything, does not
+/// write every module of the skeleton and of the run without its part, or
+/// leaves either directory without a module tlapm reads there: the model's
+/// and the semantics as tlapm reads it.
 #[test]
 fn the_skeleton_is_written_and_nothing_is_proved() {
+    use sce_build::formal::iteration;
     let manifest = theorems_copy("emit", &[]);
     let home = empty_home("emit");
     let into = home.join("skeleton");
@@ -2302,6 +2305,16 @@ fn the_skeleton_is_written_and_nothing_is_proved() {
         )
         .unwrap_or_else(|e| panic!("{module} without Owner: {e}"));
         assert!(without.contains("InvWithoutOwner"), "{without}");
+    }
+    for dir in [into.clone(), into.join("MutexProofWithoutOwner")] {
+        let staged = |module: &str| {
+            std::fs::read_to_string(dir.join(format!("{module}.tla")))
+                .unwrap_or_else(|e| panic!("{module} in {}: {e}", dir.display()))
+        };
+        assert!(staged("Mutex").contains("---- MODULE Mutex ----"));
+        assert!(staged("MutexAssumptions").contains("---- MODULE MutexAssumptions ----"));
+        assert_eq!(staged(iteration::MODULE), iteration::PROVED);
+        assert_eq!(staged(iteration::DEFINED_MODULE), iteration::DEFINED);
     }
     assert!(!home.join("discharge").exists(), "nothing was proved");
 }

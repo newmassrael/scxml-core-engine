@@ -896,7 +896,8 @@ A configuration of its own is not enough: `models.json` must declare it, and the
 
 The theorems a model's entry declares (`theorems`, docs/adr/0179) are judged by `sce-codegen formal theorems
 --manifest docs/formal/models.json` (`--only <module>` for one model's or one theorem's, `--jobs`, `--memory`,
-`--record` to write the counts, `--emit-skeleton <dir>` to write the skeletons and prove nothing). The judge prints
+`--record` to write the counts, `--emit-skeleton <dir>` to write the skeletons, each in a directory staged as the
+judge stages a run of tlapm, and prove nothing). The judge prints
 each theorem's skeleton, one module per action, from the declaration, refuses a module that takes a formula on trust
 (`formal/proof-unsound`: an `OMITTED`, an `AXIOM`, an `ASSUME` outside the assumptions module) and a declaration not as
 the tree is before any tool, runs one tlapm per module under a bound of memory, and refuses any obligation not proved
