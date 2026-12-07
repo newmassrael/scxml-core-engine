@@ -1579,6 +1579,21 @@
       }
     },
     {
+      "name": "algorithm_frame_padded",
+      "kind": "algorithm",
+      "ref_section": "pure_functions",
+      "function": "algorithm_frame_padded",
+      "args": [
+        "u8",
+        "u8",
+        "u8"
+      ],
+      "output": {
+        "type": "bytes",
+        "compare": "equality"
+      }
+    },
+    {
       "name": "algorithm_fingerprint_input",
       "kind": "algorithm",
       "ref_section": "pure_functions",

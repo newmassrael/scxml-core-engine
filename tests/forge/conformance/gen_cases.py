@@ -2727,6 +2727,13 @@ def bytes_squeeze(data: list):
     return ("ok", out)
 
 
+def frame_padded(status: int, block: int, gap: int):
+    """algorithm_frame_padded — a flow-control frame of ISO 15765-2, padded with
+    0xCC to its eight bytes."""
+    frame = [0x30 | (status & 0x0F), block, gap]
+    return ("ok", frame + [0xCC] * (8 - len(frame)))
+
+
 def list_param_sum(values: list):
     """algorithm_list_param_sum — the sum, and the last element once more."""
     return ("ok", sum(values) + (values[-1] if values else 0))
@@ -4547,6 +4554,11 @@ def squeeze_args(rng: SplitMix64):
     return [data]
 
 
+def frame_args(rng: SplitMix64):
+    """Three bytes, each an edge of its width or any byte."""
+    return [rng.pick([0, 1, 15, 16, 127, 128, 255]) if rng.below(2) else rng.between(0, 255) for _ in range(3)]
+
+
 def list_sum_args(rng: SplitMix64):
     longest = 200 if rng.below(10) == 0 else 12
     return [[rng.pick(I32_EDGES) if rng.below(3) == 0 else rng.between(I32_MIN, I32_MAX) for _ in range(rng.between(0, longest))]]
@@ -5028,6 +5040,7 @@ FIXTURES = {
     "algorithm_crc16_table": (lambda args: crc16_ccitt_false(*args), crc_args, 300, 0xE110_0032),
     "algorithm_checked_index": (lambda args: checked_index(*args), index_args, 300, 0xE110_0033),
     "algorithm_bytes_squeeze": (lambda args: bytes_squeeze(*args), squeeze_args, 300, 0xE110_0034),
+    "algorithm_frame_padded": (lambda args: frame_padded(*args), frame_args, 200, 0xE110_0094),
     "algorithm_list_param_sum": (lambda args: list_param_sum(*args), list_sum_args, 200, 0xE110_0035),
     "algorithm_hlc_compare": (lambda args: legacy_hlc_compare(*args), compare_args, 200, 0xE110_0036),
     "algorithm_hlc_tick": (lambda args: hlc_send(*args), send_args, 300, 0xE110_0037),

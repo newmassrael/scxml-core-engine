@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  algorithm_frame_padded — the flow-control frame of a segmented transfer
+  (ISO 15765-2): its protocol byte, 0x30 with the flow status in its low
+  four bits, the block size and the separation time, then a padding byte of
+  0xCC while the frame is short of its eight bytes.
+
+  Every append is proven within the buffer's bound (SCE_FORGE.md §4.12): the
+  three in a row by their count, the padding by the guard on the buffer's
+  length. So the algorithm declares no failure and has none: Rust and C11
+  write the frame into their caller's destination and answer nothing beside
+  it, and their harnesses call it so.
+
+  (0, 8, 20) → 30 08 14 CC CC CC CC CC · (17, 0, 255) → 31 00 FF CC CC CC CC CC.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="algorithm_frame_padded" version="1.0">
+  <sce:signature>
+    <sce:param name="status" type="uint8"/>
+    <sce:param name="block" type="uint8"/>
+    <sce:param name="gap" type="uint8"/>
+    <sce:return type="bytes[8]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="bytes[8]"/>
+    <sce:var name="pci" type="uint8" init="48 + status % 16"/>
+    <sce:append target="out" expr="pci"/>
+    <sce:append target="out" expr="block"/>
+    <sce:append target="out" expr="gap"/>
+    <sce:while cond="len(out) &lt; 8">
+      <sce:append target="out" expr="204"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
