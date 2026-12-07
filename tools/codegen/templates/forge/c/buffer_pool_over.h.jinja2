@@ -839,7 +839,7 @@ static inline {{ snake_name }}_span_t {{ snake_name }}_over_take_prefixed({{ sna
 {% for t in seam %}
 {% if t.from_holdable %}
 /* `{{ t.from_spec }} -> {{ t.to_spec }}` — {{ t.trigger }}.
- * Spec line {{ t.spec_line }}. Runtime-owned: call it only
+ * Runtime-owned: call it only
  * once the named hardware event has been observed for this slot.
  * Tag check: handle must be in `SCE_SLOT_{{ t.from_c }}`. Returns
  * `false` on mismatch, leaving every state untouched. */
@@ -853,11 +853,11 @@ static inline bool {{ snake_name }}_over_{{ t.op_name }}({{ snake_name }}_over_t
         return false;
     }
 {% if t.cache_clean %}
-    /* C5 cache-clean on this edge (spec line {{ t.spec_line }}). */
+    /* C5 cache-clean on this edge. */
     sce_dcache_clean_by_addr({{ snake_name }}_over_slot_ptr(pool, idx), {{ snake_name }}_over_slot_len(pool));
 {% endif %}
 {% if t.cache_invalidate %}
-    /* C5 cache-invalidate on this edge (spec line {{ t.spec_line }}). */
+    /* C5 cache-invalidate on this edge. */
     sce_dcache_invalidate_by_addr({{ snake_name }}_over_slot_ptr(pool, idx), {{ snake_name }}_over_slot_len(pool));
 {% endif %}
 {% if t.to_is_free %}
@@ -878,7 +878,7 @@ static inline bool {{ snake_name }}_over_{{ t.op_name }}({{ snake_name }}_over_t
 
 {% else %}
 /* `{{ t.from_spec }} -> {{ t.to_spec }}` — {{ t.trigger }}.
- * Spec line {{ t.spec_line }}. Runtime-owned: call it only
+ * Runtime-owned: call it only
  * once the named hardware event has been observed for this slot.
  *
  * `{{ t.from_spec }}` hands out no handle, so the slot is named by
@@ -903,11 +903,11 @@ static inline {% if t.to_holdable %}sce_slot_handle_t{% else %}bool{% endif %} {
         return {% if t.to_holdable %}{{ upper_name }}_INVALID_HANDLE{% else %}false{% endif %};
     }
 {% if t.cache_clean %}
-    /* C5 cache-clean on this edge (spec line {{ t.spec_line }}). */
+    /* C5 cache-clean on this edge. */
     sce_dcache_clean_by_addr({{ snake_name }}_over_slot_ptr(pool, idx), {{ snake_name }}_over_slot_len(pool));
 {% endif %}
 {% if t.cache_invalidate %}
-    /* C5 cache-invalidate on this edge (spec line {{ t.spec_line }}) —
+    /* C5 cache-invalidate on this edge —
        evicts the stale lines the CPU holds for a region the DMA has
        just rewritten. */
     sce_dcache_invalidate_by_addr({{ snake_name }}_over_slot_ptr(pool, idx), {{ snake_name }}_over_slot_len(pool));
