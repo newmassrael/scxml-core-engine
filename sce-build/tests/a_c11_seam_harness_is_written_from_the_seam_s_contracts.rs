@@ -250,3 +250,63 @@ fn the_harness_of_a_seam_whose_state_holds_a_text_compares_it_by_its_bytes() {
     );
     assert_eq!(written.unwind, 10);
 }
+
+/// The frame is the list each element declares (docs/adr/0170, the amendment
+/// "the frame is stated", item 3), not the fields its postconditions name: the
+/// world call `note` reads `sent` after the call and lists nothing, so it
+/// chooses no field; `peek` reads `count` after the call and lists nothing,
+/// so its proof asserts `count` kept; and `take`, which lists `count` and
+/// names it only inside `old`, asserts no frame of it. Turns red if the C11
+/// harness infers the frame from the postconditions again (`call.frame()` and
+/// `op.frame()` in `render_seam_harness_c11`).
+#[test]
+fn the_harness_reads_the_frame_each_element_declares() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("framed.scxml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="framed">
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="sent" type="uint8" initial="0"/>
+    </sce:world-state>
+    <sce:call name="note" result="uint8">
+      <sce:ensure cond="result === sent"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="count" type="int16" initial="0"/>
+  </sce:state>
+  <sce:operation name="peek" result="int16">
+    <sce:ensure cond="result === count"/>
+  </sce:operation>
+  <sce:operation name="take" result="int16">
+    <sce:modifies field="count"/>
+    <sce:ensure cond="result === old(count)"/>
+  </sce:operation>
+</scxml>
+"#,
+    )
+    .expect("write the seam");
+    let written =
+        harness(&path, &target("framed.h", "framed.c")).unwrap_or_else(|why| panic!("{why}"));
+    holds(
+        &written.text,
+        &[
+            "uint8_t framed_world_note(framed_world_t *world) {",
+            "\"the operation `peek` leaves `count` as it was\"",
+        ],
+    );
+    for absent in [
+        "world->sent = chosen;",
+        "\"the operation `take` leaves `count` as it was\"",
+    ] {
+        assert!(
+            !written.text.contains(absent),
+            "`{absent}` in:\n{}",
+            written.text
+        );
+    }
+}

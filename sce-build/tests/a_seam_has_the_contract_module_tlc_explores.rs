@@ -16,7 +16,7 @@
 //! - The fixture `every_form` writes each form of the module: the domain of
 //!   each bounded type, the initial records, the init's precondition and its
 //!   postcondition on its one success, an action per operation that leaves
-//!   every field its postcondition does not name unchanged, `old` read before
+//!   every field its frame does not list unchanged, `old` read before
 //!   the call, a slice and a length, and the integers the configuration
 //!   explores beside the ones the initial values write.
 //! - No configuration a seam of the tree writes holds a negative integer,
@@ -32,7 +32,7 @@
 //!   no seam, has no module, and the command refuses it.
 //! - A seam above another (the fixture `transport`, over `link_tx`) holds the
 //!   state of the seam below in its world's record, starts it as the init below
-//!   leaves it, and frames each field below an action does not name; it has a
+//!   leaves it, and frames each field below an action does not list; it has a
 //!   module even with no state of its own.
 //! - The frame of `transport` and the frame below it are bounded by one name,
 //!   `frame_max`: a deployment that gives it 2048 reads both at 2048, above and
@@ -295,6 +295,7 @@ fn an_element_of_an_array_is_read_at_its_index_plus_one() {
   </sce:state>
   <sce:operation name="mark">
     <sce:param name="at" type="uint8"/>
+    <sce:modifies field="marks"/>
     <sce:ensure cond="marks[0] === at"/>
   </sce:operation>"#,
     );
@@ -331,6 +332,7 @@ fn a_text_is_explored_as_the_byte_string_of_its_bytes() {
   <sce:operation name="name" result="string[4]">
     <sce:param name="given" type="string[4]"/>
     <sce:require cond="len(given) &gt; 0"/>
+    <sce:modifies field="note"/>
     <sce:ensure cond="result === given &amp;&amp; note === given"/>
   </sce:operation>"#,
     );
@@ -359,6 +361,7 @@ fn a_quotient_and_a_remainder_are_truncated_toward_zero() {
     <sce:field name="count" type="int16" initial="0"/>
   </sce:state>
   <sce:operation name="step">
+    <sce:modifies field="count"/>
     <sce:ensure cond="count === old(count) % 3 + old(count) / 2"/>
   </sce:operation>"#,
     );
@@ -384,6 +387,7 @@ fn a_construct_with_no_translation_is_refused_by_name() {
     <sce:field name="count" type="int16" initial="0"/>
   </sce:state>
   <sce:operation name="step">
+    <sce:modifies field="count"/>
     <sce:ensure cond="count === (old(count) &amp; 3)"/>
   </sce:operation>"#,
     );
@@ -405,6 +409,7 @@ fn a_name_the_module_takes_is_refused() {
     let why = refusal(&format!(
         r#"{state}
   <sce:operation name="next">
+    <sce:modifies field="open"/>
     <sce:ensure cond="!open"/>
   </sce:operation>"#
     ));
@@ -450,11 +455,50 @@ fn a_seam_of_no_state_and_a_document_of_another_kind_have_no_module() {
     }
 }
 
+/// An action's frame is the list its operation declares (docs/adr/0170, the
+/// amendment "the frame is stated", item 3), not the fields its
+/// postconditions name: `peek` reads `count` after the call and lists
+/// nothing, so it leaves the state unchanged, and `take` lists `count` and
+/// names it only inside `old`, so it chooses it. Turns red if the action's
+/// frame is inferred from its postconditions again (`op.frame()` in
+/// `seam_model::Writer::action` given way to the fields the clauses name).
+#[test]
+fn an_action_s_frame_is_the_list_its_operation_declares() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = probe(
+        dir.path(),
+        r#"  <sce:state>
+    <sce:field name="count" type="int16" initial="0"/>
+  </sce:state>
+  <sce:operation name="peek" result="int16">
+    <sce:ensure cond="result === count"/>
+  </sce:operation>
+  <sce:operation name="take" result="int16">
+    <sce:modifies field="count"/>
+    <sce:ensure cond="result === old(count)"/>
+  </sce:operation>"#,
+    );
+    let (text, _) = module_of(&path);
+    let peek = text
+        .split("\nPeek ==")
+        .nth(1)
+        .and_then(|rest| rest.split("\nTake ==").next())
+        .unwrap_or_else(|| panic!("no action Peek before Take in:\n{text}"));
+    holds_lines(peek, &["/\\ UNCHANGED state"]);
+    assert!(!peek.contains("state' \\in"), "{peek}");
+    let take = text
+        .split("\nTake ==")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no action Take in:\n{text}"));
+    holds_lines(take, &["/\\ state' \\in [count : Int16Values]"]);
+    assert!(!take.contains("UNCHANGED state"), "{take}");
+}
+
 /// A seam written above another composes the module of the seam below as its
 /// world (docs/adr/0170, the amendment for the first seam written above
 /// another, item 2): the world's record holds the state of the seam below,
-/// the world starts in a state the init below leaves, and an action names
-/// what it changes below as the frame of any other field of its world.
+/// the world starts in a state the init below leaves, and an action lists
+/// what it changes below in its frame as it lists any other field of its world.
 #[test]
 fn a_seam_above_another_composes_the_module_below_as_its_world() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/transport.scxml");
@@ -561,6 +605,7 @@ fn a_seam_of_no_state_of_its_own_above_another_has_a_module() {
   <sce:operation name="send" result="enum:tx_result">
     <sce:param name="frame" type="bytes[64]"/>
     <sce:require cond="world.link.open"/>
+    <sce:modifies field="world.link.world.sent"/>
     <sce:ensure cond="result === tx_result.sent ? world.link.world.sent === frame : true"/>
   </sce:operation>"#,
     );

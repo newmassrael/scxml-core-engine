@@ -83,6 +83,7 @@ The badge, whole but for its licence lines and its leading comment:
     </sce:world-state>
     <sce:call name="show">
       <sce:param name="text" type="string[8]"/>
+      <sce:modifies field="shown"/>
       <sce:ensure cond="shown === text"/>
     </sce:call>
   </sce:world>
@@ -92,6 +93,8 @@ The badge, whole but for its licence lines and its leading comment:
   <sce:operation name="issue">
     <sce:param name="name" type="string[8]"/>
     <sce:require cond="len(name) &gt; 0"/>
+    <sce:modifies field="holder"/>
+    <sce:modifies field="world.shown"/>
     <sce:ensure cond="holder === name &amp;&amp; world.shown === name"/>
   </sce:operation>
   <sce:operation name="read" result="string[8]">
@@ -153,7 +156,9 @@ its holder, empty at first.
   often history variables no deployment keeps, such as `link_tx`'s count of the frames sent.
 - **`<sce:call name result>`**: a call the body may make, with `<sce:param name type>` children and its own
   `<sce:require>` and `<sce:ensure>`. A call's precondition is an obligation of the body; its postcondition is what
-  the body may assume. A call's contract reads its parameters, `result` and the world state's fields by their names.
+  the body may assume. A call's contract reads its parameters, `result` and the world state's fields by their names,
+  and its `<sce:modifies field>` children list the world state's fields it may change, by the same names (section 2.7,
+  "The frame").
 
 The badge's world is a display: `show(text)` leaves the display showing `text` (`shown === text`).
 
@@ -163,7 +168,9 @@ The badge's world is a display: `show(text)` leaves the display showing `text` (
 a declared failure, `<sce:fails outcome>`, and the one left is the success the generated `init` answers its state for;
 an init with none or more than one such variant is refused, `validation/seam-init-success` ("Amended in order step 2",
 item 6). On success the abstract state is the declared initial state. Its contract reads its parameters, `result` and
-`world.<field>`. `link_tx` has one, over the standard `sce:std/seam/init_outcome.scxml`:
+`world.<field>`, and its frame lists the fields of the world state it may change, each as `world.<field>`: the
+abstract state it makes is the declared initial state, so its frame names none of it. `link_tx` has one, over the
+standard `sce:std/seam/init_outcome.scxml`:
 
 ```xml
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -178,6 +185,8 @@ item 6). On success the abstract state is the declared initial state. Its contra
     </sce:world-state>
     <sce:call name="transmit" result="enum:tx_result">
       <sce:param name="bytes" type="bytes[frame_max=64]"/>
+      <sce:modifies field="sent"/>
+      <sce:modifies field="frames"/>
       <sce:ensure cond="result === tx_result.sent ? sent === bytes : sent === old(sent)"/>
       <sce:ensure cond="result === tx_result.sent ? frames === old(frames) + 1 : frames === old(frames)"/>
     </sce:call>
@@ -191,6 +200,8 @@ item 6). On success the abstract state is the declared initial state. Its contra
   <sce:operation name="tx" result="enum:tx_result">
     <sce:param name="frame" type="bytes[frame_max=64]"/>
     <sce:require cond="open"/>
+    <sce:modifies field="world.sent"/>
+    <sce:modifies field="world.frames"/>
     <sce:ensure cond="result === tx_result.sent ? world.sent === frame : world.sent === old(world.sent)"/>
     <sce:ensure cond="result === tx_result.sent ? world.frames === old(world.frames) + 1 : world.frames === old(world.frames)"/>
   </sce:operation>
@@ -209,6 +220,9 @@ item 6). On success the abstract state is the declared initial state. Its contra
   `s`, `m`), held as microseconds ("Amended in order step 2", item 7); `stock.scxml`'s `restock` returns within
   `500us`;
 - `<sce:require cond>`, preconditions over the parameters and the abstract state;
+- `<sce:modifies field>` for each field the operation may change, its frame: a field of the abstract state by its
+  name, a field of the world state as `world.<field>`, and a field of a seam below by the path its contracts read it
+  by (section 2.7, "The frame");
 - `<sce:ensure cond>`, postconditions over the parameters, `result`, the abstract state after the call by its fields'
   names, the world state after it as `world.<field>`, and `old(e)`, the value of `e` when the operation was called.
 
@@ -260,9 +274,19 @@ extended for contracts ("Amended in order step 2", items 1 to 5):
 In the XML, `<`, `>` and `&&` are written `&lt;`, `&gt;` and `&amp;&amp;`, as the badge's `issue` writes its
 postcondition.
 
-**The frame condition.** A field that no postcondition names outside `old(...)` is unchanged by the operation (D1,
-after Borgida, Mylopoulos and Reiter). The badge's `read` names `holder` only inside `old`, so `read` leaves the holder
-and the display as they were. Whether the frame stays implicit is ADR 0170's open question (section 9).
+**The frame.** An operation, the init and a world call each list the fields they may change, one
+`<sce:modifies field>` a field, and every field they do not list keeps its value (D1, after Borgida, Mylopoulos and
+Reiter; ADR 0170, "Amended 2026-12-07: the frame is stated"). An element that lists none changes nothing. The badge's
+`issue` lists `holder` and `world.shown`, and its `read` lists nothing, so `read` leaves the holder and the display as
+they were: `result === old(holder)` and `result === holder` mean the same to it. Every check reads the one list: the
+contract module chooses the listed fields and leaves the rest `UNCHANGED`, the generated worlds choose only what a call
+lists, and each harness asserts after the init and after each operation that every unlisted field of the abstract
+state, the world state and each seam below is as it was. A frame names whole fields: a name that is no field in the
+element's scope is `validation/seam-modifies-undeclared` (an abstract field in an init's or a world call's frame
+among them), a value that is no field's name (`old(...)`, `result`, a parameter, `frame[0]`) is
+`validation/seam-modifies-not-a-field`, and a field listed twice is `validation/seam-modifies-repeated`. A
+postcondition that requires an unlisted field to change cannot hold, and every body is refused: the repair is the
+frame or the postcondition.
 
 ### 2.8 A record an operation answers
 
@@ -275,6 +299,13 @@ about and what the world said (`sce:std/link/lend_completion.scxml`):
 ```xml
 <sce:operation name="complete" result="record:lend_completion">
   <sce:require cond="busy &gt; 0"/>
+  <sce:modifies field="busy"/>
+  <sce:modifies field="first"/>
+  <sce:modifies field="world.finished_slot"/>
+  <sce:modifies field="world.finished_generation"/>
+  <sce:modifies field="world.returned"/>
+  <sce:modifies field="world.returned_slot"/>
+  <sce:modifies field="world.returned_generation"/>
   <sce:ensure cond="result.slot === old(slots[first]) &amp;&amp; result.generation === old(generations[first])"/>
   <sce:ensure cond="result.outcome === lend_outcome.held ? busy === old(busy) &amp;&amp; first === old(first) : busy === old(busy) - 1 &amp;&amp; first === (old(first) + 1) % 4"/>
   <sce:ensure cond="result.outcome === lend_outcome.held ? world.finished_slot === old(world.finished_slot) &amp;&amp; world.finished_generation === old(world.finished_generation) : world.finished_slot === result.slot &amp;&amp; world.finished_generation === result.generation"/>
@@ -287,7 +318,9 @@ about and what the world said (`sce:std/link/lend_completion.scxml`):
 A seam document imports a seam below it as a statechart does, `<sce:import kind="seam" src="..." as="<alias>"/>`. Each
 operation of the seam below is a world call `<alias>.<operation>` of the seam above, whose precondition the body above
 keeps and whose postcondition it may assume, and the abstract and world state below are world state above, changed
-only by the operations below. A chain of imports that comes back to a seam is refused at the import,
+only by the operations below. A call of an operation below changes only what that operation lists, so an operation
+above lists, as `world.<alias>.<field>` or `world.<alias>.world.<field>`, every field below that the calls it makes
+may change. A chain of imports that comes back to a seam is refused at the import,
 `validation/seam-below-cycle` ("Amended for the first seam written above another", item 2).
 `backends/rust/seam-conformance/documents/sender.scxml` is the example.
 
@@ -967,6 +1000,7 @@ calls; its fixture is `sce-build/tests/fixtures/formal_seam_call`, a chart `door
   <sce:param name="first" type="bool"/>
   <sce:require cond="first"/>
   <sce:require cond="open"/>
+  <sce:modifies field="open"/>
   <sce:ensure cond="result === open &amp;&amp; open === old(open)"/>
 </sce:operation>
 ```
@@ -1020,7 +1054,7 @@ the bit, is `docs/SCE_SIM_HOST.md`; the Rust host is `sce_rust_world::sim` (`bac
 
 **The simulated world.** A seam's simulated world is generated from its document: `<Seam>SimWorld<C>` implements
 `<Seam>World`, and for each world call tries the values its contract admits (the result first, then each world-state
-field the call may change, over its type's domain) and keeps every combination its postcondition admits; the chooser
+field the call's frame lists, over its type's domain) and keeps every combination its postcondition admits; the chooser
 `C` picks one (ADR 0178 D6, amendment A24; `docs/SCE_SIM_HOST.md` section 2.4). The body that runs over it is the real
 body, so what a test learns is what the proved body does under every answer the contract allows: one body with the
 proof (ADR 0156 D15, "One body with D7"). A hand-written double of a seam is a library seam of its own, and is proved
@@ -1078,8 +1112,6 @@ lists the premises it can see (section 6.4), and the records name the rest.
   (C11). Its contract module is its sequential specification, and judging a shared seam by linearizability against it
   is a record of its own that does not exist yet (D5 clause 5; D7). A lending driver whose completion comes from an
   interrupt is such a seam.
-- **The frame condition stays implicit.** A field no postcondition names is unchanged, and no `<sce:modifies>` states
-  it; whether one should is ADR 0170's open question ("Open questions").
 - **Liveness of the world.** A contract says what an operation does when it returns; that it returns is the unwinding
   assertion's, and that the world eventually answers is not stated (D7). A model holds `error.seam.timeout` as an
   outcome of every call that declares `within`, and no proof bounds a body's time.

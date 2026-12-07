@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::seam_interface::{refused, snake, variant, Scope};
 use super::*;
-use crate::forge::contract::{fields_in, AtOld, OLD, RESULT};
+use crate::forge::contract::{fields_in, OLD, RESULT};
 use crate::forge::expr::{dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::seam::{ResultRecord, SLICE, WORLD};
 use crate::forge::value_type::{TypeOf, ValueType};
@@ -739,18 +739,6 @@ impl<'t> Translator<'t> {
         }
     }
 
-    /// The fields `clauses` name outside `old`, of `fields` read bare and of
-    /// the world: what a world call chooses anew, and what an operation's frame
-    /// leaves out.
-    pub(super) fn named(
-        &self,
-        clauses: &[ContractClause],
-        fields: &BTreeSet<&str>,
-        params: &[SeamParam],
-    ) -> Result<(BTreeSet<String>, BTreeSet<String>), ForgeError> {
-        self.fields(clauses, fields, params, AtOld::Passed)
-    }
-
     /// Whether `clause` reads a field of `fields` bare or a field of the
     /// world, outside `old` or inside it: a clause the checked caller leaves
     /// to the body's proof, since the caller holds neither the abstract state
@@ -761,19 +749,17 @@ impl<'t> Translator<'t> {
         fields: &BTreeSet<&str>,
         params: &[SeamParam],
     ) -> Result<bool, ForgeError> {
-        let (bare, world) =
-            self.fields(std::slice::from_ref(clause), fields, params, AtOld::Entered)?;
+        let (bare, world) = self.fields(std::slice::from_ref(clause), fields, params)?;
         Ok(!bare.is_empty() || !world.is_empty())
     }
 
-    /// The fields `clauses` name, of `fields` read bare and of the world,
-    /// inside `old` as `at_old` says ([`fields_in`]).
+    /// The fields `clauses` read, of `fields` read bare and of the world,
+    /// inside `old` and outside it ([`fields_in`]).
     fn fields(
         &self,
         clauses: &[ContractClause],
         fields: &BTreeSet<&str>,
         params: &[SeamParam],
-        at_old: AtOld,
     ) -> Result<(BTreeSet<String>, BTreeSet<String>), ForgeError> {
         let params: BTreeSet<&str> = params.iter().map(|p| p.name.as_str()).collect();
         let mut bare = BTreeSet::new();
@@ -790,7 +776,6 @@ impl<'t> Translator<'t> {
                 fields,
                 &params,
                 &|alias| self.enums.contains(alias),
-                at_old,
                 &mut bare,
                 &mut world,
             );

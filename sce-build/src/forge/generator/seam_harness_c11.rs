@@ -19,12 +19,13 @@
 //! - `sce_seam_proof_operation_<op>`: from any state `inv` admits, any world
 //!   state and any arguments under the precondition, the operation keeps `inv`,
 //!   its postcondition holds of `abs` before and after, and every field of the
-//!   abstract state and of the world it does not name is unchanged.
+//!   abstract state and of the world its frame does not list is unchanged
+//!   (docs/adr/0170, the amendment that states the frame).
 //!
 //! The world is the seam's world as its contracts describe it: the harness
 //! completes `struct <seam>_world` with the world state, and each call asserts its
-//! precondition, chooses its result and the fields its postcondition names,
-//! and assumes its postcondition. A local CBMC is given no value of is any
+//! precondition, chooses its result and the fields its frame lists, keeps
+//! every other, and assumes its postcondition. A local CBMC is given no value of is any
 //! value of its type, which is how a value is chosen.
 //!
 //! A C11 body is no member of a crate, so nothing is generic over its world
@@ -521,7 +522,6 @@ pub(super) fn render_seam_harness_c11(
     } else {
         format!("{{ {} }}", world_initial.join(", "))
     };
-    let world_names: BTreeSet<&str> = m.world.state.iter().map(|f| f.name.as_str()).collect();
     let no_fields = BTreeMap::new();
     let mut calls = Vec::with_capacity(m.world.calls.len());
     for call in &m.world.calls {
@@ -584,7 +584,7 @@ pub(super) fn render_seam_harness_c11(
                 }));
             }
         }
-        let (named, _) = translator.named(&call.ensures, &world_names, &call.params)?;
+        let named = call.frame().bare;
         let chosen = m
             .world
             .state
@@ -688,8 +688,7 @@ pub(super) fn render_seam_harness_c11(
                 .iter()
                 .map(|clause| asserted(&translator, clause, &reading, "the init ensures"))
                 .collect::<Result<Vec<_>, ForgeError>>()?;
-            let (_, named_world) =
-                translator.named(&init.ensures, &BTreeSet::new(), &init.params)?;
+            let named_world = init.frame().world;
             let state_same: Vec<String> = m
                 .state
                 .iter()
@@ -721,7 +720,6 @@ pub(super) fn render_seam_harness_c11(
     };
 
     // The operations.
-    let state_names: BTreeSet<&str> = m.state.iter().map(|f| f.name.as_str()).collect();
     let mut operations = Vec::with_capacity(m.operations.len());
     for op in &m.operations {
         let ident = snake(&op.name);
@@ -771,7 +769,10 @@ pub(super) fn render_seam_harness_c11(
             .iter()
             .map(|clause| asserted(&translator, clause, &post, &format!("{what} ensures")))
             .collect::<Result<Vec<_>, ForgeError>>()?;
-        let (named_state, named_world) = translator.named(&op.ensures, &state_names, &op.params)?;
+        let SeamFrame {
+            bare: named_state,
+            world: named_world,
+        } = op.frame();
         let mut unchanged = frame(&m.state, &named_state, "after", "before", &what);
         unchanged.extend(frame(
             &m.world.state,

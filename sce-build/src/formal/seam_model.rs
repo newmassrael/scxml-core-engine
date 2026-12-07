@@ -9,10 +9,11 @@
 //! of the world state's fields. `Init` is the declared initial values, with
 //! the init's precondition of its parameters and its postcondition on its one
 //! success. Each operation is an action whose enabling condition is its
-//! precondition, which chooses its result and the fields its postcondition
-//! names outside `old`, and leaves every other field unchanged (the frame
-//! condition, Borgida, Mylopoulos and Reiter 1995). A world call is no action:
-//! the contract of an operation says what the world answers it.
+//! precondition, which chooses its result and the fields its frame lists, and
+//! leaves every other field unchanged (the frame condition, Borgida,
+//! Mylopoulos and Reiter 1995; docs/adr/0170, the amendment that states the
+//! frame). A world call is no action: the contract of an operation says what
+//! the world answers it.
 //!
 //! A byte string is explored over `ByteValues` and lengths up to
 //! `MaxBytesLength`, a text as the byte string of its UTF-8 bytes, which a
@@ -36,12 +37,12 @@ use std::path::Path;
 
 use super::document_model::{is_tla_identifier, tla_string, TAKEN_MODULE_NAMES};
 use crate::filters::to_pascal_case;
-use crate::forge::contract::{fields_in, path_named, AtOld, OLD, RESULT};
+use crate::forge::contract::{fields_in, path_named, OLD, RESULT};
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{
-    parse_int_literal, ContractClause, ForgeDocument, ParsedForge, SceType, SeamField, SeamInit,
-    SeamLiteral, SeamModel, SeamParam, SeamType,
+    parse_int_literal, ContractClause, ForgeDocument, ParsedForge, SceType, SeamField, SeamFrame,
+    SeamInit, SeamLiteral, SeamModel, SeamParam, SeamType,
 };
 use crate::forge::seam::{
     enumerations, realiased, result_records, successes, Below, Enumeration, ResultRecord, SLICE,
@@ -832,7 +833,7 @@ impl<'m> Writer<'m> {
         for clause in &init.requires {
             body.push(self.condition(clause, &reading, false)?);
         }
-        let (_, named_world) = self.named(&init.ensures, &reading)?;
+        let named_world = init.frame().world;
         let mut after = Vec::new();
         if has_world {
             if named_world.is_empty() {
@@ -1075,23 +1076,12 @@ impl<'m> Writer<'m> {
         }
     }
 
-    /// The fields `clauses` name outside `old`: of the abstract state (named by
-    /// `reading`'s fields) and of the world.
-    fn named(
-        &self,
-        clauses: &[ContractClause],
-        reading: &Reading<'_>,
-    ) -> Result<(BTreeSet<String>, BTreeSet<String>), ForgeError> {
-        self.fields(clauses, reading, AtOld::Passed)
-    }
-
-    /// The fields `clauses` name, of the abstract state and of the world,
-    /// inside `old` as `at_old` says ([`fields_in`]).
+    /// The fields `clauses` read, of the abstract state and of the world,
+    /// inside `old` and outside it ([`fields_in`]).
     fn fields(
         &self,
         clauses: &[ContractClause],
         reading: &Reading<'_>,
-        at_old: AtOld,
     ) -> Result<(BTreeSet<String>, BTreeSet<String>), ForgeError> {
         let mut state = BTreeSet::new();
         let mut world = BTreeSet::new();
@@ -1104,7 +1094,6 @@ impl<'m> Writer<'m> {
                 &reading.state,
                 &reading.params,
                 &|alias| self.vocabulary.contains_key(alias),
-                at_old,
                 &mut state,
                 &mut world,
             );
@@ -1153,7 +1142,7 @@ impl<'m> Writer<'m> {
         for clause in &init.requires {
             body.push(self.condition(clause, &reading, false)?);
         }
-        let (_, named_world) = self.named(&init.ensures, &reading)?;
+        let named_world = init.frame().world;
         let mut after = Vec::new();
         if has_world {
             after.push(self.world_frame(
@@ -1216,7 +1205,10 @@ impl<'m> Writer<'m> {
         for clause in &op.requires {
             body.push(self.condition(clause, &reading, false)?);
         }
-        let (named_state, named_world) = self.named(&op.ensures, &reading)?;
+        let SeamFrame {
+            bare: named_state,
+            world: named_world,
+        } = op.frame();
         let mut after = Vec::new();
         if !seam.state.is_empty() {
             after.push(self.frame(
@@ -1408,8 +1400,7 @@ impl<'m> Writer<'m> {
             "\\* states are the abstract states and world states the contract reaches,".to_string(),
             "\\* each operation an action of its precondition that chooses its result and"
                 .to_string(),
-            "\\* the fields its postcondition names and leaves every other field unchanged."
-                .to_string(),
+            "\\* the fields its frame lists and leaves every other field unchanged.".to_string(),
             "EXTENDS Integers, Sequences".to_string(),
         ];
         let mut paragraphs = vec![head.join("\n")];
@@ -1550,8 +1541,9 @@ pub(crate) struct CallContract {
     /// Each `<sce:ensure>`, over the arguments, the result and the seam's
     /// state before the call and after it.
     pub(crate) ensures: Vec<CallClause>,
-    /// Each field of the abstract state and of the world state that no
-    /// postcondition names outside `old`, held as it was: the frame (D1).
+    /// Each field of the abstract state and of the world state the
+    /// operation's frame does not list, held as it was (D1, the amendment that
+    /// states the frame).
     pub(crate) frame: Vec<String>,
     /// The set the result is a value of.
     pub(crate) results: String,
@@ -1749,7 +1741,7 @@ impl<'m> CallReader<'m> {
                     world_after: &world_after,
                     result: &result,
                 };
-                let (_, named_world) = self.writer.named(&init.ensures, &reading)?;
+                let named_world = init.frame().world;
                 if !seam.world.state.is_empty() {
                     let over = if named_world.is_empty() {
                         format!("{{{world_initial}}}")
@@ -1868,7 +1860,10 @@ impl<'m> CallReader<'m> {
         for clause in &op.ensures {
             ensures.push(self.read_clause(clause, &reading, true)?);
         }
-        let (named_state, named_world) = self.writer.named(&op.ensures, &reading)?;
+        let SeamFrame {
+            bare: named_state,
+            world: named_world,
+        } = op.frame();
         let mut frame = Vec::new();
         for field in seam.state.iter().filter(|f| !named_state.contains(&f.name)) {
             frame.push(format!(
@@ -1904,9 +1899,7 @@ impl<'m> CallReader<'m> {
         reading: &Reading<'_>,
         after: bool,
     ) -> Result<CallClause, ForgeError> {
-        let (state, world) =
-            self.writer
-                .fields(std::slice::from_ref(clause), reading, AtOld::Entered)?;
+        let (state, world) = self.writer.fields(std::slice::from_ref(clause), reading)?;
         Ok(CallClause {
             text: self.clause(clause, reading, after)?,
             checked: state.is_empty() && world.is_empty(),

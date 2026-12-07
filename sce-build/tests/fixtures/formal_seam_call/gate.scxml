@@ -18,9 +18,11 @@
     <sce:param name="first" type="bool"/>
     <sce:require cond="first"/>
     <sce:require cond="open"/>
+    <sce:modifies field="open"/>
     <sce:ensure cond="result === open &amp;&amp; open === old(open)"/>
   </sce:operation>
   <sce:operation name="shut">
+    <sce:modifies field="open"/>
     <sce:ensure cond="open === false"/>
   </sce:operation>
 </scxml>

@@ -218,7 +218,7 @@ impl {{ c.world_trait }} for {{ c.unused }} {
 
 /// The seam `{{ c.seam }}` below as its contract describes it and no more: each
 /// operation asserts its precondition, chooses its result and the fields its
-/// postcondition names, and assumes its postcondition.
+/// frame lists, and assumes its postcondition.
 impl {{ c.operations_trait }}<{{ c.unused }}> for {{ c.data }} {
 {% if c.init %}
     fn init(world: &mut {{ c.unused }}{{ c.init.params }}) -> Result<Self, {{ c.init.outcome }}> {
@@ -291,8 +291,8 @@ impl Any for HarnessWorldState {
 }
 
 /// The world the seam's contracts describe and no more: each call asserts its
-/// precondition, chooses its result and the fields its postcondition names,
-/// and assumes its postcondition (the amendment of order step 3, item 4).
+/// precondition, chooses its result and the fields its frame lists, and
+/// assumes its postcondition (the amendment of order step 3, item 4).
 pub struct HarnessWorld {
     pub state: HarnessWorldState,
 {% for c in callers %}

@@ -94,8 +94,8 @@ struct {{ prefix }}_world {
 {% for c in calls %}
 
 /* The world call `{{ c.name }}` as its contract describes it and no more: it asserts
- * its precondition, chooses its result and the fields its postcondition names,
- * and assumes its postcondition (the amendment of order step 3, item 4). A
+ * its precondition, chooses its result and the fields its frame lists, and
+ * assumes its postcondition (the amendment of order step 3, item 4). A
  * local left uninitialised is any value of its type to CBMC. */
 {{ c.returns }} {{ c.ident }}({{ prefix }}_world_t *world{{ c.params }}) {
 {% for h in c.handed %}

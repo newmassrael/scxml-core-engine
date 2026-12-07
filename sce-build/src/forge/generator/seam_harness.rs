@@ -17,11 +17,12 @@
 //! - obligation 2, one harness per operation: from any state `inv` admits, any
 //!   world state and any arguments under the precondition, the operation keeps
 //!   `inv`, its postcondition holds of `abs` before and after, and every field
-//!   of the abstract state and of the world it does not name is unchanged.
+//!   of the abstract state and of the world its frame does not list is
+//!   unchanged (docs/adr/0170, the amendment that states the frame).
 //!
 //! The world is generated from the world's contracts: a call asserts its
 //! precondition, the body's obligation, chooses its result and the fields its
-//! postcondition names as any values, and assumes the postcondition, which is
+//! frame lists as any values, and assumes the postcondition, which is
 //! all the body may know of it (Abadi and Lamport, "Conjoining
 //! specifications", 1995). A byte string is any length up to its bound and any
 //! value of each byte, and a handle any value of a type the harness defines.
@@ -176,8 +177,8 @@ fn below_world_fields(one: &Below, at: &str, into: &mut BTreeMap<String, Named>)
 
 /// The assertions of the frame condition over the seams below: each field of
 /// `fields` that no path of `named` covers is after the call as it was
-/// before. Only the operations below change their state, and a contract above
-/// names what they may have changed.
+/// before. Only the operations below change their state, and the frame above
+/// lists what they may have changed.
 fn below_frame(
     fields: &BTreeMap<String, Named>,
     named: &BTreeSet<String>,
@@ -234,7 +235,7 @@ struct BelowParts {
 /// state, starts from them as its init leaves them, and, where the world above
 /// holds its checked caller, answers each operation as the contract module
 /// below admits: it asserts the precondition, chooses the result and the
-/// fields the postcondition names, and assumes the postcondition.
+/// fields the operation's frame lists, and assumes the postcondition.
 fn below_stub(
     one: &Below,
     path: &[&str],
@@ -383,8 +384,7 @@ fn below_stub(
                     .map(|clause| translator.condition(clause, &reading))
                     .collect::<Result<Vec<_>, ForgeError>>()
             };
-            let (_, named_world) =
-                translator.named(&init.ensures, &BTreeSet::new(), &init.params)?;
+            let named_world = init.frame().world;
             Some(serde_json::json!({
                 "params": init_params(&names, &l, &init.params),
                 "requires": conditions(&init.requires)?,
@@ -441,7 +441,6 @@ fn below_stub(
         }
     };
     let abstract_fields = shapes(&m.state);
-    let state_names: BTreeSet<&str> = m.state.iter().map(|f| f.name.as_str()).collect();
     let mut operations = Vec::with_capacity(m.operations.len());
     for op in &m.operations {
         let what = format!("the operation `{}` of {seam_what}", op.name);
@@ -516,7 +515,10 @@ fn below_stub(
             .iter()
             .map(|clause| translator.condition(clause, &post))
             .collect::<Result<Vec<_>, ForgeError>>()?;
-        let (named_state, named_world) = translator.named(&op.ensures, &state_names, &op.params)?;
+        let SeamFrame {
+            bare: named_state,
+            world: named_world,
+        } = op.frame();
         let chosen: Vec<String> = named_state
             .iter()
             .map(String::as_str)
@@ -775,8 +777,7 @@ pub(super) fn render_seam_harness_rust(
                     }))
                 })
                 .collect::<Result<Vec<_>, ForgeError>>()?;
-            let (_, named_world) =
-                translator.named(&init.ensures, &BTreeSet::new(), &init.params)?;
+            let named_world = init.frame().world;
             let failures: Vec<String> = init
                 .fails
                 .iter()
@@ -810,7 +811,6 @@ pub(super) fn render_seam_harness_rust(
     };
 
     // The operations.
-    let state_names: BTreeSet<&str> = m.state.iter().map(|f| f.name.as_str()).collect();
     let mut operations = Vec::with_capacity(m.operations.len());
     for op in &m.operations {
         let ident = snake(&op.name);
@@ -864,7 +864,10 @@ pub(super) fn render_seam_harness_rust(
                 }))
             })
             .collect::<Result<Vec<_>, ForgeError>>()?;
-        let (named_state, named_world) = translator.named(&op.ensures, &state_names, &op.params)?;
+        let SeamFrame {
+            bare: named_state,
+            world: named_world,
+        } = op.frame();
         let mut unchanged = frame(&m.state, &named_state, "after", "before", &what);
         unchanged.extend(frame(
             &m.world.state,
@@ -993,8 +996,8 @@ fn init_params(names: &RustNames, l: &LangCtx, params: &[SeamParam]) -> Vec<serd
         .collect()
 }
 
-/// The assertions of the frame condition: each field of `fields` that
-/// `named` does not hold is `then` after the call as it was before.
+/// The assertions of the frame condition: each field of `fields` that the
+/// frame `named` does not list is `then` after the call as it was before.
 fn frame(
     fields: &[SeamField],
     named: &BTreeSet<String>,

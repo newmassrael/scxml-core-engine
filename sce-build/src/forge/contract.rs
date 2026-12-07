@@ -116,41 +116,26 @@ fn refuse_at(span: Option<std::ops::Range<usize>>, what: &str) -> Refusal {
     .at(span)
 }
 
-/// What a walk of a condition's fields ([`fields_in`]) does at `old(e)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AtOld {
-    /// It passes `old(e)` by: the frame condition, which asks what a
-    /// postcondition names after the call.
-    Passed,
-    /// It reads the fields of `e` as it reads every other term's: what
-    /// decides whether a clause reads only the call's parameters and result.
-    Entered,
-}
-
-/// The fields a condition names (docs/adr/0170, D1, the frame condition):
-/// each name of `fields` it reads bare that no parameter of `params` shadows,
-/// into `bare`, and each `world.<path>`, into `world` by its path below
-/// `world`: `sent` for `world.sent`, and `link.open` and `link.world.sent`
-/// for the state of the seam below imported as `link` (the amendment for the
-/// first seam written above another, item 2). A path names every field below
-/// it. A variant of an enumeration (`<alias>.<variant>`, an alias `is_alias`
-/// holds) is no field. Inside `old` it names what `at_old` says: nothing
-/// where the frame condition asks ([`AtOld::Passed`]), what it reads
-/// elsewhere where a checked caller asks whether a clause reads a field at all
-/// ([`AtOld::Entered`]). Each reader of a seam's frame and of the clauses its
-/// caller checks, the contract module and the generated units alike, reads
-/// them by this one walk.
+/// The fields a condition reads, inside `old` and outside it: each name of
+/// `fields` it reads bare that no parameter of `params` shadows, into `bare`,
+/// and each `world.<path>`, into `world` by its path below `world`: `sent` for
+/// `world.sent`, and `link.open` and `link.world.sent` for the state of the
+/// seam below imported as `link` (the amendment for the first seam written
+/// above another, item 2). A variant of an enumeration (`<alias>.<variant>`,
+/// an alias `is_alias` holds) is no field. What a checked caller asks of a
+/// clause, whether it reads a field at all (the amendment of order step 6,
+/// item 5), the contract module and the generated units alike read by this one
+/// walk. A seam's frame is no reading of its conditions: it is the list its
+/// `<sce:modifies>` state (`SeamFrame`, the amendment that states the frame).
 pub(crate) fn fields_in(
     node: &TypedExpr,
     fields: &BTreeSet<&str>,
     params: &BTreeSet<&str>,
     is_alias: &dyn Fn(&str) -> bool,
-    at_old: AtOld,
     bare: &mut BTreeSet<String>,
     world: &mut BTreeSet<String>,
 ) {
     match &node.kind {
-        ExprKind::Call { .. } if at_old == AtOld::Passed && is_old(node) => {}
         ExprKind::Ident(name)
             if fields.contains(name.as_str()) && !params.contains(name.as_str()) =>
         {
@@ -165,20 +150,19 @@ pub(crate) fn fields_in(
             }
             None => match &object.kind {
                 ExprKind::Ident(alias) if is_alias(alias) => {}
-                _ => fields_in(object, fields, params, is_alias, at_old, bare, world),
+                _ => fields_in(object, fields, params, is_alias, bare, world),
             },
         },
         _ => {
             for child in node.children() {
-                fields_in(child, fields, params, is_alias, at_old, bare, world);
+                fields_in(child, fields, params, is_alias, bare, world);
             }
         }
     }
 }
 
 /// Whether the world field at `path` is one of the paths `named` holds, or
-/// below one: what the frame condition leaves out of a postcondition that
-/// names it ([`fields_in`]).
+/// below one: whether a frame lists it (`SeamFrame::world`).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn path_named(named: &BTreeSet<String>, path: &str) -> bool {
     let mut prefix = path;
@@ -373,35 +357,20 @@ pub(crate) fn check_algorithm(
 mod tests {
     use super::*;
 
-    /// docs/adr/0170, D1 and the amendment of order step 6, item 5: the walk
-    /// of the frame passes `old(e)` by, and the walk that asks whether a clause
-    /// reads a field at all enters it, so a clause that reads the abstract
-    /// state or the world only inside `old` names no field of the frame and is
-    /// still no clause over the parameters and the result alone. Turns red if
-    /// [`AtOld::Entered`] passes `old` by as [`AtOld::Passed`] does.
+    /// docs/adr/0170, the amendment of order step 6, item 5: the walk that
+    /// asks whether a clause reads a field at all enters `old(e)`, so a clause
+    /// that reads the abstract state or the world only inside `old` is still
+    /// no clause over the parameters and the result alone. Turns red if
+    /// [`fields_in`] passes `old` by.
     #[test]
-    fn a_field_read_inside_old_is_read_by_the_clause_and_named_by_no_frame() {
+    fn a_field_read_inside_old_is_read_by_the_clause() {
         let tree = parse_to_ast("result === old(holder) && result === old(world.shown)")
             .expect("a condition");
         let fields: BTreeSet<&str> = BTreeSet::from(["holder"]);
         let params: BTreeSet<&str> = BTreeSet::new();
-        let walk = |at_old: AtOld| {
-            let mut bare = BTreeSet::new();
-            let mut world = BTreeSet::new();
-            fields_in(
-                &tree,
-                &fields,
-                &params,
-                &|_| false,
-                at_old,
-                &mut bare,
-                &mut world,
-            );
-            (bare, world)
-        };
-        let (bare, world) = walk(AtOld::Passed);
-        assert!(bare.is_empty() && world.is_empty(), "{bare:?} {world:?}");
-        let (bare, world) = walk(AtOld::Entered);
+        let mut bare = BTreeSet::new();
+        let mut world = BTreeSet::new();
+        fields_in(&tree, &fields, &params, &|_| false, &mut bare, &mut world);
         assert_eq!(bare, BTreeSet::from(["holder".to_string()]));
         assert_eq!(world, BTreeSet::from(["shown".to_string()]));
     }

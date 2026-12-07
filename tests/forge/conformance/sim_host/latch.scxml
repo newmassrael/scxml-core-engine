@@ -17,6 +17,7 @@
       <sce:field name="held" type="bool" initial="false"/>
     </sce:world-state>
     <sce:call name="attempt" result="enum:latch_outcome">
+      <sce:modifies field="held"/>
       <sce:ensure cond="result === latch_outcome.set ? held : held === old(held)"/>
     </sce:call>
   </sce:world>

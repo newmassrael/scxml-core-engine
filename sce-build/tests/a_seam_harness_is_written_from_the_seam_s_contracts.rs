@@ -8,7 +8,7 @@
 //! # What is held
 //!
 //! - The world asserts each call's precondition, chooses the result and the
-//!   fields the postcondition names, and assumes the postcondition, each name
+//!   fields its frame lists, and assumes the postcondition, each name
 //!   read where its place puts it: an integer as `i128`, a byte string as its
 //!   bytes, `old(e)` as the snapshot before the call.
 //! - The init starts from the world's initial state and holds a success to
@@ -16,7 +16,7 @@
 //!   both to the postcondition and the world's frame.
 //! - Each operation starts from any state `inv` admits, any world state and
 //!   any arguments under its precondition, and is held to `inv`, its
-//!   postcondition and the frame of the fields it does not name; each variant
+//!   postcondition and the frame of the fields it does not list; each variant
 //!   of an enumerated result is covered.
 //! - The body is written of any value of each field, named, positional or
 //!   none, and the unwinding bound is one past the largest loop of the body or
@@ -217,7 +217,7 @@ fn the_operation_of_link_tx_starts_from_any_state_inv_admits() {
             !written.contains(&format!(
                 "world.state.{named} == world_before.{named}, \"the operation"
             )),
-            "tx names world.{named}, so its frame leaves it out:\n{written}"
+            "tx lists world.{named}, so its frame leaves it out:\n{written}"
         );
     }
 }
@@ -373,6 +373,56 @@ fn a_parameter_a_harness_local_takes_is_refused() {
     );
 }
 
+/// The frame is the list each element declares (docs/adr/0170, the amendment
+/// "the frame is stated", item 3), not the fields its postconditions name: the
+/// world call `note` reads `sent` after the call and lists nothing, so the
+/// world chooses no field of it; `peek` reads `count` after the call and
+/// lists nothing, so its proof holds `count` to its value before; and `take`,
+/// which lists `count` and names it only inside `old`, is held to no frame of
+/// it. Turns red if a reader infers the frame from the postconditions again
+/// (`call.frame()` in `seam_world::WorldCall`, or `op.frame()` in
+/// `seam_harness`, given way to the fields the clauses name).
+#[test]
+fn the_world_and_the_proof_read_the_frame_each_element_declares() {
+    let (_dir, path) = probe(
+        "framed",
+        r#"  <sce:world>
+    <sce:world-state>
+      <sce:field name="sent" type="uint8" initial="0"/>
+    </sce:world-state>
+    <sce:call name="note" result="uint8">
+      <sce:ensure cond="result === sent"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="count" type="int16" initial="0"/>
+  </sce:state>
+  <sce:operation name="peek" result="int16">
+    <sce:ensure cond="result === count"/>
+  </sce:operation>
+  <sce:operation name="take" result="int16">
+    <sce:modifies field="count"/>
+    <sce:ensure cond="result === old(count)"/>
+  </sce:operation>"#,
+    );
+    let written = harness(&path, &target("framed", "Framed", BodyFields::Unit, 0))
+        .unwrap_or_else(|why| panic!("{why}"));
+    holds(
+        &written,
+        &[
+            "    fn note(&mut self) -> u8 {",
+            "    assert!(after.count == before.count, \
+             \"the operation `peek` leaves `count` as it was\");",
+        ],
+    );
+    for absent in [
+        "self.state.sent = Any::any();",
+        "\"the operation `take` leaves `count` as it was\"",
+    ] {
+        assert!(!written.contains(absent), "`{absent}` in:\n{written}");
+    }
+}
+
 /// The fixture of a seam written above another: the standard library's
 /// `link_tx` below it, imported as `link`.
 fn transport() -> PathBuf {
@@ -382,7 +432,7 @@ fn transport() -> PathBuf {
 /// The harness of a body above a seam holds the seam below as the world of
 /// the body holds it, its checked caller, over a stub that answers each
 /// operation below within its contract: it asserts the precondition, chooses
-/// the result and the fields the postcondition names, and assumes the
+/// the result and the fields its frame lists, and assumes the
 /// postcondition (docs/adr/0170, the amendment for the first seam written
 /// above another, item 2).
 #[test]
@@ -430,7 +480,7 @@ fn the_world_above_a_seam_answers_each_operation_below_by_its_contract() {
 /// The world above holds the checked caller of the seam below and answers it
 /// by the accessor of its trait; a proof reads the state below before and
 /// after the call, holds a contract above to it, and holds each field below
-/// that no postcondition above names to the frame.
+/// that the frame above does not list to the frame.
 #[test]
 fn the_harness_of_a_body_above_calls_the_seam_below_through_its_contract() {
     let written = harness(
@@ -480,7 +530,7 @@ fn the_harness_of_a_body_above_calls_the_seam_below_through_its_contract() {
             !written.contains(&format!(
                 "\"the operation `send` leaves `world.link.world.{named}` as it was\""
             )),
-            "send names world.link.world.{named}, so its frame leaves it out:\n{written}"
+            "send lists world.link.world.{named}, so its frame leaves it out:\n{written}"
         );
     }
 }

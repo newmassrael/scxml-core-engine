@@ -27,11 +27,14 @@
     <sce:fails outcome="refused"/>
   </sce:init>
   <sce:operation name="start">
+    <sce:modifies field="ready"/>
     <sce:ensure cond="ready"/>
   </sce:operation>
   <sce:operation name="send" result="enum:tx_result">
     <sce:param name="frame" type="bytes[frame_max=64]"/>
     <sce:require cond="ready &amp;&amp; world.link.open"/>
+    <sce:modifies field="world.link.world.frames"/>
+    <sce:modifies field="world.link.world.sent"/>
     <sce:ensure cond="result === tx_result.sent ? world.link.world.sent === frame : world.link.world.sent === old(world.link.world.sent)"/>
     <sce:ensure cond="result === tx_result.sent ? world.link.world.frames === old(world.link.world.frames) + 1 : world.link.world.frames === old(world.link.world.frames)"/>
   </sce:operation>

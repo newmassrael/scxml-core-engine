@@ -4524,8 +4524,8 @@ enum Commands {
     ///
     /// The module's states are the seam's abstract state and world state; each
     /// operation is an action whose enabling condition is its precondition,
-    /// which chooses its result and the fields its postcondition names and
-    /// leaves every other field unchanged. The configuration bounds what the
+    /// which chooses its result and the fields its frame lists and leaves
+    /// every other field unchanged. The configuration bounds what the
     /// run explores: a byte string over two byte values and lengths up to two,
     /// an integer over the values around zero and the ones the initial values
     /// write. The seam is read and judged as `generate` judges it; a construct

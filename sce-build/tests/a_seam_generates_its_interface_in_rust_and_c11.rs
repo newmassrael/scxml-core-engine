@@ -392,6 +392,7 @@ fn a_call_checks_the_clauses_over_its_parameters_and_result() {
     <sce:param name="wanted" type="uint16"/>
     <sce:returns within="500us"/>
     <sce:require cond="wanted &gt; 0"/>
+    <sce:modifies field="held"/>
     <sce:ensure cond="result &lt;= wanted"/>
     <sce:ensure cond="held === old(held) + result"/>
   </sce:operation>"#;
@@ -421,7 +422,7 @@ fn a_call_checks_the_clauses_over_its_parameters_and_result() {
 /// reads them still, so the caller leaves it to the body's proof as it leaves
 /// a clause that reads them after the call, and checks the clause beside it
 /// that reads only the result. Red if the caller asks only what a clause names
-/// outside `old`, as the frame does: the unit is then refused, the caller
+/// outside `old`: the unit is then refused, the caller
 /// holding no field to read `old(held)` from. The world call reads the world
 /// state's field by its name, as a world call's contract does; the operation
 /// reads it as `world.sent`.
@@ -432,6 +433,7 @@ fn a_clause_that_reads_a_field_inside_old_is_not_checked_at_the_call() {
       <sce:field name="sent" type="uint8" initial="0"/>
     </sce:world-state>
     <sce:call name="transmit" result="uint8">
+      <sce:modifies field="sent"/>
       <sce:ensure cond="result === sent"/>
     </sce:call>
   </sce:world>
@@ -668,6 +670,7 @@ fn a_record_an_operation_answers_is_its_schema_s_payload_in_both_languages() {
     <sce:field name="count" type="uint32" initial="0"/>
   </sce:state>
   <sce:operation name="tally" result="record:answer">
+    <sce:modifies field="count"/>
     <sce:ensure cond="result.count &lt;= 9"/>
     <sce:ensure cond="result.outcome === tx_result.sent ? count === old(count) + 1 : count === old(count)"/>
   </sce:operation>"#;

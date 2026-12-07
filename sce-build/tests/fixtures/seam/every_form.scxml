@@ -21,11 +21,13 @@
       <sce:field name="lent" type="uint8" initial="0"/>
     </sce:world-state>
     <sce:call name="borrow" result="optional&lt;handle:frame_buffer&gt;">
+      <sce:modifies field="lent"/>
       <sce:ensure cond="lent &gt;= old(lent)"/>
     </sce:call>
     <sce:call name="release">
       <sce:param name="buffer" type="handle:frame_buffer"/>
       <sce:require cond="lent &gt; 0"/>
+      <sce:modifies field="lent"/>
       <sce:ensure cond="lent + 1 === old(lent)"/>
     </sce:call>
   </sce:world>
@@ -39,6 +41,7 @@
     <sce:param name="budget" type="uint32"/>
     <sce:fails outcome="refused"/>
     <sce:require cond="budget &gt; 0"/>
+    <sce:modifies field="world.lent"/>
     <sce:ensure cond="result === init_outcome.ready ? world.lent === 0 : true"/>
   </sce:init>
   <sce:operation name="tx" result="enum:tx_result">
@@ -46,10 +49,14 @@
     <sce:fails outcome="dropped"/>
     <sce:returns within="250us"/>
     <sce:require cond="open &amp;&amp; len(frame) &gt; 2"/>
+    <sce:modifies field="count"/>
+    <sce:modifies field="last"/>
+    <sce:modifies field="world.sent"/>
     <sce:ensure cond="result === tx_result.sent ? slice(world.sent, 0, 2) === slice(frame, 0, 2) : world.sent === old(world.sent)"/>
     <sce:ensure cond="last === result &amp;&amp; count === old(count) + 1"/>
   </sce:operation>
   <sce:operation name="close">
+    <sce:modifies field="open"/>
     <sce:ensure cond="!open"/>
   </sce:operation>
 </scxml>

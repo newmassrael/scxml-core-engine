@@ -681,7 +681,7 @@ fn call_text(call: &CallText<'_>) -> String {
         }
     }
     text.push_str(
-        "\\* An outcome the seam may give: within the frame of the postconditions and\n\
+        "\\* An outcome the seam may give: within the frame each operation declares and\n\
          \\* keeping them under the seam's guarantee where the chart kept the\n\
          \\* preconditions; keeping those the call checks where it answers the result,\n\
          \\* and breaking one where it answers their breach.\n",

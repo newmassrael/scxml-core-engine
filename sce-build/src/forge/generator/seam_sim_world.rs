@@ -10,11 +10,11 @@
 //! Each call reads its contracts as the Kani harness's world reads them
 //! (`seam_world`), and writes that reading another way: it asserts its
 //! precondition, then tries every result and every value of each field its
-//! postcondition names, keeps each answer the postcondition holds of, and
-//! hands the texts of the answers it kept to its host, which answers the
-//! index of the one it chose (a draw of its seed, or the answer a script
-//! names). A field the postcondition does not name keeps its value, the frame
-//! the harness asserts.
+//! frame lists, keeps each answer the postcondition holds of, and hands the
+//! texts of the answers it kept to its host, which answers the index of the
+//! one it chose (a draw of its seed, or the answer a script names). A field
+//! its frame does not list keeps its value, the frame the harness asserts
+//! (docs/adr/0170, the amendment that states the frame).
 //!
 //! The values tried of a type are those the seam's contract module explores
 //! (`formal::seam_model`), so a run's answers are the module's where its
@@ -252,8 +252,8 @@ pub(super) fn render_seam_sim_world_rust(
                 "value": RESULT,
             }));
         }
-        // The fields the postcondition names, in the order the document
-        // declares them: the order they are tried in, and written in.
+        // The fields the frame lists, in the order the document declares
+        // them: the order they are tried in, and written in.
         let mut fields = Vec::with_capacity(call.chosen.len());
         for field in m
             .world

@@ -7,15 +7,15 @@
 //! # What is held
 //!
 //! - A world call asserts its precondition as the harness's world asserts it,
-//!   tries each result and each value of the fields its postcondition names,
+//!   tries each result and each value of the fields its frame lists,
 //!   and keeps the answers the postcondition the harness assumes holds of: one
 //!   reading of the call, two printers.
 //! - The values it tries are the contract module's (`IntValues`,
 //!   `ByteValues`, `MaxBytesLength`), each candidate beside the call's
 //!   arguments and the world state's fields before the call of its type, and
 //!   beside each term the postcondition equates it to, an integer reckoned in
-//!   the integers and kept where it fits the type; a field the postcondition
-//!   does not name keeps its value. That a world that counts answers its
+//!   the integers and kept where it fits the type; a field its frame does not
+//!   list keeps its value. That a world that counts answers its
 //!   success call after call is held where the world is compiled
 //!   (`backends/rust/world`,
 //!   a_simulated_world_answers_what_its_contract_admits_call_after_call).
@@ -85,7 +85,7 @@ fn probe(body: &str) -> (tempfile::TempDir, PathBuf) {
 /// Red if the simulated world reads `transmit` otherwise than the harness's
 /// world does: its postcondition is the conjunction of the conditions the
 /// harness assumes, translated once (`seam_world`), and its precondition and
-/// named fields are the harness's too; or if `frames` is not tried at the
+/// the fields its frame lists are the harness's too; or if `frames` is not tried at the
 /// count one above the last, which its postcondition equates it to.
 #[test]
 fn the_simulated_world_of_link_tx_keeps_the_answers_the_harness_assumes() {
@@ -177,7 +177,7 @@ fn the_simulated_world_of_link_tx_keeps_the_answers_the_harness_assumes() {
 }
 
 /// Red if a precondition is not asserted as the harness asserts it, a field
-/// the postcondition names is not chosen, an integer the seam's initial values
+/// the frame lists is not chosen, an integer the seam's initial values
 /// write is not tried, a term the postcondition equates a field to with a
 /// number moved across (`lent + 1 === old(lent)`) is not tried, a handle
 /// result is not a fresh one, or a call of no result writes one.
@@ -205,7 +205,7 @@ fn every_form_is_answered_from_the_contract_module_s_values() {
             "            answers.push((text, (), self.state.clone()));",
         ],
     );
-    // `release` names `lent` alone: `sent` keeps its value, and no handle is
+    // `release` lists `lent` alone: `sent` keeps its value, and no handle is
     // given.
     let release = simulated
         .split("    fn release(")
@@ -214,6 +214,37 @@ fn every_form_is_answered_from_the_contract_module_s_values() {
     assert!(
         !release.contains("chosen_sent") && !release.contains("self.handles += 1;"),
         "{release}"
+    );
+}
+
+/// A world call answers by changing only the fields its frame lists
+/// (docs/adr/0170, the amendment "the frame is stated", item 3): `note` reads
+/// `sent` after the call and lists nothing, so the simulated world tries no
+/// value of `sent` and keeps it. Turns red if the world's call is read with a
+/// frame inferred from its postcondition again (`call.frame()` in
+/// `seam_world::world_calls`).
+#[test]
+fn a_world_call_changes_only_the_fields_its_frame_lists() {
+    let (_dir, path) = probe(
+        r#"  <sce:world>
+    <sce:world-state>
+      <sce:field name="sent" type="uint8" initial="0"/>
+    </sce:world-state>
+    <sce:call name="note" result="uint8">
+      <sce:ensure cond="result === sent"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+    );
+    let simulated = sim_world(&path).expect("the probe has a simulated world");
+    let note = simulated
+        .split("    fn note(")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no world call note in:\n{simulated}"));
+    holds(note, &["        for result in sim_among::<u8>("]);
+    assert!(
+        !note.contains("chosen_sent") && !note.contains("self.state.sent = "),
+        "{note}"
     );
 }
 

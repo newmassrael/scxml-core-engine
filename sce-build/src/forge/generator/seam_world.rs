@@ -6,15 +6,16 @@
 //! item 4; docs/adr/0178, D6).
 //!
 //! A world call is read here as its precondition, the fields of the world
-//! state its postcondition names outside `old`, its postcondition, and the
-//! values beside its type's domain each value the call chooses is tried at,
-//! each translated by `seam_contract` over the call's parameters, its result,
-//! the world state after the call (`self.state`) and before it (`old`). Two
-//! printers write that one reading: the Kani harness's world
-//! (`seam_harness`), which chooses any result and any value of each field
-//! named and assumes the postcondition, and the simulated world
-//! (`seam_sim_world`), which tries the values of a finite domain, keeps the
-//! answers the postcondition admits, and answers the one its host chooses.
+//! state its frame lists (docs/adr/0170, the amendment that states the
+//! frame), its postcondition, and the values beside its type's domain each
+//! value the call chooses is tried at, each translated by `seam_contract`
+//! over the call's parameters, its result, the world state after the call
+//! (`self.state`) and before it (`old`). Two printers write that one reading:
+//! the Kani harness's world (`seam_harness`), which chooses any result and
+//! any value of each field its frame lists, keeps every other, and assumes
+//! the postcondition, and the simulated world (`seam_sim_world`), which tries
+//! the values of a finite domain, keeps the answers the postcondition admits,
+//! and answers the one its host chooses.
 //!
 //! The units both bring in by `use`, the seam's enumerations among them, are
 //! read here too.
@@ -196,8 +197,8 @@ pub(super) struct WorldCall<'m> {
     /// Each clause of its precondition: `rust`, the condition, and
     /// `message`, what an assertion of it says.
     pub(super) requires: Vec<serde_json::Value>,
-    /// The fields of the world state its postcondition names outside `old`,
-    /// by their document names: what the call chooses anew.
+    /// The fields of the world state its frame lists, by their document
+    /// names: what the call chooses anew, every other keeping its value.
     pub(super) chosen: BTreeSet<String>,
     /// Each clause of its postcondition.
     pub(super) ensures: Vec<String>,
@@ -231,7 +232,6 @@ pub(super) fn world_calls<'m>(
     translator: &Translator<'_>,
 ) -> Result<Vec<WorldCall<'m>>, ForgeError> {
     let world_fields = shapes(&m.world.state);
-    let world_names: BTreeSet<&str> = m.world.state.iter().map(|f| f.name.as_str()).collect();
     let no_fields = BTreeMap::new();
     let mut calls = Vec::with_capacity(m.world.calls.len());
     for call in &m.world.calls {
@@ -270,7 +270,7 @@ pub(super) fn world_calls<'m>(
             .iter()
             .map(|clause| translator.condition(clause, &reading))
             .collect::<Result<Vec<_>, ForgeError>>()?;
-        let (chosen, _) = translator.named(&call.ensures, &world_names, &call.params)?;
+        let chosen = call.frame().bare;
         let mut witnessed = BTreeMap::new();
         if let Some(SeamType::Value(ty)) = &call.result {
             let equated = translator.equated(&call.ensures, RESULT, &reading)?;
