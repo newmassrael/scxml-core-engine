@@ -7767,7 +7767,11 @@ leave the other behind: a list may not be smaller than what the algorithm that
 returns it may return, and the two are written in two documents. `sce:limit="name"`
 beside a list's or a string's `sce:capacity`, an algorithm buffer's `capacity`, an
 algorithm's `returns-max-size` or a schema field's `sce:max-size` (the text a record of
-the schema holds, and an event of it carries into one) names the bound, and
+the schema holds, and an event of it carries into one), or, on a positional codec, a
+field's `sce:max-size`, a `<sce:repeat>`'s `max-count` or a `<sce:tlv-chain>`'s
+`max-depth` (the bound of a foreign frame, docs/adr/0077 section 8, which the parser
+resolves once, so the codec's size and every backend read the build's number) names
+the bound, and
 `sce-codegen --limit name=N`
 (repeatable; a positive whole number that fits 32 bits, the name a lower-case
 letter, then lower-case letters, digits and underscores) gives it a number: every
@@ -7793,8 +7797,9 @@ machine built at two bounds 64 times apart). The C++ backend returns a list in a
 `std::vector` and the others on the heap.
 `sce-build/tests/a_limit_moves_every_bound_that_names_it.rs`
 holds all of this, the text of a schema's field among it
-(`a_name_moves_the_text_a_schema_field_holds`), and that the repository's own bounds
-that share a name write one number.
+(`a_name_moves_the_text_a_schema_field_holds`) and a codec field's bound
+(`a_name_moves_the_bound_of_a_codec_field_and_the_size_read_from_it`), and that the
+repository's own bounds that share a name write one number.
 
 **A bound is read by its name** (docs/adr/0050). An expression of a `sce-static`
 statechart or of an algorithm reads the number a build gives a bound as

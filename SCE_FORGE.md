@@ -1040,6 +1040,27 @@ count of an `<sce:repeat>`, the `sce:length-from` of an `<sce:embed>` and a vari
 A `tail` or `length-ref` field without `sce:max-size`, and a `<sce:repeat>` without `max-count`, are refused as
 `validation/missing-attribute` (docs/adr/0077 §5): the bound is the codec's to state.
 
+**A bound a deployment chooses** (docs/adr/0077 §8). `sce:limit="<name>"` beside a field's `sce:max-size`, a
+`<sce:repeat>`'s `max-count` or a `<sce:tlv-chain>`'s `max-depth` names that bound for the deployment, as it
+names a list's capacity (docs/SCE_ACCEPTED_SUBSET.md, "A bound a deployment chooses"). The number written is the
+bound of a build that gives the name no number, and `sce-codegen --limit <name>=N`, or a build script's
+`Generation::limit`, gives it another. The parser resolves the name once, so the codec's model holds the build's
+number: every rule that judges a bound judges that number, and the codec's largest size, its totality and every
+backend read it. The name is kept beside the number, in the AST (`limit`) and on the review page (`limit <name>`).
+A payload sized by the largest block a deployment sends is written once, with its default, and moved per
+deployment:
+
+```xml
+<sce:field id="payload_len" sce:type="uint32" sce:byte="0" sce:bit-size="32"/>
+<sce:field id="payload" sce:type="bytes" sce:byte="4" sce:bit-size="length-ref"
+           sce:length-field="payload_len" sce:max-size="1024" sce:limit="frame"/>
+<!-- 1024 bytes as written; sce-codegen --limit frame=262148 builds it at 262148 -->
+```
+
+`sce:limit` on an element that writes none of the three is refused (`validation/attribute-rule-violated`). An entry
+of a content-line codec (§4.6.4) may write three bounds on one element, so a name beside them could not say which
+one it names, and its bounds stay the numbers written.
+
 **Where a fixed field's bits lie** (docs/adr/0095). A field of `sce:bit-size` `N` at `sce:byte` `B` with
 `sce:bit-offset` `O` (0 when absent) and byte order `E` (its `sce:endian`, else the codec's
 `sce:default-endian`, else big; `native` reads as big) spans the `W = ⌈(O + N) / 8⌉` bytes from `B` on. Those
@@ -1085,6 +1106,9 @@ The parser refuses as `validation/attribute-rule-violated`, on the field:
 ```
 
 `length-ref` rules:
+- `sce:length-field` names the field the length is read from, and is part of the size: a `length-ref` field that
+  names none is refused as `validation/missing-attribute`, by `validate`, `check` and `generate` alike, and
+  `sce:length-field` beside any other `sce:bit-size` as `validation/attribute-rule-violated`
 - Referenced field must be declared **before** the variable-length field in the same codec
 - Length value is interpreted as **byte count**
 - `sce:max-size` is the most bytes the field holds

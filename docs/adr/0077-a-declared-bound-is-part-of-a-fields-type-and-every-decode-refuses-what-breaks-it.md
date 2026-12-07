@@ -4,7 +4,7 @@
   of 2026-10-26 and 2026-10-27: the most long-term correct structure, textbook in its foundations, cost ignored.
   Amended by the owner on 2026-11-02 (§7): the wire bound and the storage capacity are two facts. Steps 1 to 4 of §7
   have landed on every backend that stores, a heap node's policy limit with them (2026-11-03); step 5 is the
-  consumer's.
+  consumer's. Amended on 2026-12-07 (§8): a positional codec's bound may name a limit a deployment moves.
 - Date: 2026-11-01
 - Amended by: ADR 0086 section 16 (2026-11-28, accepted 2026-11-29), section 7: a field with neither a bound nor a
   capacity has no storing form on any lane, and `GrowBytes`, `GrowStr` and `GrowVec` retire; a heap node that keeps
@@ -641,6 +641,46 @@ forwarded, where a copy of the schema would have cost nothing.
   gets a constructor from a profile's origin only where the origin type is the consumer's own, by the orphan rule.
 - **No compatibility layer.** `OriginStorage` had two implementers, a test profile of this tree and one consumer's
   receive profile; both move to the containers in the landing (`docs/SCE_CODEC_CONSUMER_MIGRATION.md`).
+
+### 8. Amendment of 2026-12-07: a bound may name a limit a deployment moves
+
+A protocol states some of its bounds as a parameter of the deployment rather than as a number. A consumer's frame
+carries a block whose largest size the deployment chooses: its largest block plus a header of 4 bytes, up to about
+256 KiB. Until this amendment a codec field's bound was a number only (`xs:nonNegativeInteger`), and a deployment that
+needed another number had to copy the document.
+
+- **A bound is an expression of named limits** (ADR 0118, D2). On a positional codec, `sce:limit="<name>"` beside a
+  field's `sce:max-size`, a `<sce:repeat>`'s `max-count` or a `<sce:tlv-chain>`'s `max-depth` names that bound.
+  The number written is its default. A build gives the name a number as it gives one to a statechart's bound:
+  `sce-codegen --limit <name>=N`, or `Generation::limit` of `sce-codegen-build`. The numbers a build was given are
+  part of the `source-hash` of every file it writes.
+- **Resolved once, at the parse.** The parser reads the bound through `crate::limits::resolve`, the one accessor of a
+  build's limits, so the model holds the build's number. Every rule of §1 to §7 judges that number: the intersection
+  with what the length field can say, the decode's refusal, the storage of §7. Every analysis (`codec_size`,
+  `codec_totality`) and every generator reads it too, and none reads the name. The name is kept beside the number
+  (`CodecField::limit`), so the AST and the review page show which bound a deployment moves, and ADR 0118's D2 has
+  its variables.
+- **The spelling is the attribute beside the bound, not a bracket.** ADR 0086 made the bracket `[name=N]` the
+  spelling of a value type's bound, and `sce:limit` beside a bound attribute its legacy synonym. A positional codec's
+  bound is not a value type: it describes a foreign frame (§1; `forge::bound_spelling` keeps it), and each of the
+  three elements writes one bound. So `sce:limit` beside it is that bound's one spelling, as it is for a queue's
+  `capacity`.
+- **Refused where it names nothing.** `sce:limit` on an element that writes none of the three bounds is refused as
+  `validation/attribute-rule-violated`, on the attribute.
+- **Not here.** An entry of a content-line codec (`SCE_FORGE.md` §4.6.4) may write `sce:max-size`, `sce:max-count`
+  and `sce:max-values` on one element, so a name beside them could not say which one it names. Its bounds stay
+  numbers until a spelling that names each one is decided. A CBOR codec's entry bounds a value type, which names its
+  bound with the bracket already (ADR 0101). A refinement (`sce:range-min`, `sce:range-max`) limits a value, not a
+  size, and is not a bound in this sense. The bound parameters of ADR 0166 are not extended to a codec here.
+
+The tests: `a_name_moves_the_bound_of_a_codec_field_and_the_size_read_from_it` and
+`a_codec_limit_beside_no_bound_is_refused` (`sce-build/tests/a_limit_moves_every_bound_that_names_it.rs`) run the
+command line; `the_build_crate_moves_a_codec_bound_by_its_name`
+(`sce-build/tests/another_repository_builds_through_the_command_line.rs`) runs the build crate;
+`a_named_max_size_is_counted_at_the_number_the_build_gives_it` and
+`a_named_count_and_depth_are_counted_at_the_numbers_the_build_gives_them` (`sce-build/src/forge/codec_size.rs`) hold
+the size analysis to the resolved number; `forge_codec_limit_beside_no_bound_rejects`
+(`sce-build/tests/forge_conformance.rs`) holds the refusal.
 
 ## Alternatives
 
