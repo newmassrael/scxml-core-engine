@@ -536,7 +536,12 @@ COST_MEASURED: dict[str, str] = {
 # symbolic runs of docs/adr/0156 D17 left `formal-models` for a lane of their
 # own, with the sum of Apalache's runs on a build machine for its cost and no
 # timing of its script. Its first run reads it.
-UNMEASURED_COST_CEILING = 41
+# 41 -> 42 on 2026-12-07, the same direction: `latest-dependencies` arrived as
+# the lane that builds the workspace against the newest compatible releases
+# (docs/adr/0053, the amendment of 2026-12-07), in a target directory no other
+# gate shares, priced at a cold build of the clippy sweep's targets. Its first
+# run reads it.
+UNMEASURED_COST_CEILING = 42
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #

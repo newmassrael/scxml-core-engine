@@ -1,0 +1,69 @@
+name: Latest Compatible Dependencies
+
+# The workspace against the newest release of each dependency its manifests
+# admit (docs/adr/0053, the amendment of 2026-12-07).
+#
+# Every other lane builds with Cargo.lock, so a requirement such as
+# `libxml = "0.3"` admits releases no lane built against, and a dependent,
+# which resolves a lock of its own, meets them first: on 2026-12-07 a crate
+# that took `backends/rust/scenarios` by path resolved libxml 0.3.28, which
+# had deprecated a constructor `sce-build` called. This lane moves the lock
+# to the newest semver-compatible releases, builds every target with every
+# rustc warning denied and runs the unit tests (scripts/gates/latest-dependencies.sh).
+#
+# Its verdict moves with the registry, not with a commit, so it gates no merge:
+# it runs once a week, and when a manifest changes, where a requirement is
+# most likely to have moved. The lowest releases a requirement admits are
+# not built here: that needs a nightly cargo (`-Z minimal-versions`), and
+# docs/adr/0053 records why it is left out.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '**/Cargo.toml'
+      - 'scripts/gates/latest-dependencies.sh'
+      - '.github/workflows/latest-dependencies.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - '**/Cargo.toml'
+      - 'scripts/gates/latest-dependencies.sh'
+      - '.github/workflows/latest-dependencies.yml'
+  # Monday 18:41 UTC (03:41 in Korea), off the hour GitHub schedules cluster on.
+  schedule:
+    - cron: '41 18 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  latest-dependencies:
+    name: The workspace against the newest compatible dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    # The release rust-toolchain.toml pins: the dependencies move here, the
+    # compiler does not, so a red names a release of a dependency.
+    - name: Install Rust Toolchain
+      uses: ./.github/actions/install-rust
+
+    - name: Compile through the shared compile cache
+      id: compile-cache
+      uses: ./.github/actions/compile-cache
+
+    # Delegates to the gate runner rather than restating the commands.
+    - name: Build and unit-test against the newest compatible dependencies
+      run: scripts/gate latest-dependencies
+
+    # What the compile cache answered of this job, and what it could not
+    # (.github/actions/compile-cache).
+    - name: Report what the compile cache answered
+      if: always() && steps.compile-cache.outcome == 'success'
+      run: sccache --show-stats
