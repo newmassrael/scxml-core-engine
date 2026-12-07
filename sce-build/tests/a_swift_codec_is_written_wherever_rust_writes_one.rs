@@ -42,7 +42,9 @@ const CODEC_ROOTS: &[&str] = &[
 /// MCU-class backend writes (`codegen/mcu-class-kind-on-non-mcu-language`); and a variant whose
 /// tag leaves flags out, the dispatch at an arm that imports one and the chain that imports one,
 /// which the other codec backends print and Swift refuses by name until its step of the landing
-/// order (docs/adr/0100, "Landing order" step 11).
+/// order (docs/adr/0100, "Landing order" step 11); and the text codecs a grammar reads, which only
+/// the lanes that print a grammar's reader serve (`codegen/text-codec-not-served`,
+/// docs/adr/0185, D8).
 const REFUSED: &[(&str, &str)] = &[
     (
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_composed.scxml",
@@ -84,6 +86,14 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "../tests/forge/resources/codec_variant_tag_except_plain.scxml",
         r#"a <sce:variant tag=\"header\" tag-except=\"header.Z\"> has no Swift lowering yet"#,
+    ),
+    (
+        "tests/fixtures/static_datamodel/codec_semver_text.scxml",
+        "CodegenTextCodecNotServed",
+    ),
+    (
+        "tests/fixtures/static_datamodel/codec_sort_text.scxml",
+        "CodegenTextCodecNotServed",
     ),
 ];
 

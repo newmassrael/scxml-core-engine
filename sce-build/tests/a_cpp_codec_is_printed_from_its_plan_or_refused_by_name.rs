@@ -7,10 +7,12 @@
 //! The C++ backend writes every codec from its plan and has no other encode: a
 //! codec whose plan uses a form the C++ printer does not lower is refused by
 //! that form (`generate/unsupported-feature`), and so is every codec and every
-//! document that holds it. This pins the codecs of the resources it prints and
-//! each codec of the repository it refuses, with the clause it refuses it by,
-//! so a change to the plan or to `cpp_source::unlowered` that refuses a codec
-//! by accident, or prints one it refused, is seen here.
+//! document that holds it. A text codec a grammar reads is refused as one the
+//! lane does not serve (`codegen/text-codec-not-served`). This pins the codecs
+//! of the resources it prints and each codec of the repository it refuses, with
+//! the clause it refuses it by, so a change to the plan or to
+//! `cpp_source::unlowered` that refuses a codec by accident, or prints one it
+//! refused, is seen here.
 
 use std::path::{Path, PathBuf};
 
@@ -257,10 +259,27 @@ const REFUSED: &[(&str, &str)] = &[];
 
 /// The codecs of the repository outside the resources that the C++ backend
 /// refuses, by path from `sce-build`, each with the clause it is refused by, in
-/// order. None: the C++ printer prints a CBOR entry of every type of the
-/// language (docs/adr/0101, Landing order step 4b), the map of every
-/// constructor (`codec_cbor_composed`) among them.
-const REFUSED_ELSEWHERE: &[(&str, &str)] = &[];
+/// order: the text codecs a grammar reads ([`TEXT_CODEC`]), which only the
+/// lanes that print a grammar's reader serve. The C++ printer prints a CBOR
+/// entry of every type of the language (docs/adr/0101, Landing order step 4b),
+/// the map of every constructor (`codec_cbor_composed`) among them.
+const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
+    (
+        "tests/fixtures/static_datamodel/codec_semver_text.scxml",
+        TEXT_CODEC,
+    ),
+    (
+        "tests/fixtures/static_datamodel/codec_sort_text.scxml",
+        TEXT_CODEC,
+    ),
+];
+
+/// What the C++ printer names a codec a grammar reads by
+/// (`sce:encoding="grammar"`). Such a codec is not a form the printer could
+/// come to lower: the lane does not serve the encoding (docs/adr/0185, D8),
+/// and its generation is refused before the printer is asked, as
+/// `codegen/text-codec-not-served` naming the C++ lane.
+const TEXT_CODEC: &str = "a text codec read by a grammar";
 
 /// `pairs` as owned pairs, to compare with what a census found.
 fn owned(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -283,14 +302,20 @@ fn refusal_of<T, E: std::fmt::Debug>(generated: Result<T, E>, why: &str) -> Stri
 
 /// Holds that the C++ backend refuses the codec at `path` by `form`, the first
 /// form of it the printer does not lower: its generation answers the codec's
-/// refusal, and writes nothing.
+/// refusal, and writes nothing. A text codec ([`TEXT_CODEC`]) is refused as one
+/// the C++ lane does not serve, by that lane's name.
 fn assert_refused_by(path: &Path, form: &str) {
     let refusal = refusal_of(
         compile_forge_file(path, Language::Cpp, &[], &ForgeCompileOptions::default()),
         "a codec the C++ printer does not lower is not written",
     );
+    let named = if form == TEXT_CODEC {
+        refusal.contains("CodegenTextCodecNotServed") && refusal.contains("lane: Generated(Cpp)")
+    } else {
+        refusal.contains("UnsupportedFeature") && refusal.contains(form)
+    };
     assert!(
-        refusal.contains("UnsupportedFeature") && refusal.contains(form),
+        named,
         "{} is refused by `{form}`: {refusal}",
         path.display()
     );
