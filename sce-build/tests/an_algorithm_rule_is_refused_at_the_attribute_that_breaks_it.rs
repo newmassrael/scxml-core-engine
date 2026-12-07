@@ -233,6 +233,45 @@ const BUFFER_NOT_RETURNED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// A list local appended to in an algorithm that returns no buffer and does
+/// not declare `may-fail` — refused at the list's name: an append past the
+/// list's bound fails on Rust and C11, and such a body has no channel to report
+/// that failure through but the one `may-fail` gives it (SCE_FORGE.md §4.12;
+/// docs/adr/0082, amended 2026-12-07).
+const LIST_APPENDED_WITHOUT_MAY_FAIL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_list_appended_without_may_fail" version="1.0">
+  <sce:signature>
+    <sce:param name="n" type="int64"/>
+    <sce:return type="uint32"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var type="list&lt;int64&gt;[4]"
+             name="seen"/>
+    <sce:append target="seen" expr="n"/>
+    <sce:return expr="len(seen)"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// A list local returned by an algorithm whose signature returns a number —
+/// refused at the return's value: a body that returns no list holds its list
+/// locals and returns none of them (SCE_FORGE.md §4.12; docs/adr/0082, amended
+/// 2026-12-07).
+const RETURN_WORKING_LIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_return_working_list" version="1.0">
+  <sce:signature>
+    <sce:param name="n" type="int64"/>
+    <sce:return type="uint32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="seen" type="list&lt;int64&gt;[4]"/>
+    <sce:append target="seen" expr="n"/>
+    <sce:return
+        expr="seen"/>
+  </sce:body>
+</scxml>
+"#;
+
 /// An element of a list of records read by index: a record is read through
 /// a name — a foreach item — never as `xs[i]` (SCE_FORGE.md §4.12).
 ///
@@ -1129,6 +1168,22 @@ const CASES: &[Case] = &[
         code: "validation/incompatible-attributes",
         line: 9,
         col: 20,
+        actual: None,
+    },
+    Case {
+        file: "probe_list_appended_without_may_fail.scxml",
+        document: LIST_APPENDED_WITHOUT_MAY_FAIL,
+        code: "validation/incompatible-attributes",
+        line: 9,
+        col: 20,
+        actual: None,
+    },
+    Case {
+        file: "probe_return_working_list.scxml",
+        document: RETURN_WORKING_LIST,
+        code: "validation/incompatible-attributes",
+        line: 11,
+        col: 15,
         actual: None,
     },
     Case {

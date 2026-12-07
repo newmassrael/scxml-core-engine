@@ -16,8 +16,10 @@
 # causal cut on Swift) and `an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it`
 # (a loop that appends to the buffer it walks, a return of a working list, a
 # list returned where the body builds none, a parameter returned beside the
-# output). The
-# mutants take one decision away each:
+# output, a list appended to with no failure channel, a list returned where the
+# signature returns none) and `an_algorithm_reads_a_list_it_does_not_return`
+# (a list held beside no output, on every such backend). The mutants take one
+# decision away each:
 #
 #   a second buffer is refused, as v1 refused it;
 #   a loop that appends to the buffer it walks is let through;
@@ -31,14 +33,18 @@
 #   the item of a loop over a buffer is typed as a byte;
 #   Kotlin walks a list buffer of numbers as if it were iterable;
 #   a Rust working list is given another bound than its own;
-#   a C11 working list is given another bound than its own.
+#   a C11 working list is given another bound than its own;
+#   a list appended to by a body with no failure channel is let through;
+#   C11 names another failure for a scalar-returning body's full list;
+#   Rust does not import the working list's type beside no output;
+#   Kotlin does not import the working list's type beside no output.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
-mutation_tests -p sce-build --features cli --test every_standard_algorithm_generates_on_every_algorithm_backend --test an_algorithm_builds_working_lists_beside_its_output --test a_swift_algorithm_builds_a_list --test an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it
+mutation_tests -p sce-build --features cli --test every_standard_algorithm_generates_on_every_algorithm_backend --test an_algorithm_builds_working_lists_beside_its_output --test a_swift_algorithm_builds_a_list --test an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it --test an_algorithm_reads_a_list_it_does_not_return
 mutation_targets sce-build/src/forge/parser.rs sce-build/src/forge/generator.rs
-mutation_oracles sce-build/tests/every_standard_algorithm_generates_on_every_algorithm_backend.rs sce-build/tests/an_algorithm_builds_working_lists_beside_its_output.rs sce-build/tests/a_swift_algorithm_builds_a_list.rs sce-build/tests/an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it.rs
+mutation_oracles sce-build/tests/every_standard_algorithm_generates_on_every_algorithm_backend.rs sce-build/tests/an_algorithm_builds_working_lists_beside_its_output.rs sce-build/tests/a_swift_algorithm_builds_a_list.rs sce-build/tests/an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it.rs sce-build/tests/an_algorithm_reads_a_list_it_does_not_return.rs
 
 # v1's rule: any buffer beside the output is refused. The causal cut is then
 # refused on every backend, as it was before v2.
@@ -59,8 +65,8 @@ PY
 # returned another buffer would have two.
 mutation_case "a return of a working list is let through" <<'PY'
 edit("sce-build/src/forge/parser.rs",
-     "                if name != output && buffers.contains(&name) {\n",
-     "                if name == \"\" && buffers.contains(&name) {\n")
+     "                if Some(name) != output && buffers.contains(&name) {\n",
+     "                if Some(name) == Some(\"\") && buffers.contains(&name) {\n")
 PY
 
 # A working list is held in the destination: Rust empties a parameter the
@@ -135,4 +141,34 @@ mutation_case "a return of a parameter beside the output is let through" <<'PY'
 edit("sce-build/src/forge/parser.rs",
      "                if Some(written) == output {\n",
      "                if Some(written) == output || output.is_some() {\n")
+PY
+
+# A body that returns no list has only its return to fail through: an append
+# past the bound of a list it holds needs the return to declare may-fail.
+mutation_case "a list appended to by a body with no failure channel is let through" <<'PY'
+edit("sce-build/src/forge/parser.rs",
+     "        if let Some(list) = buffers.iter().find(|b| appends_to(body, b.name)) {\n",
+     "        if let Some(list) = buffers.iter().find(|b| appends_to(body, b.name) && false) {\n")
+PY
+
+# A body that returns a scalar has no destination: its overflow is the result
+# struct's `why`, and the code it names is the capacity's.
+mutation_case "C11 names another failure for a scalar-returning body's full list" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     ".why = SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED }};",
+     ".why = SCE_FORGE_ALGORITHM_OVERFLOW }};")
+PY
+
+# A Rust working list beside no output is a `BoundedList` the body names.
+mutation_case "Rust does not import the working list's type beside no output" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "        (_, Language::Rust) if working_list =>",
+     "        (_, Language::Rust) if working_list && false =>")
+PY
+
+# A Kotlin working list of numbers beside no output is a `SceListBuf`.
+mutation_case "Kotlin does not import the working list's type beside no output" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "        (_, Language::Kotlin) if kotlin_list_import.is_some() => {",
+     "        (_, Language::Kotlin) if kotlin_list_import.is_some() && false => {")
 PY

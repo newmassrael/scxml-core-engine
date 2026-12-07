@@ -15133,12 +15133,13 @@ fn collect_append_buffers<'a>(stmts: &'a [AlgorithmStmt], buffers: &mut Vec<Appe
 /// output buffer, which is the algorithm's returned value
 /// ([`output_buffer_of`]), declared with the return's own type and
 /// `capacity == returns-max-size`, and beside it any number of working
-/// `list<T>` buffers, each held to its own capacity. A body that returns no
-/// buffer declares none: on Rust and C11 a working buffer's overflow leaves
-/// through the channel the returned buffer's does. Every return names the
-/// output, and a loop over a buffer does not append to it. What a `<sce:var>`
-/// or the signature's `<sce:return>` breaks on its own is refused when that
-/// element is read.
+/// `list<T>` buffers, each held to its own capacity. The rule of the output
+/// binds the list a body returns, the destination its caller hands it on Rust
+/// and C11 (docs/adr/0082), and no other: a body whose signature returns no
+/// buffer holds working lists alone ([`judge_buffers_beside_no_output`]),
+/// amended 2026-12-07. Every return names the output, and a loop over a buffer
+/// does not append to it. What a `<sce:var>` or the signature's
+/// `<sce:return>` breaks on its own is refused when that element is read.
 ///
 /// Each refusal is placed at the buffer it is about — its `name`, or the
 /// attribute that states its bound, its `capacity` or its `type` — however
@@ -15169,12 +15170,14 @@ fn validate_byte_buffer_build(
     let place = |at: WrittenAt<'_>, refusal: ValidationError| {
         Located::in_file(at.place_reporting(refusal.into()), doc_name)
     };
-    // The output, or, for a signature that returns no buffer, the first
-    // buffer declared: it is refused below as a buffer the signature does not
-    // return, which a working buffer beside no output would be as well.
-    let buffer = output_buffer_of(sig, body)
-        .and_then(|name| buffers.iter().find(|b| b.name == name))
-        .unwrap_or(&buffers[0]);
+    let names: Vec<&str> = buffers.iter().map(|b| b.name).collect();
+    // The output, the buffer the signature returns. A signature that returns no
+    // buffer has none, and its body holds working lists alone.
+    let Some(buffer) =
+        output_buffer_of(sig, body).and_then(|name| buffers.iter().find(|b| b.name == name))
+    else {
+        return judge_buffers_beside_no_output(sig, body, &buffers, &names, doc_name);
+    };
     // The buffer's type as its shape, its bound left out: the bound is judged on
     // its own below, so every message names the buffer as it always has.
     let shape = buffer.ty.without_outer_bound();
@@ -15191,16 +15194,7 @@ fn validate_byte_buffer_build(
     {
         return Err(place(
             WrittenAt::attribute(buffer.name_spelling),
-            ValidationError::IncompatibleAttributes {
-                element: "<sce:body>".into(),
-                detail: format!(
-                    "{buffer_attr} buffer '{}' is declared but the signature does not return \
-                     `{buffer_attr}`; byte-buffer-build v2 requires a body that builds a buffer \
-                     to return one, and the returned buffer to be of the returned type — \
-                     SCE_FORGE.md §4.12",
-                    buffer.name
-                ),
-            },
+            buffer_not_returned(buffer),
         ));
     }
 
@@ -15269,8 +15263,7 @@ fn validate_byte_buffer_build(
         ));
     }
 
-    let names: Vec<&str> = buffers.iter().map(|b| b.name).collect();
-    judge_buffer_uses(body, buffer.name, &names, &[], doc_name)?;
+    judge_buffer_uses(body, Some(buffer.name), &names, &[], doc_name)?;
     if returns_buffer {
         refuse_returns_besides_the_output(body, sig, Some(buffer.name), doc_name)?;
     }
@@ -15280,6 +15273,106 @@ fn validate_byte_buffer_build(
         .map(|b| b.name)
         .collect();
     refuse_text_buffer_writes(body, &texts, doc_name)
+}
+
+/// The refusal of `buffer`, at its `name`, as a buffer of a type the signature
+/// does not return: a byte string or a text built where nothing returns it, or
+/// an output of another type than the return (SCE_FORGE.md §4.12).
+fn buffer_not_returned(buffer: &AppendBuffer<'_>) -> ValidationError {
+    let buffer_attr = buffer.ty.without_outer_bound().as_attr();
+    ValidationError::IncompatibleAttributes {
+        element: "<sce:body>".into(),
+        detail: format!(
+            "{buffer_attr} buffer '{}' is declared but the signature does not return \
+             `{buffer_attr}`; byte-buffer-build v2 builds a byte string or a text only as \
+             the value the signature returns, and the buffer a body returns is of the \
+             returned type — SCE_FORGE.md §4.12",
+            buffer.name
+        ),
+    }
+}
+
+/// SCE byte-buffer-build v2 (SCE_FORGE.md §4.12; docs/adr/0082, amended
+/// 2026-12-07): the buffers of a body whose signature returns no buffer. Each
+/// is a working list, an ordinary bounded local: declared with its bound,
+/// built by `<sce:append>` or taken whole from a call that returns a list, and
+/// read by `len`, an index, a `<sce:foreach>` and as an argument. The rule of
+/// the output binds the list a body returns, which is the destination its
+/// caller hands it, and no list the body only holds. What is still refused:
+///
+/// - a byte string or a text buffer, which is built only to be returned, at
+///   its `name` ([`buffer_not_returned`]);
+/// - an append to a working list in a body that does not declare `may-fail`,
+///   at the list's `name`: an append past the list's bound fails on Rust and
+///   C11, and a body that returns no buffer has no channel to report that
+///   failure through but the one `may-fail` gives it;
+/// - a return of a working list, and a loop that appends to the list it walks
+///   ([`judge_buffer_uses`]).
+fn judge_buffers_beside_no_output(
+    sig: &AlgorithmSignature,
+    body: &[AlgorithmStmt],
+    buffers: &[AppendBuffer<'_>],
+    names: &[&str],
+    doc_name: &str,
+) -> Result<(), Located<ForgeError>> {
+    let place = |at: WrittenAt<'_>, refusal: ValidationError| {
+        Located::in_file(at.place_reporting(refusal.into()), doc_name)
+    };
+    if let Some(built) = buffers.iter().find(|b| b.ty.list_elem().is_none()) {
+        return Err(place(
+            WrittenAt::attribute(built.name_spelling),
+            buffer_not_returned(built),
+        ));
+    }
+    if !sig.may_fail {
+        if let Some(list) = buffers.iter().find(|b| appends_to(body, b.name)) {
+            return Err(place(
+                WrittenAt::attribute(list.name_spelling),
+                ValidationError::IncompatibleAttributes {
+                    element: "<sce:body>".into(),
+                    detail: format!(
+                        "{} '{}' is appended to, and an append past its bound fails; an \
+                         algorithm that returns no buffer reports that failure only when its \
+                         <sce:return> declares may-fail=\"true\", which this one does not — \
+                         SCE_FORGE.md §4.12",
+                        list.ty.as_attr(),
+                        list.name
+                    ),
+                },
+            ));
+        }
+    }
+    judge_buffer_uses(body, None, names, &[], doc_name)
+}
+
+/// Whether any `<sce:append>` of `stmts`, at any depth, appends to `name`.
+fn appends_to(stmts: &[AlgorithmStmt], name: &str) -> bool {
+    stmts.iter().any(|s| match s {
+        AlgorithmStmt::Append { target, .. } => target.trim() == name,
+        AlgorithmStmt::If {
+            then_body,
+            else_body,
+            ..
+        } => {
+            appends_to(then_body, name)
+                || else_body.as_deref().is_some_and(|eb| appends_to(eb, name))
+        }
+        AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
+            appends_to(body, name)
+        }
+        AlgorithmStmt::Var { .. }
+        | AlgorithmStmt::RecordVar { .. }
+        | AlgorithmStmt::RecordFromCall { .. }
+        | AlgorithmStmt::UnionVar { .. }
+        | AlgorithmStmt::UnionCopied { .. }
+        | AlgorithmStmt::Assign { .. }
+        | AlgorithmStmt::Put { .. }
+        | AlgorithmStmt::Remove { .. }
+        | AlgorithmStmt::Clear { .. }
+        | AlgorithmStmt::Return { .. }
+        | AlgorithmStmt::Call { .. }
+        | AlgorithmStmt::Require { .. } => false,
+    })
 }
 
 /// docs/adr/0184, D3: a text buffer is written by `<sce:append>` alone, each
@@ -15444,14 +15537,16 @@ fn refuse_returns_besides_the_output(
 ///
 /// - A `<sce:return>` that names a buffer names `output`: Rust and C11 write
 ///   the output into the caller's destination, so a body that returned one
-///   buffer here and another there would have two destinations.
+///   buffer here and another there would have two destinations. `output` is
+///   `None` for a body whose signature returns no buffer, which returns none
+///   of the working lists it holds.
 /// - A `<sce:foreach>` over a buffer does not append to it, at any depth of
 ///   its body: the loop walks the elements the buffer holds when it starts,
 ///   and an append inside it would move the end it walks to. `iterating` is
 ///   every enclosing loop over a buffer, with the `in` it is written at.
 fn judge_buffer_uses(
     stmts: &[AlgorithmStmt],
-    output: &str,
+    output: Option<&str>,
     buffers: &[&str],
     iterating: &[(&str, Option<&AttributeSpelling>)],
     doc_name: &str,
@@ -15466,16 +15561,24 @@ fn judge_buffer_uses(
                 expr_spelling,
             } => {
                 let name = expr.trim();
-                if name != output && buffers.contains(&name) {
+                if Some(name) != output && buffers.contains(&name) {
+                    let detail = match output {
+                        Some(output) => format!(
+                            "returns the buffer '{name}', but the body's output buffer is \
+                             '{output}'; byte-buffer-build v2 returns one buffer, by name, \
+                             from every return — SCE_FORGE.md §4.12"
+                        ),
+                        None => format!(
+                            "returns the list '{name}', which the body holds, but the signature \
+                             returns no list; byte-buffer-build v2 returns a buffer only as the \
+                             value the signature returns — SCE_FORGE.md §4.12"
+                        ),
+                    };
                     return Err(place(
                         WrittenAt::attribute(expr_spelling.as_ref()),
                         ValidationError::IncompatibleAttributes {
                             element: "<sce:return>".into(),
-                            detail: format!(
-                                "returns the buffer '{name}', but the body's output buffer is \
-                                 '{output}'; byte-buffer-build v2 returns one buffer, by name, \
-                                 from every return — SCE_FORGE.md §4.12"
-                            ),
+                            detail,
                         },
                     ));
                 }

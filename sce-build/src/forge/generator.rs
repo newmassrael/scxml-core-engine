@@ -47152,6 +47152,19 @@ enum BufferStorage {
     Working { appended: bool },
 }
 
+/// The `use` line of the Rust runtime's `sce-portable-bytes` crate that names
+/// `names`, in their order, and none for no name.
+fn portable_bytes_use(names: &[&str]) -> Vec<String> {
+    match names {
+        [] => Vec::new(),
+        [one] => vec![format!("use sce_portable_bytes::{one};")],
+        several => vec![format!(
+            "use sce_portable_bytes::{{{}}};",
+            several.join(", ")
+        )],
+    }
+}
+
 /// The import line Kotlin's list buffers need, if any: `SceListBuf`, which
 /// holds a list of numbers or `bool` (the output and each working buffer
 /// alike); a list of records builds in the stdlib's `ArrayList`.
@@ -52923,16 +52936,24 @@ impl ReturnChannel<'_> {
     }
 
     /// C11's statement that leaves a body whose append ran past its buffer's
-    /// capacity (§4.12): `false`, and in a `may-fail` algorithm the failure
-    /// recorded in the caller's record, so the caller reads one failure for
-    /// every one the contract admits.
+    /// capacity (§4.12). A body that writes its caller's destination answers
+    /// `false`, and in a `may-fail` algorithm records the failure in the
+    /// caller's record, so the caller reads one failure for every one the
+    /// contract admits. A `may-fail` body that writes no destination, whose
+    /// working lists are all its buffers (docs/adr/0082, amended 2026-12-07),
+    /// returns the failure in its result struct, as its checked operations do;
+    /// the parser admits no append in a body that writes no destination and
+    /// does not declare `may-fail`.
     fn c11_capacity_exceeded(&self) -> String {
-        if self.may_fail {
-            format!(
+        match (self.may_fail, self.c11_destination) {
+            (true, true) => format!(
                 "sce_forge_algorithm_fail({C11_CALLER_FAILURE}, SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED); return false;"
-            )
-        } else {
-            "return false;".to_string()
+            ),
+            (true, false) => format!(
+                "return ({}){{ .ok = false, .why = SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED }};",
+                self.c11_result
+            ),
+            (false, _) => "return false;".to_string(),
         }
     }
 
@@ -55340,6 +55361,15 @@ fn render_algorithm(
     // without a buffer keep their previous header surface byte-equivalent.
     let needs_vector = returns_buffer || !append_buffers.is_empty();
 
+    // Whether the body holds a working list, one it does not return: beside the
+    // value it returns, or beside no buffer at all (§4.12; docs/adr/0082,
+    // amended 2026-12-07).
+    let working_list = append_buffers
+        .values()
+        .any(|b| !b.output && b.ty.list_elem().is_some());
+    // Kotlin's import of the buffer its lists of numbers are built in, if any.
+    let kotlin_list_import = kotlin_list_buffer_import(&append_buffers);
+
     // SCE byte-buffer-build (§4.12): an algorithm that returns `bytes` or a
     // `list<T>` is no longer self-contained. Rust imports the shared owned
     // collections from the leaf SSOT crate `sce-portable-bytes`, Kotlin the
@@ -55349,8 +55379,9 @@ fn render_algorithm(
     // declaration the unit makes, its document's digest among them. C11
     // declares the by-value destination ahead of the function instead
     // (`buffer_build_preamble` below), which is code and goes into the
-    // pre-function prelude. An algorithm that returns no buffer imports
-    // nothing here and declares nothing (byte-identical output).
+    // pre-function prelude. An algorithm that holds no buffer imports nothing
+    // here and declares nothing (byte-identical output); one that holds working
+    // lists alone imports their type.
     //
     // Kotlin carries the same dependency trade Rust already carries here
     // (SSOT over self-containment): the stdlib's growable byte container is
@@ -55372,47 +55403,56 @@ fn render_algorithm(
             vec![format!("use sce_portable_bytes::{names};")]
         }
         (_, Language::Kotlin) if return_list.is_some() => {
-            kotlin_list_buffer_import(&append_buffers)
-                .into_iter()
-                .map(str::to_string)
-                .collect()
+            kotlin_list_import.into_iter().map(str::to_string).collect()
         }
         // A working list beside the byte output is the list destination's type
         // in the body's frame (§4.12, v2), which the byte type alone does not
         // name.
         (Some(SceType::Bytes), Language::Rust) => {
             let mut names = vec!["SceBytes"];
-            if append_buffers.values().any(|b| b.ty.list_elem().is_some()) {
+            if working_list {
                 names.push("BoundedList");
             }
             // A `may-fail` algorithm names its error by path.
             if !may_fail {
                 names.push("CapacityExceeded");
             }
-            vec![match names.as_slice() {
-                [one] => format!("use sce_portable_bytes::{one};"),
-                several => format!("use sce_portable_bytes::{{{}}};", several.join(", ")),
-            }]
+            portable_bytes_use(&names)
         }
         // A text written into the caller's destination names the text by path
         // and its failure, where it declares no `may-fail`, by name
-        // (docs/adr/0184, D1 and D3).
+        // (docs/adr/0184, D1 and D3); a working list beside it, as beside a
+        // byte string.
         (Some(SceType::String), Language::Rust) if rust_text_written => {
-            if may_fail {
-                Vec::new()
-            } else {
-                vec!["use sce_portable_bytes::CapacityExceeded;".to_string()]
+            let mut names = Vec::new();
+            if working_list {
+                names.push("BoundedList");
             }
+            if !may_fail {
+                names.push("CapacityExceeded");
+            }
+            portable_bytes_use(&names)
         }
+        // A working list of a body that returns no buffer (§4.12; docs/adr/0082,
+        // amended 2026-12-07) is the list destination's type in the body's own
+        // frame. Its overflow is the `AlgorithmError` of the `may-fail` the
+        // parser requires of a body that appends to it, named by path.
+        (_, Language::Rust) if working_list => portable_bytes_use(&["BoundedList"]),
         // A byte string returned is built in a `SceByteBuf`, and so is a text
         // built in a text buffer (docs/adr/0184, D3).
         (_, Language::Kotlin)
             if matches!(return_scalar, Some(SceType::Bytes)) || text_buffer.is_some() =>
         {
             std::iter::once("import com.sce.forge.runtime.SceByteBuf")
-                .chain(kotlin_list_buffer_import(&append_buffers))
+                .chain(kotlin_list_import)
                 .map(str::to_string)
                 .collect()
+        }
+        // A working list of numbers of a body that returns no buffer is the
+        // `SceListBuf` every list of numbers is built in (docs/adr/0082, amended
+        // 2026-12-07).
+        (_, Language::Kotlin) if kotlin_list_import.is_some() => {
+            kotlin_list_import.into_iter().map(str::to_string).collect()
         }
         // C++, Go and Python hold a buffer in their standard library's own
         // growable type; C11 declares its destination below; Swift returns no
