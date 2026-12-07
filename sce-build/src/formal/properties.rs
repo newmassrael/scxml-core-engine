@@ -2613,6 +2613,61 @@ mod tests {
         }
     }
 
+    /// docs/adr/0115, D15 and docs/adr/0156, D17: the connection of ISO
+    /// 15765-2 transport the properties judge holds CANTP-1 to CANTP-4 of is
+    /// written for TLC: its frames the eight the exploration names, its
+    /// deployment chosen at the start from the two named, its input at every
+    /// turn from both values, each a bound of the verdicts named as the gate
+    /// reads them, and the algorithms its conditions and blocks call written
+    /// as operators the calls answer. The variant built with
+    /// `relay-every-request` keeps the row that hands on a second request,
+    /// and the one built with no feature on does not. Turns red if the
+    /// connection's model is refused, a bound is named otherwise than the
+    /// gate's lines say, a value the environment gives is chosen at another
+    /// moment, a call is written as anything but its operator's answer, or
+    /// the features are not given the projection.
+    #[test]
+    fn the_connection_of_can_transport_is_written_for_tlc() {
+        let written = |exploration: &str| {
+            write(
+                &read(&fixture("cantp_properties.scxml"), &fixture(exploration))
+                    .expect("the documents"),
+            )
+            .expect("a module")
+        };
+        let plain = written("cantp_exploration.scxml");
+        assert_eq!(plain.most, 4);
+        assert_eq!(plain.machine.tables.past_tlc, Vec::<i128>::new());
+        assert_eq!(
+            plain.machine.tables.bounds,
+            [
+                "the data of the event `cantp.frame` the exploration names (8)",
+                "the values of `config` the exploration names (2)",
+            ]
+        );
+        assert_eq!(
+            plain.machine.tables.chosen,
+            [
+                ("config".to_string(), document_model::Chosen::Deployed),
+                ("listening".to_string(), document_model::Chosen::Sampled),
+            ]
+        );
+        let model = format!("{}{}", plain.machine.text, plain.machine.flat);
+        for expected in [
+            "DocAlgorithm_cantp_pci_type(",
+            "DocAlgorithm_cantp_tester_present(",
+            "DocAlgorithm_cantp_flow_control(0, data.block)",
+            "Fail(LoopPasses)",
+        ] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+        let relayed = "Add(\"uint8\", data.pending, 1)";
+        assert!(!model.contains(relayed), "{model}");
+        let relay = written("cantp_relay_exploration.scxml");
+        let model = format!("{}{}", relay.machine.text, relay.machine.flat);
+        assert!(model.contains(relayed), "missing {relayed:?} in\n{model}");
+    }
+
     /// docs/adr/0115, D15: a machine written against a feature model is
     /// judged only as a variant its exploration names, and a feature its
     /// model does not declare names none. Turns red if an exploration that
@@ -3103,8 +3158,8 @@ mod tests {
     /// Turns red if a part of any of them is written so again, as `Taking` was
     /// (`{DOCUMENT_PREFIX}NoEvent`, which SANY refused), of the documents the
     /// tests here read: the turnstile with every form, with and without the
-    /// paths' history, and the door, the counter and the shapes of the
-    /// fixture.
+    /// paths' history, and the door, the counter, the shapes and the
+    /// connection of CAN transport of the fixture.
     #[test]
     fn no_module_the_properties_judge_writes_holds_a_name_left_in_braces() {
         let every_form = documents(EVERY_FORM, true, EXPLORATION);
@@ -3129,6 +3184,8 @@ mod tests {
                 "static_shapes_properties.scxml",
                 "static_shapes_exploration.scxml",
             ),
+            ("cantp_properties.scxml", "cantp_exploration.scxml"),
+            ("cantp_properties.scxml", "cantp_relay_exploration.scxml"),
         ] {
             let documents =
                 read(&fixture(properties), &fixture(exploration)).expect("the documents");

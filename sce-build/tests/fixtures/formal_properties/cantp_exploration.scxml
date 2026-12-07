@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the connection built with no feature on, searched
+     with at most four events from outside, each frame one of those named
+     here, each deployment one of the two named, and the host's `listening`
+     either value as each turn opens. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="cantp_exploration">
+  <sce:machine src="cantp.scxml" features=""/>
+  <sce:outside most="4">
+    <!-- A request, the tester present 02 3E 80, a first frame of 20 bytes,
+         a consecutive frame, the flow statuses clear to send, wait and
+         overflow, and a request on an identifier the connection does not
+         listen on. -->
+    <sce:event name="cantp.frame">
+      <sce:value>{"can_id": 2016, "frame": {"hex": "021003cccccccccc"}}</sce:value>
+      <sce:value>{"can_id": 2016, "frame": {"hex": "023e80cccccccccc"}}</sce:value>
+      <sce:value>{"can_id": 2016, "frame": {"hex": "10142ef190010203"}}</sce:value>
+      <sce:value>{"can_id": 2016, "frame": {"hex": "210405060708090a"}}</sce:value>
+      <sce:value>{"can_id": 2016, "frame": {"hex": "300000cccccccccc"}}</sce:value>
+      <sce:value>{"can_id": 2016, "frame": {"hex": "310000cccccccccc"}}</sce:value>
+      <sce:value>{"can_id": 2016, "frame": {"hex": "320000cccccccccc"}}</sce:value>
+      <sce:value>{"can_id": 2024, "frame": {"hex": "021003cccccccccc"}}</sce:value>
+    </sce:event>
+    <sce:event name="request.answered"/>
+    <sce:event name="cantp.send"/>
+    <sce:event name="cantp.close"/>
+  </sce:outside>
+  <!-- The deployments explored: a flow control after every consecutive
+       frame, and after every second one. A block size of 0, which asks for
+       no flow control after the first, is not among them. -->
+  <sce:deployed data="config">
+    <sce:value>{"rx_id": 2016, "block_size": 1}</sce:value>
+    <sce:value>{"rx_id": 2016, "block_size": 2}</sce:value>
+  </sce:deployed>
+</scxml>

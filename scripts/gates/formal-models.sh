@@ -326,6 +326,21 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge_properties internal_timer_external_properties.scxml internal_timer_external_exploration.scxml 1 \
         "ITIM-EXT-1 (<sce:always>): holds of the whole space" \
         "ITIM-EXT-2 (<sce:possible>): violated"
+    # docs/adr/0115, D15: a connection of ISO 15765-2 transport, whose frames
+    # come from outside with bytes in their data, whose deployment and input
+    # the environment gives, and whose conditions call algorithms. Each
+    # holds within the values the exploration names; the variant built with
+    # its defect hands on a second request, which CANTP-1 finds.
+    CANTP_WITHIN="holds within: the most events from outside (4); the data of the event \`cantp.frame\` the exploration names (8); the values of \`config\` the exploration names (2) reached"
+    judge_properties cantp_properties.scxml cantp_exploration.scxml 0 \
+        "every macrostep ends: $CANTP_WITHIN" \
+        "CANTP-1 (<sce:always>): $CANTP_WITHIN" \
+        "CANTP-2 (<sce:leads-to>): $CANTP_WITHIN" \
+        "CANTP-3 (<sce:always>): $CANTP_WITHIN" \
+        "CANTP-4 (<sce:leads-to>): $CANTP_WITHIN" \
+        "every property holds as judged"
+    judge_properties cantp_properties.scxml cantp_relay_exploration.scxml 1 \
+        "CANTP-1 (<sce:always>): violated"
     SUITE="$(mktemp -d)"
     judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
         "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \
