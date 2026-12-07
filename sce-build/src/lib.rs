@@ -9035,9 +9035,10 @@ fn codec_lists(
         .iter()
         .filter_map(|field| {
             let alias = field.repeat_body_alias.as_deref()?;
+            // Whether the entry borrows is the one walk below it, so it goes on
+            // under the resolver's cycle guard, which holds the entry's file
+            // already, as `codec_is_borrowed_recursive` recurses.
             with_resolved_import_codec(alias, imports, base_dir, visited, |entry| {
-                let mut borrow_visited: HashSet<PathBuf> = HashSet::new();
-                borrow_visited.insert(entry.visit_key.clone());
                 Some(forge::generator::CodecList {
                     field: field.id.clone(),
                     document_name: entry.model.name.clone(),
@@ -9045,7 +9046,7 @@ fn codec_lists(
                         entry.model,
                         entry.imports,
                         entry.base_dir,
-                        &mut borrow_visited,
+                        entry.visited,
                     ),
                 })
             })
