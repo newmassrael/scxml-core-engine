@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A single frame of 8 bytes: its header byte, the message copied a byte a
+  round while bytes remain and fewer than 7 are taken, then a pad byte while
+  the frame is shorter than 8. The copy's length stays at most one past the
+  count it has taken (len(out) - taken <= 1, a round moving both by one), so
+  the guard on the count bounds the buffer where a message byte is appended,
+  and the pad's guard bounds the rest: every append is proven within the 8
+  bytes and the algorithm declares no may-fail (SCE_FORGE.md 4.12).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="frame_copied" version="1.0">
+  <sce:signature>
+    <sce:param name="b0" type="uint8"/>
+    <sce:param name="msg" type="bytes"/>
+    <sce:param name="pad" type="uint8"/>
+    <sce:return type="bytes[8]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="bytes[8]"/>
+    <sce:append target="out" expr="b0"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:var name="taken" type="uint32" init="0"/>
+    <sce:while cond="(i &lt; len(msg)) &amp;&amp; (taken &lt; 7)" max-iter="7">
+      <sce:append target="out" expr="msg[i]"/>
+      <sce:assign target="i" expr="i + 1"/>
+      <sce:assign target="taken" expr="taken + 1"/>
+    </sce:while>
+    <sce:while cond="len(out) &lt; 8" max-iter="7">
+      <sce:append target="out" expr="pad"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
