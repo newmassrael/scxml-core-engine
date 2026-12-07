@@ -4456,6 +4456,24 @@ pub trait StaticTarget {
     ) -> String {
         self.receiving_call(statement, failed)
     }
+    /// The host call `callee(args…)`, none of whose arguments can fail, given as
+    /// the finished `statement` and as the parts it was made of, `arg_types` the
+    /// declared type of each argument.
+    ///
+    /// The default is `statement` as it is, which is right where each argument is
+    /// one parameter of the host's method. C11 lends a byte string as two, its
+    /// pointer and its length (`crate::forge::native_action`'s `params_for`),
+    /// so a call that hands one holds each argument in a local first, a byte
+    /// string as its view, and hands the method the view's two parts.
+    fn host_call(
+        &self,
+        statement: &str,
+        _callee: &str,
+        _args: &[String],
+        _arg_types: &[EntryType],
+    ) -> String {
+        statement.to_string()
+    }
     /// A condition that can fail: its value, or `false` once `failed` has run
     /// and then `flag` (§scxml-5.9.1: a condition that cannot be evaluated is
     /// false, and `error.execution` says why). `flag` is
@@ -25614,30 +25632,30 @@ impl StaticTarget for CTarget {
         arg_types: &[EntryType],
         failed: &str,
     ) -> String {
-        // An argument that may be absent is held in the struct `sce/forge/optional.h`
-        // declares for its element (docs/adr/0055, step 10), the type the host's
-        // member takes it in.
-        let locals: String = args
-            .iter()
-            .zip(arg_types)
-            .enumerate()
-            .map(|(i, (arg, ty))| {
-                let held = match ty {
-                    EntryType::Scalar(scalar) => {
-                        crate::forge::generator::c_type(scalar).to_string()
-                    }
-                    EntryType::Optional { .. } => {
-                        crate::forge::generator::host_param_type(Language::C11, ty)
-                    }
-                };
-                format!("{held} sce_arg{i} = {arg}; ")
-            })
-            .collect();
-        let names: String = (0..args.len()).map(|i| format!(", sce_arg{i}")).collect();
+        let (locals, names) = c11_host_call_arguments(args, arg_types);
         format!(
             "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; {locals}\
              if (sce_failure_.failed) {{ {failed} return; }} {callee}(sm->actions.user_data{names}); }}"
         )
+    }
+    // A call that hands a byte string holds its arguments first, as a call whose
+    // arguments can fail does, and hands the member the view's pointer and length
+    // ([`c11_host_call_arguments`]); any other call is the statement as it is.
+    fn host_call(
+        &self,
+        statement: &str,
+        callee: &str,
+        args: &[String],
+        arg_types: &[EntryType],
+    ) -> String {
+        if !arg_types
+            .iter()
+            .any(|ty| matches!(ty, EntryType::Scalar(SceType::Bytes)))
+        {
+            return statement.to_string();
+        }
+        let (locals, names) = c11_host_call_arguments(args, arg_types);
+        format!("{{ {locals}{callee}(sm->actions.user_data{names}); }}")
     }
     // The head of the `if`: the verdict is `false` when the condition failed,
     // and its local is the walk's own, never declared twice in one scope.
@@ -26584,6 +26602,39 @@ pub(crate) fn c11_optional_record_declaration(name: &str, present: &str) -> Stri
 /// a host's reader name it by.
 pub(crate) fn c11_optional_type(present: &str) -> Option<String> {
     c11_optional_elem(present).map(|name| format!("sce_optional_{name}_t"))
+}
+
+/// The locals a C11 host call holds its arguments in, in the document's order, and
+/// the arguments it hands the host's member after its `user_data`, each with the
+/// comma before it. Each argument is held in the type the member declares it in:
+/// one that may be absent in the struct `sce/forge/optional.h` declares for its
+/// element (docs/adr/0055, step 10), and a byte string in the view of it
+/// (`sce_forge_bytes_view_t`, [`crate::forge::expr::transpile_host_argument`]),
+/// handed as the view's pointer and length, the two parameters the member declares
+/// for it (`crate::forge::native_action`'s `params_for`). A local holds each
+/// argument once, so an argument is computed once however many parameters it is.
+fn c11_host_call_arguments(args: &[String], arg_types: &[EntryType]) -> (String, String) {
+    let mut locals = String::new();
+    let mut handed = String::new();
+    for (i, (arg, ty)) in args.iter().zip(arg_types).enumerate() {
+        let local = format!("sce_arg{i}");
+        let held = match ty {
+            EntryType::Scalar(SceType::Bytes) => {
+                handed.push_str(&format!(", {local}.data, {local}.len"));
+                "sce_forge_bytes_view_t".to_string()
+            }
+            EntryType::Scalar(scalar) => {
+                handed.push_str(&format!(", {local}"));
+                crate::forge::generator::c_type(scalar).to_string()
+            }
+            EntryType::Optional { .. } => {
+                handed.push_str(&format!(", {local}"));
+                crate::forge::generator::host_param_type(Language::C11, ty)
+            }
+        };
+        locals.push_str(&format!("{held} {local} = {arg}; "));
+    }
+    (locals, handed)
 }
 
 /// The declaration a C11 unit that holds the optional text or byte string `elem`,
@@ -28303,8 +28354,9 @@ pub(crate) fn lower_static_argument(
     arg: &crate::model::Param,
     lang: Language,
     proven: &Facts,
+    enums: &BTreeMap<String, EnumModel>,
 ) -> Option<StaticArgument> {
-    lower_static_argument_into(scope, event, arg, lang, proven, None)
+    lower_static_argument_into(scope, event, arg, lang, proven, enums, None)
 }
 
 /// [`lower_static_argument`] for an argument a parameter of a declared type
@@ -28320,19 +28372,23 @@ pub(crate) fn lower_static_argument_as(
     arg: &crate::model::Param,
     lang: Language,
     proven: &Facts,
+    enums: &BTreeMap<String, EnumModel>,
     into: &crate::forge::value_type::ValueType,
 ) -> Option<StaticArgument> {
-    lower_static_argument_into(scope, event, arg, lang, proven, Some(into))
+    lower_static_argument_into(scope, event, arg, lang, proven, enums, Some(into))
 }
 
 /// [`lower_static_argument`], into `into` when it is given, and otherwise
-/// into the type the argument is.
+/// into the type the argument is. `enums` are the enums the document holds
+/// ([`crate::model::SCXMLModel::held_enums`]), which a field of the payload is
+/// read by where a target reads it by a read of its own.
 fn lower_static_argument_into(
     scope: &StaticScope,
     event: Option<(&str, &EntrySchema)>,
     arg: &crate::model::Param,
     lang: Language,
     proven: &Facts,
+    enums: &BTreeMap<String, EnumModel>,
     into: Option<&crate::forge::value_type::ValueType>,
 ) -> Option<StaticArgument> {
     let target = target_for(lang)?;
@@ -28340,7 +28396,21 @@ fn lower_static_argument_into(
     let ctx = scope.ctx(&paths, &[]).proving(proven.clone());
     let names = names(scope, target);
     let accessor = event.map(|(event, _)| target.payload_accessor(event));
-    let renames = renames(&names, accessor.as_deref(), target);
+    // A field of the payload a target reads by a read of its own (C11's byte
+    // string, an array and its length beside it, read as the view of them) is
+    // read so here as every other statement of the document reads it.
+    let payload_reads = match (event, accessor.as_deref()) {
+        (Some((_, schema)), Some(accessor)) => {
+            payload_enum_reads(target, Some(schema), accessor, enums)
+        }
+        _ => Vec::new(),
+    };
+    let mut renames = renames(&names, accessor.as_deref(), target);
+    renames.extend(
+        payload_reads
+            .iter()
+            .map(|(path, read)| (path.as_str(), read.as_str())),
+    );
     let ty = match into {
         Some(into) => into.entry().ok()?.0,
         None => crate::forge::native_action::static_argument_type(&ctx, arg).ok()?,
@@ -28349,7 +28419,9 @@ fn lower_static_argument_into(
         .and_then(|into| crate::forge::seam_call::sequence_argument_bound(&arg.expr, into, &ctx));
     // The argument is lowered into a place of its own type: an optional value is
     // read as it is, and is lifted into nothing; a byte string or a text lent to
-    // a seam is borrowed whole, for the parameter's type to copy.
+    // a seam is borrowed whole, for the parameter's type to copy; and every other
+    // argument is handed to the host by the one rule of a host's argument, which
+    // lends a text and a byte string as the type the method takes them in.
     let lowered = if bound.is_some() {
         crate::forge::expr::transpile_into_copied(
             &arg.expr,
@@ -28359,7 +28431,7 @@ fn lower_static_argument_into(
             InferredType::of_field(&ty),
         )
     } else {
-        transpile_into_receiving(
+        crate::forge::expr::transpile_host_argument(
             &arg.expr,
             target.expr_target(),
             &ctx,
@@ -28380,6 +28452,24 @@ fn lower_static_argument_into(
         can_fail: lowered.can_fail,
         bound,
     })
+}
+
+/// `statement` — a host call none of whose arguments can fail — as `lang`'s
+/// target makes it ([`StaticTarget::host_call`]): the statement as it is, or, on
+/// C11 where an argument is a byte string, the call with its arguments held first
+/// and the byte string handed as its pointer and length. `callee` is the
+/// method's spelling at the receiver, and `args` each argument's lowered text with
+/// the type it is held in, as [`receive_static_statement`] takes them. `None`
+/// for a backend that does not lower the model.
+pub(crate) fn host_call_statement(
+    lang: Language,
+    statement: &str,
+    callee: &str,
+    args: &[(String, EntryType)],
+) -> Option<String> {
+    let target = target_for(lang)?;
+    let (texts, types): (Vec<String>, Vec<EntryType>) = args.iter().cloned().unzip();
+    Some(target.host_call(statement, callee, &texts, &types))
 }
 
 /// `statement` — a host call whose arguments can fail — run where the failure

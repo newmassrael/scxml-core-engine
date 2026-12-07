@@ -45,8 +45,8 @@ mutation_oracles sce-build/src/forge/expr.rs
 
 mutation_case "a literal that lands in a bytes slot stays a string" <<'PY'
 edit("sce-build/src/forge/expr.rs",
-     "    if matches!(position, Position::Owned | Position::Copied) && expected == InferredType::Bytes {\n        land_strings_in_bytes_slot(&mut ast, expr, ctx, target)?;",
-     "    if false && matches!(position, Position::Owned | Position::Copied) && expected == InferredType::Bytes {\n        land_strings_in_bytes_slot(&mut ast, expr, ctx, target)?;")
+     "    if matches!(\n        position,\n        Position::Owned | Position::Copied | Position::HostArgument\n    ) && expected == InferredType::Bytes\n    {\n        land_strings_in_bytes_slot(&mut ast, expr, ctx, target)?;",
+     "    if false && matches!(\n        position,\n        Position::Owned | Position::Copied | Position::HostArgument\n    ) && expected == InferredType::Bytes\n    {\n        land_strings_in_bytes_slot(&mut ast, expr, ctx, target)?;")
 PY
 
 mutation_case "a string that is no literal is let into a bytes slot" <<'PY'

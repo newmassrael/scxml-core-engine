@@ -421,6 +421,12 @@ enum Position {
     /// data model declares of them ([`lower_rust_lent_joins`]), so it needs no
     /// heap; one that joins none is borrowed whole, as [`Self::Copied`] is.
     Lent,
+    /// Handed to a method of the statechart's host, which reads it during the
+    /// call and keeps none of it: a `<sce:action>`'s argument
+    /// ([`transpile_host_argument`]). A Rust text or byte string is borrowed whole,
+    /// as a copied one is; a C11 byte string is its view, as an owned one is
+    /// written from.
+    HostArgument,
 }
 
 fn transpile_at(
@@ -548,6 +554,46 @@ pub fn transpile_into_lent(
     })
 }
 
+/// [`transpile_into_receiving`] for an argument handed to a method of the
+/// statechart's host (a `<sce:action>`'s `<sce:arg>`, [`Position::HostArgument`]):
+/// the one rule by which every argument reaches the type the method declares
+/// for it (`crate::forge::generator::host_param_type`), whatever expression it is
+/// (a variable, a field of a record, a field of the event's payload, the value a
+/// call answers, a literal or a conditional of these). The method reads the
+/// value during the call and keeps none of it, so:
+///
+/// - on Rust a text or a byte string is borrowed whole, the `&str` or `&[u8]`
+///   the parameter is ([`emit_rust_copied`]): the machine's `SceString<N>` and
+///   `SceBytes<N>` are lent, never moved out of the machine, and a value made
+///   where it is read is lent for the statement that calls;
+/// - on C11 a byte string is the `sce_forge_bytes_view_t` of it
+///   ([`emit_c_owned_bytes`]), whose pointer and length are the method's two
+///   parameters (`crate::forge::native_action`'s `params_for`);
+/// - every other target and type lowers as [`transpile_into_receiving`] does:
+///   C++ lends its bounded text and byte string through their conversion to the
+///   `const&` the method takes, and the other targets hold the value in the
+///   type the method takes already.
+pub fn transpile_host_argument(
+    expr: &str,
+    target: ExprTarget,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    expected: InferredType,
+) -> Result<Receiving, Refusal> {
+    lower_at(
+        expr,
+        target,
+        ctx,
+        renames,
+        Expected::Slot(expected),
+        Position::HostArgument,
+    )
+    .map(|lowered| Receiving {
+        text: lowered.text,
+        can_fail: lowered.can_fail,
+    })
+}
+
 /// What [`lower_at`] produced: the code, and whether it can fail.
 struct Lowered {
     text: String,
@@ -594,7 +640,11 @@ fn lower_at(
     resolve_then_rename(&mut ast, ctx, renames, target, &[], expr, position)?;
     judge_value(&mut ast, slot, expr)?;
     land_reals_in_slot(&mut ast, expected);
-    if matches!(position, Position::Owned | Position::Copied) && expected == InferredType::Bytes {
+    if matches!(
+        position,
+        Position::Owned | Position::Copied | Position::HostArgument
+    ) && expected == InferredType::Bytes
+    {
         land_strings_in_bytes_slot(&mut ast, expr, ctx, target)?;
     }
     if matches!(target, ExprTarget::Js) && !ctx.exact_integers {
@@ -651,7 +701,7 @@ fn lower_at(
             emit_rust_returned_str(&ast)?.to_string()
         }
         ExprTarget::Rust
-            if position == Position::Copied
+            if matches!(position, Position::Copied | Position::HostArgument)
                 && matches!(expected, InferredType::Str | InferredType::Bytes) =>
         {
             emit_rust_copied(&ast, expected)?.to_string()
@@ -693,7 +743,10 @@ fn lower_at(
         ExprTarget::Go => emit_go(&ast, expected)?,
         ExprTarget::Swift => swift::emit(&ast, expected)?.to_string(),
         ExprTarget::Python => emit_python(&ast, expected)?.to_string(),
-        ExprTarget::C if position == Position::Owned && expected == InferredType::Bytes => {
+        ExprTarget::C
+            if matches!(position, Position::Owned | Position::HostArgument)
+                && expected == InferredType::Bytes =>
+        {
             emit_c_owned_bytes(&ast)?.to_string()
         }
         ExprTarget::C => emit_c(&ast, expected)?.to_string(),

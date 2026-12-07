@@ -1894,6 +1894,7 @@ fn render_with_options(
         seam_acts,
         sigs: BTreeMap::new(),
         payload_events: BTreeSet::new(),
+        held_enums: model.held_enums(),
     };
     let mut any = !child_hosts.is_empty() || !inputs.is_empty();
     // docs/adr/0170, the amendment of order step 6, item 9: a Rust machine that
@@ -2907,6 +2908,10 @@ struct CallRendering<'r> {
     sigs: BTreeMap<String, Signature>,
     /// The events whose typed payload some call site reads.
     payload_events: BTreeSet<String>,
+    /// The enums the document holds ([`SCXMLModel::held_enums`]), by which a
+    /// `sce-static` argument reads a field of the payload where its target
+    /// reads one by a read of its own.
+    held_enums: BTreeMap<String, crate::forge::model::EnumModel>,
 }
 
 impl CallRendering<'_> {
@@ -2958,6 +2963,7 @@ impl CallRendering<'_> {
                     arg,
                     lang,
                     proven,
+                    &self.held_enums,
                 )
                 .expect("validated: a sce-static argument is typed against this scope");
                 let pname = if arg.name.is_empty() {
@@ -2978,7 +2984,16 @@ impl CallRendering<'_> {
                 .zip(params.iter().map(|(_, ty)| ty.clone()))
                 .collect();
             self.sigs.entry(name.clone()).or_insert(params);
-            let stmt = call(lang, &name, &call_args);
+            let callee = format!("{}{}", receiver(lang), method_name(lang, &name));
+            // Each argument is one parameter of the method on every target but
+            // C11, which hands a byte string as its pointer and its length.
+            let stmt = crate::forge::static_lowering::host_call_statement(
+                lang,
+                &call(lang, &name, &call_args),
+                &callee,
+                &typed_args,
+            )
+            .expect("the backend lowers sce-static: it lowered the arguments");
             // docs/adr/0167, D4: an argument that can fail stops the call before
             // it is made, `error.execution` names it, and the block the call
             // stands in ends (E12 D5).
@@ -2986,7 +3001,7 @@ impl CallRendering<'_> {
                 crate::forge::static_lowering::receive_static_statement(
                     lang,
                     &stmt,
-                    &format!("{}{}", receiver(lang), method_name(lang, &name)),
+                    &callee,
                     &typed_args,
                     &format!("{}{}", self.symbol_prefix, self.machine_name),
                     self.raises_error,
@@ -3101,6 +3116,7 @@ impl CallRendering<'_> {
                 arg,
                 self.lang,
                 proven,
+                &self.held_enums,
                 ty,
             )
             .expect("validated: the argument is held to its parameter's type");
