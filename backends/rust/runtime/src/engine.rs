@@ -206,9 +206,10 @@ pub(crate) const MAX_EXTERNAL_EVENTS_PER_CALL: u32 = 10_000;
 /// via `StatePolicy::Hal = H`) is consulted on every scheduler read — making
 /// synthetic-clock tests viable on host as well as embedded.
 ///
-/// Resolution is milliseconds because the W3C SCXML `<send delay>` grammar
-/// (§scxml-6.2.2 CSS2 duration) is integer ms/s/min/h; sub-ms scheduling
-/// is out of contract.
+/// Resolution is milliseconds: a `<send delay>` is read to its microsecond
+/// (§scxml-6.2.2 CSS2 duration), and the scheduler waits it in whole ticks,
+/// rounded up ([`delay_ticks_ms`]), so a delay is never due before it has
+/// passed.
 pub type SchedTimePoint = u64;
 
 /// §scxml-6.2: pull-style scheduler for `<send delay>` events.

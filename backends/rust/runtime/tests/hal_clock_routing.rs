@@ -37,7 +37,7 @@ static MOCK_TICK_MS: AtomicU64 = AtomicU64::new(0);
 // `MOCK_TICK_MS` is one process-global clock, but cargo runs the `#[test]`
 // functions in this binary on PARALLEL threads. Two tests that drive the
 // clock (`scheduler_consults_hal_under_std`,
-// `scheduler_resolution_is_milliseconds`) therefore race: one test's
+// `a_delay_below_a_tick_is_due_at_the_next_tick`) therefore race: one test's
 // `mock_set_ticks` can interleave between the other's anchor and its
 // `schedule_event`, so `ready_at` is computed against the wrong epoch and a
 // later assertion observes a clock below it. The race only manifests under
@@ -265,14 +265,13 @@ fn scheduler_consults_hal_under_std() {
 }
 
 #[test]
-fn scheduler_resolution_is_milliseconds() {
+fn a_delay_below_a_tick_is_due_at_the_next_tick() {
     // Serialize against the other clock-driving test (see `CLOCK_LOCK`).
     let _clock = lock_clock();
 
-    // Sub-ms Duration must truncate to 0ms — same fire-immediately semantics
-    // as Duration::ZERO. Documents the resolution contract; if a future
-    // refactor introduces sub-ms scheduling support, this test should be
-    // updated alongside the spec change rather than silently rounded.
+    // The scheduler counts whole milliseconds, and a delay is waited in ticks
+    // rounded up: 500us is one tick, never none, so the event is not due at
+    // the tick it was sent in and is due at the next.
     mock_set_ticks(2_000_000);
 
     let mut engine = Engine::<MockPolicy>::new(MockPolicy::new());
@@ -280,9 +279,14 @@ fn scheduler_resolution_is_milliseconds() {
 
     let _ = engine.schedule_event(Ev::Delayed, Duration::from_micros(500), "sid2", "", "");
 
-    // ready_at = 2_000_000 + (500us as ms = 0) = 2_000_000, i.e. now → ready immediately.
+    // ready_at = 2_000_000 + 1 tick = 2_000_001.
+    assert!(
+        !engine.has_ready_events(),
+        "a 500us delay waits one whole tick; it is not due at the tick it was sent in"
+    );
+    mock_set_ticks(2_000_001);
     assert!(
         engine.has_ready_events(),
-        "sub-ms delay truncates to 0ms; event is ready at current Hal tick"
+        "a 500us delay is due at the next tick"
     );
 }
