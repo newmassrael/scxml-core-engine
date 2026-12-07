@@ -48,6 +48,7 @@ use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::model::{CodecModel, ForgeDocument, ForgeKind};
+use crate::forge::size_model::{self, CodecShape, CodecSize, SetShapes, SizeModel};
 use crate::forge::stdlib;
 use crate::DocumentLabel;
 
@@ -93,6 +94,10 @@ pub struct SetCodec<'a> {
     /// Whether the codec is generated with its view (`generate --views`), whose
     /// read reads the view of each codec it holds.
     pub views: bool,
+    /// Why no table states the codec's forms whatever the build's lists, as its
+    /// Rust generation answers it (docs/adr/0180, D1), which the size model
+    /// reads (docs/adr/0203); `None` where one does.
+    pub table_refused: Option<&'a str>,
 }
 
 /// The sites of a generated set that read each of its codecs' bodies, by the
@@ -113,6 +118,9 @@ pub struct BodyReadSites {
     /// The codecs of the set each import alias of a codec of the set names, by
     /// the alias: one, unless two imports give one alias to two codecs.
     aliases: BTreeMap<String, BTreeSet<String>>,
+    /// What the size model reads of each codec of the set, by its name
+    /// (docs/adr/0203).
+    shapes: BTreeMap<String, CodecShape>,
 }
 
 impl BodyReadSites {
@@ -151,13 +159,66 @@ impl BodyReadSites {
         self.build_lists(names, core::iter::empty::<&str>())
     }
 
+    /// [`Self::build_lists`], each cold codec priced in each of its forms by
+    /// `model` in place of the stated one ([`SizeModel::THIRTY_TWO_BIT`]): a build
+    /// whose size ledger refits the model hands its own (docs/adr/0203).
+    pub fn build_lists_sized<I, J>(
+        &self,
+        hot: I,
+        printed: J,
+        model: &SizeModel,
+    ) -> Result<HotCodecs, ForgeError>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+        J: IntoIterator,
+        J::Item: AsRef<str>,
+    {
+        let mut lists = self.build_lists(hot, printed)?;
+        lists.sized = self.sized(&lists.bodies, &lists.printed, model);
+        Ok(lists)
+    }
+
+    /// The size model's answer for each codec of the set off the hot path
+    /// `bodies` that the build does not keep printed (`printed`), under
+    /// `model` (docs/adr/0203).
+    fn sized(
+        &self,
+        bodies: &BTreeSet<String>,
+        printed: &BTreeSet<String>,
+        model: &SizeModel,
+    ) -> BTreeMap<String, CodecSize> {
+        let cold: BTreeSet<String> = self
+            .codecs
+            .iter()
+            .filter(|codec| !bodies.contains(*codec) && !printed.contains(*codec))
+            .cloned()
+            .collect();
+        let held: BTreeMap<String, BTreeSet<String>> = self
+            .children
+            .iter()
+            .map(|(holder, held)| (holder.clone(), held.keys().cloned().collect()))
+            .collect();
+        size_model::choose(
+            &SetShapes {
+                shapes: &self.shapes,
+                held: &held,
+                cold: &cold,
+                kept_printed: printed,
+            },
+            model,
+        )
+    }
+
     /// The build's two lists of the set's codecs (docs/adr/0180, D1): its hot
     /// roots `hot`, as [`Self::hot_codecs`] reads them, and the codecs
     /// `printed` it keeps printed off its hot path, checked against the set as
     /// the hot roots are, each refusal naming the list the name was given in
     /// ([`BuildCodecList`]). Every other codec of the set is a table where its
     /// forms allow ([`HotCodecs::is_table`]). A list of hot roots that names no
-    /// codec is a declaration too: no read of the set is hot.
+    /// codec is a declaration too: no read of the set is hot. Each such codec is
+    /// priced in each of its forms by the stated size model
+    /// ([`HotCodecs::size_of`], docs/adr/0203).
     pub fn build_lists<I, J>(&self, hot: I, printed: J) -> Result<HotCodecs, ForgeError>
     where
         I: IntoIterator,
@@ -193,11 +254,13 @@ impl BodyReadSites {
                 *hot = hot.and(*reads);
             }
         }
+        let sized = self.sized(&bodies, &kept_printed, &SizeModel::default());
         Ok(HotCodecs {
             named,
             bodies,
             sites,
             printed: kept_printed,
+            sized,
         })
     }
 
@@ -252,6 +315,16 @@ impl BodyReadSites {
     /// the body makes, so a hot body makes it no hot site (docs/adr/0140).
     pub fn count(set: &[SetCodec<'_>]) -> Self {
         let codecs: BTreeSet<String> = set.iter().map(|member| member.codec.name.clone()).collect();
+        // docs/adr/0203: what the size model reads of each codec.
+        let shapes: BTreeMap<String, CodecShape> = set
+            .iter()
+            .map(|member| {
+                (
+                    member.codec.name.clone(),
+                    CodecShape::of(member.codec, member.views, member.table_refused),
+                )
+            })
+            .collect();
         let own_view: BTreeMap<&str, bool> = set
             .iter()
             .map(|member| (member.codec.name.as_str(), member.codec.has_own_view()))
@@ -323,6 +396,7 @@ impl BodyReadSites {
             children,
             codecs,
             aliases,
+            shapes,
         }
     }
 
@@ -343,6 +417,9 @@ impl BodyReadSites {
         struct ReadCodec {
             identity: String,
             codec: CodecModel,
+            /// Why no table states the codec, as its Rust generation answers
+            /// it (docs/adr/0203).
+            table_refused: Option<String>,
             /// Each codec import's alias and the identity of the document it
             /// names.
             imports: Vec<(String, String)>,
@@ -382,6 +459,7 @@ impl BodyReadSites {
             read.push(ReadCodec {
                 identity,
                 codec,
+                table_refused: table_refused(&path, include_dirs),
                 imports,
             });
         }
@@ -409,9 +487,27 @@ impl BodyReadSites {
                 codec: &r.codec,
                 imports,
                 views: views(&r.identity),
+                table_refused: r.table_refused.as_deref(),
             })
             .collect();
         Self::count(&set)
+    }
+}
+
+/// Why no table states the codec of the document at `path`, as its Rust
+/// generation answers it (docs/adr/0180, D1), each codec it holds counted as
+/// one a table states: what the size model reads of it (docs/adr/0203). A
+/// document whose codec is not read whole is one no table states, so the model
+/// counts no table of it.
+fn table_refused(path: &Path, include_dirs: &[PathBuf]) -> Option<String> {
+    let options = crate::ForgeCompileOptions {
+        include_dirs: include_dirs.to_vec(),
+        ..crate::ForgeCompileOptions::default()
+    };
+    match crate::codec_table_refused_file(path, include_dirs, &options) {
+        Ok(Some(refused)) => refused,
+        Ok(None) => Some("its document is no codec".to_string()),
+        Err(refused) => Some(format!("its document is refused: {refused}")),
     }
 }
 
@@ -433,6 +529,9 @@ pub struct HotCodecs {
     /// The codecs the build keeps printed off its hot path (`--printed`,
     /// docs/adr/0180, D1), by their documents' stems.
     printed: BTreeSet<String>,
+    /// The size model's answer for each codec off the hot path the build does
+    /// not keep printed (docs/adr/0203), by its name.
+    sized: BTreeMap<String, CodecSize>,
 }
 
 /// Which of a build's lists of the set's codecs a name is given in
@@ -497,6 +596,29 @@ impl HotCodecs {
     pub fn is_table(&self, codec: &str) -> bool {
         !self.is_hot(codec) && !self.printed(codec)
     }
+
+    /// The size model's answer for the codec `codec` (docs/adr/0203): each of
+    /// its types' bytes as a table and printed, and the form a build that
+    /// generates the smaller one ([`ColdCodecs::Smaller`]) gives it. `None`
+    /// for a codec read on the hot path or kept printed, whose form is the
+    /// build's declaration, and for a name that is no codec of the set.
+    pub fn size_of(&self, codec: &str) -> Option<&CodecSize> {
+        self.sized.get(codec)
+    }
+
+    /// The size model's answer for every codec off the hot path the build does
+    /// not keep printed, by name: what a build hands its size ledger, which
+    /// reads each beside what its image holds of the codec (docs/adr/0203).
+    pub fn sizes(&self) -> impl Iterator<Item = &CodecSize> + '_ {
+        self.sized.values()
+    }
+
+    /// Whether the size model prints the codec `codec`, which a table would
+    /// otherwise state (docs/adr/0203): a build that generates the smaller form
+    /// of each cold codec prints it.
+    pub fn model_prints(&self, codec: &str) -> bool {
+        self.sized.get(codec).is_some_and(|size| !size.table)
+    }
 }
 
 /// How the generation of one codec prints the functions that read its body
@@ -535,6 +657,12 @@ pub struct BodyReadForms {
     /// hot closure's, a codec the build keeps printed among them. Never set
     /// with [`Self::hot`].
     pub cold_fields: bool,
+    /// Whether the size model prices the codec's tables above its printed
+    /// bodies, or its set's tables below the walker ([`HotCodecs::model_prints`],
+    /// docs/adr/0203): a build that generates the smaller form of each cold
+    /// codec ([`ColdCodecs::Smaller`]) prints it, and it still states its
+    /// layout, so a table that holds it reads it as a row.
+    pub model_printed: bool,
     /// Whether every entry point is asked inlined (`--inline-decode`,
     /// [`InlineDecode::Every`]).
     pub every: bool,
@@ -547,14 +675,21 @@ pub struct BodyReadForms {
 
 impl BodyReadForms {
     /// The forms of a body a build that names its hot roots generates its cold
-    /// codecs by `cold` (docs/adr/0180, D1): a codec that would be a table is
-    /// one, and a codec states its layout, only where the build asks for
-    /// tables. A printed body's fields are read out of line either way
+    /// codecs by `cold` (docs/adr/0180, D1; docs/adr/0203): a codec that would
+    /// be a table is one where the build asks for tables, or for the smaller
+    /// form and the size model does not print it ([`Self::model_printed`]),
+    /// and a codec states its layout wherever the build makes tables at all. A
+    /// printed body's fields are read out of line either way
     /// ([`Self::cold_fields`]).
     pub fn with_cold_codecs(self, cold: ColdCodecs) -> Self {
+        let table = match cold {
+            ColdCodecs::Tables => self.table,
+            ColdCodecs::Smaller => self.table && !self.model_printed,
+            ColdCodecs::Printed => false,
+        };
         Self {
-            table: self.table && cold == ColdCodecs::Tables,
-            layouts: self.layouts && cold == ColdCodecs::Tables,
+            table,
+            layouts: self.layouts && cold != ColdCodecs::Printed,
             ..self
         }
     }
@@ -575,6 +710,13 @@ pub enum ColdCodecs {
     /// build the tables are measured against, whose public declarations are
     /// the same text.
     Printed,
+    /// Each such codec is in the smaller of its two forms by the size model
+    /// (docs/adr/0203): a table where, in every type it has, its table is
+    /// smaller than its printed body and the set's tables save more than the
+    /// walker costs, and printed otherwise, its unit saying the model's
+    /// figures. Every such codec still states its layout, so the public
+    /// declarations are the same text as in the other two builds.
+    Smaller,
 }
 
 /// Which body reads a build asks inlined (docs/adr/0136 section 4,
@@ -612,11 +754,13 @@ impl InlineDecode {
 
     /// Whether a build of this `InlineDecode` whose cold codecs are `cold`
     /// states the layouts of its codecs (docs/adr/0180, D1, D3): it names its
-    /// hot roots and generates the tables of its cold codecs, so each codec it
-    /// does not keep printed states its layout ([`BodyReadForms::layouts`]),
-    /// and the profiles that hold them state themselves.
+    /// hot roots and makes tables of its cold codecs, every one
+    /// ([`ColdCodecs::Tables`]) or those the size model finds the smaller
+    /// ([`ColdCodecs::Smaller`], docs/adr/0203), so each codec it does not
+    /// keep printed states its layout ([`BodyReadForms::layouts`]), and the
+    /// profiles that hold them state themselves.
     pub fn states_layouts(&self, cold: ColdCodecs) -> bool {
-        matches!(self, Self::Codecs(_)) && cold == ColdCodecs::Tables
+        matches!(self, Self::Codecs(_)) && cold != ColdCodecs::Printed
     }
 
     /// How the generation of the codec `codec` prints the functions that read
@@ -639,6 +783,7 @@ impl InlineDecode {
                 table: hot.is_table(codec),
                 layouts: !hot.printed(codec),
                 cold_fields: !hot.is_hot(codec),
+                model_printed: hot.model_prints(codec),
                 every: false,
                 entry: all.but(hot.sites_of(codec)),
             },

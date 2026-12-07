@@ -4232,6 +4232,22 @@ pub fn codec_lent_holds_file(
     })
 }
 
+/// Why no table states the Rust value of the codec at `path` whatever its
+/// build's lists (docs/adr/0180, D1), each codec it holds counted as one a
+/// table states: `Some(None)` where a table states it. Read as
+/// `compile_forge_file` reads it, its imports resolved, which is what the
+/// generator answers from; what the size model of a set reads of each codec
+/// (docs/adr/0203). `None` for a document that is not a codec.
+pub fn codec_table_refused_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+) -> Result<Option<Option<String>>, forge::error::Located<forge::error::ForgeError>> {
+    read_codec_file(path, include_dirs, options, |model, imports, _| {
+        forge::generator::rust_codec_table_refused(&model, imports)
+    })
+}
+
 /// Whether the C++ tree prints the codec at `path` from its encode plan
 /// (docs/adr/0081 step 4): its value presents its elements through accessors
 /// and is made by its constructor. Read as `compile_forge_file` reads it, its
@@ -5667,8 +5683,9 @@ pub struct ForgeCompileOptions {
     /// Rust only: how a set whose build names its hot roots
     /// ([`Self::inline_decode`]) generates the codecs outside their closure
     /// that it does not keep printed (docs/adr/0180, D1): as tables of their
-    /// values' layouts (the default), or printed, as what the tables are
-    /// measured against. The two lists themselves, the hot roots and the codecs
+    /// values' layouts (the default), printed, as what the tables are
+    /// measured against, or each in the smaller of the two by the size model
+    /// (docs/adr/0203). The two lists themselves, the hot roots and the codecs
     /// kept printed, are [`forge::body_reads::HotCodecs`], handed in
     /// [`Self::inline_decode`]. Like
     /// [`Self::body_reads`] it is a property of a SET, and every document of

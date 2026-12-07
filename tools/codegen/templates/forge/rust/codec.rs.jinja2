@@ -477,6 +477,12 @@ impl{{ struct_lifetime }} Default for {{ struct_name }}{{ struct_lifetime }} {
 // {{ table_printed }}, so every build reads and writes it by its printed body.
 
 {% endif %}
+{# docs/adr/0203: in a build that generates the smaller form of each cold codec,
+   what the size model priced each of the codec's types at and the form it took. #}
+{% if size_model is defined %}
+// `{{ struct_name }}` by the size model (docs/adr/0203): {{ size_model }}.
+
+{% endif %}
 {# The rule of each chain the codec holds: a marker type whose constants and functions say
    how the chain ends and how each entry is read, carried and asked its kinds, so the
    runtime's read of the chain calls each by name (docs/adr/0136). #}

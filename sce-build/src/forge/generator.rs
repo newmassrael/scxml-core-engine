@@ -12546,6 +12546,18 @@ pub(crate) fn rust_codec_laid_out(
         && rust_table::lower(m, imports).is_ok()
 }
 
+/// Why no table states the Rust value of the codec `m`, whose imports are
+/// `imports`, whatever its build's lists (docs/adr/0180, D1), each codec it
+/// holds counted as one a table states; `None` where one does. What the size
+/// model of a set reads of each codec before it prices its table
+/// (docs/adr/0203), the reason the codec's unit gives where it is printed.
+pub(crate) fn rust_codec_table_refused(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    rust_table::why_not_a_table(m, imports).map(|why| why.0)
+}
+
 /// The places of a table's rows as the layout macro of the Rust template names
 /// them: each field's name and the type of its place (docs/adr/0180, D3).
 fn table_places(layout: &rust_table::Layout) -> Vec<serde_json::Value> {
@@ -19649,6 +19661,20 @@ fn render_codec(
         );
         if let Some(why) = shape_refused {
             ctx.insert("table_printed".into(), why.0.into());
+        }
+        // docs/adr/0203: a build that generates the smaller form of each cold
+        // codec says in the codec's unit what its size model priced each form
+        // at and which it took, which the size ledger reads beside what the
+        // image holds of the codec.
+        let sized = match (options.cold_codecs, &options.inline_decode) {
+            (
+                crate::forge::body_reads::ColdCodecs::Smaller,
+                crate::forge::body_reads::InlineDecode::Codecs(hot),
+            ) => hot.size_of(&m.name),
+            _ => None,
+        };
+        if let Some(size) = sized {
+            ctx.insert("size_model".into(), size.to_string().into());
         }
         // docs/adr/0180, D2: a read asks of the profile what `{Codec}From<'f>`
         // asks, and a write what `{Codec}Write` asks. What a table asks besides
