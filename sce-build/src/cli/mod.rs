@@ -4401,7 +4401,8 @@ enum Commands {
     /// 1 with `formal/declaration` (the manifest is not as the tree is),
     /// `formal/verdict` (a run answered otherwise than declared),
     /// `formal/proof-unsound` (a proof takes a formula on trust) or
-    /// `formal/proof-incomplete` (an obligation is not proved), 15 with
+    /// `formal/proof-incomplete` (an obligation is not proved),
+    /// 7 with `formal/no-translation` (a document has no model), 15 with
     /// `formal/tool-unavailable` (a pinned tool or its runtime is missing, or
     /// is not the one pinned) or `formal/tool-out-of-memory` (a tool ran out
     /// of the memory the judge gave it, `--memory`). A judge never fetches a
@@ -18054,6 +18055,44 @@ enum FormalCommand {
         #[arg(long, default_value = crate::formal::isolation::DEFAULT_SEAMS)]
         seams: String,
     },
+    /// List the obligations the generator derives of each document, at the
+    /// limits given (docs/adr/0169, D5, and its amendment of 2026-12-07).
+    ///
+    /// Of a statechart, every candidate invariant of its flat module in the
+    /// initial states and in each action of its `Next` (docs/adr/0156, D4 and
+    /// D9), each by its name, `<kind>:<document>:<node>:<invariant>:<case>`,
+    /// stable while the document keeps the node, its statement, the dischargers
+    /// that take it, the inputs it reads by their digests and its key, the
+    /// digest of everything its discharge is a function of. A document of
+    /// another kind is listed with its source hash, and derives none yet; the
+    /// kinds of obligation not derived yet are listed apart. A person reads one
+    /// line per obligation; with `--error-format=json` the manifest is one line
+    /// of JSON (`schemas/sce-obligations.v1.schema.json`), a build output never
+    /// committed. A document with no model is `formal/no-translation` (exit
+    /// 7), and one its parser refuses leaves with its own diagnostic. No tool
+    /// is run.
+    Obligations {
+        /// The documents, each by its path.
+        #[arg(required = true)]
+        documents: Vec<PathBuf>,
+        /// An event that may come from outside, one flag per event, as
+        /// `sce-codegen model --outside` takes it.
+        #[arg(long)]
+        outside: Vec<String>,
+        /// The variant these features denote, as `sce-codegen model
+        /// --features` takes them: comma-separated, `--features` alone for
+        /// the variant with no feature on.
+        #[arg(long, value_delimiter = ',', num_args = 0.., value_name = "FEATURE")]
+        features: Option<Vec<String>>,
+        /// The slots the flat module holds the external queue in, as
+        /// `sce-codegen model --queue-slots` takes them.
+        #[arg(long, value_name = "SLOTS")]
+        queue_slots: Option<usize>,
+        /// The slots the flat module holds the delayed sends in, as
+        /// `sce-codegen model --delayed-slots` takes them.
+        #[arg(long, value_name = "SLOTS")]
+        delayed_slots: Option<usize>,
+    },
     /// Print the tools the judges run, as `sce-build/src/formal/toolchain.json`
     /// pins them (`schemas/sce-formal-toolchain.v1.schema.json`).
     Toolchain,
@@ -18549,6 +18588,42 @@ fn cmd_formal(judge: FormalCommand) {
                 Err(isolation::Failure::Unreadable(detail)) => cli_exit(CliError::Usage {
                     detail: format!("formal isolation: the range could not be read: {detail}"),
                 }),
+            }
+        }
+        FormalCommand::Obligations {
+            documents,
+            outside,
+            features,
+            queue_slots,
+            delayed_slots,
+        } => {
+            use crate::formal::{obligations, properties::Unread};
+            let features = selected_features(features);
+            let limits = obligations::Limits {
+                outside: &outside,
+                features: features.as_deref(),
+                slots: crate::formal::document_model::Slots {
+                    events: queue_slots,
+                    delayed: delayed_slots,
+                },
+            };
+            let manifest = match obligations::derive(&documents, limits) {
+                Ok(manifest) => manifest,
+                Err(Unread::Document(refused)) => {
+                    current_error_format().emit_and_exit(&*refused, "")
+                }
+                Err(Unread::Formal(err)) => leave(err),
+            };
+            match current_error_format() {
+                ErrorFormat::Human => {
+                    for line in obligations::listing(&manifest) {
+                        out_line(&line);
+                    }
+                }
+                ErrorFormat::Json => out_line(
+                    &serde_json::to_string(&manifest)
+                        .expect("an obligation manifest is JSON: texts, numbers and lists"),
+                ),
             }
         }
         FormalCommand::Toolchain => out_line(toolchain::TOOLCHAIN_JSON.trim_end()),

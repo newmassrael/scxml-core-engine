@@ -1,0 +1,690 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The obligation manifest of docs/adr/0169, D5: what a set of documents must
+//! be shown to hold at a build's limits, one record per obligation, derived by
+//! the generator with no input from the author, which `sce-codegen formal
+//! obligations` writes.
+//!
+//! An obligation is listed as a prover lists its goals (TLAPS's obligations,
+//! Why3's goals): by a **name** a person and a cross-reference use, stable while
+//! the document keeps the node it is of; by a **statement** in one canonical
+//! form; by the **dischargers** that may take it, in the order they are tried;
+//! by the **inputs** it reads, each by its digest; and by a **key**, the digest
+//! of every input its discharge is a function of, by which the discharge cache
+//! (docs/adr/0169, D6; [`super::discharge`]) would find its record. The name is
+//! for people, the key for the cache, as a build system has a target's label
+//! and an action's digest.
+//!
+//! The kind derived is a statechart's inductive obligations (docs/adr/0169, D2,
+//! "the generic obligations are inductive"; docs/adr/0156, D4 and D9): for each
+//! candidate invariant of the document's flat module, that every initial state
+//! satisfies it (`Init => C`), and that one step of each action of `Next`
+//! from a state that satisfies every candidate ends in one that satisfies it
+//! (`AnyState /\ Inv /\ A => C'`). Apalache checks each in one step, and
+//! TLC's exploration within the bounds takes one the one-step check refutes
+//! on an unreachable state. The kinds of D2, D3 and D10 the generator does not
+//! derive yet are listed apart, each with the step of docs/adr/0169's order of
+//! work that derives it, so a manifest never reads as complete when it is not.
+//! A document of another kind than a statechart derives none of them yet, and
+//! is listed with its source hash.
+//!
+//! The manifest is a build output, never committed (docs/adr/0097): the judge
+//! and the editor compute it. Its wire form is
+//! `schemas/sce-obligations.v1.schema.json`.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use super::discharge::{sha256_hex, KeyInputs};
+use super::document_flat::capacity_constants;
+use super::document_model::{self, Options, Slots, SEMANTICS_MODULES};
+use super::properties::Unread;
+use super::theorems::Action;
+use super::toolchain;
+use super::FormalError;
+use crate::forge::drift::{ClosureOptions, DriftHeader, InputClosure};
+use crate::manifest::DocumentKind;
+
+/// The surface's stability (`SCE_WIRE_CONTRACTS.md`), which the header of
+/// `schemas/sce-obligations.v1.schema.json` repeats.
+pub const OBLIGATIONS_SCHEMA_STATUS: &str = "pre-release";
+
+/// What a manifest names itself.
+pub const MANIFEST: &str = "sce-obligations";
+
+/// The version of the manifest's format this generator writes.
+pub const VERSION: u32 = 1;
+
+/// The kind of a statechart's inductive obligations.
+pub const INDUCTIVE: &str = "inductive";
+
+/// The node an obligation of the whole machine is of: the document's root.
+pub const ROOT_NODE: &str = "/scxml";
+
+/// What an obligation that every initial state satisfies a candidate is
+/// named by, in place of an action of `Next`, whose names are capitalised.
+pub const INITIAL: &str = "initial";
+
+/// The dischargers of an inductive obligation, in the order they are tried:
+/// Apalache's one-step check, and TLC's exploration within the bounds where
+/// that check refutes it on a state no run reaches (docs/adr/0169, D2).
+pub const INDUCTIVE_DISCHARGERS: &[&str] = &["apalache", "tlc"];
+
+/// The kinds of obligation docs/adr/0169 names that this generator does not
+/// derive yet, each with the decision that names it and the step of its order
+/// of work that derives it.
+pub const UNDERIVED: [(&str, &str, &str); 7] = [
+    (
+        "well-formed",
+        "ADR 0169 D2.1",
+        "refused by the generator as it reads a document, not listed until order step 4 counts it",
+    ),
+    (
+        "total",
+        "ADR 0169 D2.2",
+        "held by the interval analysis and by TLC on every state it explores, not listed until order step 4 counts it",
+    ),
+    (
+        "ends",
+        "ADR 0169 D2.3",
+        "derived by order steps 1 and 14: a loop's bound and a macrostep's end",
+    ),
+    (
+        "bounded",
+        "ADR 0169 D2.4",
+        "derived by order steps 1 and 14: a parameter's bound and a machine's state",
+    ),
+    (
+        "within-budget",
+        "ADR 0169 D2.5",
+        "derived by order steps 1 and 15: the cost term of a call and of a macrostep",
+    ),
+    (
+        "property",
+        "ADR 0169 D3",
+        "derived by order step 9: the property a construct requires",
+    ),
+    (
+        "seam-contract",
+        "ADR 0169 D10",
+        "derived by order step 10: a seam's result a choice over its contract",
+    ),
+];
+
+/// The limits a set of documents' obligations are derived at, as a build
+/// gives them: the events the environment may give beside those a document
+/// writes, the variant the features select, and the slots each queue is held
+/// in (`sce-codegen model`'s options of the same names).
+#[derive(Debug, Clone, Copy)]
+pub struct Limits<'a> {
+    pub outside: &'a [String],
+    pub features: Option<&'a [String]>,
+    pub slots: Slots,
+}
+
+/// The obligation manifest of a set of documents.
+#[derive(Debug, Clone, Serialize)]
+pub struct Manifest {
+    pub manifest: &'static str,
+    pub v: u32,
+    /// The digest of the sources of the generator that derived it.
+    pub generator: &'static str,
+    pub limits: LimitsRecord,
+    pub documents: Vec<Document>,
+    pub obligations: Vec<Obligation>,
+    pub underived: Vec<Underived>,
+}
+
+/// The limits as the manifest records them: a key moves with each.
+#[derive(Debug, Clone, Serialize)]
+pub struct LimitsRecord {
+    pub outside: Vec<String>,
+    /// `null` where no variant was selected.
+    pub features: Option<Vec<String>>,
+    /// `null` where the queue is held in as many slots as its capacity.
+    pub queue_slots: Option<usize>,
+    pub delayed_slots: Option<usize>,
+}
+
+/// One document of the set, by the path it was given as.
+#[derive(Debug, Clone, Serialize)]
+pub struct Document {
+    pub document: String,
+    /// The `sce:kind` it was read as.
+    pub kind: &'static str,
+    /// The digest of its input closure (docs/adr/0094).
+    pub source_hash: String,
+    /// The model its obligations are stated of, where it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelRecord>,
+}
+
+/// The flat module a statechart's inductive obligations are stated of.
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelRecord {
+    pub module: String,
+    pub flat_module: String,
+    pub flat_sha256: String,
+    pub assumptions_sha256: String,
+    /// The digest of the semantics the module extends, every module of
+    /// [`SEMANTICS_MODULES`] by its name and its text.
+    pub semantics_sha256: String,
+    /// The operator a step starts from, which gives every variable a value of
+    /// its type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub types: Option<String>,
+    /// The conjuncts of `Inv`, which a step's statement assumes: every
+    /// candidate invariant.
+    pub invariant: Vec<String>,
+    /// The actions of `Next`, with the sets their parameters range over.
+    pub actions: Vec<Action>,
+}
+
+/// One obligation.
+#[derive(Debug, Clone, Serialize)]
+pub struct Obligation {
+    /// `<kind>:<document>:<node>:<invariant>:<case>`, the case `initial` or
+    /// an action of `Next`.
+    pub name: String,
+    pub kind: &'static str,
+    pub document: String,
+    pub node: &'static str,
+    pub statement: String,
+    pub dischargers: &'static [&'static str],
+    pub inputs: Inputs,
+    /// The digest of everything its discharge is a function of.
+    pub key: String,
+}
+
+/// What an obligation reads, each by its digest.
+#[derive(Debug, Clone, Serialize)]
+pub struct Inputs {
+    /// The document's source hash.
+    pub document: String,
+    /// The flat module's text.
+    pub model: String,
+    /// The text of the module of its assumptions.
+    pub assumptions: String,
+    /// The semantics the module extends.
+    pub semantics: String,
+}
+
+/// A kind of obligation the generator does not derive yet.
+#[derive(Debug, Clone, Serialize)]
+pub struct Underived {
+    pub kind: &'static str,
+    pub decision: &'static str,
+    pub why: &'static str,
+}
+
+/// The obligations of `documents` at `limits`, in the order the documents are
+/// given; or the parser's refusal of a document, a document with no model
+/// (`formal/no-translation`), or one that cannot be read
+/// (`formal/declaration`).
+pub fn derive(documents: &[PathBuf], limits: Limits<'_>) -> Result<Manifest, Unread> {
+    let semantics = semantics_digest();
+    let pins = toolchain::pinned();
+    let tools = [
+        ("apalache", pins.apalache.sha256.as_str()),
+        ("tlc", pins.tlc.sha256.as_str()),
+        ("java", pins.java.sha256.as_str()),
+    ];
+    let limits_record = LimitsRecord {
+        outside: limits.outside.to_vec(),
+        features: limits.features.map(<[String]>::to_vec),
+        queue_slots: limits.slots.events,
+        delayed_slots: limits.slots.delayed,
+    };
+    let limits_text = serde_json::to_string(&limits_record)
+        .expect("the limits of a manifest are JSON: texts and numbers");
+    let mut manifest = Manifest {
+        manifest: MANIFEST,
+        v: VERSION,
+        generator: crate::GENERATOR_SOURCE_DIGEST,
+        limits: limits_record,
+        documents: Vec::new(),
+        obligations: Vec::new(),
+        underived: UNDERIVED
+            .iter()
+            .map(|&(kind, decision, why)| Underived {
+                kind,
+                decision,
+                why,
+            })
+            .collect(),
+    };
+    for path in documents {
+        let shown = path.to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            Unread::Formal(FormalError::Declaration {
+                manifest: shown.clone(),
+                problems: vec![format!("cannot be read: {e}")],
+            })
+        })?;
+        // A root that cannot be read is read as a statechart, whose parser
+        // refuses it with its own diagnostic.
+        let kind = DocumentKind::of(&text).map_or("statechart", |kind| kind.name);
+        if kind != "statechart" {
+            manifest.documents.push(Document {
+                source_hash: source_hash(path, &shown)?,
+                document: shown,
+                kind,
+                model: None,
+            });
+            continue;
+        }
+        let model = document_model::read_document(&shown, limits.features)?;
+        let written = document_model::write(
+            &model,
+            &shown,
+            Options {
+                module: None,
+                w3c_verdict: false,
+                events: limits.outside,
+                slots: limits.slots,
+            },
+        )
+        .map_err(Unread::Formal)?;
+        let houdini = written.houdini_entry(false);
+        let record = ModelRecord {
+            module: written.module.clone(),
+            flat_module: written.flat_module(),
+            flat_sha256: sha256_hex(written.flat.as_bytes()),
+            assumptions_sha256: sha256_hex(written.assumptions.as_bytes()),
+            semantics_sha256: semantics.clone(),
+            types: houdini.types.clone(),
+            invariant: houdini.candidates.clone(),
+            actions: houdini.actions.clone(),
+        };
+        let stated = Stated {
+            document: &shown,
+            inputs: Inputs {
+                document: source_hash(path, &shown)?,
+                model: record.flat_sha256.clone(),
+                assumptions: record.assumptions_sha256.clone(),
+                semantics: semantics.clone(),
+            },
+            read: [
+                ("invariant", record.invariant.join(" /\\ ")),
+                ("types", record.types.clone().unwrap_or_default()),
+                ("flat", written.flat.clone()),
+                ("assumptions", written.assumptions.clone()),
+                ("constants", capacity_constants(written.tables.capacities)),
+                ("semantics", semantics.clone()),
+                ("limits", limits_text.clone()),
+            ],
+            tools: &tools,
+        };
+        for candidate in &record.invariant {
+            manifest.obligations.push(stated.obligation(
+                candidate,
+                INITIAL,
+                format!("Init => {candidate}"),
+            ));
+            for action in &record.actions {
+                manifest.obligations.push(stated.obligation(
+                    candidate,
+                    &action.name,
+                    step_statement(record.types.as_deref(), action, candidate),
+                ));
+            }
+        }
+        manifest.documents.push(Document {
+            document: shown.clone(),
+            kind,
+            source_hash: stated.inputs.document.clone(),
+            model: Some(record),
+        });
+    }
+    Ok(manifest)
+}
+
+/// What every inductive obligation of one document is stated over.
+struct Stated<'a> {
+    document: &'a str,
+    inputs: Inputs,
+    /// Every input of a key beside the statement, by its name.
+    read: [(&'static str, String); 7],
+    /// The pinned dischargers' archives, by their names.
+    tools: &'a [(&'static str, &'a str); 3],
+}
+
+impl Stated<'_> {
+    /// The obligation that `candidate` holds in `case`, stated as `statement`.
+    fn obligation(&self, candidate: &str, case: &str, statement: String) -> Obligation {
+        let mut key = KeyInputs::obligation(INDUCTIVE).field("statement", statement.as_bytes());
+        for (name, value) in &self.read {
+            key = key.field(name, value.as_bytes());
+        }
+        for (tool, sha256) in self.tools {
+            key = key.field(tool, sha256.as_bytes());
+        }
+        Obligation {
+            name: format!(
+                "{INDUCTIVE}:{}:{ROOT_NODE}:{candidate}:{case}",
+                self.document
+            ),
+            kind: INDUCTIVE,
+            document: self.document.to_string(),
+            node: ROOT_NODE,
+            statement,
+            dischargers: INDUCTIVE_DISCHARGERS,
+            inputs: self.inputs.clone(),
+            key: key.key().as_str().to_string(),
+        }
+    }
+}
+
+/// The statement that one step of `action`, from a state of its type that
+/// satisfies every candidate, ends in one that satisfies `candidate`; for
+/// every value of its parameters where it takes any.
+pub fn step_statement(types: Option<&str>, action: &Action, candidate: &str) -> String {
+    let premise = match types {
+        Some(types) => format!("{types} /\\ Inv"),
+        None => "Inv".to_string(),
+    };
+    if action.params.is_empty() {
+        return format!("{premise} /\\ {} => {candidate}'", action.name);
+    }
+    let names: Vec<&str> = action.params.iter().map(|p| p.name.as_str()).collect();
+    let bounds: Vec<String> = action
+        .params
+        .iter()
+        .map(|p| format!("{} \\in {}", p.name, p.set))
+        .collect();
+    format!(
+        "\\A {} : {premise} /\\ {}({}) => {candidate}'",
+        bounds.join(", "),
+        action.name,
+        names.join(", ")
+    )
+}
+
+/// The source hash of the document at `path`: the digest of its input closure.
+fn source_hash(path: &Path, shown: &str) -> Result<String, Unread> {
+    InputClosure::of(&[path], ClosureOptions::default())
+        .map(|closure| DriftHeader::of(&closure).source_hex())
+        .map_err(|e| {
+            Unread::Formal(FormalError::Declaration {
+                manifest: shown.to_string(),
+                problems: vec![format!("its input closure cannot be read: {e}")],
+            })
+        })
+}
+
+/// The digest of the semantics compiled into the generator: each module's name
+/// and text, each after its length.
+fn semantics_digest() -> String {
+    let mut bytes = Vec::new();
+    for (module, text) in SEMANTICS_MODULES {
+        for part in [module.as_bytes(), text.as_bytes()] {
+            bytes.extend_from_slice(&(part.len() as u64).to_be_bytes());
+            bytes.extend_from_slice(part);
+        }
+    }
+    sha256_hex(&bytes)
+}
+
+/// The lines a person reads of `manifest`: each document with the count of
+/// its obligations, each obligation by its name and its statement, the kinds
+/// not derived, and the count of the whole.
+pub fn listing(manifest: &Manifest) -> Vec<String> {
+    let mut lines = Vec::new();
+    for document in &manifest.documents {
+        let of: Vec<&Obligation> = manifest
+            .obligations
+            .iter()
+            .filter(|o| o.document == document.document)
+            .collect();
+        match &document.model {
+            Some(model) => lines.push(format!(
+                "{}: {} obligation(s) of the flat module {}, {} candidate(s) by {} action(s) and the initial states",
+                document.document,
+                of.len(),
+                model.flat_module,
+                model.invariant.len(),
+                model.actions.len()
+            )),
+            None => lines.push(format!(
+                "{}: a document of sce:kind=\"{}\", of which no obligation is derived yet",
+                document.document, document.kind
+            )),
+        }
+        for obligation in of {
+            lines.push(format!("  {}: {}", obligation.name, obligation.statement));
+        }
+    }
+    for underived in &manifest.underived {
+        lines.push(format!(
+            "not derived: {} ({}): {}",
+            underived.kind, underived.decision, underived.why
+        ));
+    }
+    lines.push(format!(
+        "{} obligation(s) of {} document(s)",
+        manifest.obligations.len(),
+        manifest.documents.len()
+    ));
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formal::theorems::Param;
+    use crate::formal::WorkDir;
+    use serde_json::Value;
+
+    /// One change of a valid manifest the schema must refuse, by what it breaks.
+    type Mutation = (&'static str, fn(&mut Value));
+
+    const LAMP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       initial="off" version="1.0" datamodel="ecmascript" name="lamp">
+  <state id="off"><transition event="on" target="lit"/></state>
+  <state id="lit"><transition event="off" target="off"/></state>
+</scxml>
+"#;
+
+    const ENUM: &str = "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
+                        xmlns:sce=\"http://sce.dev/ext\" version=\"1.0\" \
+                        sce:kind=\"enum\" name=\"colour\"/>\n";
+
+    fn schema() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../schemas/sce-obligations.v1.schema.json"
+        ))
+        .expect("the obligations schema is JSON")
+    }
+
+    fn validator(schema: &Value) -> jsonschema::JSONSchema {
+        jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft7)
+            .compile(schema)
+            .expect("the obligations schema compiles")
+    }
+
+    fn no_limits() -> Limits<'static> {
+        Limits {
+            outside: &[],
+            features: None,
+            slots: Slots::default(),
+        }
+    }
+
+    /// The manifest of the lamp, written into `dir`, at `limits`.
+    fn lamp(dir: &WorkDir, limits: Limits<'_>) -> Manifest {
+        let path = dir.path().join("lamp.scxml");
+        std::fs::write(&path, LAMP).expect("the lamp is written");
+        match derive(&[path], limits) {
+            Ok(manifest) => manifest,
+            Err(Unread::Document(refused)) => panic!("the lamp is refused: {refused:?}"),
+            Err(Unread::Formal(err)) => panic!("the lamp has no obligations: {err}"),
+        }
+    }
+
+    #[test]
+    fn schema_file_declares_status() {
+        assert_eq!(
+            schema()["x-sce-schema-status"].as_str(),
+            Some(OBLIGATIONS_SCHEMA_STATUS),
+            "schemas/sce-obligations.v1.schema.json x-sce-schema-status disagrees with \
+             OBLIGATIONS_SCHEMA_STATUS; SCE_WIRE_CONTRACTS.md requires one commit to move both",
+        );
+    }
+
+    /// Turns red if a manifest leaves its schema, or the count of a
+    /// statechart's inductive obligations is not every candidate in the
+    /// initial states and in each action.
+    #[test]
+    fn a_manifest_validates_against_the_wire_schema() {
+        let dir = WorkDir::new("obligations-schema").expect("a scratch directory");
+        let manifest = lamp(&dir, no_limits());
+        let model = manifest.documents[0]
+            .model
+            .as_ref()
+            .expect("a statechart has a model");
+        assert_eq!(
+            manifest.obligations.len(),
+            model.invariant.len() * (1 + model.actions.len())
+        );
+        let schema = schema();
+        let instance = serde_json::to_value(&manifest).expect("the manifest is JSON");
+        let found: Vec<String> = match validator(&schema).validate(&instance) {
+            Ok(()) => Vec::new(),
+            Err(errors) => errors.map(|e| e.to_string()).collect(),
+        };
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(
+            schema["properties"]["v"]["const"].as_u64(),
+            Some(u64::from(VERSION))
+        );
+    }
+
+    /// Turns red if the schema accepts a manifest the generator never writes:
+    /// each case changes one field of a manifest first shown valid.
+    #[test]
+    fn the_obligations_schema_rejects_what_the_generator_does_not_write() {
+        let dir = WorkDir::new("obligations-reject").expect("a scratch directory");
+        let schema = schema();
+        let held = validator(&schema);
+        let valid = serde_json::to_value(lamp(&dir, no_limits())).expect("the manifest is JSON");
+        assert!(
+            held.validate(&valid).is_ok(),
+            "the control manifest must be valid, or a refusal below shows nothing"
+        );
+        let cases: [Mutation; 7] = [
+            ("a manifest without the generator stamp", |m| {
+                m.as_object_mut()
+                    .expect("a manifest is an object")
+                    .remove("generator");
+            }),
+            ("another version", |m| m["v"] = serde_json::json!(2)),
+            ("a key that is no sha256", |m| {
+                m["obligations"][0]["key"] = serde_json::json!("abc");
+            }),
+            ("a kind the generator does not derive", |m| {
+                m["obligations"][0]["kind"] = serde_json::json!("hoped");
+            }),
+            ("an obligation no discharger takes", |m| {
+                m["obligations"][0]["dischargers"] = serde_json::json!([]);
+            }),
+            ("a member the manifest does not have", |m| {
+                m["note"] = serde_json::json!("x");
+            }),
+            ("an obligation with no statement", |m| {
+                m["obligations"][0]
+                    .as_object_mut()
+                    .expect("an obligation is an object")
+                    .remove("statement");
+            }),
+        ];
+        for (case, change) in cases {
+            let mut changed = valid.clone();
+            change(&mut changed);
+            assert!(held.validate(&changed).is_err(), "{case} must be refused");
+        }
+    }
+
+    /// Turns red if a name moves between two derivations of one document, or a
+    /// key stays when the slots a queue is held in move.
+    #[test]
+    fn a_name_is_stable_and_a_key_moves_with_a_limit() {
+        let dir = WorkDir::new("obligations-keys").expect("a scratch directory");
+        let first = lamp(&dir, no_limits());
+        let again = lamp(&dir, no_limits());
+        let names = |m: &Manifest| -> Vec<String> {
+            m.obligations.iter().map(|o| o.name.clone()).collect()
+        };
+        let keys =
+            |m: &Manifest| -> Vec<String> { m.obligations.iter().map(|o| o.key.clone()).collect() };
+        assert_eq!(names(&first), names(&again));
+        assert_eq!(keys(&first), keys(&again));
+        let fewer = lamp(
+            &dir,
+            Limits {
+                slots: Slots {
+                    events: Some(1),
+                    delayed: None,
+                },
+                ..no_limits()
+            },
+        );
+        assert_eq!(names(&first), names(&fewer), "a name does not hold a limit");
+        for (before, after) in keys(&first).iter().zip(keys(&fewer)) {
+            assert_ne!(before, &after, "a key is of the limits it was derived at");
+        }
+        let distinct: std::collections::BTreeSet<String> = keys(&first).into_iter().collect();
+        assert_eq!(
+            distinct.len(),
+            first.obligations.len(),
+            "two obligations share a key"
+        );
+    }
+
+    /// Turns red if a document of another kind is given a statechart's
+    /// obligations, or is left out of the manifest.
+    #[test]
+    fn a_document_of_another_kind_derives_nothing_yet() {
+        let dir = WorkDir::new("obligations-kind").expect("a scratch directory");
+        let path = dir.path().join("colour.scxml");
+        std::fs::write(&path, ENUM).expect("the enumeration is written");
+        let manifest = match derive(&[path], no_limits()) {
+            Ok(manifest) => manifest,
+            Err(Unread::Document(refused)) => panic!("refused: {refused:?}"),
+            Err(Unread::Formal(err)) => panic!("refused: {err}"),
+        };
+        assert!(manifest.obligations.is_empty());
+        assert_eq!(manifest.documents.len(), 1);
+        assert_eq!(manifest.documents[0].kind, "enum");
+        assert!(manifest.documents[0].model.is_none());
+        assert_eq!(manifest.documents[0].source_hash.len(), 64);
+    }
+
+    /// Turns red if a step's statement drops a parameter's range or the
+    /// premise of the types.
+    #[test]
+    fn a_step_quantifies_each_parameter_over_its_range() {
+        let due = Action {
+            name: "Due".to_string(),
+            params: vec![Param {
+                name: "i".to_string(),
+                set: "1..DelayedCapacity".to_string(),
+            }],
+        };
+        assert_eq!(
+            step_statement(Some("AnyState"), &due, "QueueBound"),
+            "\\A i \\in 1..DelayedCapacity : AnyState /\\ Inv /\\ Due(i) => QueueBound'"
+        );
+        let stop = Action {
+            name: "Stop".to_string(),
+            params: Vec::new(),
+        };
+        assert_eq!(
+            step_statement(None, &stop, "NoOverflow"),
+            "Inv /\\ Stop => NoOverflow'"
+        );
+    }
+}
