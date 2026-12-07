@@ -12,8 +12,9 @@
 // every reader here reads it, as it reads an escape, as that character. A replay then hands a
 // step's data to the machine, and compares what it holds, as the wire writes them, with no type in
 // hand. Shared by the replay of the static scenarios (static_scenario.h) and of the host feature
-// scenarios (test_host_features.c). No C machine is built from the values a deployment supplies,
-// so neither replay reads a scenario's `deployment`.
+// scenarios (test_host_features.c). A scenario's `deployment` is the text of a configuration
+// file, which the replay of the static scenarios hands a machine built from it as the file writes
+// it, read out of the file's text before this writes it (`sce_scenario_top_member`).
 
 #ifndef SCE_C_TESTS_SCENARIO_BYTES_H
 #define SCE_C_TESTS_SCENARIO_BYTES_H

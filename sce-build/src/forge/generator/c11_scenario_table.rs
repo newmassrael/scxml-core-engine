@@ -42,7 +42,9 @@
 //! make at all is refused, since a table without it would replay another
 //! scenario: a `restore` (saved state is a hosted unit, docs/adr/0110 D2, which
 //! the image does not link) and an `invoke` (the image routes no event to a
-//! child, and no machine of the gate's set starts one).
+//! child, and no machine of the gate's set starts one). A machine built from the
+//! values its deployment supplies (docs/adr/0109, D12) is refused whole: its start
+//! takes them, and the table gives a start none.
 //!
 //! Each piece of text the runner writes is a literal with its length beside it:
 //! the image has no `strlen`.
@@ -105,6 +107,12 @@ pub fn render_c11_scenario_table(
         return Err(format!(
             "`{}` needs a script engine, which a freestanding image does not hold",
             model.name
+        ));
+    }
+    if let Some(value) = model.variables.iter().find(|v| v.from_deployment) {
+        return Err(format!(
+            "`{}` is built from the values its deployment supplies (`{}`, docs/adr/0109,              D12), which the table gives its start none of: the host C11 lane replays it",
+            model.name, value.id
         ));
     }
     let steps = scenario
@@ -1441,5 +1449,24 @@ mod tests {
         let refused = render_c11_scenario_table(&model, "static_counter", dir, &wrong)
             .expect_err("a negative count is no value of uint32");
         assert!(refused.contains("`count`"), "{refused}");
+    }
+
+    #[test]
+    fn a_machine_built_from_its_deployment_is_refused_by_the_value_it_reads() {
+        let document = fixture("tests/fixtures/static_datamodel/static_deployment.scxml");
+        let path = document.to_str().expect("a UTF-8 path");
+        let mut model = crate::parser::SCXMLParser::new()
+            .parse_file(path)
+            .expect("the fixture parses");
+        crate::analyzer::analyze(&mut model, path);
+        let dir = document.parent().expect("a directory");
+        let scenario =
+            serde_json::json!({"machine": "static_deployment", "steps": [{"event": "row.taken"}]});
+        let refused = render_c11_scenario_table(&model, "static_deployment", dir, &scenario)
+            .expect_err("a start that takes the deployment's values is given none by the table");
+        assert!(
+            refused.contains("`limits`") && refused.contains("deployment supplies"),
+            "{refused}"
+        );
     }
 }

@@ -49,9 +49,9 @@ SCE_SM_FN static {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_i
                                                        const sce_host_processor_registry_t *host_processors{% endif %}{% if model.host_invoker_types %},
                                                        const sce_host_invoker_registry_t *host_invokers{% endif %}{% if has_native_actions %},
                                                        const {{ native_actions_interface }} *actions{% endif %}{% if takes_simulated_host %},
-                                                       bool accept_simulated{% endif %}{{ map_seed_param }}) {
+                                                       bool accept_simulated{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
     /* No id is given here, so the machine draws its own (docs/adr/0045). */
-    const sce_start_refusal_t refused = {{ csym_prefix }}{{ model.name }}_init_construct(sm, false, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, basic_http_access_uri, handed{% endif %}{% if model.host_processor_types %}, host_processors{% endif %}{% if model.host_invoker_types %}, host_invokers{% endif %}{% if has_native_actions %}, actions{% endif %}{% if takes_simulated_host %}, accept_simulated{% endif %}{{ map_seed_arg }});
+    const sce_start_refusal_t refused = {{ csym_prefix }}{{ model.name }}_init_construct(sm, false, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, basic_http_access_uri, handed{% endif %}{% if model.host_processor_types %}, host_processors{% endif %}{% if model.host_invoker_types %}, host_invokers{% endif %}{% if has_native_actions %}, actions{% endif %}{% if takes_simulated_host %}, accept_simulated{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 {% if model.needs_script_engine %}
     /* docs/adr/0096: nothing was entered, and the machine says which step of
        its script session failed (`_script_session_failure`). */
@@ -76,8 +76,8 @@ SCE_SM_FN static {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_i
 
 {% if has_native_actions %}
 SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_with_actions({{ csym_prefix }}{{ model.name }}_t *sm,
-                                  const {{ native_actions_interface }} *actions{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}, actions{{ simulated_refused }}{{ map_seed_arg }});
+                                  const {{ native_actions_interface }} *actions{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}, actions{{ simulated_refused }}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% if takes_simulated_host %}
 
@@ -86,18 +86,18 @@ SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_wit
    entry and nothing else, so it is written where a simulated host is accepted
    and cannot be reached by a flag that happens to be true. */
 SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_with_simulated_actions({{ csym_prefix }}{{ model.name }}_t *sm,
-                                  const {{ native_actions_interface }} *actions{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}, actions, true{{ map_seed_arg }});
+                                  const {{ native_actions_interface }} *actions{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}, actions, true{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% endif %}
 {% else %}
-SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init({{ csym_prefix }}{{ model.name }}_t *sm{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{{ map_seed_arg }});
+SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init({{ csym_prefix }}{{ model.name }}_t *sm{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% endif %}
 {% if model.needs_event_scheduler %}
 
-SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_with_clock({{ csym_prefix }}{{ model.name }}_t *sm, sce_clock_t clock{% if has_native_actions %}, const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl(sm, clock{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }});
+SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_with_clock({{ csym_prefix }}{{ model.name }}_t *sm, sce_clock_t clock{% if has_native_actions %}, const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl(sm, clock{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% endif %}

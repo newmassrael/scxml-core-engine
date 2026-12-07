@@ -3326,6 +3326,14 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
                    event_shapes_rows.scxml shape_held.scxml event_shape_held.scxml
                    shape_board.scxml event_shape_boarded.scxml
     )
+    # A machine built from the values its deployment supplies (docs/adr/0109, D12): a record of
+    # the schema it imports and a list of texts, read with the machine's own reader and saved and
+    # restored with the values beside it, so the staging carries the record's schema.
+    sce_generate_static_integration_c_test(static_deployment
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_deployment.scxml"
+        STAGE_ALSO schema_server_limits.scxml
+    )
     # A map and a set variable (docs/adr/0108): put, read, asked, removed, walked and full, keyed
     # by a number, a record of two 64-bit halves and a text, each value a number or a record, so
     # the staging carries the schema of each event's payload and of each record beside the machine.
@@ -3720,6 +3728,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_lift_SOURCES}
         ${INTEGRATION_C_TEST_static_lift_list_SOURCES}
         ${INTEGRATION_C_TEST_static_union_SOURCES}
+        ${INTEGRATION_C_TEST_static_deployment_SOURCES}
         ${INTEGRATION_C_TEST_static_map_SOURCES}
         ${INTEGRATION_C_TEST_static_map_full_SOURCES}
         ${INTEGRATION_C_TEST_static_map_record_SOURCES}

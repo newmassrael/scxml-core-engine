@@ -27,6 +27,7 @@
 {% if ns_maps.holds %}{% set ns_maps.judges = true %}{% endif %}
 {% if ns_maps.judges or static_seeds_algorithms %}{% set ns_maps.any = true %}{% endif %}
 {% set map_seed_param = ', sce_map_seed_t map_seed' if ns_maps.any else '' %}
+{% set deployment_param = ', const ' ~ csym_prefix ~ model.name ~ '_deployment_t *deployment' if deployment else '' %}
 {% set _t = csym_prefix ~ model.name %}
 
 {# The SCE-MAP marker every emitted file carries (`_macros/sce_map_marker.jinja2`),
@@ -94,7 +95,7 @@ bool {{ _t }}_judge(const char *text, size_t len{% if ns_maps.judges %}, {{ _t }
    format-1 state holds none, so the machine keeps the one it drew. The host drives the machine
    on as it would one it had initialized. */
 bool {{ _t }}_restore({{ _t }}_t *sm, const char *text, size_t len, int64_t wall_now_ms{% if saved_restore_args %},
-                      const {{ _t }}_restore_args_t *args{% endif %}{{ map_seed_param }}, sce_saved_error_t *err);
+                      const {{ _t }}_restore_args_t *args{% endif %}{{ map_seed_param }}{{ deployment_param }}, sce_saved_error_t *err);
 
 /* ── The session of a tree (docs/adr/0045) ───────────────────────────── */
 /* A tree of sessions is saved by each session writing its own members into the object of its

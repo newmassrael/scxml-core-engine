@@ -2127,7 +2127,7 @@ bool {{ _t }}_judge(const char *text, size_t len{% if saved_maps.judges %}, {{ _
 }
 
 bool {{ _t }}_restore({{ _t }}_t *sm, const char *text, size_t len, int64_t wall_now_ms{% if saved_restore_args %},
-                      const {{ _t }}_restore_args_t *args{% endif %}{% if saved_maps.seed %}, sce_map_seed_t map_seed{% endif %}, sce_saved_error_t *err) {
+                      const {{ _t }}_restore_args_t *args{% endif %}{% if saved_maps.seed %}, sce_map_seed_t map_seed{% endif %}{% if deployment %}, const {{ _t }}_deployment_t *deployment{% endif %}, sce_saved_error_t *err) {
     sce_saved_session_t session;
     {{ _t }}_saved_judged_t judged;
     if (sm == NULL) {
@@ -2152,7 +2152,7 @@ bool {{ _t }}_restore({{ _t }}_t *sm, const char *text, size_t len, int64_t wall
     /* Constructed with no id given (`_core_construct`): a tree's state then binds the id it was
        saved with (`_saved_apply`), and a format-1 state, which holds none, keeps the one drawn
        there. */
-    const sce_start_refusal_t refused = {{ _t }}_core_construct(sm{% if saved_restore_args %}, args{% endif %}{% if saved_maps.seed %}, map_seed{% endif %});
+    const sce_start_refusal_t refused = {{ _t }}_core_construct(sm{% if saved_restore_args %}, args{% endif %}{% if saved_maps.seed %}, map_seed{% endif %}{% if deployment %}, deployment{% endif %});
     if (refused != SCE_START_REFUSAL_NONE) {
         /* The act table, or (docs/adr/0096) a script session that cannot be
            established, each in the words of the runtime's refusal. */

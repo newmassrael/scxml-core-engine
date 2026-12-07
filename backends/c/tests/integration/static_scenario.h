@@ -17,7 +17,7 @@
 // carries — `event`, an event's `data` as the compact JSON text every producer
 // fills it with, whether the step `dropped` it, `expect.state`, `expect.ended`,
 // `expect.variables`, `expect.host_calls`, `expect.child_hosts`, `expect.sent`, the `inputs` the host
-// holds — and stops, naming it,
+// holds, the `deployment` the machine is built from — and stops, naming it,
 // at what it does not, rather than passing a scenario it did not replay.
 //
 // A number spelled with a fraction or an exponent (`0.0`, `0.5`, `1e21`) is a
@@ -199,6 +199,14 @@ typedef struct {
     // driver started before the replay, and a scenario that gives inputs at its top then
     // fails.
     bool (*start)(void *sm);
+    // Read the scenario's `deployment` (docs/adr/0109, D12), the configuration a host reads from
+    // a file, handed as the JSON text it is, with the machine's own reader, and keep the values
+    // it gives for the start and for every restore, since a saved state holds none of them.
+    // False when the reader refused it. Set by a driver whose machine is built from a deployment,
+    // which the replay starts (`start`) once the scenario's `deployment` is read; a scenario that
+    // gives such a driver no `deployment` then fails, and so does one that gives a `deployment`
+    // to a driver that leaves this unset.
+    bool (*deploy)(void *sm, const char *configuration);
 } sce_scenario_driver_t;
 
 // `index` of a record that is a variable of its own, not an element of a list.
@@ -1626,6 +1634,35 @@ static int sce_scenario_step(sce_scenario_cursor_t *c, const sce_scenario_driver
     return bad;
 }
 
+// The value of the member `name` of the top object of the scenario's text `text`, as the file
+// writes it: `*from` at its first character and `*to` past its last. False when the top object
+// has no such member or is not well formed.
+static bool sce_scenario_top_member(const char *text, const char *name, const char **from, const char **to) {
+    sce_scenario_cursor_t c = {text};
+    char key[64];
+    if (!sce_scenario_take(&c, '{')) {
+        return false;
+    }
+    for (;;) {
+        if (!sce_scenario_string(&c, key, sizeof(key)) || !sce_scenario_take(&c, ':')) {
+            return false;
+        }
+        sce_scenario_space(&c);
+        const char *at = c.at;
+        if (!sce_scenario_skip_value(&c)) {
+            return false;
+        }
+        if (strcmp(key, name) == 0) {
+            *from = at;
+            *to = c.at;
+            return true;
+        }
+        if (!sce_scenario_take(&c, ',')) {
+            return false;
+        }
+    }
+}
+
 // Replay the scenario at `path` against `d`: the number of steps that failed,
 // and the count of steps it replayed in `*replayed`, so a scenario that lost its
 // steps cannot pass by having none.
@@ -1664,6 +1701,9 @@ static int sce_scenario_replay(const char *path, const sce_scenario_driver_t *d,
     // A driver the replay starts the machine of starts it at `steps`, once the host
     // holds what the scenario's top `inputs` gives it, which the first turn samples.
     bool started = d->start == NULL;
+    // A driver whose machine is built from a deployment starts it once the scenario's
+    // `deployment` is read, which its start takes.
+    bool deployed = d->deploy == NULL;
     *replayed = 0;
     if (!sce_scenario_take(&c, '{')) {
         return sce_scenario_fail(d, 0, "the scenario is not an object");
@@ -1709,7 +1749,38 @@ static int sce_scenario_replay(const char *path, const sce_scenario_driver_t *d,
             if (refused != 0) {
                 return refused;
             }
+        } else if (strcmp(key, "deployment") == 0) {
+            if (d->deploy == NULL) {
+                return sce_scenario_fail(
+                    d, 0, "the scenario gives a `deployment`, which this driver's machine is not built from");
+            }
+            if (started) {
+                return sce_scenario_fail(
+                    d, 0, "the machine started before the scenario's `deployment`, which its start takes");
+            }
+            // The configuration is handed to the machine's reader as the file writes it, the
+            // text of a configuration file, and not in the spelling a byte string of every other
+            // value is read in (scenario_bytes.h), as every other engine hands it.
+            static char configuration[4096];
+            const char *from = NULL;
+            const char *to = NULL;
+            if (!sce_scenario_skip_value(&c) || !sce_scenario_top_member(written, "deployment", &from, &to)) {
+                return sce_scenario_fail(d, 0, "the scenario's `deployment` is not well formed");
+            }
+            const size_t len = (size_t)(to - from);
+            if (len >= sizeof(configuration)) {
+                return sce_scenario_fail(d, 0, "the scenario's `deployment` is longer than the reader keeps of one");
+            }
+            memcpy(configuration, from, len);
+            configuration[len] = '\0';
+            if (!d->deploy(d->sm, configuration)) {
+                return sce_scenario_fail(d, 0, "the machine's reader refused the scenario's `deployment`");
+            }
+            deployed = true;
         } else if (strcmp(key, "steps") == 0) {
+            if (!deployed) {
+                return sce_scenario_fail(d, 0, "the scenario gives no `deployment`, which the machine's start takes");
+            }
             if (!started) {
                 if (!d->start(d->sm)) {
                     return sce_scenario_fail(d, 0, "the machine did not start");

@@ -592,6 +592,12 @@ SCE_SM_FN static SCE_C_UNUSED bool scratch_reserve({{ csym_prefix }}{{ model.nam
    library. */
 #include "{{ model.name }}_saved.h"
 {% endif %}
+{% if deployment %}
+/* docs/adr/0109, D12: the configuration is read as the lift's reader reads a
+   text (docs/adr/0087, section 2.3), each member by the reader of its value's
+   type, which the functions below the imports define. */
+#include <sce/event_payload.h>
+{% endif %}
 {% for line in static_imports %}
 {# An algorithm the document calls: its generated header, which `sce-codegen
    generate` writes beside the machine's own and does not include for it. #}
@@ -604,6 +610,42 @@ SCE_SM_FN static SCE_C_UNUSED bool scratch_reserve({{ csym_prefix }}{{ model.nam
    header, which includes an algorithm's header only for the types of the storage the
    machine holds for its calls (docs/adr/0082). */
 {{ static_adapter_defs }}
+
+{% endif %}
+{% if deployment %}
+/* docs/adr/0109, D12: see the header. A member is read into a copy that `out`
+   takes only once every member was read, so a refused configuration leaves
+   `out` as it was; the path a member's reader extends starts at the member's
+   id, and the refused place is that path written as a pointer. */
+SCE_SM_FN const char *{{ csym_prefix }}{{ model.name }}_deployment_read(const char *text, {{ csym_prefix }}{{ model.name }}_deployment_t *out,
+                                                     char *pointer, size_t pointer_cap, uint32_t *bound) {
+    {{ csym_prefix }}{{ model.name }}_deployment_t sce_read;
+    memset(&sce_read, 0, sizeof(sce_read));
+    char sce_path[{{ deployment.path_bound + 1 }}u];
+    const size_t sce_path_cap = sizeof(sce_path);
+    uint32_t *const sce_bound = bound;
+    *sce_bound = {{ deployment.depth }}u;
+    sce_payload_fields_t sce_fields;
+    const char *sce_refusal = sce_payload_lift(text, {{ deployment.depth }}u, NULL, &sce_fields, pointer, pointer_cap);
+{% for value in deployment["values"] %}
+    if (sce_refusal == NULL) {
+        const char *sce_at = NULL;
+        (void)sce_payload_path_join(sce_path, sce_path_cap, "", "{{ value.id | escape_c }}");
+        sce_refusal = sce_payload_field(&sce_fields, "{{ value.id | escape_c }}", &sce_at);
+        if (sce_refusal == NULL) {
+            void *const sce_into = &sce_read.{{ value.name }};
+            sce_refusal = {{ value.reader }};
+        }
+        if (sce_refusal != NULL) {
+            (void)sce_payload_pointer_of_path(pointer, pointer_cap, sce_path);
+        }
+    }
+{% endfor %}
+    if (sce_refusal == NULL) {
+        *out = sce_read;
+    }
+    return sce_refusal;
+}
 
 {% endif %}
 {% endif %}
@@ -5544,6 +5586,13 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_issue_session_identity({
 {% if ns_maps.holds or static_seeds_algorithms %}{% set ns_maps.any = true %}{% endif %}
 {% set map_seed_param = ', sce_map_seed_t map_seed' if ns_maps.any else '' %}
 {% set map_seed_arg = ', map_seed' if ns_maps.any else '' %}
+{# docs/adr/0109, D12: a machine whose deployment supplies values takes the
+   deployment as the argument after the seed of every construction, and hands it
+   to the construction they share, which copies it in before any variable takes
+   its initial value. Kept in step with the same `set`s in
+   `state_machine.h.jinja2`. #}
+{% set deployment_param = ', const ' ~ csym_prefix ~ model.name ~ '_deployment_t *deployment' if deployment else '' %}
+{% set deployment_arg = ', deployment' if deployment else '' %}
 {% if has_native_actions %}
 /* W3C SCXML G.7: whether `actions` performs every act this document declares:
    the one judgement of a host's act table, which every start of the machine
@@ -5608,7 +5657,7 @@ SCE_SM_FN static sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_cons
                                                        const sce_host_processor_registry_t *host_processors{% endif %}{% if model.host_invoker_types %},
                                                        const sce_host_invoker_registry_t *host_invokers{% endif %}{% if has_native_actions %},
                                                        const {{ native_actions_interface }} *actions{% endif %}{% if takes_simulated_host %},
-                                                       bool accept_simulated{% endif %}{{ map_seed_param }}) {
+                                                       bool accept_simulated{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
 {% if has_native_actions %}
     /* W3C SCXML G.7: refuse a host that does not perform every act this
        document declares, BEFORE anything is touched — a refused call leaves
@@ -5658,6 +5707,14 @@ SCE_SM_FN static sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_cons
     /* docs/adr/0108, D8: kept, after the memset, for the maps below and each child
        this machine starts. */
     sm->map_seed = map_seed;
+{% endif %}
+{% if deployment %}
+    /* docs/adr/0109, D12: the values the deployment supplies, copied in after the
+       memset and before any variable takes its initial value, so an initial value
+       that reads one reads the deployment's. Nothing writes them after. */
+{% for value in deployment["values"] %}
+    sm->policy.{{ value.name }} = deployment->{{ value.name }};
+{% endfor %}
 {% endif %}
 {% if has_native_actions %}
     /* Copied in before the entry walk, for the reason the host-processor
@@ -5797,13 +5854,13 @@ SCE_SM_FN sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_sessio
                                        const char *basic_http_access_uri{% endif %}{% if model.host_processor_types %},
                                        const sce_host_processor_registry_t *host_processors{% endif %}{% if model.host_invoker_types %},
                                        const sce_host_invoker_registry_t *host_invokers{% endif %}{% if has_native_actions %},
-                                       const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}) {
+                                       const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
     /* NULL tells the construction to draw an id; given to this entry it is
        no id at all, which is refused as the empty one. */
     if (session_id == NULL) {
         return SCE_START_REFUSAL_SESSION_ID_EMPTY;
     }
-    const sce_start_refusal_t refused = {{ csym_prefix }}{{ model.name }}_init_construct(sm, false, session_id{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, basic_http_access_uri, NULL{% endif %}{% if model.host_processor_types %}, host_processors{% endif %}{% if model.host_invoker_types %}, host_invokers{% endif %}{% if has_native_actions %}, actions{% endif %}{{ simulated_refused }}{{ map_seed_arg }});
+    const sce_start_refusal_t refused = {{ csym_prefix }}{{ model.name }}_init_construct(sm, false, session_id{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, basic_http_access_uri, NULL{% endif %}{% if model.host_processor_types %}, host_processors{% endif %}{% if model.host_invoker_types %}, host_invokers{% endif %}{% if has_native_actions %}, actions{% endif %}{{ simulated_refused }}{{ map_seed_arg }}{{ deployment_arg }});
     if (refused != SCE_START_REFUSAL_NONE) {
         return refused;
     }
@@ -5862,7 +5919,7 @@ SCE_SM_FN {{ csym_prefix }}{{ model.name }}_configuration_rejection_t {{ csym_pr
     sce_clock_t clock{% endif %}{% if model.needs_script_engine %},
     const char *basic_http_access_uri{% endif %}{% if model.host_processor_types %},
     const sce_host_processor_registry_t *host_processors{% endif %}{% if has_native_actions %},
-    const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}) {
+    const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
     /* Before anything is touched — the memset included: a rejection must not
        half-enter, and on this backend "half" would mean a caller's storage
        zeroed for a set the document never describes. */
@@ -5873,7 +5930,7 @@ SCE_SM_FN {{ csym_prefix }}{{ model.name }}_configuration_rejection_t {{ csym_pr
     }
 
 {% if has_native_actions or model.needs_script_engine %}
-    const sce_start_refusal_t refused = {{ csym_prefix }}{{ model.name }}_init_construct(sm, false, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, basic_http_access_uri, NULL{% endif %}{% if model.host_processor_types %}, host_processors{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{% endif %}{{ simulated_refused }}{{ map_seed_arg }});
+    const sce_start_refusal_t refused = {{ csym_prefix }}{{ model.name }}_init_construct(sm, false, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, basic_http_access_uri, NULL{% endif %}{% if model.host_processor_types %}, host_processors{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{% endif %}{{ simulated_refused }}{{ map_seed_arg }}{{ deployment_arg }});
 {% if model.needs_script_engine %}
     /* docs/adr/0096: the session is established before the machine is stood
        in the configuration, and one that cannot be leaves it in none. */
@@ -5890,7 +5947,7 @@ SCE_SM_FN {{ csym_prefix }}{{ model.name }}_configuration_rejection_t {{ csym_pr
     /* Cannot fail for this document: given no session id, the act table and
        the script session are the only things construction refuses, and this
        document declares no acts and has no script engine. */
-    (void){{ csym_prefix }}{{ model.name }}_init_construct(sm, false, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.host_processor_types %}, host_processors{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{{ simulated_refused }}{{ map_seed_arg }});
+    (void){{ csym_prefix }}{{ model.name }}_init_construct(sm, false, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.host_processor_types %}, host_processors{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{{ simulated_refused }}{{ map_seed_arg }}{{ deployment_arg }});
 {% endif %}
 
     {{ csym_prefix }}{{ model.name }}_stand_in(sm, configuration, count);
@@ -5969,7 +6026,7 @@ SCE_SM_FN {{ _t }}_scheduled_entry_t *{{ _t }}_core_arm_send({{ _t }}_t *sm, uin
 {% endif %}
 
 SCE_SM_FN sce_start_refusal_t {{ _t }}_core_construct({{ _t }}_t *sm{% if saved_restore_args %},
-                                                      const {{ _t }}_restore_args_t *args{% endif %}{{ map_seed_param }}) {
+                                                      const {{ _t }}_restore_args_t *args{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
 {% if saved_restore_args %}
     {{ _t }}_restore_args_t defaults;
     if (args == NULL) {
@@ -5979,7 +6036,7 @@ SCE_SM_FN sce_start_refusal_t {{ _t }}_core_construct({{ _t }}_t *sm{% if saved_
 {% endif %}
     /* Constructed with no id given: a tree's saved state then binds the id it was saved with,
        and a format-1 state, which holds none, keeps the one drawn here. */
-    return {{ _t }}_init_construct(sm, false, NULL{% if model.needs_event_scheduler %}, args->clock{% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, args->host_processors{% endif %}{% if model.host_invoker_types %}, args->host_invokers{% endif %}{% if has_native_actions %}, args->actions{% endif %}{% if takes_simulated_host %}, args->accept_simulated{% endif %}{{ map_seed_arg }});
+    return {{ _t }}_init_construct(sm, false, NULL{% if model.needs_event_scheduler %}, args->clock{% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, args->host_processors{% endif %}{% if model.host_invoker_types %}, args->host_invokers{% endif %}{% if has_native_actions %}, args->actions{% endif %}{% if takes_simulated_host %}, args->accept_simulated{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 
 SCE_SM_FN void {{ _t }}_core_stand_in({{ _t }}_t *sm, const {{ _t }}_state_t *configuration, size_t count) {
@@ -6008,7 +6065,7 @@ SCE_SM_FN void {{ _t }}_core_dispatch_from_child(void *opaque, const char *name,
    same start as `_init`, on the parent's clock, with the values the invoke
    handed taken before the datamodel is declared. */
 SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_invoked({{ csym_prefix }}{{ model.name }}_t *sm, sce_clock_t clock,
-                                                                  const sce_handed_values_t *handed{{ map_seed_param }}) {
+                                                                  const sce_handed_values_t *handed{{ map_seed_param }}{{ deployment_param }}) {
 {% if not model.needs_event_scheduler %}
     /* No `<send delay>`, so no time to measure. */
     (void)clock;
@@ -6017,7 +6074,7 @@ SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_invoked({{ csym_p
     /* No script engine, so no datamodel to take a handed value into. */
     (void)handed;
 {% endif %}
-    return {{ csym_prefix }}{{ model.name }}_init_impl(sm{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, NULL, handed{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{{ map_seed_arg }});
+    return {{ csym_prefix }}{{ model.name }}_init_impl(sm{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, NULL, handed{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% endif %}
 
@@ -6037,8 +6094,8 @@ SCE_SM_FN const sce_script_session_failure_t *{{ csym_prefix }}{{ model.name }}_
 
 SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_host_processors({{ csym_prefix }}{{ model.name }}_t *sm,
                                   const sce_host_processor_registry_t *host_processors{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}, host_processors{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}, host_processors{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% if model.needs_event_scheduler %}
 
@@ -6057,8 +6114,8 @@ SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_host_process
 SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock_and_host_processors({{ csym_prefix }}{{ model.name }}_t *sm,
                                   sce_clock_t clock,
                                   const sce_host_processor_registry_t *host_processors{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}_init_impl(sm, clock{% if model.needs_script_engine %}, NULL, NULL{% endif %}, host_processors{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}_init_impl(sm, clock{% if model.needs_script_engine %}, NULL, NULL{% endif %}, host_processors{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% endif %}
 {% endif %}
@@ -6074,8 +6131,8 @@ SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock_and_ho
    serves every later moment. */
 SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_host_invokers({{ csym_prefix }}{{ model.name }}_t *sm,
                                   const sce_host_invoker_registry_t *host_invokers{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}, host_invokers{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}, host_invokers{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% if model.needs_event_scheduler %}
 
@@ -6085,8 +6142,8 @@ SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_host_invoker
 SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock_and_host_invokers({{ csym_prefix }}{{ model.name }}_t *sm,
                                   sce_clock_t clock,
                                   const sce_host_invoker_registry_t *host_invokers{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}_init_impl(sm, clock{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}, host_invokers{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}_init_impl(sm, clock{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}, host_invokers{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% endif %}
 {% if model.host_processor_types %}
@@ -6098,8 +6155,8 @@ SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock_and_ho
 SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_host_surfaces({{ csym_prefix }}{{ model.name }}_t *sm,
                                   const sce_host_processor_registry_t *host_processors,
                                   const sce_host_invoker_registry_t *host_invokers{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}, host_processors, host_invokers{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}, host_processors, host_invokers{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% if model.needs_event_scheduler %}
 
@@ -6107,8 +6164,8 @@ SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock_and_ho
                                   sce_clock_t clock,
                                   const sce_host_processor_registry_t *host_processors,
                                   const sce_host_invoker_registry_t *host_invokers{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}_init_impl(sm, clock{% if model.needs_script_engine %}, NULL, NULL{% endif %}, host_processors, host_invokers{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}_init_impl(sm, clock{% if model.needs_script_engine %}, NULL, NULL{% endif %}, host_processors, host_invokers{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% endif %}
 {% endif %}
@@ -7488,8 +7545,8 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_{{ var.reader.c11 }}(const {{ c
    runs, and `_init` zeroes the struct so no setter called earlier survives. */
 SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_basic_http({{ csym_prefix }}{{ model.name }}_t *sm,
                                                                       const char *basic_http_access_uri{% if has_native_actions %},
-                                                                      const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}) {
-    return {{ csym_prefix }}{{ model.name }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}, basic_http_access_uri, NULL{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }});
+                                                                      const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
+    return {{ csym_prefix }}{{ model.name }}_init_impl(sm{% if model.needs_event_scheduler %}, sce_clock_monotonic(){% endif %}, basic_http_access_uri, NULL{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{% if has_native_actions %}, actions{{ simulated_refused }}{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 }
 {% endif %}
 {% if model.may_address_parent %}
@@ -7592,7 +7649,7 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_invoked_begin({{ csym_prefix }}
                                        const char *parent_session_id,
                                        sce_parent_dispatch_fn dispatch,
                                        const char *invoke_id,
-                                       sce_clock_t clock{{ map_seed_param }}) {
+                                       sce_clock_t clock{{ map_seed_param }}{{ deployment_param }}) {
 {% if not model.needs_event_scheduler %}
     (void)clock;
 {% endif %}
@@ -7607,11 +7664,11 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_invoked_begin({{ csym_prefix }}
        copied in by the construction before the entry walk. A NULL or incomplete
        one is refused FIRST, so the child's storage is as the parent left it and
        the parent can report the start as failed. */
-    if ({{ csym_prefix }}{{ model.name }}_init_construct(sm, true, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}, actions{% if has_native_duties %}, accept_simulated{% elif takes_simulated_host %}, false{% endif %}{{ map_seed_arg }}) != SCE_START_REFUSAL_NONE) {
+    if ({{ csym_prefix }}{{ model.name }}_init_construct(sm, true, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}, actions{% if has_native_duties %}, accept_simulated{% elif takes_simulated_host %}, false{% endif %}{{ map_seed_arg }}{{ deployment_arg }}) != SCE_START_REFUSAL_NONE) {
         return false;
     }
 {% else %}
-    (void){{ csym_prefix }}{{ model.name }}_init_construct(sm, true, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{{ map_seed_arg }});
+    (void){{ csym_prefix }}{{ model.name }}_init_construct(sm, true, NULL{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, NULL, NULL{% endif %}{% if model.host_processor_types %}, NULL{% endif %}{% if model.host_invoker_types %}, NULL{% endif %}{{ map_seed_arg }}{{ deployment_arg }});
 {% endif %}
 {% if model.may_address_parent %}
     /* W3C SCXML 6.4: the parent-routing fields are stamped before the entry
