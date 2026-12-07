@@ -1,0 +1,35 @@
+# Mutation cases for "a byte string holding a character past U+00FF is refused as no
+# byte text" under the Rust runtime's payload reader (docs/SCE_ACCEPTED_SUBSET.md §2.15,
+# "A byte string"; docs/adr/0087, sections 2.3 and 2.4).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_payload_byte_string_past_u00ff_is_refused_rust.cases`.
+#
+# The wire spells a byte string as the text of its bytes, a character to a byte, so a
+# character past U+00FF is no byte and the reader refuses it as `notByteText`. A replay
+# scenario writes a byte string as its bytes in hexadecimal, which spell no such
+# character, so no scenario can observe the refusal; the shared refusal table does, in its
+# entry "a byte string holding a character past U+00FF".
+# `event_payload::tests::every_case_of_the_shared_table_is_refused_with_its_code_pointer_and_bound`
+# reads every entry of tests/json_text/payload_refusal.json through
+# `PayloadValue::bytes`, and holds each refusal's code, pointer and bound to the table.
+# The mutant takes the decision away:
+#
+#   a character past U+00FF is read as the byte its low eight bits make.
+#
+# The step of `static_payload_bytes` that wrote such a character judged it, in
+# `a_static_rust_payload_bytes_are_held_within_their_bounds_rust.cases`,
+# until a scenario's byte string became its hexadecimal bytes and the step was retired.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-rust-runtime --lib event_payload::tests::every_case_of_the_shared_table_is_refused_with_its_code_pointer_and_bound
+mutation_targets backends/rust/runtime/src/event_payload.rs
+mutation_oracles backends/rust/runtime/src/event_payload.rs tests/json_text/payload_refusal.json
+
+mutation_case "a character past U+00FF is read as the byte its low eight bits make" <<'PY'
+edit("backends/rust/runtime/src/event_payload.rs",
+     "            if (c as u32) > 0xFF {\n                return Err(self.refuse(\n                    RefusalCode::NotByteText,",
+     "            if (c as u32) > 0x10FFFF {\n                return Err(self.refuse(\n                    RefusalCode::NotByteText,")
+PY

@@ -8,31 +8,28 @@
 # `static_payload_bytes` reads the bytes of a `framed.taken` payload into a bytes
 # variable of four, into a record's field of eight and into a whole record, and compares
 # them in a guard; it expects a value past the bound to leave what it was written to as
-# it was and `errors` to count it, and a payload that carries a character past U+00FF,
-# which is no byte, to be refused with nothing written. A Python `bytes` cannot be
+# it was and `errors` to count it. A Python `bytes` cannot be
 # written into, so no case judges that the machine keeps a copy of what a host raised the
 # event with: there is nothing for a copy to protect. The mutants take one decision away
 # each:
 #
-#   a record taken whole from a payload is not held to the bound of its bytes field;
-#   a character past U+00FF is dropped from the bytes it spells and not refused.
+#   a record taken whole from a payload is not held to the bound of its bytes field.
+#
+# A character past U+00FF, which is no byte, is refused where the payload is read. A
+# scenario writes a byte string as its bytes in hexadecimal and cannot spell one, so that
+# refusal is judged by the shared refusal table's runner
+# (`a_payload_byte_string_past_u00ff_is_refused_python.cases`).
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_pytest backends/python/tests integration/static_datamodel/
 mutation_regen scripts/materialize.sh python-static-datamodel
-mutation_runtime_targets sce-build/src/forge/static_lowering.rs backends/python/runtime/sce_runtime/event_payload.py
+mutation_runtime_targets sce-build/src/forge/static_lowering.rs
 mutation_oracles backends/python/tests/integration/static_datamodel/test_static_scenarios.py sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_bytes.json
 
 mutation_case "a record taken whole from a payload is not held to its bytes field's bound" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
      "            (EntryType::Scalar(SceType::Bytes), Some(bound)) => {\n                bounded = true;\n                let held = target.bounded_bytes(&read.text, bound);",
      "            (EntryType::Scalar(SceType::Bytes), Some(bound)) if false => {\n                bounded = true;\n                let held = target.bounded_bytes(&read.text, bound);")
-PY
-
-mutation_case "a character past U+00FF is dropped from the bytes and not refused" <<'PY'
-edit("backends/python/runtime/sce_runtime/event_payload.py",
-     "                return value.encode(\"latin-1\")\n            except UnicodeEncodeError as exc:",
-     "                return value.encode(\"latin-1\", errors=\"ignore\")\n            except UnicodeEncodeError as exc:")
 PY

@@ -8,35 +8,30 @@
 # `static_payload_bytes` reads the bytes of a `framed.taken` payload into a bytes
 # variable of four, into a record's field of eight and into a whole record, and compares
 # them in a guard; it expects a value past the bound to leave what it was written to as
-# it was and `errors` to count it, and a payload that carries a character past U+00FF,
-# which is no byte, to be refused with nothing written. The mutants take one decision
-# away each:
+# it was and `errors` to count it. The mutant takes a decision away:
 #
 #   a byte string past the bound of the place it is written to is taken as the empty
 #     one, and neither leaves the place as it was nor raises error.execution, whether
-#     the place is a variable, a record's field or a field of a record taken whole;
-#   a character past U+00FF is read as the byte its low eight bits make.
+#     the place is a variable, a record's field or a field of a record taken whole.
 #
 # Every place is a `SceBytes<N>`, whose bound is its type's (docs/adr/0086, section
 # 7.4): a write that skipped the check, to a variable or to a record taken whole, would
 # not compile, so those two cases are one, the refusal, which all three places take.
+#
+# A character past U+00FF, which is no byte, is refused where the payload is read. A
+# scenario writes a byte string as its bytes in hexadecimal and cannot spell one, so that
+# refusal is judged by the shared refusal table's runner
+# (`a_payload_byte_string_past_u00ff_is_refused_rust.cases`).
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-rust-tests --test static_scenarios --test static_datamodel
 mutation_targets sce-build/src/forge/static_lowering.rs
-mutation_targets backends/rust/runtime/src/event_payload.rs
 mutation_oracles backends/rust/tests/tests/static_scenarios.rs backends/rust/tests/tests/static_datamodel.rs sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_bytes.json
 
 mutation_case "a byte string past its place's bound is not refused" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
      "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value})?\",",
      "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value}).unwrap_or_default()\",")
-PY
-
-mutation_case "a character past U+00FF is read as the byte its low eight bits make" <<'PY'
-edit("backends/rust/runtime/src/event_payload.rs",
-     "            if (c as u32) > 0xFF {\n                return Err(self.refuse(\n                    RefusalCode::NotByteText,",
-     "            if (c as u32) > 0x10FFFF {\n                return Err(self.refuse(\n                    RefusalCode::NotByteText,")
 PY
