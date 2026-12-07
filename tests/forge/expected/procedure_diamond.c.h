@@ -27,7 +27,7 @@ typedef struct {
     const char  *final_state;
 } procedure_diamond_result_t;
 
-static inline procedure_diamond_result_t procedure_diamond_execute(uint16_t sensor_value, const char * mode) {
+static inline procedure_diamond_result_t procedure_diamond_execute(uint16_t sensor_value, const char *mode) {
     /* Some L1 procedures (e.g. unconditional pipelines) ignore an input;
        silence -Wunused-parameter without losing the named slot in the
        public ABI. Emitting unconditionally keeps the template branch-free. */

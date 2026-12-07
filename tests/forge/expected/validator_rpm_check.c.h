@@ -20,7 +20,7 @@ typedef struct {
     uint16_t prev_rpm_;
 } validator_rpm_check_t;
 
-static inline validator_rpm_check_result_t validator_rpm_check_validate(validator_rpm_check_t *_st, uint16_t rpm, const char * engine_state) {
+static inline validator_rpm_check_result_t validator_rpm_check_validate(validator_rpm_check_t *_st, uint16_t rpm, const char *engine_state) {
     if (rpm > 8000)
         return (validator_rpm_check_result_t){false, "rpm_out_of_range"};
     {
