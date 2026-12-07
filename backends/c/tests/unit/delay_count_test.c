@@ -33,10 +33,10 @@ enum { FIELD_CAP = 64, LITERAL_MAX = FIELD_CAP - 1, COUNT_DIGITS = 20, MAX_LITER
 enum { TEXT_CAP = COUNT_DIGITS + LITERAL_MAX + 1 };
 
 // The literals of the table the build reads as a unit, each with the
-// milliseconds one of its unit is, and how many the table holds of each kind.
+// microseconds one of its unit is, and how many the table holds of each kind.
 static struct {
     char literal[FIELD_CAP];
-    uint64_t unit_ms;
+    uint64_t unit_us;
 } literals[MAX_LITERALS];
 
 static size_t literal_count;
@@ -67,11 +67,11 @@ static int read_case(const char *object, int index) {
         fprintf(stderr, "FAIL: case %d: the walker refused its unit: %s\n", index, refusal);
         return 1;
     }
-    uint64_t unit_ms = 0u;
+    uint64_t unit_us = 0u;
     if (strcmp(unit, "ms") == 0) {
-        unit_ms = SCE_DELAY_UNIT_MS;
+        unit_us = SCE_DELAY_UNIT_MS;
     } else if (strcmp(unit, "s") == 0) {
-        unit_ms = SCE_DELAY_UNIT_S;
+        unit_us = SCE_DELAY_UNIT_S;
     } else {
         fprintf(stderr, "FAIL: case %d: unit is \"ms\", \"s\" or null, got \"%s\"\n", index, unit);
         return 1;
@@ -81,18 +81,18 @@ static int read_case(const char *object, int index) {
         return 1;
     }
     memcpy(literals[literal_count].literal, literal, sizeof(literal));
-    literals[literal_count].unit_ms = unit_ms;
+    literals[literal_count].unit_us = unit_us;
     literal_count++;
     return 0;
 }
 
 // The two readings of one join, equal or reported: the count's, and the text's.
-static int agree(sce_delay_ms_t counted, const char *text) {
-    const sce_delay_ms_t read = sce_delay_of_text(text);
-    if (counted.is_time != read.is_time || (read.is_time && counted.ms != read.ms)) {
+static int agree(sce_delay_t counted, const char *text) {
+    const sce_delay_t read = sce_delay_of_text(text);
+    if (counted.is_time != read.is_time || (read.is_time && counted.us != read.us)) {
         fprintf(stderr, "FAIL: \"%s\": the count reads %s %" PRIu64 ", the text %s %" PRIu64 "\n", text,
-                counted.is_time ? "a time of" : "no time,", counted.ms, read.is_time ? "a time of" : "no time,",
-                read.ms);
+                counted.is_time ? "a time of" : "no time,", counted.us, read.is_time ? "a time of" : "no time,",
+                read.us);
         return 1;
     }
     return 0;
@@ -119,7 +119,7 @@ static int signed_count_agrees(int64_t count) {
             failures++;
             continue;
         }
-        failures += agree(sce_delay_of_signed_count(count, literals[k].unit_ms), text);
+        failures += agree(sce_delay_of_signed_count(count, literals[k].unit_us), text);
     }
     return failures;
 }
@@ -135,17 +135,20 @@ static int unsigned_count_agrees(uint64_t count) {
             failures++;
             continue;
         }
-        failures += agree(sce_delay_of_unsigned_count(count, literals[k].unit_ms), text);
+        failures += agree(sce_delay_of_unsigned_count(count, literals[k].unit_us), text);
     }
     return failures;
 }
 
-// The count of seconds whose milliseconds are the largest delay, rounded down.
-#define MOST_SECONDS (SCE_MAX_DELAY_MS / 1000u)
+// The counts of seconds and of milliseconds whose microseconds are the largest
+// delay, rounded down.
+#define MOST_SECONDS (SCE_MAX_DELAY_US / 1000000u)
+#define MOST_MILLIS (SCE_MAX_DELAY_US / 1000u)
 
 // The values of a signed type from `lo` to `hi` at each edge either reading
-// has: the type's own ends, a sign, zero, the count of seconds whose
-// milliseconds pass the largest delay, and the count of milliseconds that does.
+// has: the type's own ends, a sign, zero, the counts of seconds and of
+// milliseconds whose microseconds pass the largest delay, and the count of
+// microseconds that does.
 static int signed_edges_agree(int64_t lo, int64_t hi) {
     const int64_t edges[] = {
         lo,
@@ -162,6 +165,9 @@ static int signed_edges_agree(int64_t lo, int64_t hi) {
         (int64_t)MOST_SECONDS - 1,
         (int64_t)MOST_SECONDS,
         (int64_t)MOST_SECONDS + 1,
+        (int64_t)MOST_MILLIS - 1,
+        (int64_t)MOST_MILLIS,
+        (int64_t)MOST_MILLIS + 1,
         INT64_MAX - 1,
         INT64_MAX,
         hi - 1,
@@ -189,9 +195,12 @@ static int unsigned_edges_agree(uint64_t hi) {
         MOST_SECONDS - 1u,
         MOST_SECONDS,
         MOST_SECONDS + 1u,
-        SCE_MAX_DELAY_MS - 1u,
-        SCE_MAX_DELAY_MS,
-        SCE_MAX_DELAY_MS + 1u,
+        MOST_MILLIS - 1u,
+        MOST_MILLIS,
+        MOST_MILLIS + 1u,
+        SCE_MAX_DELAY_US - 1u,
+        SCE_MAX_DELAY_US,
+        SCE_MAX_DELAY_US + 1u,
         hi - 1u,
         hi,
     };
@@ -206,30 +215,32 @@ static int unsigned_edges_agree(uint64_t hi) {
 
 // The agreement is between answers, and both kinds are among them: a time,
 // and the argument error of a sign, of a count past the largest delay, and of
-// milliseconds past it.
+// microseconds past it.
 static int answers_are_both_kinds(void) {
     int failures = 0;
 
     const struct {
         const char *name;
-        sce_delay_ms_t got;
+        sce_delay_t got;
         bool is_time;
-        uint64_t ms;
+        uint64_t us;
     } cases[] = {
-        {"250 ms", sce_delay_of_unsigned_count(250u, SCE_DELAY_UNIT_MS), true, 250u},
-        {"3 s", sce_delay_of_signed_count(3, SCE_DELAY_UNIT_S), true, 3000u},
+        {"250 ms", sce_delay_of_unsigned_count(250u, SCE_DELAY_UNIT_MS), true, 250000u},
+        {"3 s", sce_delay_of_signed_count(3, SCE_DELAY_UNIT_S), true, 3000000u},
         {"-1 ms", sce_delay_of_signed_count(-1, SCE_DELAY_UNIT_MS), false, 0u},
         {"the largest uint64 of ms", sce_delay_of_unsigned_count(UINT64_MAX, SCE_DELAY_UNIT_MS), false, 0u},
-        {"the largest delay of ms", sce_delay_of_unsigned_count(SCE_MAX_DELAY_MS, SCE_DELAY_UNIT_MS), true,
-         SCE_MAX_DELAY_MS},
+        {"the largest delay in whole ms", sce_delay_of_unsigned_count(MOST_MILLIS, SCE_DELAY_UNIT_MS), true,
+         MOST_MILLIS * 1000u},
+        {"one millisecond past the largest delay", sce_delay_of_unsigned_count(MOST_MILLIS + 1u, SCE_DELAY_UNIT_MS),
+         false, 0u},
         {"one second past the largest delay", sce_delay_of_unsigned_count(MOST_SECONDS + 1u, SCE_DELAY_UNIT_S), false,
          0u},
     };
 
     for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k) {
-        if (cases[k].got.is_time != cases[k].is_time || (cases[k].is_time && cases[k].got.ms != cases[k].ms)) {
+        if (cases[k].got.is_time != cases[k].is_time || (cases[k].is_time && cases[k].got.us != cases[k].us)) {
             fprintf(stderr, "FAIL: %s: read as %s %" PRIu64 "\n", cases[k].name,
-                    cases[k].got.is_time ? "a time of" : "no time,", cases[k].got.ms);
+                    cases[k].got.is_time ? "a time of" : "no time,", cases[k].got.us);
             failures++;
         }
     }
@@ -249,8 +260,8 @@ int main(void) {
     bool milliseconds = false;
     bool seconds = false;
     for (size_t k = 0; k < literal_count; ++k) {
-        milliseconds = milliseconds || literals[k].unit_ms == SCE_DELAY_UNIT_MS;
-        seconds = seconds || literals[k].unit_ms == SCE_DELAY_UNIT_S;
+        milliseconds = milliseconds || literals[k].unit_us == SCE_DELAY_UNIT_MS;
+        seconds = seconds || literals[k].unit_us == SCE_DELAY_UNIT_S;
     }
     if (!milliseconds || !seconds || none_count == 0) {
         fprintf(stderr, "FAIL: the table names a literal of each unit and one of none\n");

@@ -9267,11 +9267,6 @@
           "kind": "implements"
         },
         {
-          "file": "backends/c/runtime/include/sce/types.h",
-          "symbol": "sce_parse_delay_ms",
-          "kind": "implements"
-        },
-        {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/SavedState.kt",
           "kind": "references"
         },
@@ -9348,6 +9343,16 @@
         {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/SendHelper.kt",
           "symbol": "delayTicksMs",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/c/runtime/include/sce/types.h",
+          "symbol": "sce_parse_delay_us",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/c/runtime/include/sce/types.h",
+          "symbol": "sce_delay_ticks_ms",
           "kind": "implements"
         }
       ],
@@ -22922,6 +22927,12 @@
       "target_kind": "section",
       "target_id": "scxml-6.2",
       "reason": "renamed parseDelayUs: a delay is read to its microsecond"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "renamed sce_parse_delay_us: a delay is read to its microsecond"
     }
   ],
   "frames": {},

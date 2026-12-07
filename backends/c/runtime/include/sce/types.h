@@ -279,35 +279,40 @@ SCE_C_UNUSED static inline const char *sce_next_auto_send_id(uint64_t *count, ch
     return buf;
 }
 
-/* The largest delay any engine can hold, in milliseconds: the positive
+/* The largest delay any engine can hold, in microseconds: the positive
    range of a signed 64-bit count, because Kotlin's `Long` is signed and
    every engine answers the same text the same way. */
-#define SCE_MAX_DELAY_MS ((uint64_t)INT64_MAX)
+#define SCE_MAX_DELAY_US ((uint64_t)INT64_MAX)
 
-/* §scxml-6.2: a `<send>` delay, read as the CSS2 time the clause names.
+/* §scxml-6.2: a `<send>` delay, read as the CSS2 time the clause names, in
+   microseconds.
 
    The grammar is ARCHITECTURE.md's "Durations (Single Source of Truth)":
    surrounding ASCII whitespace aside, a non-negative number (digits with an
    optional fraction of at least one digit, or a leading '.' and digits; no
    sign, no exponent) followed directly by "ms" or "s", either case. The
-   milliseconds are computed in exact decimal and truncated — integer
-   arithmetic throughout, so the freestanding profile needs no
-   floating-point unit. tests/durations/css2_time.json holds the cases every
-   engine is measured against.
+   microseconds are computed in exact decimal — integer arithmetic
+   throughout, so the freestanding profile needs no floating-point unit: a
+   delay is held at the precision its text states, and a digit past the
+   microsecond that is not zero rounds it up to the next one, since a
+   delayed event is delivered no earlier than its delay.
+   tests/durations/css2_time.json holds the cases every engine is measured
+   against.
 
    Answers false when the text is not a time — a bare number included — so
    the caller raises the argument error rather than choosing a wait. */
-SCE_C_UNUSED static inline bool sce_parse_delay_ms(const char *text, uint64_t *out_ms) {
+SCE_C_UNUSED static inline bool sce_parse_delay_us(const char *text, uint64_t *out_us) {
     size_t begin = 0u;
     size_t end;
     size_t whole_end;
     size_t i;
     uint64_t scale;
     uint64_t place;
-    uint64_t ms = 0u;
+    uint64_t us = 0u;
     bool has_fraction;
+    bool part = false;
 
-    if (text == NULL || out_ms == NULL) {
+    if (text == NULL || out_us == NULL) {
         return false;
     }
     end = sce_text_length(text);
@@ -321,10 +326,10 @@ SCE_C_UNUSED static inline bool sce_parse_delay_ms(const char *text, uint64_t *o
     }
     if (end - begin >= 2u && (text[end - 2u] == 'm' || text[end - 2u] == 'M') &&
         (text[end - 1u] == 's' || text[end - 1u] == 'S')) {
-        scale = 1u;
+        scale = 1000u;
         end -= 2u;
     } else if (end - begin >= 1u && (text[end - 1u] == 's' || text[end - 1u] == 'S')) {
-        scale = 1000u;
+        scale = 1000000u;
         end -= 1u;
     } else {
         return false;
@@ -352,72 +357,93 @@ SCE_C_UNUSED static inline bool sce_parse_delay_ms(const char *text, uint64_t *o
     }
     for (i = begin; i < whole_end; i++) {
         const uint64_t digit = (uint64_t)(text[i] - '0');
-        if (ms > (SCE_MAX_DELAY_MS - digit) / 10u) {
+        if (us > (SCE_MAX_DELAY_US - digit) / 10u) {
             return false;
         }
-        ms = ms * 10u + digit;
+        us = us * 10u + digit;
     }
-    if (ms > SCE_MAX_DELAY_MS / scale) {
+    if (us > SCE_MAX_DELAY_US / scale) {
         return false;
     }
-    ms *= scale;
-    /* Only the fraction digits that name whole milliseconds count; the rest
-       truncate. */
+    us *= scale;
+    /* The fraction digits that name whole microseconds count; any other that
+       is not zero leaves a part of one, which rounds the delay up. */
     place = scale / 10u;
-    for (i = whole_end + 1u; has_fraction && i < end && place > 0u; i++) {
-        const uint64_t add = (uint64_t)(text[i] - '0') * place;
-        if (ms > SCE_MAX_DELAY_MS - add) {
+    for (i = whole_end + 1u; has_fraction && i < end; i++) {
+        uint64_t add;
+        if (place == 0u) {
+            part = part || text[i] != '0';
+            continue;
+        }
+        add = (uint64_t)(text[i] - '0') * place;
+        if (us > SCE_MAX_DELAY_US - add) {
             return false;
         }
-        ms += add;
+        us += add;
         place /= 10u;
     }
-    *out_ms = ms;
+    if (part) {
+        if (us == SCE_MAX_DELAY_US) {
+            return false;
+        }
+        us++;
+    }
+    *out_us = us;
     return true;
 }
 
-/* A `<send>`'s delay where the send runs: its milliseconds when it is a time,
-   and `is_time` false when it is none, the argument error of §scxml-6.2. */
+/* The whole milliseconds of the scheduler's clock a delay of `us`
+   microseconds (sce_parse_delay_us) waits: rounded up to the next tick, never
+   down, since §scxml-6.2 delivers a delayed event no earlier than its delay.
+   The machine's clock ticks in milliseconds, coarser than a delay is read to,
+   so a delay of "0.3ms" waits one tick rather than none. */
+SCE_C_UNUSED static inline uint64_t sce_delay_ticks_ms(uint64_t us) {
+    return us / 1000u + (us % 1000u != 0u ? 1u : 0u);
+}
+
+/* A `<send>`'s delay where the send runs: its microseconds when it is a
+   time, and `is_time` false when it is none, the argument error of
+   §scxml-6.2. */
 typedef struct {
     bool is_time;
-    uint64_t ms;
-} sce_delay_ms_t;
+    uint64_t us;
+} sce_delay_t;
 
-/* The milliseconds one of each unit a count may be joined to is: `ms` and `s`,
-   either case (tests/durations/count_unit.json). */
-#define SCE_DELAY_UNIT_MS 1u
-#define SCE_DELAY_UNIT_S 1000u
+/* The microseconds one of each unit a count may be joined to is: `ms` and
+   `s`, either case (tests/durations/count_unit.json). */
+#define SCE_DELAY_UNIT_MS 1000u
+#define SCE_DELAY_UNIT_S 1000000u
 
 /* The delay of a `delayexpr` that is any text, read by the one reader. */
-SCE_C_UNUSED static inline sce_delay_ms_t sce_delay_of_text(const char *text) {
-    sce_delay_ms_t delay = {false, 0u};
-    delay.is_time = sce_parse_delay_ms(text, &delay.ms);
+SCE_C_UNUSED static inline sce_delay_t sce_delay_of_text(const char *text) {
+    sce_delay_t delay = {false, 0u};
+    delay.is_time = sce_parse_delay_us(text, &delay.us);
     return delay;
 }
 
 /* The delay of a `delayexpr` that joins an unsigned integer to the unit it
    counts (`wait + 'ms'`), computed from the integer with no text in between
    (docs/adr/0134, decision 1). The text such a join spells is the integer's
-   decimal digits followed by the unit, which sce_parse_delay_ms reads as the
-   count times `unit_ms` when that fits SCE_MAX_DELAY_MS and as no time
+   decimal digits followed by the unit, which sce_parse_delay_us reads as the
+   count times `unit_us` when that fits SCE_MAX_DELAY_US and as no time
    otherwise; this answers the same for every count. */
-SCE_C_UNUSED static inline sce_delay_ms_t sce_delay_of_unsigned_count(uint64_t count, uint64_t unit_ms) {
-    sce_delay_ms_t delay = {false, 0u};
-    if (count <= SCE_MAX_DELAY_MS / unit_ms) {
+SCE_C_UNUSED static inline sce_delay_t sce_delay_of_unsigned_count(uint64_t count, uint64_t unit_us) {
+    sce_delay_t delay = {false, 0u};
+    if (count <= SCE_MAX_DELAY_US / unit_us) {
         delay.is_time = true;
-        delay.ms = count * unit_ms;
+        delay.us = count * unit_us;
     }
     return delay;
 }
 
 /* The same of a signed integer: a negative count spells a sign, which is no
    time. */
-SCE_C_UNUSED static inline sce_delay_ms_t sce_delay_of_signed_count(int64_t count, uint64_t unit_ms) {
+SCE_C_UNUSED static inline sce_delay_t sce_delay_of_signed_count(int64_t count, uint64_t unit_us) {
     if (count < 0) {
-        const sce_delay_ms_t none = {false, 0u};
+        const sce_delay_t none = {false, 0u};
         return none;
     }
-    return sce_delay_of_unsigned_count((uint64_t)count, unit_ms);
+    return sce_delay_of_unsigned_count((uint64_t)count, unit_us);
 }
 
 /* §scxml-5.10 `_event.data`: copy the text `src` (NULL for none) whole into

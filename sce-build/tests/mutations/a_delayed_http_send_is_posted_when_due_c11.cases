@@ -24,7 +24,7 @@ mutation_oracles backends/c/tests/integration/test_a_delayed_http_send_is_posted
 
 mutation_case "C11 POSTs a delayed BasicHTTP send at once" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "{% if action.delayexpr or host_delay_ms > 0 %}\n                /* W3C SCXML 6.2.4: a `delay` is a property of the SEND, not",
+     "{% if action.delayexpr or host_delay_us > 0 %}\n                /* W3C SCXML 6.2.4: a `delay` is a property of the SEND, not",
      "{% if false %}\n                /* W3C SCXML 6.2.4: a `delay` is a property of the SEND, not")
 PY
 

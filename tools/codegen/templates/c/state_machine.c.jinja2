@@ -1494,9 +1494,9 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                    §12.3); this one's data is `event_data`. */
                 _host_req.value = sce_host_value_none();
 {% endif %}
-{% set host_delay_ms = action.delay_ms if (action.delay_ms is defined and action.delay_ms is not none and action.delay_ms > 0) else 0 %}
+{% set host_delay_us = action.delay_us if (action.delay_us is defined and action.delay_us is not none and action.delay_us > 0) else 0 %}
 {% set host_perform = csym_prefix ~ model.name ~ ('_perform_basic_http' if basic_http else '_perform_host_send') %}
-{% if action.delayexpr or host_delay_ms > 0 %}
+{% if action.delayexpr or host_delay_us > 0 %}
                 /* W3C SCXML 6.2.4: a `delay` is a property of the SEND, not
                    of the processor it named, so this waits exactly as an
                    ordinary send does. Decided here rather than in the delay
@@ -1508,17 +1508,17 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                    never sees the act. */
 {% if resolved_delay %}
                 const uint64_t _host_delay_ms = {{ resolved_delay }};
-{% elif action.native_delay_ms %}
-                /* docs/adr/0134: the wait is the milliseconds the machine
-                   computed from its own fields (`Action::native_delay_ms`), an
+{% elif action.native_delay_us %}
+                /* docs/adr/0134: the wait is the microseconds the machine
+                   computed from its own fields (`Action::native_delay_us`), an
                    integer joined to its unit from the integer, any other delay
-                   its text read by the same duration reader; an operation that
-                   fails, or a value that is not a CSS2 time, is the W3C SCXML
-                   6.2 argument error. */
+                   its text read by the same duration reader, in the clock's
+                   ticks rounded up; an operation that fails, or a value that
+                   is not a CSS2 time, is the W3C SCXML 6.2 argument error. */
                 uint64_t _host_delay_ms = 0u;
                 {
                     sce_forge_algorithm_failure_t sce_failure_ = {0};
-                    const sce_delay_ms_t _host_delay = {{ action.native_delay_ms }};
+                    const sce_delay_t _host_delay = {{ action.native_delay_us }};
                     if (sce_failure_.failed || !_host_delay.is_time) {
                         {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
                             sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, sce_failure_.failed ? ERROR_REASON_EXPRESSION_FAILED : ERROR_REASON_SEND_DELAY_INVALID,
@@ -1527,7 +1527,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                             _host_req.send_id);
                         return;
                     }
-                    _host_delay_ms = _host_delay.ms;
+                    _host_delay_ms = sce_delay_ticks_ms(_host_delay.us);
                 }
 {% elif action.delayexpr %}
                 /* The wait is read by the one duration reader every engine
@@ -1547,7 +1547,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                     return;
                 }
 {% else %}
-                const uint64_t _host_delay_ms = {{ host_delay_ms }}u;
+                const uint64_t _host_delay_ms = sce_delay_ticks_ms({{ host_delay_us }}u);
 {% endif %}
 {% if resolved_delay or action.delayexpr %}
                 /* W3C SCXML 6.2.4: a wait that came out zero is no deferral.
@@ -1842,17 +1842,18 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
             }
 {% endif %}
 {% endif %}
-{% if action.native_delay_ms %}
-            /* docs/adr/0134: the wait is the milliseconds the machine computed
-               from its own fields (`Action::native_delay_ms`), an integer joined
+{% if action.native_delay_us %}
+            /* docs/adr/0134: the wait is the microseconds the machine computed
+               from its own fields (`Action::native_delay_us`), an integer joined
                to its unit from the integer, any other delay its text read by the
-               same duration reader; an operation that fails, and a value that is
-               not a CSS2 time, are both the argument error: nothing is scheduled
-               under some default wait. */
+               same duration reader, in the clock's ticks rounded up; an
+               operation that fails, and a value that is not a CSS2 time, are
+               both the argument error: nothing is scheduled under some default
+               wait. */
             uint64_t _send_delay_ms = 0u;
             {
                 sce_forge_algorithm_failure_t sce_failure_ = {0};
-                const sce_delay_ms_t _send_delay = {{ action.native_delay_ms }};
+                const sce_delay_t _send_delay = {{ action.native_delay_us }};
                 if (sce_failure_.failed || !_send_delay.is_time) {
                     {{ P }}_raise_platform_error_with_send_id(
                         sm, {{ PU }}_EVENT_ERROR_EXECUTION, sce_failure_.failed ? ERROR_REASON_EXPRESSION_FAILED : ERROR_REASON_SEND_DELAY_INVALID,
@@ -1861,7 +1862,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                         {{ send_id_c }});
                     return;
                 }
-                _send_delay_ms = _send_delay.ms;
+                _send_delay_ms = sce_delay_ticks_ms(_send_delay.us);
             }
 {% elif action.delayexpr %}
             /* W3C SCXML 6.2 (test175): the wait is named by an expression
@@ -1882,7 +1883,9 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                 return;
             }
 {% endif %}
-{% set delay_c = '_send_delay_ms' if action.delayexpr else '(uint64_t)' ~ (action.delay_ms | default(0, true)) ~ 'u' %}
+{# The wait in the clock's ticks: a delay's microseconds rounded up to the
+   next whole millisecond, never down (ARCHITECTURE.md, "Durations"). #}
+{% set delay_c = '_send_delay_ms' if action.delayexpr else 'sce_delay_ticks_ms((uint64_t)' ~ (action.delay_us | default(0, true)) ~ 'u)' %}
 {# ── The refusals a build-time value decides ── W3C SCXML 6.2: a type or a
    target the processor cannot use is one of the element's own arguments, so
    it is refused before the payload is read — one error, nothing delivered,

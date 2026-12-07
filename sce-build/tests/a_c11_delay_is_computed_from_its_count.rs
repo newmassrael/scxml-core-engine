@@ -45,7 +45,7 @@ fn static_class(name: &str) -> PathBuf {
 
 /// The two leases whose delay the build proves a time are of the compiled
 /// class, and their sends compute the count of an unsigned input. Red if the
-/// C11 target stops computing the milliseconds (`CTarget::computes_delay_ms`),
+/// C11 target stops computing the microseconds (`CTarget::computes_delay_us`),
 /// which leaves the delay a text the build cannot prove.
 #[test]
 fn a_lease_whose_delay_is_proven_a_time_is_of_the_compiled_class() {
@@ -100,7 +100,7 @@ fn a_count_is_computed_and_any_other_delay_is_read_as_its_text() {
         "sce_delay_of_unsigned_count(",
         ", SCE_DELAY_UNIT_MS)",
         "sce_delay_of_text(",
-        "const sce_delay_ms_t _send_delay = ",
+        "const sce_delay_t _send_delay = ",
     ] {
         assert!(code.contains(spelled), "`{spelled}` in:\n{code}");
     }
