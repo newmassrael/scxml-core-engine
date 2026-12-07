@@ -16,14 +16,26 @@ import Testing
     for c in cases {
         let name = try #require(c["name"] as? String)
         let text = try #require(c["text"] as? String)
-        let got = parseDelayToMs(text)
-        if c["ms"] is NSNull || c["ms"] == nil {
-            #expect(got == nil, "\(name): read \(text.debugDescription) as \(got ?? 0) ms, the table says it is not a time")
+        let got = parseDelayToUs(text)
+        if c["us"] is NSNull || c["us"] == nil {
+            #expect(got == nil, "\(name): read \(text.debugDescription) as \(got ?? 0) us, the table says it is not a time")
         } else {
-            let ms = try #require((c["ms"] as? NSNumber)?.uint64Value, "\(name)")
-            #expect(got == ms, "\(name): read \(text.debugDescription) as \(got.map(String.init) ?? "nothing"), the table says \(ms)")
+            let us = try #require((c["us"] as? NSNumber)?.uint64Value, "\(name)")
+            #expect(got == us, "\(name): read \(text.debugDescription) as \(got.map(String.init) ?? "nothing"), the table says \(us)")
         }
     }
+}
+
+// A delay below a millisecond is held as its microseconds, and the scheduler's
+// clock, which ticks in milliseconds, waits the next whole tick for it and never
+// none (ARCHITECTURE.md, "Durations").
+@Test func aDelayBelowATickWaitsAWholeTick() {
+    #expect(parseDelayToUs("0.3ms") == 300)
+    #expect(delayTicksMs(.microseconds(300)) == 1)
+    #expect(delayTicksMs(.microseconds(1500)) == 2)
+    #expect(delayTicksMs(.microseconds(2000)) == 2)
+    #expect(delayTicksMs(.nanoseconds(1)) == 1)
+    #expect(delayTicksMs(.zero) == 0)
 }
 
 // MeshPeer holds to tests/mesh/mesh_target_cases.json, the table the C++ core's

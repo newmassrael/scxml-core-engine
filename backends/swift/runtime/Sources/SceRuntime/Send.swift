@@ -216,24 +216,26 @@ public func validateBasicHTTPSend(sendType: String, target: String, targetExpr: 
     }
 }
 
-/// The largest delay any engine can hold, in milliseconds: the positive range of a
+/// The largest delay any engine can hold, in microseconds: the positive range of a
 /// signed 64-bit count, because Kotlin's `Long` is signed and every engine answers
 /// the same text the same way.
-public let maxDelayMs = UInt64(Int64.max)
+public let maxDelayUs = UInt64(Int64.max)
 
-/// Reads a `<send>` delay as the CSS2 time §scxml-6.2 names.
+/// Reads a `<send>` delay as the CSS2 time §scxml-6.2 names, in microseconds.
 ///
 /// The grammar is ARCHITECTURE.md's "Durations (Single Source of Truth)":
 /// surrounding ASCII whitespace aside, a non-negative number (digits with an
 /// optional fraction of at least one digit, or a leading "." and digits; no sign,
-/// no exponent) followed directly by "ms" or "s", either case. The milliseconds are
-/// computed in exact decimal and truncated, never through a float.
-/// `tests/durations/css2_time.json` holds the cases every engine is measured
-/// against.
+/// no exponent) followed directly by "ms" or "s", either case. The microseconds are
+/// computed in exact decimal, never through a float: a delay is held at the
+/// precision its text states, and a digit past the microsecond that is not zero
+/// rounds it up to the next one, since a delayed event is delivered no earlier than
+/// its delay. `tests/durations/css2_time.json` holds the cases every engine is
+/// measured against.
 ///
 /// Returns nil when the text is not a time (a bare number included), so the caller
 /// raises the argument error and does not choose a wait.
-public func parseDelayToMs(_ text: String) -> UInt64? {
+public func parseDelayToUs(_ text: String) -> UInt64? {
     let isSpace = { (byte: UInt8) in byte == 0x20 || (byte >= 0x09 && byte <= 0x0D) }
     var all = ArraySlice(text.utf8)
     while let first = all.first, isSpace(first) {
@@ -248,10 +250,10 @@ public func parseDelayToMs(_ text: String) -> UInt64? {
     let scale: UInt64
     if all.count >= 2, lower(all[all.endIndex - 2]) == UInt8(ascii: "m"), lower(all[all.endIndex - 1]) == UInt8(ascii: "s") {
         number = all.dropLast(2)
-        scale = 1
+        scale = 1000
     } else if all.count >= 1, lower(all[all.endIndex - 1]) == UInt8(ascii: "s") {
         number = all.dropLast(1)
-        scale = 1000
+        scale = 1_000_000
     } else {
         return nil
     }
@@ -269,28 +271,59 @@ public func parseDelayToMs(_ text: String) -> UInt64? {
     if whole.isEmpty && point == nil {
         return nil
     }
-    var ms: UInt64 = 0
+    var us: UInt64 = 0
     for byte in whole {
         let digit = UInt64(byte - 0x30)
-        if ms > (maxDelayMs - digit) / 10 {
+        if us > (maxDelayUs - digit) / 10 {
             return nil
         }
-        ms = ms * 10 + digit
+        us = us * 10 + digit
     }
-    if ms > maxDelayMs / scale {
+    if us > maxDelayUs / scale {
         return nil
     }
-    ms *= scale
-    // Only the fraction digits that name whole milliseconds count; the rest
-    // truncate.
+    us *= scale
+    // The fraction digits that name whole microseconds count; any other that is
+    // not zero leaves a part of one, which rounds the delay up.
     var place = scale / 10
-    for byte in fraction where place > 0 {
+    var part = false
+    for byte in fraction {
+        if place == 0 {
+            part = part || byte != UInt8(ascii: "0")
+            continue
+        }
         let add = UInt64(byte - 0x30) * place
-        if ms > maxDelayMs - add {
+        if us > maxDelayUs - add {
             return nil
         }
-        ms += add
+        us += add
         place /= 10
     }
-    return ms
+    if part {
+        if us == maxDelayUs {
+            return nil
+        }
+        us += 1
+    }
+    return us
+}
+
+/// The whole milliseconds of the scheduler's clock a delay waits: `delay` rounded up
+/// to the next tick, never down, since §scxml-6.2 delivers a delayed event no earlier
+/// than its delay. The clock ticks in milliseconds, coarser than the microseconds
+/// `parseDelayToUs` holds, so a delay of `0.3ms` waits one tick rather than none. A
+/// delay of no time waits none, and one past `Int64.max` ticks waits `Int64.max`.
+public func delayTicksMs(_ delay: Duration) -> Int64 {
+    let (seconds, attoseconds) = delay.components
+    if seconds < 0 || (seconds == 0 && attoseconds <= 0) {
+        return 0
+    }
+    let attosecondsPerMs: Int64 = 1_000_000_000_000_000
+    let (millis, overflow) = seconds.multipliedReportingOverflow(by: 1000)
+    if overflow {
+        return Int64.max
+    }
+    let part: Int64 = attoseconds % attosecondsPerMs > 0 ? 1 : 0
+    let (ticks, past) = millis.addingReportingOverflow(attoseconds / attosecondsPerMs + part)
+    return past ? Int64.max : ticks
 }

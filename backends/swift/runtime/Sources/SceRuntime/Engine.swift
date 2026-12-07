@@ -1126,7 +1126,7 @@ public final class Engine<Policy: StatePolicy> {
     ) -> String {
         scheduler.scheduleEvent(
             event,
-            readyAtMs: schedNowMs() + delay.wholeMilliseconds,
+            readyAtMs: readyAtMs(after: delay),
             sendID: sendID,
             eventData: eventData,
             sender: sender
@@ -1156,7 +1156,7 @@ public final class Engine<Policy: StatePolicy> {
         if delay > .zero {
             scheduler.scheduleEvent(
                 event,
-                readyAtMs: schedNowMs() + delay.wholeMilliseconds,
+                readyAtMs: readyAtMs(after: delay),
                 sendID: sendID,
                 eventData: eventData,
                 sender: sender,
@@ -1246,7 +1246,7 @@ public final class Engine<Policy: StatePolicy> {
                 if delayed {
                     scheduler.scheduleEvent(
                         event,
-                        readyAtMs: schedNowMs() + delay.wholeMilliseconds,
+                        readyAtMs: readyAtMs(after: delay),
                         sendID: sendID,
                         eventData: eventData,
                         sender: sender,
@@ -1423,7 +1423,7 @@ public final class Engine<Policy: StatePolicy> {
     ) -> String {
         scheduler.scheduleRouted(
             event,
-            readyAtMs: schedNowMs() + delay.wholeMilliseconds,
+            readyAtMs: readyAtMs(after: delay),
             sendID: sendID,
             eventData: eventData,
             sender: sender,
@@ -1609,6 +1609,14 @@ public final class Engine<Policy: StatePolicy> {
     /// read the clock live.
     private func schedNowMs() -> Int64 {
         inTurn ? turnNowMs : clock().elapsedMs()
+    }
+
+    /// The deadline of a send delayed by `delay`: this turn's instant plus the delay's
+    /// ticks, rounded up to the next whole tick (`delayTicksMs`), and the latest
+    /// instant the clock holds where the sum would pass it.
+    private func readyAtMs(after delay: Duration) -> Int64 {
+        let (sum, overflow) = schedNowMs().addingReportingOverflow(delayTicksMs(delay))
+        return overflow ? Int64.max : sum
     }
 
     /// Opens a turn: it takes the single clock reading that everything inside it uses.

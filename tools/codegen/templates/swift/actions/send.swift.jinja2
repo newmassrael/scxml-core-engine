@@ -152,9 +152,9 @@
    it. The build read a static delay once, by the grammar every engine shares
    (ARCHITECTURE.md, "Durations"). #}
 {% if delay_value %}
-{% set delay_swift = 'Duration.milliseconds(Int64(sendDelayMs))' %}
+{% set delay_swift = 'Duration.microseconds(Int64(sendDelayUs))' %}
 {% elif action.delay %}
-{% set delay_swift = 'Duration.milliseconds(' ~ action.delay_ms ~ ')' %}
+{% set delay_swift = 'Duration.microseconds(' ~ action.delay_us ~ ')' %}
 {% else %}
 {% set delay_swift = none %}
 {% endif %}
@@ -318,7 +318,7 @@
                     }
 {% endif %}
 {% if delay_value %}
-                    var sendDelayMs: UInt64 = 0
+                    var sendDelayUs: UInt64 = 0
                     if sendArgError.isEmpty {
                         // The delay is a string computed from the machine's fields now, and
                         // read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
@@ -327,8 +327,8 @@
 {% if action.native_delay_fails %}
                         do {
                             let sceDelay = {{ delay_value }}
-                            if let ms = parseDelayToMs(sceDelay) {
-                                sendDelayMs = ms
+                            if let us = parseDelayToUs(sceDelay) {
+                                sendDelayUs = us
                             } else {
                                 sendArgError = "<send> delayexpr is not a CSS2 time"; sendArgReason = .sendDelayInvalid
                             }
@@ -337,8 +337,8 @@
                         }
 {% else %}
                         let sceDelay = {{ delay_value }}
-                        if let ms = parseDelayToMs(sceDelay) {
-                            sendDelayMs = ms
+                        if let us = parseDelayToUs(sceDelay) {
+                            sendDelayUs = us
                         } else {
                             sendArgError = "<send> delayexpr is not a CSS2 time"; sendArgReason = .sendDelayInvalid
                         }

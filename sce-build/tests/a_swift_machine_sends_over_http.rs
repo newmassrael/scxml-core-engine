@@ -209,8 +209,8 @@ fn a_delayed_http_send_is_handed_to_the_scheduler() {
             .1;
         assert!(
             written.contains("engine.scheduleHTTPSend(")
-                && written.contains("Duration.milliseconds(1000)"),
-            "the delay goes to the scheduler, in milliseconds:\n{written}"
+                && written.contains("Duration.microseconds(1000000)"),
+            "the delay goes to the scheduler, in microseconds:\n{written}"
         );
         assert!(
             !written.contains("engine.performHTTPSend("),

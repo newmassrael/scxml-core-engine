@@ -21,11 +21,3 @@ public func sceLog(_ message: @autoclosure () -> String) {
 public func sceLogRender(machine: String, template: String, location: String) {
     sceLog("\(machine): <sce:render template=\"\(template)\"> wrote \(location)")
 }
-
-extension Duration {
-    /// This duration in whole milliseconds, truncated toward zero.
-    var wholeMilliseconds: Int64 {
-        let (seconds, attoseconds) = components
-        return seconds * 1000 + attoseconds / 1_000_000_000_000_000
-    }
-}
