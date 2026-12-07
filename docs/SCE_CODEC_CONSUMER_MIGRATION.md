@@ -5729,3 +5729,46 @@ any codec reads or writes changes: the decode of every codec is as it was.
 - **A frame of an arm the build leaves out is handed to `unbuilt(head)`** where the codec has an arm under a build
   feature (Rust, C, C++, Swift). It refuses with `VariantArmNotBuilt`, as the decode does; a consumer that skips
   such a frame answers for it there.
+## A host feature a statechart invokes is a call of a standard seam (ADR 0170, amendment of 2026-12-07)
+
+Landing: the commits that add this section. Nothing a consumer compiles today stops compiling and no host feature
+changes: `sce-host-mac`, `sce-host-random-bytes`, `sce-host-credential-issue`, `sce-host-credential-revoke`,
+`sce-host-cose-verify1` and `sce-host-password-verify` keep their types, records and outcomes
+(docs/SCE_HOST_FEATURES.md). What is new is a standard seam for each, whose call is a contracted call the formal judge
+reads (ADR 0169 D10) where the host-run `<invoke>` is a premise no seam covers. A `sce-static` statechart generated for
+Rust moves one invocation at a time:
+
+- **The import.** `<sce:import kind="seam" src="sce:std/crypto/mac.scxml" as="mac"/>` (or
+  `crypto/random_source`, `crypto/cose_verify`, `auth/password`, `auth/credential`), and the enumeration of its
+  outcome, `<sce:import kind="enum" src="sce:std/crypto/mac_outcome.scxml" as="mac_outcome"/>`, under any alias the
+  statechart likes.
+- **The invocation.** `<invoke type="sce-host-mac" sce:request="MacRequest" sce:result="MacResult">` becomes
+  `<invoke type="sce:seam" sce:operation="mac.tag">`, its `<param>`s the same names (`key_id`, `message`); the
+  `sce:request` and `sce:result` records and their imports go. The operations are `random_source.draw`, `mac.tag`,
+  `cose_verify.verify1`, `password.verify`, `credential.issue` and `credential.revoke`, each taking the request's
+  fields at their types and bounds (the named bounds `mac_message`, `random_bytes`, `cose_signed` and
+  `cose_payload` kept).
+- **The completion.** `done.invoke.<id>` carries the record's fields as before, `_event.data.tag`,
+  `_event.data.valid` and the rest, except that the text `_event.data.error` is gone: `_event.data.outcome` is a
+  value of the feature's outcome enumeration, its success variant for an empty `error` (`drawn`, `tagged`,
+  `verified`, `checked`, `done`) and the variant of the same name for each failure or refusal code
+  (`invalid_argument`, `unknown_key`, `key_retired`, `busy`, `unavailable`). A guard
+  `_event.data.error === ''` is written `_event.data.outcome === mac_outcome.tagged`; a refusal that was
+  `error.execution` with `{"reason":"invalid_argument"}` is the outcome `invalid_argument` of the completion. A
+  breach of the contract is `error.seam.contract`, which the statechart handles as any call of a seam's.
+- **The host.** The machine's `<Machine>Seams` trait gains an accessor per import (`fn mac(&mut self) -> &mut dyn
+  MacCalls`), answered with the seam's checked caller (`MacCaller::new(body, world, clock)`) of a body over the
+  world the host already has: its world implements `MacWorld` (`key`, and the function `hmac` the key store
+  computes), and its body implements `Mac<W>` by asking the world, as `tests/seam_consumer/src/keystore_mac.rs`
+  does. The world's `hmac` must answer the same tag for the same key and message, which the contract states and the
+  body's proof assumes.
+- **Where a seam is no move yet.** `sce-host-mac-verify` and the other host features stay host-run invocations, and
+  so does an `sce-host-cose-verify1` that names `sce:payload` (the payload decoded into a record), since the seam
+  answers the payload's bytes. A
+  statechart that calls one of these seams is generated for Rust alone, as every statechart that imports a seam is,
+  and the formal judge's model of a machine refuses the call by name until it reads a record, a byte string and a
+  text (ADR 0170, the amendment of 2026-12-07, item 8): the move gives a contracted body, a checked caller and a
+  harness now, and a modelled call when the model reads one.
+- **A Rust crate that builds `sce_build::forge::model::SeamCall` or `sce_build::forge::seam_call::SeamCallInvoke` by
+  a literal** names the new fields, `function` (`false` for a call) and `result_fields`; one that reads
+  `SeamCallInvoke::result_type` finds `None` for an operation that answers a record and reads `result_fields`.

@@ -3540,6 +3540,13 @@ machine holds a declared variant and nothing else. The Rust machine holds the
 value in its own type for the enumeration and crosses it into the type the
 enumeration's unit declares, which the seam takes, and back.
 
+Amended by: ADR 0170 (the amendment of 2026-12-07, item 6): a call of an
+operation that answers a record carries the record field by field: its
+`done.invoke.<id>` holds the record's fields, `_event.data.<field>`, each of
+the field's type (an enumeration's in the statechart's own), in place of
+`_event.data.result`. The standard seams of the host features
+(`sce:std/crypto`, `sce:std/auth`) each answer such a record.
+
 An `<invoke>` whose `type` names no processor this platform
 implements is **accepted, not rejected as malformed**: §scxml-6.4.1
 defines the case — the processor "MUST place error.execution in the

@@ -25,6 +25,9 @@
   5").
 - Amended 2026-12-07: the frame is stated by `<sce:modifies>`, which settles the record's one open question (section
   "Amended 2026-12-07: the frame is stated").
+- Amended 2026-12-07: the host features a statechart invokes are standard seams, for sce-licensing claim 26, item 7:
+  a function of the world, a record of a byte string or a text, and a call that carries a record field by field
+  (section "Amended 2026-12-07: the host features are standard seams").
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
@@ -1415,3 +1418,112 @@ item 5 is the migration; item 6 is order step 9.
    holds state (ADR 0197's order step 6); a generated world that changes a field its call does not list, refused by the
    harness of a body that relies on the frame; and the contract module `LinkTx.tla` with an unlisted field's
    `UNCHANGED` removed, refused by TLC, which reports a successor state its action does not completely specify.
+
+## Amended 2026-12-07: the host features are standard seams
+
+sce-licensing claim 26, item 7, asks that every invoke of a host feature be a contracted call of a seam the formal
+judge reads (ADR 0169 D10), for the five features it calls: `sce-host-mac`, `sce-host-random-bytes`, the credentials
+(`sce-host-credential-issue`, `sce-host-credential-revoke`), `sce-host-cose-verify1` and
+`sce-host-password-verify`. Each is written here as a seam document in `sce:std`. Three things no amendment before
+this one decided are decided by the owner's standing rule for what no record has decided (the most long-term correct
+structure, ultimate, textbook in its academic foundations, cost ignored), in the form the standard environment of a
+model checker gives a component it does not compute: a free input where the component is nondeterministic, an
+uninterpreted function where it is functional. Item 1 lists the documents; items 2 and 3 add the function of the
+world and give its meaning; item 4 gives each feature's semantics; item 5 amends the record an operation answers
+(item 1 of the amendment in order step 5); item 6 amends what a call carries (item 2 of the amendment for a call that
+carries a byte string and a text); item 7 is the refusals; item 8 is what the formal judge still owes.
+
+1. **The documents.** Each operation takes the host feature's request as its parameters, at the same types and bounds
+   (named bounds kept: `mac_message`, `random_bytes`, `cose_signed`, `cose_payload`), and answers a record of
+   the feature's result in which the text `error` gives way to an enumeration `outcome` of the feature's failure
+   and refusal codes, with one variant for success:
+
+   | Host feature | Seam and operation | Record answered | Outcome |
+   |---|---|---|---|
+   | `sce-host-random-bytes` | `sce:std/crypto/random_source.scxml`, `draw` | `random_drawn` | `random_outcome` |
+   | `sce-host-mac` | `sce:std/crypto/mac.scxml`, `tag` | `mac_tagged` | `mac_outcome` |
+   | `sce-host-cose-verify1` | `sce:std/crypto/cose_verify.scxml`, `verify1` | `cose_verified` | `cose_outcome` |
+   | `sce-host-password-verify` | `sce:std/auth/password.scxml`, `verify` | `password_checked` | `password_outcome` |
+   | `sce-host-credential-issue` | `sce:std/auth/credential.scxml`, `issue` | `credential_issued` | `credential_outcome` |
+   | `sce-host-credential-revoke` | `sce:std/auth/credential.scxml`, `revoke` | `credential_revoked` | `credential_outcome` |
+
+   Every record and enumeration is a standard document beside its seam (`stdlib/crypto`, `stdlib/auth`). No seam
+   holds an abstract state: what each feature keeps (the key store, the trust sets, the issuer's records) is the
+   world's, which a contract reads only through the world's calls and functions. The host features themselves stay
+   (docs/SCE_HOST_FEATURES.md); a statechart moves from one to the other by the migration
+   docs/SCE_CODEC_CONSUMER_MIGRATION.md gives.
+2. **A function of the world.** `<sce:world>` may hold `<sce:function name="..." result="...">`, its parameters
+   `<sce:param>` as a call's are. It is a world call of no contract and no frame: it carries no `<sce:require>`,
+   `<sce:ensure>` or `<sce:modifies>`, changes nothing, and answers the same value for the same arguments. Its
+   parameters and its result are `bool`, a fixed-width integer, `bytes[N]` or `string[N]` of a written bound: a
+   handle is the world's alone, and an enumeration answers what the world did, which is a call's. It shares one scope
+   of names with the world's calls, and a name the contract language applies (`len`, `slice`, `old`) is refused.
+   The contracts of the init and of the operations apply it by its bare name, `hmac(key_id, message)`, at the types
+   of its parameters; a world call's contract does not, so the world's contracts stay first-order over their own
+   call. The interface declares it as a method of the world in Rust and a call of the world in C11, documented as a
+   function, and a body calls it as it calls any world call.
+3. **What a function means.** It is an uninterpreted function symbol of the theory of equality (Ackermann's
+   reduction; Burch and Dill, CAV 1994): a contract knows of it only that equal arguments give equal answers. Every
+   check reads it the one way a model checker gives such a symbol a value, a random oracle sampled lazily (Bellare and
+   Rogaway, CCS 1993): the first application to given arguments chooses any value of the result's type, and every
+   later application to the same arguments answers that value.
+   - **The Kani harness** keeps a memo per function (`HarnessFunctions`, keyed by the arguments' bytes and integers)
+     and answers each application from it, choosing with `kani::any` on a miss; the world's method and every
+     postcondition apply the function through the same memo, so a body that answers `tag` with any other value than
+     the world's `hmac` of the same key and message breaks the postcondition, and one that answers the world's value
+     keeps it whatever that value is. The unwinding bound counts the fields of the records the operations answer.
+   - **The simulated world** (ADR 0178 D6) keeps a memo of its own, keyed by the text of the arguments, and chooses a
+     first answer as it chooses a call's.
+   - **The checked caller** (item 5 of the amendment of order step 6) checks no clause that applies a function: the
+     answer is the world's, which the caller does not hold, so such a clause is the body's proof's, as a clause over
+     the world is.
+   - **The C11 harness and Verus** apply no function yet, and a contract that applies one is refused by name ("the
+     function `hmac` of the world, which the Rust harness alone applies"); a seam that declares a function and does
+     not apply it is proved as before, the function a call of no contract, which over-approximates it.
+4. **The semantics of each feature.**
+   - **Random bytes are a free input.** The world call `fill` answers any byte string of the length asked for, or
+     none, and no two draws are related: a nondeterministic choice, not a function, since two draws of one length
+     differ. The bound of a draw is the named bound `random_bytes` (256), and the bytes are marked secret.
+   - **A MAC and a COSE_Sign1 verification are functional.** `hmac` of `mac`, and `verifies`, `signer` and
+     `payload` of `cose_verify`, are functions of the world, so two tags of one message under one key are equal
+     and a statechart may compare a tag it computed with one it was given; what makes a key tag or a trust set verify
+     is a world call (`key`, `trust`), since a key is retired and a trust set replaced while the system runs.
+   - **A password check answers a truth value.** `matches(password, hash)` is a function of the world; whether a hash
+     is due for rehashing is the world call `rehash`, since it changes when the checker's parameters do. The
+     operation `verify` answers `valid` as `matches` does when its outcome is `checked`, and rehashes only a
+     matching password.
+   - **A credential is an opaque handle.** The world call `mint` answers a token that is not empty and of which a
+     contract knows nothing more, and `revoke_all` the count revoked. A statechart only holds a token, compares it
+     and hands it on, so its behaviour is the same whatever token it is given (data independence, Wolper, POPL 1986),
+     and a model needs no token value beyond equality. It is a text and not a `handle:`, since a handle never
+     crosses to a statechart (item 2 of the amendment for a call that carries a byte string and a text) and a bearer
+     credential is handed to a client.
+5. **A record an operation answers holds a byte string and a text.** Item 1 of the amendment in order step 5 gave a
+   record `bool`, fixed-width integer and enumeration fields; it holds as well `bytes[N]` and `string[N]` of a
+   written bound. The Rust payload of such a record is generic over the storage of what it holds (docs/adr/0086,
+   section 16.3), and a seam holds it inline, as its own byte strings are: the interface names it
+   `<record>::<Record>Payload<::sce_portable_bytes::Inline>`. The harness reads a field of a byte string as a
+   slice and one of a text as its bytes, as it reads a parameter of either.
+6. **A call carries a record an operation answers, field by field.** The completion of a call of an operation that
+   answers a record holds the record's fields, `_event.data.<field>`, each of the field's type (an enumeration's in
+   the statechart's own type, item 1 of the amendment for the first seam written above another), in place of
+   `_event.data.result`; a field of a type a call does not carry is refused on the call, naming the record. The Rust
+   start site builds the completion from the record the seam answers, crossing each enumeration back into the
+   machine's type and copying each byte string and text into the completion's own. A call carries `bool`, the
+   fixed-width integers, an enumeration, a byte string and a text, and a record of them an operation answers.
+7. **Refusals.** No code is added: a function named as a contract operation is `validation/seam-name-taken`; a
+   parameter or a result of a type a function does not take is `validation/seam-type-unbounded`, which lists the
+   types it does; a function with no result is `validation/missing-attribute`; a function applied where it is not in
+   scope, in a world call's contract, is `expression/unsupported-builtin`; a record field of a type a record does not
+   take is `validation/attribute-rule-violated`, as before. The grammar gains `<sce:function>` in
+   `schemas/sce-forge-ext.xsd` and the forge AST export a seam call's `function` flag
+   (`apis/forge-ast.v1.schema.json`), both `pre-release` in SCE_WIRE_CONTRACTS.md and both additive.
+8. **What the formal judge still owes.** The document model (`formal::document_model`, item 6 of the amendment in
+   order step 8) still refuses, by name, a call whose result is a record or a byte string or a text
+   (`formal/no-translation`), so a statechart that calls one of these seams is modelled once it reads the record's
+   fields as one completion of several fields, holds a byte string and a text as the contract module does
+   (`BytesUpTo(N)`), and reads each function of the world as a variable of the model holding the function's answers
+   so far, a partial function that grows at each first application (the random oracle of item 3, sampled lazily, as
+   TLA+ writes it: a variable `f \in [D -> R \cup {None}]` that an action sets at an argument still `None`). The
+   contract module of a seam with no abstract state writes no module today, and a seam that applies a function gains
+   one only with that change.

@@ -159,6 +159,15 @@ its holder, empty at first.
   the body may assume. A call's contract reads its parameters, `result` and the world state's fields by their names,
   and its `<sce:modifies field>` children list the world state's fields it may change, by the same names (section 2.7,
   "The frame").
+- **`<sce:function name result>`**: a function of the world, a call of no contract and no frame that answers the same
+  value for the same arguments, with `<sce:param name type>` children. Its parameters and its result are `bool`, a
+  fixed-width integer, `bytes[N]` or `string[N]`. The contracts of the init and of the operations apply it by its
+  name, `hmac(key_id, message)`; a world call's contract does not. It is what a component the seam does not compute
+  but that is functional is to a contract, a MAC or a signature check: only that equal arguments give equal answers
+  (ADR 0170, "Amended 2026-12-07: the host features are standard seams", items 2 and 3). The body calls it as any world
+  call; the Kani harness answers it from a memo, so a body that answers another value than the world's breaks a
+  postcondition that applies it. A name the contract language applies (`len`, `slice`, `old`) is refused,
+  `validation/seam-name-taken`, and a function shares one scope of names with the calls.
 
 The badge's world is a display: `show(text)` leaves the display showing `text` (`shown === text`).
 
@@ -269,7 +278,9 @@ extended for contracts ("Amended in order step 2", items 1 to 5):
 - `result`, `world` and `old` are the contract's own names: a parameter or a field so named, two names of one scope,
   and a handle and a field of one name are refused, `validation/seam-name-taken`;
 - a record's field is `result.<field>`; a seam below is read as `world.<alias>.<field>` (its abstract state) and
-  `world.<alias>.world.<field>` (its world state).
+  `world.<alias>.world.<field>` (its world state);
+- a function of the world is applied by its name in the contract of the init and of an operation (section 2.4); in
+  a world call's it is `expression/unsupported-builtin`.
 
 In the XML, `<`, `>` and `&&` are written `&lt;`, `&gt;` and `&amp;&amp;`, as the badge's `issue` writes its
 postcondition.
@@ -291,8 +302,10 @@ frame or the postcondition.
 ### 2.8 A record an operation answers
 
 An operation may answer a record: `result="record:<alias>"`, the alias of an event-schema document the seam imports,
-each field of which is a `bool`, a fixed-width integer or an enumeration the seam imports by the alias the record's own
-import gives it. A postcondition reads it field by field. A record is an answer only: as a parameter it is refused as an
+each field of which is a `bool`, a fixed-width integer, an enumeration the seam imports by the alias the record's own
+import gives it, or a `bytes[N]` or `string[N]` of a written bound (ADR 0170, "Amended 2026-12-07: the host features
+are standard seams", item 5). A postcondition reads it field by field. In Rust a record that holds a byte string or a
+text is its payload held inline, `<record>::<Record>Payload<::sce_portable_bytes::Inline>`. A record is an answer only: as a parameter it is refused as an
 unbounded type ("Amended in order step 5", item 1). `link_lend`'s `complete` answers which range it asked the world
 about and what the world said (`sce:std/link/lend_completion.scxml`):
 
@@ -378,7 +391,12 @@ Rust machine refuses the import.
 - A call carries `bool`, the fixed-width integers, an enumeration, a byte string and a text, each as a parameter and
   as the result, at the seam's bound. It converts nothing between a text and a byte string: a text the machine
   computes, given for a byte-string parameter, is refused ("Amended for a call that carries a byte string and a
-  text", items 2 and 3). A handle, a fixed array and a record are not carried.
+  text", items 2 and 3). A handle and a fixed array are not carried.
+- An operation that answers a record is carried field by field: its completion holds the record's fields,
+  `_event.data.<field>`, each of the field's type and an enumeration's in the statechart's own, in place of
+  `_event.data.result` (ADR 0170, "Amended 2026-12-07: the host features are standard seams", item 6).
+  `tests/seam_consumer/documents/signer.scxml` reads `_event.data.outcome` and `_event.data.tag` of
+  `sce:std/crypto/mac.scxml`'s `tag`.
 - What a call may not be is refused where it is written, `validation/seam-call`: a `sce:seam` invoke with no
   `sce:operation` or no `id`; a `src`, `srcexpr`, `typeexpr`, `idlocation`, `namelist`, `autoforward`, `<content>`,
   `<finalize>`, `sce:request`, `sce:result` or deadline parameter (the operation's `within` is the deadline); an alias
@@ -468,7 +486,14 @@ The policy holds the host, so an invocation and an action of one seam reach one 
 
 A host-run `<invoke>` of any type other than `sce:seam`, and an `<sce:action>` of a statechart that imports no seam,
 keep the forms they had before seams (SCE Accepted Subset §2.11 and §2.12), and each is a premise no seam covers:
-the judge of seams lists it for every statechart its manifest names (section 6.4). A statechart that imports a seam is
+the judge of seams lists it for every statechart its manifest names (section 6.4). Five host features have a standard
+seam a statechart calls in their place, whose contract the judge reads (ADR 0170, "Amended 2026-12-07: the host
+features are standard seams"): `sce-host-random-bytes` (`sce:std/crypto/random_source.scxml`, `draw`),
+`sce-host-mac` (`sce:std/crypto/mac.scxml`, `tag`), `sce-host-cose-verify1`
+(`sce:std/crypto/cose_verify.scxml`, `verify1`), `sce-host-password-verify` (`sce:std/auth/password.scxml`,
+`verify`), and `sce-host-credential-issue` and `sce-host-credential-revoke` (`sce:std/auth/credential.scxml`,
+`issue` and `revoke`). The host gives each body over its own key store, random source and issuer, and the move from
+the host feature is in docs/SCE_CODEC_CONSUMER_MIGRATION.md. A statechart that imports a seam is
 generated for Rust alone; C11, C++ over a C11 body, Kotlin, Swift, Go, Python and the Interpreter refuse it by name at
 the import (item 11; "Amended in order step 4", item 13).
 
@@ -1136,7 +1161,11 @@ lists the premises it can see (section 6.4), and the records name the rest.
   the generated machine and the delivery of its completion are not written for C11, and C++ over a C11 body waits for
   them ("Amended in order step 4", item 13). A seam above another is generated for Rust alone.
 - **What the model refuses.** The cases of section 7's last paragraph, an `<sce:action>` of a statechart that imports a
-  seam among them, have no model yet.
+  seam among them, have no model yet; so does a call of an operation that answers a record, a byte string or a text,
+  which the standard seams of the host features all are, and a function of the world (ADR 0170, "Amended 2026-12-07:
+  the host features are standard seams", item 8).
+- **A function of the world in C11 and Verus.** The C11 harness and Verus apply no function of the world, and refuse a
+  contract that applies one by name; the Kani harness proves such a body.
 - **The C11 simulated world, and a simulated world for a consumer.** Section 8's last paragraph.
 - **The contract module of `link_lend`** is not committed beside `LinkTx.tla`: its count of states has not been measured
   by a run of TLC ("Amended in order step 5", item 12).
