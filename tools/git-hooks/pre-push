@@ -24,7 +24,8 @@
 # what they change relative to the remote.
 #
 # Every push is bounded. `PUSH_BUDGET_S` in the registry is the ceiling on
-# what this hook may cost — the owner set it at five minutes — and the gates
+# what this hook may cost — the owner set it at five minutes, and at two
+# minutes on 2026-12-07 (docs/adr/0196) — and the gates
 # that did not fit are marked `ci_only`: no push runs them, and CI does. The
 # hook prints which ones it handed over at the end of a run, because a
 # delegation nobody is told about is how a CI lane stays red for eight pushes.

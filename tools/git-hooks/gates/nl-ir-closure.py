@@ -50,6 +50,11 @@
     # budget bounds ("The push budget" in gate_registry.py). It read
     # 1.3s warm on a developer's tree.
     "cost_s": 117,
+    # Audited after landing (docs/adr/0196): what the landing seat pays is
+    # the generator build row G4 asks for, 117s against 1.3s warm.
+    "ci_only": "117s where the landing queue judges it, over the landing's "
+               "ceiling (docs/adr/0196). nl-ir-closure.yml runs it on every "
+               "push of main.",
     "summary": "the NL→IR closure ledger vs the tree it describes",
     "cache": True,
     "inputs": None,

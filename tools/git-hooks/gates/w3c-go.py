@@ -54,6 +54,11 @@
     # budget bounds ("The push budget" in gate_registry.py). It read
     # 10s warm on a developer's tree.
     "cost_s": 143,
+    # Audited after landing (docs/adr/0196): the landing seat pays the Go
+    # module builds and the generated suite's compile, 143s against 10s warm.
+    "ci_only": "143s where the landing queue judges it, over the landing's "
+               "ceiling (docs/adr/0196). w3c-tests.yml runs it on every push "
+               "of main.",
     "summary": "W3C conformance, Go AOT",
     # It runs in the host image wherever it runs (ADR 0145): the runner runs
     # `scripts/gate` inside the image its Containerfile addresses, so the

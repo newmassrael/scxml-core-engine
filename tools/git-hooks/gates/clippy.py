@@ -11,12 +11,17 @@
     # the clearest single illustration of why the numbers here cannot be
     # trusted to a factor of two.
     #
-    # Local: the landing queue judges it. Out of the merge queue, on
-    # 2026-11-20 item 290 landed two `explicit_auto_deref` errors and main
-    # stayed red until item 298. Where the queue judges it, it takes 260s
-    # (1621s once on a machine short of memory), which fits the ceiling as
-    # the judgment's length on the build machines (docs/adr/0160) though not
-    # as a sum.
+    # Audited after landing (docs/adr/0196). It was judged by the landing
+    # queue from 2026-11-20, after item 290 landed two `explicit_auto_deref`
+    # errors and main stayed red until item 298, and it was the longest unit
+    # of every judgment that reached a Rust file: 260s where the queue judges
+    # it, 1621s once on a machine short of memory. The trade is the one the
+    # owner chose on 2026-12-07: a lint red arrives on clippy-check.yml's run
+    # of main and is repaid by a follow-up commit, and a session that wants
+    # the verdict before landing runs `scripts/gate clippy` through bx.
+    "ci_only": "260s where the landing queue judges it, over the landing's "
+               "ceiling (docs/adr/0196). clippy-check.yml runs it on every "
+               "push of main that changes Rust.",
     # 260s where the landing queue judges it: the median of its last ten
     # landing runs in the integrator's timings.tsv (2026-11-28), the seat the
     # budget bounds ("The push budget" in gate_registry.py). It read

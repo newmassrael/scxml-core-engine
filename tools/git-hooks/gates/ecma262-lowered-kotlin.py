@@ -19,11 +19,15 @@
     "workflows": ["ecma262-lowered-kotlin.yml"],
     "runner_workflow": True,
     "deps": ["codegen-build"],
-    # Local: at 187s where the landing queue judges it (the `cost_s`
-    # comment) it fits the ceiling as the judgment's length on the build
-    # machines (docs/adr/0160). Unlike the C++ twin this gate
-    # configures no second tree: it regenerates two machines into the
-    # module's own Gradle build and runs 98 cases against them.
+    # Audited after landing (docs/adr/0196): at 187s where the landing queue
+    # judges it (the `cost_s` comment) it does not fit the landing's
+    # ceiling. Unlike the C++ twin this gate configures no second tree: it
+    # regenerates two machines into the module's own Gradle build and runs
+    # 98 cases against them, and the Gradle start and that build are what
+    # the landing seat pays.
+    "ci_only": "187s where the landing queue judges it, over the landing's "
+               "ceiling (docs/adr/0196). ecma262-lowered-kotlin.yml runs it "
+               "on every push of main its paths reach.",
     #
     # ⚠ THE BASIS IS NOT THE WARM ONE THIS TABLE'S HEADER DESCRIBES, and
     # the departure is a faithful reading of that header rather than an

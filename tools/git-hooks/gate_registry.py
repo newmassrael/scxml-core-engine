@@ -177,7 +177,17 @@ from trigger_globs import (  # noqa: E402
 # push somebody started bypassing. The fix is to move the most expensive
 # gate to `ci_only` — the same greedy rule that produced today's set —
 # never to raise this constant without the owner saying so.
-PUSH_BUDGET_S = 300
+#
+# 300 -> 120 on 2026-12-07, by the owner ("무거운건 전부 ci로 옮겨", docs/adr/0196).
+# At 300 the judgment the model priced at 295s took a median 987s a round in
+# the queue's own record, and four units carried it: `clippy` 260s,
+# `ecma262-lowered-kotlin` 187s, `w3c-go` 143s and `nl-ir-closure` 117s,
+# each a build the landing seat pays and a developer's tree does not. The
+# greedy rule above, run against 120, moves exactly those four and leaves a
+# judgment of 67s; the rest are checks of the tree that build nothing but the
+# generator `formal-isolation` needs, whose verdict a follow-up commit cannot
+# repay because it judges how the commits are cut.
+PUSH_BUDGET_S = 120
 
 # What the ceiling is held against: how long the judgment takes, not how many
 # seconds of gates it adds up to (docs/adr/0160). The landing queue's judgment
@@ -259,7 +269,11 @@ def judgment_seconds(costs) -> float:
 # 0.133 -> 0.031 on 2026-11-28: the landing gates declare what they take where
 # the landing queue judges them (docs/adr/0160), so the denominator is now
 # 815s while `codegen-build`'s 25 paced seconds stay.
-PACED_BUDGET_SHARE_CEILING = 0.031
+# 0.031 -> 0.240 on 2026-12-07, the first rise, and for the same kind of reason
+# as the falls: nothing became paced, the four gates the landing no longer
+# judges left the denominator (docs/adr/0196), which is now 104s against
+# `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.240
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
@@ -4233,34 +4247,36 @@ def self_test(repo_root: Path) -> int:
     # other side: the path must still be CLASSIFIED. A ci_only gate keeps its
     # triggers for exactly this reason — they are what stop rule 1 from
     # handing back the whole table for a path the registry does understand.
+    # `clippy` is `ci_only` too since docs/adr/0196, and stays classified the
+    # same way.
     check("rust", ["sce-build/src/mesh/deploy.rs"], want_full=False,
-          want_has=["codegen-build", "clippy"],
-          want_lacks=["workspace-tests"])
+          want_has=["codegen-build"],
+          want_lacks=["workspace-tests", "clippy"])
     # The same edit on an update to main: every `check` asks the hook's
     # `--landing` too, so this case says what the landing leaves to hosted
     # CI. The workspace suite is reached and `ci_only`: the landing does not
     # run it, and `--ci-owed` names it as audited after landing.
     check("rust-landing", ["sce-build/src/mesh/deploy.rs"], want_full=False,
-          want_has=["codegen-build", "clippy"], want_lacks=["workspace-tests"],
-          want_owed=["workspace-tests"])
+          want_has=["codegen-build"], want_lacks=["workspace-tests", "clippy"],
+          want_owed=["workspace-tests", "clippy"])
     # An integration test of the generator crate is compiled by the workspace
     # suite and clippy, and by no build of the generator or the C++ tree. The
     # gates it must not reach are `ci_only` and in no selection, so the case
     # asks what the change reaches.
     check("crate-test-landing", ["sce-build/tests/gate_registry_contract.rs"],
-          want_full=False, want_has=["clippy"],
-          want_lacks=["workspace-tests"],
+          want_full=False, want_lacks=["workspace-tests", "clippy"],
           want_unreached=["cpp-suite-wasm", "w3c-cpp", "cpp-suite", "w3c-c11",
                           "w3c-wasm", "install-consumer",
                           "cpp-interface-standard", "forge-rust",
                           "drift-suites", "c11-mcu", "example-codegen",
                           "targets", "doc-content", "generated-deterministic"],
-          want_owed=["workspace-tests"])
+          want_owed=["workspace-tests", "clippy"])
     # Rule 1 on an update to main: every gate a push can run, which is the
     # set `PUSH_BUDGET_S` bounds, and no `ci_only` gate.
     check("unclassified-landing", ["some_new_top_level_dir/thing.txt"],
-          want_full=True, want_has=["clippy"],
-          want_lacks=["cpp-suite-wasm", "windows-msvc", "mutation-rounds"])
+          want_full=True, want_has=["codegen-build", "formal-isolation"],
+          want_lacks=["cpp-suite-wasm", "windows-msvc", "mutation-rounds",
+                      "clippy"])
     # A document under `docs/` that no path-scoped gate reads does not buy
     # rule 1's answer, and the two that a suite reads reach that suite. The
     # tree-wide sweep (`tree-hygiene`) and the suite are `ci_only`: hosted
@@ -4940,14 +4956,23 @@ def self_test(repo_root: Path) -> int:
         "ecma262-lowered-kotlin": 25, "nostd-mcu": 32, "forge-go": 12,
         "w3c-go": 15,
     }
-    known = {s: v for s, v in a_fast_spread.items() if s in local_costs}
-    if len(known) < 5:
-        failures.append(
-            "budget-breach: the recorded fast run names "
-            f"{len(known)} gate(s) this table still has — re-record it from a "
-            "push rather than deleting it, or this case stops measuring")
-    elif budget_breach(dict(known)) is not None:
-        breach = budget_breach(dict(known))
+    # The run is judged against the table it was refused under, the local
+    # gates' `cost_s` at `55620099a7`, not against today's: a recorded run is
+    # one half of a recorded pair, and once docs/adr/0196 left four of its
+    # gates to hosted CI, today's table held too few of them to estimate a
+    # pace at all, so the case would have read nothing. Against the present
+    # ceiling the pair still tells the two readings apart: the run clamped
+    # judges 67s, and divided by its 0.33 pace it would judge 131s.
+    the_table_it_was_refused_under = {
+        slug: {"cost_s": cost} for slug, cost in {
+            "codegen-build": 41, "ecma262-lowered-kotlin": 11,
+            "embed-manifest-failfast": 0, "forge-go": 36,
+            "http-endpoint-ssot": 4, "license-ssot": 0, "nostd-mcu": 16,
+            "rust-modrs-drift": 0, "rustdoc-links": 4, "spec-snapshot": 13,
+            "w3c-go": 52}.items()}
+    breach = budget_breach(dict(a_fast_spread),
+                           table=the_table_it_was_refused_under)
+    if breach is not None:
         failures.append(
             "budget-breach: a run FASTER than the table was read as a breach "
             f"({breach['total']}s, pace {breach['pace']}x) — a pace below 1 "
