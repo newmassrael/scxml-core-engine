@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: what one connection of ISO 15765-2 transport
+     (cantp.scxml) promises. At most one request is handed on at a time, the
+     tester present 02 3E 80 never among them (CANTP-1). A reception ends in
+     idle, its last consecutive frame come or N_Cr passed and the reception
+     dropped: a frame that does not come within N_Cr cannot hold it open
+     (CANTP-2). A flow control frame is sent after every `block`-th
+     consecutive frame, so no more than `block` come since the last one
+     (CANTP-3). A sending ends in idle, on its completion, on N_Bs passing or
+     on a flow status that is no clear to send and no wait (CANTP-4). A
+     closed connection is never in idle again, so neither progress holds
+     from every state, and neither passes for nothing. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="cantp_properties">
+  <sce:machine src="cantp.scxml"/>
+  <sce:guarantee>
+    <sce:always req="CANTP-1" cond="pending &lt;= 1"/>
+    <sce:leads-to req="CANTP-2" from="In('receiving')" to="In('idle')"/>
+    <sce:always req="CANTP-3" cond="since_fc &lt; block"/>
+    <sce:leads-to req="CANTP-4" from="In('sending')" to="In('idle')"/>
+  </sce:guarantee>
+</scxml>

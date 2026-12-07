@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: a frame of ISO 15765-2 as it comes to cantp.scxml
+     from outside, the identifier it came on and its bytes, at most the eight
+     of a classical CAN frame. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="cantp_frame"
+       sce:event-name="cantp.frame">
+  <datamodel>
+    <data id="can_id" sce:type="uint16" sce:direction="in"/>
+    <data id="frame" sce:type="bytes[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>
