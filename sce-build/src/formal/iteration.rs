@@ -305,11 +305,8 @@ mod tests {
             assert!(read.extends.is_empty(), "{text}");
             assert!(!declares_recursion(text), "{text}");
         }
-        let defined: Vec<&str> = tla_lex::read(CHECKED)
-            .definitions
-            .keys()
-            .map(String::as_str)
-            .collect();
+        let checked = tla_lex::read(CHECKED);
+        let defined: Vec<&str> = checked.definitions.keys().map(String::as_str).collect();
         assert_eq!(defined, ["FoldSeqLeft", "FoldUpTo"]);
         assert!(extends_apalache(CHECKED));
         assert_eq!(tla_lex::read(CHECKED).instances, ["Apalache"]);
@@ -340,11 +337,8 @@ mod tests {
         assert!(PROVED.contains(DEFINITIONS), "{PROVED}");
         assert!(DEFINED.contains(DEFINITIONS), "{DEFINED}");
         assert!(!CHECKED.contains(DEFINITIONS), "{CHECKED}");
-        let facts: Vec<&str> = tla_lex::read(PROVED)
-            .facts
-            .iter()
-            .map(String::as_str)
-            .collect();
+        let proved = tla_lex::read(PROVED);
+        let facts: Vec<&str> = proved.facts.iter().map(String::as_str).collect();
         let mut equations = EQUATIONS.to_vec();
         equations.sort_unstable();
         assert_eq!(facts, equations);
