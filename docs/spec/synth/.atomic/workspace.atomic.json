@@ -5261,11 +5261,6 @@
         },
         {
           "file": "sce-build/src/cli/mod.rs",
-          "symbol": "cmd_check",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/cli/mod.rs",
           "symbol": "SymbolAccumulator",
           "kind": "implements"
         },
@@ -5277,6 +5272,11 @@
         {
           "file": "sce-build/tests/sourcemap_symbol_markers.rs",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/src/cli/mod.rs",
+          "symbol": "check_one_document",
+          "kind": "implements"
         }
       ]
     },
@@ -8150,6 +8150,12 @@
       "target_kind": "section",
       "target_id": "synth-5-B",
       "reason": "renamed to varint_encode_block: it reads and writes a ZInt and a QUIC variable-length integer alike (docs/adr/0198)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "the provenance check moved with the judgement of one document into check_one_document"
     }
   ],
   "frames": {},

@@ -3157,10 +3157,11 @@ struct CheckArgs {
     /// brought it in.
     ///
     /// Document sets only (`--scxml`, `--forge`, `--document` or
-    /// `--deploy`): a lone document is checked against `generate`, whose
-    /// `--with-imports` generates each document it reaches alone, and a
-    /// verdict of that run is each document's own verdict, which `check`
-    /// gives a document named alone.
+    /// `--deploy`): a lone document is checked against
+    /// `generate --with-imports` whatever the flags, every document the
+    /// closure of its imports reaches judged alone as that run generates it,
+    /// so a lone document's check that passes is a generation of its closure
+    /// that nothing refuses.
     #[arg(long, requires = "document_set")]
     with_imports: bool,
 }
@@ -7441,6 +7442,7 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
     // said about the run.
     let profile = load_profile(profile_path.as_deref());
     let (explicit, langs) = requested_backends(&language, error_format);
+    let include_dirs: Vec<PathBuf> = include_dir.iter().map(PathBuf::from).collect();
 
     // Read once, as `generate` reads it, and held for the rest of the run:
     // every pass that comes back to the document by its path reads this text.
@@ -7461,16 +7463,15 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
     };
     let mut verdicts: Vec<LanguageVerdict> = Vec::new();
 
+    // The closure of the document's imports, walked as `generate
+    // --with-imports` walks it, the document first: a check that passes is a
+    // generation of every document in it that is not refused.
+    let units = reach_named_documents(&[scxml_path.to_string()], &include_dirs, None, error_format);
+
     // docs/adr/0174: the mapping held to what the document reaches, as
     // `generate` holds it before any backend is asked; a path a backend cannot
     // spell is refused where its imports are resolved.
     if !externs.is_empty() {
-        let units = reach_named_documents(
-            &[scxml_path.to_string()],
-            &include_dir.iter().map(PathBuf::from).collect::<Vec<_>>(),
-            None,
-            error_format,
-        );
         if let Err(refusal) = crate::forge::extern_unit::check_set(&externs, &units) {
             error_format.emit_and_exit(&ForgeError::from(refusal), "Forge codegen error: ");
         }
@@ -7487,9 +7488,107 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
         }
     }
 
-    match crate::classify_document(&scxml_content) {
+    let flags = CheckFlags {
+        langs: &langs,
+        explicit,
+        script_engine: script_engine.as_deref(),
+        include_dirs: &include_dirs,
+        strict_unresolved,
+        lint,
+        profile: profile.as_ref(),
+        go_module_prefix: &go_module_prefix,
+        const_fold_budget,
+        no_std,
+        externs: &externs,
+        platform_class,
+        host_processor: &host_processor,
+        host_invoker: &host_invoker,
+    };
+    let root = CheckedDocument {
+        path: scxml_path,
+        content: &scxml_content,
+        features: &features,
+        as_child: false,
+    };
+    if check_one_document(&root, flags, &mut report, &mut verdicts, error_format) {
+        check_reached_documents(&units, &features, flags, &mut verdicts, error_format);
+    }
+    outln!(
+        "{}",
+        build_manifest(&report, ManifestKind::Check, Some(verdicts), None, lexicon).to_line()
+    );
+}
+
+/// The flags of a `check` of one document, which every document its import
+/// closure reaches is checked under too, as `generate --with-imports` hands
+/// each document it reaches the run's flags.
+#[derive(Clone, Copy)]
+struct CheckFlags<'a> {
+    langs: &'a [Language],
+    explicit: bool,
+    script_engine: Option<&'a str>,
+    include_dirs: &'a [PathBuf],
+    strict_unresolved: bool,
+    lint: bool,
+    profile: Option<&'a crate::authoring_profile::AuthoringProfile>,
+    go_module_prefix: &'a Option<String>,
+    const_fold_budget: Option<u64>,
+    no_std: bool,
+    externs: &'a BTreeMap<String, String>,
+    platform_class: Option<crate::mesh::deploy::PlatformClass>,
+    host_processor: &'a [String],
+    host_invoker: &'a [String],
+}
+
+/// One document a `check` judges: the one it was named, or one the closure
+/// of its imports reaches.
+struct CheckedDocument<'a> {
+    path: &'a str,
+    content: &'a str,
+    /// The variant the document is judged as (ADR 0057 §6).
+    features: &'a Option<Vec<String>>,
+    /// Whether it is judged as a child a statechart of the closure starts,
+    /// templated on its parent, as `generate --as-child` renders one on a
+    /// backend whose child takes the parent's type.
+    as_child: bool,
+}
+
+/// Judge `document` as `generate` judges it, recording each backend's verdict
+/// in `verdicts` and what the run reports of the document in `report`.
+/// `false` when the document is rejected (§scxml-5.8): a successful run that
+/// produces stubs, every backend's verdict `ok`, and nothing more judged.
+fn check_one_document(
+    document: &CheckedDocument<'_>,
+    flags: CheckFlags<'_>,
+    report: &mut GenerateReport,
+    verdicts: &mut Vec<LanguageVerdict>,
+    error_format: ErrorFormat,
+) -> bool {
+    let CheckedDocument {
+        path: scxml_path,
+        content: scxml_content,
+        features,
+        as_child,
+    } = *document;
+    let CheckFlags {
+        langs,
+        explicit,
+        script_engine,
+        include_dirs,
+        strict_unresolved,
+        lint,
+        profile,
+        go_module_prefix,
+        const_fold_budget,
+        no_std,
+        externs,
+        platform_class,
+        host_processor,
+        host_invoker,
+    } = flags;
+    match crate::classify_document(scxml_content) {
         crate::Pipeline::Forge => {
-            refuse_a_selection_of_a_forge_document(&features, scxml_path, error_format);
+            refuse_a_selection_of_a_forge_document(features, scxml_path, error_format);
             let doc_label = crate::DocumentLabel::for_input_path(scxml_path);
             let base_dir = Path::new(scxml_path)
                 .parent()
@@ -7502,10 +7601,10 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
             // refusal of the expanded text below leaves through its map
             // back to the authored rows, as the statechart arm's do.
             let positions = match crate::parser::expand_preprocessors(
-                &scxml_content,
+                scxml_content,
                 scxml_path,
                 Some(base_dir),
-                &include_dir.iter().map(PathBuf::from).collect::<Vec<_>>(),
+                include_dirs,
             ) {
                 Ok((expanded, map, _deps)) => {
                     crate::model::AuthoredPositions::new(scxml_path, expanded, map)
@@ -7554,14 +7653,14 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                 Ok(records) => records,
                 Err(e) => error_format.emit_forge_and_exit(&e),
             };
-            report.cite_house_rules(profile.as_ref());
+            report.cite_house_rules(profile);
             // Only the settings that reach this kind judge it; when none does
             // the manifest says the profile was given and judged nothing.
-            report.profile = profile.as_ref().map(|profile| {
+            report.profile = profile.map(|profile| {
                 judge_under_profile(profile, &[Judged::Forge(&parsed, scxml_path)], error_format)
             });
 
-            for lang in &langs {
+            for lang in langs {
                 // The class `generate --platform-class` compiles the document
                 // for, which refuses a segmented queue on `mcu`.
                 let forge_opts = crate::ForgeCompileOptions {
@@ -7582,7 +7681,7 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                 )
                 .map(|_| ())
                 .map_err(|e| positions.authored(e));
-                record_backend_outcome(&mut verdicts, *lang, explicit, error_format, outcome);
+                record_backend_outcome(verdicts, *lang, explicit, error_format, outcome);
             }
             // No script engine is reachable from a forge kind, and nothing
             // in one schedules or drives a child session, so `step()`
@@ -7594,9 +7693,8 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
             report.needs_event_scheduler = Some(false);
         }
         crate::Pipeline::Scxml => {
-            let include_dirs: Vec<PathBuf> = include_dir.iter().map(PathBuf::from).collect();
-            let document_parser = || SCXMLParser::new().with_include_dirs(include_dirs.clone());
-            let mut parser = select_variant(document_parser(), &features);
+            let document_parser = || SCXMLParser::new().with_include_dirs(include_dirs.to_vec());
+            let mut parser = select_variant(document_parser(), features);
             let mut model = match parser.parse_file(scxml_path) {
                 Ok(m) => m,
                 Err(e) => error_format.emit_and_exit(&e, ""),
@@ -7605,8 +7703,7 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
             // denotes, so each is held to what the document is held to. A
             // selection asks about one variant, which the parse above read.
             if features.is_none() {
-                if let Err(e) = crate::check_every_variant(&model, scxml_path, &include_dirs, lint)
-                {
+                if let Err(e) = crate::check_every_variant(&model, scxml_path, include_dirs, lint) {
                     error_format.emit_and_exit(&e, "");
                 }
             }
@@ -7614,9 +7711,9 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
             // for this run: no parent, no deploy, nothing bound to a digest.
             let preparation = StatechartPreparation {
                 scxml_path,
-                parent_template: false,
-                host_processor: &host_processor,
-                host_invoker: &host_invoker,
+                parent_template: as_child,
+                host_processor,
+                host_invoker,
                 source_hex: None,
                 deploy_path: None,
                 for_partition: None,
@@ -7629,12 +7726,12 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                 }
             }
             report.unresolved = crate::unresolved_check::unresolved_records(&model);
-            report.cite_house_rules(profile.as_ref());
+            report.cite_house_rules(profile);
             report.open_interface = crate::open_matters::interface_left_open(&model);
             report.self_delivered = crate::open_matters::self_delivered_events(&model);
             // The owner's expectation, judged on the model as parsed and
             // where the set route judges it, so the two cannot disagree.
-            report.profile = profile.as_ref().map(|profile| {
+            report.profile = profile.map(|profile| {
                 judge_under_profile(
                     profile,
                     &[Judged::Statechart(&model, scxml_path)],
@@ -7665,17 +7762,12 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                 });
                 report.needs_script_engine = Some(false);
                 report.needs_event_scheduler = Some(false);
-                for lang in &langs {
+                for lang in langs {
                     verdicts.push(LanguageVerdict::ok(crate::manifest::language_wire_name(
                         *lang,
                     )));
                 }
-                outln!(
-                    "{}",
-                    build_manifest(&report, ManifestKind::Check, Some(verdicts), None, lexicon)
-                        .to_line()
-                );
-                return;
+                return false;
             }
 
             if let Err(located) = analyzer::can_generate_static(&model, scxml_path) {
@@ -7807,15 +7899,14 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                 .host_invoker_types
                 .clone_from(&model.host_invoker_types);
 
-            for lang in &langs {
+            for lang in langs {
                 // Reached before rendering, so `check` refuses what `generate`
                 // would refuse rather than reporting a verdict for an artifact
                 // that could never be produced.
-                let selected_engine =
-                    match resolve_script_engine_target(*lang, script_engine.as_deref()) {
-                        Ok(selected) => selected,
-                        Err(refusal) => error_format.emit_and_exit(&refusal, ""),
-                    };
+                let selected_engine = match resolve_script_engine_target(*lang, script_engine) {
+                    Ok(selected) => selected,
+                    Err(refusal) => error_format.emit_and_exit(&refusal, ""),
+                };
                 let template_dir = template_dir_for(*lang);
                 // The class `generate --platform-class` renders the machine
                 // and the forge declarations it carries for.
@@ -7856,8 +7947,8 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                         &crate::CarriedChildRun {
                             document: scxml_path,
                             language: *lang,
-                            host_processor_types: &host_processor,
-                            host_invoker_types: &host_invoker,
+                            host_processor_types: host_processor,
+                            host_invoker_types: host_invoker,
                             digest: crate::RunDigest::NotWritten,
                         },
                         &model.name,
@@ -7865,7 +7956,7 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                     )
                 })
                 .map(|_| ());
-                record_backend_outcome(&mut verdicts, *lang, explicit, error_format, outcome);
+                record_backend_outcome(verdicts, *lang, explicit, error_format, outcome);
             }
         }
     }
@@ -7874,11 +7965,95 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
     // as an attribute, with the rewrite; fatal only under `--lint`. Here and
     // not where the document is read, so a refused run carries its refusal
     // alone.
-    report_superseded_bounds(&scxml_content, scxml_path, lint, error_format);
-    outln!(
-        "{}",
-        build_manifest(&report, ManifestKind::Check, Some(verdicts), None, lexicon).to_line()
-    );
+    report_superseded_bounds(scxml_content, scxml_path, lint, error_format);
+    true
+}
+
+/// Judge every document of `units`, the closure of a document's imports, but
+/// the first, the document itself: each as `generate --with-imports`
+/// generates it, with the run's flags, the variant the selection denotes for
+/// it, a child a statechart starts as that child, an instance as its generic
+/// given its arguments, and a refusal carrying the references that reached it. A unit
+/// whose generated code the run names by its path (`--extern`) is not
+/// generated, and is not judged. A backend that refuses any of them is that
+/// backend's refusal: its verdict in `verdicts` becomes the first one.
+fn check_reached_documents(
+    units: &[crate::import_closure::Unit],
+    features: &Option<Vec<String>>,
+    flags: CheckFlags<'_>,
+    verdicts: &mut Vec<LanguageVerdict>,
+    error_format: ErrorFormat,
+) {
+    for unit in units.iter().skip(1) {
+        if crate::forge::extern_unit::written_elsewhere(flags.externs, unit) {
+            continue;
+        }
+        let content = read_named_document(&unit.document).unwrap_or_else(|e| {
+            error_format.emit_and_exit(
+                &CliError::ReadInput {
+                    path: unit.document.clone(),
+                    source: e,
+                },
+                "",
+            )
+        });
+        let selection = crate::member_selection(
+            Path::new(&unit.document),
+            flags.include_dirs,
+            features.as_deref(),
+        )
+        .unwrap_or_else(|refusal| error_format.emit_forge_and_exit(&refusal));
+        set_reached_from(unit.reached_from.clone());
+        // docs/adr/0166, D6: an instance is judged as its generic given the
+        // arguments that make it, as `generate --with-imports` generates it.
+        let _instance_arguments = unit
+            .instance
+            .as_ref()
+            .map(|instance| crate::forge::type_param::scope(&instance.arguments));
+        // A child is templated on its parent on every backend but C11, whose
+        // child takes no parent type (`generate --as-child`): judged once for
+        // each of the two renderings the run's backends ask for.
+        let child = matches!(unit.role, crate::import_closure::Role::Child { .. });
+        let (templated, plain): (Vec<Language>, Vec<Language>) = flags
+            .langs
+            .iter()
+            .copied()
+            .partition(|lang| child && *lang != Language::C11);
+        let mut reached: Vec<LanguageVerdict> = Vec::new();
+        for (langs, as_child) in [(plain, false), (templated, true)] {
+            if langs.is_empty() {
+                continue;
+            }
+            let document = CheckedDocument {
+                path: &unit.document,
+                content: &content,
+                features: &selection,
+                as_child,
+            };
+            let mut report = GenerateReport::default();
+            check_one_document(
+                &document,
+                CheckFlags {
+                    langs: &langs,
+                    ..flags
+                },
+                &mut report,
+                &mut reached,
+                error_format,
+            );
+        }
+        set_reached_from(Vec::new());
+        for verdict in reached {
+            if verdict.status == LanguageVerdict::STATUS_OK {
+                continue;
+            }
+            if let Some(held) = verdicts.iter_mut().find(|held| {
+                held.language == verdict.language && held.status == LanguageVerdict::STATUS_OK
+            }) {
+                *held = verdict;
+            }
+        }
+    }
 }
 
 /// `generate`: one document, through [`cmd_generate`], or, with

@@ -48,6 +48,9 @@
 //     `check --with-imports` over the set reports it;
 //   - a set with imports refuses a child started by its file, which it would
 //     not generate, and `check --with-imports` on a lone document is refused;
+//   - `check` of a lone document judges every document the closure of its
+//     imports reaches, so a document `generate --with-imports` refuses fails
+//     the check with the same record;
 //   - `orchestrate --with-imports` heads each unit as `generate --with-imports`
 //     heads it, so the enum two documents of the set import names its own
 //     document alone.
@@ -1546,6 +1549,48 @@ fn a_set_with_imports_refuses_a_child_it_would_not_generate() {
             "{command}: reached from the parent's <invoke>: {refusal}"
         );
         assert!(!out.exists(), "{command}: the refused run wrote");
+    }
+}
+
+/// `check` of the machine alone judges every document its imports reach, as
+/// `generate --with-imports` generates each: the inner algorithm's own
+/// generation refuses it, and the check fails with the record that run gives,
+/// the route to the algorithm carried.
+#[test]
+fn check_of_a_lone_document_refuses_what_generate_with_imports_refuses() {
+    let check = |tmp: &Path| {
+        Command::new(codegen())
+            .args(["--error-format", "json", "check"])
+            .arg(machine(tmp))
+            .args(["-l", "rust"])
+            .output()
+            .expect("run sce-codegen")
+    };
+    // The control: every document of the closure generates, and checks.
+    let whole = project();
+    succeeded(
+        &check(whole.path()),
+        "check of a design whose closure generates",
+    );
+
+    let tmp = project();
+    break_inner(tmp.path());
+    let generated = generate(tmp.path(), &tmp.path().join("out"), "rust", &[]);
+    let checked = check(tmp.path());
+    refused_in_inner_with_its_route(&checked, "check of the machine alone");
+    assert_eq!(
+        checked.status.code(),
+        generated.status.code(),
+        "check: {}\ngenerate: {}",
+        stderr(&checked),
+        stderr(&generated)
+    );
+    let (checked, generated) = (record(&checked), record(&generated));
+    for field in ["code", "message", "location", "related"] {
+        assert_eq!(
+            checked[field], generated[field],
+            "{field}: check {checked}\ngenerate {generated}"
+        );
     }
 }
 
