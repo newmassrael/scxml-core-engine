@@ -75,7 +75,8 @@ use super::printed_codec::{DerivedNumber, PrintedMade, PrintedPart, PrintedRebui
 use super::*;
 use crate::forge::codec_constraints::{DispatchBits, UseSite};
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource};
-use crate::forge::codec_totality::RefusalKind;
+use crate::forge::codec_totality::{largest_held, RefusalKind};
+use crate::forge::encode_failure::EncodeFailure;
 use crate::forge::encode_plan::{
     Absent, Arm, ArmDispatch, Clause, CodecPlan, Derive, Element, EncodePlan, EntryId, Guard,
     HandedFrom, ListWrite, Measure, Measured, Narrow, Number, NumberInto, Offset, ParentTag,
@@ -99,7 +100,8 @@ pub(super) fn unlowered(plan: &CodecPlan<'_>, imports: &[ImportContext]) -> Opti
 /// there or decided by a gate on a flag of the codec's own carriers or on an
 /// input the encode is handed or the value says by the arm of the group it
 /// decides, the integers written whole, in bytes they share
-/// with other fields, or as a variable-length integer of 16, 32 or 64 bits,
+/// with other fields, as a variable-length integer of 16, 32 or 64 bits, or as
+/// a QUIC one of 8, 16, 32 or 64 (docs/adr/0198),
 /// the byte strings and texts written to the end of the frame or by a length,
 /// and a body handed each flag input it does not say from a carrier or an
 /// input of this codec's, and whose variant's arms are codecs it prints,
@@ -366,12 +368,17 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                     BitSize::Vle {
                         width_bits: 16 | 32 | 64,
                     }
+                    | BitSize::QuicVarint {
+                        width_bits: 8 | 16 | 32 | 64,
+                    }
                     | BitSize::Tail
                     | BitSize::LengthRef => {}
-                    BitSize::Vle { width_bits } => forms.push(format!(
-                        "field '{}': a variable-length integer of {width_bits} bits",
-                        field.id
-                    )),
+                    BitSize::Vle { width_bits } | BitSize::QuicVarint { width_bits } => {
+                        forms.push(format!(
+                            "field '{}': a variable-length integer of {width_bits} bits",
+                            field.id
+                        ))
+                    }
                     // A body or a list, which the elements above name.
                     BitSize::Embed | BitSize::Repeat { .. } | BitSize::TlvChain { .. } => {}
                 }
@@ -3398,10 +3405,18 @@ fn flag_width_mask(def: &FlagDef) -> u64 {
 /// (`Totality::require`, docs/adr/0065 §2).
 fn refusal(plan: &EncodePlan<'_>, kind: RefusalKind, at: &str) -> String {
     plan.totality.require(kind, at);
-    let variant = kind
-        .error_variant()
-        .expect("a refusal the printer writes is one of the codec's own");
-    format!("return codec.Err{variant}")
+    let sentinel = sentinel(kind).expect("a refusal the printer writes is one of the codec's own");
+    format!("return {sentinel}")
+}
+
+/// The runtime's sentinel of the refusal `kind` (`EncodeFailure::symbol`),
+/// an initialism in it in capitals (`codec.ErrVLEWidthOverflow`), or `None`
+/// for a refusal no positional encode answers itself.
+fn sentinel(kind: RefusalKind) -> Option<&'static str> {
+    EncodeFailure::ALL
+        .into_iter()
+        .find(|failure| failure.refusal_kind() == kind)
+        .and_then(|failure| failure.symbol(crate::generator::Language::Go))
 }
 
 /// The encode of `struct_name` over any source of it, a function of the
@@ -3461,8 +3476,8 @@ fn encode_source(
             .totality
             .refusals()
             .iter()
-            .filter_map(|r| r.kind.error_variant())
-            .map(|variant| format!("codec.Err{variant}"))
+            .filter_map(|r| sentinel(r.kind))
+            .map(str::to_string)
             .collect();
         returned.sort();
         returned.dedup();
@@ -3812,6 +3827,30 @@ fn encode_source(
             refusal(plan, RefusalKind::PresentIfMismatch, &field.id)
         ));
     }
+    // Each 64-bit `quic-varint` whose value the source says, held to the
+    // sixty-two bits its encoding carries, under the guard it is written
+    // under, before the first byte (docs/adr/0198 D5).
+    for write in &plan.program {
+        let Write::Streamed { field, guard, .. } = write else {
+            continue;
+        };
+        if !plan
+            .totality
+            .refuses(RefusalKind::VarintOutOfRange, &field.id)
+        {
+            continue;
+        }
+        let past = format!("{} > 0x{QUIC_VARINT_MAX:X}", read(field));
+        let test = match guard {
+            Guard::Always => past,
+            Guard::Present => format!("{} && {past}", reads.present(&field.id)),
+            Guard::Gate => format!("({}) && {past}", gate_test(field)),
+        };
+        out.push_str(&format!(
+            "\tif {test} {{\n\t\t{}\n\t}}\n",
+            refusal(plan, RefusalKind::VarintOutOfRange, &field.id)
+        ));
+    }
     // A body whose encode can refuse, which no length counted, and each entry
     // of a list whose entries' encode can, is encoded over a sink that keeps
     // nothing before the first byte, so its refusal leaves w as it was.
@@ -3901,9 +3940,11 @@ fn encode_source(
                         write_bytes(&encode_whole_field_read_as(field, endian, &read(field), l))
                     }
                     // The runtime's writer, as the template's encode calls it.
-                    BitSize::Vle { width_bits } => {
+                    BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
+                        let varint = Varint::of(&field.bit_size)
+                            .expect("a VLE or a QUIC integer is a varint");
                         let value = l.codec_carrier_expr(&field.sce_type, &read(field));
-                        format!("{}\n", vle_encode_block(&value, *width_bits, l.lang))
+                        format!("{}\n", varint_encode_block(&value, varint, l.lang))
                     }
                     BitSize::Tail | BitSize::LengthRef => write_slice(&slice(field)),
                     // By the body's codec's own encode, into the same sink.
@@ -4012,17 +4053,6 @@ fn plain_measure(reads: &SourceReads<'_, '_>, measure: &Measure<'_>) -> MeasureT
         size: format!("{}.Len(){arith}", reads.value(&field.id)),
         present: measure.gated.then(|| reads.present(&field.id)),
     }
-}
-
-/// The largest value the integer type `ty` holds, or `None` for another type.
-fn largest_of(ty: &SceType) -> Option<u64> {
-    let bits = ty.int_bit_width()?;
-    let bits = if ty.is_signed() { bits - 1 } else { bits };
-    Some(if bits >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << bits) - 1
-    })
 }
 
 /// The name the encode's locals of the derived `element` are named by.
@@ -4167,7 +4197,7 @@ fn derive_number(
     let ty = l.type_name(&field.sce_type);
     // A number past what the field holds is no frame (docs/adr/0065 §5).
     if *narrow == Narrow::Checked {
-        let most = largest_of(&field.sce_type)
+        let most = largest_held(field)
             .expect("a length that may not fit its field is held in an integer field");
         let past = format!("{size} > 0x{most:X}");
         let test = match &present {

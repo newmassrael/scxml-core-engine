@@ -25,7 +25,7 @@ use super::*;
 use crate::forge::codec_constraints::{DispatchBits, UseSite};
 use crate::forge::codec_roles::GateVar;
 use crate::forge::codec_roles::{ElementId, InputSource, InputValue};
-use crate::forge::codec_totality::RefusalKind;
+use crate::forge::codec_totality::{largest_held, RefusalKind};
 use crate::forge::encode_failure::EncodeFailure;
 use crate::forge::encode_plan::{
     Absent, Against, ArmDispatch, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive, Element,
@@ -752,11 +752,16 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                     }
                     BitSize::Vle {
                         width_bits: 16 | 32 | 64,
+                    }
+                    | BitSize::QuicVarint {
+                        width_bits: 8 | 16 | 32 | 64,
                     } => {}
-                    BitSize::Vle { width_bits } => forms.push(format!(
-                        "field '{}': a variable-length integer of {width_bits} bits",
-                        field.id
-                    )),
+                    BitSize::Vle { width_bits } | BitSize::QuicVarint { width_bits } => {
+                        forms.push(format!(
+                            "field '{}': a variable-length integer of {width_bits} bits",
+                            field.id
+                        ))
+                    }
                     // Written whole from the view the source presents.
                     BitSize::Tail | BitSize::LengthRef => {}
                     // A body or a list, which the elements above name.
@@ -2347,6 +2352,30 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             unreachable!("a number of encoded lengths goes into a field");
         }
     }
+    // Each 64-bit `quic-varint` whose value the source says, held to the
+    // sixty-two bits its encoding carries, under the guard it is written
+    // under, before the first byte (docs/adr/0198 D5).
+    for step in &plan.program {
+        let Write::Streamed { field, guard, .. } = step else {
+            continue;
+        };
+        if !plan
+            .totality
+            .refuses(RefusalKind::VarintOutOfRange, &field.id)
+        {
+            continue;
+        }
+        let past = format!("{} > 0x{QUIC_VARINT_MAX:X}ull", read(field));
+        let test = match guard {
+            Guard::Always => past,
+            Guard::Present => format!("{}.present && {past}", element_local(l, &field.id)),
+            Guard::Gate => format!("({}) && {past}", gate_holds(field)),
+        };
+        out.push_str(&refuse_if(
+            &test,
+            &refusal(plan, RefusalKind::VarintOutOfRange, &field.id),
+        ));
+    }
     let write =
         |byte: &str| format!("    SCE_FORGE_TRY_WRITE(sce_forge_writer_write_u8(w, {byte}));\n");
     // A byte string or a text, whole, from the view the source presents: a
@@ -2380,9 +2409,11 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                         }
                     }
                     // The runtime's writer, as the template's encode calls it.
-                    BitSize::Vle { width_bits } => {
+                    BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
+                        let varint = Varint::of(&field.bit_size)
+                            .expect("a VLE or a QUIC integer is a varint");
                         let value = l.codec_carrier_expr(&field.sce_type, &read(field));
-                        body.push_str(&vle_encode_block(&value, *width_bits, l.lang));
+                        body.push_str(&varint_encode_block(&value, varint, l.lang));
                         body.push('\n');
                     }
                     // Its length, where the frame carries one, a field of its
@@ -3421,17 +3452,6 @@ fn number_name(l: &LangCtx, element: &ElementId) -> String {
     }
 }
 
-/// The largest value the integer type `ty` holds, or `None` for another type.
-fn largest_of(ty: &SceType) -> Option<u64> {
-    let bits = ty.int_bit_width()?;
-    let bits = if ty.is_signed() { bits - 1 } else { bits };
-    Some(if bits >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << bits) - 1
-    })
-}
-
 /// The statements, written into `out`, that make the derived number of
 /// `element` from `measures`, as the Rust encode's `combine` makes it
 /// (docs/adr/0081 §1): the first measure always there fixes it, and every
@@ -3524,7 +3544,7 @@ fn derive_number<'e>(
             // A number past what the field holds is no frame (docs/adr/0065
             // §5), asked of the runtime as a bound is.
             if *narrow == Narrow::Checked {
-                let most = largest_of(&field.sce_type)
+                let most = largest_held(field)
                     .expect("a length that may not fit its field is held in an integer field");
                 let past = format!("!sce_forge_length_within_bound((size_t)({size}), {most})");
                 let test = match &present {

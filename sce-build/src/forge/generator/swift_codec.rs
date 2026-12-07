@@ -106,11 +106,12 @@ fn carriers(
     imports: &[ImportContext],
 ) -> Result<std::collections::HashMap<String, Carrier>, ForgeError> {
     let mut out = std::collections::HashMap::new();
-    for f in m
-        .fields
-        .iter()
-        .filter(|f| matches!(f.bit_size, BitSize::Fixed { .. } | BitSize::Vle { .. }))
-    {
+    for f in m.fields.iter().filter(|f| {
+        matches!(
+            f.bit_size,
+            BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::QuicVarint { .. }
+        )
+    }) {
         let carrier = match &f.sce_type {
             SceType::Enum(r) => {
                 let resolved = crate::forge::cbor_codec::enum_carrier(imports, &r.alias)
@@ -344,8 +345,8 @@ fn field_unlowered(
     if f.dma_burst_align.is_some() {
         return what("a DMA alignment");
     }
-    if f.is_vle() {
-        return vle_field_unlowered(f);
+    if f.is_varint() {
+        return varint_field_unlowered(f);
     }
     if matches!(f.bit_size, BitSize::Tail | BitSize::LengthRef) {
         return variable_field_unlowered(m, f);
@@ -563,7 +564,7 @@ fn is_variable(f: &CodecField) -> bool {
 fn is_sequential(m: &CodecModel) -> bool {
     m.variant.is_some()
         || m.fields.iter().any(|f| {
-            f.is_vle()
+            f.is_varint()
                 || is_variable(f)
                 || f.is_repeat()
                 || f.is_embed()
@@ -615,15 +616,19 @@ pub(super) fn decoded(id: &str) -> String {
 }
 
 /// What of the variable-length integer `f` the Swift codec does not lower yet; `None` for one it
-/// does. The parser takes a `uint16`, a `uint32` or a `uint64` for one and gives it the width of
-/// its type, which is the width the runtime's `readVle` and `appendVle` take from the type they
-/// are given, so every variable-length integer a document can declare is lowered.
-fn vle_field_unlowered(f: &CodecField) -> Option<String> {
+/// does. The parser takes a `uint16`, a `uint32` or a `uint64` for a ZInt, and any unsigned type
+/// for a QUIC integer (docs/adr/0198), and gives it the width of its type, which is the width the
+/// runtime's `readVle` and `appendVle`, and `readQuicVarint` and `appendQuicVarint`, take from
+/// the type they are given, so every variable-length integer a document can declare is lowered.
+fn varint_field_unlowered(f: &CodecField) -> Option<String> {
     let lowered = matches!(
         (&f.sce_type, &f.bit_size),
         (
             SceType::Uint16 | SceType::Uint32 | SceType::Uint64,
             BitSize::Vle { .. }
+        ) | (
+            SceType::Uint8 | SceType::Uint16 | SceType::Uint32 | SceType::Uint64,
+            BitSize::QuicVarint { .. }
         )
     );
     if lowered {
@@ -852,6 +857,11 @@ fn streamed_append(
     let held = carrier.to_wire(l, value);
     if f.is_vle() {
         return format!("appendVle({held}, to: &frame)");
+    }
+    // A 64-bit one past the bits the encoding carries is refused by the append
+    // (docs/adr/0198 D7), which every width throws as one.
+    if f.is_quic_varint() {
+        return format!("try appendQuicVarint({held}, to: &frame)");
     }
     let order = order_of(f.effective_endian(default_endian));
     let wire = match filled {
@@ -1698,7 +1708,7 @@ pub(super) fn render(
             let order = order_of(f.effective_endian(m.default_endian));
             if present.is_some() {
                 // On the wire only on a condition: it adds nothing to the fewest bytes.
-            } else if f.is_vle() {
+            } else if f.is_varint() {
                 frame_length += 1;
             } else if let Some(span) = &positional {
                 // The frame runs to the end of the last field's bytes.
@@ -1709,11 +1719,13 @@ pub(super) fn render(
             // The bytes a field of a frame read field by field has, where they are fewer than its
             // carrier's: read and written as the number those bytes make.
             let narrow_bytes = span
-                .filter(|s| !f.is_vle() && 8 * s.bytes != carrier.width)
+                .filter(|s| !f.is_varint() && 8 * s.bytes != carrier.width)
                 .map(|s| s.bytes);
             // The decode of the field from the cursor at its place in a frame read field by field.
             let read = carrier.read_wire(&if f.is_vle() {
                 format!("reader.readVle({}.self)", carrier.integer)
+            } else if f.is_quic_varint() {
+                format!("reader.readQuicVarint({}.self)", carrier.integer)
             } else if let Some(bytes) = narrow_bytes {
                 carrier.extended(
                     &format!(
@@ -1773,6 +1785,7 @@ pub(super) fn render(
                 "order": order,
                 "default": default,
                 "vle": f.is_vle(),
+                "quic": f.is_quic_varint(),
                 "flags": f.flags.iter().map(flag_context).collect::<Vec<_>>(),
                 "read": read,
                 "append": append(&format!("self.{}", f.id)),

@@ -258,13 +258,20 @@
     </xs:restriction>
   </xs:simpleType>
 
-  <!-- Codec field bit-size: fixed integer, "tail", "length-ref", or "vle".
+  <!-- Codec field bit-size: fixed integer, "tail", "length-ref", "vle" or
+       "quic-varint".
        "vle" pairs with sce:type ∈ {uint16, uint32, uint64} and selects
        the canonical Zenoh ZInt, matching zenoh / zenoh-pico (RFC §synth-5-B
        App. B). The wire is a ZInt64 at every width, of 1 to 9 bytes; the
        type bounds the value: a decode reads every encoding of a value the
        type holds and refuses a value past its width, never a longer
-       encoding, and an encode writes the minimal one. -->
+       encoding, and an encode writes the minimal one.
+       "quic-varint" pairs with sce:type in {uint8, uint16, uint32, uint64}
+       and selects the QUIC variable-length integer (RFC 9000 section 16,
+       docs/adr/0198): the first byte's two highest bits name a length of 1,
+       2, 4 or 8 bytes and the value holds at most 62 bits. A decode reads
+       every length and refuses a value past the type; an encode writes the
+       shortest length and refuses a uint64 value past 2^62 - 1. -->
   <xs:simpleType name="bitSizeType">
     <xs:union>
       <xs:simpleType>
@@ -275,6 +282,7 @@
           <xs:enumeration value="tail"/>
           <xs:enumeration value="length-ref"/>
           <xs:enumeration value="vle"/>
+          <xs:enumeration value="quic-varint"/>
         </xs:restriction>
       </xs:simpleType>
     </xs:union>

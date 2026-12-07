@@ -15394,17 +15394,85 @@ impl ReadSite {
         }
     }
 
-    /// The Rust expression a body at this site reads a ZInt of `width_bits`
-    /// from the reader `cursor` by: the runtime's read out of line in a cold
-    /// body, the reader's one read out of line at any other entry point, and
-    /// the reader's read held in place at a hot site (docs/adr/0140).
-    fn rust_read_vle(self, width_bits: u32) -> String {
+    /// The Rust expression a body at this site reads the variable-length
+    /// integer `varint` from the reader `cursor` by: the runtime's read out of
+    /// line in a cold body, the reader's one read out of line at any other entry
+    /// point, and the reader's read held in place at a hot site (docs/adr/0140).
+    fn rust_read_varint(self, varint: Varint) -> String {
+        let read = varint.snake();
         match self {
-            Self::Cold => format!("{RUNTIME_COLD}::read_vle_u{width_bits}(cursor)"),
-            Self::Entry | Self::Hot => {
-                format!("cursor.read_vle_u{width_bits}{}()", self.suffix())
-            }
+            Self::Cold => format!("{RUNTIME_COLD}::read_{read}(cursor)"),
+            Self::Entry | Self::Hot => format!("cursor.read_{read}{}()", self.suffix()),
         }
+    }
+}
+
+/// The wire of a variable-length integer field: a Zenoh ZInt
+/// (`sce:bit-size="vle"`) or an RFC 9000 one (`sce:bit-size="quic-varint"`,
+/// docs/adr/0198).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VarintWire {
+    Zint,
+    Quic,
+}
+
+/// A variable-length integer field: its wire and the width of its type. Each
+/// runtime reads and writes one by the one function of the wire's name at that
+/// width (docs/adr/0138, docs/adr/0198), which [`Self::snake`] and
+/// [`Self::pascal`] name in each language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Varint {
+    wire: VarintWire,
+    width_bits: u32,
+}
+
+impl Varint {
+    /// The variable-length integer a field of `bit_size` is, or `None` for a
+    /// field of another size.
+    fn of(bit_size: &BitSize) -> Option<Self> {
+        match *bit_size {
+            BitSize::Vle { width_bits } => Some(Self {
+                wire: VarintWire::Zint,
+                width_bits,
+            }),
+            BitSize::QuicVarint { width_bits } => Some(Self {
+                wire: VarintWire::Quic,
+                width_bits,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether the runtimes read and write one of this width: a ZInt of 16, 32
+    /// or 64 bits, a QUIC integer of 8, 16, 32 or 64.
+    fn supported(self) -> bool {
+        match self.wire {
+            VarintWire::Zint => matches!(self.width_bits, 16 | 32 | 64),
+            VarintWire::Quic => matches!(self.width_bits, 8 | 16 | 32 | 64),
+        }
+    }
+
+    /// The runtime's name of the read and the write of it, after `read_` and
+    /// `write_`, in snake case (`vle_u16`, `quic_varint_u8`): Rust, C11, C++ and
+    /// Python.
+    fn snake(self) -> String {
+        let wire = match self.wire {
+            VarintWire::Zint => "vle",
+            VarintWire::Quic => "quic_varint",
+        };
+        format!("{wire}_u{}", self.width_bits)
+    }
+
+    /// The same name after `read` and `write` in Pascal case, as Kotlin
+    /// (`VleU16`, `QuicVarintU8`) and Go spell it, Go with the initialism in
+    /// capitals (`VLEU16`).
+    fn pascal(self, lang: crate::generator::Language) -> String {
+        let wire = match (self.wire, lang) {
+            (VarintWire::Zint, crate::generator::Language::Go) => "VLE",
+            (VarintWire::Zint, _) => "Vle",
+            (VarintWire::Quic, _) => "QuicVarint",
+        };
+        format!("{wire}U{}", self.width_bits)
     }
 }
 
@@ -15967,7 +16035,7 @@ fn render_codec(
                     obj.insert("is_enum".into(), serde_json::Value::Bool(false));
                 }
                 obj.insert("is_variable".into(), serde_json::Value::Bool(f.is_variable_length()));
-                obj.insert("is_vle".into(), serde_json::Value::Bool(f.is_vle()));
+                obj.insert("is_varint".into(), serde_json::Value::Bool(f.is_varint()));
                 // RFC §synth-5-B string fields — C11 codec.h.jinja2 switches the
                 // member storage shape from `uint8_t[N] + size_t len`
                 // (Bytes) to `char[N] + size_t len` (String) when this
@@ -16053,7 +16121,12 @@ fn render_codec(
                     }
                 }
                 if f.is_variable_length() {
-                    if let BitSize::Vle { width_bits } = &f.bit_size {
+                    if matches!(f.bit_size, BitSize::QuicVarint { .. }) {
+                        // A QUIC integer's read and write are the field's own
+                        // decode and encode statements, which no template reads
+                        // apart (docs/adr/0198).
+                        obj.insert("bit_size_kind".into(), "quic-varint".into());
+                    } else if let BitSize::Vle { width_bits } = &f.bit_size {
                         obj.insert("vle_width_bits".into(), (*width_bits).into());
                         // The minimal ZInt an encode writes for a W-bit value
                         // is at most ceil((W-1)/7) bytes — the final byte
@@ -16065,16 +16138,19 @@ fn render_codec(
                         obj.insert("bit_size_kind".into(), "vle".into());
                         obj.insert(
                             "vle_decode_stmt".into(),
-                            vle_decode_stmt(
+                            varint_decode_stmt(
                                 &l.codec_field_decode_local(&f.id),
-                                *width_bits,
+                                Varint {
+                                    wire: VarintWire::Zint,
+                                    width_bits: *width_bits,
+                                },
                                 lang,
                                 site,
                             )
                             .into(),
                         );
                         // A VLE's encode is the field's own encode block
-                        // (`present_if_encode_vle`), which no template reads apart.
+                        // (`present_if_encode_varint`), which no template reads apart.
                     } else if matches!(&f.bit_size, BitSize::Repeat { .. }) {
                         // RFC §synth-5-B B2 repeat primitive — populate the per-
                         // field decode/encode pre-rendered statements plus
@@ -16895,10 +16971,11 @@ fn render_codec(
                             BitSize::LengthRef => "length-ref",
                             BitSize::Fixed { .. }
                             | BitSize::Vle { .. }
+                            | BitSize::QuicVarint { .. }
                             | BitSize::Repeat { .. }
                             | BitSize::TlvChain { .. }
                             | BitSize::Embed =>
-                                unreachable!("variable + non-vle + non-repeat + non-tlv-chain + non-embed path covers Tail/LengthRef only"),
+                                unreachable!("variable + non-varint + non-repeat + non-tlv-chain + non-embed path covers Tail/LengthRef only"),
                         };
                         obj.insert("bit_size_kind".into(), kind.into());
                         // The positional decode's check of the field's length
@@ -25691,7 +25768,7 @@ fn codec_field_decode_local(id: &str, lang: crate::generator::Language) -> Strin
 ///   - `BitSize::Fixed`     → `present_if_decode_fixed`     (item B1)
 ///   - `BitSize::Tail`      → `present_if_decode_tail`      (item B2)
 ///   - `BitSize::LengthRef` → `present_if_decode_length_ref`(item B2)
-///   - `BitSize::Vle`       → `present_if_decode_vle`       (item B2)
+///   - `BitSize::Vle` / `BitSize::QuicVarint` → `present_if_decode_varint` (item B2)
 ///   - `BitSize::Repeat`    → unreachable (parser disallows present-if
 ///     on `<sce:repeat>`; routed to
 ///     [`repeat_streaming_decode_stmt`])
@@ -25721,8 +25798,9 @@ fn present_if_streaming_decode_stmt(
         }
         BitSize::Tail => present_if_decode_tail(field, fields, lang, derived, site),
         BitSize::LengthRef => present_if_decode_length_ref(field, fields, lang, derived, site),
-        BitSize::Vle { width_bits } => {
-            present_if_decode_vle(field, fields, lang, *width_bits, derived, site)
+        BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
+            let varint = Varint::of(&field.bit_size).expect("a VLE or a QUIC integer is a varint");
+            present_if_decode_varint(field, fields, lang, varint, derived, site)
         }
         // Repeat / TLV-chain / Embed fields are routed to their dedicated
         // streaming helpers by the template's per-field dispatch —
@@ -27659,29 +27737,31 @@ fn dotted_length_resolve(carrier_id: &str, flag_name: &str, fields: &[CodecField
     (flag.bit, mask)
 }
 
-/// RFC §synth-5-B item B2 present-if + Vle bit-size: streaming base-128 read
-/// of one ZInt (1..=9 bytes at every width, the value then held to
-/// `width_bits` by the runtime reader). Non-gated form delegates to the
-/// existing `vle_decode_stmt` helper (same shape used by the
+/// RFC §synth-5-B item B2 present-if + Vle bit-size: streaming read of one
+/// variable-length integer, a ZInt (1..=9 bytes at every width) or a QUIC one
+/// (1, 2, 4 or 8 bytes, docs/adr/0198), the value then held to its width by
+/// the runtime reader. Non-gated form delegates to the
+/// existing `varint_decode_stmt` helper (same shape used by the
 /// has_vle_fields template branch). Gated form wraps the same loop
 /// inside an `if predicate { ... } else { None }` block, binding
 /// `Some(_v)` on success.
-fn present_if_decode_vle(
+fn present_if_decode_varint(
     field: &CodecField,
     fields: &[CodecField],
     lang: crate::generator::Language,
-    width_bits: u32,
+    varint: Varint,
     derived: &c11_source::Derived,
     site: ReadSite,
 ) -> String {
     use crate::generator::Language;
+    let width_bits = varint.width_bits;
     let id_owned = codec_field_decode_local(&field.id, lang);
     let id = id_owned.as_str();
     // Non-gated path: reuse the existing VLE decode helper that emits
     // the per-language streaming loop and binds the carrier-typed
     // local. The has_present_if_fields template branch needs every
     // field to bind a typed local in scope so the struct literal at
-    // the end can collect them — `vle_decode_stmt` already produces
+    // the end can collect them — `varint_decode_stmt` already produces
     // exactly that shape.
     if field.present_if.is_none() {
         // Per-language local-variable casing mirrors `codec_field_id` so
@@ -27695,7 +27775,7 @@ fn present_if_decode_vle(
             // `id` is already the decode local.
             Language::Python => id.to_string(),
             Language::Cpp | Language::Kotlin => id.to_string(),
-            Language::Swift => no_swift_emitter("present_if_decode_vle"),
+            Language::Swift => no_swift_emitter("present_if_decode_varint"),
         };
         // C11: the present-if-style streaming branch writes results
         // directly into `out->{id}` (mirrors `present_if_decode_fixed`'s
@@ -27710,28 +27790,23 @@ fn present_if_decode_vle(
         // A number the encode derives is no member of the value
         // (docs/adr/0081 §3): the read's own local is all that holds it.
         if matches!(lang, Language::C11) && derived.contains(&field.id) {
-            return vle_decode_stmt(
-                &c11_source::derived_local(&field.id),
-                width_bits,
-                lang,
-                site,
-            );
+            return varint_decode_stmt(&c11_source::derived_local(&field.id), varint, lang, site);
         }
         if matches!(lang, Language::C11) {
-            let inner = vle_decode_stmt(&local_id, width_bits, lang, site);
+            let inner = varint_decode_stmt(&local_id, varint, lang, site);
             return format!("{inner}\n    out->{local_id} = {local_id};");
         }
-        return vle_decode_stmt(&local_id, width_bits, lang, site);
+        return varint_decode_stmt(&local_id, varint, lang, site);
     }
     let p = field.present_if.as_ref().expect("guarded by branch above");
     let test = present_if_test_literal(fields, p, lang);
     let body_id = "_v".to_string();
-    let inner = vle_decode_stmt(&body_id, width_bits, lang, site);
+    let inner = varint_decode_stmt(&body_id, varint, lang, site);
     match lang {
-        Language::Swift => no_swift_emitter("present_if_decode_vle"),
-        // Rust: `_v` is bound by `vle_decode_stmt` as a `let _v: u<W>`
+        Language::Swift => no_swift_emitter("present_if_decode_varint"),
+        // Rust: `_v` is bound by `varint_decode_stmt` as a `let _v: u<W>`
         // statement; wrap with an `if predicate { ... Some(_v) } else
-        // { None }` block. The inner `vle_decode_stmt` already emits
+        // { None }` block. The inner `varint_decode_stmt` already emits
         // the loop; we pin the bind name to `_v` then yield it.
         Language::Rust => format!(
             "let {id} = if {test} {{\n            \
@@ -27741,7 +27816,7 @@ fn present_if_decode_vle(
                  None\n        \
              }};"
         ),
-        // Cpp: vle_decode_stmt emits multi-line statements ending
+        // Cpp: varint_decode_stmt emits multi-line statements ending
         // with the bind. Wrap similarly. The optional declaration is
         // placed first so both branches assign through the same name.
         Language::Cpp => {
@@ -27768,7 +27843,7 @@ fn present_if_decode_vle(
         Language::Go => {
             let ty = go_type(&field.sce_type);
             let go_id = filters::to_pascal_case(id.to_string());
-            // vle_decode_stmt for Go binds `_v` as a typed local. Wrap
+            // varint_decode_stmt for Go binds `_v` as a typed local. Wrap
             // in `if test { ... Pascal = optional.Some(_v) }` so the
             // struct's `optional.Of[T]` field carries presence.
             format!(
@@ -27780,7 +27855,7 @@ fn present_if_decode_vle(
                 held = go_optional(ty),
             )
         }
-        // C11: vle_decode_stmt emits a typed-local declaration plus
+        // C11: varint_decode_stmt emits a typed-local declaration plus
         // a `read_vle_uN(cursor, &local)` block. For gating we want
         // to write into the struct member, not redeclare; route
         // through a `_v` local then assign it as the present value of
@@ -27790,7 +27865,7 @@ fn present_if_decode_vle(
         // the gate leaves it out (docs/adr/0081 §3).
         Language::C11 if derived.contains(&field.id) => {
             let local = c11_source::derived_local(&field.id);
-            let inner = vle_decode_stmt(&body_id, width_bits, lang, site);
+            let inner = varint_decode_stmt(&body_id, varint, lang, site);
             format!(
                 "uint{width_bits}_t {local} = 0;\n    \
                  if ({test}) {{\n        \
@@ -27801,7 +27876,7 @@ fn present_if_decode_vle(
         }
         Language::C11 => {
             let id_snake = filters::to_snake_case(id.to_string());
-            let inner = vle_decode_stmt(&body_id, width_bits, lang, site);
+            let inner = varint_decode_stmt(&body_id, varint, lang, site);
             let held = c11_number_optional(field);
             let some = held.some(&body_id);
             let none = held.none();
@@ -27816,7 +27891,7 @@ fn present_if_decode_vle(
         }
         Language::Python => {
             let py_id = id;
-            // vle_decode_stmt for Python binds `_v` as an int local.
+            // varint_decode_stmt for Python binds `_v` as an int local.
             format!(
                 "if {test}:\n            \
                      {inner}\n            \
@@ -27850,7 +27925,10 @@ fn present_if_streaming_encode_block(
         BitSize::Fixed { bits } => present_if_encode_fixed(l, field, default_endian, *bits),
         BitSize::Tail => present_if_encode_tail(field, lang),
         BitSize::LengthRef => present_if_encode_length_ref(field, fields, lang),
-        BitSize::Vle { width_bits } => present_if_encode_vle(field, lang, *width_bits),
+        BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
+            let varint = Varint::of(&field.bit_size).expect("a VLE or a QUIC integer is a varint");
+            present_if_encode_varint(field, lang, varint)
+        }
         // Repeat / TLV-chain / Embed fields render via their dedicated
         // streaming encode helpers through the template's per-field
         // dispatch; this helper is still called eagerly for every
@@ -28176,12 +28254,12 @@ fn present_if_encode_length_ref(
 }
 
 /// RFC §synth-5-B item B2 present-if + Vle bit-size encode: emit the VLE byte
-/// chain when the predicate / optional fires. Non-gated VLE delegates
-/// to `vle_encode_block` (same shape as the has_vle_fields branch).
-fn present_if_encode_vle(
+/// chain, or a QUIC integer's (docs/adr/0198), when the predicate / optional
+/// fires. Non-gated VLE delegates to `varint_encode_block` (same shape as the has_vle_fields branch).
+fn present_if_encode_varint(
     field: &CodecField,
     lang: crate::generator::Language,
-    width_bits: u32,
+    varint: Varint,
 ) -> String {
     use crate::generator::Language;
     let id_owned = codec_field_local_name(&field.id, lang);
@@ -28209,17 +28287,17 @@ fn present_if_encode_vle(
             Language::Kotlin => id.to_string(),
             Language::Cpp => unreachable!("{}", CPP_ENCODE_IS_PRINTED),
             Language::Python => unreachable!("{}", PYTHON_ENCODE_IS_PRINTED),
-            Language::Swift => no_swift_emitter("present_if_encode_vle"),
+            Language::Swift => no_swift_emitter("present_if_encode_varint"),
         };
-        return vle_encode_block(&value_expr, width_bits, lang);
+        return varint_encode_block(&value_expr, varint, lang);
     }
     match lang {
-        Language::Swift => no_swift_emitter("present_if_encode_vle"),
+        Language::Swift => no_swift_emitter("present_if_encode_varint"),
         Language::Rust => unreachable!("a Rust codec's encode is its source's (ADR 0058)"),
         Language::Cpp => unreachable!("{}", CPP_ENCODE_IS_PRINTED),
         Language::Python => unreachable!("{}", PYTHON_ENCODE_IS_PRINTED),
         Language::Kotlin => {
-            let inner = vle_encode_block("_v", width_bits, lang);
+            let inner = varint_encode_block("_v", varint, lang);
             format!(
                 "        this.{id}?.let {{ _v ->\n\
                  {inner}\n        \
@@ -28228,7 +28306,7 @@ fn present_if_encode_vle(
         }
         Language::Go => {
             let go_id = filters::to_pascal_case(id.to_string());
-            let inner = vle_encode_block("_v", width_bits, lang);
+            let inner = varint_encode_block("_v", varint, lang);
             format!(
                 "\tif s.{go_id}.IsPresent() {{\n\t\t\
                      _v := s.{go_id}.Proven()\n\
@@ -28241,7 +28319,7 @@ fn present_if_encode_vle(
             // site tests that it is present and the VLE loop reads the
             // value it holds, as every other backend's does.
             let id_snake = filters::to_snake_case(id.to_string());
-            let inner = vle_encode_block(&format!("self->{id_snake}.value"), width_bits, lang);
+            let inner = varint_encode_block(&format!("self->{id_snake}.value"), varint, lang);
             format!(
                 "    if (self->{id_snake}.present) {{\n\
                  {inner}\n    \
@@ -29913,70 +29991,61 @@ fn with_chain_has_decls(
     stmt
 }
 
-/// Per-language VLE decode statement: declares a local of the field's
-/// SceType (uint16/uint32/uint64) and reads a `vle_u<N>` value from the
-/// cursor, propagating `NeedMoreBytes` / `VleWidthOverflow` per the
-/// language's idiom (Result `?`, a `Decoded` answered as the decode's own,
-/// error pair, raise). A Rust body at a hot site reads it by the frame reader's
-/// read held in place, a cold body by the runtime's read out of line, and any
-/// other by the reader's one read out of line (docs/adr/0140, docs/adr/0173
-/// decision 3: [`ReadSite::rust_read_vle`]); every other language has the one
-/// read.
-fn vle_decode_stmt(
+/// Per-language decode statement of a variable-length integer `varint`, a
+/// ZInt or a QUIC one (docs/adr/0198): declares a local of the field's
+/// SceType and reads it from the cursor by the runtime's one read of its wire
+/// at its width (`read_vle_u<N>`, `read_quic_varint_u<N>`), propagating
+/// `NeedMoreBytes` / `VleWidthOverflow` per the language's idiom (Result `?`,
+/// a `Decoded` answered as the decode's own, error pair, raise). A Rust body at
+/// a hot site reads it by the frame reader's read held in place, a cold body by
+/// the runtime's read out of line, and any other by the reader's one read out of
+/// line (docs/adr/0140, docs/adr/0173 decision 3:
+/// [`ReadSite::rust_read_varint`]); every other language has the one read.
+fn varint_decode_stmt(
     field_id: &str,
-    width_bits: u32,
+    varint: Varint,
     lang: crate::generator::Language,
     site: ReadSite,
 ) -> String {
     use crate::generator::Language;
-    match (lang, width_bits) {
-        (Language::Rust, 16 | 32 | 64) => {
-            format!("let {field_id} = {};", site.rust_read_vle(width_bits))
+    let n = varint.width_bits;
+    let read = varint.snake();
+    let pascal = varint.pascal(lang);
+    match lang {
+        Language::Swift => no_swift_emitter("varint_decode_stmt"),
+        Language::Rust | Language::Kotlin | Language::Go if !varint.supported() => {
+            format!("/* unsupported {read} on {lang:?} */")
         }
-        (Language::Cpp, n) => format!(
-            "auto {field_id}_read = cursor.read_vle_u{n}();\n        \
+        Language::Rust => format!("let {field_id} = {};", site.rust_read_varint(varint)),
+        Language::Cpp => format!(
+            "auto {field_id}_read = cursor.read_{read}();\n        \
              if (!{field_id}_read.has_value()) return {field_id}_read.error();\n        \
              auto {field_id} = static_cast<std::uint{n}_t>(*{field_id}_read);"
         ),
-        (Language::C11, n) => format!(
+        Language::C11 => format!(
             "uint{n}_t {field_id};\n    \
              {{\n        \
-                 sce_forge_codec_status_t _vle_st = sce_forge_cursor_read_vle_u{n}(cursor, &{field_id});\n        \
+                 sce_forge_codec_status_t _vle_st = sce_forge_cursor_read_{read}(cursor, &{field_id});\n        \
                  if (_vle_st != SCE_FORGE_CODEC_OK) return _vle_st;\n    \
              }}"
         ),
-        (Language::Kotlin, 16) =>
-            format!("val {field_id} = cursor.readVleU16().{KOTLIN_OR_REFUSE}"),
-        (Language::Kotlin, 32) =>
-            format!("val {field_id} = cursor.readVleU32().{KOTLIN_OR_REFUSE}"),
-        (Language::Kotlin, 64) =>
-            format!("val {field_id} = cursor.readVleU64().{KOTLIN_OR_REFUSE}"),
-        (Language::Go, 16) => format!(
-            "{field_id}, err := cursor.ReadVLEU16()\n\tif err != nil {{ return nil, err }}"
+        Language::Kotlin => format!("val {field_id} = cursor.read{pascal}().{KOTLIN_OR_REFUSE}"),
+        Language::Go => format!(
+            "{field_id}, err := cursor.Read{pascal}()\n\tif err != nil {{ return nil, err }}"
         ),
-        (Language::Go, 32) => format!(
-            "{field_id}, err := cursor.ReadVLEU32()\n\tif err != nil {{ return nil, err }}"
-        ),
-        (Language::Go, 64) => format!(
-            "{field_id}, err := cursor.ReadVLEU64()\n\tif err != nil {{ return nil, err }}"
-        ),
-        (Language::Python, n) => format!(
-            "{field_id} = cursor.read_vle_u{n}()"
-        ),
-        (Language::Rust | Language::Kotlin | Language::Go, w) => {
-            format!("/* unsupported vle_u{w} on {lang:?} */")
-        }
-        (Language::Swift, _) => no_swift_emitter("vle_decode_stmt"),
+        Language::Python => format!("{field_id} = cursor.read_{read}()"),
     }
 }
 
-/// Per-language VLE encode statement: a single call to the runtime's
-/// `write_vle_u<N>` writer, the write-side counterpart of the
-/// `read_vle_u<N>` reader. The canonical Zenoh ZInt cap (RFC §synth-5-B
-/// App. B: final byte = 8 data bits, u64 ≤ 9 bytes) lives once per
-/// language in the runtime `write_vle_inner`, so encode and decode
-/// share one definition per backend instead of inlining the byte loop
-/// into every generated codec.
+/// Per-language encode statement of a variable-length integer `varint`: a
+/// single call to the runtime's `write_vle_u<N>` or `write_quic_varint_u<N>`
+/// writer, the write-side counterpart of the reader of that name. Each wire's
+/// encoding (the canonical Zenoh ZInt cap of RFC §synth-5-B App. B: final byte
+/// = 8 data bits, u64 ≤ 9 bytes; the shortest of RFC 9000's four lengths) lives
+/// once per language in the runtime, so encode and decode share one definition
+/// per backend instead of inlining the byte loop into every generated codec. A
+/// runtime whose write has an error of its own refuses a 64-bit QUIC value past
+/// sixty-two bits there (docs/adr/0198 D7).
 ///
 /// `value_expr` is the per-language read expression for the source
 /// value: typically `self.<id>` (or `s.<Id>` for Go, `self-><id>` for
@@ -29984,27 +30053,34 @@ fn vle_decode_stmt(
 /// present-if gated arm passes `_v` (the locally-unwrapped optional)
 /// so the call reads the unwrapped value rather than re-prefixing
 /// `self.` (which would double-deref the optional).
-fn vle_encode_block(value_expr: &str, width_bits: u32, lang: crate::generator::Language) -> String {
+fn varint_encode_block(
+    value_expr: &str,
+    varint: Varint,
+    lang: crate::generator::Language,
+) -> String {
     use crate::generator::Language;
+    let n = varint.width_bits;
+    let write = varint.snake();
+    let pascal = varint.pascal(lang);
     match lang {
-        Language::Rust => format!("        w.write_vle_u{width_bits}({value_expr})?;"),
+        Language::Rust => format!("        w.write_{write}({value_expr})?;"),
         Language::Cpp => unreachable!("{}", CPP_ENCODE_IS_PRINTED),
         Language::C11 => format!(
-            "    SCE_FORGE_TRY_WRITE(sce_forge_writer_write_vle_u{width_bits}(w, (uint{width_bits}_t)({value_expr})));"
+            "    SCE_FORGE_TRY_WRITE(sce_forge_writer_write_{write}(w, (uint{n}_t)({value_expr})));"
         ),
-        // The value is already of the writer's width: a VLE field's `width_bits`
-        // is derived from its `sce:type` (`uint16`/`uint32`/`uint64`), which
-        // Kotlin spells `UShort`/`UInt`/`ULong`. Converting it again is a
-        // call kotlinc reports as redundant — an error under `-Werror`, which
-        // the compile gate applies.
-        Language::Kotlin => format!(
-            "        w.writeVleU{width_bits}({value_expr})?.let {{ return it }}"
-        ),
+        // The value is already of the writer's width: a varint field's width
+        // is derived from its `sce:type` (`uint8`/`uint16`/`uint32`/`uint64`),
+        // which Kotlin spells `UByte`/`UShort`/`UInt`/`ULong`. Converting it
+        // again is a call kotlinc reports as redundant — an error under
+        // `-Werror`, which the compile gate applies.
+        Language::Kotlin => {
+            format!("        w.write{pascal}({value_expr})?.let {{ return it }}")
+        }
         Language::Go => format!(
-            "\tif err := codec.WriteVLEU{width_bits}(w, uint{width_bits}({value_expr})); err != nil {{\n\t\treturn err\n\t}}"
+            "\tif err := codec.Write{pascal}(w, uint{n}({value_expr})); err != nil {{\n\t\treturn err\n\t}}"
         ),
-        Language::Python => format!("        w.write_vle_u{width_bits}({value_expr})"),
-        Language::Swift => no_swift_emitter("vle_encode_block"),
+        Language::Python => format!("        w.write_{write}({value_expr})"),
+        Language::Swift => no_swift_emitter("varint_encode_block"),
     }
 }
 
@@ -30157,7 +30233,7 @@ fn generate_decode_expr(
                 Language::Swift => no_swift_emitter("generate_decode_expr"),
             }
         }
-        BitSize::Vle { .. } => {
+        BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
             // VLE fields decode via the cursor's streaming reader, not a
             // positional `raw[off]` slice. The codec template's
             // streaming branch (gated on `has_vle_fields`) routes per
@@ -42982,7 +43058,10 @@ fn c11_over_bound_condition(id: &str, field: &CodecField, fields: &[CodecField])
     let bound = match &field.bit_size {
         BitSize::Tail | BitSize::LengthRef => c11_held_bytes(field, fields),
         BitSize::Repeat { .. } | BitSize::TlvChain { .. } => c11_held_entries(field, fields),
-        BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::Embed => return None,
+        BitSize::Fixed { .. }
+        | BitSize::Vle { .. }
+        | BitSize::QuicVarint { .. }
+        | BitSize::Embed => return None,
     };
     if field.present_if.is_some() {
         Some(format!(

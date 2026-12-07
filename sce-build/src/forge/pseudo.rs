@@ -4602,6 +4602,7 @@ fn bit_size_words(b: &BitSize) -> String {
         BitSize::Tail => "tail".to_string(),
         BitSize::LengthRef => "length-ref".to_string(),
         BitSize::Vle { width_bits } => format!("vle {width_bits}"),
+        BitSize::QuicVarint { width_bits } => format!("quic-varint {width_bits}"),
         BitSize::Repeat { count_ref } => match count_ref {
             CountRef::LengthField(f) => format!("repeat length-field {}", text(f)),
             CountRef::UntilEof => "repeat until-eof".to_string(),

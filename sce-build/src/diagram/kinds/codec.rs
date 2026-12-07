@@ -334,6 +334,9 @@ fn legend(m: &CodecModel, lexicon: &Lexicon) -> Result<Vec<(String, String)>, Re
             }
             BitSize::Tail => parts.push(say(lexicon, Phrase::RestOfMessage)?.to_string()),
             BitSize::Vle { width_bits } => parts.push(format!("vle, width_bits {width_bits}")),
+            BitSize::QuicVarint { width_bits } => {
+                parts.push(format!("quic-varint, width_bits {width_bits}"))
+            }
             BitSize::Repeat { count_ref } => {
                 parts.push(say(lexicon, Phrase::Repeated)?.to_string());
                 parts.push(match count_ref {

@@ -274,17 +274,19 @@ impl Views {
                 .ok_or_else(|| unsupported("states no bound a value of the record is held to"))
         };
         let present = match &field.bit_size {
-            BitSize::Fixed { .. } | BitSize::Vle { .. } => match &field.sce_type {
-                SceType::Enum(_) => {
-                    return Err(unsupported(
-                        "is of an enumeration, which the record view does not hold yet",
-                    ))
+            BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
+                match &field.sce_type {
+                    SceType::Enum(_) => {
+                        return Err(unsupported(
+                            "is of an enumeration, which the record view does not hold yet",
+                        ))
+                    }
+                    SceType::String | SceType::Bytes => {
+                        return Err(unsupported("is a text or a byte string of no length"))
+                    }
+                    scalar => ValueType::Scalar(scalar.clone()),
                 }
-                SceType::String | SceType::Bytes => {
-                    return Err(unsupported("is a text or a byte string of no length"))
-                }
-                scalar => ValueType::Scalar(scalar.clone()),
-            },
+            }
             BitSize::Tail | BitSize::LengthRef => match &field.sce_type {
                 SceType::String => ValueType::Text {
                     max: bound(field.declared_bound())?,

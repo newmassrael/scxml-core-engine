@@ -1165,6 +1165,27 @@
           "type": "object"
         },
         {
+          "description": "QUIC variable-length integer (RFC 9000 §16, docs/adr/0198): the two highest bits of the first byte name a length of 1, 2, 4 or 8 bytes, and the rest of them hold the value, most significant first, so a value holds at most 62 bits ([`QUIC_VARINT_MAX`]). `width_bits` (8/16/32/64) is the width of the field's unsigned type, which bounds the value a decode accepts; an encode writes the shortest length that holds the value ([`quic_varint_cap_bytes`] at most), and a decode reads every length.",
+          "properties": {
+            "type": {
+              "enum": [
+                "QuicVarint"
+              ],
+              "type": "string"
+            },
+            "width_bits": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "type",
+            "width_bits"
+          ],
+          "type": "object"
+        },
+        {
           "description": "RFC §synth-5-B B2 repeat primitive — list of imported-codec elements. The decoded host type is `Vec<T>` / `std::vector<T>` / ... where T is resolved via the field's [`CodecField::repeat_body_alias`]. `count_ref` selects the loop termination strategy (length-field vs until-eof).",
           "properties": {
             "count_ref": {

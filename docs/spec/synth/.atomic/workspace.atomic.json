@@ -1404,22 +1404,12 @@
         },
         {
           "file": "sce-build/src/forge/generator.rs",
-          "symbol": "present_if_decode_vle",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/forge/generator.rs",
           "symbol": "present_if_encode_fixed",
           "kind": "implements"
         },
         {
           "file": "sce-build/src/forge/generator.rs",
           "symbol": "present_if_encode_tail",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/forge/generator.rs",
-          "symbol": "present_if_encode_vle",
           "kind": "implements"
         },
         {
@@ -1510,11 +1500,6 @@
         {
           "file": "sce-build/src/forge/generator.rs",
           "symbol": "validate_cross_codec_variant_dispatch",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/forge/generator.rs",
-          "symbol": "vle_encode_block",
           "kind": "implements"
         },
         {
@@ -1712,6 +1697,21 @@
           "file": "backends/go/forge-runtime/round_trip/generated/codec_variant_default_marker/codec_variant_default_marker.go",
           "symbol": "CodecVariantDefaultMarkerVariantDefault",
           "kind": "references"
+        },
+        {
+          "file": "sce-build/src/forge/generator.rs",
+          "symbol": "present_if_decode_varint",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/forge/generator.rs",
+          "symbol": "present_if_encode_varint",
+          "kind": "implements"
+        },
+        {
+          "file": "sce-build/src/forge/generator.rs",
+          "symbol": "varint_encode_block",
+          "kind": "implements"
         }
       ]
     },
@@ -8132,6 +8132,24 @@
       "target_kind": "section",
       "target_id": "synth-5-S",
       "reason": "The judge moved into sce-codegen formal (docs/adr/0144, D2) and scripts/formal/check.sh is deleted; the judge is generic and cites no kind's section"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "renamed to present_if_decode_varint: it reads and writes a ZInt and a QUIC variable-length integer alike (docs/adr/0198)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "renamed to present_if_encode_varint: it reads and writes a ZInt and a QUIC variable-length integer alike (docs/adr/0198)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "renamed to varint_encode_block: it reads and writes a ZInt and a QUIC variable-length integer alike (docs/adr/0198)"
     }
   ],
   "frames": {},
