@@ -1330,3 +1330,32 @@ here.
 - **What remains of the coupling**, before the rest of step 5's order: C11, which waits on ADR 0124's lend in the
   C11 machine (`process_with`); and the refusal record crossing into the machine as `sce:std/link/refusal.scxml`,
   with the link's own path enum and its framer's view as `header`.
+
+## Amendment, 2026-12-07: a build runs a document's test vectors
+
+The build entry's amendment of 2026-12-06 left each unit's tests (`<unit>_test.rs`) out of the include form, so a
+crate that generated a codec or an algorithm through `sce-codegen-build` could not run the `<sce:test-vector>` rows
+its documents state, and the rows were no test of the crate at all. A consumer asked for them. Each decision is
+recorded here, and D6 and that amendment are read with them.
+
+- **The include form writes a unit's tests when asked.** `generate --emit include --test-vectors` keeps
+  `<unit>_test.rs`, the file the module form writes beside the unit, and writes beside it
+  `<unit>_test.include.rs`, which declares it `#[cfg(test)] #[path = "..."] mod <unit>_test;`. The tests read the unit
+  through `super`, so the two are declared in one module, and only a test build compiles them. Without the flag the
+  form is as it was; the module form writes the tests always, and the flag there is a usage error. Adding the flag
+  changes no flag a consumer relies on, so the interface version stays 1.
+- **One generator writes the tests.** The file is the sidecar every Rust lane already wrote for an algorithm or a
+  codec with rows, the one this repository's conformance harness compiles; the include form only stops leaving it out.
+  The sidecar is a sibling module of its unit in both places and names the runtime by absolute paths, a codec row
+  encodes into a slice through the runtime's `SliceSink`, and a text or byte string an algorithm returns is written
+  into a destination in the runtime's `Inline` storage, so a crate with no allocator and no feature of its own runs
+  them. The rows stay in the document as their one source; nothing is written twice.
+- **The crate asks for them by `Generation::test_vectors`.** `ModuleDeclaration` gains `test`, true for a module
+  `<unit>_test` placed beside the module `<unit>`, and `write_module_declarations` declares such a module
+  `#[cfg(test)]` and private, beside the unit's `pub mod`. A module whose name ends so with no unit beside it is a
+  module as any other.
+- **`tests/codegen_build_consumer` holds it.** Its build script generates a codec with two rows, an algorithm that
+  returns a byte string with three, and an enumeration, with `.test_vectors()`; the crate depends on
+  `sce-forge-runtime` with no feature, denies every warning, and its `cargo test` runs the rows.
+- **What each backend writes for a row** is stated in the synthesis RFC's "Test-vector integration"
+  (docs/spec/synth/rfc-sce-protocol-synthesis.md), which said before that a row was checked at compile time.

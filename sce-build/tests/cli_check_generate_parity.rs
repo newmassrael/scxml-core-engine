@@ -251,9 +251,9 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
         Some(&["--emit", "include"]),
         "rust",
         "the form the files are written in (docs/adr/0111, D6): the include \
-         form leaves out a unit's tests and writes a declaration beside each \
-         unit, and what is accepted does not change, so `check` needs no \
-         counterpart",
+         form leaves out a unit's tests unless `--test-vectors` asks for them \
+         and writes a declaration beside each unit, and what is accepted does \
+         not change, so `check` needs no counterpart",
     ),
     f(
         "--emit-ast",
@@ -635,6 +635,17 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
          the deploy key of a broadcast log's retention; \
          present on `check` and `orchestrate`, on whose document-set route the \
          same resolution runs",
+    ),
+    f(
+        "--test-vectors",
+        Reach::Emission,
+        Some(&["--emit", "include", "--test-vectors"]),
+        "rust",
+        "keeps in the include form the tests a unit's `<sce:test-vector>` rows \
+         write, each declared for a test build beside its unit \
+         (docs/adr/0111, D6); the rows are judged whether the tests are \
+         written or not, so what is accepted does not change and `check` \
+         needs no counterpart",
     ),
     f(
         "--timings",

@@ -524,11 +524,41 @@ WCET gate, `<sce:dma-constraint>`) emit only on `(rust, *)` and
 target backend in `{cpp, kotlin, go, python}` raises
 `codegen/mcu-class-kind-on-non-mcu-language`.
 
-**Test-vector integration.** `<sce:test-vector>` values generate
-compile-time `_Static_assert` (C) and `#[test]` (Rust) that round-trip
-the hex through the codec and compare to the declared value.
-Cross-backend parity is guaranteed because both backends consume the
-same test vector from the same SCXML.
+**Test-vector integration.** Each `<sce:test-vector>` row is a test of
+the unit its document generates, written into a file beside the unit
+(the sidecar) and run when the unit's tests run; nothing is checked at
+compile time.
+
+- An algorithm's row (`<sce:given>` arguments or the `hex` of its one
+  byte-string parameter, and the expected `value`) calls the algorithm
+  as any caller does, a text or byte string it returns written into a
+  destination the row holds where the backend's unit takes one (Rust,
+  and C11 for a byte string or a text built in a text buffer), and
+  compares the result; a `may-fail` algorithm's failure fails the row.
+  Rust writes one `#[test]` per row in `<unit>_test.rs`; C11 and C++ a
+  `static inline int test_vector_<unit>(void)` that counts the failed
+  rows, in `<unit>_test.h`; Go a `TestVector<Unit>L<line>` per row in
+  its `_test.go` file; Python a `unittest` class `<Unit>TestVectors` in
+  `<unit>_test.py`; Kotlin `<Unit>TestVectors.kt`. Swift writes none.
+- A codec's row (`hex` and one `<sce:decoded>` per field) builds the
+  value, encodes it and compares the bytes with `hex`, then decodes
+  `hex` and compares each field. Rust writes one `#[test]` per row in
+  `<unit>_test.rs`, encoding into a slice so that it allocates nothing,
+  and, for a value that borrows its bytes or text, compares its owned
+  mirror too; C11 writes `test_vector_<unit>` in `<unit>_test.h`. The
+  other backends write none. A codec of a variant, a TLV chain, flag inputs, a
+  repeat or a `present-if` field that states rows is refused
+  (`generate/unsupported-feature`).
+- The module form writes the sidecar beside the unit always. The Rust
+  include form, the one a build writes into `OUT_DIR`, writes it only
+  when asked (`sce-codegen generate --emit include --test-vectors`,
+  `Generation::test_vectors` of `sce-codegen-build`), with
+  `<unit>_test.include.rs` declaring it `#[cfg(test)] mod <unit>_test;`
+  beside the unit (docs/adr/0111, D6), so the consumer's `cargo test`
+  runs the rows and no other build compiles them.
+
+Every backend that writes a sidecar reads the same rows from the same
+SCXML, so the rows are one oracle for all of them.
 
 **TLV chain bound enforcement.** Iterative parse only; a stated `max-depth`
 lowers to a `max-iter` on the chain traversal loop (§5.A). No

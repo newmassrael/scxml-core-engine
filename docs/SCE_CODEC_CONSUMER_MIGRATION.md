@@ -6222,3 +6222,21 @@ included one declared each, and a crate that declared `sce-forge-runtime` alone 
   older Rust moves to 1.85. `record-cbor` still asks for `std` and now turns on the forge runtime's `alloc`
   rather than the dependency, which the runtime has in every build; the entry above that calls the feature
   optional because of the forge runtime's newer Rust no longer holds.
+
+## A build runs a document's test vectors as tests of its unit (ADR 0111, amendment of 2026-12-07)
+
+Landing: the commit that adds this section. A crate that generated a codec or an algorithm through
+`sce-codegen-build` got no tests from the `<sce:test-vector>` rows its documents state: the include form left each
+unit's tests out.
+
+- **Ask for them on the build: `Generation::new().documents([...]).with_imports().test_vectors()`.** The run writes
+  `<unit>_test.rs` beside each unit whose document states rows, and `write_module_declarations` declares it
+  `#[cfg(test)] mod <unit>_test;` beside `pub mod <unit>;`. The crate's `cargo test` runs one `#[test]` per row, named
+  `test_vector_<unit>_l<line>` by the line of the row in its document; no other build compiles them. Nothing else in
+  the crate changes: the tests need no feature, no allocator and no dependency but `sce-forge-runtime`.
+- **A crate that declares its modules by hand** from `sce-codegen generate --emit include --test-vectors` includes
+  `<unit>_test.include.rs` beside `<unit>.include.rs`, in the same module. `--test-vectors` without
+  `--emit include` is refused as `cli/usage`: the module form writes the tests always.
+- **Which rows a Rust build runs.** An algorithm's, of every parameter and return type a row can write (a number, a
+  `bool`, a text or a byte string), and a plain codec's. A codec of a variant, a TLV chain, flag inputs, a repeat or
+  a `present-if` field that states rows is refused by `generate` as before (`generate/unsupported-feature`).

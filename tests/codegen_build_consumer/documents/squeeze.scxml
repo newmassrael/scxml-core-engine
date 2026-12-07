@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  `data` with every run of one repeated byte written once: a byte is
+  appended only when it differs from the byte the result ended with. It
+  returns a byte string, which its caller's destination holds, and its rows
+  are tests of the unit the build generates from it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="squeeze" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="bytes"/>
+    <sce:return type="bytes[16]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="bytes[16]"/>
+    <sce:foreach item="b" in="data">
+      <sce:var name="n" type="uint32" init="len(out)"/>
+      <sce:if cond="n === 0 || out[n - 1] !== b">
+        <sce:append target="out" expr="b"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="out"/>
+  </sce:body>
+  <sce:test-vector hex="" value=""/>
+  <sce:test-vector hex="070707" value="07"/>
+  <sce:test-vector hex="01010201" value="010201"/>
+</scxml>
