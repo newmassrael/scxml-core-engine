@@ -352,10 +352,13 @@ impl Env {
         }
     }
 
-    /// Every key known to be held by the map `map`, dropped: the map was
-    /// written (docs/adr/0108, D3).
-    fn forget_held_keys(&mut self, map: &str) {
-        self.held_keys.retain(|(held, _)| held != map);
+    /// Everything known of what the map or set `collection` holds, dropped: it
+    /// was written in place — put to, removed from, cleared, or handed to a call
+    /// that may write it (docs/adr/0108, D3 and D6) — so no key a guard held is
+    /// known held, and its length is not known.
+    fn forget_contents(&mut self, collection: &str) {
+        self.held_keys.retain(|(held, _)| held != collection);
+        self.forget_term(&Term::Len(collection.to_string()));
     }
 
     /// The least `c` with `a - b <= c` held, `0` of a term against itself.
@@ -746,8 +749,7 @@ impl Analysis<'_, '_> {
                 if let Some(e) = expr {
                     self.stored(e, expr_spelling.as_ref(), env, None);
                 }
-                env.forget_held_keys(target.trim());
-                env.forget_term(&Term::Len(target.trim().to_string()));
+                env.forget_contents(target.trim());
                 if let Some(outcome) = outcome {
                     env.forget_relations(outcome.trim());
                 }
@@ -760,16 +762,12 @@ impl Analysis<'_, '_> {
                 ..
             } => {
                 self.stored(key, key_spelling.as_ref(), env, None);
-                env.forget_held_keys(target.trim());
-                env.forget_term(&Term::Len(target.trim().to_string()));
+                env.forget_contents(target.trim());
                 if let Some(outcome) = outcome {
                     env.forget_relations(outcome.trim());
                 }
             }
-            AlgorithmStmt::Clear { target, .. } => {
-                env.forget_held_keys(target.trim());
-                env.forget_term(&Term::Len(target.trim().to_string()));
-            }
+            AlgorithmStmt::Clear { target, .. } => env.forget_contents(target.trim()),
             AlgorithmStmt::Return {
                 expr,
                 expr_spelling,
@@ -815,13 +813,17 @@ impl Analysis<'_, '_> {
                     let place = params.get(i).copied();
                     self.stored(&arg.expr, arg.spelling.as_ref(), env, place);
                 }
-                // A map handed to a call can be one it writes in place
-                // (docs/adr/0108, D6), so nothing known of its length holds
-                // past the call.
+                // A map or a set handed to a call can be one it writes in
+                // place (docs/adr/0108, D6 item 2), and the signature here does
+                // not say which parameter is `inout`: each one handed over is
+                // written, so no key a guard held is known held past the call
+                // and nothing is known of its length. Nothing else an argument
+                // names is written: a list is lent as a view, and a text, a
+                // byte string or a number is handed by value.
                 for arg in args {
                     let name = arg.expr.trim();
                     if self.is_keyed(name) {
-                        env.forget_term(&Term::Len(name.to_string()));
+                        env.forget_contents(name);
                     }
                 }
             }
@@ -3133,9 +3135,9 @@ mod tests {
 
     /// A map written in place — put, removed from, cleared, or handed to a
     /// call that can write it (docs/adr/0108, D6) — keeps nothing a guard said
-    /// of its length.
+    /// of what it holds: neither a key `has` showed held nor its length.
     #[test]
-    fn a_written_map_keeps_nothing_known_of_its_length() {
+    fn a_written_map_keeps_nothing_known_of_what_it_holds() {
         use crate::forge::model::CallArg;
         use crate::forge::value_path::Place;
         use crate::forge::value_type::{Bound, ValueType};
@@ -3183,13 +3185,22 @@ mod tests {
             },
         ];
         let length = Term::Len("m".to_string());
+        let held = ("m".to_string(), "k".to_string());
+        let elsewhere = ("n".to_string(), "k".to_string());
         for written in &writes {
             let mut analysis = bare_analysis(&ctx);
             let mut env = Env::default();
             env.constrain(&Term::Zero, &length, -4);
+            env.held_keys.insert(held.clone());
+            env.held_keys.insert(elsewhere.clone());
             assert_eq!(entailed(&env, &Term::Zero, &length), Some(-4));
             analysis.stmt(written, &mut env);
             assert_eq!(entailed(&env, &Term::Zero, &length), None, "{written:?}");
+            assert!(!env.held_keys.contains(&held), "{written:?}");
+            assert!(
+                env.held_keys.contains(&elsewhere),
+                "a map nothing wrote keeps its keys: {written:?}"
+            );
         }
     }
 

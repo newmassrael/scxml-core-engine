@@ -183,7 +183,8 @@ before `frame[1]`; `i < len(frame)` guarding `frame[i]` was accepted.
   nothing. A collection stored anew holds a length related to nothing but 0. An append of one element moves every
   bound on the buffer's length by one, which is D5's second item; any other append drops the bounds above the
   length; a buffer declared again holds exactly 0; a map put to, removed from, cleared, or handed to a call that can
-  write it in place keeps nothing of its length.
+  write it in place keeps nothing of its length, and no key a guard showed it held is known held (the signature a
+  body calls through does not say which parameter is `inout`, so every map or set handed to a call is written).
 - **An index is proven when the facts entail `0 <= e < len(xs)`.** For an index that is a term plus a constant
   (`i`, `1`, `t - 16`) the bound on that term against the length is the shortest path to it over the zone and each
   name's range taken as two bounds against 0; D5's first item, `y - k` below a length `y` is at most, is the case
