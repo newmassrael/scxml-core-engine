@@ -2053,12 +2053,13 @@ SCE_ERROR_CONTRACT.md §10) rides there regardless of this flag.
     )]
     error_format: ErrorFormat,
 
-    /// Build with a bound moved: `--limit name=N` gives the bounds that carry
-    /// `sce:limit="name"` the number N in place of the one the document wrote.
-    /// Repeatable. A list variable, a bytes or string variable, an algorithm's
-    /// buffer and an algorithm's `returns-max-size` take it wherever they sit,
-    /// the machine's and the algorithms' alike, so the bounds that have to move
-    /// together do. The numbers are part of what the `source-hash` of every
+    /// Build with a bound moved: `--limit name=N` gives every bound a type
+    /// names `name`, written `[name=M]` (`bytes[frame_max=64]`,
+    /// `list<uint8>[room=4]`), the number N in place of the M the document
+    /// wrote. Repeatable. Every type that names it takes it wherever it is
+    /// written, a statechart's variable, an algorithm's buffer and return, a
+    /// schema's field and a seam's parameter alike, so the bounds that have to
+    /// move together do. The numbers are part of what the `source-hash` of every
     /// file written says. A name that no document of this run carries moves
     /// nothing, so a deployment that builds many documents with one set of
     /// limits keeps the names it gives in one list and checks them against the
