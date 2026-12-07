@@ -67,7 +67,7 @@ impl<T: Any> Any for Option<T> {
 
 /// A byte string of any length up to its bound and any value of each byte
 /// (the amendment of order step 3, item 5).
-impl<const N: usize> Any for ::sce_portable_bytes::SceBytes<N, ::sce_portable_bytes::Inline> {
+impl<const N: usize> Any for ::sce_forge_runtime::portable::SceBytes<N, ::sce_forge_runtime::portable::Inline> {
     fn any() -> Self {
         let bytes: [u8; N] = kani::any();
         let len: usize = kani::any();
@@ -79,7 +79,7 @@ impl<const N: usize> Any for ::sce_portable_bytes::SceBytes<N, ::sce_portable_by
 /// A text of any length up to its bound and any UTF-8 bytes: a byte string as
 /// above, kept where its bytes are UTF-8 (the amendment for a call that carries
 /// a byte string and a text).
-impl<const N: usize> Any for ::sce_portable_bytes::SceString<N, ::sce_portable_bytes::Inline> {
+impl<const N: usize> Any for ::sce_forge_runtime::portable::SceString<N, ::sce_forge_runtime::portable::Inline> {
     fn any() -> Self {
         let bytes: [u8; N] = kani::any();
         let len: usize = kani::any();

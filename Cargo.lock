@@ -4057,6 +4057,7 @@ name = "sce-link-runtime"
 version = "0.1.0"
 dependencies = [
  "sce-contract-observer",
+ "sce-forge-runtime",
  "sce-portable-bytes",
 ]
 
@@ -4314,9 +4315,7 @@ version = "0.1.0"
 dependencies = [
  "sce-build",
  "sce-forge-runtime",
- "sce-portable-bytes",
  "sce-rust-host-features",
- "sce-rust-regexp",
  "sce-rust-runtime",
  "sce-rust-session-store",
  "serde_json",
@@ -4342,7 +4341,6 @@ dependencies = [
  "sce-portable-bytes",
  "sce-rust-lua",
  "sce-rust-mesh",
- "sce-rust-regexp",
  "sce-rust-runtime",
  "sce-rust-scenarios",
  "sce-seam-conformance",
@@ -4375,7 +4373,6 @@ version = "0.1.0"
 dependencies = [
  "sce-build",
  "sce-forge-runtime",
- "sce-portable-bytes",
  "sce-rust-mesh",
  "sce-rust-mls",
  "sce-rust-peer",
@@ -4391,7 +4388,7 @@ dependencies = [
 name = "sce-seam-conformance"
 version = "0.1.0"
 dependencies = [
- "sce-portable-bytes",
+ "sce-forge-runtime",
 ]
 
 [[package]]
@@ -4400,7 +4397,6 @@ version = "0.1.0"
 dependencies = [
  "sce-build",
  "sce-forge-runtime",
- "sce-portable-bytes",
  "sce-rust-crypto",
  "sce-rust-host-features",
  "sce-rust-mesh",

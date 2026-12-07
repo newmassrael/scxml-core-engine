@@ -482,3 +482,46 @@ element and a statechart, and finds no `cfg` predicate of any printed file that 
 `backends/rust/forge-runtime`'s own tests hold `with_alloc!` to the runtime's `alloc` and `Slots` to
 `N` slots, each empty when made. Every committed Rust tree that holds a codec or a bounded
 collection is regenerated.
+
+### A generated unit names no crate but its runtime
+
+The same consumer, depending on `sce-forge-runtime` alone, met `E0432` in an algorithm that returns
+a byte string (`use sce_portable_bytes::SceBytes`) and in an enum unit
+(`impl ::sce_portable_bytes::MapKey`): a unit named the crates behind the runtime by their own
+names, so each was a line the consumer's manifest had to carry, and the manifest of every crate in
+this repository that includes generated code carried it. The rule, beside the one above: **a
+generated unit names the runtime crates of its contract and no crate behind them.** A forge unit
+names `sce-forge-runtime`; a machine names `sce-rust-runtime`; a unit of the test profile runs on
+the machine's runtime and names it too; a link's unit names `sce-link-runtime` and the host's
+`tokio`, which its public signatures carry, so the consumer names them already.
+
+- **`sce_forge_runtime::portable`** (the re-export of `sce-portable-bytes` the runtime already had)
+  is the path every forge unit names a bounded text, byte string, list, map, slot index or decimal
+  by, in its types, its `MapKey` impls and its imports.
+- **`sce_forge_runtime::regexp`** re-exports `sce-rust-regexp` under the runtime's new feature
+  `regexp`, which `grammar-text` turns on: the walk of a regular language and the normal forms of a
+  text a unit or a machine calls. The crate needs Rust 1.87, so only a build that calls it asks.
+- **`sce_forge_runtime::critical_section`** re-exports the `critical-section` crate under the
+  runtime's feature of that name, which a `shared` buffer pool on a target without 64-bit atomics
+  takes its generation word under.
+- **The dependencies that existed only for generated code are gone**: `sce-portable-bytes` from
+  `sce-seam-conformance` (now on `sce-forge-runtime`), `sce-rust-scenarios`, `sce-rust-world` and
+  the server's test crate, and `sce-rust-regexp` from `sce-rust-scenarios` and `sce-rust-tests`,
+  which ask for the runtime's `regexp` instead. A crate whose own code names `sce-portable-bytes`
+  keeps the dependency for that code.
+- **`sce-link-runtime` and `sce-seam-conformance` depend on `sce-forge-runtime`**, since the seam
+  units they hold name it, and so declare its Rust, 1.85, past the workspace's floor of 1.75: a
+  package builds with no Rust older than a dependency asks. Every crate in this repository that
+  depends on either declares 1.87 already; a downstream world of the link meets the 1.85 every
+  consumer of a generated unit meets.
+- **A unit of the tier `none` (an enum, a union, a seam) names the runtime too**, for its
+  portable types alone. Its `Runtime:` header line keeps stating the tier, the runtime calls the
+  unit makes, and not the crates it names: those are the contract's.
+
+What holds it: `a_printed_forge_unit_names_no_crate_but_its_runtime` in
+`sce-build/tests/generated_rust_names_only_declared_crates.rs` prints every document of
+`tests/forge/resources` and finds no root of a printed file that names a crate of the workspace's
+lock file past the runtimes its kind's contract allows, and every suite that compiles generated
+Rust with `rustc` (`sce-build/tests/common/rust_runtime.rs`, the conformance harness of
+`forge_conformance`) links `sce-forge-runtime` alone, so a unit that named another crate does not
+compile there.

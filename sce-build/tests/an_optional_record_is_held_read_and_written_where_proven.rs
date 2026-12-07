@@ -992,7 +992,7 @@ fn rust_holds_an_optional_record_in_an_algorithms_return_and_local() {
     for needle in [
         // The schema's struct holds a text, so the algorithm is generic over the
         // storage it keeps it in (docs/adr/0086, section 16.3).
-        "pub fn item_pick_first<SceStorage: ::sce_portable_bytes::ListStorage>(",
+        "pub fn item_pick_first<SceStorage: ::sce_forge_runtime::portable::ListStorage>(",
         " -> Option<schema_item_pick::SchemaItemPickPayload::<SceStorage>> {",
         "let mut found: Option<schema_item_pick::SchemaItemPickPayload::<SceStorage>> = None;",
         "if found.is_none() && it.count >= least {",
@@ -1133,7 +1133,7 @@ fn rust_holds_a_record_whose_text_and_enum_fields_may_be_absent() {
     assert!(ok, "Rust generates the schema's unit:\n{out}");
     for needle in [
         "pub due: Option<i64>,",
-        "pub title: Option<::sce_portable_bytes::SceString<16, SceStorage>>,",
+        "pub title: Option<::sce_forge_runtime::portable::SceString<16, SceStorage>>,",
         "pub status: Option<",
     ] {
         assert!(

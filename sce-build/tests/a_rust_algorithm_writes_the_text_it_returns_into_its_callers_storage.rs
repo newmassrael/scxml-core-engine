@@ -120,9 +120,9 @@ fn a_rust_algorithm_writes_the_text_it_returns_into_the_callers_destination() {
     let source = rust_of(LABEL_OF);
     let code = compact(&source);
     for held in [
-        "<SceStorage:::sce_portable_bytes::ListStorage>",
-        "sce_text_out:&mut::sce_portable_bytes::SceString<16,SceStorage>)->Result<(),CapacityExceeded>",
-        "usesce_portable_bytes::CapacityExceeded;",
+        "<SceStorage:::sce_forge_runtime::portable::ListStorage>",
+        "sce_text_out:&mut::sce_forge_runtime::portable::SceString<16,SceStorage>)->Result<(),CapacityExceeded>",
+        "usesce_forge_runtime::portable::CapacityExceeded;",
         "sce_text_out.assign_str(&(\"some\"))?;returnOk(());",
         "sce_text_out.assign_str(&(\"none\"))?;returnOk(());",
     ] {
@@ -142,7 +142,7 @@ fn a_may_fail_rust_algorithm_answers_its_error_once() {
     let code = compact(&source);
     assert!(
         code.contains(
-            "sce_text_out:&mut::sce_portable_bytes::SceString<16,SceStorage>)\
+            "sce_text_out:&mut::sce_forge_runtime::portable::SceString<16,SceStorage>)\
              ->Result<(),sce_forge_runtime::algorithm::AlgorithmError>"
         ),
         "the algorithm answers its own error:\n{source}"
@@ -238,8 +238,8 @@ fn the_text_a_rust_algorithm_writes_is_the_one_it_returns() {
         dir.join("main.rs"),
         format!(
             "mod probe {{\n{source}\n}}\n\
-             fn text(n: u8) -> ::sce_portable_bytes::SceString<16, ::sce_portable_bytes::Inline> {{\n\
-             \x20   let mut out = ::sce_portable_bytes::SceString::new();\n\
+             fn text(n: u8) -> ::sce_forge_runtime::portable::SceString<16, ::sce_forge_runtime::portable::Inline> {{\n\
+             \x20   let mut out = ::sce_forge_runtime::portable::SceString::new();\n\
              \x20   probe::{function}(n, &mut out).expect(\"the text fits its bound\");\n\
              \x20   out\n\
              }}\n\

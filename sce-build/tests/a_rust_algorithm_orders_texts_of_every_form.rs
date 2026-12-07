@@ -595,7 +595,7 @@ fn generated_program(generated: &GeneratedCrate) -> String {
          \x20   let wanted: [(&str, &str); {pairs}] = [{wanted}];\n\
          \x20   for (k, (yes, no)) in wanted.iter().enumerate() {{\n\
          \x20       for (flag, want) in [(true, yes), (false, no)] {{\n\
-         \x20           let mut out = ::sce_portable_bytes::SceString::<16, ::sce_portable_bytes::Inline>::new();\n\
+         \x20           let mut out = ::sce_forge_runtime::portable::SceString::<16, ::sce_forge_runtime::portable::Inline>::new();\n\
          \x20           let at = u8::try_from(k).expect(\"a pair's number fits a byte\");\n\
          \x20           {choose}({WORD:?}, flag, at, &mut out).expect(\"the text fits\");\n\
          \x20           if out != *want {{\n\
@@ -937,8 +937,8 @@ fn spliced_cases() -> Cases {
 fn spliced_program(cases: &Cases) -> String {
     format!(
         "#![allow(unused_assignments, unused_mut, unused_variables)]\n\
-         type Held = ::sce_portable_bytes::SceString<16, ::sce_portable_bytes::Inline>;\n\
-         type HeldBytes = ::sce_portable_bytes::SceBytes<16, ::sce_portable_bytes::Inline>;\n\
+         type Held = ::sce_forge_runtime::portable::SceString<16, ::sce_forge_runtime::portable::Inline>;\n\
+         type HeldBytes = ::sce_forge_runtime::portable::SceBytes<16, ::sce_forge_runtime::portable::Inline>;\n\
          fn made() -> Vec<u8> {{\n    b{made:?}.to_vec()\n}}\n\
          fn same(t: &str, u: &str) -> bool {{\n    t == u\n}}\n\
          fn probe(word: &str, flag: bool) -> usize {{\n\

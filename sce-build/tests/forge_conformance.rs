@@ -968,7 +968,7 @@ fn forge_rust_algorithm_cobs_encode_runtime() {
          \x20   use crate::algorithm_cobs_encode::algorithm_cobs_encode as cobs;\n\
          \n\
          \x20   fn ck(input: &[u8], want: &[u8]) {{\n\
-         \x20       let mut got = sce_portable_bytes::SceBytes::<32, sce_portable_bytes::Inline>::new();\n\
+         \x20       let mut got = sce_forge_runtime::portable::SceBytes::<32, sce_forge_runtime::portable::Inline>::new();\n\
          \x20       cobs(input, &mut got).expect(\"COBS output fits the 32-byte buffer\");\n\
          \x20       assert_eq!(got.as_slice(), want, \"COBS({{input:02x?}})\");\n\
          \x20   }}\n\
@@ -1030,7 +1030,7 @@ fn a_rust_list_far_larger_than_the_stack_is_written_where_its_caller_holds_it() 
 fn the_list_is_written_where_the_caller_holds_it() {
     // Made on the test's own thread, whose stack holds it, and moved to the heap.
     let mut out = std::boxed::Box::new(
-        sce_portable_bytes::BoundedList::<u64, 65536, sce_portable_bytes::Inline>::new(),
+        sce_forge_runtime::portable::BoundedList::<u64, 65536, sce_forge_runtime::portable::Inline>::new(),
     );
     let worker = std::thread::Builder::new()
         .stack_size(128 * 1024)
@@ -1088,7 +1088,7 @@ fn a_rust_list_a_machine_takes_from_a_call_is_held_once_on_the_stack() {
 
     const PROBES: &str = r#"extern crate std;
 
-use sce_portable_bytes::{BoundedList, Inline};
+use sce_forge_runtime::portable::{BoundedList, Inline};
 use std::boxed::Box;
 use std::process::Command;
 use std::string::ToString;
@@ -1321,7 +1321,7 @@ fn a_rust_list_destination_is_reserved_for_its_bound_once_it_is_emptied() {
     // of the algorithm (docs/adr/0086, section 16.3), so the function is named
     // with its generics.
     assert!(
-        body.contains("pub fn short_run<SceStorage: ::sce_portable_bytes::ListStorage>("),
+        body.contains("pub fn short_run<SceStorage: ::sce_forge_runtime::portable::ListStorage>("),
         "the algorithm is generic over the storage of its destination:\n{body}"
     );
     assert!(
@@ -20393,16 +20393,12 @@ fn rustc_run_generated_set(
         .join("backends/rust/forge-runtime")
         .canonicalize()
         .map_err(|e| format!("canonicalize sce-forge-runtime: {e}"))?;
-    // SCE byte-buffer-build (SCE_FORGE.md §4.12): a `bytes`-returning algorithm
-    // imports `SceBytes` / `CapacityExceeded` from the shared leaf crate, so
-    // the harness project must depend on it directly. Harmless for fixtures
-    // that don't use it (an unused dependency is not a compile error).
-    let portable_bytes = std::path::Path::new(manifest_dir)
-        .join("..")
-        .join("backends/rust/portable-bytes")
-        .canonicalize()
-        .map_err(|e| format!("canonicalize sce-portable-bytes: {e}"))?;
-
+    // A `bytes`-returning algorithm imports `SceBytes` / `CapacityExceeded`
+    // from the shared leaf crate through the runtime's `portable` re-export
+    // (docs/adr/0053, amendment of 2026-12-07), so the harness project depends
+    // on the runtime alone, as a consumer does, and a unit that named the leaf
+    // crate itself would not compile here.
+    //
     // A generated codec's `VecSink` import and `encode_to_vec` facade exist
     // where the runtime is built with `alloc`, and a generated bounded
     // collection's slots are on the heap there and in the value elsewhere: the
@@ -20428,7 +20424,6 @@ path = "src/lib.rs"
 
 [dependencies]
 sce-forge-runtime = {{ path = "{}", default-features = false{dep_features} }}
-sce-portable-bytes = {{ path = "{}", default-features = false{dep_features} }}
 
 [workspace]
 
@@ -20441,7 +20436,6 @@ sce-portable-bytes = {{ path = "{}", default-features = false{dep_features} }}
 warnings = "deny"
 "#,
         forge_runtime.display(),
-        portable_bytes.display(),
     );
     std::fs::write(proj_dir.join("Cargo.toml"), cargo_toml)
         .map_err(|e| format!("write Cargo.toml: {e}"))?;

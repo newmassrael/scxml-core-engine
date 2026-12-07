@@ -56,7 +56,7 @@ pub const JSON_SCHEMA: &str = "{{ json_schema }}";
    chooses: a machine of an `mcu` deployment holds it `Inline`, one of an `ap`
    deployment `Heap`, in one build. #}
 {{ event_schema_payload_derives_attr }}
-pub struct {{ payload_struct_name }}{% if rust_generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif %} {
+pub struct {{ payload_struct_name }}{% if rust_generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %} {
 {# ⚠ `rs_field_name`, not `id`: this crate denies `non_snake_case`, and a
    camelCase document emitted a struct that did not compile. Every sibling
    kind already snake_cases for Rust — see `render_event_schema`. #}
@@ -67,13 +67,13 @@ pub struct {{ payload_struct_name }}{% if rust_generic %}<SceStorage: ::sce_port
 {% if rust_generic %}
 
 #[allow(dead_code)]
-impl<SceStorage: ::sce_portable_bytes::ListStorage> {{ payload_struct_name }}<SceStorage> {
+impl<SceStorage: ::sce_forge_runtime::portable::ListStorage> {{ payload_struct_name }}<SceStorage> {
     /// The same payload in the storage `R`, at the same bounds: each text, byte
     /// string and list it holds moved into `R`, which cannot fail, since both
     /// hold at most each bound (docs/adr/0086, section 16.3, item 3). What a
     /// value crosses by between a machine that holds it `Inline` and one that
     /// holds it `Heap`.
-    pub fn into_storage<R: ::sce_portable_bytes::ListStorage>(self) -> {{ payload_struct_name }}<R> {
+    pub fn into_storage<R: ::sce_forge_runtime::portable::ListStorage>(self) -> {{ payload_struct_name }}<R> {
         {{ payload_struct_name }} {
 {% for c in rust_storage_conversions %}
             {{ c.field }}: {{ c.value }},
@@ -90,15 +90,15 @@ impl<SceStorage: ::sce_portable_bytes::ListStorage> {{ payload_struct_name }}<Sc
 
 /// docs/adr/0108, D1: a payload is a key of a map by its fields' atoms, in the
 /// order its schema declares the fields.
-impl{% if rust_generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif %} ::sce_portable_bytes::MapKey for {{ payload_struct_name }}{% if rust_generic %}<SceStorage>{% endif %} {
-    const ATOMS: usize = ::sce_portable_bytes::RecordAtoms::<Self>::new()
+impl{% if rust_generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %} ::sce_forge_runtime::portable::MapKey for {{ payload_struct_name }}{% if rust_generic %}<SceStorage>{% endif %} {
+    const ATOMS: usize = ::sce_forge_runtime::portable::RecordAtoms::<Self>::new()
 {% for field in rust_map_key_fields %}
         .field(|key| &key.{{ field }})
 {% endfor %}
         .atoms();
     #[inline]
-    fn atom(&self, at: usize) -> ::sce_portable_bytes::KeyAtom<'_> {
-        ::sce_portable_bytes::FieldAtoms::at(at)
+    fn atom(&self, at: usize) -> ::sce_forge_runtime::portable::KeyAtom<'_> {
+        ::sce_forge_runtime::portable::FieldAtoms::at(at)
 {% for field in rust_map_key_fields %}
             .field(&self.{{ field }})
 {% endfor %}

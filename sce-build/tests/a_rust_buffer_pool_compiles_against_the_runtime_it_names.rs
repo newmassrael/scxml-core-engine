@@ -3,7 +3,7 @@
 //
 //! A generated Rust buffer pool compiled with `rustc` and `clippy-driver`
 //! against the runtime it names: a lent slot's name is SCE's one generational
-//! index, `sce_portable_bytes::SlotIndex` (docs/adr/0154 D2, docs/adr/0111 D4,
+//! index, `sce_forge_runtime::portable::SlotIndex` (docs/adr/0154 D2, docs/adr/0111 D4,
 //! both as amended 2026-12-05), so the pool is no longer a file that compiles
 //! alone, and these runs carry the flags that find the runtime crates
 //! (`common::rust_runtime`).

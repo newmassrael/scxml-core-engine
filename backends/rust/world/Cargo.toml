@@ -36,7 +36,6 @@ sce-rust-runtime = { path = "../runtime", default-features = false, features = [
 # its own on real sockets, is served by; the simulated world does not use it.
 sce-rust-mesh = { path = "../mesh", features = ["wss"] }
 sce-forge-runtime = { path = "../forge-runtime" }
-sce-portable-bytes = { path = "../portable-bytes" }
 # The line protocol an actor hosted by another process is driven with (`external`).
 serde_json = "1"
 # The socket binding's runtime, which `todo_peer_wss` runs on.

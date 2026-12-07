@@ -49,6 +49,9 @@
               "stdlib/collection/slot_index.scxml",
               "backends/rust/link-runtime/**", "backends/rust/portable-bytes/**",
               "backends/rust/contract-observer/**",
+              # The runtime the generated units of a seam name its portable
+              # types through, and what it depends on.
+              "backends/rust/forge-runtime/**", "backends/rust/json-text/**",
               "backends/rust/seam-conformance/**",
               "backends/c/runtime/seams/**", "backends/c/runtime/include/**",
               "backends/c/forge-runtime/include/**"],

@@ -456,7 +456,7 @@ fn a_text_an_algorithm_returns_beside_a_list_is_taken_back_on_rust_alone() {
     for held in [
         "->Result<::sce_rust_runtime::portable::SceString<16,SceStorage>,\
          sce_forge_runtime::algorithm::AlgorithmError>{",
-        "letmutr=<SceStorageas::sce_portable_bytes::ListStorage>::empty_text();",
+        "letmutr=<SceStorageas::sce_forge_runtime::portable::ListStorage>::empty_text();",
         ",&mutr)?;",
         "Ok(r)",
     ] {

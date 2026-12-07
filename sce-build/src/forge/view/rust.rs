@@ -1692,7 +1692,7 @@ impl<'a> Circuit<'a> {
         ctx.insert(
             "rows_type".into(),
             format!(
-                "::sce_portable_bytes::BoundedList<{}, {}, SceStorage>",
+                "::sce_forge_runtime::portable::BoundedList<{}, {}, SceStorage>",
                 rust_record_type(result, self.options),
                 bound.max
             )

@@ -6312,7 +6312,7 @@ mod tests {
         .expect("the Rust harness renders")
         .source;
         for held in [
-            "type SceStorage = ::sce_portable_bytes::Inline;",
+            "type SceStorage = ::sce_forge_runtime::portable::Inline;",
             "let arg0: Vec<fixtures::mv_value::MvValuePayload::<SceStorage>> =",
             "let arg0: Vec<fixtures::text_slot::TextSlotPayload::<SceStorage>> =",
             "let arg0: Vec<fixtures::orset_entry::OrsetEntryPayload> =",

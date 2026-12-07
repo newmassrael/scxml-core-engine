@@ -18798,7 +18798,7 @@ topology:
             "pub fn link_arm_tx(self, pool: &RxPoolSram1<impl SlotStore>, frame: usize) -> Result<SlotIndex, Self>",
             // SCE's one generational index (docs/adr/0154 D2, docs/adr/0111 D4
             // as amended 2026-12-05), not a type of the pool's own.
-            "pub use ::sce_portable_bytes::SlotIndex;",
+            "pub use ::sce_forge_runtime::portable::SlotIndex;",
             "pub fn into_index(self, pool: &RxPoolSram1<impl SlotStore>) -> SlotIndex",
             "pub fn reclaim<S: Held>(&self, index: SlotIndex) -> Option<Slot<S, u64>>",
             "pub unsafe fn take_prefixed(&self, index: SlotIndex, prefix: &[u8]) -> Result<Span, TakeRefused>",
@@ -18853,7 +18853,7 @@ topology:
             "type Word = core::sync::atomic::AtomicU32;",
             "#[cfg(target_has_atomic = \"32\")]",
             "#[cfg(not(target_has_atomic = \"32\"))]",
-            "critical_section::with(|_| {",
+            "::sce_forge_runtime::critical_section::with(|_| {",
             "unsafe impl<St: SlotStore + Send> Sync for TxPoolShared<St> {}",
             // The pool over its own storage keeps the atomic book: a driver
             // context moves its slots too (docs/adr/0111 D4).
@@ -18864,7 +18864,7 @@ topology:
             // A generation is 64 bits: an atomic word where the target has
             // 64-bit atomics, the deployment's critical section where not.
             "#[cfg(target_has_atomic = \"64\")]\ntype GenerationWord = core::sync::atomic::AtomicU64;",
-            "#[cfg(not(target_has_atomic = \"64\"))]\ntype GenerationWord = critical_section::Mutex<core::cell::Cell<u64>>;",
+            "#[cfg(not(target_has_atomic = \"64\"))]\ntype GenerationWord = ::sce_forge_runtime::critical_section::Mutex<core::cell::Cell<u64>>;",
         ] {
             assert!(
                 body.contains(needle),

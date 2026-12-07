@@ -113,7 +113,7 @@ impl<T: SimDomain, const N: usize> SimDomain for [T; N] {
 }
 
 /// A byte string as its bytes in lowercase hexadecimal, two digits each.
-impl<const N: usize> SimAnswer for ::sce_portable_bytes::SceBytes<N, ::sce_portable_bytes::Inline> {
+impl<const N: usize> SimAnswer for ::sce_rust_runtime::portable::SceBytes<N, ::sce_rust_runtime::portable::Inline> {
     fn write(&self, out: &mut String) {
         out.push('"');
         for byte in self.as_slice() {
@@ -145,7 +145,7 @@ fn sim_byte_strings(bound: usize) -> Vec<Vec<u8>> {
 }
 
 /// The byte strings of [`sim_byte_strings`].
-impl<const N: usize> SimDomain for ::sce_portable_bytes::SceBytes<N, ::sce_portable_bytes::Inline> {
+impl<const N: usize> SimDomain for ::sce_rust_runtime::portable::SceBytes<N, ::sce_rust_runtime::portable::Inline> {
     fn domain() -> Vec<Self> {
         sim_byte_strings(N)
             .iter()
@@ -156,7 +156,7 @@ impl<const N: usize> SimDomain for ::sce_portable_bytes::SceBytes<N, ::sce_porta
 
 /// A text as a JSON string, escaped by the one writer of the Rust crates
 /// (ARCHITECTURE.md, "JSON Text (Single Source of Truth)").
-impl<const N: usize> SimAnswer for ::sce_portable_bytes::SceString<N, ::sce_portable_bytes::Inline> {
+impl<const N: usize> SimAnswer for ::sce_rust_runtime::portable::SceString<N, ::sce_rust_runtime::portable::Inline> {
     fn write(&self, out: &mut String) {
         out.push('"');
         ::sce_rust_runtime::json::push_escaped(out, self.as_str());
@@ -166,7 +166,7 @@ impl<const N: usize> SimAnswer for ::sce_portable_bytes::SceString<N, ::sce_port
 
 /// The texts whose UTF-8 bytes are a byte string of [`sim_byte_strings`]:
 /// the contract module explores a text as the byte string of its bytes.
-impl<const N: usize> SimDomain for ::sce_portable_bytes::SceString<N, ::sce_portable_bytes::Inline> {
+impl<const N: usize> SimDomain for ::sce_rust_runtime::portable::SceString<N, ::sce_rust_runtime::portable::Inline> {
     fn domain() -> Vec<Self> {
         sim_byte_strings(N)
             .iter()

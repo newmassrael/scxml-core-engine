@@ -157,7 +157,7 @@ fn a_regexp_literal_is_compiled_to_its_minimal_automaton() {
     for printed in [
         "const SCE_REGEXP_NEXT: [u8; 15] = [4, 1, 0, 4, 1, 2, 4, 1, 3, 4, 1, 0, 4, 4, 4]",
         "const SCE_REGEXP_ACCEPTING: [bool; 5] = [false, false, false, true, false]",
-        "::sce_rust_regexp::Table::<u8>::printed(&SCE_REGEXP_CLASSES, &SCE_REGEXP_NEXT, \
+        "::sce_forge_runtime::regexp::Table::<u8>::printed(&SCE_REGEXP_CLASSES, &SCE_REGEXP_NEXT, \
          &SCE_REGEXP_ACCEPTING, 0, Some(4))",
         "SCE_REGEXP_TABLE.matches(::core::convert::AsRef::<[u8]>::as_ref(&",
     ] {
@@ -223,16 +223,16 @@ fn a_regexp_past_its_deterministic_bound_is_printed_as_thompsons_automaton() {
     let call = format!("matches(name, '{regexp}')");
     let thompson = rust_unit(&call, &[]);
     assert!(
-        thompson.contains("::sce_rust_regexp::Thompson<'static, 42>")
+        thompson.contains("::sce_forge_runtime::regexp::Thompson<'static, 42>")
             && thompson.contains("SCE_REGEXP_AUTOMATON.matches(")
-            && !thompson.contains("::sce_rust_regexp::Table::<"),
+            && !thompson.contains("::sce_forge_runtime::regexp::Table::<"),
         "Thompson's automaton is printed:\n{thompson}"
     );
     let limited = rust_unit(&call, &["regexp_states=16384"]);
     assert!(
-        limited.contains("::sce_rust_regexp::Table<'static, u16>")
+        limited.contains("::sce_forge_runtime::regexp::Table<'static, u16>")
             && limited.contains("const SCE_REGEXP_ACCEPTING: [bool; 8193]")
-            && !limited.contains("::sce_rust_regexp::Thompson<"),
+            && !limited.contains("::sce_forge_runtime::regexp::Thompson<"),
         "the table is printed under the limit"
     );
 }
@@ -345,7 +345,7 @@ fn a_unit_that_reads_unicode_declares_the_pins_version() {
     );
     assert!(
         unit.contains(
-            "const _: () = assert!(::sce_rust_regexp::is_unicode_version(UNICODE_VERSION)"
+            "const _: () = assert!(::sce_forge_runtime::regexp::is_unicode_version(UNICODE_VERSION)"
         ),
         "the unit asserts the runtime's version is its own"
     );

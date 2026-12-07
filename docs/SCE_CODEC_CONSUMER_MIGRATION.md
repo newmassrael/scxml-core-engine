@@ -6195,3 +6195,27 @@ one carried a feature only for generated code. The runtime now answers both by i
   slots on the heap. The collection's API, its `CAPACITY` and its handles are unchanged.
 - **`sce-rust-mesh` has no `alloc` feature.** It asks for the runtime's `alloc` itself; a crate that wrote
   `features = ["alloc", ...]` on it drops `"alloc"`.
+
+## A generated Rust unit names no crate but its runtime (ADR 0053, amendment of 2026-12-07)
+
+Landing: the commit that adds this section. A forge unit named `sce_portable_bytes` (an algorithm's bytes, text and
+list types, an enum's or a record's `MapKey`, a pool's `SlotIndex`), `sce_rust_regexp` (a regular-language test or a
+normal form) and `critical_section` (a `shared` pool without 64-bit atomics) by their own names, so a crate that
+included one declared each, and a crate that declared `sce-forge-runtime` alone met `E0432` and `E0433`.
+
+- **A crate that includes forge units depends on `sce-forge-runtime` alone.** Delete `sce-portable-bytes` where it was
+  declared only for generated code; keep it where your own code names its types, or name them through
+  `sce_forge_runtime::portable`, which is the same crate. This replaces "A Rust record or enum unit is a key of a
+  map, and a crate that compiles one names `sce-portable-bytes`" and the buffer pool's "the crate that compiles it
+  depends on `sce-portable-bytes` directly" above.
+- **A unit or machine that tests or normalises a text asks for the runtime's feature `regexp`**:
+  `sce-forge-runtime = { ..., features = ["regexp"] }` where it declared `sce-rust-regexp`, which it then deletes.
+  `grammar-text` turns `regexp` on. The feature needs Rust 1.87, as the crate did.
+- **A `shared` buffer pool on a target without 64-bit atomics asks for the runtime's feature `critical-section`**
+  where it declared the `critical-section` crate, and keeps the target's implementation of the section.
+- **A machine crate that includes a forge unit**, a schema unit it holds or an algorithm it calls, depends on
+  `sce-forge-runtime` beside `sce-rust-runtime`; a machine names its own bounded types through
+  `sce_rust_runtime::portable` as before. The types are one type whichever path names them.
+- **`sce-link-runtime` depends on `sce-forge-runtime` and declares Rust 1.85**, the forge runtime's number, because
+  the seam units it holds name the runtime. A world of the link built with an older Rust moves to 1.85, which a crate
+  that includes any generated forge unit needs already.

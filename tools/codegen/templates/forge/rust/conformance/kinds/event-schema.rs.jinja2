@@ -34,10 +34,10 @@
         fn held<const N: usize>(
             text: &str,
         ) -> Result<
-            ::sce_portable_bytes::SceString<N, SceStorage>,
-            ::sce_portable_bytes::CapacityExceeded,
+            ::sce_forge_runtime::portable::SceString<N, SceStorage>,
+            ::sce_forge_runtime::portable::CapacityExceeded,
         > {
-            ::sce_portable_bytes::SceString::from_text(text)
+            ::sce_forge_runtime::portable::SceString::from_text(text)
         }
 {% endif %}
         let payload = fixtures::{{ f.name }}::{{ f.name | to_pascal_case }}Payload {

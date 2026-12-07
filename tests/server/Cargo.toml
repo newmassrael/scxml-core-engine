@@ -42,10 +42,6 @@ sce-rust-host-features = { path = "../../backends/rust/host-features" }
 # The bounded fields an envelope the client sends is built from, and the cursor a reply is read with;
 # a `datamodel="sce-static"` machine checks its integer operations with its helpers too.
 sce-forge-runtime = { path = "../../backends/rust/forge-runtime" }
-# An algorithm that returns a list answers in the owned list this leaf crate holds, which a
-# generated machine names by path.
-sce-portable-bytes = { path = "../../backends/rust/portable-bytes" }
-
 # The generator, with its commands (`cli`): the build script writes the machines the server
 # process serves, the tree `rust-server-suite`, into OUT_DIR as their generator (docs/adr/0097).
 [build-dependencies]

@@ -3,8 +3,9 @@
 
 //! How a Rust algorithm holds a map or a set (docs/adr/0108, D5, D6 and D8):
 //! in the runtime's `BoundedMap<K, V, N>` and `BoundedSet<K, N>`, named
-//! through the leaf crate an algorithm names its other bounded types by
-//! (`sce_portable_bytes`), which is the type a machine's variable of the same
+//! through the forge runtime's re-export of the leaf crate an algorithm names
+//! its other bounded types by (`sce_forge_runtime::portable`), which is the
+//! type a machine's variable of the same
 //! parts is ([`crate::forge::static_lowering::StaticTarget::map_type`]): a
 //! record and a value of an enum in the type its unit declares, a text in
 //! `SceString<N>` and a byte string in `SceBytes<N>`, and every other part in
@@ -90,12 +91,14 @@ use crate::forge::value_type::MapOrder;
 pub(crate) type PartSpelling<'a> =
     &'a dyn Fn(&AlgorithmValueType) -> Result<Option<String>, ForgeError>;
 
-/// The leaf crate a Rust algorithm's map type and its outcomes are named in.
-pub(crate) const RUST_ALGORITHM_MAP_CRATE: &str = "::sce_portable_bytes";
+/// The leaf crate a Rust algorithm's map type and its outcomes are named in,
+/// through the forge runtime's re-export: a unit names no crate but the runtime
+/// (docs/adr/0053, amendment of 2026-12-07).
+pub(crate) const RUST_ALGORITHM_MAP_CRATE: &str = "::sce_forge_runtime::portable";
 
 /// The module whose functions a Rust algorithm's reads of a map call
 /// ([`crate::forge::types::AlgorithmMapReads::Rust`]).
-pub(crate) const RUST_ALGORITHM_MAP_READS: &str = "::sce_portable_bytes::map";
+pub(crate) const RUST_ALGORITHM_MAP_READS: &str = "::sce_forge_runtime::portable::map";
 
 /// The storage the destination of a map return is kept in, which the function
 /// is generic over ([`RustAlgorithmMaps::destination`]): the caller's.
@@ -1113,7 +1116,7 @@ mod tests {
 
     fn held(value: Option<AlgorithmValueType>) -> HeldMap {
         HeldMap {
-            ty: "::sce_portable_bytes::BoundedMap<u32, u64, N0, S0>".to_string(),
+            ty: "::sce_forge_runtime::portable::BoundedMap<u32, u64, N0, S0>".to_string(),
             key: AlgorithmValueType::Scalar(SceType::Uint32),
             value,
             key_bound: None,
@@ -1187,13 +1190,13 @@ mod tests {
                 Some(&outcome),
                 "return Err(e);"
             ),
-            "stored = match m.put(k, v) { ::sce_portable_bytes::PutOutcome::Inserted => \
-             E::Inserted, ::sce_portable_bytes::PutOutcome::Replaced => E::Replaced, \
-             ::sce_portable_bytes::PutOutcome::Full => E::Full };\n"
+            "stored = match m.put(k, v) { ::sce_forge_runtime::portable::PutOutcome::Inserted => \
+             E::Inserted, ::sce_forge_runtime::portable::PutOutcome::Replaced => E::Replaced, \
+             ::sce_forge_runtime::portable::PutOutcome::Full => E::Full };\n"
         );
         assert_eq!(
             put("", "m", "k", None, None, None, "return Err(e);"),
-            "if m.put(k) == ::sce_portable_bytes::PutOutcome::Full {\n    return Err(e);\n}\n"
+            "if m.put(k) == ::sce_forge_runtime::portable::PutOutcome::Full {\n    return Err(e);\n}\n"
         );
         assert_eq!(remove("", "m", "k", None), "let _ = m.remove(&k);\n");
     }
@@ -1212,7 +1215,7 @@ mod tests {
         );
         assert_eq!(
             put("", "m", "k", Some("v"), Some("sce_found_0"), None, "return Err(e);"),
-            "if m.put_found(&mut sce_found_0, k, v) == ::sce_portable_bytes::PutOutcome::Full {\n    \
+            "if m.put_found(&mut sce_found_0, k, v) == ::sce_forge_runtime::portable::PutOutcome::Full {\n    \
              return Err(e);\n}\n"
         );
     }
@@ -1238,7 +1241,7 @@ mod tests {
         .expect("held");
         assert_eq!(
             stated.ty,
-            "::sce_portable_bytes::BoundedMap<::sce_portable_bytes::SceString<8, SceStorage>, u32, N0, S0>"
+            "::sce_forge_runtime::portable::BoundedMap<::sce_forge_runtime::portable::SceString<8, SceStorage>, u32, N0, S0>"
         );
         assert_eq!(stated.key_bound.as_deref(), Some("8"));
         assert!(stated.generics.is_empty());
@@ -1252,12 +1255,12 @@ mod tests {
         .expect("held");
         assert_eq!(
             callers.ty,
-            "::sce_portable_bytes::BoundedMap<u32, ::sce_portable_bytes::SceBytes<V2, SceStorage>, N2, S2>"
+            "::sce_forge_runtime::portable::BoundedMap<u32, ::sce_forge_runtime::portable::SceBytes<V2, SceStorage>, N2, S2>"
         );
         assert_eq!(callers.generics, ["const V2: usize"]);
         let local = MapSpelling::of(
             &read("set<uint32>[4]"),
-            ("4", "::sce_portable_bytes::Inline", None),
+            ("4", "::sce_forge_runtime::portable::Inline", None),
             &scalar,
             None,
         )
@@ -1265,26 +1268,29 @@ mod tests {
         .expect("held");
         assert_eq!(
             local.ty,
-            "::sce_portable_bytes::BoundedSet<u32, 4, ::sce_portable_bytes::Inline>"
+            "::sce_forge_runtime::portable::BoundedSet<u32, 4, ::sce_forge_runtime::portable::Inline>"
         );
         assert!(MapSpelling::of(
             &read("set<string>[4]"),
-            ("4", "::sce_portable_bytes::Inline", None),
+            ("4", "::sce_forge_runtime::portable::Inline", None),
             &scalar,
             None
         )
         .expect("spelled")
         .is_none());
-        assert_eq!(storage_bound("SR"), "SR: ::sce_portable_bytes::MapStorage");
+        assert_eq!(
+            storage_bound("SR"),
+            "SR: ::sce_forge_runtime::portable::MapStorage"
+        );
         // docs/adr/0154, D3: a map the function builds is kept in the owned
         // storage of the one it follows, which a lent map has.
         assert_eq!(
             owned_storage("S0"),
-            "<S0 as ::sce_portable_bytes::MapStorage>::Owned"
+            "<S0 as ::sce_forge_runtime::portable::MapStorage>::Owned"
         );
         assert_eq!(
             literal_text("K0", "ab"),
-            "::sce_portable_bytes::SceString::<K0, SceStorage>::proven::<{ \"ab\".len() }>(\"ab\")"
+            "::sce_forge_runtime::portable::SceString::<K0, SceStorage>::proven::<{ \"ab\".len() }>(\"ab\")"
         );
     }
 

@@ -4,11 +4,11 @@
 {{ sce_map.source_marker(source_location, "rust", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="buffer-pool")
-// Runtime: sce_portable_bytes (`SlotIndex`, the one generational index of SCE).
-// A crate that includes this file names `sce-portable-bytes` among its own
-// dependencies: the file names it by its absolute path, which a re-export
-// through another crate does not answer, so without it the `pub use` fails
-// with E0432.
+// Runtime: sce_forge_runtime (`portable::SlotIndex`, the one generational index
+// of SCE, and on a `shared` pool of a target without 64-bit atomics its
+// `critical-section` feature). The file names no other crate, so the crate that
+// includes it depends on `sce-forge-runtime` alone (docs/adr/0053, amendment of
+// 2026-12-07).
 // Do not edit — regenerate from the source SCXML file.
 //
 // SCE Protocol-Synthesis RFC §synth-5-E DMA-aligned slot table with the seven-state
@@ -45,7 +45,7 @@
 // `Over<'a>`, a `&'static mut` buffer the program owns among them) lends at
 // run time: a run-time count of slots of a run-time length under the build
 // bounds, with a headroom in front of a frame, a lent slot named by
-// `SlotIndex`, the one generational index of SCE (`sce_portable_bytes`,
+// `SlotIndex`, the one generational index of SCE (`sce_forge_runtime::portable`,
 // docs/adr/0154 D2 and docs/adr/0111 D4 as amended 2026-12-05: a 64-bit
 // generation, and a slot that would wrap it retired), `&self` for every
 // transition over a book whose words `<sce:sharing>` chooses, and a received
@@ -354,7 +354,7 @@ fn word_cas(word: &Word, from: u32, to: u32) -> bool {
 /// compare-and-swap (ARMv6-M), and its loads and stores are atomic alone.
 #[cfg(not(target_has_atomic = "32"))]
 fn word_cas(word: &Word, from: u32, to: u32) -> bool {
-    critical_section::with(|_| {
+    ::sce_forge_runtime::critical_section::with(|_| {
         if word.load(core::sync::atomic::Ordering::Relaxed) == from {
             word.store(to, core::sync::atomic::Ordering::Relaxed);
             true
@@ -416,7 +416,7 @@ fn generation_store(word: &GenerationWord, value: u64) {
 /// word is read and written inside the deployment's critical section, so no
 /// context reads half of a generation another context is writing.
 #[cfg(not(target_has_atomic = "64"))]
-type GenerationWord = critical_section::Mutex<core::cell::Cell<u64>>;
+type GenerationWord = ::sce_forge_runtime::critical_section::Mutex<core::cell::Cell<u64>>;
 
 #[cfg(not(target_has_atomic = "64"))]
 const fn generation_word(value: u64) -> GenerationWord {
@@ -425,12 +425,12 @@ const fn generation_word(value: u64) -> GenerationWord {
 
 #[cfg(not(target_has_atomic = "64"))]
 fn generation_load(word: &GenerationWord) -> u64 {
-    critical_section::with(|cs| word.borrow(cs).get())
+    ::sce_forge_runtime::critical_section::with(|cs| word.borrow(cs).get())
 }
 
 #[cfg(not(target_has_atomic = "64"))]
 fn generation_store(word: &GenerationWord, value: u64) {
-    critical_section::with(|cs| word.borrow(cs).set(value));
+    ::sce_forge_runtime::critical_section::with(|cs| word.borrow(cs).set(value));
 }
 {% else %}
 /// The pool is the `owner`'s: a plain cell, as every word of its book is.
@@ -587,7 +587,7 @@ impl<S: Held> Slot<S, u64> {
 /// (docs/adr/0154 D2): a 64-bit generation, 16 bytes laid out alike on every
 /// target and as the C11 runtime's `sce_slot_index_t`, and a slot that would
 /// wrap its generation retired.
-pub use ::sce_portable_bytes::SlotIndex;
+pub use ::sce_forge_runtime::portable::SlotIndex;
 
 /// Why a pool was not made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

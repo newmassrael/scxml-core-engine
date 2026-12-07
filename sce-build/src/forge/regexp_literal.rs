@@ -104,8 +104,10 @@ pub fn reason_text(reason: Reason) -> &'static str {
 }
 
 /// The runtime a printed automaton is read with, and a normal form of a text computed with
-/// ([`crate::forge::normal_form`]).
-pub(crate) const RUNTIME: &str = "::sce_rust_regexp";
+/// ([`crate::forge::normal_form`]): `sce-rust-regexp`, named through the forge runtime's
+/// re-export under its feature `regexp`, so a unit or machine names no crate but the runtime
+/// (docs/adr/0053, amendment of 2026-12-07).
+pub(crate) const RUNTIME: &str = "::sce_forge_runtime::regexp";
 
 /// The items of a block that reads the pinned Unicode data through [`RUNTIME`]: the Unicode version
 /// the unit was built against, and the assertion, evaluated when the unit is compiled, that it is
