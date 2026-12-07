@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: f69f2d40c0496c71347f24bdb101eba5f0f2cddb72c875fc83e05c5032ce721b
+// source-hash: 159e19b40e15aaaaf2c2e2ee0dcc02a850b80e42449cf2eb6c431fbfd419ea0b
 // source: link_lend.scxml
 #![doc = "SCE-MAP: link_lend.scxml:43 :: _forge_body"]
 // SCE-MAP: link_lend.scxml:43 :: _forge_body

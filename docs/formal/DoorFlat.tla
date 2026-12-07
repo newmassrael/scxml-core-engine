@@ -272,7 +272,7 @@ DocInvoke1Kept(sv, p) == (sv.gate.state.open)
 \* @type: ($services, {first: Bool}) => Bool;
 DocInvoke1Checked(sv, p) == (p.first)
 
-\* An outcome the seam may give: within the frame of the postconditions and
+\* An outcome the seam may give: within the frame each operation declares and
 \* keeping them under the seam's guarantee where the chart kept the
 \* preconditions; keeping those the call checks where it answers the result,
 \* and breaking one where it answers their breach.
@@ -317,7 +317,7 @@ DocInvoke2Kept(sv, p) == (sv.gate.state.open)
 \* @type: ($services, {first: Bool}) => Bool;
 DocInvoke2Checked(sv, p) == (p.first)
 
-\* An outcome the seam may give: within the frame of the postconditions and
+\* An outcome the seam may give: within the frame each operation declares and
 \* keeping them under the seam's guarantee where the chart kept the
 \* preconditions; keeping those the call checks where it answers the result,
 \* and breaking one where it answers their breach.

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 130a4b869927d7dff2b516b08a80200597da1c2ab7ea95940b653ec0bb1c15c2
+// source-hash: 9fdad8477e4b5fa4ba80ceb4284595c7627f2062950cc4e631943c87e965171c
 // source: sender.scxml
 #![doc = "SCE-MAP: sender.scxml:17 :: _forge_body"]
 // SCE-MAP: sender.scxml:17 :: _forge_body

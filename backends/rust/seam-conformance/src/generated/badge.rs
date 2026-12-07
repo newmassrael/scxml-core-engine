@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: cf07cba7e1e87654555ce22fdd04862d257895d82eaa09b668f55391b5e2185a
+// source-hash: 8b84c1e3e26814ef0eb10e61b45a303b2c35e5a8a521bf83e088a00a59f7bf58
 // source: badge.scxml
 #![doc = "SCE-MAP: badge.scxml:18 :: _forge_body"]
 // SCE-MAP: badge.scxml:18 :: _forge_body
