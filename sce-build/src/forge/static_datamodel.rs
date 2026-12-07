@@ -397,6 +397,12 @@ pub fn check(
         text_codecs: &model.imported_text_codecs,
         enum_documents: &model.enum_documents.by_alias,
         marks: crate::forge::sensitivity::Marks::of_statechart(model),
+        codec_aliases: model
+            .forge_imports
+            .iter()
+            .filter(|import| import.kind == crate::forge::model::ForgeKind::Codec)
+            .map(|import| import.alias.clone())
+            .collect(),
     };
     // Every record variable's fields, readable everywhere; a transition adds
     // its payload to these.
@@ -1742,6 +1748,10 @@ struct Judge<'a> {
     /// read of a field a schema marks secret, the one value a secret field of
     /// a host request takes (docs/adr/0193, D6).
     marks: crate::forge::sensitivity::Marks,
+    /// The aliases of the codecs the document imports: a call of the decode or
+    /// the encode of one is refused by name where an expression is judged
+    /// (docs/adr/0205, D7).
+    codec_aliases: std::collections::BTreeSet<String>,
 }
 
 /// The documents that read the payload of a `<send>` of this document, where the
@@ -2035,6 +2045,10 @@ impl<'a> Judge<'a> {
             )
         };
         self.record_reads(expr);
+        // A call of the decode or the encode of an imported codec, which no
+        // backend lowers in a statechart yet, is refused by name before the
+        // scope, which names no codec, is asked (docs/adr/0205, D7).
+        crate::forge::codec_call::refuse_in_statechart(expr, &self.codec_aliases).map_err(place)?;
         // `_event.data` is the payload of the event the transition is on, read
         // through the schema that event declares. Everywhere else it names no
         // value of the machine: the data of an event without a schema (the

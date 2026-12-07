@@ -5618,3 +5618,17 @@ it did: no public type, generated name, golden or byte on any wire changes.
   `..Default::default()`, or has them made by `InlineDecode::forms` and `BodyReadSites::of_documents`, changes
   nothing. A match on `ColdCodecs` without a wildcard
   arm adds `Smaller`.
+
+## An algorithm calls the decode and the encode of a codec it imports (ADR 0205, step 1)
+
+Landing: the commit that adds this section. No generated tree, runtime or codec changes.
+
+- **An algorithm may import a codec and call `Frame.decode(b)` and `Frame.encode(f)`**: a decode as the whole
+  `init` of a record local of `record:Frame`, an encode as the whole value appended to a byte buffer. The call is
+  judged where the document is read, alike on every backend, and every backend and the Interpreter then refuse the
+  algorithm by name (`generate/unsupported-feature`) at its first call, since none lowers it yet; Rust lowers it
+  in step 2 (docs/adr/0205, D7). A statechart's call of a codec is refused by name where its expression is judged.
+- **A new diagnostic code, `algorithm/codec-call-without-may-fail`**: a decode, or an encode of a codec that
+  declares `sce:encode-may-fail`, in an algorithm that does not declare `may-fail`. A `match` over
+  `DiagnosticCode` names `AlgorithmCodecCallWithoutMayFail`, and a `match` over `ValidationError` names the
+  variant of the same name.

@@ -19,6 +19,7 @@ pub mod c11_reasons;
 pub mod c11_scratch;
 pub mod cbor_codec;
 pub mod check_once;
+pub(crate) mod codec_call;
 pub mod codec_constraints;
 pub mod codec_failure;
 pub mod codec_format;

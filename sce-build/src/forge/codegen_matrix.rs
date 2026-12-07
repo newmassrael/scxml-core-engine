@@ -635,6 +635,22 @@ pub const ALGORITHM_TEXT_CALL_BACKENDS: &[Language] = &[Language::Rust];
 /// the length the machine's byte string is made of (docs/adr/0187, D3).
 pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
+/// The backends that lower an algorithm whose body calls the decode or the
+/// encode of a codec it imports (docs/adr/0205, D2 to D4): `Frame.decode(b)` as
+/// the init of a record local of `record:Frame`, and `Frame.encode(v)` as the
+/// value appended to a byte buffer, a failure of either carried to the caller as
+/// the algorithm's own. The call is judged alike on every backend, where the
+/// document is read (`crate::forge::codec_call`); a backend not listed refuses
+/// the algorithm by name (`generate/unsupported-feature`) after that judgment
+/// and before any judge that types the body, and so does the Interpreter's
+/// ECMAScript lowering, which is no [`Language`].
+///
+/// A backend joins this list in the change that gives it the lowering of D7:
+/// the codec's value held in the type the codec's own unit declares, its bytes
+/// read from and written into the algorithm's byte strings, and the codec's
+/// failure carried as the algorithm's. None has it yet.
+pub const CODEC_CALL_BACKENDS: &[Language] = &[];
+
 /// The backends that lower an algorithm that builds the text it returns in a
 /// text buffer, a `string[N]` local that states no `init` (docs/adr/0184, D3):
 /// appended to by a text, whole, and by the code point an unsigned integer of at
