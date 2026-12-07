@@ -412,6 +412,26 @@ fn main() {
         &options,
     );
 
+    // Step 7b'': chains judged by the set their reader chooses (docs/adr/0199).
+    // The message's chain reserves a value, reads two bodies by codecs of their
+    // own and knows one identity under this crate's `gated-known` feature; the
+    // request carries the message after a chain of its own. The entry, unit,
+    // integer, buffer and timestamp codecs they name are the catalog's
+    // (Step 2). `forge_chain_admission_sets.rs` reads each frame of its
+    // document vectors by each set, in either build of the feature.
+    generate_stripped_fixtures(
+        &[
+            "enum_admission_target",
+            "codec_admission_target",
+            "codec_admission_source_info",
+            "codec_admission_push",
+            "codec_admission_request",
+        ],
+        &source_fixtures,
+        &out_dir,
+        &options,
+    );
+
     // Step 7c: a CBOR map whose entries hold a bounded list of records
     // (docs/adr/0085, Landing order step 3a). The codec and the event schema of its
     // record are `sce-build`'s fixtures, which no generated tree hashes. The codec

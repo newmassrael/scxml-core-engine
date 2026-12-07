@@ -31,7 +31,12 @@ alloc = ["sce-forge-runtime/alloc", "sce-forge-runtime/view-maintenance", "sce-p
 # feature is. `tests/forge_feature_gated_arm.rs` holds each build to what it
 # decodes: the default one, and `--no-default-features --features alloc`.
 gated-arm = []
-default = ["gated-arm"]
+# The build feature the identity 0x02 of `fixtures/codec_admission_push.scxml`
+# is known under (docs/adr/0199, D3), on by default as `gated-arm` is.
+# `tests/forge_chain_admission_sets.rs` holds each build to what it admits: the
+# default one, and `--no-default-features --features alloc`.
+gated-known = []
+default = ["gated-arm", "gated-known"]
 # The Rust driver of the CBOR pin of docs/adr/0101 step 0
 # (`tests/forge_cbor_pin.rs`): build.rs generates the pinned codecs only for it,
 # and only `scripts/capture_cbor_pin.sh` asks for it.

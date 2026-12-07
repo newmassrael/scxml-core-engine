@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0199, D4): the body of a source-info
+     entry, read from the bytes after the entry's header: the length the
+     entry's ZBuf arm states, then the fields the length must hold. The codec
+     states the length and reads the fields after it, so the bytes the length
+     holds past them are the bytes the body leaves unread.
+
+     Wire shape:
+       byte 0+ : ext_size (VLE)
+       then    : zid      (uint8)
+       then    : sn       (VLE)
+
+     Wire oracle:
+       ext_size 2, zid 0xab, sn 7 = 0x02 0xab 0x07 (read whole)
+       ext_size 3, zid 0xab, sn 7 = 0x03 0xab 0x07 0x00 (one byte unread) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_admission_source_info">
+  <datamodel>
+    <sce:field id="ext_size" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="zid" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="sn" sce:type="uint64" sce:byte="2" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>

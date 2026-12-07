@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0199): a request whose own chain and the
+     chain of the message it carries are each judged by the set its reader
+     chooses for that chain, the request's chain first, as the frame is read.
+
+     The request's chain of codec_zenoh_ext_entry knows the QoS entry 0x21 and
+     the target entry 0x24, a ZInt entry whose body codec_admission_target
+     reads; it reserves the value 0b11 of enc, as the message's chain does.
+
+     Wire shape:
+       byte 0  : id         (uint8)
+       byte 1..: extensions, Z set on every entry but the last
+       then    : push       (codec_admission_push)
+
+     Read by tests/forge_chain_admission_sets.rs. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_admission_request">
+  <sce:import src="../../../../tests/forge/resources/codec_zenoh_ext_entry.scxml"
+              kind="codec" as="codec_zenoh_ext_entry"/>
+  <sce:import src="codec_admission_target.scxml" kind="codec" as="codec_admission_target"/>
+  <sce:import src="codec_admission_push.scxml" kind="codec" as="codec_admission_push"/>
+  <sce:admission-set name="lenient" unknown-mandatory="read-past"/>
+  <sce:admission-set name="strict" unknown-mandatory="refuse" reserved="refuse"
+                     unread-body="refuse"/>
+  <datamodel>
+    <sce:field id="id" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="extensions" type="codec_zenoh_ext_entry" sce:byte="1"
+                   max-depth="8" terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M"
+                   reserved-flag="header.enc" reserved-value="0b11">
+      <sce:known id="0x21"/>
+      <sce:known id="0x24" body="codec_admission_target"/>
+    </sce:tlv-chain>
+    <sce:embed id="push" type="codec_admission_push" sce:byte="2"/>
+  </datamodel>
+</scxml>

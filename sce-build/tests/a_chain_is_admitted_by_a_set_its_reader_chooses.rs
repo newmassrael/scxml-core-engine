@@ -576,6 +576,202 @@ fn rust_knows_a_featured_identity_only_under_its_feature() {
     }
 }
 
+/// The documents of the tree's fixtures that hold a chain, each by its file's
+/// name, with its text and the codec it parses to.
+fn codecs_with_a_chain() -> Vec<(String, String, CodecModel)> {
+    let mut found = Vec::new();
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(resources())
+        .expect("the fixtures are a directory")
+        .map(|entry| entry.expect("a fixture is readable").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "scxml"))
+        .collect();
+    paths.sort();
+    for path in paths {
+        let xml = std::fs::read_to_string(&path).expect("a fixture is readable");
+        if !xml.contains("<sce:tlv-chain") {
+            continue;
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("a fixture has a name")
+            .to_string();
+        if let Ok(Some(ForgeDocument::Codec(m))) =
+            sce_build::forge::parser::parse_forge(&xml, DocumentLabel::symmetric(&stem))
+        {
+            found.push((stem, xml, m));
+        }
+    }
+    found
+}
+
+/// docs/adr/0199, D6: the site of every chain of every fixture Rust generates
+/// is a public constant of its codec's module, named by the codec's and the
+/// field's names, which the module's scan of the chain names.
+///
+/// Turns red where `chain_site_item` of `rust_view.rs` is not printed for a
+/// chain, or names its constant otherwise than `chain_site_name` does.
+#[test]
+fn rust_names_the_site_of_every_chain_as_a_public_constant() {
+    let mut chains = 0;
+    for (stem, xml, m) in codecs_with_a_chain() {
+        let Ok(code) = sce_build::compile_forge_with_imports(
+            &xml,
+            DocumentLabel::symmetric(&stem),
+            Language::Rust,
+            &resources(),
+            &ForgeCompileOptions {
+                views: true,
+                ..ForgeCompileOptions::default()
+            },
+        ) else {
+            // A codec Rust refuses is held to its refusal by its own tests.
+            continue;
+        };
+        let code = code
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for f in m
+            .fields
+            .iter()
+            .filter(|f| matches!(f.bit_size, BitSize::TlvChain { .. }))
+        {
+            let name = format!(
+                "{}_{}_SITE",
+                sce_build::filters::to_upper_snake_case(m.name.clone()),
+                sce_build::filters::to_upper_snake_case(f.id.clone())
+            );
+            let said = format!(
+                "pub const {name}: {RUNTIME}ChainSite = {RUNTIME}ChainSite {{ codec: \"{}\", \
+                 field: \"{}\" }};",
+                m.name, f.id
+            );
+            assert!(
+                code.contains(&said),
+                "{}: the chain `{}` has no public site `{said}`:\n{code}",
+                m.name,
+                f.id
+            );
+            assert!(
+                code.matches(name.as_str()).count() > 1,
+                "{}: no scan of the chain `{}` names `{name}`:\n{code}",
+                m.name,
+                f.id
+            );
+            chains += 1;
+        }
+    }
+    // The tree's fixtures hold the chains of the Zenoh messages, so a walk
+    // that found few of them read the fixtures wrong.
+    assert!(chains >= 10, "only {chains} chains were held to their site");
+}
+
+/// A fresh directory holding `xml` as `push_message.scxml` and the fixtures
+/// it imports, which the caller removes.
+fn push_message_dir(xml: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "sce_admission_table_{}_{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).expect("make the fixture directory");
+    for imported in [
+        "codec_chain_admit_entry.scxml",
+        "codec_zenoh_ext_zint.scxml",
+    ] {
+        std::fs::copy(resources().join(imported), dir.join(imported))
+            .expect("copy an imported fixture");
+    }
+    std::fs::write(dir.join("push_message.scxml"), xml).expect("write the document");
+    dir
+}
+
+/// docs/adr/0199 on a view read by its table (docs/adr/0180): the rules are a
+/// constant of the value's table its admission names through `Self`, a kept
+/// entry of a featured identity is under the feature's cfg, the scan table
+/// names the site's constant, and the hook the table is handed answers the
+/// set and the refusal by the `ChainHook` of the entry's type.
+///
+/// Turns red where `read_of` of `rust_table.rs` leaves the rules' `at`
+/// unqualified or the kept entry's `cfg` out, where `layout` of
+/// `forge_rust_table.jinja2` prints no rules, or where `hook_item` and
+/// `table_answers` of `rust_view.rs` answer no set.
+#[test]
+fn a_view_read_by_its_table_is_ruled_and_answers_its_hooks_set() {
+    use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
+    let xml = chain(
+        SETS,
+        &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf""#),
+        r#"<sce:known id="0x1" body="zint_body" keep="one_ext"/>
+      <sce:known id="0x2" feature="transport-shm" keep="shm_ext"/>"#,
+    );
+    let dir = push_message_dir(&xml);
+    let document = dir.join("push_message.scxml").display().to_string();
+    let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+    let none_hot = sites
+        .hot_codecs(core::iter::empty::<&str>())
+        .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
+    let generated = sce_build::compile_forge_with_imports(
+        &xml,
+        DocumentLabel::symmetric("push_message"),
+        Language::Rust,
+        &dir,
+        &ForgeCompileOptions {
+            views: true,
+            inline_decode: InlineDecode::Codecs(none_hot),
+            body_reads: sites,
+            cold_codecs: ColdCodecs::Tables,
+            ..ForgeCompileOptions::default()
+        },
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let code = generated
+        .unwrap_or_else(|e| panic!("push_message generates its tables: {e:?}"))
+        .files
+        .into_iter()
+        .map(|(_, code)| code)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        code.contains("::sce_forge_runtime::table::TableType for PushMessageView"),
+        "push_message's view is not read by its table:\n{code}"
+    );
+    let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryView";
+    for said in [
+        format!(
+            "const LAYOUT_EXTS_RULES: &'static {RUNTIME}ChainRules = &{RUNTIME}ChainRules::new() \
+             .reserving({RUNTIME}Span::range(0, 4), 0xf) \
+             .reading(1, &[{RUNTIME}KnownBody {{ id: 0x1, read: read_push_message_exts_body_0x1 }}]);"
+        ),
+        ".ruled(Self::LAYOUT_EXTS_RULES)".to_string(),
+        format!("#[cfg(feature = \"transport-shm\")] {RUNTIME}KeptEntry {{ id: 0x2,"),
+        format!("{RUNTIME}ChainScanTable::new( PUSH_MESSAGE_EXTS_SITE,"),
+        format!("return Some(<Self as {RUNTIME}ChainHook<'f, {entry}>>::admission(self, site));"),
+        format!("<Self as {RUNTIME}ChainHook<'f, {entry}>>::refused(self, site, refused);"),
+        format!(
+            "<H as PushMessageHook<'f>>::table_admission(self.0, entry, site) \
+             .unwrap_or(&{RUNTIME}AdmissionSet::DOCUMENT)"
+        ),
+        "<H as PushMessageHook<'f>>::table_refused(self.0, entry, site, refused);".to_string(),
+    ] {
+        assert!(
+            code.contains(&said),
+            "push_message's table does not print `{said}`:\n{code}"
+        );
+    }
+}
+
 /// Every backend but Rust, each with the options its generation names: Go
 /// qualifies every import by its module.
 fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {

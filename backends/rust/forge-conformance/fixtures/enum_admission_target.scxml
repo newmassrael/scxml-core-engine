@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0199, D4): the target a query asks for,
+     a closed set, so a byte outside it is a refusal of the codec that reads
+     it. The value of codec_admission_target, the body of the target entry of
+     codec_admission_request's chain. Read by tests/forge_chain_admission_sets.rs. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="enum_admission_target"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="bestMatching" value="0"/>
+      <sce:variant name="all" value="1"/>
+      <sce:variant name="allComplete" value="2"/>
+    </data>
+  </datamodel>
+</scxml>
