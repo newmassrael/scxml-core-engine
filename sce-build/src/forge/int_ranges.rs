@@ -1043,10 +1043,19 @@ impl Analysis<'_, '_> {
     /// source holds when the walk starts, at most the length the facts at
     /// `env` prove or the bound the source's type declares, whichever is
     /// less. `None` where neither is known.
+    ///
+    /// The collection is named by its length, `len(source)`, the one reading
+    /// of a buffer as a whole the typed pipeline takes: a buffer named alone
+    /// is no value and does not type.
     fn walked_length(&self, source: &str, env: &Env) -> Option<i128> {
-        let name = self
-            .typed_aside(source, None)
-            .and_then(|tree| collection_name_of(&tree))?;
+        let name = match self
+            .typed_aside(&format!("len({source})"), None)
+            .as_ref()
+            .and_then(linear_form)
+        {
+            Some((Term::Len(name), 0)) => name,
+            _ => return None,
+        };
         let proven = entailed(env, &Term::Len(name.clone()), &Term::Zero);
         let declared = self
             .capacities
