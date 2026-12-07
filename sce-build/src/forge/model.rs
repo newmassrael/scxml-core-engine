@@ -9721,6 +9721,49 @@ pub struct SeamFailure {
     pub source_line: Option<u32>,
 }
 
+/// One `<sce:modifies field>`: a field a world call, the init or an operation
+/// may change, named as its contracts name it (docs/adr/0170, D1).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamModifies {
+    pub field: String,
+    /// Source line of the `<sce:modifies>`, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// The frame of a world call, the init or an operation, as every check reads
+/// it (docs/adr/0170, the amendment that states the frame, item 3): the fields
+/// its `<sce:modifies>` list, each of which it may change, and every other
+/// keeps its value. A list that is absent is empty, and changes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeamFrame {
+    /// The fields named bare: of the world state in a world call's frame, of
+    /// the abstract state in an operation's.
+    pub bare: std::collections::BTreeSet<String>,
+    /// The fields named `world.<path>`, each by its path below `world`:
+    /// `sent` for `world.sent`, and `link.open` and `link.world.sent` for the
+    /// fields of the seam below imported as `link`.
+    pub world: std::collections::BTreeSet<String>,
+}
+
+impl SeamFrame {
+    /// The prefix a field of the world is named by in a frame.
+    pub const WORLD_PREFIX: &'static str = "world.";
+
+    /// The frame `modifies` list.
+    pub fn of(modifies: &[SeamModifies]) -> Self {
+        let mut frame = Self::default();
+        for named in modifies {
+            match named.field.strip_prefix(Self::WORLD_PREFIX) {
+                Some(path) => frame.world.insert(path.to_string()),
+                None => frame.bare.insert(named.field.clone()),
+            };
+        }
+        frame
+    }
+}
+
 /// One `<sce:call>` of a seam's world (docs/adr/0170, D1): its precondition is
 /// an obligation of the body, its postcondition what the body may assume. Its
 /// contract reads its parameters, `result` and the world state's fields by
@@ -9738,6 +9781,10 @@ pub struct SeamCall {
     pub requires: Vec<ContractClause>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ensures: Vec<ContractClause>,
+    /// Its frame, the fields it may change, in document order: every field it
+    /// does not list keeps its value (docs/adr/0170, D1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifies: Vec<SeamModifies>,
     /// Source line of the `<sce:call>`, where a refusal of it anchors.
     #[serde(skip, default)]
     pub source_line: Option<u32>,
@@ -9759,6 +9806,10 @@ pub struct SeamInit {
     pub requires: Vec<ContractClause>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ensures: Vec<ContractClause>,
+    /// Its frame, the fields it may change, in document order: every field it
+    /// does not list keeps its value (docs/adr/0170, D1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifies: Vec<SeamModifies>,
     /// Source line of the `<sce:init>`, where a refusal of it anchors.
     #[serde(skip, default)]
     pub source_line: Option<u32>,
@@ -9766,9 +9817,9 @@ pub struct SeamInit {
 
 /// One `<sce:operation>` of a seam (docs/adr/0170, D1). Its precondition reads
 /// its parameters and the abstract state's fields by their names; its
-/// postcondition those, `result`, `world.<field>` and `old(e)`. A field no
-/// postcondition names outside `old` is unchanged (the frame condition,
-/// Borgida, Mylopoulos and Reiter 1995).
+/// postcondition those, `result`, `world.<field>` and `old(e)`. It changes the
+/// fields its frame lists and keeps every other (the frame condition, Borgida,
+/// Mylopoulos and Reiter 1995).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct SeamOperation {
@@ -9788,9 +9839,35 @@ pub struct SeamOperation {
     pub requires: Vec<ContractClause>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ensures: Vec<ContractClause>,
+    /// Its frame, the fields it may change, in document order: every field it
+    /// does not list keeps its value (docs/adr/0170, D1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifies: Vec<SeamModifies>,
     /// Source line of the `<sce:operation>`, where a refusal of it anchors.
     #[serde(skip, default)]
     pub source_line: Option<u32>,
+}
+
+impl SeamCall {
+    /// The frame the call declares: the world state's fields it may change.
+    pub fn frame(&self) -> SeamFrame {
+        SeamFrame::of(&self.modifies)
+    }
+}
+
+impl SeamInit {
+    /// The frame the init declares: the world's fields it may change.
+    pub fn frame(&self) -> SeamFrame {
+        SeamFrame::of(&self.modifies)
+    }
+}
+
+impl SeamOperation {
+    /// The frame the operation declares: the abstract state's and the
+    /// world's fields it may change.
+    pub fn frame(&self) -> SeamFrame {
+        SeamFrame::of(&self.modifies)
+    }
 }
 
 impl SeamModel {

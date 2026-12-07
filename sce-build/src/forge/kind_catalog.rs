@@ -1214,11 +1214,18 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
             notes: &[
                 "an optional <sce:world> of <sce:handle name>, one <sce:world-state> of \
                  <sce:field name type initial> and <sce:call name result> with \
-                 <sce:param name type>, <sce:require cond> and <sce:ensure cond>",
+                 <sce:param name type>, <sce:modifies field>, <sce:require cond> and \
+                 <sce:ensure cond>",
                 "an optional <sce:state> of <sce:field name type initial>, an optional \
-                 <sce:init result> with <sce:fails outcome>, and one <sce:operation name \
-                 result> or more with <sce:param>, <sce:fails outcome>, <sce:returns within>, \
-                 <sce:require cond> and <sce:ensure cond>",
+                 <sce:init result> with <sce:fails outcome> and <sce:modifies field>, and one \
+                 <sce:operation name result> or more with <sce:param>, <sce:fails outcome>, \
+                 <sce:returns within>, <sce:modifies field>, <sce:require cond> and \
+                 <sce:ensure cond>",
+                "a frame lists the fields a call, the init or an operation may change, one \
+                 <sce:modifies field> each, named as its contracts read them; every other \
+                 field keeps its value, and one with none changes nothing \
+                 (validation/seam-modifies-undeclared, validation/seam-modifies-not-a-field, \
+                 validation/seam-modifies-repeated)",
                 "every type is bounded: bool, a fixed-width integer, enum:<alias>, bytes[N] or \
                  list<T>[N..N] of the first three; a handle, handle:<name>, stands in a world \
                  call alone (validation/seam-type-unbounded)",

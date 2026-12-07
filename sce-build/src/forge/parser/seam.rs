@@ -10,13 +10,14 @@
 
 use std::collections::BTreeMap;
 
+use crate::forge::contract::{OLD, RESULT};
 use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::model::{
     AlgorithmValueType, ContractClause, ForgeKind, NumericLiteral, SceType, SeamBelow, SeamCall,
-    SeamFailure, SeamField, SeamHandle, SeamInit, SeamLiteral, SeamModel, SeamOperation, SeamParam,
-    SeamType, SeamWorld, SCE_NAMESPACE,
+    SeamFailure, SeamField, SeamHandle, SeamInit, SeamLiteral, SeamModel, SeamModifies,
+    SeamOperation, SeamParam, SeamType, SeamWorld, SCE_NAMESPACE,
 };
-use crate::forge::seam::{admits, HANDLE_TYPES, RECORD_RESULT, RESERVED, VALUE_TYPES};
+use crate::forge::seam::{admits, HANDLE_TYPES, RECORD_RESULT, RESERVED, VALUE_TYPES, WORLD};
 use crate::forge::value_type::{is_parameter_name, TypeOf, ValueType};
 use crate::DocumentLabel;
 
@@ -159,7 +160,7 @@ pub(super) fn parse_seam(
     }
 
     let init = match &init_node {
-        Some(node) => Some(read_init(node, doc, &world)?),
+        Some(node) => Some(read_init(node, doc, &world, &state, &below)?),
         None => None,
     };
 
@@ -171,7 +172,7 @@ pub(super) fn parse_seam(
         )]),
     };
     for node in &operation_nodes {
-        let operation = read_operation(node, doc, &state_scope)?;
+        let operation = read_operation(node, doc, &state_scope, &state, &world, &below)?;
         operation_names.take(
             node,
             doc,
@@ -703,20 +704,41 @@ fn read_call(
     )?;
     let result = read_result(node, doc, &element, Slot::WorldCall, &world.handles)?;
     let (requires, ensures) = read_contract(node, doc)?;
+    let modifies = read_modifies(
+        node,
+        doc,
+        &FrameScope {
+            framed: Framed::Call,
+            element: &element,
+            params: &params,
+            state: &[],
+            world: &world.state,
+            below: &[],
+        },
+    )?;
     Ok(SeamCall {
         name,
         params,
         result,
         requires,
         ensures,
+        modifies,
         source_line: Some(row_of(node)),
     })
 }
 
 /// The `<sce:init>`: its result is an enumeration (docs/adr/0170, the
-/// amendment of order step 2, item 6), and its contract reads its parameters,
-/// `result` and `world.<field>`.
-fn read_init(node: &roxmltree::Node, doc: &str, world: &SeamWorld) -> Result<SeamInit, Refused> {
+/// amendment of order step 2, item 6), its contract reads its parameters,
+/// `result` and `world.<field>`, and its frame names fields of the world
+/// alone, of its world state (`world`) and of the seams `below` (the
+/// amendment that states the frame, item 1).
+fn read_init(
+    node: &roxmltree::Node,
+    doc: &str,
+    world: &SeamWorld,
+    state: &[SeamField],
+    below: &[SeamBelow],
+) -> Result<SeamInit, Refused> {
     let element = "<sce:init>";
     let mut scope = Scope::reserved();
     let params = read_params(
@@ -745,22 +767,41 @@ fn read_init(node: &roxmltree::Node, doc: &str, world: &SeamWorld) -> Result<Sea
     }
     let fails = read_fails(node, doc, element, Some(&result))?;
     let (requires, ensures) = read_contract(node, doc)?;
+    let modifies = read_modifies(
+        node,
+        doc,
+        &FrameScope {
+            framed: Framed::Init,
+            element,
+            params: &params,
+            state,
+            world: &world.state,
+            below,
+        },
+    )?;
     Ok(SeamInit {
         params,
         result,
         fails,
         requires,
         ensures,
+        modifies,
         source_line: Some(row_of(node)),
     })
 }
 
 /// One `<sce:operation>`: its contract reads its parameters, `result`, the
-/// abstract state's fields by name (`state_scope`) and `world.<field>`.
+/// abstract state's fields by name (`state_scope`) and `world.<field>`, and
+/// its frame names fields of the abstract state (`state`), of the world state
+/// (`world`) and of the seams `below` (the amendment that states the frame,
+/// item 1).
 fn read_operation(
     node: &roxmltree::Node,
     doc: &str,
     state_scope: &Scope,
+    state: &[SeamField],
+    world: &SeamWorld,
+    below: &[SeamBelow],
 ) -> Result<SeamOperation, Refused> {
     let name = read_name(node, doc, "<sce:operation>")?;
     let element = operation_element(&name);
@@ -804,6 +845,18 @@ fn read_operation(
         returns_within_us = Some(us);
     }
     let (requires, ensures) = read_contract(node, doc)?;
+    let modifies = read_modifies(
+        node,
+        doc,
+        &FrameScope {
+            framed: Framed::Operation,
+            element: &element,
+            params: &params,
+            state,
+            world: &world.state,
+            below,
+        },
+    )?;
     Ok(SeamOperation {
         name,
         params,
@@ -812,6 +865,215 @@ fn read_operation(
         returns_within_us,
         requires,
         ensures,
+        modifies,
         source_line: Some(row_of(node)),
     })
+}
+
+/// The element a frame is of, which decides what it names (docs/adr/0170,
+/// the amendment that states the frame, item 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Framed {
+    /// A world call: the world state's fields, by their names.
+    Call,
+    /// The init: fields of the world alone, as `world.<field>`,
+    /// `world.<alias>.<field>` and `world.<alias>.world.<field>`; its abstract
+    /// state is set whole to its initial value.
+    Init,
+    /// An operation: the abstract state's fields by their names, and the
+    /// world's as the init names them.
+    Operation,
+}
+
+/// What a frame names its fields against: the element it is of, as a
+/// refusal names it, its parameters, and the fields in its scope.
+struct FrameScope<'s> {
+    framed: Framed,
+    element: &'s str,
+    params: &'s [SeamParam],
+    /// The abstract state's fields.
+    state: &'s [SeamField],
+    /// The world state's fields.
+    world: &'s [SeamField],
+    /// The seams below.
+    below: &'s [SeamBelow],
+}
+
+/// Why a frame's name is refused (docs/adr/0170, the amendment that states the
+/// frame, item 4), with the reason the refusal gives.
+enum Unframed {
+    /// `validation/seam-modifies-not-a-field`.
+    NotAField(String),
+    /// `validation/seam-modifies-undeclared`.
+    Undeclared(String),
+}
+
+/// The reason a `world.` field of a seam that declares no world state is
+/// refused for.
+const NO_WORLD_STATE: &str = "the seam declares no world state";
+
+impl FrameScope<'_> {
+    /// Whether `field` names a whole field in the scope, refused as what it is
+    /// where it does not. A field of a seam below passes here and is held to
+    /// that seam where the imports are read ([`crate::forge::seam::check`]).
+    fn judge(&self, field: &str) -> Result<(), Unframed> {
+        let path: Vec<&str> = field.split('.').collect();
+        let first = path[0];
+        let is_old = first == OLD
+            || field
+                .strip_prefix(OLD)
+                .is_some_and(|rest| rest.trim_start().starts_with('('));
+        if is_old {
+            return Err(Unframed::NotAField(
+                "`old(e)` names the value a field had before the call".to_string(),
+            ));
+        }
+        if !path.iter().all(|segment| is_parameter_name(segment)) {
+            return Err(Unframed::NotAField(
+                "an expression or a part of a field, and a frame lists fields whole".to_string(),
+            ));
+        }
+        if first == RESULT {
+            return Err(Unframed::NotAField(
+                "`result` is the answer of the call".to_string(),
+            ));
+        }
+        if self.params.iter().any(|p| p.name == first) {
+            return Err(Unframed::NotAField(format!("`{first}` is a parameter")));
+        }
+        if first == WORLD {
+            if self.framed == Framed::Call {
+                return Err(Unframed::Undeclared(
+                    "a world call's frame names the fields of the world state by their names, as \
+                     its contract reads them"
+                        .to_string(),
+                ));
+            }
+            return self.judge_world(&path[1..]);
+        }
+        match self.framed {
+            Framed::Init => Err(Unframed::Undeclared(if declares(self.state, first) {
+                format!(
+                    "`{first}` is a field of the abstract state, which the init sets whole to \
+                     its initial value: the init's frame names fields of the world alone, as \
+                     `{WORLD}.<field>`"
+                )
+            } else {
+                format!("the init's frame names fields of the world alone, as `{WORLD}.<field>`")
+            })),
+            Framed::Call => whole(&path, self.world, "").unwrap_or_else(|| {
+                Err(Unframed::Undeclared(if self.world.is_empty() {
+                    NO_WORLD_STATE.to_string()
+                } else {
+                    format!("the world state declares no field `{first}`")
+                }))
+            }),
+            Framed::Operation => whole(&path, self.state, "").unwrap_or_else(|| {
+                let mut reason = if self.state.is_empty() {
+                    "the seam declares no abstract state".to_string()
+                } else {
+                    format!("the abstract state declares no field `{first}`")
+                };
+                if declares(self.world, first) {
+                    reason.push_str(&format!(
+                        "; the field of the world state is named `{WORLD}.{first}`"
+                    ));
+                }
+                Err(Unframed::Undeclared(reason))
+            }),
+        }
+    }
+
+    /// `world.<rest>`, in the frame of the init or of an operation: a field of
+    /// the world state, or a field of a seam below.
+    fn judge_world(&self, rest: &[&str]) -> Result<(), Unframed> {
+        let Some(&name) = rest.first() else {
+            return Err(Unframed::NotAField(format!("`{WORLD}` is the whole world")));
+        };
+        if let Some(judged) = whole(rest, self.world, &format!("{WORLD}.")) {
+            return judged;
+        }
+        if self.below.iter().any(|one| one.alias == name) {
+            if rest.len() == 1 {
+                return Err(Unframed::NotAField(format!(
+                    "`{WORLD}.{name}` is the whole seam below: list the fields of it that may \
+                     change"
+                )));
+            }
+            return Ok(());
+        }
+        let mut reason = if self.world.is_empty() {
+            NO_WORLD_STATE.to_string()
+        } else {
+            format!("the world state declares no field `{name}`")
+        };
+        if !self.below.is_empty() {
+            reason.push_str(&format!(", and no seam below is imported as `{name}`"));
+        }
+        Err(Unframed::Undeclared(reason))
+    }
+}
+
+/// `Some` where `declared` holds the field `path` starts with: that field
+/// whole, or a part of it, which a frame does not name. `prefix` is what the
+/// frame writes before the field's name.
+fn whole(path: &[&str], declared: &[SeamField], prefix: &str) -> Option<Result<(), Unframed>> {
+    if !declares(declared, path[0]) {
+        return None;
+    }
+    Some(if path.len() == 1 {
+        Ok(())
+    } else {
+        Err(Unframed::NotAField(format!(
+            "a part of the field `{prefix}{}`, and a frame lists a field whole",
+            path[0]
+        )))
+    })
+}
+
+/// Whether `declared` holds a field named `name`.
+fn declares(declared: &[SeamField], name: &str) -> bool {
+    declared.iter().any(|field| field.name == name)
+}
+
+/// The `<sce:modifies field>` children of `node`, its frame (docs/adr/0170,
+/// the amendment that states the frame, items 1 and 4): each names a whole
+/// field in `scope`, and none twice. An element with none changes nothing.
+fn read_modifies(
+    node: &roxmltree::Node,
+    doc: &str,
+    scope: &FrameScope<'_>,
+) -> Result<Vec<SeamModifies>, Refused> {
+    let mut modifies: Vec<SeamModifies> = Vec::new();
+    for child in sce_children(node, "modifies") {
+        let field = required_text(&child, "<sce:modifies>", "field", doc)?;
+        let element = scope.element.to_string();
+        if let Err(unframed) = scope.judge(&field) {
+            let error = match unframed {
+                Unframed::NotAField(reason) => ValidationError::SeamModifiesNotAField {
+                    element,
+                    field,
+                    reason,
+                },
+                Unframed::Undeclared(reason) => ValidationError::SeamModifiesUndeclared {
+                    element,
+                    field,
+                    reason,
+                },
+            };
+            return Err(located(&child, doc, error));
+        }
+        if modifies.iter().any(|named| named.field == field) {
+            return Err(located(
+                &child,
+                doc,
+                ValidationError::SeamModifiesRepeated { element, field },
+            ));
+        }
+        modifies.push(SeamModifies {
+            field,
+            source_line: Some(row_of(&child)),
+        });
+    }
+    Ok(modifies)
 }

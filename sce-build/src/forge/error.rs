@@ -1776,6 +1776,51 @@ pub enum ValidationError {
         cycle: Vec<String>,
     },
 
+    /// docs/adr/0170, the amendment that states the frame, item 4: a frame
+    /// that names no field in the scope of its element. A field neither the
+    /// abstract state nor, as `world.<field>`, the world state declares; a
+    /// `world.` field of a seam that declares no world state; a field of a seam
+    /// below that seam does not declare, or of an alias no seam import names;
+    /// a field of the abstract state in the frame of the init or of a world
+    /// call. `reason` says which.
+    ///
+    /// Wire code: `validation/seam-modifies-undeclared`.
+    #[error(
+        "{element}: the frame names `{field}`, which is no field it may change: {reason}; a \
+         frame names the fields its element may change as its contracts read them \
+         (docs/adr/0170, D1)"
+    )]
+    SeamModifiesUndeclared {
+        element: String,
+        field: String,
+        reason: String,
+    },
+
+    /// docs/adr/0170, the amendment that states the frame, item 4: a frame
+    /// that names what is no field: `old(...)`, `result`, a parameter, a part
+    /// of a field, or any other expression. `reason` says which.
+    ///
+    /// Wire code: `validation/seam-modifies-not-a-field`.
+    #[error(
+        "{element}: the frame names `{field}`, which is no field: {reason}; a frame lists \
+         whole fields, each by the name its contracts read it by (docs/adr/0170, D1)"
+    )]
+    SeamModifiesNotAField {
+        element: String,
+        field: String,
+        reason: String,
+    },
+
+    /// docs/adr/0170, the amendment that states the frame, item 4: a field one
+    /// frame lists twice.
+    ///
+    /// Wire code: `validation/seam-modifies-repeated`.
+    #[error(
+        "{element}: the frame lists `{field}` twice: a frame lists each field its element may \
+         change once (docs/adr/0170, D1)"
+    )]
+    SeamModifiesRepeated { element: String, field: String },
+
     /// docs/adr/0151, D2: the key a view's result names is not one the build
     /// infers by the rules of functional dependency (a table's key; a join's
     /// pair of keys, or the left side's alone where it joins on the right

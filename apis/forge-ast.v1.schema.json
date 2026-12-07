@@ -9254,6 +9254,13 @@
           },
           "type": "array"
         },
+        "modifies": {
+          "description": "Its frame, the fields it may change, in document order: every field it does not list keeps its value (docs/adr/0170, D1).",
+          "items": {
+            "$ref": "#/definitions/SeamModifies"
+          },
+          "type": "array"
+        },
         "name": {
           "type": "string"
         },
@@ -9355,6 +9362,13 @@
           },
           "type": "array"
         },
+        "modifies": {
+          "description": "Its frame, the fields it may change, in document order: every field it does not list keeps its value (docs/adr/0170, D1).",
+          "items": {
+            "$ref": "#/definitions/SeamModifies"
+          },
+          "type": "array"
+        },
         "params": {
           "items": {
             "$ref": "#/definitions/SeamParam"
@@ -9440,8 +9454,20 @@
         }
       ]
     },
+    "SeamModifies": {
+      "description": "One `<sce:modifies field>`: a field a world call, the init or an operation may change, named as its contracts name it (docs/adr/0170, D1).",
+      "properties": {
+        "field": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "type": "object"
+    },
     "SeamOperation": {
-      "description": "One `<sce:operation>` of a seam (docs/adr/0170, D1). Its precondition reads its parameters and the abstract state's fields by their names; its postcondition those, `result`, `world.<field>` and `old(e)`. A field no postcondition names outside `old` is unchanged (the frame condition, Borgida, Mylopoulos and Reiter 1995).",
+      "description": "One `<sce:operation>` of a seam (docs/adr/0170, D1). Its precondition reads its parameters and the abstract state's fields by their names; its postcondition those, `result`, `world.<field>` and `old(e)`. It changes the fields its frame lists and keeps every other (the frame condition, Borgida, Mylopoulos and Reiter 1995).",
       "properties": {
         "ensures": {
           "items": {
@@ -9452,6 +9478,13 @@
         "fails": {
           "items": {
             "$ref": "#/definitions/SeamFailure"
+          },
+          "type": "array"
+        },
+        "modifies": {
+          "description": "Its frame, the fields it may change, in document order: every field it does not list keeps its value (docs/adr/0170, D1).",
+          "items": {
+            "$ref": "#/definitions/SeamModifies"
           },
           "type": "array"
         },

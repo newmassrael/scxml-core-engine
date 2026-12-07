@@ -14,6 +14,7 @@
       <sce:field name="ticks" type="uint32" initial="0"/>
     </sce:world-state>
     <sce:call name="read_counter" result="uint32">
+      <sce:modifies field="ticks"/>
       <sce:ensure cond="result &gt;= old(ticks) &amp;&amp; ticks === result"/>
     </sce:call>
   </sce:world>
@@ -25,6 +26,7 @@
   </sce:init>
   <sce:operation name="now" result="uint32">
     <sce:returns within="1ms"/>
+    <sce:modifies field="last"/>
     <sce:ensure cond="result &gt;= old(last) &amp;&amp; last === result"/>
   </sce:operation>
 </scxml>

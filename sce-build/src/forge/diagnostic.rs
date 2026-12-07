@@ -2173,6 +2173,19 @@ pub enum DiagnosticCode {
     /// another, item 2).
     #[serde(rename = "validation/seam-below-cycle")]
     ValidationSeamBelowCycle,
+    /// A frame that names no field in the scope of its element
+    /// (docs/adr/0170, the amendment that states the frame, item 4).
+    #[serde(rename = "validation/seam-modifies-undeclared")]
+    ValidationSeamModifiesUndeclared,
+    /// A frame that names what is no field: `old(...)`, `result`, a
+    /// parameter, a part of a field or an expression (docs/adr/0170, the
+    /// amendment that states the frame, item 4).
+    #[serde(rename = "validation/seam-modifies-not-a-field")]
+    ValidationSeamModifiesNotAField,
+    /// A field one frame lists twice (docs/adr/0170, the amendment that
+    /// states the frame, item 4).
+    #[serde(rename = "validation/seam-modifies-repeated")]
+    ValidationSeamModifiesRepeated,
 
     // ── §synth-5-J-2 Rust no_std variant rejection (item C3).
     //    Producer: `cmd_generate` walks the parsed SCXML model when
@@ -5018,6 +5031,9 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationSeamInitSuccess,
         ValidationSeamCall,
         ValidationSeamBelowCycle,
+        ValidationSeamModifiesUndeclared,
+        ValidationSeamModifiesNotAField,
+        ValidationSeamModifiesRepeated,
         // Codegen Rust no_std variant rejection (SCE Protocol-Synthesis RFC §synth-5-J-2,
         // item C3)
         CodegenNoStdScriptNotSupported,
@@ -5621,7 +5637,10 @@ impl DiagnosticCode {
             | ValidationSeamNameTaken
             | ValidationSeamOutcomeUndeclared
             | ValidationSeamInitSuccess
-            | ValidationSeamBelowCycle => Some("ADR 0170 D1"),
+            | ValidationSeamBelowCycle
+            | ValidationSeamModifiesUndeclared
+            | ValidationSeamModifiesNotAField
+            | ValidationSeamModifiesRepeated => Some("ADR 0170 D1"),
             ValidationSeamCall => Some("ADR 0170 D8"),
             FormalNoTranslation => Some("ADR 0115 D7"),
             FormalIsolation => Some("ADR 0115 D11"),
@@ -7397,6 +7416,9 @@ impl DiagnosticCode {
             | ValidationSeamInitSuccess
             | ValidationSeamCall
             | ValidationSeamBelowCycle
+            | ValidationSeamModifiesUndeclared
+            | ValidationSeamModifiesNotAField
+            | ValidationSeamModifiesRepeated
             | ValidationMigrationChainBroken
             | ValidationHostHandleScope
             | ValidationHostHandleType
@@ -7881,6 +7903,9 @@ impl DiagnosticCode {
             ValidationSeamInitSuccess => "validation/seam-init-success",
             ValidationSeamCall => "validation/seam-call",
             ValidationSeamBelowCycle => "validation/seam-below-cycle",
+            ValidationSeamModifiesUndeclared => "validation/seam-modifies-undeclared",
+            ValidationSeamModifiesNotAField => "validation/seam-modifies-not-a-field",
+            ValidationSeamModifiesRepeated => "validation/seam-modifies-repeated",
             TimerPeriodBelowTickRate => "timer/period-below-tick-rate",
             TimerSlotOverflow => "timer/slot-overflow",
             ExternSymbolNotInWhitelist => "extern/symbol-not-in-whitelist",
@@ -10290,6 +10315,42 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: None,
             fix: None,
             key_fragments: cycle.clone(),
+        },
+        // docs/adr/0170, the amendment that states the frame, item 4: the
+        // name the frame writes is `actual`; which repair fits (another name,
+        // a field declared, the line dropped) is the author's, so none
+        // carries a `Fix`.
+        ValidationError::SeamModifiesUndeclared {
+            element,
+            field,
+            reason,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationSeamModifiesUndeclared,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(field.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), field.clone(), reason.clone()],
+        },
+        ValidationError::SeamModifiesNotAField {
+            element,
+            field,
+            reason,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationSeamModifiesNotAField,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(field.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), field.clone(), reason.clone()],
+        },
+        ValidationError::SeamModifiesRepeated { element, field } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationSeamModifiesRepeated,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(field.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), field.clone()],
         },
         // ── docs/adr/0151, D12: the refusals of a view's plan. Each repair is
         //    the author's (a key, an order, a type, a relation), so none carries
@@ -17455,6 +17516,41 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:e151f1f6e666c023","code":"validation/seam-below-cycle","stage":"validation","spec":"ADR 0170 D1","message":"the seams below one another make a cycle: transport.scxml → link.scxml → transport.scxml; a seam is defined by the seams below it, and a cycle of them has no bottom (docs/adr/0170, the amendment for the first seam written above another, item 2); drop one of the imports"}"#,
+            ),
+            (
+                // A frame of a world field in a seam that declares no world
+                // state (docs/adr/0170, the amendment that states the frame,
+                // item 4): the name written is `actual`.
+                "forge/seam-modifies-undeclared",
+                ValidationError::SeamModifiesUndeclared {
+                    element: "<sce:operation name=\"tx\">".into(),
+                    field: "world.sent".into(),
+                    reason: "the seam declares no world state".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:7da28d28e789c152","code":"validation/seam-modifies-undeclared","stage":"validation","spec":"ADR 0170 D1","message":"<sce:operation name=\"tx\">: the frame names `world.sent`, which is no field it may change: the seam declares no world state; a frame names the fields its element may change as its contracts read them (docs/adr/0170, D1)","actual":"world.sent"}"#,
+            ),
+            (
+                // A frame of `old(count)`, a value before the call and no
+                // field: the name written is `actual`.
+                "forge/seam-modifies-not-a-field",
+                ValidationError::SeamModifiesNotAField {
+                    element: "<sce:operation name=\"tx\">".into(),
+                    field: "old(count)".into(),
+                    reason: "`old(e)` names the value a field had before the call".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:4aac0c72e41d0cab","code":"validation/seam-modifies-not-a-field","stage":"validation","spec":"ADR 0170 D1","message":"<sce:operation name=\"tx\">: the frame names `old(count)`, which is no field: `old(e)` names the value a field had before the call; a frame lists whole fields, each by the name its contracts read it by (docs/adr/0170, D1)","actual":"old(count)"}"#,
+            ),
+            (
+                // A frame that lists `count` twice: the field is `actual`.
+                "forge/seam-modifies-repeated",
+                ValidationError::SeamModifiesRepeated {
+                    element: "<sce:operation name=\"tx\">".into(),
+                    field: "count".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:51ec2b52f0b19b13","code":"validation/seam-modifies-repeated","stage":"validation","spec":"ADR 0170 D1","message":"<sce:operation name=\"tx\">: the frame lists `count` twice: a frame lists each field its element may change once (docs/adr/0170, D1)","actual":"count"}"#,
             ),
             (
                 // A map whose key is a float (docs/adr/0108, D1): the type as
@@ -26261,6 +26357,12 @@ mod tests {
             // another, item 2: which import of the cycle to drop is the
             // author's choice, and none is offered.
             ValidationSeamBelowCycle => NeutralOrDeterministic,
+            // docs/adr/0170, the amendment that states the frame, item 4:
+            // whether to rename the field, declare it or drop the line is the
+            // author's, and none is offered.
+            ValidationSeamModifiesUndeclared
+            | ValidationSeamModifiesNotAField
+            | ValidationSeamModifiesRepeated => NeutralOrDeterministic,
         }
     }
 
@@ -27069,7 +27171,10 @@ mod tests {
                 | ValidationSeamOutcomeUndeclared
                 | ValidationSeamInitSuccess
                 | ValidationSeamCall
-                | ValidationSeamBelowCycle => true,
+                | ValidationSeamBelowCycle
+                | ValidationSeamModifiesUndeclared
+                | ValidationSeamModifiesNotAField
+                | ValidationSeamModifiesRepeated => true,
             }
         }
         for &code in ALL_DIAGNOSTIC_CODES {
@@ -27081,9 +27186,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            677,
+            680,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 677 distinct variants to match the DiagnosticCode \
+             expected 680 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -28379,6 +28484,12 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // another, item 2: placed on the import that closes the cycle,
             // through `Located`; no scenario raises one yet.
             ValidationSeamBelowCycle => Registered(NoAnchor::NotYetMeasured),
+            // docs/adr/0170, the amendment that states the frame, item 4:
+            // placed on the `<sce:modifies>` refused, through `Located`; no
+            // scenario raises one yet.
+            ValidationSeamModifiesUndeclared
+            | ValidationSeamModifiesNotAField
+            | ValidationSeamModifiesRepeated => Registered(NoAnchor::NotYetMeasured),
             // docs/adr/0111, D3: raised on the `<sce:host-handle>` refused
             // while the document is parsed, as `validation/duplicate-id` is
             // (which a run placed below); no scenario raises one yet.

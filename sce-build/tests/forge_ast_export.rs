@@ -894,3 +894,49 @@ fn ast_schema_rejects_an_undeclared_envelope_field() {
         "schema must reject an envelope carrying an undeclared field: {json}",
     );
 }
+
+/// A seam's frame reaches the export: each world call's, the init's and each
+/// operation's `<sce:modifies>`, as the fields it lists (docs/adr/0170, the
+/// amendment that states the frame, item 6), and the schema declares the list
+/// on each of the three. Turns red if `SeamCall`, `SeamInit` or
+/// `SeamOperation` leaves `modifies` out of what it serialises, or if the
+/// schema stops declaring it.
+#[test]
+fn a_seams_frame_reaches_the_export() {
+    let parsed = parse_fixture(&fixture("seam_ast_export_min.scxml"));
+    let mut buf = Vec::new();
+    write_envelope(&mut buf, &parsed).expect("write_envelope succeeds");
+    let json: Value = serde_json::from_slice(&buf).expect("emitted envelope re-parses as JSON");
+    let seam = object_with(&json, "operations").expect("the seam's model is exported");
+    let listed = |value: &Value| -> Vec<String> {
+        value["modifies"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|named| named["field"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(listed(&seam["world"]["calls"][0]), ["held"], "{seam}");
+    assert_eq!(listed(&seam["init"]), ["world.held"], "{seam}");
+    assert_eq!(listed(&seam["operations"][0]), ["world.held"], "{seam}");
+    let schema = load_schema();
+    for definition in ["SeamCall", "SeamInit", "SeamOperation"] {
+        assert_eq!(
+            schema["definitions"][definition]["properties"]["modifies"]["items"]["$ref"],
+            "#/definitions/SeamModifies",
+            "{definition}"
+        );
+    }
+}
+
+/// The first object of `value`, depth first, that holds `key`.
+fn object_with<'v>(value: &'v Value, key: &str) -> Option<&'v Value> {
+    match value {
+        Value::Object(map) if map.contains_key(key) => Some(value),
+        Value::Object(map) => map.values().find_map(|inner| object_with(inner, key)),
+        Value::Array(items) => items.iter().find_map(|inner| object_with(inner, key)),
+        _ => None,
+    }
+}

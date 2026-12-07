@@ -1175,6 +1175,9 @@ references against a real document and drift silently.
 | `validation/seam-below-cycle` | `validation` | no | ADR 0170 D1 |
 | `validation/seam-call` | `validation` | no | ADR 0170 D8 |
 | `validation/seam-init-success` | `validation` | no | ADR 0170 D1 |
+| `validation/seam-modifies-not-a-field` | `validation` | no | ADR 0170 D1 |
+| `validation/seam-modifies-repeated` | `validation` | no | ADR 0170 D1 |
+| `validation/seam-modifies-undeclared` | `validation` | no | ADR 0170 D1 |
 | `validation/seam-name-taken` | `validation` | no | ADR 0170 D1 |
 | `validation/seam-outcome-undeclared` | `validation` | no | ADR 0170 D1 |
 | `validation/seam-type-unbounded` | `validation` | no | ADR 0170 D1 |

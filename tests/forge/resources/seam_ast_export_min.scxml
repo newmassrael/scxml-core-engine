@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0170, D1: a seam with every element its document holds: a world
-     of a handle, a world state and a call whose parameter is a handle, an
-     abstract state of a fixed array, an init with a declared failure, and an
-     operation with a parameter, a result, a declared failure, an eventual
-     return and a precondition and a postcondition. Over the two-variant enum
-     of the sibling export fixtures. -->
+     of a handle, a world state and a call whose parameter is a handle and
+     whose frame lists a field, an abstract state of a fixed array, an init
+     with a declared failure and a frame, and an operation with a parameter, a
+     result, a declared failure, an eventual return, a frame and a
+     precondition and a postcondition. Over the two-variant enum of the
+     sibling export fixtures. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="seam" name="seam_ast_export_min">
@@ -16,6 +17,7 @@
     </sce:world-state>
     <sce:call name="release">
       <sce:param name="given" type="handle:slot"/>
+      <sce:modifies field="held"/>
     </sce:call>
   </sce:world>
   <sce:state>
@@ -23,12 +25,14 @@
   </sce:state>
   <sce:init result="enum:Letter">
     <sce:fails outcome="b"/>
+    <sce:modifies field="world.held"/>
   </sce:init>
   <sce:operation name="put" result="enum:Letter">
     <sce:param name="data" type="bytes[4]"/>
     <sce:fails outcome="b"/>
     <sce:returns within="5ms"/>
     <sce:require cond="len(data) &gt; 0"/>
+    <sce:modifies field="world.held"/>
     <sce:ensure cond="result === Letter.a ? world.held === data : world.held === old(world.held)"/>
   </sce:operation>
 </scxml>

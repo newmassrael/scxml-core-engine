@@ -34,7 +34,8 @@ use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, Valid
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
     ContractClause, EnumModel, EnumRef, EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind,
-    ParsedForge, SceType, SeamField, SeamInit, SeamLiteral, SeamModel, SeamParam, SeamType,
+    ParsedForge, SceType, SeamField, SeamFrame, SeamInit, SeamLiteral, SeamModel, SeamModifies,
+    SeamParam, SeamType,
 };
 use crate::forge::static_enum::{CallEnums, EnumReading};
 use crate::forge::types::{EnumScope, FuncSig, InferredType, RecordShape, TypeCtx};
@@ -447,6 +448,7 @@ pub(crate) fn belows(
             below.push(one);
         }
     }
+    check_frames(model, &below, document)?;
     check_contracts(model, &enums, &answered, &below, document)?;
     Ok(below)
 }
@@ -693,6 +695,89 @@ pub(crate) fn below_world(
         }
         below_world(one.below(), &world, fields, records);
     }
+}
+
+/// Each field of a seam below that a frame names is a whole field that seam
+/// declares (docs/adr/0170, the amendment that states the frame, items 1 and
+/// 4): `world.<alias>.<field>` of its abstract state, `world.<alias>.world.<field>`
+/// of its world state, and so on down. The reader of the document holds every
+/// other name of a frame to its scope (`forge::parser::seam`), and leaves these
+/// here, where the seams below are read.
+fn check_frames(
+    model: &SeamModel,
+    below: &[Below],
+    document: &str,
+) -> Result<(), Located<ForgeError>> {
+    if below.is_empty() {
+        return Ok(());
+    }
+    let mut fields = Vec::new();
+    let mut records = Vec::new();
+    below_world(below, WORLD, &mut fields, &mut records);
+    let frames: Vec<(String, &[SeamModifies])> = model
+        .init
+        .iter()
+        .map(|init| ("<sce:init>".to_string(), init.modifies.as_slice()))
+        .chain(model.operations.iter().map(|op| {
+            (
+                format!("<sce:operation name=\"{}\">", op.name),
+                op.modifies.as_slice(),
+            )
+        }))
+        .collect();
+    for (element, modifies) in frames {
+        for named in modifies {
+            let path = named.field.as_str();
+            let Some(alias) = path
+                .strip_prefix(SeamFrame::WORLD_PREFIX)
+                .and_then(|rest| rest.split_once('.'))
+                .map(|(alias, _)| alias)
+            else {
+                continue;
+            };
+            if !below.iter().any(|one| one.alias == alias)
+                || fields.iter().any(|(field, _)| field == path)
+            {
+                continue;
+            }
+            let error = if records.iter().any(|record| record == path) {
+                ValidationError::SeamModifiesNotAField {
+                    element: element.clone(),
+                    field: path.to_string(),
+                    reason: format!(
+                        "`{path}` holds the fields of a seam below: list the fields of it that \
+                         may change"
+                    ),
+                }
+            } else if let Some((whole, _)) = fields
+                .iter()
+                .find(|(field, _)| path.starts_with(&format!("{field}.")))
+            {
+                ValidationError::SeamModifiesNotAField {
+                    element: element.clone(),
+                    field: path.to_string(),
+                    reason: format!(
+                        "a part of the field `{whole}`, and a frame lists a field whole"
+                    ),
+                }
+            } else {
+                ValidationError::SeamModifiesUndeclared {
+                    element: element.clone(),
+                    field: path.to_string(),
+                    reason: format!(
+                        "the seam below imported as `{alias}` declares no field at that path"
+                    ),
+                }
+            };
+            return Err(Located::new(
+                error.into(),
+                document,
+                named.source_line,
+                None,
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Each initial value that names a variant names one of its enumeration's.

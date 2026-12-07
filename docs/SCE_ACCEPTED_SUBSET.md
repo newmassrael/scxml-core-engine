@@ -12629,7 +12629,7 @@ the entry's fields.
   and a row's event an imported event schema types too is
   `validation/link-row-typed-twice`.
 
-## Appendix — `DiagnosticCode` index (677 codes)
+## Appendix — `DiagnosticCode` index (680 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12993,6 +12993,9 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/seam-init-success` | Validation |
 | `validation/seam-call` | Validation |
 | `validation/seam-below-cycle` | Validation |
+| `validation/seam-modifies-undeclared` | Validation |
+| `validation/seam-modifies-not-a-field` | Validation |
+| `validation/seam-modifies-repeated` | Validation |
 | `timer/period-below-tick-rate` | Validation |
 | `timer/slot-overflow` | Mesh Deploy |
 | `extern/symbol-not-in-whitelist` | Validation |

@@ -354,7 +354,9 @@ use crate::forge::model::{
     TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat, TlvTerminateStrategy,
     TransformModel, ValidatorModel, WorkerModel,
 };
-use crate::forge::model::{ContractClause, SeamField, SeamLiteral, SeamModel, SeamParam, SeamType};
+use crate::forge::model::{
+    ContractClause, SeamField, SeamLiteral, SeamModel, SeamModifies, SeamParam, SeamType,
+};
 use crate::forge::model::{
     ExplorationModel, PropertiesModel, Property, PropertyForm, PropertyRefinement, RefinementValue,
 };
@@ -2765,8 +2767,9 @@ fn render_inductive(m: &InductiveModel) -> Result<Vec<Node>, Unsupported> {
 // ── Seam (docs/adr/0170, D1) ───────────────────────────────────
 
 /// A seam document: its head, then its world, its abstract state, its init and
-/// its operations, each nested under the line that opens it, each contract
-/// clause a `require` or an `ensure` line under its declaration.
+/// its operations, each nested under the line that opens it, each field of a
+/// frame a `modifies` line and each contract clause a `require` or an
+/// `ensure` line under its declaration.
 fn render_seam(m: &SeamModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -2791,7 +2794,10 @@ fn render_seam(m: &SeamModel) -> Vec<Node> {
                         &call.params,
                         call.result.as_ref(),
                     ));
-                    out.nested(|out| seam_contract_lines(out, &call.requires, &call.ensures));
+                    out.nested(|out| {
+                        seam_frame_lines(out, &call.modifies);
+                        seam_contract_lines(out, &call.requires, &call.ensures);
+                    });
                 }
             });
         }
@@ -2809,6 +2815,7 @@ fn render_seam(m: &SeamModel) -> Vec<Node> {
                 for failure in &init.fails {
                     out.line(&format!("fails {}", text(&failure.outcome)));
                 }
+                seam_frame_lines(out, &init.modifies);
                 seam_contract_lines(out, &init.requires, &init.ensures);
             });
         }
@@ -2826,6 +2833,7 @@ fn render_seam(m: &SeamModel) -> Vec<Node> {
                 if let Some(us) = op.returns_within_us {
                     out.line(&format!("returns within {us}us"));
                 }
+                seam_frame_lines(out, &op.modifies);
                 seam_contract_lines(out, &op.requires, &op.ensures);
             });
         }
@@ -2873,6 +2881,14 @@ fn seam_signature(
         let _ = write!(signature, " -> {result}");
     }
     vec![Part::Word(word), Part::Text(signature)]
+}
+
+/// One `modifies <field>` line per field of a frame (docs/adr/0170, the
+/// amendment that states the frame).
+fn seam_frame_lines(out: &mut Out<'_>, modifies: &[SeamModifies]) {
+    for named in modifies {
+        out.line(&format!("modifies {}", text(&named.field)));
+    }
 }
 
 /// One `require <cond>` line per precondition, then one `ensure <cond>` line
@@ -5448,6 +5464,7 @@ mod block_heads_carry_their_words_tests {
       <sce:field name="ticks" type="uint32" initial="0"/>
     </sce:world-state>
     <sce:call name="read_counter" result="uint32">
+      <sce:modifies field="ticks"/>
       <sce:ensure cond="result &gt;= old(ticks) &amp;&amp; ticks === result"/>
     </sce:call>
   </sce:world>
@@ -5459,6 +5476,7 @@ mod block_heads_carry_their_words_tests {
   </sce:init>
   <sce:operation name="now" result="uint32">
     <sce:returns within="1ms"/>
+    <sce:modifies field="last"/>
     <sce:ensure cond="result &gt;= old(last) &amp;&amp; last === result"/>
   </sce:operation>
 </scxml>"#;
@@ -5516,7 +5534,10 @@ mod block_heads_carry_their_words_tests {
     }
 
     /// The seam's world, its calls, its init and its operations open blocks by
-    /// name, and the canonical page says what it said before they did.
+    /// name, and the canonical page says what it said before they did; each
+    /// field of a frame is a `modifies` line under its declaration
+    /// (docs/adr/0170, the amendment that states the frame). Turns red if
+    /// `seam_frame_lines` writes nothing.
     #[test]
     fn a_seams_blocks_carry_their_words() {
         let nodes = nodes_of(SEAM, "counter_clock");
@@ -5525,8 +5546,10 @@ mod block_heads_carry_their_words_tests {
         for line in [
             "  world",
             "    call read_counter() -> uint32",
+            "      modifies ticks",
             "  init () -> enum:init_outcome",
             "  operation now() -> uint32",
+            "    modifies last",
         ] {
             assert!(
                 page.lines().any(|l| l == line),

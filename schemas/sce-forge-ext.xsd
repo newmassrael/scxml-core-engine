@@ -1394,7 +1394,13 @@
        of its result and that each contract is typed are the parser's and the
        check's rules (`validation/seam-type-unbounded`,
        `validation/seam-name-taken`, `validation/seam-outcome-undeclared`,
-       `validation/seam-init-success`). -->
+       `validation/seam-init-success`). A world call, the init and an
+       operation each state their frame, one <sce:modifies field> per field
+       they may change, and change nothing else (docs/adr/0170, the amendment
+       that states the frame); that each names a whole field of its scope,
+       once, is the parser's rule (`validation/seam-modifies-undeclared`,
+       `validation/seam-modifies-not-a-field`,
+       `validation/seam-modifies-repeated`). -->
   <xs:complexType name="seamFieldType">
     <xs:attribute name="name" type="xs:string"/>
     <xs:attribute name="type" type="xs:string"/>
@@ -1416,6 +1422,10 @@
     <xs:attribute name="outcome" type="xs:string"/>
   </xs:complexType>
 
+  <xs:complexType name="seamModifiesType">
+    <xs:attribute name="field" type="xs:string"/>
+  </xs:complexType>
+
   <xs:element name="world">
     <xs:complexType>
       <xs:choice minOccurs="0" maxOccurs="unbounded">
@@ -1431,6 +1441,7 @@
               <xs:element name="param" type="sce:seamParamType"/>
               <xs:element ref="sce:require"/>
               <xs:element ref="sce:ensure"/>
+              <xs:element name="modifies" type="sce:seamModifiesType"/>
             </xs:choice>
             <xs:attribute name="name" type="xs:string"/>
             <xs:attribute name="result" type="xs:string"/>
@@ -1449,6 +1460,7 @@
         <xs:element name="fails" type="sce:seamFailsType"/>
         <xs:element ref="sce:require"/>
         <xs:element ref="sce:ensure"/>
+        <xs:element name="modifies" type="sce:seamModifiesType"/>
       </xs:choice>
       <xs:attribute name="result" type="xs:string"/>
     </xs:complexType>
@@ -1468,6 +1480,7 @@
         </xs:element>
         <xs:element ref="sce:require"/>
         <xs:element ref="sce:ensure"/>
+        <xs:element name="modifies" type="sce:seamModifiesType"/>
       </xs:choice>
       <xs:attribute name="name" type="xs:string"/>
       <xs:attribute name="result" type="xs:string"/>

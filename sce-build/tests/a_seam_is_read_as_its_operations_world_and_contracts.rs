@@ -31,6 +31,12 @@
 //! - A seam above another reads the seam below as world state, a field the
 //!   seam below does not declare is no member of it, and seams below one
 //!   another in a cycle are refused (`validation/seam-below-cycle`).
+//! - A frame names whole fields of its element's scope, each once
+//!   (docs/adr/0170, the amendment that states the frame, item 4): a name no
+//!   field of the scope (`validation/seam-modifies-undeclared`), what is no
+//!   field (`validation/seam-modifies-not-a-field`) and a field listed twice
+//!   (`validation/seam-modifies-repeated`) are each refused, and the frame
+//!   each declaration states is read into the model.
 //! - An operation answers a record (docs/adr/0170, D1, "a record of both";
 //!   the amendment in order step 5) its postcondition reads field by field: a
 //!   record anywhere else, one no import names, a field that is no scalar of a
@@ -404,7 +410,182 @@ const CASES: &[Case] = &[
         code: "expression/unknown-identifier",
         exit: 4,
     },
+    // The frame (the amendment that states the frame, item 4).
+    Case {
+        name: "frame_of_no_world_state",
+        body: r#"  <sce:operation name="tx">
+    <sce:modifies field="world.sent"/>
+  </sce:operation>"#,
+        code: "validation/seam-modifies-undeclared",
+        exit: 3,
+    },
+    Case {
+        name: "frame_of_no_abstract_field",
+        body: r#"  <sce:state>
+    <sce:field name="count" type="uint8" initial="0"/>
+  </sce:state>
+  <sce:operation name="tx">
+    <sce:modifies field="total"/>
+  </sce:operation>"#,
+        code: "validation/seam-modifies-undeclared",
+        exit: 3,
+    },
+    Case {
+        name: "frame_of_the_abstract_state_in_the_init",
+        body: r#"  <sce:state>
+    <sce:field name="count" type="uint8" initial="0"/>
+  </sce:state>
+  <sce:init result="enum:init_outcome">
+    <sce:fails outcome="refused"/>
+    <sce:modifies field="count"/>
+  </sce:init>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-modifies-undeclared",
+        exit: 3,
+    },
+    Case {
+        name: "frame_of_the_world_in_a_world_call",
+        body: r#"  <sce:world>
+    <sce:world-state>
+      <sce:field name="sent" type="uint8" initial="0"/>
+    </sce:world-state>
+    <sce:call name="transmit">
+      <sce:modifies field="world.sent"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-modifies-undeclared",
+        exit: 3,
+    },
+    Case {
+        name: "frame_of_a_field_below_undeclared",
+        body: r#"  <sce:import kind="seam" src="sce:std/link/link_tx.scxml" as="link"/>
+  <sce:operation name="send">
+    <sce:modifies field="world.link.world.sant"/>
+  </sce:operation>"#,
+        code: "validation/seam-modifies-undeclared",
+        exit: 3,
+    },
+    Case {
+        name: "frame_of_old",
+        body: r#"  <sce:state>
+    <sce:field name="count" type="uint8" initial="0"/>
+  </sce:state>
+  <sce:operation name="tx">
+    <sce:modifies field="old(count)"/>
+  </sce:operation>"#,
+        code: "validation/seam-modifies-not-a-field",
+        exit: 3,
+    },
+    Case {
+        name: "frame_of_the_result",
+        body: r#"  <sce:operation name="tx" result="uint8">
+    <sce:modifies field="result"/>
+  </sce:operation>"#,
+        code: "validation/seam-modifies-not-a-field",
+        exit: 3,
+    },
+    Case {
+        name: "frame_of_a_parameter",
+        body: r#"  <sce:operation name="tx">
+    <sce:param name="frame" type="bytes[8]"/>
+    <sce:modifies field="frame"/>
+  </sce:operation>"#,
+        code: "validation/seam-modifies-not-a-field",
+        exit: 3,
+    },
+    Case {
+        name: "frame_of_a_part_of_a_field",
+        body: r#"  <sce:state>
+    <sce:field name="marks" type="list&lt;uint8&gt;[2..2]" initial="1,2"/>
+  </sce:state>
+  <sce:operation name="tx">
+    <sce:modifies field="marks[0]"/>
+  </sce:operation>"#,
+        code: "validation/seam-modifies-not-a-field",
+        exit: 3,
+    },
+    Case {
+        name: "frame_of_a_seam_below_whole",
+        body: r#"  <sce:import kind="seam" src="sce:std/link/link_tx.scxml" as="link"/>
+  <sce:operation name="send">
+    <sce:modifies field="world.link"/>
+  </sce:operation>"#,
+        code: "validation/seam-modifies-not-a-field",
+        exit: 3,
+    },
+    Case {
+        name: "frame_of_a_record_below",
+        body: r#"  <sce:import kind="seam" src="sce:std/link/link_tx.scxml" as="link"/>
+  <sce:operation name="send">
+    <sce:modifies field="world.link.world"/>
+  </sce:operation>"#,
+        code: "validation/seam-modifies-not-a-field",
+        exit: 3,
+    },
+    Case {
+        name: "frame_twice",
+        body: r#"  <sce:state>
+    <sce:field name="count" type="uint8" initial="0"/>
+  </sce:state>
+  <sce:operation name="tx">
+    <sce:modifies field="count"/>
+    <sce:modifies field="count"/>
+  </sce:operation>"#,
+        code: "validation/seam-modifies-repeated",
+        exit: 3,
+    },
 ];
+
+/// The case of `CASES` named `name`.
+fn case(name: &str) -> &'static Case {
+    CASES
+        .iter()
+        .find(|case| case.name == name)
+        .unwrap_or_else(|| panic!("no case {name}"))
+}
+
+/// Each refusal of a frame names what the frame wrote as `actual` and says in
+/// its message why it is no field of the scope (docs/adr/0170, the amendment
+/// that states the frame, item 4): a `world.` field of a seam with no world
+/// state says the seam has none, a field of the abstract state in the init's
+/// frame says the init sets it whole, a field of a seam below that seam does
+/// not declare names the seam, and a field listed twice is the one listed.
+/// Turns red if `FrameScope::judge` or `check_frames` gives another reason.
+#[test]
+fn a_frame_is_refused_with_the_name_it_writes_and_why() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, actual, says) in [
+        (
+            "frame_of_no_world_state",
+            "world.sent",
+            "the seam declares no world state",
+        ),
+        (
+            "frame_of_the_abstract_state_in_the_init",
+            "count",
+            "which the init sets whole",
+        ),
+        (
+            "frame_of_a_field_below_undeclared",
+            "world.link.world.sant",
+            "the seam below imported as `link`",
+        ),
+        ("frame_of_old", "old(count)", "`old(e)` names the value"),
+        ("frame_of_a_parameter", "frame", "`frame` is a parameter"),
+        ("frame_twice", "count", "lists `count` twice"),
+    ] {
+        let case = case(name);
+        let file = format!("{name}.scxml");
+        std::fs::write(dir.path().join(&file), seam(name, case.body)).expect("write case");
+        let (exit, record) = refusal(dir.path(), &file).expect("refused");
+        assert_eq!(exit, 3, "{name}: {record}");
+        assert_eq!(record["code"], case.code, "{name}: {record}");
+        assert_eq!(record["actual"], actual, "{name}: {record}");
+        let message = record["message"].as_str().unwrap_or("");
+        assert!(message.contains(says), "{name}: {record}");
+    }
+}
 
 /// The one diagnostic record a refused `check` writes, and its exit code.
 fn refusal(dir: &Path, file: &str) -> Result<(i32, serde_json::Value), String> {
@@ -500,11 +681,13 @@ const EVERY_FORM: &str = r#"  <sce:world>
       <sce:field name="lent" type="uint8" initial="0"/>
     </sce:world-state>
     <sce:call name="borrow" result="optional&lt;handle:frame_buffer&gt;">
+      <sce:modifies field="lent"/>
       <sce:ensure cond="lent &gt;= old(lent)"/>
     </sce:call>
     <sce:call name="release">
       <sce:param name="buffer" type="handle:frame_buffer"/>
       <sce:require cond="lent &gt; 0"/>
+      <sce:modifies field="lent"/>
       <sce:ensure cond="lent + 1 === old(lent)"/>
     </sce:call>
   </sce:world>
@@ -519,6 +702,7 @@ const EVERY_FORM: &str = r#"  <sce:world>
     <sce:param name="budget" type="uint32"/>
     <sce:fails outcome="refused"/>
     <sce:require cond="budget &gt; 0"/>
+    <sce:modifies field="world.lent"/>
     <sce:ensure cond="result === init_outcome.ready ? world.lent === 0 : true"/>
   </sce:init>
   <sce:operation name="tx" result="enum:tx_result">
@@ -526,10 +710,14 @@ const EVERY_FORM: &str = r#"  <sce:world>
     <sce:fails outcome="dropped"/>
     <sce:returns within="250us"/>
     <sce:require cond="open &amp;&amp; len(frame) &gt; 2"/>
+    <sce:modifies field="count"/>
+    <sce:modifies field="last"/>
+    <sce:modifies field="world.sent"/>
     <sce:ensure cond="result === tx_result.sent ? slice(world.sent, 0, 2) === slice(frame, 0, 2) : world.sent === old(world.sent)"/>
     <sce:ensure cond="last === result &amp;&amp; count === old(count) + 1"/>
   </sce:operation>
   <sce:operation name="close">
+    <sce:modifies field="open"/>
     <sce:ensure cond="!open"/>
   </sce:operation>"#;
 
@@ -653,7 +841,10 @@ fn a_named_bound_of_a_seam_is_read_at_the_number_the_deployment_gives() {
 
 /// What the reader makes of the document of every form: each declaration in
 /// its place, each type and initial value as written, the duration in
-/// microseconds.
+/// microseconds, and each frame as the list it states (docs/adr/0170, the
+/// amendment that states the frame, item 3), the fields of the world apart
+/// from the rest. Turns red if `read_modifies` reads no `<sce:modifies>`, or
+/// if `SeamFrame::of` puts a `world.` field among the bare ones.
 #[test]
 fn a_seam_is_read_into_its_model() {
     let text = seam("every_form", EVERY_FORM);
@@ -725,6 +916,46 @@ fn a_seam_is_read_into_its_model() {
     assert_eq!(tx.requires[0].cond, "open && len(frame) > 2");
     assert_eq!(m.operations[1].result, None);
     assert_eq!(m.enum_aliases(), ["tx_result", "init_outcome"]);
+
+    let written: Vec<&str> = tx.modifies.iter().map(|f| f.field.as_str()).collect();
+    assert_eq!(written, ["count", "last", "world.sent"]);
+    let frame = tx.frame();
+    assert_eq!(
+        frame.bare.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["count", "last"]
+    );
+    assert_eq!(
+        frame.world.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["sent"]
+    );
+    let close = m.operations[1].frame();
+    assert_eq!(
+        close.bare.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["open"]
+    );
+    assert!(close.world.is_empty(), "{close:?}");
+    let init_frame = init.frame();
+    assert!(init_frame.bare.is_empty(), "{init_frame:?}");
+    assert_eq!(
+        init_frame
+            .world
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["lent"]
+    );
+    for call in &m.world.calls {
+        assert_eq!(
+            call.frame()
+                .bare
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["lent"],
+            "{}",
+            call.name
+        );
+    }
 }
 
 /// A backend that does not generate a seam, named on the command line,
@@ -986,6 +1217,7 @@ const ANSWERS_A_RECORD: &str = r#"  <sce:import kind="event-schema" src="answer.
   </sce:state>
   <sce:operation name="tally" result="record:answer">
     <sce:require cond="count &lt; 100"/>
+    <sce:modifies field="count"/>
     <sce:ensure cond="result.outcome === tx_result.sent ? count === old(count) + 1 : count === old(count)"/>
     <sce:ensure cond="result.count === count"/>
   </sce:operation>"#;
