@@ -2270,6 +2270,14 @@ fn forge_codec_vle_zint_u64() {
     assert_standalone_forge("codec_vle_zint_u64", "codec_vle_zint_u64.h");
 }
 
+#[test]
+fn forge_codec_quic_varint_positions() {
+    assert_standalone_forge(
+        "codec_quic_varint_positions",
+        "codec_quic_varint_positions.h",
+    );
+}
+
 // ── RFC §synth-5-B item B5 Zenoh transport-message body codecs ────
 // First reachable downstream consumers of B1-B4 primitives from
 // the downstream authoring path (RFC §synth-7 B-track sequence).
@@ -13230,6 +13238,11 @@ fn forge_kotlin_codec_vle_zint_u64() {
     assert_standalone_forge_kotlin("codec_vle_zint_u64", "CodecVleZintU64.kt");
 }
 
+#[test]
+fn forge_kotlin_codec_quic_varint_positions() {
+    assert_standalone_forge_kotlin("codec_quic_varint_positions", "CodecQuicVarintPositions.kt");
+}
+
 // ── RFC §synth-5-B item B5 Zenoh transport-message body codecs (Kotlin) ─
 
 #[test]
@@ -14480,6 +14493,14 @@ fn forge_rust_codec_variant_dispatch() {
 }
 
 #[test]
+fn forge_rust_codec_quic_varint_positions() {
+    assert_standalone_forge_rust(
+        "codec_quic_varint_positions",
+        "codec_quic_varint_positions.rs",
+    );
+}
+
+#[test]
 fn forge_rust_codec_transport_envelope() {
     assert_standalone_forge_rust("codec_transport_envelope", "codec_transport_envelope.rs");
 }
@@ -14638,6 +14659,14 @@ fn forge_go_codec_length_ref() {
 #[test]
 fn forge_go_codec_vle_zint_u64() {
     assert_standalone_forge_go("codec_vle_zint_u64", "codec_vle_zint_u64.go");
+}
+
+#[test]
+fn forge_go_codec_quic_varint_positions() {
+    assert_standalone_forge_go(
+        "codec_quic_varint_positions",
+        "codec_quic_varint_positions.go",
+    );
 }
 
 // ── RFC §synth-5-B item B5 Zenoh transport-message body codecs (Go) ────
@@ -15194,6 +15223,14 @@ fn forge_python_codec_vle_zint_u64() {
     assert_standalone_forge_python("codec_vle_zint_u64", "codec_vle_zint_u64.py");
 }
 
+#[test]
+fn forge_python_codec_quic_varint_positions() {
+    assert_standalone_forge_python(
+        "codec_quic_varint_positions",
+        "codec_quic_varint_positions.py",
+    );
+}
+
 // ── RFC §synth-5-B item B5 Zenoh transport-message body codecs (Python) ─
 
 #[test]
@@ -15604,6 +15641,14 @@ fn forge_c11_codec_length_ref() {
 #[test]
 fn forge_c11_codec_vle_zint_u64() {
     assert_standalone_forge_c("codec_vle_zint_u64", "codec_vle_zint_u64.c.h");
+}
+
+#[test]
+fn forge_c11_codec_quic_varint_positions() {
+    assert_standalone_forge_c(
+        "codec_quic_varint_positions",
+        "codec_quic_varint_positions.c.h",
+    );
 }
 
 // ── RFC §synth-5-B item B5 Zenoh transport-message body codecs (C11) ───

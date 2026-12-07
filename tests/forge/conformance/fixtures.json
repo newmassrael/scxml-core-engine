@@ -965,6 +965,13 @@
       ]
     },
     {
+      "name": "codec_quic_varint_positions",
+      "kind": "codec",
+      "ref_section": "codecs",
+      "oracle_eligible": false,
+      "fields": []
+    },
+    {
       "name": "codec_zenoh_close",
       "kind": "codec",
       "ref_section": "codecs",

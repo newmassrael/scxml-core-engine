@@ -104,6 +104,7 @@ const PRINTED: &[&str] = &[
     "codec_present_if_vle",
     "codec_qos_byte",
     "codec_quantity_temperature",
+    "codec_quic_varint_positions",
     "codec_repeat_basic",
     "codec_repeat_elem",
     "codec_repeat_flag_aligned_always",

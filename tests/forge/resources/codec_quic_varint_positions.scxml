@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: a QUIC variable-length integer (RFC 9000 section 16,
+     docs/adr/0198) in each place a VLE may stand. The two highest bits of the
+     first byte name a length of 1, 2, 4 or 8 bytes; the encode writes the
+     shortest and the decode reads every one.
+
+     Wire shape (codec_repeat_elem = uint16 BE seq):
+       offset       quic-varint u64, presented: a plain field
+       payload_len  quic-varint u16, the length of payload (length-ref)
+       payload      payload_len bytes, at most 100
+       count        quic-varint u8, the count of items (repeat count=)
+       items        count entries, at most 4
+       inner_len    quic-varint u32, the encoded length of inner (length-from)
+       inner        codec_repeat_elem
+       kind         quic-varint u32, the tag of the variant
+       body         0x01 -> codec_variant_session_open,
+                    0x4000 -> codec_variant_session_close (a four-byte tag),
+                    any other -> codec_variant_session_close
+
+     A 64-bit QUIC integer holds 62 bits, so the encode refuses an offset past
+     2^62 - 1 (vle-width-overflow) and the codec states sce:encode-may-fail. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big"
+       name="codec_quic_varint_positions">
+  <sce:import src="codec_repeat_elem.scxml" kind="codec" as="codec_repeat_elem"/>
+  <sce:import src="codec_variant_session_open.scxml" kind="codec" as="codec_variant_session_open"/>
+  <sce:import src="codec_variant_session_close.scxml" kind="codec" as="codec_variant_session_close"/>
+  <datamodel>
+    <sce:field id="offset" sce:type="uint64" sce:byte="0" sce:bit-size="quic-varint"/>
+    <sce:field id="payload_len" sce:type="uint16" sce:byte="1" sce:bit-size="quic-varint"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
+               sce:length-field="payload_len" sce:max-size="100"/>
+    <sce:field id="count" sce:type="uint8" sce:byte="3" sce:bit-size="quic-varint"/>
+    <sce:repeat id="items" type="codec_repeat_elem" sce:byte="4" count="count" max-count="4"/>
+    <sce:field id="inner_len" sce:type="uint32" sce:byte="5" sce:bit-size="quic-varint"/>
+    <sce:embed id="inner" type="codec_repeat_elem" sce:byte="6" sce:length-from="inner_len"/>
+    <sce:field id="kind" sce:type="uint32" sce:byte="7" sce:bit-size="quic-varint"/>
+    <sce:variant tag="kind">
+      <sce:arm value="0x01" type="codec_variant_session_open"/>
+      <sce:arm value="0x4000" type="codec_variant_session_close" default="true"/>
+      <sce:default type="codec_variant_session_close"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
