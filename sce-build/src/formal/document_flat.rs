@@ -597,7 +597,7 @@ const BOOLEAN: &str = "Bool";
 /// The type of what a condition answers (Effects.tla's `Condition`).
 const ANSWERED: &str = "{holds: Bool, raise: Seq($event), cut: Bool}";
 /// The type of the answers of the calls (`InvokeAnswers`).
-const ANSWERS: &str = "Set($fanswer)";
+const FLAT_ANSWERS: &str = "Set($fanswer)";
 
 const SELECT_EVENTLESS: Owner = Owner {
     name: "SelectEventlessTransitions",
@@ -1938,7 +1938,7 @@ impl<'a> Flat<'a> {
             let state = tla_string(state);
             answers = lets.stage(
                 &(k + 1).to_string(),
-                ANSWERS,
+                FLAT_ANSWERS,
                 format!(
                     "IF {state} \\in invoking\n                 \
                      THEN DocInvokeAfter({state}, {answers}, datamodel, currentEvent, {ACTIVE})\n                 \
@@ -3651,14 +3651,14 @@ mod tests {
         let mut lets = Lets::new(INVOKE_ANSWERS, "ia_");
         let first = lets.stage(
             "1",
-            ANSWERS,
+            FLAT_ANSWERS,
             "IF \"a\" \\in invoking THEN {NoAnswer(services)} ELSE {}".to_string(),
         );
         let mut within = Lets::new(lets.owner, lets.prefix);
-        let step = within.define("2a", ANSWERS, format!("{first} \\cup {first}"));
+        let step = within.define("2a", FLAT_ANSWERS, format!("{first} \\cup {first}"));
         let second = lets.stage_within(
             "2",
-            ANSWERS,
+            FLAT_ANSWERS,
             within,
             &format!("IF {step} = {{}} THEN {first} ELSE {step}"),
         );
