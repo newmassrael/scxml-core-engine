@@ -17556,6 +17556,30 @@ impl StaticTarget for CppTarget {
     fn callee(&self, callee: &StaticCallee) -> Option<Callee> {
         Some(generated_callee(Language::Cpp, callee, None))
     }
+    // A byte string an algorithm returns is the `std::vector<std::uint8_t>` it
+    // answers, on the plain path, the one this lane lowers
+    // ([`TextCalls::PlainBytes`], docs/adr/0187, D3 as amended): no destination
+    // of the return's bound is handed in, so the call is read as its value and
+    // fails only where the algorithm declares `may-fail`, answering the
+    // runtime's `AlgorithmResult` the call takes its value out of. The variable
+    // that takes the bytes holds them to its own bound, as it holds any byte
+    // string ([`Rewrites::held_to_bound`]).
+    fn hand_call_storage(
+        &self,
+        scope: &StaticScope,
+        _machine: &str,
+        ctx: &mut crate::forge::types::TypeCtx<'_>,
+    ) {
+        for callee in scope.callees.iter().filter(|c| {
+            c.returned_text() == Some(&SceType::Bytes)
+                && !c.value.as_ref().is_some_and(|value| value.adapted())
+        }) {
+            if let Some(sig) = ctx.funcs.get_mut(callee.alias.as_str()) {
+                sig.reading = CallReading::Value;
+                sig.may_fail = callee.may_fail;
+            }
+        }
+    }
     fn text_template(&self, document: &str) -> Option<Callee> {
         Some(generated_template(Language::Cpp, document, None))
     }

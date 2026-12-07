@@ -10613,6 +10613,11 @@ fn lower_call_crossings(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, target: ExprTar
                     // length, and lends the view of them (docs/adr/0187, D3); a
                     // text is read as the C string the parameter takes already.
                     ExprTarget::C if ty == InferredType::Bytes => c_lent_bytes(arg),
+                    // ... and a C++ machine lends the span the parameter takes
+                    // of the bytes where it holds them (docs/adr/0187, D3 as
+                    // amended); a text converts to the parameter's view by
+                    // itself.
+                    ExprTarget::Cpp if ty == InferredType::Bytes => cpp_lent_bytes(arg),
                     _ => {}
                 },
             }
@@ -11485,6 +11490,34 @@ fn c_lent_bytes(arg: &mut TypedExpr) {
         ty: InferredType::Bytes,
         span,
     };
+}
+
+/// `arg`, a byte string a C++ statechart lends an algorithm's `bytes`
+/// parameter, as the `SCE::Forge::Span<const std::uint8_t>` the parameter
+/// takes (docs/adr/0059; docs/adr/0187, D3 as amended): the span made by its own
+/// constructor of whatever holds the bytes (the `OwnedBytes<N>` a variable is
+/// held in, the `std::vector` a constant or a payload's field is), so the bytes
+/// are viewed where they stand and none is copied; the arms of a conditional one
+/// by one, since both arms of a C++ `?:` must be one type; and a view as it is.
+fn cpp_lent_bytes(arg: &mut TypedExpr) {
+    if let ExprKind::Conditional {
+        consequent,
+        alternate,
+        ..
+    } = &mut arg.kind
+    {
+        cpp_lent_bytes(consequent);
+        cpp_lent_bytes(alternate);
+        return;
+    }
+    if matches!(arg.kind, ExprKind::BytesView { .. }) {
+        return;
+    }
+    wrap_in_call(
+        arg,
+        &format!("{CPP_SPAN}<const std::uint8_t>"),
+        InferredType::Bytes,
+    );
 }
 
 /// Every sub-expression of `expr`, in source order.

@@ -204,3 +204,30 @@ before `frame[1]`; `i < len(frame)` guarding `frame[i]` was accepted.
   the three would leave `0 < len(xs)`, the early return, `k + 1` forms and a length guard reached through a name
   each a rule of its own; the zone reads all of them as the one bound they are.
 - **Scope.** `sce-build/src/forge/int_ranges.rs` and SCE_FORGE.md §3.4.1, the paragraph on the proof.
+
+## Amendment (2026-12-07): a C++ statechart lends and takes a byte string on the plain call path
+
+D3 left C++ refusing every call that returns or lends a byte string, so a C++ machine could not call an algorithm
+that reads a frame (`bytes`) or builds one (`bytes[N]`), from a guard, an `<assign>` or a host action's
+argument. C++ joins C11 on the plain path, by the rules D3 gives, in the spelling its algorithm unit already
+declares.
+
+- **The parameter.** A C++ algorithm unit takes a byte string as `SCE::Forge::Span<const std::uint8_t>`, the
+  runtime's view, one type at every language standard (ADR 0059; the machine is built at C++17, where no
+  `std::span` exists). The argument is lent as that view of the bytes where the machine holds them: a variable's
+  `OwnedBytes<N>`, a payload's field, a constant's `std::vector`, each read by its `data()` and `size()`, with no
+  copy; the arms of a conditional one by one, since both arms of a `?:` are one type; and a view the lowering made
+  already (a text's bytes) as it is. The crossing is the one every lane takes (`SlotCrossing::Lent`,
+  `lower_call_crossings`), so a call in a guard, in an `<assign>` and in an argument lends alike.
+- **The return.** The unit answers the `std::vector<std::uint8_t>` it built, held to its return's bound inside the
+  unit, or the runtime's `AlgorithmResult` of it where it declares `may-fail`, whose failure the statement's
+  failure record takes (`Checked::take`). No destination is handed in: a C++ machine holds a byte string by value
+  on the heap, as it holds every list, so the call is read as its value (`CallReading::Value`). The variable holds
+  what was answered to its own bound, by the checked holding every byte string written to it takes
+  (`Checked::held<OwnedBytes<N>>`), and a failure leaves it as it was (ADR 0184, D1).
+- **Where it lowers.** `ALGORITHM_BYTES_CALL_BACKENDS` names Rust, C11 and C++. C++ refuses by name, as C11 does, a
+  text returned and a byte string call made through an adapter ("... and takes a record, a list or a value of an
+  enum has no cpp lowering of the call yet").
+- **Scope.** `sce-build/src/forge/codegen_matrix.rs`, `expr.rs` (`cpp_lent_bytes`), `static_lowering.rs`
+  (`CppTarget::hand_call_storage`), docs/SCE_ACCEPTED_SUBSET.md §2.15, and
+  `sce-build/tests/a_statechart_takes_a_text_an_algorithm_returns.rs`.

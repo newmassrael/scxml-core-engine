@@ -7977,13 +7977,18 @@ by an algorithm the statechart calls by its own name, one with no record, list o
 enum slot (docs/adr/0187, D3, `codegen_matrix::ALGORITHM_BYTES_CALL_BACKENDS`):
 it hands the algorithm the `<symbol>_bytes_t` its machine holds for the call, reads
 what was written as a view once the call has answered that it was, and lends a
-byte string as the `sce_forge_bytes_view_t` of its buffer and its length. Every
-other backend and the Interpreter, and C11 for a text and for a call through an
-adapter, refuse the document by name (`generate/unsupported-feature`,
+byte string as the `sce_forge_bytes_view_t` of its buffer and its length. C++
+lowers the same calls (docs/adr/0187, D3 as amended 2026-12-07): it takes the
+`std::vector<std::uint8_t>` the algorithm answers (out of its `AlgorithmResult`
+where it declares `may-fail`), holds it to the variable's bound as it holds any
+byte string, and lends a byte string as the `SCE::Forge::Span<const std::uint8_t>`
+the parameter takes, a view of the bytes where the machine holds them. Every
+other backend and the Interpreter, and C11 and C++ for a text and for a call
+through an adapter, refuse the document by name (`generate/unsupported-feature`,
 "`KeyOf(…)`: an imported algorithm that returns a text has no kotlin lowering of
 the call yet") until they lower it (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`).
 `sce-build/tests/a_statechart_takes_a_text_an_algorithm_returns.rs` holds the rule,
-each refusal and what Rust and C11 lower the call to.
+each refusal and what Rust, C11 and C++ lower the call to.
 The algorithm a statechart calls may be built of others: its body appends to its
 buffer, whole, the text or the byte string another algorithm returns (SCE_FORGE.md
 §4.12, "A text or a byte string another algorithm returns is appended to a buffer";
