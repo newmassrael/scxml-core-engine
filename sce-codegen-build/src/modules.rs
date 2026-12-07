@@ -8,7 +8,9 @@
 //! mod <name>;`) into `OUT_DIR` ([`write_module_declarations`]), and the
 //! crate `include!`s them where it would declare the modules by hand. The
 //! modules are what was placed ([`modules_in`]), not what a directory holds,
-//! so a file the run no longer writes is no module of the crate.
+//! so a file the run no longer writes is no module of the crate. A unit's
+//! tests, `<unit>_test.rs` beside `<unit>.rs`, are declared `#[cfg(test)]
+//! mod <unit>_test;` beside the unit, whose items they read through `super`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,6 +24,10 @@ pub struct ModuleDeclaration {
     pub name: String,
     /// The file the module is read from, absolute.
     pub path: PathBuf,
+    /// Whether the module is the tests of a unit placed beside it,
+    /// `<unit>_test` beside `<unit>`: a private module only a test build
+    /// compiles (`#[cfg(test)]`), as a crate's tests are.
+    pub test: bool,
 }
 
 /// The modules of the files of `files` placed directly in `dir`, in the
@@ -31,7 +37,9 @@ pub struct ModuleDeclaration {
 /// that holds a placed `mod.rs` is the module of its name, read from that
 /// file. The `mod.rs` of `dir` itself is no module of it, and neither is a
 /// file of any other kind, a directory without a placed `mod.rs`, nor a file
-/// whose name is no identifier (an include file, `<name>.include.rs`).
+/// whose name is no identifier (an include file, `<name>.include.rs`). A
+/// module `<unit>_test` placed beside the module `<unit>` is that unit's
+/// tests ([`ModuleDeclaration::test`]).
 pub fn modules_in<'a, I>(into: &Path, files: I, dir: &str) -> Vec<ModuleDeclaration>
 where
     I: IntoIterator<Item = &'a str>,
@@ -60,8 +68,14 @@ where
         }
     }
     modules
-        .into_iter()
-        .map(|(name, path)| ModuleDeclaration { name, path })
+        .iter()
+        .map(|(name, path)| ModuleDeclaration {
+            name: name.clone(),
+            path: path.clone(),
+            test: name
+                .strip_suffix("_test")
+                .is_some_and(|unit| modules.contains_key(unit)),
+        })
         .collect()
 }
 
@@ -78,7 +92,8 @@ fn is_identifier(name: &str) -> bool {
 }
 
 /// The text of the declarations of `modules`, one module each, in the order
-/// given. A path is written as a Rust string literal, its escapes those of
+/// given: `pub mod <name>;`, or `#[cfg(test)] mod <name>;` for a unit's
+/// tests. A path is written as a Rust string literal, its escapes those of
 /// `Debug`, which spells every character a literal can hold.
 pub fn module_declarations(modules: &[ModuleDeclaration]) -> Result<String, Error> {
     let mut text = String::from("// GENERATED -- DO NOT EDIT (sce-codegen-build)\n");
@@ -87,7 +102,15 @@ pub fn module_declarations(modules: &[ModuleDeclaration]) -> Result<String, Erro
             .path
             .to_str()
             .ok_or_else(|| Error::NotText(module.path.clone()))?;
-        text.push_str(&format!("#[path = {path:?}]\npub mod {};\n", module.name));
+        let (attribute, visibility) = if module.test {
+            ("#[cfg(test)]\n", "")
+        } else {
+            ("", "pub ")
+        };
+        text.push_str(&format!(
+            "{attribute}#[path = {path:?}]\n{visibility}mod {};\n",
+            module.name
+        ));
     }
     Ok(text)
 }
@@ -199,10 +222,12 @@ mod tests {
             ModuleDeclaration {
                 name: "test144".to_string(),
                 path: PathBuf::from("/out/sce-trees/generated/mod.rs"),
+                test: false,
             },
             ModuleDeclaration {
                 name: "odd".to_string(),
                 path: PathBuf::from("/out/a \"quoted\" dir\\x/mod.rs"),
+                test: false,
             },
         ])
         .expect("the declarations are written");
@@ -211,6 +236,37 @@ mod tests {
             "// GENERATED -- DO NOT EDIT (sce-codegen-build)\n\
              #[path = \"/out/sce-trees/generated/mod.rs\"]\npub mod test144;\n\
              #[path = \"/out/a \\\"quoted\\\" dir\\\\x/mod.rs\"]\npub mod odd;\n"
+        );
+    }
+
+    /// A unit's tests, `<unit>_test.rs` placed beside `<unit>.rs`, are a
+    /// module of the unit's directory that only a test build compiles,
+    /// declared private and `#[cfg(test)]`; a module whose name ends so with
+    /// no unit beside it is a module as any other.
+    #[test]
+    fn a_units_tests_are_declared_for_a_test_build_beside_it() {
+        let files = [
+            "frame.rs",
+            "frame.include.rs",
+            "frame_test.rs",
+            "frame_test.include.rs",
+            "lone_test.rs",
+            "deeper/frame_test.rs",
+        ];
+        let into = Path::new("/out/codecs");
+        let modules = modules_in(into, files.iter().copied(), "");
+        let named: Vec<(&str, bool)> = modules.iter().map(|m| (m.name.as_str(), m.test)).collect();
+        assert_eq!(
+            named,
+            [("frame", false), ("frame_test", true), ("lone_test", false)]
+        );
+        let text = module_declarations(&modules).expect("the declarations are written");
+        assert_eq!(
+            text,
+            "// GENERATED -- DO NOT EDIT (sce-codegen-build)\n\
+             #[path = \"/out/codecs/frame.rs\"]\npub mod frame;\n\
+             #[cfg(test)]\n#[path = \"/out/codecs/frame_test.rs\"]\nmod frame_test;\n\
+             #[path = \"/out/codecs/lone_test.rs\"]\npub mod lone_test;\n"
         );
     }
 }

@@ -50,7 +50,8 @@
 #   5. `tests/codegen_build_consumer/run.sh`: a crate of its own workspace,
 #      as another repository's is, whose build script generates through
 #      `sce-codegen-build` with the generator built here, and whose tests call
-#      what it generated (docs/adr/0111, D6).
+#      what it generated and run the rows its documents state, under
+#      `-D warnings` with no feature of its own (docs/adr/0111, D6).
 #   6. `tests/seam_consumer/run.sh`: a crate of its own workspace whose build
 #      script generates a statechart and the seam it imports through
 #      `sce-codegen-build`, with a limit moved, and whose tests run the

@@ -4,7 +4,8 @@
 # A crate another repository would write (docs/adr/0111, D6): its build script
 # generates its forge documents by running the `sce-codegen` program through
 # `sce-codegen-build`, and it links nothing of the generator. The generated
-# code depends on the forge runtime alone, as any consumer's does.
+# code depends on the forge runtime alone, as any consumer's does, and its
+# tests are the rows its documents state (`Generation::test_vectors`).
 #
 # Detached from the parent workspace (own empty `[workspace]` table), as a
 # consumer's crate is; `scripts/gate install-consumer` builds and tests it
@@ -21,11 +22,19 @@ description = "a consumer crate that generates through sce-codegen-build from it
 license = "AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial"
 
 [dependencies]
-# What a generated algorithm that may fail names (`AlgorithmError`), with no
-# feature: the runtime's no_std, heap-free baseline.
+# What generated code names (`AlgorithmError`, the codec cursor and sinks, the
+# portable bounded types), with no feature: the runtime's no_std, heap-free
+# baseline. The crate declares no feature of its own, and generated code names
+# none of the crate's (docs/adr/0053).
 sce-forge-runtime = { path = "../../backends/rust/forge-runtime" }
 
 [build-dependencies]
 sce-codegen-build = { path = "../../sce-codegen-build" }
+
+# Every warning is an error, as `-D warnings` makes it: generated code and the
+# tests its rows are generated into compile clean in a crate that turns on
+# nothing for them.
+[lints.rust]
+warnings = "deny"
 
 [workspace]

@@ -8,6 +8,8 @@
 //   - `validate` reads a document as `generate` reads it and writes nothing;
 //   - `--emit include` writes each unit with its declaration beside it, and
 //     leaves out what a module tree holds for a crate's own sources;
+//   - `--test-vectors` keeps a unit's tests in the include form, declared
+//     for a test build beside the unit, and is refused in any other form;
 //   - `--check` answers 1 for a changed tree with stdout empty, 0 for one the
 //     run leaves as it is, and writes nothing either way;
 //   - `sce-codegen-build` runs this program as a build script would.
@@ -37,6 +39,12 @@ fn repo_root() -> PathBuf {
 /// Rust unit.
 fn codec() -> PathBuf {
     repo_root().join("tests/forge/resources/codec_simple_frame.scxml")
+}
+
+/// An algorithm of this repository's forge fixtures whose
+/// `<sce:test-vector>` rows `generate` writes as the tests of its unit.
+fn tested_algorithm() -> PathBuf {
+    repo_root().join("tests/forge/resources/algorithm_crc16.scxml")
 }
 
 /// A directory of the target's own, removed when the test ends.
@@ -331,6 +339,95 @@ fn the_include_form_declares_each_unit_and_leaves_out_its_tests() {
         "cpp",
         "--emit",
         "include",
+        "--output-dir",
+        out_text.as_str(),
+    ]);
+    assert_eq!(refused.status.code(), Some(20), "{}", stderr(&refused));
+    assert_eq!(first_code(&refused), "cli/usage", "{}", stderr(&refused));
+}
+
+/// `--test-vectors` keeps in the include form the tests the module form
+/// writes for a unit, `<unit>_test.rs`, with a declaration beside them that
+/// a test build alone compiles: `#[cfg(test)]`, private, the file by its
+/// absolute path. Asked of the module form, which writes the tests anyway,
+/// it is refused as a usage error.
+#[test]
+fn the_include_form_keeps_a_units_tests_where_they_are_asked_for() {
+    let scratch = Scratch::new("include-tests");
+    let algorithm = tested_algorithm().display().to_string();
+    let out = scratch.path().join("out");
+
+    let without = planned(
+        &["generate", &algorithm, "-l", "rust", "--emit", "include"],
+        &out,
+    );
+    let with = planned(
+        &[
+            "generate",
+            &algorithm,
+            "-l",
+            "rust",
+            "--emit",
+            "include",
+            "--test-vectors",
+        ],
+        &out,
+    );
+    let tests: Vec<String> = with
+        .iter()
+        .filter_map(|file| file.strip_suffix("_test.rs"))
+        .filter(|unit| with.contains(&format!("{unit}.rs")))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(tests.len(), 1, "one unit's tests are planned: {with:?}");
+    let unit = &tests[0];
+    let added: BTreeSet<String> = with.difference(&without).cloned().collect();
+    assert_eq!(
+        added,
+        BTreeSet::from([format!("{unit}_test.rs"), format!("{unit}_test.include.rs")]),
+        "without: {without:?}"
+    );
+    assert!(without.is_subset(&with), "with: {with:?}");
+
+    let written = run(&[
+        OsString::from("generate"),
+        tested_algorithm().into_os_string(),
+        "-l".into(),
+        "rust".into(),
+        "--emit".into(),
+        "include".into(),
+        "--test-vectors".into(),
+        "--output-dir".into(),
+        out.clone().into_os_string(),
+    ]);
+    assert!(written.status.success(), "{}", stderr(&written));
+    let declaration = fs::read_to_string(out.join(format!("{unit}_test.include.rs")))
+        .expect("the declaration of the unit's tests");
+    let tests_file = out.join(format!("{unit}_test.rs"));
+    assert!(tests_file.is_file(), "the unit's tests are not written");
+    assert!(
+        declaration.contains(&format!(
+            "#[cfg(test)]\n#[path = {:?}]\nmod {unit}_test;",
+            tests_file.to_string_lossy()
+        )),
+        "{declaration}"
+    );
+    assert!(!declaration.contains("pub mod"), "{declaration}");
+    let unit_declaration =
+        fs::read_to_string(out.join(format!("{unit}.include.rs"))).expect("the unit's declaration");
+    assert!(
+        unit_declaration.contains(&format!("pub mod {unit};"))
+            && !unit_declaration.contains("#[cfg(test)]"),
+        "{unit_declaration}"
+    );
+
+    let out_text = out.display().to_string();
+    let refused = run(&[
+        "generate",
+        algorithm.as_str(),
+        "-l",
+        "rust",
+        "--test-vectors",
         "--output-dir",
         out_text.as_str(),
     ]);

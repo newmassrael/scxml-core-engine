@@ -25,6 +25,13 @@
 //!   the `#[path]` declarations of the modules a run placed, for a crate that
 //!   does not write its own.
 //!
+//! A document's `<sce:test-vector>` rows are tests of its unit. A run that
+//! asks for them ([`Generation::test_vectors`]) places beside each unit that
+//! has rows the module they are generated into, `<unit>_test.rs`, and its
+//! declaration is `#[cfg(test)] mod <unit>_test;` beside the unit's own, so
+//! `cargo test` of the crate that includes the modules runs the rows and no
+//! other build compiles them. Without it a run places no tests.
+//!
 //! This repository's own build scripts take the same steps
 //! (`sce_build::action::build_script`), so the two cannot drift.
 //!
@@ -33,6 +40,7 @@
 //! let built = sce_codegen_build::Generation::new()
 //!     .document("machines/door.scxml")
 //!     .with_imports()
+//!     .test_vectors()
 //!     .build()
 //!     .unwrap_or_else(|e| panic!("{e}"));
 //! built

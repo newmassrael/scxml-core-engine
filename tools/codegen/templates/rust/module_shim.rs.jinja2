@@ -18,9 +18,13 @@
    form `module_index.rs.jinja2` gives the reason for, at the location the
    unit's file states for itself (`marker_loc`, `marker_state`,
    `marker_artifact`).
+
+   `test` declares a unit's tests (`<unit>_test.rs`, `--test-vectors`): a
+   private module only a test build compiles, `#[cfg(test)]`, which reads
+   the unit through `super` and so is declared beside it.
 -#}
 {%- import '_macros/sce_map_marker.jinja2' as sce_map -%}
 {%- set marker = sce_map.source_marker(marker_loc, "rust", symbol_state=marker_state, symbol_artifact=marker_artifact) | trim -%}
-{%- set head = (marker ~ "\n" if marker else "") ~ "#[path = " ~ module_path ~ "]\n" -%}
+{%- set head = (marker ~ "\n" if marker else "") ~ ("#[cfg(test)]\n" if test else "") ~ "#[path = " ~ module_path ~ "]\n" -%}
 // GENERATED -- DO NOT EDIT (sce-codegen)
-{{ head }}pub mod {{ module_name }};
+{{ head }}{{ "mod" if test else "pub mod" }} {{ module_name }};

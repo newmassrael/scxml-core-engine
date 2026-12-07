@@ -26,8 +26,9 @@ pub enum Emit {
     /// sources.
     Module,
     /// Each unit's file and, beside it, `<stem>.include.rs`, which declares
-    /// it by its absolute path for a crate to `include!`; no tests and no
-    /// `mod.rs`, for a tree a build writes into `OUT_DIR`.
+    /// it by its absolute path for a crate to `include!`; no `mod.rs`, and no
+    /// tests unless [`Generation::test_vectors`] asks for them, for a tree a
+    /// build writes into `OUT_DIR`.
     Include,
 }
 
@@ -210,6 +211,17 @@ impl Generation {
     /// Generate for a target without the standard library (`--no-std`).
     pub fn no_std(self) -> Self {
         self.switch("--no-std")
+    }
+
+    /// Write each unit's test vectors as well (`--test-vectors`): the module
+    /// a document's `<sce:test-vector>` rows are generated into,
+    /// `<unit>_test.rs`, beside the unit, which [`Built::modules`] declares
+    /// `#[cfg(test)] mod <unit>_test;` beside the unit's own declaration, so
+    /// `cargo test` of the crate runs the rows the document states. A Rust run
+    /// in the include form, the one a build makes; the module form writes a
+    /// unit's tests always, and the program refuses the switch there.
+    pub fn test_vectors(self) -> Self {
+        self.switch("--test-vectors")
     }
 
     /// An argument of `generate` this builder has no setting for, passed
@@ -427,6 +439,7 @@ mod tests {
             .views()
             .views()
             .no_std()
+            .test_vectors()
             .argument("--inline-encode");
         assert_eq!(
             strings(&generation.command_line(Path::new("/out/sce"), &["--plan".into()])),
@@ -450,6 +463,7 @@ mod tests {
                 ".",
                 "--views",
                 "--no-std",
+                "--test-vectors",
                 "--inline-encode",
             ]
         );
@@ -499,7 +513,8 @@ mod tests {
 
     /// The modules built are the identifiers of the files planned directly
     /// in the output directory; an include file, a file elsewhere and one
-    /// deeper down are none.
+    /// deeper down are none. A unit's tests planned beside it are its test
+    /// module.
     #[test]
     fn the_modules_built_are_the_units_planned_in_the_output_directory() {
         let output_dir = PathBuf::from("/out/sce");
@@ -508,21 +523,24 @@ mod tests {
                 output_dir.join("door_sm.rs"),
                 output_dir.join("door_sm.include.rs"),
                 output_dir.join("ack.rs"),
+                output_dir.join("ack_test.rs"),
+                output_dir.join("ack_test.include.rs"),
                 output_dir.join("deeper/x.rs"),
                 PathBuf::from("/elsewhere/y.rs"),
             ],
             output_dir: output_dir.clone(),
         };
-        let modules: Vec<(String, PathBuf)> = built
+        let modules: Vec<(String, PathBuf, bool)> = built
             .modules()
             .into_iter()
-            .map(|module| (module.name, module.path))
+            .map(|module| (module.name, module.path, module.test))
             .collect();
         assert_eq!(
             modules,
             [
-                ("ack".to_string(), output_dir.join("ack.rs")),
-                ("door_sm".to_string(), output_dir.join("door_sm.rs")),
+                ("ack".to_string(), output_dir.join("ack.rs"), false),
+                ("ack_test".to_string(), output_dir.join("ack_test.rs"), true),
+                ("door_sm".to_string(), output_dir.join("door_sm.rs"), false),
             ]
         );
     }
@@ -622,6 +640,7 @@ esac
             [ModuleDeclaration {
                 name: "door_sm".to_string(),
                 path: output_dir.join("door_sm.rs"),
+                test: false,
             }]
         );
 
