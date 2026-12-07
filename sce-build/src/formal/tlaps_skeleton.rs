@@ -57,7 +57,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::theorems::{groups, Action, CellHints, Hint, Param, Part, Theorem};
+use super::theorems::{groups, Action, CellHints, Hint, Library, Param, Part, Theorem};
 use super::tla_lex::{self, Body, Token};
 use super::tla_print::{bullets, unchanged, Junction};
 
@@ -86,26 +86,69 @@ impl Skeleton {
     }
 }
 
-/// The stages of the operators of a model's module: each definition
-/// `<O>_<s>` of the module that its definition `<O>` reads, as the flat
-/// writer lifts a stage of the chain `<O>`'s `LET` builds into an operator
-/// (docs/adr/0179, "What tlapm does with a chain of stages"), each with the
-/// lemma that states its definition; and the definitions of the module each
-/// definition reads, so that a proof that opens a definition cites the lemma
-/// of every stage it reaches and opens each stage by its lemma alone.
+/// What a proof of a model opens (docs/adr/0179, "Amended 2026-12-07"): the
+/// definitions of the model's module and of the modules it extends, each with
+/// the definitions it reads; and the stages of the model's operators, each
+/// definition `<O>_<s>` of the model's module that its definition `<O>`
+/// reads, as the flat writer lifts a stage of the chain `<O>`'s `LET` builds
+/// into an operator (docs/adr/0179, "What tlapm does with a chain of
+/// stages"), each with the lemma that states its definition. A proof opens
+/// every definition the definitions it opens reach, and each stage it reaches
+/// by its lemma alone: a stage reads the stage before it more than once, so a
+/// chain of them opened is written out again as tlapm writes out a `LET`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stages {
     /// Each stage in the order the module defines them: its name, the name
     /// of its lemma, and the lemma.
     lemmas: Vec<(String, String, String)>,
-    /// The definitions of the module each of its definitions reads.
+    /// Each definition, those of the model's module first, each module's in
+    /// the order it defines them.
+    order: Vec<String>,
+    /// The definitions each definition reads.
     reads: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Stages {
-    /// The stages of the module whose text is `text`.
-    pub fn read(text: &str) -> Self {
-        let bodies = tla_lex::bodies(text);
+    /// What a proof of `model` opens, of the modules of `library` it
+    /// extends and that extends, each once.
+    pub fn of(library: &Library, model: &str) -> Self {
+        let mut names: Vec<&str> = Vec::new();
+        let mut waiting: Vec<&str> = vec![model];
+        while let Some(name) = waiting.pop() {
+            if names.contains(&name) {
+                continue;
+            }
+            let Some(module) = library.read.get(name) else {
+                continue;
+            };
+            names.push(name);
+            waiting.extend(module.extends.iter().rev().map(String::as_str));
+        }
+        let texts: Vec<&str> = names
+            .iter()
+            .filter_map(|name| library.texts.get(*name))
+            .map(String::as_str)
+            .collect();
+        Self::read(&texts)
+    }
+
+    /// What a proof opens of the modules whose texts are `modules`: the
+    /// model's module first, then the modules it extends. A name two modules
+    /// define is the first's.
+    pub fn read(modules: &[&str]) -> Self {
+        let mut bodies: Vec<Body> = Vec::new();
+        let mut model: BTreeSet<String> = BTreeSet::new();
+        for (at, text) in modules.iter().enumerate() {
+            for body in tla_lex::bodies(text) {
+                if bodies.iter().any(|known| known.name == body.name) {
+                    continue;
+                }
+                if at == 0 {
+                    model.insert(body.name.clone());
+                }
+                bodies.push(body);
+            }
+        }
         let defined: BTreeSet<&str> = bodies.iter().map(|body| body.name.as_str()).collect();
         let reads: BTreeMap<String, BTreeSet<String>> = bodies
             .iter()
@@ -123,11 +166,13 @@ impl Stages {
             .collect();
         let lemmas = bodies
             .iter()
+            .filter(|body| model.contains(&body.name))
             .filter(|body| {
                 body.name.split_once('_').is_some_and(|(owner, _)| {
-                    reads
-                        .get(owner)
-                        .is_some_and(|read| read.contains(&body.name))
+                    model.contains(owner)
+                        && reads
+                            .get(owner)
+                            .is_some_and(|read| read.contains(&body.name))
                 })
             })
             .map(|body| {
@@ -136,12 +181,19 @@ impl Stages {
                 (body.name.clone(), name, lemma)
             })
             .collect();
-        Self { lemmas, reads }
+        let order = bodies.into_iter().map(|body| body.name).collect();
+        Self {
+            lemmas,
+            order,
+            reads,
+        }
     }
 
-    /// The lemmas of the stages `opened` reach, in the order the module
-    /// defines the stages.
-    fn reached(&self, opened: &[&str]) -> Vec<&str> {
+    /// What a proof that opens the definitions `opened` opens besides: the
+    /// lemma of each stage they reach, in the order the module defines the
+    /// stages, and each other definition they reach, in the order
+    /// [`Stages::order`] holds them.
+    fn opened(&self, opened: &[&str]) -> (Vec<&str>, Vec<&str>) {
         let mut seen: BTreeSet<&str> = opened.iter().copied().collect();
         let mut waiting: Vec<&str> = opened.to_vec();
         while let Some(name) = waiting.pop() {
@@ -154,11 +206,24 @@ impl Stages {
                 }
             }
         }
-        self.lemmas
+        let stages: BTreeSet<&str> = self
+            .lemmas
+            .iter()
+            .map(|(stage, _, _)| stage.as_str())
+            .collect();
+        let lemmas = self
+            .lemmas
             .iter()
             .filter(|(stage, _, _)| seen.contains(stage.as_str()))
             .map(|(_, name, _)| name.as_str())
-            .collect()
+            .collect();
+        let definitions = self
+            .order
+            .iter()
+            .map(String::as_str)
+            .filter(|name| seen.contains(name) && !stages.contains(name) && !opened.contains(name))
+            .collect();
+        (lemmas, definitions)
     }
 }
 
@@ -502,8 +567,10 @@ impl<'a> Printer<'a> {
                     let hint = hints.parts.get(name).cloned().unwrap_or_default();
                     let mut defs = vec![first, name, ty];
                     defs.extend(strs(&hint.defs));
+                    let (lemmas, opened) = self.stages.opened(&defs);
                     let mut facts = strs(&hint.facts);
-                    facts.extend(self.stages.reached(&defs));
+                    facts.extend(lemmas);
+                    defs.extend(opened);
                     out.push_str(&format!(
                         "{label}. {name}{prime}\n  {}\n",
                         cited("BY", &facts, &defs)
@@ -526,6 +593,8 @@ impl<'a> Printer<'a> {
                         let hint = hints.parts.get(*part).cloned().unwrap_or_default();
                         let mut defs = vec![first, *part, ty];
                         defs.extend(strs(&hint.defs));
+                        let (lemmas, opened) = self.stages.opened(&defs);
+                        defs.extend(opened);
                         out.push_str(&format!(
                             "{label}. ASSUME NEW {} \\in {} PROVE {part}({}){prime}\n",
                             over.name, over.set, over.name
@@ -539,7 +608,7 @@ impl<'a> Printer<'a> {
                                 ));
                                 let mut facts = vec![every.as_str(), label.as_str(), "<2>1"];
                                 facts.extend(strs(&hint.facts));
-                                facts.extend(self.stages.reached(&defs));
+                                facts.extend(lemmas.iter().copied());
                                 out.push_str(&format!(
                                     "  <2>2. QED\n    {}\n",
                                     cited("BY", &facts, &defs)
@@ -548,7 +617,7 @@ impl<'a> Printer<'a> {
                             None => {
                                 let mut facts = vec![label.as_str()];
                                 facts.extend(strs(&hint.facts));
-                                facts.extend(self.stages.reached(&defs));
+                                facts.extend(lemmas.iter().copied());
                                 out.push_str(&format!("  {}\n", cited("BY", &facts, &defs)));
                             }
                         }
@@ -725,8 +794,10 @@ impl<'a> Printer<'a> {
             promise_vars.as_str(),
         ];
         defs.extend(strs(&hint.defs));
+        let (lemmas, opened) = self.stages.opened(&defs);
         let mut facts = strs(&hint.facts);
-        facts.extend(self.stages.reached(&defs));
+        facts.extend(lemmas);
+        defs.extend(opened);
         out.push_str(&format!("<1>1. QED\n  {}\n", cited("BY", &facts, &defs)));
         out.push_str("====\n");
         out
@@ -745,7 +816,9 @@ impl<'a> Printer<'a> {
         facts.extend(strs(&hint.facts));
         let mut all = defs.to_vec();
         all.extend(strs(&hint.defs));
-        facts.extend(self.stages.reached(&all));
+        let (lemmas, opened) = self.stages.opened(&all);
+        facts.extend(lemmas);
+        all.extend(opened);
         (facts, all)
     }
 
@@ -1450,26 +1523,32 @@ mod tests {
     }
 
     const FLAT: &str = "---- MODULE Flat ----\n\
-        EXTENDS Naturals\n\
+        EXTENDS Naturals, Lib\n\
         VARIABLES x\n\
         \\* The stage ms_x1 of Microstep.\n\
-        Microstep_x1(c, m) ==\n    IF c THEN m + 1 ELSE m\n\n\
+        Microstep_x1(c, m) ==\n    IF c THEN Succ(m) ELSE m\n\n\
         Microstep(m) ==\n    LET ms_x1 == Microstep_x1(m > 0, m)\n    IN  ms_x1\n\n\
         Other_x == 1\n\n\
-        Init == x = 0\n\
+        Zero == 0\n\n\
+        Init == x = Zero\n\
         Grow == x' = Microstep(x) + Other_x\n\
         Shrink == x' = x\n\
         ====\n";
 
-    /// docs/adr/0179, "What tlapm does with a chain of stages": the base
-    /// states the definition of each stage of an operator of the model as a
-    /// lemma proved by that definition alone, and a cell cites the lemma of
-    /// every stage its action reaches and no other. Turns red if a stage's
-    /// lemma is lost or states another definition, a cell of an action that
-    /// reaches a stage does not cite its lemma, one that does not cites it,
-    /// or a definition another one does not read is taken for a stage.
+    const LIB: &str = "---- MODULE Lib ----\nSucc(n) == n + 1\n\nUnread == 2\n====\n";
+
+    /// docs/adr/0179, "Amended 2026-12-07": the base states the definition of
+    /// each stage of an operator of the model as a lemma proved by that
+    /// definition alone, and a proof opens every definition of the model and
+    /// of what it extends that the definitions it opens reach, each stage by
+    /// its lemma and never by its definition. Turns red if a stage's lemma is
+    /// lost or states another definition, a cell leaves closed a definition
+    /// its action or `Init` reaches (where tlapm finds the goal false), opens
+    /// a stage by its definition, cites a lemma of a stage it does not reach
+    /// or opens a definition it does not reach, or a definition another one
+    /// does not read is taken for a stage.
     #[test]
-    fn a_stage_is_opened_by_its_lemma_where_an_action_reaches_it() {
+    fn a_proof_opens_what_it_reaches_and_each_stage_by_its_lemma() {
         let theorem: Theorem = serde_json::from_value(json!({
             "module": "FlatProof",
             "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
@@ -1482,13 +1561,13 @@ mod tests {
             "obligations": 0
         }))
         .expect("a theorem");
-        let stages = Stages::read(FLAT);
+        let stages = Stages::read(&[FLAT, LIB]);
         let skeleton = print("Flat", &theorem, &["x".to_string()], &stages);
         let base = skeleton.text("FlatProofBase").expect("the base");
         assert!(
             base.ends_with(
                 "\nLEMMA Microstep_x1Def ==\n    \\A c, m :\n        Microstep_x1(c, m) = (\n    \
-                 IF c THEN m + 1 ELSE m\n        )\n  BY DEF Microstep_x1\n====\n"
+                 IF c THEN Succ(m) ELSE m\n        )\n  BY DEF Microstep_x1\n====\n"
             ),
             "{base}"
         );
@@ -1497,8 +1576,8 @@ mod tests {
             .text("FlatProofStepGrow")
             .expect("the step of Grow");
         for cell in [
-            "<1>1. TypeOK'\n  BY Microstep_x1Def DEF Grow, TypeOK\n",
-            "<1>2. Positive'\n  BY Microstep_x1Def DEF Grow, Positive, TypeOK\n",
+            "<1>1. TypeOK'\n  BY Microstep_x1Def DEF Grow, TypeOK, Microstep, Other_x, Succ\n",
+            "<1>2. Positive'\n  BY Microstep_x1Def DEF Grow, Positive, TypeOK, Microstep, Other_x, Succ\n",
         ] {
             assert!(grow.contains(cell), "{cell} in\n{grow}");
         }
@@ -1510,7 +1589,13 @@ mod tests {
             "{shrink}"
         );
         let top = skeleton.text("FlatProof").expect("the top module");
-        assert!(!top.contains("Microstep_x1Def"), "{top}");
+        assert!(
+            top.contains("<1>1. TypeOK\n  BY DEF Init, TypeOK, Zero\n"),
+            "{top}"
+        );
+        for closed in ["Microstep_x1Def", "Unread", "Microstep_x1,"] {
+            assert!(!top.contains(closed), "{closed} in\n{top}");
+        }
         let without = print_without("Flat", &theorem, &["x".to_string()], &stages);
         assert!(without
             .text("FlatProofBase")

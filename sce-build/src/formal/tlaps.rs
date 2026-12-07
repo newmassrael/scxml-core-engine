@@ -1138,12 +1138,7 @@ pub fn check(
         .map(|resolved| {
             let (of, theorem) = (resolved.of.as_str(), &resolved.theorem);
             let variables = library.variables_of(of);
-            let stages = library
-                .texts
-                .get(of)
-                .map(String::as_str)
-                .map(Stages::read)
-                .unwrap_or_default();
+            let stages = Stages::of(&library, of);
             Judged {
                 theorem,
                 whole: tlaps_skeleton::print(of, theorem, &variables, &stages),

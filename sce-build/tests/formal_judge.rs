@@ -1997,7 +1997,7 @@ fn the_theorems_fixture_is_declared_whole_and_takes_nothing_on_trust() {
     );
     for (model, variables) in parsed.models.iter().zip(&variables) {
         assert_eq!(model.theorems.len(), 1, "{}", model.module);
-        let stages = tlaps_skeleton::Stages::read(&library.texts[&model.module]);
+        let stages = tlaps_skeleton::Stages::of(&library, &model.module);
         for theorem in &model.theorems {
             for skeleton in [
                 tlaps_skeleton::print(&model.module, theorem, variables, &stages),
