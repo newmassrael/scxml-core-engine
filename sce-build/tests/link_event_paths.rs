@@ -198,13 +198,27 @@ fn rust_receive_path_decodes_with_the_framer_and_injects_every_row_that_holds() 
     assert_has(&body, "I: FnMut(&UdpScoutReceived<'_>, &ScoutFrameCodec),");
     assert_has(&body, "self.driver.poll(deadline_us);");
     assert_has(&body, "ScoutFrameCodec::decode(&mut cursor)");
-    assert_has(&body, "refused(error);");
-    // The row with `when` is guarded by the predicate over the decoded frame;
-    // the row without it injects every frame.
-    assert_guarded_by_the_decoded_frame(&body, "            if ");
+    // docs/adr/0111, D2: a frame the framer refuses is handed on as the
+    // refusal record, naming the framer.
     assert_has(
         &body,
-        "            {\n                inject(&UdpScoutReceived::ScoutAnyReceived(&decoded), &decoded);\n                injected += 1;\n            }",
+        "injected += deliver(frame.data, &mut inject, &mut refused);",
+    );
+    assert_has(&body, "R: FnMut(&UdpScoutRefusal<'_>),");
+    assert_has(&body, "path: UdpScoutRefusalPath::ScoutFrameCodec,");
+    assert_has(&body, "reason: UdpScoutRefusalReason::Codec(error),");
+    // The row with `when` is guarded by the predicate over the decoded frame;
+    // the row without it injects every frame.
+    assert_guarded_by_the_decoded_frame(&body, "    if ");
+    assert_has(
+        &body,
+        "    {\n        inject(&UdpScoutReceived::ScoutAnyReceived(&decoded), &decoded);\n        injected += 1;\n    }",
+    );
+    // A row raises its event for every frame, so no frame is one no row
+    // holds for.
+    assert!(
+        !body.contains("UdpScoutRefusalPath::NoRow,"),
+        "a link whose every frame some row holds for refuses none as unmatched:\n{body}"
     );
     // docs/adr/0111, D1: the event is handed with the value its row carries,
     // here the framer's frame.
@@ -238,7 +252,13 @@ fn rust_a_row_decodes_its_value_behind_the_framer_and_injects_each_entry_of_its_
     assert_has(&body, "let mut body = cursor;");
     assert_has(&body, "match ScoutGreeting::decode(&mut body, ");
     assert_has(&body, "match ScoutBatch::decode(&mut body) {");
-    assert_has(&body, "Err(error) => refused(error),");
+    assert_has(&body, "Err(error) => refused(&UdpScoutRefusal {");
+    assert_has(&body, "path: UdpScoutRefusalPath::ScoutGreeting,");
+    assert_has(&body, "path: UdpScoutRefusalPath::ScoutBatch,");
+    // docs/adr/0111, D2: every row has a `when`, so a frame none holds for is
+    // refused as unmatched.
+    assert_has(&body, "let mut held = false;");
+    assert_has(&body, "path: UdpScoutRefusalPath::NoRow,");
     assert_has(
         &body,
         "inject(&UdpScoutReceived::SessionGreeting(&value), &decoded);",
@@ -485,11 +505,19 @@ fn c11_receive_path_decodes_with_the_framer_and_injects_every_row_that_holds() {
         &body,
         "sce_forge_codec_status_t status = scout_frame_codec_decode(&cursor, &decoded);",
     );
-    assert_has(&body, "refused(ctx, status);");
-    assert_guarded_by_the_decoded_frame(&body, "        if (");
+    assert_has(&body, "UDP_SCOUT_REFUSAL_PATH_SCOUT_FRAME_CODEC,");
     assert_has(
         &body,
-        "            received.event = UDP_SCOUT_INBOUND_SCOUT_ANY_RECEIVED;\n            received.value.ev_scout_any_received = &decoded;\n            inject(ctx, &received, &decoded);\n            ++injected;",
+        "UDP_SCOUT_REFUSAL_REASON_CODEC, status, cursor.pos, NULL, false);",
+    );
+    assert_has(
+        &body,
+        "injected += udp_scout_deliver(frame.data, frame.len, inject, refused, ctx);",
+    );
+    assert_guarded_by_the_decoded_frame(&body, "    if (");
+    assert_has(
+        &body,
+        "        received.event = UDP_SCOUT_INBOUND_SCOUT_ANY_RECEIVED;\n        received.value.ev_scout_any_received = &decoded;\n        inject(ctx, &received, &decoded);\n        ++injected;",
     );
     // docs/adr/0111, D1: the event is handed with the value its row carries,
     // here the framer's frame.
@@ -516,7 +544,12 @@ fn c11_a_row_decodes_its_value_behind_the_framer_and_injects_each_entry_of_its_l
         &body,
         "sce_forge_codec_status_t row_status = scout_batch_decode(&body, &value);",
     );
-    assert_has(&body, "refused(ctx, row_status);");
+    assert_has(&body, "UDP_SCOUT_REFUSAL_PATH_SCOUT_GREETING,");
+    assert_has(
+        &body,
+        "UDP_SCOUT_REFUSAL_REASON_CODEC, row_status, behind + body.pos, &decoded, false);",
+    );
+    assert_has(&body, "UDP_SCOUT_REFUSAL_PATH_NO_ROW,");
     assert_has(
         &body,
         "for (size_t entry = 0; entry < (size_t)value.items_len; ++entry) {",
