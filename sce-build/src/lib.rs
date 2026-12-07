@@ -6543,6 +6543,11 @@ pub fn compile_forge_from_parsed(
     // for the reason the transform check above gives: the verdict must not
     // depend on which backend was asked for.
     if let forge::model::ForgeDocument::Algorithm(m) = &parsed.document {
+        // docs/adr/0205, D6: a call of a codec the body makes is judged, and
+        // refused by name on a backend that does not lower one, before the
+        // judges below type the body, since none of them types such a call.
+        forge::codec_call::reject_in_unsupported_lang(m, &import_ctx, language)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         judge_algorithm_body(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
     }
@@ -7021,6 +7026,10 @@ pub(crate) fn judge_algorithm_body(
     m: &forge::model::AlgorithmModel,
     imports: &[forge::generator::ImportContext],
 ) -> Result<(), forge::error::ForgeError> {
+    // A call of the decode or the encode of an imported codec: its callee, its
+    // argument, the failure it hands the body and the place it stands in
+    // (docs/adr/0205, D2 to D4).
+    forge::codec_call::check_algorithm(m, imports)?;
     // A value that may be absent is read only where a test proves it present
     // (docs/adr/0055): the narrowing a statechart's judge keeps, over the body,
     // before its operations are judged by the values they read.

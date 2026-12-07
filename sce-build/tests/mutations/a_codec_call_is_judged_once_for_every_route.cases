@@ -1,0 +1,109 @@
+# Mutation cases for "a codec call is judged once for every route".
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_codec_call_is_judged_once_for_every_route.cases`.
+#
+# An algorithm calls the decode and the encode of a codec it imports
+# (docs/adr/0205). The call is judged once, where the document is read, alike
+# on every lane that generates algorithms and on the Interpreter: a decode can
+# always fail, an encode where its codec declares `sce:encode-may-fail`, and a
+# call that can fail stands only in an algorithm that declares `may-fail`. A
+# decode stands only as the whole init of a record local of its own codec's
+# record, an encode only as the whole value appended to a byte buffer, and a
+# codec answers no third call and each call takes one argument. A route that
+# does not lower the call refuses the algorithm by name at its first call, and a
+# statechart's call of a codec is refused by name where its expression is
+# judged. Each case below breaks one of these and is killed by
+# `an_algorithm_calls_the_decode_and_encode_of_a_codec_it_imports`.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --test an_algorithm_calls_the_decode_and_encode_of_a_codec_it_imports
+mutation_targets sce-build/src/forge/codec_call.rs sce-build/src/forge/static_datamodel.rs sce-build/src/lib.rs
+mutation_oracles sce-build/tests/an_algorithm_calls_the_decode_and_encode_of_a_codec_it_imports.rs
+
+mutation_case "a call that can fail stands in an algorithm that cannot" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''        if method.may_fail(codec) && !self.algorithm.signature.may_fail {''',
+     r'''        if method.may_fail(codec) && self.algorithm.name.is_empty() {''')
+PY
+
+mutation_case "the encode of a codec whose every value has a frame is held to fail" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''                .is_some_and(|model| model.encode_may_fail),''',
+     r'''                .is_some_and(|_| true),''')
+PY
+
+mutation_case "the encode of a codec that declares encode-may-fail is held never to fail" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''                .is_some_and(|model| model.encode_may_fail),''',
+     r'''                .is_some_and(|model| model.encode_may_fail && !model.encode_may_fail),''')
+PY
+
+mutation_case "a lane that lowers no call of a codec lets the algorithm through" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''    if CODEC_CALL_BACKENDS.contains(&lang) {''',
+     r'''    if !CODEC_CALL_BACKENDS.contains(&lang) {''')
+PY
+
+mutation_case "the Interpreter lets a call of a codec through" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''    unlowered(m, found.first(), "the Interpreter")''',
+     r'''    unlowered(m, found.first().filter(|_| false), "the Interpreter")''')
+PY
+
+mutation_case "the refusal by name is placed on the document, not on the call" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''    Err(call.at.place(refusal.into()))''',
+     r'''    Err(refusal.into())''')
+PY
+
+mutation_case "a decode stands in a record local of another codec" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''            (Method::Decode, Place::RecordInit(record)) => record == alias,''',
+     r'''            (Method::Decode, Place::RecordInit(_)) => true,''')
+PY
+
+mutation_case "a call of a codec stands anywhere" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''            (Method::Decode | Method::Encode, _) => false,''',
+     r'''            (Method::Decode | Method::Encode, _) => true,''')
+PY
+
+mutation_case "an encode is appended to any buffer" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''                let place = if self.byte_buffers.contains(&target.trim()) {''',
+     r'''                let place = if !target.trim().is_empty() {''')
+PY
+
+mutation_case "a codec answers a third call" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''            "decode" => Some(Self::Decode),''',
+     r'''            "decode" | "size" => Some(Self::Decode),''')
+PY
+
+mutation_case "a call of a codec takes two arguments" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''        if args.len() != 1 {''',
+     r'''        if args.len() > 2 {''')
+PY
+
+mutation_case "a statechart's call of a codec reaches the scope" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''        if codecs.contains(alias) {''',
+     r'''        if codecs.contains(alias) && alias.is_empty() {''')
+PY
+
+mutation_case "a statechart judges its expressions without the codecs it imports" <<'PY'
+edit("sce-build/src/forge/static_datamodel.rs",
+     r'''            .filter(|import| import.kind == crate::forge::model::ForgeKind::Codec)''',
+     r'''            .filter(|import| import.kind == crate::forge::model::ForgeKind::Algorithm)''')
+PY
+
+mutation_case "a lane judges the body before it refuses the call by name" <<'PY'
+edit("sce-build/src/lib.rs",
+     r'''        forge::codec_call::reject_in_unsupported_lang(m, &import_ctx, language)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;''',
+     r'''        let _ = language;''')
+PY

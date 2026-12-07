@@ -1454,6 +1454,9 @@ fn holds_optional(elem: &AlgorithmValueType) -> bool {
 /// optional record of another schema are each refused with the judge's own
 /// diagnostic, in the document. The lowering reads the body as they admitted it.
 pub(crate) fn judge(m: &AlgorithmModel, imports: &Imports) -> Result<(), ForgeError> {
+    // A call of a codec is judged as every route judges it, and refused by name
+    // here, since the ECMAScript lowering calls no codec yet (docs/adr/0205, D7).
+    crate::forge::codec_call::reject_in_interpreter(m, &imports.contexts)?;
     crate::judge_algorithm_body(m, &imports.contexts)
 }
 

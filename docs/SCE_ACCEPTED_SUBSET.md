@@ -5436,6 +5436,21 @@ holds each backend to it. An operation that names its rule does not fail
 `error.execution` — `static_wrapping_counter.scxml` beside it holds every
 engine to that.
 
+**A call of a codec** (docs/adr/0205). A statechart may import a codec,
+`<sce:import kind="codec" src="frame.scxml" as="Frame"/>`, and the record its
+fields read as, `record:Frame`, is the value its decode answers and its encode
+takes. A decode will stand as the whole `expr` of an `<assign>` to a variable of
+`record:Frame`, and an encode as the whole `expr` of an `<assign>` to a
+`bytes[N]` variable whose `N` is at least the codec's most encoded bytes; a
+failure of either will raise `error.execution` and end its block, as a failed
+call of an algorithm does. No backend lowers either in a statechart yet: every
+call of a codec the document imports, `Frame.decode(b)` or `Frame.encode(f)`,
+is refused by name where its expression is judged
+(`expression/unsupported-construct`, docs/adr/0205, D7). An algorithm the
+statechart calls may call one (SCE_FORGE.md §4.12, "A call of a codec"); it
+then declares `may-fail`, and its failure reaches the statechart as the
+algorithm's.
+
 **A 32-bit real.** `sce:type="float32"` holds a variable in the single-precision
 type the backend has — `float` in C and C++, `Float` in Kotlin, `f32` in Rust,
 `float32` in Go — and every operation on one is rounded to binary32 where it is
