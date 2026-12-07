@@ -610,6 +610,35 @@ untimed module still judges the document.
 finite values to, a host operation whose answers it does not name, an algorithm construct with no operator. A document
 refused has no verdict for any property, and none is reported as holding.
 
+**The values the environment gives** (amended 2026-12-07, at a consumer's ISO 15765-2 transport machine, whose
+frames carry bytes, whose conditions call algorithms, and which read a value of its deployment and an input of its
+host: the judge refused it with sixty constructs that had no translation, and gave it no model). The exploration
+names each finite domain the environment chooses from, as a set the configuration holds and `Init` or a step
+chooses from:
+
+- **The data of an event from outside**: each `<sce:value>` of the exploration's `<sce:event>` is one record of the
+  fields its schema declares, in JSON, a byte string written `{"hex": "..."}` as a scenario's replay dialect writes
+  it. The event comes with one of them each time it comes. An event whose schema declares fields the exploration
+  names no value of is refused by name (`Construct::OutsideData`).
+- **A value the deployment supplies** (`sce:from="deployment"`, ADR 0109 D12): `<sce:deployed data>` names the
+  values it may hold, one chosen when the session starts and held for the whole session.
+- **An input of the host** (ADR 0172 D6): `<sce:sampled data>` names the values it may hold, one chosen anew as
+  each turn opens; a `bool` or an input of a declared range named nothing takes every value.
+
+A value outside its type or its bound, a set named for a `<data>` the machine does not declare so, and a set named
+for an event that never comes from outside are problems of the exploration, refused when it is read
+(`FormalError::Declaration`), never values the model holds. Each set that is not every value of its kind is a bound
+every run chooses from, so a verdict that holds *holds within* it, named as the gate reads it ("the data of the
+event `cantp.frame` the exploration names (8)", "the values of `config` the exploration names (2)"): a bound is
+not an assumption. The values given are part of a scenario's run (`run_trace::Given`); no lane's harness gives a
+deployed value or an input from a scenario yet, so a run that depends on one is judged and not replayed, and the
+fixture's violation of such a machine is judged without `--scenarios`. A byte string is held as ADR 0156 D17 holds
+it, and an algorithm a condition or a block calls is the operator its body is (ADR 0156, "Amended: D17's byte
+strings, values given and algorithms as built"), never an oracle that answers anything: what it cannot write is
+refused by name, as every construct above is. The fixture `cantp.scxml` under
+`sce-build/tests/fixtures/formal_properties` holds four guarantees of the transport within its exploration, and the
+variant built with `relay-every-request` is found to break the first.
+
 ## Sources
 
 The passages these claims rest on were checked against the papers' own text on 2026-11-22; the papers were not read

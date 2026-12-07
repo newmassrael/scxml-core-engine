@@ -189,6 +189,12 @@ the name of the kind, as D17 refuses every `uint64` there. The translation comes
 2c, which precede every step that reads a model of a `sce-static` document; until then the generator names an input
 and `_x.now_ms` in its refusal of such a document (`INPUT` and `INSTANT`, `sce-build/src/formal/document_model.rs`).
 
+**Built 2026-12-07** (ADR 0115 D15, its amendment of that day): an exploration names an input's values in
+`<sce:sampled data="...">`, one `<sce:value>` each, and the model chooses one as each turn opens (`TurnOpened`); a
+`bool` or an input of a declared range named nothing takes every value, and a value outside the range is a problem of
+the exploration. An integer input of no declared range named nothing, and `_x.now_ms`, are still refused by name
+(`INPUT` and `INSTANT`).
+
 ### D7. Lanes
 
 Rust (the table form, then the compiled form) and the Interpreter first; C11 next; every other lane refuses an input

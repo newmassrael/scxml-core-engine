@@ -214,6 +214,15 @@ committed under `scenarios/` (written with one worker, whose first violation of 
 no alteration breaks, a wait for an event that keeps coming that is vacuous where arrivals are counted and holds of
 the whole space where the environment waits, and a machine that never settles again under that assumption.
 
+An exploration names the values the environment gives a `sce-static` machine (docs/adr/0115, D15, its amendment of
+2026-12-07): the data an event from outside carries (`<sce:value>` under its `<sce:event>`, a byte string written
+`{"hex": "..."}`), the values a `<data>` the deployment supplies may hold (`<sce:deployed>`, chosen once at the start)
+and those an input of the host may hold (`<sce:sampled>`, chosen anew as each turn opens). Each set that is not every
+value of its kind is a bound a verdict that holds names. An algorithm a condition or a block calls is written into the
+machine's flat module as the operator its body is (docs/adr/0156, "Amended: D17's byte strings, values given and
+algorithms as built"). The fixture's `cantp.scxml`, a connection of ISO 15765-2 transport, is judged both ways: its
+four guarantees hold within its exploration, and the variant built with `relay-every-request` breaks CANTP-1.
+
 ## A machine's paths as its tests (D16)
 
 `sce-codegen formal paths --properties <document> --exploration <document> --suite <dir>` chooses the paths of a

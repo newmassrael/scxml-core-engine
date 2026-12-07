@@ -1441,6 +1441,47 @@ foundations, cost ignored), in building order step 8: D9's Houdini half. Its TLA
    which `TypedData` excludes, so where `TypedData` is dropped the subset is inductive over the states whose texts
    are within their bounds.
 
+## Amended: D17's byte strings, values given and algorithms as built (2026-12-07)
+
+A consumer's ISO 15765-2 transport machine (frames of bytes, a request read by an algorithm in a guard, a flow
+control frame an algorithm builds, a value of its deployment and an input of its host) was refused with sixty
+constructs that had no translation. Four of D17's items are built for it, and one is built otherwise than D17 wrote it.
+
+- **A byte string** is a sequence of integers in `0..255`, as the table of kinds says: a literal is its bytes, `len` is
+  `Len`, `b[i]` is `ByteAt` (`out-of-range` outside it), `=` compares the sequences, and a store past the bound
+  fails `capacity-exceeded` (`StoreBytes`), as every lane fails it (`docs/formal/Checked.tla`).
+- **The values the environment gives** (ADR 0115 D15, its amendment of 2026-12-07): the data of an event from outside,
+  a value the deployment supplies (ADR 0109 D12) and an input (ADR 0172 D6) are chosen by the document's `DocSample`,
+  which Appendix D reads as `Sample`: at `Init` for both, and as each turn opens (`TurnOpened`) for an input alone.
+- **An algorithm a condition or a block calls** is the operator its body is, and a call is that operator's answer of
+  the arguments (`Computation::Call`). Its body is read as every lane's route reads it: its imports resolved and the
+  judges passed (`static_js_algorithm::judge`), each expression typed in the scope the backends type it in
+  (`AlgorithmTypes`), and translated by `static_terms`, as a guard is. Its state is a record (whether it has
+  returned, what it returned, and each parameter and local), each statement answers the state after it or its
+  failure, and the operator answers `Ok` of the value, `Fail` of the failure, or `Beyond`.
+- **Built otherwise than D17 wrote it.** D17 writes an algorithm into a module of its own that every caller extends, and
+  a `<sce:while>` with no measure as a recursive operator of TLC's. As built, the operator is written once into the
+  flat module of the document that reaches it, before the tables, its names prefixed as every other definition's, so
+  the one module both checkers read holds it; and no operator is recursive. A `<sce:while>` is read only where it
+  states `max-iter` (ADR 0169 D2.3), as a fold of Apalache's `Repeat` of one pass more than `max-iter`, the last
+  failing `loop-passes` (`LoopPasses`), the failure D2.3 declares; a `<sce:foreach>` over a byte string is a fold of
+  as many passes as the string's bound. A module per algorithm, shared by the documents of a set, is left to the step
+  that judges a set of documents together; until then each document's module carries the algorithms it calls.
+- **Refused by name**, each the reason a call of the algorithm gives where it is written: a `<sce:while>` that states no
+  `max-iter` (ADR 0169's `algorithm/while-unbounded` refuses it in the grammar's later step); a `<sce:foreach>` over
+  anything but a byte string, or over a parameter that states no bound; a record or union local, a write of a map, a
+  `<sce:call>` statement, a constant, a text appended as its bytes, a return of no value; an algorithm that calls
+  itself; and a callee that is no algorithm (a codec, a host operation). A byte string or a text parameter that states
+  no bound takes an argument of any bound until ADR 0169 D2.4 bounds every parameter. Observers call no algorithm.
+- **What the lanes do not yet do.** No lane fails a pass past `max-iter`: the lanes run the loop on, so a model whose
+  algorithm reaches `loop-passes` and a lane's run of it part there, which the replay reports. No lane's harness gives
+  a deployed value or an input from a scenario (ADR 0115 D15's amendment).
+- **The fixture.** `cantp.scxml`, `cantp_properties.scxml` and its two explorations under
+  `sce-build/tests/fixtures/formal_properties`, judged by the formal-models gate: four guarantees hold within the
+  exploration's bounds, and the variant built with `relay-every-request` breaks CANTP-1. The algorithms it calls
+  (`cantp_pci_type.scxml`, `cantp_tester_present.scxml`, `cantp_flow_control.scxml`) hold a byte read, a walk over a
+  byte string and a loop of a stated `max-iter`.
+
 ## Sources
 
 Abadi and Lamport 1991 (refinement mappings) and 1995 (conjoining specifications); Lamport 2002 (*Specifying
