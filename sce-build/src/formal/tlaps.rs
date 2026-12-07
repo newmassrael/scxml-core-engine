@@ -76,7 +76,7 @@ use super::iteration::Reader;
 use super::models::{self, Model, Report};
 use super::theorems::{self, Library, Resolved, Theorem};
 use super::tla_lex;
-use super::tlaps_skeleton::{self, Skeleton};
+use super::tlaps_skeleton::{self, Skeleton, Stages};
 use super::tlc;
 use super::toolchain::{self, TlapsOutput, TlapsPin};
 use super::{run_guarded, signals, stage_modules, FormalError, MemoryLimit, Ran, WorkDir};
@@ -1138,10 +1138,16 @@ pub fn check(
         .map(|resolved| {
             let (of, theorem) = (resolved.of.as_str(), &resolved.theorem);
             let variables = library.variables_of(of);
+            let stages = library
+                .texts
+                .get(of)
+                .map(String::as_str)
+                .map(Stages::read)
+                .unwrap_or_default();
             Judged {
                 theorem,
-                whole: tlaps_skeleton::print(of, theorem, &variables),
-                without: tlaps_skeleton::print_without(of, theorem, &variables),
+                whole: tlaps_skeleton::print(of, theorem, &variables, &stages),
+                without: tlaps_skeleton::print_without(of, theorem, &variables, &stages),
                 whole_jobs: Vec::new(),
                 without_jobs: Vec::new(),
             }
@@ -2403,7 +2409,12 @@ mod tests {
             declared["budget"] = serde_json::json!({ "smt": smt });
         }
         let theorem: Theorem = serde_json::from_value(declared).expect("a theorem");
-        let skeleton = tlaps_skeleton::print("Mutex", &theorem, &["lock".to_string()]);
+        let skeleton = tlaps_skeleton::print(
+            "Mutex",
+            &theorem,
+            &["lock".to_string()],
+            &tlaps_skeleton::Stages::default(),
+        );
         let mut library = Library::default();
         library.add("Mutex", "---- MODULE Mutex ----\nVARIABLE lock\n====\n");
         let library = with_skeleton(&library, &skeleton);

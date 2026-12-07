@@ -32,7 +32,9 @@
 //!   for a theorem that rests on a Houdini record it defines the type
 //!   invariant as the conjunction of its parts the record holds, each a cell
 //!   (docs/adr/0221, D2), and the invariant as it and the record's other
-//!   candidates, the parts;
+//!   candidates, the parts; and it states the definition of each stage of an
+//!   operator of the model as a lemma ([`Stages`]), which every proof that
+//!   opens the operator cites in place of opening the stage;
 //! - `<T>Step<A>` holds the theorem `Step<A>` that the action `A` keeps the
 //!   invariant;
 //! - `<T>RefStep<A>`, for a refinement, the theorem `RefStep<A>` that a step
@@ -53,7 +55,10 @@
 //! parts has a cell for each (D2); a declared budget is used by every module
 //! the skeleton writes, in tlapm's own spelling (D3).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::theorems::{groups, Action, CellHints, Hint, Param, Part, Theorem};
+use super::tla_lex::{self, Body, Token};
 use super::tla_print::{bullets, unchanged, Junction};
 
 /// The modules of a skeleton, each by its name and its text: the module of
@@ -81,17 +86,126 @@ impl Skeleton {
     }
 }
 
+/// The stages of the operators of a model's module: each definition
+/// `<O>_<s>` of the module that its definition `<O>` reads, as the flat
+/// writer lifts a stage of the chain `<O>`'s `LET` builds into an operator
+/// (docs/adr/0179, "What tlapm does with a chain of stages"), each with the
+/// lemma that states its definition; and the definitions of the module each
+/// definition reads, so that a proof that opens a definition cites the lemma
+/// of every stage it reaches and opens each stage by its lemma alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stages {
+    /// Each stage in the order the module defines them: its name, the name
+    /// of its lemma, and the lemma.
+    lemmas: Vec<(String, String, String)>,
+    /// The definitions of the module each of its definitions reads.
+    reads: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Stages {
+    /// The stages of the module whose text is `text`.
+    pub fn read(text: &str) -> Self {
+        let bodies = tla_lex::bodies(text);
+        let defined: BTreeSet<&str> = bodies.iter().map(|body| body.name.as_str()).collect();
+        let reads: BTreeMap<String, BTreeSet<String>> = bodies
+            .iter()
+            .map(|body| {
+                let read = tla_lex::lex(&body.text)
+                    .into_iter()
+                    .filter_map(|lexeme| match lexeme.token {
+                        Token::Word(word) if defined.contains(word.as_str()) => Some(word),
+                        _ => None,
+                    })
+                    .filter(|word| *word != body.name)
+                    .collect();
+                (body.name.clone(), read)
+            })
+            .collect();
+        let lemmas = bodies
+            .iter()
+            .filter(|body| {
+                body.name.split_once('_').is_some_and(|(owner, _)| {
+                    reads
+                        .get(owner)
+                        .is_some_and(|read| read.contains(&body.name))
+                })
+            })
+            .map(|body| {
+                let name = format!("{}Def", body.name);
+                let lemma = defining(&name, body);
+                (body.name.clone(), name, lemma)
+            })
+            .collect();
+        Self { lemmas, reads }
+    }
+
+    /// The lemmas of the stages `opened` reach, in the order the module
+    /// defines the stages.
+    fn reached(&self, opened: &[&str]) -> Vec<&str> {
+        let mut seen: BTreeSet<&str> = opened.iter().copied().collect();
+        let mut waiting: Vec<&str> = opened.to_vec();
+        while let Some(name) = waiting.pop() {
+            let Some(read) = self.reads.get(name) else {
+                continue;
+            };
+            for next in read {
+                if seen.insert(next.as_str()) {
+                    waiting.push(next.as_str());
+                }
+            }
+        }
+        self.lemmas
+            .iter()
+            .filter(|(stage, _, _)| seen.contains(stage.as_str()))
+            .map(|(_, name, _)| name.as_str())
+            .collect()
+    }
+}
+
+/// The lemma `name` that `body` is the definition of its operator, for
+/// every value of its parameters, proved by that definition alone. The
+/// definition's lines keep their columns, so a list of bullets in it is read
+/// as it is in the module.
+fn defining(name: &str, body: &Body) -> String {
+    let (bound, applied) = if body.params.is_empty() {
+        (String::new(), body.name.clone())
+    } else {
+        let params = body.params.join(", ");
+        (
+            format!("    \\A {params} :\n"),
+            format!("{}({params})", body.name),
+        )
+    };
+    format!(
+        "LEMMA {name} ==\n{bound}        {applied} = (\n{}\n        )\n  BY DEF {}\n",
+        body.text, body.name
+    )
+}
+
 /// The skeleton of `theorem`, a theorem of the model `model` whose
-/// variables, in the order the model declares them, are `variables`.
-pub fn print(model: &str, theorem: &Theorem, variables: &[String]) -> Skeleton {
-    Printer::new(model, theorem, variables, None).skeleton()
+/// variables, in the order the model declares them, are `variables`, and
+/// whose module's operators have the stages `stages`.
+pub fn print(model: &str, theorem: &Theorem, variables: &[String], stages: &Stages) -> Skeleton {
+    Printer::new(model, theorem, variables, stages, None).skeleton()
 }
 
 /// The skeleton of the run that takes `theorem.without` out of its
 /// invariant: the invariant is `theorem.reduced_invariant()`, which the base
 /// module defines, and the part has no cell.
-pub fn print_without(model: &str, theorem: &Theorem, variables: &[String]) -> Skeleton {
-    Printer::new(model, theorem, variables, Some(theorem.without.as_str())).skeleton()
+pub fn print_without(
+    model: &str,
+    theorem: &Theorem,
+    variables: &[String],
+    stages: &Stages,
+) -> Skeleton {
+    Printer::new(
+        model,
+        theorem,
+        variables,
+        stages,
+        Some(theorem.without.as_str()),
+    )
+    .skeleton()
 }
 
 /// The words of a proof's `BY` (or `USE`): its facts, then `DEF` and its
@@ -189,6 +303,8 @@ struct Printer<'a> {
     model: &'a str,
     theorem: &'a Theorem,
     variables: &'a [String],
+    /// The stages of the model's operators, each opened by its lemma.
+    stages: &'a Stages,
     /// The invariant the proof is of: the theorem's, or the one with a part
     /// taken out.
     invariant: String,
@@ -206,6 +322,7 @@ impl<'a> Printer<'a> {
         model: &'a str,
         theorem: &'a Theorem,
         variables: &'a [String],
+        stages: &'a Stages,
         without: Option<&'a str>,
     ) -> Self {
         let parts: Vec<&Part> = theorem
@@ -222,6 +339,7 @@ impl<'a> Printer<'a> {
             model,
             theorem,
             variables,
+            stages,
             invariant,
             parts,
             without,
@@ -384,9 +502,11 @@ impl<'a> Printer<'a> {
                     let hint = hints.parts.get(name).cloned().unwrap_or_default();
                     let mut defs = vec![first, name, ty];
                     defs.extend(strs(&hint.defs));
+                    let mut facts = strs(&hint.facts);
+                    facts.extend(self.stages.reached(&defs));
                     out.push_str(&format!(
                         "{label}. {name}{prime}\n  {}\n",
-                        cited("BY", &strs(&hint.facts), &defs)
+                        cited("BY", &facts, &defs)
                     ));
                     assembled.push(label);
                 }
@@ -419,6 +539,7 @@ impl<'a> Printer<'a> {
                                 ));
                                 let mut facts = vec![every.as_str(), label.as_str(), "<2>1"];
                                 facts.extend(strs(&hint.facts));
+                                facts.extend(self.stages.reached(&defs));
                                 out.push_str(&format!(
                                     "  <2>2. QED\n    {}\n",
                                     cited("BY", &facts, &defs)
@@ -427,6 +548,7 @@ impl<'a> Printer<'a> {
                             None => {
                                 let mut facts = vec![label.as_str()];
                                 facts.extend(strs(&hint.facts));
+                                facts.extend(self.stages.reached(&defs));
                                 out.push_str(&format!("  {}\n", cited("BY", &facts, &defs)));
                             }
                         }
@@ -486,6 +608,17 @@ impl<'a> Printer<'a> {
                 head.chars().count(),
             ));
             out.push('\n');
+        }
+        if !self.stages.lemmas.is_empty() {
+            out.push_str(
+                "\n\\* Each stage of an operator of the model, as the lemma that states its\n\
+                 \\* definition: a proof that opens the operator cites the lemma of each\n\
+                 \\* stage it reaches, and opens one stage at a time (docs/adr/0179).\n",
+            );
+            for (_, _, lemma) in &self.stages.lemmas {
+                out.push('\n');
+                out.push_str(lemma);
+            }
         }
         out.push_str("====\n");
         out
@@ -592,10 +725,9 @@ impl<'a> Printer<'a> {
             promise_vars.as_str(),
         ];
         defs.extend(strs(&hint.defs));
-        out.push_str(&format!(
-            "<1>1. QED\n  {}\n",
-            cited("BY", &strs(&hint.facts), &defs)
-        ));
+        let mut facts = strs(&hint.facts);
+        facts.extend(self.stages.reached(&defs));
+        out.push_str(&format!("<1>1. QED\n  {}\n", cited("BY", &facts, &defs)));
         out.push_str("====\n");
         out
     }
@@ -613,6 +745,7 @@ impl<'a> Printer<'a> {
         facts.extend(strs(&hint.facts));
         let mut all = defs.to_vec();
         all.extend(strs(&hint.defs));
+        facts.extend(self.stages.reached(&all));
         (facts, all)
     }
 
@@ -808,7 +941,7 @@ mod tests {
     /// more than the base.
     #[test]
     fn a_step_module_proves_each_part_of_the_invariant_kept_by_its_action() {
-        let skeleton = print("Mutex", &mutex(), &variables());
+        let skeleton = print("Mutex", &mutex(), &variables(), &Stages::default());
         let names: Vec<&str> = skeleton.modules.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -844,7 +977,7 @@ mod tests {
     /// invariant and PTL.
     #[test]
     fn the_top_module_proves_the_induction_by_the_case_split_of_next() {
-        let skeleton = print("Mutex", &mutex(), &variables());
+        let skeleton = print("Mutex", &mutex(), &variables(), &Stages::default());
         let expected = format!(
             "---- MODULE MutexProof ----\n{OPENING}\
              EXTENDS MutexProofStepAcquire, MutexProofStepRelease\n\n\
@@ -875,7 +1008,7 @@ mod tests {
     /// with its bullets out of line.
     #[test]
     fn the_run_without_a_part_proves_the_invariant_that_lacks_it() {
-        let skeleton = print_without("Mutex", &mutex(), &variables());
+        let skeleton = print_without("Mutex", &mutex(), &variables(), &Stages::default());
         let base = skeleton.text("MutexProofBase").expect("a base");
         assert!(
             base.ends_with(
@@ -918,7 +1051,7 @@ mod tests {
         theorem
             .actions
             .push(serde_json::from_value(json!({"name": "Tick"})).expect("an action"));
-        let skeleton = print("Mutex", &theorem, &variables());
+        let skeleton = print("Mutex", &theorem, &variables(), &Stages::default());
         let names: Vec<&str> = skeleton.modules.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -970,7 +1103,7 @@ mod tests {
             "implies": {"Exclusion": {"facts": ["L2"]}}
         }))
         .expect("hints");
-        let skeleton = print("Mutex", &theorem, &variables());
+        let skeleton = print("Mutex", &theorem, &variables(), &Stages::default());
         let release = skeleton.text("MutexProofStepRelease").expect("a step");
         assert!(
             release.contains("<1> USE Assumptions, L0 DEF TypeOK, Inv\n"),
@@ -1023,7 +1156,7 @@ mod tests {
     /// declared budget is not the first thing a module uses.
     #[test]
     fn a_part_over_a_set_is_proved_at_a_new_element_of_it() {
-        let skeleton = print("Links", &links(), &links_variables());
+        let skeleton = print("Links", &links(), &links_variables(), &Stages::default());
         let expected = format!(
             "---- MODULE LinksProofStepClose ----\n{LINKS_OPENING}EXTENDS LinksProofBase\n\
              USE SMTT(\"r5\"), Zenon\n\n\
@@ -1060,7 +1193,7 @@ mod tests {
     /// type invariant or a part where the invariant is unfolded.
     #[test]
     fn the_top_module_proves_each_part_over_a_set_at_the_initial_state() {
-        let skeleton = print("Links", &links(), &links_variables());
+        let skeleton = print("Links", &links(), &links_variables(), &Stages::default());
         let expected = format!(
             "---- MODULE LinksProof ----\n{LINKS_OPENING}\
              EXTENDS LinksProofStepClose\nUSE SMTT(\"r5\"), Zenon\n\n\
@@ -1093,7 +1226,7 @@ mod tests {
     /// or leaves its group's quantifier out of the invariant that lacks it.
     #[test]
     fn the_run_without_a_part_over_a_set_keeps_the_rest_of_its_group() {
-        let skeleton = print_without("Links", &links(), &links_variables());
+        let skeleton = print_without("Links", &links(), &links_variables(), &Stages::default());
         let base = skeleton.text("LinksProofBase").expect("a base");
         assert!(
             base.ends_with(
@@ -1133,7 +1266,7 @@ mod tests {
             }}}
         }))
         .expect("hints");
-        let skeleton = print("Links", &theorem, &links_variables());
+        let skeleton = print("Links", &theorem, &links_variables(), &Stages::default());
         let close = skeleton.text("LinksProofStepClose").expect("a step");
         assert!(
             close.contains(
@@ -1176,11 +1309,11 @@ mod tests {
         assert_eq!(used, "USE SMTT(\"r5\"), Zenon\n");
         let methods: Vec<&str> = super::super::tlaps::DEFAULT_METHODS.split(',').collect();
         assert_eq!(methods, ["smt", "zenon"]);
-        let skeleton = print("Mutex", &mutex(), &variables());
+        let skeleton = print("Mutex", &mutex(), &variables(), &Stages::default());
         for (name, text) in &skeleton.modules {
             assert!(!text.contains("SMTT"), "{name}: {text}");
         }
-        let skeleton = print("Links", &links(), &links_variables());
+        let skeleton = print("Links", &links(), &links_variables(), &Stages::default());
         for (name, text) in &skeleton.modules {
             assert!(
                 text.contains("\nUSE SMTT(\"r5\"), Zenon\n"),
@@ -1226,7 +1359,12 @@ mod tests {
     /// invariant from the record, or a proof does not cite the constants.
     #[test]
     fn a_theorem_on_a_houdini_record_defines_its_invariant_and_assumes_the_constants() {
-        let skeleton = print("Counter", &counter(), &["x".to_string(), "y".to_string()]);
+        let skeleton = print(
+            "Counter",
+            &counter(),
+            &["x".to_string(), "y".to_string()],
+            &Stages::default(),
+        );
         let names: Vec<&str> = skeleton.modules.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1289,7 +1427,12 @@ mod tests {
     /// type invariant the record defines.
     #[test]
     fn the_run_without_a_part_of_a_houdini_record_keeps_its_types() {
-        let skeleton = print_without("Counter", &counter(), &["x".to_string(), "y".to_string()]);
+        let skeleton = print_without(
+            "Counter",
+            &counter(),
+            &["x".to_string(), "y".to_string()],
+            &Stages::default(),
+        );
         let base = skeleton.text("CounterProofBase").expect("a base");
         assert!(
             base.ends_with(
@@ -1304,5 +1447,73 @@ mod tests {
             step.contains("<1>1. Typed'\n  BY DEF Reset, Typed, TypeOK\n"),
             "{step}"
         );
+    }
+
+    const FLAT: &str = "---- MODULE Flat ----\n\
+        EXTENDS Naturals\n\
+        VARIABLES x\n\
+        \\* The stage ms_x1 of Microstep.\n\
+        Microstep_x1(c, m) ==\n    IF c THEN m + 1 ELSE m\n\n\
+        Microstep(m) ==\n    LET ms_x1 == Microstep_x1(m > 0, m)\n    IN  ms_x1\n\n\
+        Other_x == 1\n\n\
+        Init == x = 0\n\
+        Grow == x' = Microstep(x) + Other_x\n\
+        Shrink == x' = x\n\
+        ====\n";
+
+    /// docs/adr/0179, "What tlapm does with a chain of stages": the base
+    /// states the definition of each stage of an operator of the model as a
+    /// lemma proved by that definition alone, and a cell cites the lemma of
+    /// every stage its action reaches and no other. Turns red if a stage's
+    /// lemma is lost or states another definition, a cell of an action that
+    /// reaches a stage does not cite its lemma, one that does not cites it,
+    /// or a definition another one does not read is taken for a stage.
+    #[test]
+    fn a_stage_is_opened_by_its_lemma_where_an_action_reaches_it() {
+        let theorem: Theorem = serde_json::from_value(json!({
+            "module": "FlatProof",
+            "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+            "invariant": {"name": "Inv", "parts": ["Positive"]},
+            "type_invariant": "TypeOK",
+            "actions": [{"name": "Grow"}, {"name": "Shrink"}],
+            "assumptions": {"module": "FlatAssumptions", "facts": ["Assumptions"]},
+            "implies": ["Exclusion"],
+            "without": "Positive",
+            "obligations": 0
+        }))
+        .expect("a theorem");
+        let stages = Stages::read(FLAT);
+        let skeleton = print("Flat", &theorem, &["x".to_string()], &stages);
+        let base = skeleton.text("FlatProofBase").expect("the base");
+        assert!(
+            base.ends_with(
+                "\nLEMMA Microstep_x1Def ==\n    \\A c, m :\n        Microstep_x1(c, m) = (\n    \
+                 IF c THEN m + 1 ELSE m\n        )\n  BY DEF Microstep_x1\n====\n"
+            ),
+            "{base}"
+        );
+        assert!(!base.contains("Other_xDef"), "{base}");
+        let grow = skeleton
+            .text("FlatProofStepGrow")
+            .expect("the step of Grow");
+        for cell in [
+            "<1>1. TypeOK'\n  BY Microstep_x1Def DEF Grow, TypeOK\n",
+            "<1>2. Positive'\n  BY Microstep_x1Def DEF Grow, Positive, TypeOK\n",
+        ] {
+            assert!(grow.contains(cell), "{cell} in\n{grow}");
+        }
+        let shrink = skeleton
+            .text("FlatProofStepShrink")
+            .expect("the step of Shrink");
+        assert!(
+            shrink.contains("<1>1. TypeOK'\n  BY DEF Shrink, TypeOK\n"),
+            "{shrink}"
+        );
+        let top = skeleton.text("FlatProof").expect("the top module");
+        assert!(!top.contains("Microstep_x1Def"), "{top}");
+        let without = print_without("Flat", &theorem, &["x".to_string()], &stages);
+        assert!(without
+            .text("FlatProofBase")
+            .is_some_and(|text| text.contains("LEMMA Microstep_x1Def ==")));
     }
 }

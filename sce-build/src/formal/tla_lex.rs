@@ -648,6 +648,86 @@ pub fn in_scope(start: &str, modules: &BTreeMap<String, Module>) -> Vec<String> 
     seen
 }
 
+/// One operator a module defines at the start of a line, as a proof states
+/// its definition: its name, its parameters, and the text after its `==`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Body {
+    pub name: String,
+    pub params: Vec<String>,
+    pub text: String,
+}
+
+/// Each operator the module of `text` defines with a head that starts a
+/// line, `Name == ..` or `Name(a, b) == ..`, in the order it defines them,
+/// each with the text of its definition: from after its `==` to the last
+/// line before one that starts in the first column, each line at the column
+/// it stands at (its first one too), so that a list of bullets in it is read
+/// as it is in the module. The definitions are those [`read`] finds; a
+/// function `f[x \in S] == ..`, an operator of operators `F(G(_)) == ..`,
+/// an instance and a head that does not start its line are none of these.
+pub fn bodies(text: &str) -> Vec<Body> {
+    let module = read(text);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found: Vec<(usize, Body)> = Vec::new();
+    for (name, definition) in &module.definitions {
+        if module.instantiated.contains_key(name) {
+            continue;
+        }
+        let Some(line) = definition.line.checked_sub(1).and_then(|at| lines.get(at)) else {
+            continue;
+        };
+        let Some(head_end) = line.find("==") else {
+            continue;
+        };
+        let head = line[..head_end].trim_end();
+        let params: Vec<String> = if head == name {
+            Vec::new()
+        } else {
+            let Some(inner) = head
+                .strip_prefix(name.as_str())
+                .and_then(|rest| rest.strip_prefix('('))
+                .and_then(|rest| rest.strip_suffix(')'))
+            else {
+                continue;
+            };
+            let params: Vec<String> = inner.split(',').map(|p| p.trim().to_string()).collect();
+            let named = |p: &String| {
+                p != "_" && !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '_')
+            };
+            if !params.iter().all(named) {
+                continue;
+            }
+            params
+        };
+        let rest = &line[head_end + 2..];
+        let lead = rest.len() - rest.trim_start().len();
+        let column = line[..head_end + 2 + lead].chars().count();
+        let mut kept: Vec<String> = Vec::new();
+        if !rest.trim().is_empty() {
+            kept.push(format!("{}{}", " ".repeat(column), rest.trim()));
+        }
+        for next in &lines[definition.line..] {
+            if next.starts_with(|c: char| !c.is_whitespace()) {
+                break;
+            }
+            kept.push(next.trim_end().to_string());
+        }
+        while kept.last().is_some_and(|line| line.trim().is_empty()) {
+            kept.pop();
+        }
+        found.push((
+            definition.line,
+            Body {
+                name: name.clone(),
+                params,
+                text: kept.join("\n"),
+            },
+        ));
+    }
+    found.sort_by_key(|(line, _)| *line);
+    found.into_iter().map(|(_, body)| body).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -850,5 +930,32 @@ mod tests {
             "{read_at_all:?}"
         );
         assert_eq!(in_scope("Absent", &modules), Vec::<String>::new());
+    }
+
+    /// Turns red if a definition is read with other parameters, a line of it
+    /// moves from its column, a line after it is taken for it, or a function,
+    /// an instance or a name a `LET` defines is read as an operator.
+    #[test]
+    fn a_definition_is_read_with_its_parameters_and_its_lines_where_they_stand() {
+        let found = bodies(MODEL);
+        let names: Vec<&str> = found.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["Note", "vars", "Acquire", "Both"]);
+        assert_eq!(found[2].params, ["p"]);
+        assert_eq!(
+            found[2].text,
+            format!(
+                "{}/\\ pc[p] = \"idle\"\n    /\\ LET q == p IN q = p",
+                " ".repeat(14)
+            )
+        );
+        assert_eq!(found[3].params, ["p", "q"]);
+        assert_eq!(found[3].text, format!("{}p = q", " ".repeat(14)));
+        let stage = bodies(
+            "---- MODULE S ----\nOp(m, ms_x) ==\n    LET y == m\n    IN  y\n\n\\* after\nNext == TRUE\n====\n",
+        );
+        assert_eq!(stage.len(), 2);
+        assert_eq!(stage[0].params, ["m", "ms_x"]);
+        assert_eq!(stage[0].text, "    LET y == m\n    IN  y");
+        assert_eq!(stage[1].text, "        TRUE");
     }
 }

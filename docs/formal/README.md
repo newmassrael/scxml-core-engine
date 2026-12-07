@@ -943,6 +943,13 @@ assumes. A theorem on a subset the manifest does not record, or that implies a c
 before any tool, and a record no longer the fixed point is refused by `formal models`. `DoorFlatProof` is the
 first, and the Houdini fixture's `CounterProof` the small one.
 
+A flat module writes each stage of a chain its operators build (the machine after one state is exited or entered, or
+one row's content has run) as an operator of its own, which the operator's `LET` applies to the stage before it once:
+tlapm writes out every `LET` of every definition before a back end runs, and a stage the `LET` held itself would be
+written out as often as it is read (ADR 0179, "What tlapm does with a chain of stages"). The skeleton's base states the
+definition of each such stage as a lemma proved by that definition alone, and every cell cites the lemma of each stage
+its action reaches, so a proof opens one stage at a time.
+
 The proofs are `proofs.json`'s, judged by `sce-codegen formal proofs --manifest docs/formal/proofs.json` (the gate is
 `formal-proofs`): each file verified whole, nothing taken on trust, and each change that breaks what it promises refused.
 A file proved against a specification of its own (ADR 0165, D8) names the files it includes by `#[path]`, and its
