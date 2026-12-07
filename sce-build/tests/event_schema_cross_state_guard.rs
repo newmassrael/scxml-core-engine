@@ -91,9 +91,9 @@ const EXPECTED: &[(&str, [&str; 3])] = &[
     (
         "c11",
         [
-            "sm->pending_payload.as.job_completed.elapsed_ms == 0",
-            "sm->pending_payload.as.job_completed.retried == true",
-            "sce_text_compare(sm->pending_payload.as.job_completed.job_id, \"sentinel\") == 0",
+            "(*sm->event_data.as.job_completed).elapsed_ms == 0",
+            "(*sm->event_data.as.job_completed).retried == true",
+            "sce_text_compare((*sm->event_data.as.job_completed).job_id, \"sentinel\") == 0",
         ],
     ),
     (

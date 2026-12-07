@@ -85,7 +85,7 @@ SCE_SM_FN static void {{ walk.fn }}process_internal_queue({{ csym_prefix }}{{ mo
         sce_copy_bounded_id(sm->current_event_invoke_id, evt.invoke_id);
         {% if event_payload_active %}
         /* NL→IR Item C1 Path A: bind the dequeued event's typed payload so
-           native transition guards read `sm->pending_payload.as.<event>`,
+           native transition guards read it (`sm->event_data`, docs/adr/0124),
            and when the event carried none, read that view out of its `data`.
            Twin of the Rust policy's `populate_event_payload` +
            `lift_event_payload`. A delivery whose data does not fit is refused
@@ -94,7 +94,10 @@ SCE_SM_FN static void {{ walk.fn }}process_internal_queue({{ csym_prefix }}{{ mo
            declares none, nothing is taken and the next event is: a refused
            delivery took no microstep and moved nothing. */
         sm->pending_payload = evt.payload;
-        if ({{ csym_prefix }}{{ model.name }}_lift_payload(sm, &evt) == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_REFUSED) {
+        const {{ csym_prefix }}{{ model.name }}_door_t _door = {{ csym_prefix }}{{ model.name }}_lift_payload(sm, &evt);
+        /* docs/adr/0124, D1: what every reader reads the event's data through. */
+        sm->event_data = {{ csym_prefix }}{{ model.name }}_event_data_of(&sm->pending_payload);
+        if (_door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_REFUSED) {
             continue;
         }
         {% endif %}
@@ -243,7 +246,7 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
         {% endif %}
         {% if event_payload_active %}
         /* NL→IR Item C1 Path A: bind the dequeued event's typed payload so
-           native transition guards read `sm->pending_payload.as.<event>`,
+           native transition guards read it (`sm->event_data`, docs/adr/0124),
            and when the event carried none, read that view out of its `data`.
            Twin of the Rust policy's `populate_event_payload` +
            `lift_event_payload`. The external queue is where the per-event
@@ -259,7 +262,28 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
            discarded external event, the hook every lane shares for an external
            event that moved nothing. */
         sm->pending_payload = evt.payload;
+        {% if event_lends %}
+        /* docs/adr/0124, D2: the event a call queued to lend its data to
+           (`_process_<event>_with`) is taken with the lend, which meets the
+           door lent data meets; the payload the machine holds is none of it.
+           Every other event, one queued ahead of it included, is handed its
+           own. */
+        const bool _lent = evt.payload.tag == {{ model.name | upper }}_PAYLOAD_LENT;
+        if (_lent) {
+            sm->pending_payload.tag = {{ model.name | upper }}_PAYLOAD_NONE;
+        }
+        const {{ csym_prefix }}{{ model.name }}_door_t _door = _lent ? {{ csym_prefix }}{{ model.name }}_admit_lent(sm, &evt)
+                                                                     : {{ csym_prefix }}{{ model.name }}_lift_payload(sm, &evt);
+        /* docs/adr/0124, D1: what every reader reads the event's data through,
+           the lend until the call that lent it returns (D5). */
+        sm->event_data = (_lent && _door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_ADMITTED)
+                             ? sm->lend
+                             : {{ csym_prefix }}{{ model.name }}_event_data_of(&sm->pending_payload);
+        {% else %}
         const {{ csym_prefix }}{{ model.name }}_door_t _door = {{ csym_prefix }}{{ model.name }}_lift_payload(sm, &evt);
+        /* docs/adr/0124, D1: what every reader reads the event's data through. */
+        sm->event_data = {{ csym_prefix }}{{ model.name }}_event_data_of(&sm->pending_payload);
+        {% endif %}
         if (_door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_REFUSED) {
             sm->discarded_external_events++;
             sm->last_discarded_event = evt.event;

@@ -7709,12 +7709,36 @@ pub struct C11EventPayload {
     pub lift_def: String,
     /// The dispatcher's declaration for the pop loop's translation unit.
     pub lift_decl: String,
+    /// The type every reader reads the data of the event being processed
+    /// through (`<name>_event_data_t`, docs/adr/0124, D1): the tag of its
+    /// event and a pointer to that event's struct, which is the payload the
+    /// machine holds for a queued event or the struct a host lent. `""` when
+    /// no typed channel is active.
+    pub data_type: String,
+    /// Whether a host may lend an event of the machine its data
+    /// (`<name>_process_<event>_with`, docs/adr/0124, D2): the machine then
+    /// holds the lend, its door and the end of its window.
+    pub lends: bool,
 }
 
 /// The struct a C11 machine named `name` (its stem, without the suite prefix)
 /// holds the typed data of `event` in, a member of its payload union.
 pub(crate) fn c11_payload_struct(name: &str, event: &str) -> String {
     format!("{name}_{}_payload_t", c11_event_token(event).to_lowercase())
+}
+
+/// Where a C11 machine holds the data of the event being processed, which every
+/// guard, act and transition content reads it through (docs/adr/0124, D1): a
+/// `<name>_event_data_t`, the tag of its event and a pointer to that event's
+/// struct, the payload the machine holds for a queued event or the struct a
+/// host lent.
+pub(crate) const C11_EVENT_DATA: &str = "sm->event_data";
+
+/// The struct of the data of the event being processed ([`C11_EVENT_DATA`]),
+/// read as the event whose member of the payload union is `member`: a reader
+/// reads a field of it by appending `.<field>`.
+pub(crate) fn c11_event_data_read(member: &str) -> String {
+    format!("(*{C11_EVENT_DATA}.as.{member})")
 }
 
 /// The tag of `event`'s member of the payload union of the C11 machine named
@@ -8070,6 +8094,43 @@ fn c11_lift_field_refused(event: &str, id: &str) -> String {
     )
 }
 
+/// The statements that hold the data a host lent `event`, `_lent`, a pointer to
+/// the struct of its schema of entries, to the bounds the lift holds a
+/// delivery's data to (docs/adr/0124, D2): each text and byte string the schema
+/// bounds, refused in the lift's words (`_refusal`, [`c11_lift_field_refused`]).
+/// An optional one is held in the buffer of its bound, so its type holds it.
+/// Empty for a schema that bounds none.
+fn c11_lent_checks(schema: &EntrySchema, event: &str) -> String {
+    let mut checks = String::new();
+    for f in &schema.fields {
+        if !matches!(f.sce_type, EntryType::Scalar(_)) {
+            continue;
+        }
+        let id = &f.id;
+        let breach = match f.sce_type.present_type() {
+            // A lift never hands a reader a text it could not hold, nor one past
+            // its bound.
+            SceType::String => format!(
+                "    if (_lent->{id} == NULL) {{\n        _refusal = SCE_PAYLOAD_REFUSE_NOT_TEXT;\n    \
+}} else if (sce_text_length(_lent->{id}) > {}u) {{\n        \
+_refusal = SCE_PAYLOAD_REFUSE_PAST_BOUND;\n    }}\n",
+                lift_text_bound(f)
+            ),
+            SceType::Bytes => format!(
+                "    if (_lent->{id}_len > {}u) {{\n        _refusal = SCE_PAYLOAD_REFUSE_PAST_BOUND;\n    }}\n",
+                lift_bytes_bound(f)
+            ),
+            _ => continue,
+        };
+        checks.push_str(&breach);
+        checks.push_str(&format!(
+            "    if (_refusal != NULL) {{\n        {}\n        return false;\n    }}\n",
+            c11_lift_field_refused(event, id)
+        ));
+    }
+    checks
+}
+
 /// The call that reads the payload field `id`, a number or a `bool` of the width
 /// `ty` declares, into `dest`: what the lift asks of `sce/event_payload.h`, which
 /// refuses a value its width cannot hold.
@@ -8419,10 +8480,13 @@ pub fn build_c11_event_payload(
         lift_storage: String::new(),
         lift_def: String::new(),
         lift_decl: String::new(),
+        data_type: String::new(),
+        lends: false,
     };
     let name = &model.name;
     let union_type = format!("{name}_payload_t");
     let tag_type = format!("{name}_payload_tag_t");
+    let data_type = format!("{name}_event_data_t");
     let name_upper = name.to_uppercase();
     // The machine's own symbols carry the suite prefix; the payload channel's
     // types do not, and every reference to them here agrees on that.
@@ -8449,7 +8513,9 @@ pub fn build_c11_event_payload(
         let token = c11_event_token(&g.event);
         let member = token.to_lowercase();
         let tag_const = format!("{name_upper}_PAYLOAD_{}", token.to_uppercase());
-        let accessor = format!("sm->pending_payload.as.{member}");
+        // docs/adr/0124, D1: read through the data of the event being
+        // processed, owned or lent alike.
+        let accessor = c11_event_data_read(&member);
         let Ok(inner) = crate::forge::event_schema_check::lower_typed_guard(
             &g.cond,
             schema,
@@ -8461,7 +8527,7 @@ pub fn build_c11_event_payload(
         guard_writes.push(NativeGuardWrite {
             state_id: g.state_id,
             transition_index: g.transition_index,
-            guard: format!("sm->pending_payload.tag == {tag_const} && ({inner})"),
+            guard: format!("{C11_EVENT_DATA}.tag == {tag_const} && ({inner})"),
         });
         guarded_events.insert(g.event);
     }
@@ -8487,6 +8553,19 @@ pub fn build_c11_event_payload(
     let mut structs = String::new();
     let mut tag_lines = format!("    {name_upper}_PAYLOAD_NONE = 0,\n");
     let mut union_lines = String::new();
+    // docs/adr/0124, D1: the data of the event being processed, a pointer per
+    // event, and the reading of the payload the machine holds as it.
+    let mut data_union_lines = String::new();
+    let mut data_of_arms = String::new();
+    // docs/adr/0124, D2: the door of the data a host lends, a check per event
+    // whose schema bounds a text or a byte string.
+    let mut admit_readers = String::new();
+    let mut admit_arms = String::new();
+    let mut lends = false;
+    // A machine whose own readers read `_event.data` from the wire, a script
+    // engine or an autoforwarded child, keeps its own copy of it: the data a
+    // host lends is written there too, as the inject seam writes it.
+    let wire_read = model.needs_script_engine || model.invokes.iter().any(|i| i.autoforward());
     let mut entry_decls = String::new();
     let mut entry_defs = String::new();
     // The lift: one reader per payload event, the buffers a lifted string
@@ -8689,6 +8768,10 @@ sm->pending_payload.as.{member} = _payload;\n        return {sm_upper}_DOOR_ADMI
         ));
         tag_lines.push_str(&format!("    {tag_const},\n"));
         union_lines.push_str(&format!("        {struct_name} {member};\n"));
+        data_union_lines.push_str(&format!("        const {struct_name} *{member};\n"));
+        data_of_arms.push_str(&format!(
+            "    case {tag_const}:\n        data.as.{member} = &payload->as.{member};\n        break;\n"
+        ));
 
         // A host-run invocation's completion has a typed payload and no
         // inject seam: the machine takes one only through
@@ -8742,6 +8825,94 @@ if (!{wire_fn}(payload, sm->scratch.seam, sizeof(sm->scratch.seam))) {{ return f
 evt.data = sm->scratch.seam;\n\
 {owned_payload}    {sm}_raise_external(sm, &evt);\n    return true;\n}}\n\n"
         ));
+        // docs/adr/0124, D2: the event processed now with its data lent for the
+        // call, paired with it in one call as the inject seam pairs it with its
+        // payload, so no event is lent another's.
+        lends = true;
+        if let Some(schema) = entry_schemas.get(event) {
+            let checks = c11_lent_checks(schema, event);
+            if !checks.is_empty() {
+                admit_readers.push_str(&format!(
+                    "/* Hold the data a host lent `{event}` to the bounds its schema declares,\n   \
+as the lift holds a delivery's. Answers false with the sentence the lift\n   \
+refuses the same data with (docs/adr/0124, D2). */\n\
+static bool {sm}_admit_{member}(const {struct_name} *_lent, char *_message, size_t _message_cap) {{\n    \
+const char *_refusal = NULL;\n{checks}    return true;\n}}\n\n"
+                ));
+                admit_arms.push_str(&format!(
+                    "    case {tag_const}:\n        \
+if (!{sm}_admit_{member}(sm->lend.as.{member}, _message, SCE_SCRATCH_CAP(message))) {{\n            \
+break;\n        }}\n        return {sm_upper}_DOOR_ADMITTED;\n"
+                ));
+            }
+        }
+        let lend_fn = format!("{sm}_process_{member}_with");
+        entry_decls.push_str(&format!(
+            "/* docs/adr/0124, D2: `{event}` processed now, with `payload`, its data, lent\n   \
+for this call alone. Every guard, act and transition content that reads\n   \
+`_event.data` while `{event}` is the event being processed reads the struct in\n   \
+place, from the moment the machine takes `{event}` off its external queue to\n   \
+the moment it takes the next event; nothing is copied, and the machine keeps\n   \
+no pointer into it once the call returns. An external event queued ahead of\n   \
+`{event}` is handed its own data. A text or byte string past its schema's bound\n   \
+is refused where the event is taken, as the lift refuses it. When the call's\n   \
+budget of external events ends the turn before `{event}` is taken, it stays\n   \
+queued and is taken later as a delivery that carries no data of the lend.\n   \
+Returns false, and queues nothing, for a NULL `payload`, for a call made\n   \
+while another lends, and for a machine that is not running, which counts the\n   \
+event among those it never looked at{wire_doc}. */\n\
+bool {lend_fn}({sm}_t *sm, const {struct_name} *payload);\n\n",
+            wire_doc = if wire_read {
+                ", and when the JSON this machine's own readers read the data as does not fit"
+            } else {
+                ""
+            }
+        ));
+        // The JSON of the lent data, for a machine whose own readers keep a copy
+        // of it, and for the run trace, which says the data of an event as its
+        // text (docs/adr/0156, D17): queued with the event, as the inject seam
+        // queues it.
+        let queue_wired = format!(
+            "    {{\n        \
+/* sce-scratch-activity: seam */\n        \
+if (!{wire_fn}(payload, sm->scratch.seam, sizeof(sm->scratch.seam))) {{\n            \
+return false;\n        }}\n        \
+evt.data = sm->scratch.seam;\n        \
+{sm}_raise_external(sm, &evt);\n    }}\n"
+        );
+        let queue = if wire_read {
+            queue_wired
+        } else {
+            format!(
+                "#if {sm_upper}_TRACE_PORT\n{queue_wired}#else\n    \
+{sm}_raise_external(sm, &evt);\n#endif\n"
+            )
+        };
+        entry_defs.push_str(&format!(
+            "SCE_SM_FN bool {lend_fn}({sm}_t *sm, const {struct_name} *payload) {{\n    \
+if (payload == NULL || sm->lend.tag != {name_upper}_PAYLOAD_NONE) {{\n        \
+return false;\n    }}\n    \
+if (!sm->is_running) {{\n        \
+note_unseen_event(sm, {event_const});\n        \
+return false;\n    }}\n    \
+{sm}_event_with_meta_t evt = {{0}};\n    \
+evt.event = {event_const};\n    \
+/* Queued as the event a call lends its data to: the pop loop hands it the\n       \
+lend in place of a payload of its own. */\n    \
+evt.payload.tag = {name_upper}_PAYLOAD_LENT;\n\
+{queue}    \
+sm->lend.tag = {tag_const};\n    \
+sm->lend.as.{member} = payload;\n    \
+{sm}_step(sm);\n    \
+{sm}_close_lend(sm);\n    \
+return true;\n}}\n\n"
+        ));
+    }
+    if lends {
+        tag_lines.push_str(&format!(
+            "    /* docs/adr/0124, D2: the event `_process_<event>_with` queued, while the\n       \
+call that lends its data runs. */\n    {name_upper}_PAYLOAD_LENT,\n"
+        ));
     }
     // Trim the trailing comma on the last tag enumerator (C is tolerant of
     // it, but -Wpedantic flags a trailing comma in an enum under C99/C11).
@@ -8755,7 +8926,13 @@ twin of the Rust `{name_upper}Payload` enum\n   \
 selects the live `as.<event>` member. The pop loop copies it into\n   \
 `pending_payload`; native guards read `pending_payload.as.<event>.<field>`. */\n\
 {structs}typedef enum {name}_payload_tag_e {{\n{tag_lines}\n}} {tag_type};\n\n\
-typedef struct {name}_payload {{\n    {tag_type} tag;\n    union {{\n{union_lines}    }} as;\n}} {union_type};\n"
+typedef struct {name}_payload {{\n    {tag_type} tag;\n    union {{\n{union_lines}    }} as;\n}} {union_type};\n\n\
+/* docs/adr/0124, D1: the data of the event being processed, as every guard, act\n   \
+and transition content reads it: the tag of its event and a pointer to that\n   \
+event's struct, which is the payload the machine holds for a queued event or\n   \
+the struct a host lent for the call that processes it\n   \
+(`_process_<event>_with`). `_PAYLOAD_NONE` for an event that carries none. */\n\
+typedef struct {name}_event_data {{\n    {tag_type} tag;\n    union {{\n{data_union_lines}    }} as;\n}} {data_type};\n"
     );
     // A delivery the lift refuses is refused whole (docs/adr/0086, section
     // 4.2), where a guard that cannot be evaluated is only false
@@ -8782,6 +8959,17 @@ return {sm_upper}_DOOR_IN_PLACE;\n"
     } else {
         format!("    (void)_message;\n    return {sm_upper}_DOOR_REFUSED;\n")
     };
+    let lend_decls = if lends {
+        format!(
+            "\n/* docs/adr/0124, D2: the door the data a host lent meets where its event is\n   \
+taken. */\n\
+static {sm}_door_t {sm}_admit_lent({sm}_t *sm, {sm}_event_with_meta_t *evt);\n\n\
+/* docs/adr/0124, D5: the end of the window of the data a call lent. */\n\
+static void {sm}_close_lend({sm}_t *sm);\n"
+        )
+    } else {
+        String::new()
+    };
     let lift_decl = format!(
         "/* What the door made of a delivery the pop loop dequeued (docs/adr/0086,\n   \
 section 4.2): admitted, refused whole and rewritten into the `error.execution`\n   \
@@ -8791,8 +8979,57 @@ typedef enum {sm}_door_e {{\n    \
 }} {sm}_door_t;\n\n\
 /* NL\u{2192}IR Item C1 Path A: bind the dequeued event's typed `_event.data` view\n   \
 from the data it carries, when no typed payload rode with it. */\n\
-static {sm}_door_t {sm}_lift_payload({sm}_t *sm, {sm}_event_with_meta_t *evt);\n"
+static {sm}_door_t {sm}_lift_payload({sm}_t *sm, {sm}_event_with_meta_t *evt);\n\n\
+/* docs/adr/0124, D1: the data of the event being processed, read out of the\n   \
+payload the machine holds for it. */\n\
+static {data_type} {sm}_event_data_of(const {union_type} *payload);\n{lend_decls}"
     );
+    // docs/adr/0124, D2: the door of the data a host lent, which a reader of a
+    // schema of entries holds to the bounds the lift holds a delivery to, in the
+    // lift's words, and answers as the lift answers a refusal; and the end of
+    // the window when the call that lent returns (D5).
+    let admit_body = if admit_arms.is_empty() {
+        format!("    (void)sm;\n    (void)evt;\n    return {sm_upper}_DOOR_ADMITTED;\n")
+    } else {
+        format!(
+            "    (void)evt;\n    \
+/* sce-scratch-activity: lift */\n    \
+if (!SCE_SCRATCH_RESERVE(message, {data_len}_REASONS)) {{\n        \
+refuse_event_data(sm, NULL);\n        return {sm_upper}_DOOR_REFUSED;\n    }}\n    \
+char *const _message = SCE_SCRATCH_BUF(message);\n    _message[0] = '\\0';\n    \
+switch (sm->lend.tag) {{\n{admit_arms}    default:\n        return {sm_upper}_DOOR_ADMITTED;\n    }}\n\
+{report}"
+        )
+    };
+    let lend_defs = if lends {
+        format!(
+            "\n{admit_readers}\
+/* docs/adr/0124, D2: the door the data a host lent meets where its event is\n   \
+taken, the one a delivery's data meets at the lift (docs/adr/0086, section\n   \
+4.2): each text and byte string of a schema of entries is held to its bound\n   \
+and refused in the lift's words, and a refusal is answered as the lift's is.\n   \
+A record of a schema that holds a composition is held by the types it is\n   \
+made of. */\n\
+static {sm}_door_t {sm}_admit_lent({sm}_t *sm, {sm}_event_with_meta_t *evt) {{\n\
+{admit_body}}}\n\n\
+/* docs/adr/0124, D5: the window of the data a call lent closes when the call\n   \
+returns. The data of the event being processed is again the payload the\n   \
+machine holds, and an event the call queued that its turn did not reach, the\n   \
+call's budget of external events spent first (ARCHITECTURE.md \"External-Event\n   \
+Budget\"), stays queued as a delivery that carries no data of the lend,\n   \
+refused at its door as any such delivery is (docs/adr/0086, section 4.2). */\n\
+static void {sm}_close_lend({sm}_t *sm) {{\n    \
+sm->lend.tag = {name_upper}_PAYLOAD_NONE;\n    \
+sm->event_data = {sm}_event_data_of(&sm->pending_payload);\n    \
+for (uint16_t _at = 0u; _at < sm->external_queue.count; ++_at) {{\n        \
+{sm}_queued_event_t *const _queued =\n            \
+&sm->external_queue.buf[(uint16_t)((sm->external_queue.head + _at) % (uint16_t){sm_upper}_EVENT_QUEUE_DEPTH)];\n        \
+if (_queued->payload.tag == {name_upper}_PAYLOAD_LENT) {{\n            \
+_queued->payload.tag = {name_upper}_PAYLOAD_NONE;\n        }}\n    }}\n}}\n"
+        )
+    } else {
+        String::new()
+    };
     // docs/adr/0086, section 8.6 (d): the reason is written into the scratch's
     // `message`, which holds the longest reason the machine raises once it is
     // reserved (`<SM>_DATA_LEN_REASONS`): a fixed slot that holds it already
@@ -8814,7 +9051,15 @@ if (!SCE_SCRATCH_RESERVE(message, {data_len}_REASONS)) {{\n        \
 refuse_event_data(sm, NULL);\n        return {sm_upper}_DOOR_REFUSED;\n    }}\n    \
 char *const _message = SCE_SCRATCH_BUF(message);\n    _message[0] = '\\0';\n    \
 switch (evt->event) {{\n{lift_arms}    default:\n        return {sm_upper}_DOOR_ADMITTED;\n    }}\n\
-{report}}}\n"
+{report}}}\n\n\
+/* docs/adr/0124, D1: the data of the event being processed, read out of the\n   \
+payload the machine holds for a queued event: a pointer to its member. */\n\
+static {data_type} {sm}_event_data_of(const {union_type} *payload) {{\n    \
+{data_type} data = {{0}};\n    \
+data.tag = payload->tag;\n    \
+switch (payload->tag) {{\n{data_of_arms}    default:\n        \
+data.tag = {name_upper}_PAYLOAD_NONE;\n        break;\n    }}\n    \
+return data;\n}}\n{lend_defs}"
     );
     C11EventPayload {
         defs,
@@ -8826,6 +9071,8 @@ switch (evt->event) {{\n{lift_arms}    default:\n        return {sm_upper}_DOOR_
         lift_storage,
         lift_def,
         lift_decl,
+        data_type,
+        lends,
     }
 }
 

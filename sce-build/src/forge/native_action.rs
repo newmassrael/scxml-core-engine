@@ -3236,9 +3236,10 @@ fn payload_accessor(lang: Language, event: &str) -> String {
         // Bound by the `?.let` / walrus binding emitted around the call.
         Language::Kotlin => "it".to_string(),
         Language::Python => "_p".to_string(),
-        Language::C11 => format!(
-            "sm->pending_payload.as.{}",
-            event.replace(['.', '-'], "_").to_lowercase()
+        // docs/adr/0124, D1: the data of the event being processed, owned or
+        // lent alike.
+        Language::C11 => crate::forge::generator::c11_event_data_read(
+            &event.replace(['.', '-'], "_").to_lowercase(),
         ),
         Language::Swift => no_swift_emitter("payload_accessor"),
     }
@@ -3461,8 +3462,9 @@ fn guard_payload(
                 String::new()
             };
             format!(
-                "if (sm->pending_payload.tag == {upper}_PAYLOAD_{token}) \
-                 {{\n    {body}\n}} else {{{otherwise}\n    return;\n}}"
+                "if ({}.tag == {upper}_PAYLOAD_{token}) \
+                 {{\n    {body}\n}} else {{{otherwise}\n    return;\n}}",
+                crate::forge::generator::C11_EVENT_DATA
             )
         }
         Language::Swift => no_swift_emitter("guard_payload"),

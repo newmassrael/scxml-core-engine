@@ -1327,13 +1327,23 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
     bool accept_simulated_host;
 {% endif %}
 {% if event_payload_active %}
-    /* NL→IR Item C1 Path A: the current event's typed `_event.data`
-       payload — copied from the dequeued event by `process_event_queues`,
-       or, when the event carried none, lifted out of its `data` there,
-       and read by native transition guards
-       (`sm->pending_payload.as.<event>.<field>`). Mirrors the Rust
-       policy's `pending_payload` field. */
+    /* NL→IR Item C1 Path A: the typed `_event.data` payload the machine holds
+       for the queued event it took last — copied from the dequeued event by
+       `process_event_queues`, or, when the event carried none, lifted out of
+       its `data` there. */
     {{ event_payload_type }} pending_payload;
+    /* docs/adr/0124, D1: the data of the event being processed, which every
+       native guard, act and transition content reads
+       (`(*sm->event_data.as.<event>).<field>`): a pointer into
+       `pending_payload` for a queued event, or the struct a host lent for the
+       event it processes now (`_process_<event>_with`). Bound where each event
+       is taken. */
+    {{ event_data_type }} event_data;
+{% if event_lends %}
+    /* docs/adr/0124, D2: what `_process_<event>_with` lends, from its call until
+       its event is taken; `_PAYLOAD_NONE` outside such a call. */
+    {{ event_data_type }} lend;
+{% endif %}
 {{ event_payload_lift_storage }}
 {% endif %}
 {% if model.needs_auto_send_id %}

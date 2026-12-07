@@ -2056,8 +2056,8 @@ fn statechart_native_lowering_c11_compiles_freestanding() {
 
     assert!(
         src.contains(
-            "sm->pending_payload.tag == STATECHART_MINIMAL_PAYLOAD_JOB_COMPLETED \
-             && (sm->pending_payload.as.job_completed.elapsed_ms == 0)"
+            "sm->event_data.tag == STATECHART_MINIMAL_PAYLOAD_JOB_COMPLETED \
+             && ((*sm->event_data.as.job_completed).elapsed_ms == 0)"
         ),
         "expected the native tagged-union typed-payload guard; got:\n{src}"
     );
@@ -2077,7 +2077,7 @@ fn statechart_native_lowering_c11_compiles_freestanding() {
     // comment uses `escape_c` and reads `elapsed_ms === 0` inside a quoted
     // string, so match the bare operator form the guard would emit.
     assert!(
-        !src.contains("if (sm->pending_payload.as.job_completed.elapsed_ms === 0)")
+        !src.contains("if ((*sm->event_data.as.job_completed).elapsed_ms === 0)")
             && !src.contains("lua_eval"),
         "the raw ECMAScript guard must be fully lowered away"
     );

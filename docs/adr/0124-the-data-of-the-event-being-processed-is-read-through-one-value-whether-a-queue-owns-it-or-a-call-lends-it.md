@@ -308,3 +308,38 @@ composition only as its owned record, leaving a borrowed form to a later record;
   hold the borrow past the window, as D3 already holds for every lent value.
 - **A queued event still owns its data.** D2 is unchanged: an event that crosses a queue carries the owned record.
 - It is written with ADR 0111's coupling, Rust and C11 first, as the next step of that record's order.
+
+## Amendment, 2026-12-08: the C11 lend
+
+D4's C11 line is written. Writing it decided what D4 left open for C11. Each decision is recorded here, and D4 is read
+with them.
+
+- **The data of the event being processed is a tagged pointer the machine holds.** `<m>_event_data_t` is the tag of
+  the event and a pointer to its struct, `const <m>_<event>_payload_t *`, one member per event of the payload union.
+  Every C11 hook is handed the machine, so the machine holds it, `sm->event_data`, beside `pending_payload`, the
+  payload it holds for a queued event; no hook gains a parameter. Every native guard, `<sce:action>` argument and
+  transition content reads `(*sm->event_data.as.<event>).<field>`, held to `sm->event_data.tag`. It is bound where
+  each event is taken, off either queue: a pointer into `pending_payload`, or the lend.
+- **The lent event is known by a mark, not by a count.** `<m>_process_<event>_with(sm, const <m>_<event>_payload_t *)`
+  queues its event with the payload tag `_PAYLOAD_LENT` and holds the lend, `sm->lend`, then runs the machine
+  (`_step`). C11's `_raise_external` applies the inbox as it enqueues, so a count of the events ahead taken before it
+  could fall short; the mark names the one entry the call queued, and every event ahead of it is handed its own
+  payload. The pop loop hands the marked event the lend and leaves `pending_payload` empty for it.
+- **The window closes with the call.** When the call returns, `sm->lend` is cleared, `sm->event_data` is read out of
+  `pending_payload` again, and an event the call queued that its turn did not reach is unmarked: it is taken later
+  as a delivery that carries no data of the lend, which the door refuses.
+- **The door.** The lent struct meets the lift's bounds: a text past its bound, or NULL, and a byte string past its
+  capacity are refused in the lift's words, answered as the lift's refusal is (`error.execution` where the document
+  declares it, else discarded and counted). An optional value is held in the buffer of its bound, and a record of a
+  schema that holds a composition by the types it is made of.
+- **The call says when it took nothing.** It answers false, and queues nothing, for a NULL struct, for a call made
+  while another lends, for a machine that is not running (counted among the events it never looked at), and, for a
+  machine whose script engine or autoforwarded child reads the wire, when the JSON of the data does not fit. That
+  JSON is queued with the event for such a machine, and under the trace port, which says the data as its text.
+- **The printed walk.** A machine printed as its own transitions as well (docs/adr/0168) is lent through the tables'
+  walk, `_step`, over the same struct; the two walks run the same statements.
+- **Verification.** `sce-build/tests/a_c11_machine_is_lent_its_event_data.rs` holds the generated view, the lend, the
+  pop loop's two arms, the door and the end of the window. `backends/c/tests/integration/test_event_schema_bytes.c`
+  runs them: a lent byte string read in place by the guard, on a match and a miss; one past its capacity refused and
+  counted; an event queued ahead handed its own payload; a lent event its call's budget did not reach taken later
+  without data and refused; a stopped machine refusing and counting the call; and nothing held once the call returns.

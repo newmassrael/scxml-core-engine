@@ -1497,6 +1497,12 @@ path = "tests/event_schema_cross_state_guard.rs"
 required-features = ["cli"]
 
 [[test]]
+# Spawns `sce-codegen` for a C11 machine and reads how it is lent its data.
+name = "a_c11_machine_is_lent_its_event_data"
+path = "tests/a_c11_machine_is_lent_its_event_data.rs"
+required-features = ["cli"]
+
+[[test]]
 name = "exit_status_contract"
 path = "tests/exit_status_contract.rs"
 required-features = ["cli"]
