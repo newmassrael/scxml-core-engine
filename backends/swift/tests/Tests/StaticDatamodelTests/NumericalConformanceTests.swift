@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6ac922395c5424f115b685eb0431e80eace4c5ae839b7490176540563ae6d86b
+// source-hash: b845d54fe6abb165baf2e3953fe9022836716b0fce1ccd05b5fa5b823ad52016
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -1532,6 +1532,81 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
             try CodecLengthRef.decode(&rejectCursor)
         }
         #expect(rejectCursor.remaining == 4, "codec_length_ref reject 3: the refused decode moved the cursor")
+    }
+}
+
+// MARK: - codec: codec_length_ref_named
+
+@Test func codecLengthRefNamedMatchesReference() throws {
+
+    let cases = try oracleCases("codecs", "codec_length_ref_named")
+    #expect(!cases.isEmpty, "codec_length_ref_named: the oracle holds no case")
+    for (index, testCase) in cases.enumerated() {
+        let decoded = try #require(testCase.member("decoded"), "codec_length_ref_named case \(index) has no decoded value")
+        let expectedBytes = try oracleBytes(testCase.member("encoded"))
+
+        let value = CodecLengthRefNamed(
+            msgId: try oracleInteger(decoded.member("msgId"), as: UInt8.self),
+            payload: try #require(BoundedBytes<CodecLengthRefNamed.PayloadBound>(try oracleBytes(decoded.member("payload"))))
+        )
+
+        var decodeOnly = false
+        if case .bool(let flag)? = testCase.member("decode_only") {
+            decodeOnly = flag
+        }
+        if !decodeOnly {
+            var sink = BytesSink()
+            try value.encode(into: &sink)
+            #expect(sink.bytes == expectedBytes, "codec_length_ref_named case \(index) encode")
+        }
+
+        var cursor = SceCursor(expectedBytes)
+        let roundTripped = try CodecLengthRefNamed.decode(&cursor)
+        #expect(roundTripped == value, "codec_length_ref_named case \(index) decode")
+        #expect(cursor.remaining == 0, "codec_length_ref_named case \(index) decode consumed the frame and nothing else")
+    }
+
+    do {
+        let bound0 = try #require(BoundedBytes<CodecLengthRefNamed.PayloadBound>([]))
+        let value = CodecLengthRefNamed(msgId: 1, payload: bound0)
+        var sink = BytesSink()
+        try CodecLengthRefNamed.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 0]
+        #expect(sink.bytes == expected, "codec_length_ref_named source 0: an empty payload: its length is zero")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecLengthRefNamed.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_length_ref_named source 0: the decode left bytes of the frame unread")
+        #expect(decoded.msgId == value.msgId, "codec_length_ref_named source 0: the decode presents another msgId")
+        #expect(decoded.payload == value.payload, "codec_length_ref_named source 1: the decode presents another payload")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecLengthRefNamed.PayloadBound>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]))
+        let value = CodecLengthRefNamed(msgId: 3, payload: bound0)
+        var sink = BytesSink()
+        try CodecLengthRefNamed.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [3, 32, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+        #expect(sink.bytes == expected, "codec_length_ref_named source 1: a payload at 32, the default of its named bound payload_max")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecLengthRefNamed.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_length_ref_named source 1: the decode left bytes of the frame unread")
+        #expect(decoded.msgId == value.msgId, "codec_length_ref_named source 0: the decode presents another msgId")
+        #expect(decoded.payload == value.payload, "codec_length_ref_named source 1: the decode presents another payload")
+    }
+
+
+    do {
+        var rejectCursor = SceCursor([1, 33, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32])
+        #expect(throws: CodecError.lengthOutOfRange, "codec_length_ref_named reject 0: the length byte says 33, one past the default of the named bound, 32, and the frame holds all 33 payload bytes") {
+            try CodecLengthRefNamed.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 35, "codec_length_ref_named reject 0: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([1, 33, 0])
+        #expect(throws: CodecError.lengthOutOfRange, "codec_length_ref_named reject 1: the length byte says 33, one past the default of the named bound, 32, and the frame ends after its first payload byte") {
+            try CodecLengthRefNamed.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 3, "codec_length_ref_named reject 1: the refused decode moved the cursor")
     }
 }
 
