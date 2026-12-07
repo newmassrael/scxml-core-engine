@@ -132,6 +132,11 @@ pub mod link_lend_bodies;
 // batches, and the world a body of the lending seam takes them through.
 pub mod batch;
 
+// Frames read out of a stream by the length the framer's header states
+// (docs/adr/0111, amendment of 2026-12-07): the reader a link that frames a
+// stream by its framer's header gathers each frame into its slot with.
+pub mod stream;
+
 // The observer of a host's contract, which a link instance the host holds
 // reports its drop without a close to (docs/adr/0111, D3). It is the crate
 // the door's host handles report to as well, so a deployment gives one

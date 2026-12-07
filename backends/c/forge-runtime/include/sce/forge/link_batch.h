@@ -432,6 +432,10 @@ typedef struct {
     const sce_link_pool_ops_t *ops;
     void *pool;
     size_t headroom;
+    /* The link writes a length of its own in front of a streamed frame; a link
+     * its framer's header frames writes none (docs/adr/0111, amendment of
+     * 2026-12-07). */
+    bool prefixed;
     sce_link_posts_t posts;
     sce_link_place_t *places;
     size_t place_count;
@@ -457,6 +461,7 @@ static inline void sce_link_channel_init(sce_link_channel_t *channel, const sce_
     channel->ops = ops;
     channel->pool = pool;
     channel->headroom = headroom;
+    channel->prefixed = true;
     channel->posts = posts;
     channel->places = places;
     channel->place_count = place_count;
@@ -598,6 +603,19 @@ static inline uint32_t sce_link_return_armed(sce_link_channel_t *channel, size_t
     return returned;
 }
 
+/* A channel of no instance over `pool` for a link its framer's header frames
+ * (docs/adr/0111, amendment of 2026-12-07): a frame is the bytes its messages
+ * encode to, each one of the framer's, and the link writes nothing in front of
+ * it, so a slot keeps no headroom and a streamed instance's frame limit needs
+ * no length of the link's own to fit. */
+static inline void sce_link_channel_init_framed_by_header(sce_link_channel_t *channel, const sce_link_pool_ops_t *ops,
+                                                          void *pool, sce_link_posts_t posts, sce_link_place_t *places,
+                                                          size_t place_count, sce_link_batch_t *batches, size_t stages,
+                                                          sce_link_armed_t *armed, size_t armed_per_place) {
+    sce_link_channel_init(channel, ops, pool, 0u, posts, places, place_count, batches, stages, armed, armed_per_place);
+    channel->prefixed = false;
+}
+
 /* The place freed, its generation advanced so every key of the instance that
  * held it is stale. */
 static inline void sce_link_vacate(sce_link_place_t *place) {
@@ -607,12 +625,12 @@ static inline void sce_link_vacate(sce_link_place_t *place) {
 
 /* The host opens an instance with what its transport states, into
  * `*instance`: false when every place is held, the slot length passes the
- * pool's, the frame limit is zero, or the instance is streamed and its
- * longest frame's length does not fit the headroom, which holds it in at
- * most eight bytes. */
+ * pool's, the frame limit is zero, or the instance is streamed, the link
+ * writes a length of its own in front of a frame, and its longest frame's
+ * length does not fit the headroom, which holds it in at most eight bytes. */
 static inline bool sce_link_open(sce_link_channel_t *channel, sce_link_opened_t opened, sce_link_instance_t *instance) {
     if (opened.slot_len > channel->ops->slot_len(channel->pool) || opened.frame_limit == 0u ||
-        (opened.streamed && !sce_link_length_fits(opened.frame_limit, channel->headroom))) {
+        (opened.streamed && channel->prefixed && !sce_link_length_fits(opened.frame_limit, channel->headroom))) {
         return false;
     }
     for (size_t at = 0; at < channel->place_count; ++at) {
@@ -953,7 +971,7 @@ static inline sce_link_pumped_t sce_link_pump(const sce_link_instance_t *instanc
         if (place == NULL || !sce_link_take_next(channel, instance->key, &armed, &length)) {
             break;
         }
-        width = place->opened.streamed ? channel->headroom : 0u;
+        width = (place->opened.streamed && channel->prefixed) ? channel->headroom : 0u;
         for (size_t at = 0; at < width && at < sizeof prefix; ++at) {
             prefix[at] = (uint8_t)(((uint64_t)length >> (8u * at)) & 0xFFu);
         }
