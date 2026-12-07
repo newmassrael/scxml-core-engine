@@ -370,6 +370,12 @@ impl Imports {
         Ok(Self { contexts })
     }
 
+    /// Each document the algorithm imports, read as every backend reads it:
+    /// what its body is typed against.
+    pub(crate) fn contexts(&self) -> &[ImportContext] {
+        &self.contexts
+    }
+
     /// Each callable algorithm's alias, and what a call of it is written as.
     fn renames(&self) -> HashMap<&str, &str> {
         self.contexts

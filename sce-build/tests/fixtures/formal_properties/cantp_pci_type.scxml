@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the protocol control information type of a frame of
+     ISO 15765-2, the high four bits of its first byte: 0 a single frame, 1 a
+     first frame, 2 a consecutive frame, 3 a flow control. An empty frame is
+     15, which names no type. A machine that receives frames reads each by it,
+     and its model calls the operator this body is written as. The parameter
+     states no bound: it takes a frame of any length. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="cantp_pci_type" version="1.0">
+  <sce:signature>
+    <sce:param name="frame" type="bytes"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="n" type="uint32" init="len(frame)"/>
+    <sce:var name="kind" type="uint8" init="15"/>
+    <sce:if cond="n &gt; 0">
+      <sce:assign target="kind" expr="frame[0] &gt;&gt; 4"/>
+    </sce:if>
+    <sce:return expr="kind"/>
+  </sce:body>
+</scxml>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the flow control frame of ISO 15765-2 a receiver
+     sends: 3 and the flow status in its first byte, the block size, a
+     separation time of 0, and the padding byte CC to eight bytes. A buffer
+     built by appends and a loop of a stated max-iter, which the model writes
+     as a fold of one pass more than it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="cantp_flow_control" version="1.0">
+  <sce:signature>
+    <sce:param name="status" type="uint8"/>
+    <sce:param name="block" type="uint8"/>
+    <sce:return type="bytes[8]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="bytes[8]"/>
+    <sce:append target="out" expr="48 | (status &amp; 15)"/>
+    <sce:append target="out" expr="block"/>
+    <sce:append target="out" expr="0"/>
+    <sce:var name="k" type="uint32" init="3"/>
+    <sce:while cond="k &lt; 8" max-iter="5">
+      <sce:append target="out" expr="204"/>
+      <sce:assign target="k" expr="k + 1"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
