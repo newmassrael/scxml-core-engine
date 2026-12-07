@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-seams.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal seams manifest (wire schema v1)",
-  "description": "What a repository declares of the implementations of its seams (docs/adr/0170, D6, and the amendment of order step 3, item 2): for each, the seam document, the lane and what it names of the body there (of a Rust body, its crate, its implementing type and the module the seam's Rust unit is; of a C11 body, the prefix of the seam's header, the header, the other C files it is compiled with and the directories its headers are searched in; docs/adr/0170, the amendment of order step 4), the file of its body, the limits its deployment builds it with, and the changes of the body the judge must refuse; and the statecharts the repository runs, whose premises no seam covers the judge lists (the amendment of order step 6, item 10). Read by `sce-codegen formal seams` (sce-build/src/formal/seams.rs) from the root of the Git work tree that holds it, which refuses a key it does not know, a manifest of another `v`, a lane it does not judge, a mutant whose text is not in the body once, and an interface (a Rust unit or a C11 header) that is not the seam generated at the implementation's limits, every problem at once, as `formal/declaration`. Written by the repository, this one included (docs/formal/seams.json), and never by SCE; the tools the judge runs are pinned by the judge (docs/adr/0146, D3), never here. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a repository declares of the implementations of its seams (docs/adr/0170, D6, and the amendment of order step 3, item 2): for each, the seam document, the lane and what it names of the body there (of a Rust body, its crate, its implementing type and the module the seam's Rust unit is; of a C11 body, the prefix of the seam's header, the header, the other C files it is compiled with and the directories its headers are searched in; docs/adr/0170, the amendment of order step 4), the file of its body, the limits its deployment builds it with, and the changes of the body the judge must refuse; and the statecharts the repository runs, whose premises no seam covers the judge lists (the amendment of order step 6, item 10). Read by `sce-codegen formal seams` (sce-build/src/formal/seams.rs) from the root of the Git work tree that holds it, which refuses a key it does not know, a manifest of another `v`, a lane it does not judge, a mutant whose text is not once in the file it is made in, a mutant made in a file that is neither the body nor its seam, and an interface (a Rust unit or a C11 header) that is not the seam generated at the implementation's limits, every problem at once, as `formal/declaration`. Written by the repository, this one included (docs/formal/seams.json), and never by SCE; the tools the judge runs are pinned by the judge (docs/adr/0146, D3), never here. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v",
@@ -177,7 +177,7 @@
       "items": {
         "$ref": "#/definitions/mutant"
       },
-      "description": "The changes of the body the judge must refuse, by the rule of docs/adr/0170 D5, by a harness that fails or by a cover not satisfied. At least one, since a proof no change can fail shows nothing."
+      "description": "The changes of the body, or of the contracts of its seam, the judge must refuse, by the rule of docs/adr/0170 D5, by a harness that fails or by a cover not satisfied. At least one, since a proof no change can fail shows nothing."
     },
     "mutant": {
       "type": "object",
@@ -196,7 +196,12 @@
         "from": {
           "type": "string",
           "minLength": 1,
-          "description": "A text of the body's file, there exactly once."
+          "description": "A text of the file the change is made in, the body's or the seam's, there exactly once."
+        },
+        "in": {
+          "type": "string",
+          "pattern": "^\\S+$",
+          "description": "The seam document, as the implementation's seam names it, where the change is made in it rather than in the body: the harness is then written from the changed contracts over the body as the tree holds it, so a world generated to change a field the call's frame in the tree does not list is refused by the proof (docs/adr/0170, the amendment that states the frame, item 6). The judge refuses another file. Absent, the body's file."
         },
         "to": {
           "type": "string",

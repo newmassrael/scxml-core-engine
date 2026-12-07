@@ -4,7 +4,8 @@
 //! The judge of a models manifest (docs/adr/0115, D5 and D9; docs/adr/0146, D1):
 //! every TLA+ model beside the manifest checked by TLC as the manifest declares.
 //!
-//! A run either holds or finds the violation it names, and both are verdicts:
+//! A run holds, finds the violation it names, or finds the action it names
+//! incomplete, and each is a verdict:
 //!
 //! - A run that HOLDS explores every reachable state of its configuration and
 //!   must explore exactly the number of distinct states the manifest records. A
@@ -17,6 +18,11 @@
 //!   violation of the invariant it names, and of no other. A model that cannot
 //!   fail shows nothing, and one that fails for another reason shows something
 //!   else than it says.
+//! - A run that is INCOMPLETE checks its module changed by the mutant it names,
+//!   and TLC must refuse to explore it, naming the variable an action leaves
+//!   with no value (docs/adr/0170, the amendment that states the frame, item
+//!   6): a contract module's `UNCHANGED` of a field its frame does not list,
+//!   taken out, shows that the module holds every such field.
 //! - A module with a PROMISE refines an abstract module (ADR 0115, D1 and D2).
 //!   Its holding configurations check the refinement, and each run that takes a
 //!   part out says whether the promise is broken without it: where it is, TLC
@@ -109,7 +115,14 @@ const RUN_KEYS: &[&str] = &[
     "promise",
     "why",
     "outside",
+    "mutant",
+    "unassigned",
 ];
+/// The keys of the mutant of an incomplete run, each a text.
+const MODULE_MUTANT_KEYS: &[&str] = &["breaks", "from", "to"];
+/// A variable's name, as an incomplete run names the one left unassigned.
+static VARIABLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").expect("a valid expression"));
 
 /// A models manifest, as `schemas/sce-formal-models.v1.schema.json` describes it. A key
 /// the judge does not know is kept in `other` and refused by [`declared`], with
@@ -202,6 +215,15 @@ pub struct RunDecl {
     /// as `Outside` in place of the configuration (`super::outside`).
     #[serde(default)]
     pub outside: Option<Vec<String>>,
+    /// The change of the model's module an incomplete run checks in its
+    /// place, `{breaks, from, to}`: the text `from`, once in the module, made
+    /// `to`. No other run names one.
+    #[serde(default)]
+    pub mutant: Option<Value>,
+    /// The variable an incomplete run's action leaves with no value, which
+    /// TLC must name. No other run names one.
+    #[serde(default)]
+    pub unassigned: Option<String>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -213,6 +235,26 @@ impl RunDecl {
 
     fn violates(&self) -> bool {
         self.expect == "violates"
+    }
+
+    /// Whether the run changes its module so that an action leaves a variable
+    /// unassigned, which TLC must refuse to explore (docs/adr/0170, the
+    /// amendment that states the frame, item 6): the `UNCHANGED` of a field
+    /// its frame does not list, taken out of a contract module.
+    fn incomplete(&self) -> bool {
+        self.expect == "incomplete"
+    }
+
+    /// What the mutant of an incomplete run breaks, its text, and what the
+    /// text is changed to; None where the run names none, or one that is not
+    /// an object of those three texts.
+    fn module_mutant(&self) -> Option<(&str, &str, &str)> {
+        let mutant = self.mutant.as_ref()?.as_object()?;
+        if mutant.len() != MODULE_MUTANT_KEYS.len() {
+            return None;
+        }
+        let text = |key: &str| mutant.get(key).and_then(Value::as_str);
+        Some((text("breaks")?, text("from")?, text("to")?))
     }
 
     /// The distinct states a holding run records, when it records a count.
@@ -805,10 +847,19 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
                         )),
                     }
                 }
+            } else if run.incomplete() {
+                let module = formal.join(format!("{name}.tla"));
+                problems.extend(incomplete_problems(run, &module, &off));
             } else {
                 problems.push(format!(
-                    "{config}: expect is 'holds' or 'violates', not '{}'",
+                    "{config}: expect is 'holds', 'violates' or 'incomplete', not '{}'",
                     run.expect
+                ));
+            }
+            if !run.incomplete() && (run.mutant.is_some() || run.unassigned.is_some()) {
+                problems.push(format!(
+                    "{config}: names a mutant or a variable left unassigned, which only an \
+                     incomplete run names"
                 ));
             }
         }
@@ -964,8 +1015,103 @@ pub(crate) fn files_with(dir: &Path, extension: &str) -> Vec<PathBuf> {
     found
 }
 
+/// What is wrong with the declaration of `run`, an incomplete run of the
+/// module at `module` whose configuration takes `off` out: it names its
+/// mutant, whose text is once in the module and which changes it, and the
+/// variable TLC must find unassigned; it checks nothing else, and takes no
+/// part out, so the one thing TLC can answer of it is the action it cannot
+/// explore.
+fn incomplete_problems(run: &RunDecl, module: &Path, off: &BTreeSet<String>) -> Vec<String> {
+    let config = &run.config;
+    let mut problems = Vec::new();
+    let named: Vec<&str> = [
+        ("invariant", run.invariant.is_some()),
+        ("property", run.property.is_some()),
+        ("possible", run.possible.is_some()),
+        ("without", run.without.is_some()),
+        ("against", run.against.is_some()),
+        ("states", run.states.is_some()),
+        ("promise", run.promise.is_some()),
+        ("why", run.why.is_some()),
+        ("outside", run.outside.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(key, given)| given.then_some(key))
+    .collect();
+    if !named.is_empty() {
+        problems.push(format!(
+            "{config}: an incomplete run checks nothing but the action it cannot explore, \
+             and names {}",
+            named.join(", ")
+        ));
+    }
+    if !off.is_empty() {
+        problems.push(format!(
+            "{config}: is incomplete, with {} taken out",
+            listed(off)
+        ));
+    }
+    if !run
+        .unassigned
+        .as_deref()
+        .is_some_and(|v| VARIABLE.is_match(v))
+    {
+        problems.push(format!(
+            "{config}: an incomplete run names the variable TLC must find unassigned"
+        ));
+    }
+    let Some((breaks, from, to)) = run.module_mutant() else {
+        problems.push(format!(
+            "{config}: an incomplete run names its mutant, the texts breaks, from and to"
+        ));
+        return problems;
+    };
+    if breaks.is_empty() {
+        problems.push(format!("{config}: its mutant does not say what it breaks"));
+    }
+    let times = read(module).matches(from).count();
+    if from.is_empty() || times != 1 {
+        problems.push(format!(
+            "{config}: mutant \"{breaks}\": its text is there {times} times in {}",
+            module.display()
+        ));
+    }
+    if from == to {
+        problems.push(format!("{config}: mutant \"{breaks}\": changes nothing"));
+    }
+    problems
+}
+
+/// The module an incomplete run of `model` checks in place of the one beside
+/// the manifest in `formal`, by the name it is staged under; none for any
+/// other run, which checks the module as it is.
+fn mutated_module(model: &Model, run: &RunDecl, formal: &Path) -> Vec<(String, String)> {
+    let Some((_, from, to)) = run.module_mutant().filter(|_| run.incomplete()) else {
+        return Vec::new();
+    };
+    let name = format!("{}.tla", model.module);
+    let text = read(&formal.join(&name)).replacen(from, to, 1);
+    vec![(name, text)]
+}
+
 /// What is wrong with TLC's answer to `run`, or None where it is as declared.
 pub fn judged(run: &RunDecl, status: i32, output: &str) -> Option<String> {
+    if run.incomplete() {
+        let wanted = run.unassigned.as_deref().unwrap_or_default();
+        return match tlc::unassigned_variables(output) {
+            _ if status == tlc::HOLDS => Some(format!(
+                "expected an action that leaves {wanted} unassigned, and TLC answered {status}"
+            )),
+            None => Some(format!(
+                "expected an action that leaves {wanted} unassigned, and TLC answered {status} \
+                 and named no successor state it could not complete"
+            )),
+            Some(found) if !found.iter().any(|name| name == wanted) => Some(format!(
+                "expected an action that leaves {wanted} unassigned, and TLC found {found:?}"
+            )),
+            Some(_) => None,
+        };
+    }
     if run.holds() {
         if status != tlc::HOLDS {
             let named = if output.contains("Temporal properties were violated") {
@@ -1451,13 +1597,16 @@ pub fn check(
             let staged = run.outside.as_deref().map(|outside| {
                 super::outside::stage(&model.module, &run.config, &read_config, outside)
             });
+            // An incomplete run checks its module changed by its mutant, staged
+            // over the one beside the manifest.
+            let mutated = mutated_module(model, run, formal);
             let (checked, beside, config_text) = match &staged {
                 Some(staged) => (
                     staged.module.as_str(),
                     std::slice::from_ref(&staged.file),
                     staged.config.clone(),
                 ),
-                None => (model.module.as_str(), &[][..], read_config),
+                None => (model.module.as_str(), mutated.as_slice(), read_config),
             };
             let tlc_run = |config: &str, resources: tlc::Resources| {
                 tlc::run(&tlc::Run {
@@ -2656,6 +2805,96 @@ mod tests {
         assert!(judged(&violating, 12, "Invariant Other is violated.").is_some());
         assert!(judged(&violating, 0, "7 distinct states found").is_some());
         assert!(judged(&violating, tlc::SANY_REFUSED, "parse error").is_some());
+    }
+
+    /// Turns red if an incomplete run is judged by another answer than an
+    /// action TLC names leaving its variable unassigned: a run that holds, one
+    /// that names another variable, or one that names none.
+    #[test]
+    fn an_incomplete_run_is_judged_by_the_variable_left_unassigned() {
+        let incomplete = run(json!({
+            "config": "c", "expect": "incomplete", "unassigned": "state",
+            "mutant": {"breaks": "b", "from": "f", "to": ""}
+        }));
+        let unspecified = "Error: Successor state is not completely specified by action Tx of \
+                           the next-state relation. The following variable is not assigned: \
+                           state.\n";
+        assert_eq!(judged(&incomplete, 75, unspecified), None);
+        assert!(judged(&incomplete, 0, "8 distinct states found").is_some());
+        assert!(judged(&incomplete, 0, unspecified).is_some());
+        assert!(judged(&incomplete, 75, &unspecified.replace("state.", "world.")).is_some());
+        assert!(judged(&incomplete, tlc::SANY_REFUSED, "parse error").is_some());
+    }
+
+    /// Turns red if an incomplete run is admitted with no mutant, a mutant
+    /// whose text is not once in the module, no variable, or a check beside
+    /// the action it cannot explore, or if another run names a mutant.
+    #[test]
+    fn an_incomplete_run_names_its_mutant_and_the_variable_it_leaves() {
+        let f = Fixture::new();
+        f.put(
+            "M.tla",
+            "Step ==\n    /\\ x' = x + 1\n    /\\ UNCHANGED y\n",
+        );
+        f.put(
+            "M_without_frame.cfg",
+            "SPECIFICATION Spec\nCONSTANTS\n    Part = TRUE\n",
+        );
+        let with = |incomplete: Value| {
+            let mut manifest = f.manifest();
+            manifest["models"][0]["runs"]
+                .as_array_mut()
+                .expect("runs")
+                .push(incomplete);
+            f.declared(&manifest)
+        };
+        let whole = json!({
+            "config": "M_without_frame.cfg", "expect": "incomplete", "unassigned": "y",
+            "mutant": {"breaks": "y is left with no value", "from": "    /\\ UNCHANGED y\n", "to": ""}
+        });
+        assert_eq!(with(whole.clone()), Vec::<String>::new(), "the control");
+        let mut unnamed = whole.clone();
+        unnamed.as_object_mut().expect("a run").remove("unassigned");
+        assert_eq!(
+            with(unnamed),
+            ["M_without_frame.cfg: an incomplete run names the variable TLC must find unassigned"]
+        );
+        let mut absent = whole.clone();
+        absent["mutant"]["from"] = json!("UNCHANGED z");
+        assert_eq!(
+            with(absent),
+            [format!(
+                "M_without_frame.cfg: mutant \"y is left with no value\": its text is there 0 \
+                 times in {}",
+                f.formal().join("M.tla").display()
+            )]
+        );
+        let mut loose = whole.clone();
+        loose["mutant"]["file"] = json!("M.tla");
+        assert_eq!(
+            with(loose),
+            ["M_without_frame.cfg: an incomplete run names its mutant, the texts breaks, from and to"]
+        );
+        let mut checking = whole.clone();
+        checking["invariant"] = json!("Safe");
+        assert_eq!(
+            with(checking),
+            [
+                "M_without_frame.cfg: an incomplete run checks nothing but the action it cannot \
+              explore, and names invariant"
+            ]
+        );
+        f.put(
+            "M_without_frame.cfg",
+            "SPECIFICATION Spec\nCONSTANTS\n    Part = FALSE\n",
+        );
+        assert_eq!(
+            with(whole),
+            ["M_without_frame.cfg: is incomplete, with ['Part'] taken out"]
+        );
+        let mut manifest = f.manifest();
+        manifest["models"][0]["runs"][1]["unassigned"] = json!("y");
+        assert!(f.finds(&manifest, "which only an incomplete run names"));
     }
 
     /// Turns red if what Apalache printed where the SANY it parses with

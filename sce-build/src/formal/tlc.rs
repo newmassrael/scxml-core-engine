@@ -172,6 +172,29 @@ pub fn violated_invariants(output: &str) -> Vec<String> {
     found
 }
 
+/// What TLC prints where an action leaves a variable with no value in the
+/// successor state it writes, before the variables it names.
+pub const UNSPECIFIED: &str = "Successor state is not completely specified";
+
+/// The variables TLC names unassigned where an action leaves a successor
+/// state with no value for them ("Successor state is not completely
+/// specified by action ... The following variables are not assigned: a, b."),
+/// in its order; None where it names no such state.
+pub fn unassigned_variables(output: &str) -> Option<Vec<String>> {
+    let at = output.find(UNSPECIFIED)?;
+    let (_, after) = output[at..].split_once("not assigned:")?;
+    let line = after.lines().next().unwrap_or_default();
+    Some(
+        line.trim()
+            .trim_end_matches('.')
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
 /// The most lines of one block TLC opens with `Error:` that a report shows.
 const ERROR_BLOCK_LINES: usize = 60;
 
@@ -1290,5 +1313,30 @@ Finished in 00s at (2026-12-05 02:30:00)";
             vec!["Other", "Safe"]
         );
         assert!(violated_invariants("Invariant Safe holds").is_empty());
+    }
+
+    /// Turns red if a variable TLC names unassigned is not read, or one is
+    /// read where TLC names no successor state it could not complete.
+    #[test]
+    fn the_unassigned_variables_are_read_in_order() {
+        assert_eq!(
+            unassigned_variables(
+                "Error: Successor state is not completely specified by action Tx of the \
+                 next-state relation. The following variable is not assigned: state.\n\
+                 Error: The behavior up to this point is:"
+            ),
+            Some(vec!["state".to_string()])
+        );
+        assert_eq!(
+            unassigned_variables(
+                "Error: Successor state is not completely specified by the next-state action. \
+                 The following variables are not assigned: state, world.\n"
+            ),
+            Some(vec!["state".to_string(), "world".to_string()])
+        );
+        assert_eq!(
+            unassigned_variables("Model checking completed. No error has been found."),
+            None
+        );
     }
 }

@@ -23,8 +23,12 @@
 //!   refused: by the rule, by a harness that fails, or by a cover not
 //!   satisfied; and a mutant of a pure seam's Rust body the rule admits is
 //!   refused by Verus too, so each of the two proofs is shown able to fail. A
-//!   mutant whose text is not in the file once, or that does not build, shows
-//!   nothing, and is refused as a declaration.
+//!   mutant made `in` the seam's document changes the contracts the harness
+//!   is written from and leaves the body as the tree holds it: a world call's
+//!   frame that lists a field the tree's does not, refused by the proof of a
+//!   body that relies on the frame. A mutant whose text is not in its file
+//!   once, made in another file than the body or its seam, or that does not
+//!   build, shows nothing, and is refused as a declaration.
 //!
 //! Each lane's checkers are one [`Prover`]: Kani, and Verus beside it for a
 //! pure seam, of a Rust body; CBMC of a C11 one. The judge reads every verdict
@@ -77,6 +81,7 @@
 //! statechart imports of which the manifest declares no implementation. A
 //! premise is reported, not refused.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -138,6 +143,9 @@ const NAMING_KEYS: &[&str] = &[
 /// The keys a list line is written of, which hold no space.
 const LISTED_KEYS: &[&str] = &["seam", "crate", "type", "file", "prefix"];
 const MUTANT_KEYS: &[&str] = &["breaks", "from", "to"];
+/// What a mutant may name besides: the seam's document, where the change is
+/// made in the contracts the harness is written from rather than in the body.
+const OPTIONAL_MUTANT_KEYS: &[&str] = &["in"];
 
 /// The lane of Rust bodies, proved by Kani.
 pub const RUST: &str = "rust";
@@ -256,12 +264,19 @@ impl Implementation {
     }
 }
 
-/// One change of a body that the judge must refuse.
+/// One change of a body, or of the contracts of its seam, that the judge must
+/// refuse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mutant {
     pub breaks: String,
     pub from: String,
     pub to: String,
+    /// The seam's document, from the work tree's root, where the change is
+    /// made in it (a mutant `in` the seam): the harness is then written from
+    /// the changed contracts over the body as the tree holds it, as a world
+    /// that changes a field its call's frame does not list is (docs/adr/0170,
+    /// the amendment that states the frame, item 6). None for the body's file.
+    pub within: Option<String>,
 }
 
 /// How to judge a manifest's implementations.
@@ -536,13 +551,17 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
             ));
         }
         let mut seam_held = false;
+        let mut seam_text = None;
         if !seam.is_empty() {
             match std::fs::read_to_string(root.join(&seam)) {
                 Err(_) => problems.push(format!("{name}: {seam}: no such file")),
                 Ok(text) if !SEAM_KIND.is_match(&text) => problems.push(format!(
                     "{name}: {seam} is no seam document (sce:kind=\"seam\")"
                 )),
-                Ok(_) => seam_held = true,
+                Ok(text) => {
+                    seam_held = true;
+                    seam_text = Some(text);
+                }
             }
         }
         let declaration = Declaration {
@@ -582,9 +601,13 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
                 .map(|o| o.keys().cloned().collect())
                 .unwrap_or_default();
             keys.sort();
-            let whole = keys.len() == MUTANT_KEYS.len()
-                && MUTANT_KEYS.iter().all(|key| {
-                    keys.iter().any(|k| k == key) && mutant.get(*key).is_some_and(Value::is_string)
+            let whole = MUTANT_KEYS
+                .iter()
+                .chain(OPTIONAL_MUTANT_KEYS)
+                .all(|key| mutant.get(*key).is_none_or(Value::is_string))
+                && MUTANT_KEYS.iter().all(|key| mutant.get(*key).is_some())
+                && keys.iter().all(|k| {
+                    MUTANT_KEYS.contains(&k.as_str()) || OPTIONAL_MUTANT_KEYS.contains(&k.as_str())
                 });
             if !whole {
                 problems.push(format!("{name}: a mutant has the keys {keys:?}"));
@@ -595,7 +618,19 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
             if breaks.is_empty() {
                 problems.push(format!("{name}: a mutant does not say what it breaks"));
             }
-            if let Some(text) = &body {
+            // A mutant `in` the seam changes the document the body is held to,
+            // and no other file.
+            let changed = match mutant.get("in").and_then(Value::as_str) {
+                None => body.as_deref(),
+                Some(within) if within == seam => seam_text.as_deref(),
+                Some(within) => {
+                    problems.push(format!(
+                        "{name}: mutant \"{breaks}\": is made in {within}, which is not the seam {seam} the body is held to"
+                    ));
+                    continue;
+                }
+            };
+            if let Some(text) = changed {
                 let times = text.matches(from.as_str()).count();
                 if from.is_empty() || times != 1 {
                     problems.push(format!(
@@ -803,6 +838,7 @@ fn implementations_of(manifest: &Manifest) -> Vec<Implementation> {
                     breaks: m["breaks"].as_str().unwrap_or("").to_string(),
                     from: m["from"].as_str().unwrap_or("").to_string(),
                     to: m["to"].as_str().unwrap_or("").to_string(),
+                    within: m.get("in").and_then(Value::as_str).map(str::to_string),
                 })
                 .collect(),
         })
@@ -1353,9 +1389,11 @@ trait Prover {
     fn unbuilt(&self) -> &'static str;
     /// What a run that built nothing says of it.
     fn unproved(&self) -> &'static str;
-    /// Write `text` as the body and read it against the rule; with what the
-    /// tools said.
-    fn read(&self, text: &str) -> Result<(Read, String), FormalError>;
+    /// Write `text` as the body and read it against the rule, its harness
+    /// written from `seam`, a text of the seam's document, where one is given
+    /// (a mutant `in` the seam), and from the document the tree holds
+    /// otherwise; with what the tools said.
+    fn read(&self, text: &str, seam: Option<&str>) -> Result<(Read, String), FormalError>;
     /// Run the harness last written, and read what the checker printed: None
     /// where nothing was built; with the whole of it.
     fn prove(&self) -> Result<(Option<kani::Reading>, String), FormalError>;
@@ -1377,11 +1415,14 @@ trait Prover {
     ) -> Result<(), FormalError> {
         Ok(())
     }
-    /// What that second checker makes of `text`, the `run`th mutant of the
-    /// body, which the rule admits; None where no second checker judges it.
+    /// What that second checker makes of `text`, the body of the `run`th
+    /// mutant, which the rule admits, under `seam`, the text of the seam's
+    /// document where the mutant changes it; None where no second checker
+    /// judges it.
     fn mutant_specified(
         &self,
         _text: &str,
+        _seam: Option<&str>,
         _run: usize,
     ) -> Result<Option<MutantSpecified>, FormalError> {
         Ok(None)
@@ -1477,9 +1518,10 @@ impl RustProver<'_> {
     }
 
     /// The Verus specification of `text`, a text of the body's file, as the
-    /// generator writes it of the seam (the amendment in order step 7); or
-    /// why none is written.
-    fn specification(&self, text: &str) -> Result<String, Unwritten> {
+    /// generator writes it of the seam (the amendment in order step 7), the
+    /// seam's document read as `seam` where it is given; or why none is
+    /// written.
+    fn specification(&self, text: &str, seam: Option<&str>) -> Result<String, Unwritten> {
         let implementation = self.implementation;
         let module = module_path(self.krate, &implementation.file).unwrap_or_default();
         let body = seam_rule::Body {
@@ -1493,8 +1535,9 @@ impl RustProver<'_> {
             body: self.ty.to_string(),
             operations,
         };
-        match crate::seam_verus_file(
+        match crate::seam_verus_file_as(
             &self.root.join(&implementation.seam),
+            seam,
             &[],
             &crate::ForgeCompileOptions::default(),
             &target,
@@ -1571,8 +1614,9 @@ impl Prover for RustProver<'_> {
     }
 
     /// Write `text` as the body's file, expand the crate and read the body
-    /// against the rule; where it admits the body, write its harness.
-    fn read(&self, text: &str) -> Result<(Read, String), FormalError> {
+    /// against the rule; where it admits the body, write its harness from
+    /// `seam` where it is given, and from the seam's document otherwise.
+    fn read(&self, text: &str, seam: Option<&str>) -> Result<(Read, String), FormalError> {
         let staged = &self.staged;
         let implementation = self.implementation;
         let reading = &self.reading;
@@ -1604,8 +1648,9 @@ impl Prover for RustProver<'_> {
             fields: admitted.fields,
             body_loop_bound: admitted.loop_bound,
         };
-        let harness = match crate::seam_harness_file(
+        let harness = match crate::seam_harness_file_as(
             &self.root.join(&implementation.seam),
+            seam,
             &[],
             &crate::ForgeCompileOptions::default(),
             &target,
@@ -1665,7 +1710,7 @@ impl Prover for RustProver<'_> {
         }
         let label = self.implementation.label();
         let verus = self.verus()?;
-        let specification = match self.specification(source) {
+        let specification = match self.specification(source, None) {
             Ok(specification) => specification,
             Err(Unwritten::Body(refusals)) => {
                 (report.out)(&format!(
@@ -1745,12 +1790,13 @@ impl Prover for RustProver<'_> {
     fn mutant_specified(
         &self,
         text: &str,
+        seam: Option<&str>,
         run: usize,
     ) -> Result<Option<MutantSpecified>, FormalError> {
         if !self.reading.pure {
             return Ok(None);
         }
-        let specification = match self.specification(text) {
+        let specification = match self.specification(text, seam) {
             Ok(specification) => specification,
             Err(Unwritten::Body(refusals)) => {
                 return Ok(Some(MutantSpecified::Refused(format!(
@@ -1792,9 +1838,11 @@ struct C11Prover<'a> {
     dir: WorkDir,
     /// The copy of the body's file.
     body: PathBuf,
-    /// The harness, written once for every text of the body, or why it could
-    /// not be.
+    /// The harness of the seam's document as the tree holds it, or why it
+    /// could not be written.
     harness: Result<C11Harness, String>,
+    /// The harness the last read wrote, which a proof runs.
+    written: RefCell<Option<C11Harness>>,
     harness_file: PathBuf,
     /// The goto program of the properties, and that of the covers.
     properties: PathBuf,
@@ -1878,14 +1926,35 @@ impl Prover for C11Prover<'_> {
         "the body with its harness does not compile"
     }
 
-    /// Write `text` as the copy of the body, compile it with its harness, and
-    /// read the goto program against the rule; where it admits the body,
+    /// Write `text` as the copy of the body and its harness, from `seam`
+    /// where it is given and from the seam's document otherwise, compile them,
+    /// and read the goto program against the rule; where it admits the body,
     /// compile the program of the covers too.
-    fn read(&self, text: &str) -> Result<(Read, String), FormalError> {
-        let harness = match &self.harness {
-            Ok(harness) => harness,
-            Err(why) => return Ok((Read::Admitted(Err(why.clone())), String::new())),
+    fn read(&self, text: &str, seam: Option<&str>) -> Result<(Read, String), FormalError> {
+        let harness = match seam {
+            None => self.harness.clone(),
+            Some(seam) => match crate::seam_c11_harness_file_as(
+                &self.root.join(&self.implementation.seam),
+                Some(seam),
+                &[],
+                &crate::ForgeCompileOptions::default(),
+                &C11HarnessTarget {
+                    interface: self.root.join(&self.implementation.interface),
+                    body: self.body.clone(),
+                },
+            ) {
+                Ok(Some(harness)) => Ok(harness),
+                Ok(None) => Err(format!("{} is no seam", self.implementation.seam)),
+                Err(err) => Err(err.to_string()),
+            },
         };
+        *self.written.borrow_mut() = None;
+        let harness = match harness {
+            Ok(harness) => harness,
+            Err(why) => return Ok((Read::Admitted(Err(why)), String::new())),
+        };
+        std::fs::write(&self.harness_file, &harness.text)
+            .map_err(|e| unwritten(&self.harness_file, e))?;
         std::fs::write(&self.body, text).map_err(|e| unwritten(&self.body, e))?;
         let sources = self.sources();
         let include = self.include();
@@ -1931,11 +2000,14 @@ impl Prover for C11Prover<'_> {
         if !covered.built {
             return Ok((Read::Unbuilt(covered.messages.clone()), covered.messages));
         }
-        Ok((Read::Admitted(Ok(harness.text.clone())), compiled.messages))
+        let harness_text = harness.text.clone();
+        *self.written.borrow_mut() = Some(harness);
+        Ok((Read::Admitted(Ok(harness_text)), compiled.messages))
     }
 
     fn prove(&self) -> Result<(Option<kani::Reading>, String), FormalError> {
-        let Ok(harness) = &self.harness else {
+        let written = self.written.borrow();
+        let Some(harness) = written.as_ref() else {
             return Ok((None, String::new()));
         };
         let mut reading = kani::Reading::default();
@@ -2186,10 +2258,6 @@ impl Judge<'_> {
                     Ok(None) => Err(format!("{} is no seam", implementation.seam)),
                     Err(err) => Err(err.to_string()),
                 };
-                if let Ok(harness) = &harness {
-                    std::fs::write(&harness_file, &harness.text)
-                        .map_err(|e| unwritten(&harness_file, e))?;
-                }
                 let harnesses: Vec<(String, String)> = harness
                     .as_ref()
                     .map(|harness| {
@@ -2215,6 +2283,7 @@ impl Judge<'_> {
                     dir,
                     body,
                     harness,
+                    written: RefCell::new(None),
                     harness_file,
                     harnesses,
                 };
@@ -2238,7 +2307,7 @@ impl Judge<'_> {
         let harnesses = prover.harnesses();
 
         outcome.runs += 1;
-        let (read, messages) = prover.read(source)?;
+        let (read, messages) = prover.read(source, None)?;
         let harness = match read {
             Read::Unbuilt(messages) => {
                 let kept = self.keep(implementation, 0, &messages)?;
@@ -2344,8 +2413,32 @@ impl Judge<'_> {
             outcome.runs += 1;
             let run = n + 1;
             let what = format!("{label}: refused: {}", mutant.breaks);
-            let text = source.replacen(&mutant.from, &mutant.to, 1);
-            let (read, messages) = prover.read(&text)?;
+            // A mutant made `in` the seam's document changes the frame the
+            // body is proved against, and leaves the body as the tree holds it.
+            let (text, seam) = match &mutant.within {
+                None => (source.replacen(&mutant.from, &mutant.to, 1), None),
+                Some(_) => {
+                    let path = self.root.join(&implementation.seam);
+                    match std::fs::read_to_string(&path) {
+                        Ok(held) => (
+                            source.to_string(),
+                            Some(held.replacen(&mutant.from, &mutant.to, 1)),
+                        ),
+                        Err(e) => {
+                            outcome.refuse(
+                                report,
+                                format!(
+                                    "{label}: mutant \"{}\": cannot read {}: {e}",
+                                    mutant.breaks,
+                                    path.display()
+                                ),
+                            );
+                            continue;
+                        }
+                    }
+                }
+            };
+            let (read, messages) = prover.read(&text, seam.as_deref())?;
             let unbuilt = |kept: PathBuf| {
                 format!(
                     "{label}: mutant \"{}\": does not build, so it shows nothing (the whole output: {})",
@@ -2395,7 +2488,7 @@ impl Judge<'_> {
             // too, where it has one: Verus, of a pure seam's Rust body (the
             // amendment in order step 7).
             let specified = if admitted {
-                prover.mutant_specified(&text, run)?
+                prover.mutant_specified(&text, seam.as_deref(), run)?
             } else {
                 None
             };
@@ -2975,6 +3068,22 @@ mod tests {
             validator.validate(&limited).is_ok(),
             "the schema admits a manifest that names limits"
         );
+        let mut framed = example();
+        framed["implementations"][0]["mutants"][0] = json!({
+            "breaks": "the seam is renamed",
+            "in": "seams/link_tx.scxml",
+            "from": "name=\"link_tx\"",
+            "to": "name=\"link_rx\""
+        });
+        assert_eq!(
+            fixture.declared(&framed),
+            Vec::<String>::new(),
+            "the declaration admits a mutant made in the seam"
+        );
+        assert!(
+            validator.validate(&framed).is_ok(),
+            "the schema admits a mutant made in the seam"
+        );
     }
 
     /// Turns red if the schema accepts a manifest the judge refuses: each
@@ -2988,7 +3097,7 @@ mod tests {
             validator.validate(&whole).is_ok(),
             "the control manifest must be valid, or a refusal below shows nothing"
         );
-        let cases: [Mutation; 18] = [
+        let cases: [Mutation; 20] = [
             ("statecharts that are no list", |v| {
                 v["statecharts"] = json!("charts/acting.scxml")
             }),
@@ -3013,6 +3122,12 @@ mod tests {
             }),
             ("a mutant that does not say what it breaks", |v| {
                 v["implementations"][0]["mutants"][0]["breaks"] = json!("")
+            }),
+            ("a mutant made in no file", |v| {
+                v["implementations"][0]["mutants"][0]["in"] = json!("")
+            }),
+            ("a mutant made in a number", |v| {
+                v["implementations"][0]["mutants"][0]["in"] = json!(3)
             }),
             ("an interface of one segment", |v| {
                 v["implementations"][0]["interface"] = json!("link_tx")
@@ -3178,6 +3293,85 @@ mod tests {
                 "{NAME}: bodies/src/link_tx_bodies.rs is declared twice of it"
             )]
         );
+    }
+
+    /// Turns red if a mutant `in` the seam is read in another file than the
+    /// seam's document, or one made in another file than the body or its seam
+    /// is let through: a frame changed in the seam is what shows that a world
+    /// generated to change a field its call does not list is refused.
+    #[test]
+    fn a_mutant_in_the_seam_is_found_in_the_seam_s_document() {
+        let fixture = Fixture::new();
+        let declared = |mutant: Value| {
+            let mut manifest = example();
+            manifest["implementations"][0]["mutants"] = json!([mutant]);
+            fixture.declared(&manifest)
+        };
+        assert_eq!(
+            declared(json!({
+                "breaks": "the seam is renamed",
+                "in": "seams/link_tx.scxml",
+                "from": "name=\"link_tx\"",
+                "to": "name=\"link_rx\""
+            })),
+            Vec::<String>::new(),
+            "a mutant whose text is once in the seam's document is admitted"
+        );
+        assert_eq!(
+            declared(json!({
+                "breaks": "the frame is sent, not the copy",
+                "in": "seams/link_tx.scxml",
+                "from": "staged.as_slice()",
+                "to": "frame.as_slice()"
+            })),
+            [format!(
+                "{NAME}: mutant \"the frame is sent, not the copy\": its text is there 0 times"
+            )],
+            "a mutant in the seam is looked for in the seam's document, not in the body"
+        );
+        assert_eq!(
+            declared(json!({
+                "breaks": "the frame is sent, not the copy",
+                "in": "bodies/src/link_tx_bodies.rs",
+                "from": "staged.as_slice()",
+                "to": "frame.as_slice()"
+            })),
+            [format!(
+                "{NAME}: mutant \"the frame is sent, not the copy\": is made in \
+                 bodies/src/link_tx_bodies.rs, which is not the seam seams/link_tx.scxml the body \
+                 is held to"
+            )]
+        );
+        assert_eq!(
+            declared(json!({
+                "breaks": "the seam is renamed",
+                "in": 3,
+                "from": "name=\"link_tx\"",
+                "to": "name=\"link_rx\""
+            })),
+            [format!(
+                "{NAME}: a mutant has the keys [\"breaks\", \"from\", \"in\", \"to\"]"
+            )]
+        );
+        let manifest = parse(
+            &json!({"v": 1, "implementations": [{
+                "seam": "seams/link_tx.scxml",
+                "lane": "rust",
+                "crate": "bodies",
+                "type": "CopyingLinkTx",
+                "file": "bodies/src/link_tx_bodies.rs",
+                "interface": "crate::generated::link_tx",
+                "mutants": [
+                    {"breaks": "a", "from": "b", "to": "c"},
+                    {"breaks": "d", "in": "seams/link_tx.scxml", "from": "e", "to": "f"}
+                ]
+            }]})
+            .to_string(),
+        )
+        .expect("a manifest");
+        let mutants = &implementations_of(&manifest)[0].mutants;
+        assert_eq!(mutants[0].within, None);
+        assert_eq!(mutants[1].within.as_deref(), Some("seams/link_tx.scxml"));
     }
 
     /// Turns red if a premise no seam covers goes unlisted, or one a seam

@@ -878,7 +878,7 @@ badge's two entries:
 | `sources` | `c11`, optional | the other C files compiled with the body, whose functions the rule reads as the body's |
 | `include` | `c11`, optional | the directories its headers are searched in beside its own (`link_tx`'s C11 body names two) |
 | `limits` | both, optional | the numbers its deployment gives each named bound |
-| `mutants` | both | the changes of the body the judge must refuse, each `breaks`, `from`, `to` |
+| `mutants` | both | the changes the judge must refuse, each `breaks`, `from`, `to`, and `in` where it is made in the seam |
 
 A key the judge does not know, or a key of the other lane, is refused. The interface must be the seam generated at the
 implementation's `limits`: its `source-hash` is compared with the one `generate` heads the unit with, and another is the
@@ -891,6 +891,10 @@ refused by Kani and by Verus both. `from` must occur in the body's file exactly 
 mutant that shows nothing is refused as a declaration (D6; "Amended in order step 3", item 9; "Amended in order step 7",
 item 7). Write one for each promise of the contract a body could break, and one for the condition where a body could
 be tempted to decide on its own state, as `link_lend`'s last mutant does.
+
+A mutant may name `in`, the seam's document as the implementation's `seam` names it: its `from` must then occur in
+that document exactly once, and the harness is written from the changed document over the body as the tree holds it.
+Any other file is refused as a declaration.
 
 ### 6.2 The tools
 

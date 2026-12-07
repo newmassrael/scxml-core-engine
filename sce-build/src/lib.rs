@@ -3707,9 +3707,37 @@ fn read_seam<R>(
     language: generator::Language,
     read: impl FnOnce(&SeamRead<'_>) -> Result<R, forge::error::Located<forge::error::ForgeError>>,
 ) -> Result<Option<R>, forge::error::Located<forge::error::ForgeError>> {
+    read_seam_as(path, None, include_dirs, options, language, read)
+}
+
+/// [`read_seam`] of the document at `path` read as `text` where one is
+/// given, in place of what the file holds, its imports read beside `path` as
+/// the file's are: how `sce-codegen formal seams` reads a change of a seam's
+/// document that the judge must refuse (a mutant `in` the seam,
+/// `docs/formal/seams.json`).
+#[cfg(not(target_arch = "wasm32"))]
+fn read_seam_as<R>(
+    path: &Path,
+    text: Option<&str>,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+    language: generator::Language,
+    read: impl FnOnce(&SeamRead<'_>) -> Result<R, forge::error::Located<forge::error::ForgeError>>,
+) -> Result<Option<R>, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
 
-    let loaded = load_forge_source(path, include_dirs)?;
+    let loaded = match text {
+        None => load_forge_source(path, include_dirs)?,
+        Some(text) => {
+            let label = path.to_string_lossy().into_owned();
+            let (expanded, map, deps) =
+                parser::expand_preprocessors(text, &label, path.parent(), include_dirs)?;
+            LoadedForgeSource {
+                positions: model::AuthoredPositions::new(label, expanded, map),
+                deps,
+            }
+        }
+    };
     let path_text = path.to_string_lossy();
     let label = DocumentLabel::for_input_path(&path_text);
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
@@ -3887,10 +3915,25 @@ pub fn seam_c11_harness_file(
     options: &ForgeCompileOptions,
     target: &forge::generator::C11HarnessTarget,
 ) -> Result<Option<forge::generator::C11Harness>, forge::error::Located<forge::error::ForgeError>> {
+    seam_c11_harness_file_as(path, None, include_dirs, options, target)
+}
+
+/// [`seam_c11_harness_file`] of the document at `path` read as `text` where
+/// one is given, in place of what the file holds, as
+/// [`seam_harness_file_as`] writes the Kani harness.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_c11_harness_file_as(
+    path: &Path,
+    text: Option<&str>,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+    target: &forge::generator::C11HarnessTarget,
+) -> Result<Option<forge::generator::C11Harness>, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
 
-    read_seam(
+    read_seam_as(
         path,
+        text,
         include_dirs,
         options,
         generator::Language::C11,
@@ -3978,10 +4021,26 @@ pub fn seam_harness_file(
     options: &ForgeCompileOptions,
     target: &forge::generator::HarnessTarget,
 ) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
+    seam_harness_file_as(path, None, include_dirs, options, target)
+}
+
+/// [`seam_harness_file`] of the document at `path` read as `text` where one
+/// is given, in place of what the file holds: the harness of a body as the
+/// tree holds it under a change of its seam's contracts, which the judge must
+/// refuse (a mutant `in` the seam, `docs/formal/seams.json`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_harness_file_as(
+    path: &Path,
+    text: Option<&str>,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+    target: &forge::generator::HarnessTarget,
+) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
 
-    read_seam(
+    read_seam_as(
         path,
+        text,
         include_dirs,
         options,
         generator::Language::Rust,
@@ -4069,10 +4128,25 @@ pub fn seam_verus_file(
     options: &ForgeCompileOptions,
     target: &forge::generator::VerusTarget,
 ) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
+    seam_verus_file_as(path, None, include_dirs, options, target)
+}
+
+/// [`seam_verus_file`] of the document at `path` read as `text` where one
+/// is given, in place of what the file holds, as [`seam_harness_file_as`]
+/// writes the Kani harness.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_verus_file_as(
+    path: &Path,
+    text: Option<&str>,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+    target: &forge::generator::VerusTarget,
+) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
 
-    read_seam(
+    read_seam_as(
         path,
+        text,
         include_dirs,
         options,
         generator::Language::Rust,
