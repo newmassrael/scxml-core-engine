@@ -6785,6 +6785,19 @@ pub enum ValidationError {
         observed: String,
         detail: String,
     },
+
+    /// An event a row of a link the statechart imports raises that an
+    /// imported event schema types too (docs/adr/0111, D1): the row's event
+    /// carries the record view of the value its row decodes, and one event of
+    /// a machine is of one type. `construct` is the link's import as written,
+    /// `event` the event, and `detail` the two records. Wire code:
+    /// `validation/link-row-typed-twice`.
+    #[error("{construct}: the event {event} is typed twice: {detail}; one event is of one type (docs/adr/0111, D1)")]
+    LinkRowTypedTwice {
+        construct: String,
+        event: String,
+        detail: String,
+    },
 }
 
 /// [`ValidationError::ReservedCodeIdentifier`]'s message. Names the spelling

@@ -4611,6 +4611,9 @@ pub enum DiagnosticCode {
     /// See [`ValidationError::LinkDialInvoke`].
     #[serde(rename = "validation/link-dial-invoke")]
     ValidationLinkDialInvoke,
+    /// See [`ValidationError::LinkRowTypedTwice`].
+    #[serde(rename = "validation/link-row-typed-twice")]
+    ValidationLinkRowTypedTwice,
 }
 
 /// Canonical enumeration of every `DiagnosticCode` variant.
@@ -5468,6 +5471,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationHostHandleType,
         // ── docs/adr/0111, D1: a dial a machine asks for ──
         ValidationLinkDialInvoke,
+        // ── docs/adr/0111, D1: the rows of a link a machine imports ──
+        ValidationLinkRowTypedTwice,
     ]
 };
 
@@ -5742,7 +5747,7 @@ impl DiagnosticCode {
             | ValidationMigrationShapeUnreadable
             | ValidationMigrationChainBroken => Some("ADR 0109 D11"),
             ValidationHostHandleScope | ValidationHostHandleType => Some("ADR 0111 D3"),
-            ValidationLinkDialInvoke => Some("ADR 0111 D1"),
+            ValidationLinkDialInvoke | ValidationLinkRowTypedTwice => Some("ADR 0111 D1"),
             ValidationMapInWirePosition => Some("ADR 0108 D7"),
 
             // ── A value the deployment supplies (docs/adr/0109, D12) ──
@@ -7395,7 +7400,8 @@ impl DiagnosticCode {
             | ValidationMigrationChainBroken
             | ValidationHostHandleScope
             | ValidationHostHandleType
-            | ValidationLinkDialInvoke => DerivationClass::ProductOnly,
+            | ValidationLinkDialInvoke
+            | ValidationLinkRowTypedTwice => DerivationClass::ProductOnly,
         }
     }
 
@@ -8235,6 +8241,7 @@ impl DiagnosticCode {
             ValidationHostHandleScope => "validation/host-handle-scope",
             ValidationHostHandleType => "validation/host-handle-type",
             ValidationLinkDialInvoke => "validation/link-dial-invoke",
+            ValidationLinkRowTypedTwice => "validation/link-row-typed-twice",
         }
     }
 }
@@ -13954,6 +13961,18 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(observed.clone()),
             fix: None,
             key_fragments: vec![construct.clone(), observed.clone()],
+        },
+        // Which of the two types the event keeps is the author's to choose: the
+        // link's row or the imported schema, so no candidate stands as a fix.
+        ValidationError::LinkRowTypedTwice {
+            construct, event, ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationLinkRowTypedTwice,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(event.clone()),
+            fix: None,
+            key_fragments: vec![construct.clone(), event.clone()],
         },
     }
 }
@@ -22179,6 +22198,18 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:f220d05c6cd0e5f4","code":"validation/link-dial-invoke","stage":"validation","spec":"ADR 0111 D1","message":"<invoke type=\"sce:link-dial\" id=\"dial\">: sce:link names a link this document imports, and 'tcp_lnk' names none; it imports tcp_link; a dial is judged where it is written (docs/adr/0111, D1)","actual":"tcp_lnk"}"#,
             ),
+            (
+                "validation/link-row-typed-twice",
+                ValidationError::LinkRowTypedTwice {
+                    construct: "<sce:import kind=\"link\" as=\"session\">".into(),
+                    event: "session.greeting".into(),
+                    detail: "a row of the link 'link_events_session' raises it with the record \
+                             view of its value, and the imported schema greeting types it too"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:01b41c95618ada24","code":"validation/link-row-typed-twice","stage":"validation","spec":"ADR 0111 D1","message":"<sce:import kind=\"link\" as=\"session\">: the event session.greeting is typed twice: a row of the link 'link_events_session' raises it with the record view of its value, and the imported schema greeting types it too; one event is of one type (docs/adr/0111, D1)","actual":"session.greeting"}"#,
+            ),
         ]
     }
 
@@ -25231,6 +25262,9 @@ mod tests {
             // docs/adr/0111, D1: which link a dial names, and how it is
             // written, are the author's to choose.
             | ValidationLinkDialInvoke
+            // docs/adr/0111, D1: which type an event typed twice keeps is the
+            // author's to choose.
+            | ValidationLinkRowTypedTwice
             | AlgorithmUndeclaredIntegerFailure
             | AlgorithmRequireWithoutMayFail
             | AlgorithmInoutOnMayFail
@@ -27009,6 +27043,7 @@ mod tests {
                 | ValidationHostHandleScope
                 | ValidationHostHandleType
                 | ValidationLinkDialInvoke
+                | ValidationLinkRowTypedTwice
                 | ViewResultKeyNotUnique
                 | ViewBoundWithoutOrder
                 | ViewCycle
@@ -27046,9 +27081,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            676,
+            677,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 676 distinct variants to match the DiagnosticCode \
+             expected 677 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -28356,6 +28391,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // document is parsed, as `validation/host-handle-type` is; no
             // scenario raises one yet.
             ValidationLinkDialInvoke => Registered(NoAnchor::NotYetMeasured),
+            // docs/adr/0111, D1: raised at the link's `<sce:import>` while the
+            // document's imports resolve, as `validation/link-dial-invoke` is
+            // on its `<invoke>`; no scenario raises one yet.
+            ValidationLinkRowTypedTwice => Registered(NoAnchor::NotYetMeasured),
 
             // ── Registered(CoordinateNotThreaded, RaisedBeforeAnyResolvingStage) ──
             // Measured, and each here for its OWN reason.

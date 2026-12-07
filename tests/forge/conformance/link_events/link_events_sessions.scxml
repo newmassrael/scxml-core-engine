@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that imports a link whose rows carry values of their own
+  (docs/adr/0111, D1): link_events_session.scxml, as `session`. Each row's
+  event carries the record view of its value, with the handle of the instance
+  it came from as `link` and, where the row decodes a value behind the
+  framer's, the framer's view as `header`:
+
+    * session.greeting carries a greeting: the peer's id, and its version
+      where the greeting is a wide one, which may be absent; the handle is
+      kept in `peer`;
+    * session.item carries one entry of a frame's list of items, its sequence
+      number;
+    * session.frame carries the framer's own value: a message id and a length.
+
+  The machine counts what it hears and keeps the last of each value.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_sessions" initial="listening">
+  <sce:import kind="link" src="link_events_session.scxml" as="session"/>
+  <datamodel>
+    <data id="peer" sce:type="link:session"/>
+    <data id="greetings" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="greeter" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="wide" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="version" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="items" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="last_seq" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="frames" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="last_msg" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="listening">
+    <!-- A transition's _event.data is the record of the one event it is on:
+         a greeting's version is read where it is present. -->
+    <transition event="session.greeting" cond="_event.data.version !== null">
+      <assign location="peer" expr="_event.data.link"/>
+      <assign location="greetings" expr="greetings + 1"/>
+      <assign location="greeter" expr="_event.data.peer"/>
+      <assign location="wide" expr="wide + 1"/>
+      <assign location="version" expr="_event.data.version.value"/>
+    </transition>
+    <transition event="session.greeting">
+      <assign location="peer" expr="_event.data.link"/>
+      <assign location="greetings" expr="greetings + 1"/>
+      <assign location="greeter" expr="_event.data.peer"/>
+    </transition>
+    <transition event="session.item" cond="_event.data.header.msg_id === 3">
+      <assign location="items" expr="items + 1"/>
+      <assign location="last_seq" expr="_event.data.seq"/>
+    </transition>
+    <transition event="session.frame">
+      <assign location="frames" expr="frames + 1"/>
+      <assign location="last_msg" expr="_event.data.msg_id"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

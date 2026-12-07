@@ -3919,6 +3919,12 @@ pub struct LinkKind {
     /// it declares one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<String>,
+    /// The events the link's `<sce:inbound>` rows raise, in the order the rows
+    /// first name them, each bound to the record its data is
+    /// (`crate::forge::link_rows::type_rows`). Read where the imports resolve,
+    /// so not part of the IR.
+    #[serde(skip)]
+    pub rows: Vec<String>,
     /// The line of the `<sce:import>` that imports it, where a refusal of the
     /// kind is placed. Not part of the IR.
     #[serde(skip)]
@@ -6601,15 +6607,27 @@ impl SCXMLModel {
             .and_then(|(_, dial)| self.link_kind(&dial.link))
     }
 
+    /// The position in [`Self::link_kinds`] of the kind whose handle `event`
+    /// carries in its data as `link`: a kind whose handle event it is
+    /// ([`Self::link_opened_by`]), or one of whose rows raises it
+    /// (docs/adr/0111, D1).
+    pub fn link_carried_by(&self, event: &str) -> Option<usize> {
+        self.link_opened_by(event).or_else(|| {
+            self.link_kinds
+                .iter()
+                .position(|kind| kind.rows.iter().any(|row| row == event))
+        })
+    }
+
     /// Whether `event` is one the link table posts and no other producer may:
-    /// a dial's completion or failure, or a kind's `opened` or `closed`
-    /// (docs/adr/0111, D1). None has a typed inject seam.
+    /// a dial's completion or failure, a kind's `opened` or `closed`, or the
+    /// event of a row of a kind, which carries the handle of the instance it
+    /// came from (docs/adr/0111, D1). None has a typed inject seam.
     pub fn is_link_table_event(&self, event: &str) -> bool {
-        if self
-            .link_kinds
-            .iter()
-            .any(|kind| kind.table_events().any(|posted| posted == event))
-        {
+        if self.link_kinds.iter().any(|kind| {
+            kind.table_events().any(|posted| posted == event)
+                || kind.rows.iter().any(|row| row == event)
+        }) {
             return true;
         }
         self.link_dials().any(|(info, _)| {

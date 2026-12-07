@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! A statechart that imports a link whose rows carry values of their own
+//! (docs/adr/0111, D1, as amended 2026-12-07): each row's event is an event of
+//! the machine whose data is the record view of the value its row carries,
+//! with the handle of the instance it came from as `link` and, where the
+//! value is decoded behind the framer's, the framer's view as `header`.
+//!
+//! The committed document is
+//! `tests/forge/conformance/link_events/link_events_sessions.scxml`, read with
+//! its imports. Each refusal is a document of its own, written beside copies
+//! of the link and the codecs it imports, so the refusal is the one rule it
+//! breaks.
+
+use std::path::{Path, PathBuf};
+
+use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
+use sce_build::forge::link_rows::{row_alias, view_alias, HEADER_FIELD, LINK_FIELD};
+use sce_build::forge::model::SceType;
+use sce_build::forge::value_type::ValueType;
+use sce_build::model::{SCXMLModel, SLOT_INDEX_SRC};
+use sce_build::parser::SCXMLParser;
+use sce_build::scxml_semantic::ScxmlSemanticError;
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .join("tests/forge/conformance/link_events")
+}
+
+/// The committed document, parsed from its file so its imports resolve.
+fn sessions() -> SCXMLModel {
+    let path = fixtures().join("link_events_sessions.scxml");
+    SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error))
+}
+
+/// The link the committed document imports, the dialed link, and the codecs
+/// they read.
+const LINKS: &[&str] = &[
+    "link_events_session.scxml",
+    "link_events_dialed.scxml",
+    "link_events_frame.scxml",
+    "link_events_greeting.scxml",
+    "link_events_batch.scxml",
+    "link_events_item.scxml",
+];
+
+/// The committed link the document imports as `session`.
+fn session_link() -> String {
+    std::fs::read_to_string(fixtures().join("link_events_session.scxml")).expect("read the link")
+}
+
+/// A `sce-static` document importing the link of the file `link` as
+/// `session`, with `peer` a handle of it, whose root carries `root` and whose
+/// one state `s0` carries `state`.
+fn document(link: &str, root: &str, state: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="sessions" initial="s0">
+  <sce:import kind="link" src="{link}" as="session"/>
+  {root}
+  <datamodel>
+    <data id="peer" sce:type="link:session"/>
+    <data id="count" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="s0">{state}</state>
+</scxml>"#
+    )
+}
+
+/// `text` parsed from a file of its own beside copies of the committed link
+/// and codecs (`extra` written beside them too), so its imports resolve.
+fn read_beside(text: &str, extra: &[(&str, &str)]) -> Result<SCXMLModel, ForgeError> {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    for name in LINKS {
+        let committed = std::fs::read_to_string(fixtures().join(name)).expect("read a document");
+        std::fs::write(dir.path().join(name), committed).expect("copy a document");
+    }
+    for (name, written) in extra {
+        std::fs::write(dir.path().join(name), written).expect("write a document");
+    }
+    let path = dir.path().join("sessions.scxml");
+    std::fs::write(&path, text).expect("write the document");
+    SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .map_err(|e| e.error)
+}
+
+fn refusal(text: &str, extra: &[(&str, &str)]) -> ForgeError {
+    match read_beside(text, extra) {
+        Ok(_) => panic!("the document is refused"),
+        Err(error) => error,
+    }
+}
+
+/// The document importing a copy of the committed link, edited by `edit`, as
+/// `edited.scxml`, refused.
+fn refusal_of_link(edit: impl Fn(&str) -> String) -> ForgeError {
+    let committed = session_link();
+    let edited = edit(&committed);
+    assert_ne!(edited, committed, "the copy is edited");
+    refusal(
+        &document("edited.scxml", "", ""),
+        &[("edited.scxml", &edited)],
+    )
+}
+
+/// The `generate/invalid-config` refusal `error` is: the link generation's own
+/// words.
+fn link_refusal(error: ForgeError) -> String {
+    match error {
+        ForgeError::Generate(refused) => match *refused {
+            GenerateError::InvalidConfig(why) => why,
+            other => panic!("refused, but not as the link refuses it: {other:?}"),
+        },
+        other => panic!("refused by something other than generation: {other:?}"),
+    }
+}
+
+/// The fields of the record `alias` names in the machine's scope.
+fn fields<'m>(m: &'m SCXMLModel, alias: &str) -> &'m [(String, ValueType)] {
+    &m.imported_type_scope
+        .records
+        .get(alias)
+        .unwrap_or_else(|| panic!("the record {alias} is derived"))
+        .fields
+}
+
+fn field(id: &str, ty: ValueType) -> (String, ValueType) {
+    (id.to_string(), ty)
+}
+
+fn record(alias: &str) -> ValueType {
+    ValueType::Record {
+        alias: alias.to_string(),
+    }
+}
+
+const EVENTS: [&str; 3] = ["session.greeting", "session.item", "session.frame"];
+
+#[test]
+fn the_derived_records_are_named_after_the_codec_and_the_event() {
+    assert_eq!(view_alias("link_events_frame"), "LinkEventsFrameView");
+    assert_eq!(row_alias("session.greeting"), "SessionGreetingRow");
+    assert_eq!((LINK_FIELD, HEADER_FIELD), ("link", "header"));
+}
+
+#[test]
+fn each_row_s_event_carries_the_record_view_of_its_value() {
+    let m = sessions();
+    let slot = m
+        .host_handle_record(SLOT_INDEX_SRC)
+        .expect("a handle's record is imported");
+    let header = view_alias("link_events_frame");
+    for (event, carried) in [
+        (
+            "session.greeting",
+            vec![
+                field(LINK_FIELD, record(slot)),
+                field(HEADER_FIELD, record(&header)),
+                field("peer", ValueType::Scalar(SceType::Uint8)),
+                field(
+                    "version",
+                    ValueType::Optional {
+                        elem: Box::new(ValueType::Scalar(SceType::Uint16)),
+                    },
+                ),
+            ],
+        ),
+        (
+            "session.item",
+            vec![
+                field(LINK_FIELD, record(slot)),
+                field(HEADER_FIELD, record(&header)),
+                field("seq", ValueType::Scalar(SceType::Uint16)),
+            ],
+        ),
+        (
+            "session.frame",
+            vec![
+                field(LINK_FIELD, record(slot)),
+                field("msg_id", ValueType::Scalar(SceType::Uint8)),
+                field("payload_len", ValueType::Scalar(SceType::Uint16)),
+            ],
+        ),
+    ] {
+        let alias = row_alias(event);
+        assert_eq!(fields(&m, &alias), carried.as_slice(), "{event}");
+        let schema = m
+            .imported_event_schemas
+            .get(event)
+            .unwrap_or_else(|| panic!("{event} is typed"));
+        assert_eq!(schema.event_name, event);
+        let derived = m
+            .imported_records
+            .get(&alias)
+            .unwrap_or_else(|| panic!("{alias} is a record of the machine"));
+        assert_eq!(schema.name, derived.name, "{event} carries {alias}");
+    }
+}
+
+#[test]
+fn the_framer_s_view_is_a_record_of_the_fields_its_value_says() {
+    let m = sessions();
+    let header = view_alias("link_events_frame");
+    assert_eq!(
+        fields(&m, &header),
+        [
+            field("msg_id", ValueType::Scalar(SceType::Uint8)),
+            field("payload_len", ValueType::Scalar(SceType::Uint16)),
+        ]
+        .as_slice()
+    );
+    let identity = &m.imported_type_scope.records[&header].identity;
+    assert!(identity.ends_with("#record-view"), "{identity}");
+    assert!(m.imported_records.contains_key(&header));
+}
+
+#[test]
+fn each_row_s_event_is_an_event_of_the_machine_carried_by_its_link() {
+    let m = sessions();
+    assert_eq!(m.link_kinds.len(), 1);
+    assert_eq!(m.link_kinds[0].alias, "session");
+    assert_eq!(m.link_kinds[0].rows, EVENTS.map(str::to_string).to_vec());
+    for event in EVENTS {
+        assert!(
+            m.events.contains(event),
+            "{event} is an event of the machine"
+        );
+        assert!(m.is_link_table_event(event), "{event} is the link's");
+        assert_eq!(m.link_carried_by(event), Some(0), "{event}");
+        assert_eq!(m.link_opened_by(event), None, "{event} opens nothing");
+    }
+    assert!(!m.is_link_table_event("stop"));
+    assert_eq!(m.link_carried_by("stop"), None);
+}
+
+#[test]
+fn a_row_s_link_stored_where_no_handle_is_held_is_refused() {
+    let state = r#"<transition event="session.item"><assign location="count" expr="_event.data.link"/></transition>"#;
+    match refusal(&document("link_events_session.scxml", "", state), &[]) {
+        ForgeError::Scxml(refused) => match *refused {
+            ScxmlSemanticError::StaticDatamodelRule {
+                construct, rule, ..
+            } => {
+                assert_eq!(construct, "<assign location=\"count\">");
+                assert!(rule.contains("link:session"), "{rule}");
+            }
+            other => panic!("refused as something other than a static rule: {other:?}"),
+        },
+        other => panic!("refused by something other than the static data model: {other:?}"),
+    }
+}
+
+#[test]
+fn an_event_an_imported_schema_types_too_is_refused() {
+    let schema = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="schema_greeting"
+       sce:event-name="session.greeting">
+  <datamodel>
+    <data id="peer" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>"#;
+    let root = r#"<sce:import kind="event-schema" src="schema_greeting.scxml" as="Greeting"/>"#;
+    let text = document("link_events_session.scxml", root, "");
+    match refusal(&text, &[("schema_greeting.scxml", schema)]) {
+        ForgeError::Validation(refused) => match *refused {
+            ValidationError::LinkRowTypedTwice {
+                construct,
+                event,
+                detail,
+            } => {
+                assert_eq!(construct, "<sce:import kind=\"link\" as=\"session\">");
+                assert_eq!(event, "session.greeting");
+                assert!(
+                    detail.contains("the imported schema schema_greeting types it too"),
+                    "{detail}"
+                );
+            }
+            other => panic!("refused, but not as an event typed twice: {other:?}"),
+        },
+        other => panic!("refused by something other than validation: {other:?}"),
+    }
+}
+
+#[test]
+fn an_event_a_link_s_table_posts_is_refused() {
+    let committed = session_link();
+    let twin = committed.replace("event=\"session.frame\"", "event=\"dialed.closed\"");
+    assert_ne!(twin, committed, "the copy renames the row");
+    let root = r#"<sce:import kind="link" src="link_events_dialed.scxml" as="dialed"/>"#;
+    let text = document("twin.scxml", root, "");
+    match refusal(&text, &[("twin.scxml", &twin)]) {
+        ForgeError::Validation(refused) => match *refused {
+            ValidationError::DuplicateId { id, .. } => assert_eq!(id, "dialed.closed"),
+            other => panic!("refused, but not for the event: {other:?}"),
+        },
+        other => panic!("an event two producers post is refused, not {other:?}"),
+    }
+}
+
+#[test]
+fn a_row_that_binds_no_flag_input_its_codec_takes_is_refused_in_the_link_s_words() {
+    let why = link_refusal(refusal_of_link(|link| {
+        link.replace("<sce:input name=\"wide\" expr=\"0\"/>", "")
+    }));
+    assert!(
+        why.starts_with(
+            "link 'link_events_session': its <sce:inbound event=\"session.greeting\"> row: \
+             the codec 'link_events_greeting' takes the flag input 'wide'"
+        ),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_row_whose_each_names_no_list_is_refused_in_the_link_s_words() {
+    let why = link_refusal(refusal_of_link(|link| {
+        link.replace("each=\"items\"", "each=\"count\"")
+    }));
+    assert!(
+        why.contains(
+            "each=\"count\" names a field of the codec 'link_events_batch' that is no list"
+        ),
+        "{why}"
+    );
+}
+
+#[test]
+fn rows_of_one_event_that_carry_values_of_two_codecs_are_refused() {
+    let why = link_refusal(refusal_of_link(|link| {
+        link.replace("event=\"session.item\"", "event=\"session.greeting\"")
+    }));
+    assert!(
+        why.contains("carry values of two codecs, link_events_greeting and link_events_item"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_value_the_record_view_does_not_hold_yet_is_refused_by_name() {
+    let mood = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="link_events_mood" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="calm" value="1"/>
+      <sce:variant name="cross" value="2"/>
+    </data>
+  </datamodel>
+</scxml>"#;
+    let moody = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="link_events_moody">
+  <sce:import src="link_events_mood.scxml" kind="enum" as="mood"/>
+  <datamodel>
+    <sce:field id="mood" sce:type="enum:mood" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>"#;
+    let committed = session_link();
+    let moody_link = committed
+        .replace(
+            "  <sce:events>\n",
+            "  <sce:import as=\"link_events_moody\" src=\"link_events_moody.scxml\" kind=\"codec\"/>\n  <sce:events>\n",
+        )
+        .replace(
+            "    <sce:inbound event=\"session.frame\"/>\n",
+            "    <sce:inbound event=\"session.mood\" when=\"decoded.msg_id === 0x05\"\n                 decode=\"link_events_moody\"/>\n    <sce:inbound event=\"session.frame\"/>\n",
+        );
+    assert_eq!(
+        moody_link.matches("link_events_moody").count(),
+        3,
+        "the copy imports the codec and decodes a row by it"
+    );
+    let text = document("moody_link.scxml", "", "");
+    match refusal(
+        &text,
+        &[
+            ("link_events_mood.scxml", mood),
+            ("link_events_moody.scxml", moody),
+            ("moody_link.scxml", &moody_link),
+        ],
+    ) {
+        ForgeError::Generate(refused) => match *refused {
+            GenerateError::UnsupportedFeature { detail, .. } => {
+                assert!(
+                    detail.contains("<sce:import kind=\"link\" as=\"session\">"),
+                    "{detail}"
+                );
+                assert!(
+                    detail.contains(
+                        "the field 'mood' of the codec 'link_events_moody' is of an enumeration"
+                    ),
+                    "{detail}"
+                );
+            }
+            other => panic!("refused as something other than unsupported: {other:?}"),
+        },
+        other => panic!("refused by something other than generation: {other:?}"),
+    }
+}
+
+/// The templates every generator reads.
+fn templates() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .join("tools/codegen/templates")
+}
+
+/// The two lanes that keep a machine's link table write the machine whose
+/// events carry the record views of the rows of its link.
+#[test]
+fn the_lanes_that_keep_the_table_write_a_machine_that_receives_rows() {
+    let mut m = sessions();
+    sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
+        .expect("nothing of the host's own is declared");
+    let templates = templates();
+    if let Err(refused) = sce_build::generator::generate(&m, &templates, false) {
+        panic!("the Rust machine is written: {refused:?}");
+    }
+    if let Err(refused) =
+        sce_build::generator::generate_c11(&m, &templates, "link_events_sessions", None)
+    {
+        panic!("the C11 machine is written: {refused:?}");
+    }
+}

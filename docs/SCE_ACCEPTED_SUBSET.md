@@ -12592,7 +12592,44 @@ machine asks the host to reach one locator by a dial:
   `autoforward`, a `sce:result`, a `<content>` or a `<finalize>`; and a
   `sce:link` on an invocation of another type.
 
-## Appendix — `DiagnosticCode` index (676 codes)
+A link's rows (`<sce:inbound>`) are events of the machine that imports it. Each
+row's event carries the record view of the value its row decodes (ADR 0102,
+section 1.1): the handle of the instance it came from as `link`, the framer's
+view as `header` where the row names `decode` or `each`, and each field the
+value says, none the encoding derives (a count, a length, a flag). A field a
+value may not hold (`sce:present-if`) is an `optional`, a nested codec a record
+of its own (`<Codec>View`), and a list a list of those records. A row that
+names `each="F"` raises its event once for each entry of the list `F`, carrying
+the entry's fields.
+
+```xml
+<transition event="session.greeting" cond="_event.data.version !== null">
+  <assign location="peer" expr="_event.data.link"/>
+  <assign location="version" expr="_event.data.version.value"/>
+</transition>
+<transition event="session.item" cond="_event.data.header.msg_id === 3">
+  <assign location="last_seq" expr="_event.data.seq"/>
+</transition>
+```
+
+- A row's event has no seam of the machine's own to raise it by: the link that
+  receives the frame raises it, as a link's table posts its `opened` and
+  `closed`. Its `_event.data.link` is held to the rules of a handle above.
+- **Validation** at the import: a row the link's own generation refuses (a
+  codec that takes its variant's tag from its caller, a flag input the row
+  binds no `<sce:input>` to or an `<sce:input>` that names none, an `each`
+  that names no list or a list a value may not hold, a codec the link does not
+  import, rows of one event that decode values of two codecs) is
+  `generate/invalid-config`, in the link's words; a value whose record view the
+  build does not hold yet (a field of an enumeration, a chain of entries, a
+  list a value may not hold, a run of bytes of no bound, a codec that is not
+  positional or is a variant) is `generate/unsupported-feature`; a row's event
+  another link, a link's table or a host handle's end posts too, or a derived
+  record whose name the document already holds, is `validation/duplicate-id`;
+  and a row's event an imported event schema types too is
+  `validation/link-row-typed-twice`.
+
+## Appendix — `DiagnosticCode` index (677 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12782,6 +12819,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/host-handle-scope` | Validation |
 | `validation/host-handle-type` | Validation |
 | `validation/link-dial-invoke` | Validation |
+| `validation/link-row-typed-twice` | Validation |
 | `mesh/event-schema-mismatch` | Validation |
 | `algorithm/local-shadows-param` | Validation |
 | `algorithm/lvalue-unsupported` | Validation |

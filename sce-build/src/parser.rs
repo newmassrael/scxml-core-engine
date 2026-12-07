@@ -4251,6 +4251,11 @@ impl SCXMLParser {
                 &mut model,
                 &imported.documents.schemas,
             );
+            // The rows of each link the document imports, each an event of the
+            // machine whose data is the record view of the value its row
+            // carries, bound once the records are read and named, before
+            // anything reads the event map (docs/adr/0111, D1).
+            crate::forge::link_rows::type_rows(&mut model, dir, diag_label)?;
             // A variable of a member of an inductive document is held to its
             // member's least value and least depth, and each import to the
             // member it names, against the scope just read (docs/adr/0164, D3).

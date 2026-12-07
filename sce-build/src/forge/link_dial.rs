@@ -317,6 +317,7 @@ pub fn read_kinds(
             capacity,
             opened: link.instances.opened.clone(),
             closed: link.tx.closed.clone(),
+            rows: Vec::new(),
             line: import.line,
         };
         for event in kind.table_events() {
@@ -482,7 +483,7 @@ pub fn check(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<ForgeEr
                         (
                             event,
                             model
-                                .link_opened_by(event)
+                                .link_carried_by(event)
                                 .map(|kind| model.link_kinds[kind].alias.as_str()),
                         )
                     })

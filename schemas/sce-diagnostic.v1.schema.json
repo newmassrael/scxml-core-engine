@@ -702,7 +702,8 @@
         "validation/migration-chain-broken",
         "validation/host-handle-scope",
         "validation/host-handle-type",
-        "validation/link-dial-invoke"
+        "validation/link-dial-invoke",
+        "validation/link-row-typed-twice"
       ]
     },
     "stage": {
