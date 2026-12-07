@@ -37,8 +37,8 @@ pub enum Token {
     Backslash(String),
     /// The label of a step of a proof: `<1>`, `<1>2.`, `<2>a`, `<*>`.
     Label(String),
-    /// A string.
-    Text,
+    /// A string, as it is written: its quotes and what they hold.
+    Text(String),
     /// A line of four or more dashes: a module's header or a separator.
     Dashes,
     /// A line of four or more `=`: the end of a module.
@@ -95,6 +95,7 @@ pub fn lex(text: &str) -> Vec<Lexeme> {
                 at += 1;
             }
         } else if c == '"' {
+            let begins = at;
             at += 1;
             while at < chars.len() && chars[at] != '"' {
                 if chars[at] == '\\' {
@@ -106,7 +107,9 @@ pub fn lex(text: &str) -> Vec<Lexeme> {
                 at += 1;
             }
             at += 1;
-            push(Token::Text);
+            push(Token::Text(
+                chars[begins..at.min(chars.len())].iter().collect(),
+            ));
         } else if c == '-' && run_of(at, '-') >= 4 {
             at += run_of(at, '-');
             push(Token::Dashes);
@@ -648,6 +651,10 @@ pub fn in_scope(start: &str, modules: &BTreeMap<String, Module>) -> Vec<String> 
     seen
 }
 
+/// The brackets that close what a definition opened: a line that starts with
+/// one is the definition's, as `>>` is where a table's rows end.
+const CLOSERS: [char; 4] = ['>', ']', '}', ')'];
+
 /// One operator a module defines at the start of a line, as a proof states
 /// its definition: its name, its parameters, and the text after its `==`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -660,9 +667,10 @@ pub struct Body {
 /// Each operator the module of `text` defines with a head that starts a
 /// line, `Name == ..` or `Name(a, b) == ..`, in the order it defines them,
 /// each with the text of its definition: from after its `==` to the last
-/// line before one that starts in the first column, each line at the column
-/// it stands at (its first one too), so that a list of bullets in it is read
-/// as it is in the module. The definitions are those [`read`] finds; a
+/// line before one that starts in the first column (a line that starts with
+/// a closing bracket, `>>`, `]`, `}` or `)`, starts no definition and is the
+/// definition's), each line at the column it stands at (its first one too),
+/// so that a list of bullets in it is read as it is in the module. The definitions are those [`read`] finds; a
 /// function `f[x \in S] == ..`, an operator of operators `F(G(_)) == ..`,
 /// an instance and a head that does not start its line are none of these.
 pub fn bodies(text: &str) -> Vec<Body> {
@@ -707,7 +715,7 @@ pub fn bodies(text: &str) -> Vec<Body> {
             kept.push(format!("{}{}", " ".repeat(column), rest.trim()));
         }
         for next in &lines[definition.line..] {
-            if next.starts_with(|c: char| !c.is_whitespace()) {
+            if next.starts_with(|c: char| !c.is_whitespace() && !CLOSERS.contains(&c)) {
                 break;
             }
             kept.push(next.trim_end().to_string());
@@ -957,5 +965,28 @@ mod tests {
         assert_eq!(stage[0].params, ["m", "ms_x"]);
         assert_eq!(stage[0].text, "    LET y == m\n    IN  y");
         assert_eq!(stage[1].text, "        TRUE");
+        let table =
+            bodies("---- MODULE T ----\nRows == <<\n    1,\n    2\n>>\n\nNext == TRUE\n====\n");
+        let names: Vec<&str> = table.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["Rows", "Next"]);
+        assert_eq!(table[0].text, "        <<\n    1,\n    2\n>>");
+    }
+
+    /// Turns red if a string is read as a word without what it holds, which
+    /// the keys of a table's rows are read by.
+    #[test]
+    fn a_string_is_one_word_as_it_is_written() {
+        let words: Vec<Token> = lex("x = \"a b\" \\* \"no\"\n")
+            .into_iter()
+            .map(|l| l.token)
+            .collect();
+        assert_eq!(
+            words,
+            [
+                Token::Word("x".to_string()),
+                Token::Symbol("=".to_string()),
+                Token::Text("\"a b\"".to_string()),
+            ]
+        );
     }
 }

@@ -947,9 +947,13 @@ A flat module writes each stage of a chain its operators build (the machine afte
 one row's content has run) as an operator of its own, which the operator's `LET` applies to the stage before it once:
 tlapm writes out every `LET` of every definition before a back end runs, and a stage the `LET` held itself would be
 written out as often as it is read (ADR 0179, "What tlapm does with a chain of stages"). The skeleton's base states the
-definition of each such stage as a lemma proved by that definition alone. A cell opens every definition its action or
-`Init` reaches in the model's module and the modules it extends, and each stage it reaches by its lemma alone, so a
-proof opens one stage at a time.
+definition of each such stage as a lemma proved by that definition alone. A proof opens only small definitions (ADR
+0179, "a proof opens small definitions and cites a table by its lemmas"): of what its action or `Init` reaches in the
+model's module and the modules it extends, it leaves closed each stage, each table written out in the module (a set, a
+tuple, a record, a set of records, a function or an operator by `CASE` on a key) and each definition written out in more
+than 1,000 words, and cites each by the lemmas the base states of it: a stage and a long definition by its definition,
+a table by its shape and by each row whose key the proof reads. `--emit-skeleton <dir>` and tlapm run in `<dir>` on one
+module (`DoorFlatProofStepStart.tla`) judge one step alone.
 
 The proofs are `proofs.json`'s, judged by `sce-codegen formal proofs --manifest docs/formal/proofs.json` (the gate is
 `formal-proofs`): each file verified whole, nothing taken on trust, and each change that breaks what it promises refused.

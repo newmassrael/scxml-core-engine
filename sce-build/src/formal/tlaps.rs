@@ -76,7 +76,7 @@ use super::iteration::Reader;
 use super::models::{self, Model, Report};
 use super::theorems::{self, Library, Resolved, Theorem};
 use super::tla_lex;
-use super::tlaps_skeleton::{self, Skeleton, Stages};
+use super::tlaps_skeleton::{self, Definitions, Skeleton};
 use super::tlc;
 use super::toolchain::{self, TlapsOutput, TlapsPin};
 use super::{run_guarded, signals, stage_modules, FormalError, MemoryLimit, Ran, WorkDir};
@@ -1138,11 +1138,11 @@ pub fn check(
         .map(|resolved| {
             let (of, theorem) = (resolved.of.as_str(), &resolved.theorem);
             let variables = library.variables_of(of);
-            let stages = Stages::of(&library, of);
+            let definitions = Definitions::of(&library, of);
             Judged {
                 theorem,
-                whole: tlaps_skeleton::print(of, theorem, &variables, &stages),
-                without: tlaps_skeleton::print_without(of, theorem, &variables, &stages),
+                whole: tlaps_skeleton::print(of, theorem, &variables, &definitions),
+                without: tlaps_skeleton::print_without(of, theorem, &variables, &definitions),
                 whole_jobs: Vec::new(),
                 without_jobs: Vec::new(),
             }
@@ -2408,7 +2408,7 @@ mod tests {
             "Mutex",
             &theorem,
             &["lock".to_string()],
-            &tlaps_skeleton::Stages::default(),
+            &tlaps_skeleton::Definitions::default(),
         );
         let mut library = Library::default();
         library.add("Mutex", "---- MODULE Mutex ----\nVARIABLE lock\n====\n");

@@ -32,9 +32,9 @@
 //!   for a theorem that rests on a Houdini record it defines the type
 //!   invariant as the conjunction of its parts the record holds, each a cell
 //!   (docs/adr/0221, D2), and the invariant as it and the record's other
-//!   candidates, the parts; and it states the definition of each stage of an
-//!   operator of the model as a lemma ([`Stages`]), which every proof that
-//!   opens the operator cites in place of opening the stage;
+//!   candidates, the parts; and it states, as lemmas, each definition the
+//!   proofs leave closed and cite in place of opening it ([`Definitions`]):
+//!   a stage of an operator, a table, and a definition too long written out;
 //! - `<T>Step<A>` holds the theorem `Step<A>` that the action `A` keeps the
 //!   invariant;
 //! - `<T>RefStep<A>`, for a refinement, the theorem `RefStep<A>` that a step
@@ -55,10 +55,12 @@
 //! parts has a cell for each (D2); a declared budget is used by every module
 //! the skeleton writes, in tlapm's own spelling (D3).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use super::theorems::{groups, Action, CellHints, Hint, Library, Param, Part, Theorem};
-use super::tla_lex::{self, Body, Token};
+use super::tla_lex::{self, Body, Lexeme, Token};
 use super::tla_print::{bullets, unchanged, Junction};
 
 /// The modules of a skeleton, each by its name and its text: the module of
@@ -86,29 +88,144 @@ impl Skeleton {
     }
 }
 
-/// What a proof of a model opens (docs/adr/0179, "Amended 2026-12-07"): the
-/// definitions of the model's module and of the modules it extends, each with
-/// the definitions it reads; and the stages of the model's operators, each
-/// definition `<O>_<s>` of the model's module that its definition `<O>`
-/// reads, as the flat writer lifts a stage of the chain `<O>`'s `LET` builds
-/// into an operator (docs/adr/0179, "What tlapm does with a chain of
-/// stages"), each with the lemma that states its definition. A proof opens
-/// every definition the definitions it opens reach, and each stage it reaches
-/// by its lemma alone: a stage reads the stage before it more than once, so a
-/// chain of them opened is written out again as tlapm writes out a `LET`.
+/// The count of words past which a proof leaves a definition closed: a
+/// definition that, written out as tlapm writes it out before a back end runs
+/// (each definition it reads that a proof opens written out where it is read,
+/// each argument where its parameter stands, each name a `LET` defines where
+/// it is read), has more words is cited by the lemma of its definition
+/// (docs/adr/0179, "Amended 2026-12-07").
+pub const WRITTEN_OUT: usize = 1000;
+
+/// What a proof of a model opens and what it leaves closed (docs/adr/0179,
+/// "Amended 2026-12-07"): the definitions of the model's module and of the
+/// modules it extends, each with the definitions it reads, and the lemmas of
+/// each definition a proof leaves closed. A proof opens every definition the
+/// definitions it opens reach, but those it leaves closed, which are of three
+/// kinds:
+///
+/// - a stage of an operator, a definition `<O>_<s>` of the model's module
+///   that its definition `<O>` reads, as the flat writer lifts a stage of the
+///   chain `<O>`'s `LET` builds into an operator ("What tlapm does with a
+///   chain of stages"), cited by the lemma of its definition: a stage reads
+///   the stage before it more than once, so a chain of them opened is written
+///   out again as tlapm writes out a `LET`;
+/// - a table, written out in the module and reading no variable: a set, a
+///   tuple or a record written out, a set of records, and a function or an
+///   operator by `CASE` on one key of a string or a number a row ([`Form`]).
+///   It is cited by its shape, and by each row whose key what the proof reads
+///   holds, so a proof reads the rows it reads and never the whole table;
+/// - a definition written out in more than [`WRITTEN_OUT`] words, cited by the
+///   lemma of its definition. Where a definition is that long for what it
+///   reads, the definition it reads that shortens it most is closed first, so
+///   what a proof opens is short and what it leaves closed is written out
+///   once, in its lemma.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Stages {
-    /// Each stage in the order the module defines them: its name, the name
-    /// of its lemma, and the lemma.
-    lemmas: Vec<(String, String, String)>,
+pub struct Definitions {
     /// Each definition, those of the model's module first, each module's in
     /// the order it defines them.
     order: Vec<String>,
     /// The definitions each definition reads.
     reads: BTreeMap<String, BTreeSet<String>>,
+    /// The words of each definition.
+    words: BTreeMap<String, Words>,
+    /// The lemmas of each definition a proof leaves closed, in order.
+    closed: BTreeMap<String, Vec<Lemma>>,
 }
 
-impl Stages {
+/// One lemma of a definition a proof leaves closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Lemma {
+    name: String,
+    text: String,
+    /// Where a proof that reaches the definition cites it.
+    key: Key,
+    /// Whether its words are what a proof that cites it reads: a row's and a
+    /// definition's are, and a set of records', a member of which is read by
+    /// each field; the shape of a table, which names every key, is not.
+    reading: bool,
+    /// The definitions it reads.
+    reads: BTreeSet<String>,
+    /// Its words.
+    words: Words,
+}
+
+/// Where a proof cites a lemma.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Key {
+    /// Wherever the definition is reached.
+    Always,
+    /// Where each of these words is read: a name, a number, or a string as it
+    /// is written.
+    Words(Vec<String>),
+    /// Where the row is read by its index: `<table>[<index>]`.
+    Index(String, String),
+}
+
+/// The words a text reads, each name, number and string as it is written,
+/// and each row of a table it reads by an index.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Words {
+    words: BTreeSet<String>,
+    indices: BTreeSet<(String, String)>,
+}
+
+impl Words {
+    fn of(lexemes: &[Lexeme]) -> Self {
+        let mut found = Self::default();
+        for lexeme in lexemes {
+            if let Some(word) = spelled(&lexeme.token) {
+                found.words.insert(word.to_string());
+            }
+        }
+        for window in lexemes.windows(4) {
+            if let (Token::Word(table), Token::Symbol(open), Some(index), Token::Symbol(close)) = (
+                &window[0].token,
+                &window[1].token,
+                spelled(&window[2].token),
+                &window[3].token,
+            ) {
+                if open == "[" && close == "]" {
+                    found.indices.insert((table.clone(), index.to_string()));
+                }
+            }
+        }
+        found
+    }
+
+    fn add(&mut self, other: &Words) {
+        self.words.extend(other.words.iter().cloned());
+        self.indices.extend(other.indices.iter().cloned());
+    }
+
+    fn hold(&self, key: &Key) -> bool {
+        match key {
+            Key::Always => true,
+            Key::Words(words) => words.iter().all(|word| self.words.contains(word)),
+            Key::Index(table, index) => self.indices.contains(&(table.clone(), index.clone())),
+        }
+    }
+}
+
+/// A name, a number or a string as it is written.
+fn spelled(token: &Token) -> Option<&str> {
+    match token {
+        Token::Word(word) | Token::Text(word) => Some(word),
+        _ => None,
+    }
+}
+
+/// The definitions among `defined` that `lexemes` read, but `own`.
+fn names_read(lexemes: &[Lexeme], defined: &BTreeSet<String>, own: &str) -> BTreeSet<String> {
+    lexemes
+        .iter()
+        .filter_map(|lexeme| match &lexeme.token {
+            Token::Word(word) if defined.contains(word) && word != own => Some(word.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+impl Definitions {
     /// What a proof of `model` opens, of the modules of `library` it
     /// extends and that extends, each once.
     pub fn of(library: &Library, model: &str) -> Self {
@@ -138,7 +255,15 @@ impl Stages {
     pub fn read(modules: &[&str]) -> Self {
         let mut bodies: Vec<Body> = Vec::new();
         let mut model: BTreeSet<String> = BTreeSet::new();
+        let mut variables: BTreeSet<String> = BTreeSet::new();
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        let mut booleans: BTreeSet<String> = BTreeSet::new();
         for (at, text) in modules.iter().enumerate() {
+            let module = tla_lex::read(text);
+            taken.extend(module.constants);
+            taken.extend(module.variables.iter().cloned());
+            variables.extend(module.variables);
+            let typed = booleans_of(text);
             for body in tla_lex::bodies(text) {
                 if bodies.iter().any(|known| known.name == body.name) {
                     continue;
@@ -146,25 +271,24 @@ impl Stages {
                 if at == 0 {
                     model.insert(body.name.clone());
                 }
+                if typed.contains(&body.name) {
+                    booleans.insert(body.name.clone());
+                }
                 bodies.push(body);
             }
         }
-        let defined: BTreeSet<&str> = bodies.iter().map(|body| body.name.as_str()).collect();
-        let reads: BTreeMap<String, BTreeSet<String>> = bodies
+        let defined: BTreeSet<String> = bodies.iter().map(|body| body.name.clone()).collect();
+        taken.extend(defined.iter().cloned());
+        let lexed: BTreeMap<String, Vec<Lexeme>> = bodies
             .iter()
-            .map(|body| {
-                let read = tla_lex::lex(&body.text)
-                    .into_iter()
-                    .filter_map(|lexeme| match lexeme.token {
-                        Token::Word(word) if defined.contains(word.as_str()) => Some(word),
-                        _ => None,
-                    })
-                    .filter(|word| *word != body.name)
-                    .collect();
-                (body.name.clone(), read)
-            })
+            .map(|body| (body.name.clone(), tla_lex::lex(&body.text)))
             .collect();
-        let lemmas = bodies
+        let reads: BTreeMap<String, BTreeSet<String>> = lexed
+            .iter()
+            .map(|(name, lexemes)| (name.clone(), names_read(lexemes, &defined, name)))
+            .collect();
+        let state = state_level(&lexed, &reads, &variables);
+        let stages: BTreeSet<&str> = bodies
             .iter()
             .filter(|body| model.contains(&body.name))
             .filter(|body| {
@@ -175,83 +299,1212 @@ impl Stages {
                             .is_some_and(|read| read.contains(&body.name))
                 })
             })
+            .map(|body| body.name.as_str())
+            .collect();
+        let forms: BTreeMap<&str, Form> = bodies
+            .iter()
+            .filter(|body| !stages.contains(body.name.as_str()) && !state.contains(&body.name))
+            .filter_map(|body| Form::of(body).map(|form| (body.name.as_str(), form)))
+            .collect();
+        let order: Vec<String> = bodies.iter().map(|body| body.name.clone()).collect();
+        let mut shut: BTreeSet<String> = stages
+            .iter()
+            .chain(forms.keys())
+            .map(|name| name.to_string())
+            .collect();
+        let table: Bodies<'_> = bodies
+            .iter()
             .map(|body| {
-                let name = format!("{}Def", body.name);
-                let lemma = defining(&name, body);
-                (body.name.clone(), name, lemma)
+                let lexemes = lexed.get(&body.name).map_or(&[][..], Vec::as_slice);
+                (body.name.clone(), (body.params.as_slice(), lexemes))
             })
             .collect();
-        let order = bodies.into_iter().map(|body| body.name).collect();
+        let too_long = long(&order, &table, &reads, &mut shut);
+        let made = |owner: &str, (name, text, key, reading): Stated| {
+            let lexemes = tla_lex::lex(&text);
+            Lemma {
+                name,
+                reads: names_read(&lexemes, &defined, owner),
+                words: Words::of(&lexemes),
+                text,
+                key,
+                reading,
+            }
+        };
+        let mut closed: BTreeMap<String, Vec<Lemma>> = BTreeMap::new();
+        for body in &bodies {
+            let name = body.name.as_str();
+            let boolean = booleans.contains(name);
+            let lemmas: Vec<Lemma> = if stages.contains(name) || too_long.contains(name) {
+                let lemma_name = format!("{name}Def");
+                let text = defining(&lemma_name, body, boolean);
+                vec![made(name, (lemma_name, text, Key::Always, true))]
+            } else if let Some(form) = forms.get(name) {
+                form.lemmas(body, boolean, &taken)
+                    .into_iter()
+                    .map(|stated| made(name, stated))
+                    .collect()
+            } else {
+                continue;
+            };
+            closed.insert(name.to_string(), lemmas);
+        }
+        let words = lexed
+            .iter()
+            .map(|(name, lexemes)| (name.clone(), Words::of(lexemes)))
+            .collect();
         Self {
-            lemmas,
             order,
             reads,
+            words,
+            closed,
         }
     }
 
     /// What a proof that opens the definitions `opened` opens besides: the
-    /// lemma of each stage they reach, in the order the module defines the
-    /// stages, and each other definition they reach, in the order
-    /// [`Stages::order`] holds them.
+    /// lemmas it cites, each definition's in the order [`Definitions::order`]
+    /// holds the definitions, and each other definition it reaches, in that
+    /// order. It reaches what the definitions it opens read, and what the
+    /// lemmas it cites read; it cites, of each definition it reaches and
+    /// leaves closed, each lemma whose key what it reads holds (the words of
+    /// what it opens and of the lemmas it cites that read), until it reaches
+    /// no more.
     fn opened(&self, opened: &[&str]) -> (Vec<&str>, Vec<&str>) {
-        let mut seen: BTreeSet<&str> = opened.iter().copied().collect();
+        let mut reached: BTreeSet<&str> = opened.iter().copied().collect();
         let mut waiting: Vec<&str> = opened.to_vec();
-        while let Some(name) = waiting.pop() {
-            let Some(read) = self.reads.get(name) else {
-                continue;
-            };
-            for next in read {
-                if seen.insert(next.as_str()) {
-                    waiting.push(next.as_str());
+        let mut read = Words::default();
+        let mut cited: BTreeSet<&str> = BTreeSet::new();
+        loop {
+            while let Some(name) = waiting.pop() {
+                if !opened.contains(&name) && self.closed.contains_key(name) {
+                    continue;
+                }
+                if let Some(words) = self.words.get(name) {
+                    read.add(words);
+                }
+                for next in self.reads.get(name).into_iter().flatten() {
+                    if reached.insert(next.as_str()) {
+                        waiting.push(next.as_str());
+                    }
                 }
             }
+            let mut more = false;
+            for name in &self.order {
+                if !reached.contains(name.as_str()) || opened.contains(&name.as_str()) {
+                    continue;
+                }
+                for lemma in self.closed.get(name).into_iter().flatten() {
+                    if cited.contains(lemma.name.as_str()) || !read.hold(&lemma.key) {
+                        continue;
+                    }
+                    cited.insert(lemma.name.as_str());
+                    more = true;
+                    if lemma.reading {
+                        read.add(&lemma.words);
+                    }
+                    for next in &lemma.reads {
+                        if reached.insert(next.as_str()) {
+                            waiting.push(next.as_str());
+                        }
+                    }
+                }
+            }
+            if !more {
+                break;
+            }
         }
-        let stages: BTreeSet<&str> = self
-            .lemmas
-            .iter()
-            .map(|(stage, _, _)| stage.as_str())
-            .collect();
         let lemmas = self
-            .lemmas
+            .order
             .iter()
-            .filter(|(stage, _, _)| seen.contains(stage.as_str()))
-            .map(|(_, name, _)| name.as_str())
+            .filter(|name| reached.contains(name.as_str()) && !opened.contains(&name.as_str()))
+            .flat_map(|name| self.closed.get(name).into_iter().flatten())
+            .filter(|lemma| cited.contains(lemma.name.as_str()))
+            .map(|lemma| lemma.name.as_str())
             .collect();
         let definitions = self
             .order
             .iter()
             .map(String::as_str)
-            .filter(|name| seen.contains(name) && !stages.contains(name) && !opened.contains(name))
+            .filter(|name| {
+                reached.contains(name) && !self.closed.contains_key(*name) && !opened.contains(name)
+            })
             .collect();
         (lemmas, definitions)
     }
+
+    /// The text of each lemma named in `cited`, in the order the definitions
+    /// are and each definition's lemmas are.
+    fn texts(&self, cited: &BTreeSet<String>) -> Vec<&str> {
+        self.order
+            .iter()
+            .flat_map(|name| self.closed.get(name).into_iter().flatten())
+            .filter(|lemma| cited.contains(&lemma.name))
+            .map(|lemma| lemma.text.as_str())
+            .collect()
+    }
+}
+
+/// The definitions of `text` whose type, as the line before each states it
+/// for Apalache (`\* @type: Bool;`, `\* @type: (..) => Bool;`), is a truth
+/// value: a lemma states such a definition by `<=>`.
+fn booleans_of(text: &str) -> BTreeSet<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .windows(2)
+        .filter_map(|pair| {
+            let typed = pair[0]
+                .trim()
+                .strip_prefix("\\* @type:")?
+                .trim()
+                .strip_suffix(';')?
+                .trim();
+            if typed != "Bool" && !typed.ends_with("=> Bool") {
+                return None;
+            }
+            let name: String = pair[1]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            (!name.is_empty()).then_some(name)
+        })
+        .collect()
+}
+
+/// The definitions that read a variable, by its name or through a definition
+/// that does; no table is one of them.
+fn state_level(
+    lexed: &BTreeMap<String, Vec<Lexeme>>,
+    reads: &BTreeMap<String, BTreeSet<String>>,
+    variables: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut state: BTreeSet<String> = lexed
+        .iter()
+        .filter(|(_, lexemes)| reads_variable(lexemes, variables))
+        .map(|(name, _)| name.clone())
+        .collect();
+    loop {
+        let more: Vec<String> = reads
+            .iter()
+            .filter(|(name, read)| !state.contains(*name) && read.iter().any(|r| state.contains(r)))
+            .map(|(name, _)| name.clone())
+            .collect();
+        if more.is_empty() {
+            return state;
+        }
+        state.extend(more);
+    }
+}
+
+/// Whether `lexemes` read one of `variables`: a variable's name that labels no
+/// field (`r.v`, `[v |-> ..]`, `[v : ..]`).
+fn reads_variable(lexemes: &[Lexeme], variables: &BTreeSet<String>) -> bool {
+    let symbol = |at: Option<usize>, of: &str| {
+        at.and_then(|at| lexemes.get(at))
+            .is_some_and(|lexeme| matches!(&lexeme.token, Token::Symbol(s) if s == of))
+    };
+    lexemes.iter().enumerate().any(|(at, lexeme)| {
+        matches!(&lexeme.token, Token::Word(word) if variables.contains(word))
+            && !symbol(at.checked_sub(1), ".")
+            && !symbol(Some(at + 1), "|")
+            && !symbol(Some(at + 1), ":")
+    })
+}
+
+/// The definitions written out in more than [`WRITTEN_OUT`] words, each with the
+/// definitions `closed` holds left closed, and the definitions closed to keep
+/// one shorter (each also added to `closed`). Each definition is weighed after
+/// those it reads: where it is longer than the bound, the definition it reads
+/// whose closing shortens it most is closed, until it is short enough or no
+/// closing shortens it, and then it is closed itself if it is still longer.
+fn long(
+    order: &[String],
+    table: &Bodies<'_>,
+    reads: &BTreeMap<String, BTreeSet<String>>,
+    closed: &mut BTreeSet<String>,
+) -> BTreeSet<String> {
+    let size = |name: &str, closed: &BTreeSet<String>| {
+        let unit = table.get(name).map_or(0, |(params, _)| params.len());
+        Writer {
+            bodies: table,
+            closed,
+            memo: BTreeMap::new(),
+        }
+        .applied(name, vec![1; unit])
+    };
+    let mut long = BTreeSet::new();
+    for name in postorder(order, reads) {
+        if closed.contains(&name) {
+            continue;
+        }
+        let mut written = size(&name, closed);
+        while written > WRITTEN_OUT {
+            let mut best: Option<(usize, String)> = None;
+            for read in reads.get(&name).into_iter().flatten() {
+                if closed.contains(read) {
+                    continue;
+                }
+                closed.insert(read.clone());
+                let shorter = size(&name, closed);
+                closed.remove(read);
+                if shorter < best.as_ref().map_or(written, |(at, _)| *at) {
+                    best = Some((shorter, read.clone()));
+                }
+            }
+            let Some((shorter, read)) = best else {
+                break;
+            };
+            closed.insert(read.clone());
+            long.insert(read);
+            written = shorter;
+        }
+        if written > WRITTEN_OUT {
+            closed.insert(name.clone());
+            long.insert(name);
+        }
+    }
+    long
+}
+
+/// Each definition of `order` after every definition it reads.
+fn postorder(order: &[String], reads: &BTreeMap<String, BTreeSet<String>>) -> Vec<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for name in order {
+        visit(name, reads, &mut seen, &mut out);
+    }
+    out
+}
+
+fn visit(
+    name: &str,
+    reads: &BTreeMap<String, BTreeSet<String>>,
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<String>,
+) {
+    if !seen.insert(name.to_string()) {
+        return;
+    }
+    for read in reads.get(name).into_iter().flatten() {
+        visit(read, reads, seen, out);
+    }
+    out.push(name.to_string());
+}
+
+/// Each definition by its name, with its parameters and its words.
+type Bodies<'d> = BTreeMap<String, (&'d [String], &'d [Lexeme])>;
+
+/// What a name a `LET` defines is written out to where it is read.
+#[derive(Clone)]
+enum Local<'t> {
+    /// A name without parameters: its count of words.
+    Words(usize),
+    /// An operator: its parameters, its definition and the names defined
+    /// where it is.
+    Operator {
+        params: Vec<String>,
+        lexemes: &'t [Lexeme],
+        scope: Scope<'t>,
+    },
+}
+
+type Scope<'t> = BTreeMap<String, Local<'t>>;
+
+/// The count of words of a definition written out as tlapm writes it out
+/// before a back end runs: a definition `closed` holds is one word and its
+/// arguments, any other is its definition with each argument where its
+/// parameter stands, and a name a `LET` defines is its definition where it
+/// is read.
+struct Writer<'d> {
+    bodies: &'d Bodies<'d>,
+    closed: &'d BTreeSet<String>,
+    /// The count of each definition applied to arguments of each count.
+    memo: BTreeMap<(String, Vec<usize>), usize>,
+}
+
+impl<'d> Writer<'d> {
+    /// The count of `name` applied to arguments of the counts `args`.
+    fn applied(&mut self, name: &str, args: Vec<usize>) -> usize {
+        let key = (name.to_string(), args);
+        if let Some(count) = self.memo.get(&key) {
+            return *count;
+        }
+        let bodies = self.bodies;
+        let Some((params, lexemes)) = bodies.get(name).copied() else {
+            return 1;
+        };
+        self.memo.insert(key.clone(), 1);
+        let scope: Scope<'d> = params
+            .iter()
+            .zip(key.1.iter().copied().chain(std::iter::repeat(1)))
+            .map(|(param, count)| (param.clone(), Local::Words(count)))
+            .collect();
+        let count = self.count(lexemes, &scope);
+        self.memo.insert(key, count);
+        count
+    }
+
+    /// The count of `lexemes` written out, with the names `scope` defines.
+    fn count(&mut self, lexemes: &'d [Lexeme], scope: &Scope<'d>) -> usize {
+        let bodies = self.bodies;
+        let mut total = 0usize;
+        let mut at = 0;
+        while at < lexemes.len() {
+            let Token::Word(word) = &lexemes[at].token else {
+                total = total.saturating_add(1);
+                at += 1;
+                continue;
+            };
+            let applied = matches!(
+                lexemes.get(at + 1).map(|lexeme| &lexeme.token),
+                Some(Token::Symbol(s)) if s == "("
+            );
+            if word == "LET" {
+                let (locals, after) = let_in(lexemes, at);
+                let mut inner = scope.clone();
+                for (name, params, range) in locals {
+                    let local = if params.is_empty() {
+                        Local::Words(self.count(&lexemes[range], &inner))
+                    } else {
+                        Local::Operator {
+                            params,
+                            lexemes: &lexemes[range],
+                            scope: inner.clone(),
+                        }
+                    };
+                    inner.insert(name, local);
+                }
+                return total
+                    .saturating_add(1)
+                    .saturating_add(self.count(&lexemes[after..], &inner));
+            }
+            if let Some(local) = scope.get(word) {
+                match local {
+                    Local::Words(count) => {
+                        total = total.saturating_add(*count);
+                        at += 1;
+                    }
+                    Local::Operator {
+                        params,
+                        lexemes: defined,
+                        scope: outer,
+                    } if applied => {
+                        let (args, end) = arguments(lexemes, at + 1);
+                        let mut bound = outer.clone();
+                        for (param, arg) in params.iter().zip(args.iter().copied()) {
+                            let count = self.count(arg, scope);
+                            bound.insert(param.clone(), Local::Words(count));
+                        }
+                        total = total.saturating_add(self.count(*defined, &bound));
+                        at = end;
+                    }
+                    Local::Operator { .. } => {
+                        total = total.saturating_add(1);
+                        at += 1;
+                    }
+                }
+                continue;
+            }
+            let Some((params, _)) = bodies.get(word.as_str()) else {
+                total = total.saturating_add(1);
+                at += 1;
+                continue;
+            };
+            if applied && !params.is_empty() {
+                let (args, end) = arguments(lexemes, at + 1);
+                let counts: Vec<usize> = args
+                    .iter()
+                    .copied()
+                    .map(|arg| self.count(arg, scope))
+                    .collect();
+                let count = if self.closed.contains(word) {
+                    counts.iter().fold(1usize, |sum, count| {
+                        sum.saturating_add(count.saturating_add(1))
+                    })
+                } else {
+                    self.applied(word, counts)
+                };
+                total = total.saturating_add(count);
+                at = end;
+            } else {
+                let count = if self.closed.contains(word) {
+                    1
+                } else {
+                    self.applied(word, Vec::new())
+                };
+                total = total.saturating_add(count);
+                at += 1;
+            }
+        }
+        total
+    }
+}
+
+/// The word at `at` of `lexemes`, where a name, a number or a keyword is.
+fn word_at(lexemes: &[Lexeme], at: usize) -> Option<&str> {
+    match lexemes.get(at).map(|lexeme| &lexeme.token) {
+        Some(Token::Word(word)) => Some(word.as_str()),
+        _ => None,
+    }
+}
+
+/// The symbol at `at` of `lexemes`, where one is.
+fn symbol_at(lexemes: &[Lexeme], at: usize) -> Option<&str> {
+    match lexemes.get(at).map(|lexeme| &lexeme.token) {
+        Some(Token::Symbol(symbol)) => Some(symbol.as_str()),
+        _ => None,
+    }
+}
+
+/// The names a `LET` defines, each with its parameters and where its
+/// definition is.
+type Locals = Vec<(String, Vec<String>, Range<usize>)>;
+
+/// The definitions of the `LET` at `at`, and where the expression after its
+/// `IN` begins.
+fn let_in(lexemes: &[Lexeme], at: usize) -> (Locals, usize) {
+    let mut nested = 0usize;
+    let mut end = lexemes.len();
+    for i in at + 1..lexemes.len() {
+        match word_at(lexemes, i) {
+            Some("LET") => nested += 1,
+            Some("IN") if nested == 0 => {
+                end = i;
+                break;
+            }
+            Some("IN") => nested -= 1,
+            _ => {}
+        }
+    }
+    let mut heads: Vec<(usize, usize, String, Vec<String>)> = Vec::new();
+    let mut nested = 0usize;
+    let mut i = at + 1;
+    while i < end {
+        match word_at(lexemes, i) {
+            Some("LET") => nested += 1,
+            Some("IN") => nested = nested.saturating_sub(1),
+            Some(name) if nested == 0 => {
+                if symbol_at(lexemes, i + 1) == Some("==") {
+                    heads.push((i, i + 2, name.to_string(), Vec::new()));
+                    i += 2;
+                    continue;
+                }
+                if symbol_at(lexemes, i + 1) == Some("(") {
+                    let close = (i + 2..end)
+                        .find(|j| symbol_at(lexemes, *j) == Some(")"))
+                        .filter(|close| symbol_at(lexemes, close + 1) == Some("=="));
+                    if let Some(close) = close {
+                        let params = (i + 2..close)
+                            .filter_map(|j| word_at(lexemes, j))
+                            .map(str::to_string)
+                            .collect();
+                        heads.push((i, close + 2, name.to_string(), params));
+                        i = close + 2;
+                        continue;
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let locals = heads
+        .iter()
+        .enumerate()
+        .map(|(k, (_, from, name, params))| {
+            let to = heads.get(k + 1).map_or(end, |next| next.0);
+            (name.clone(), params.clone(), *from..to.max(*from))
+        })
+        .collect();
+    (locals, (end + 1).min(lexemes.len()))
+}
+
+/// The arguments of the application whose `(` is at `open`, and where it ends.
+fn arguments(lexemes: &[Lexeme], open: usize) -> (Vec<&[Lexeme]>, usize) {
+    let symbol = |i: usize| symbol_at(lexemes, i).unwrap_or_default();
+    let mut depth = 0usize;
+    let mut from = open + 1;
+    let mut args: Vec<&[Lexeme]> = Vec::new();
+    let mut at = open;
+    while at < lexemes.len() {
+        match symbol(at) {
+            "(" | "[" | "{" => depth += 1,
+            "<" if symbol(at + 1) == "<" => {
+                depth += 1;
+                at += 2;
+                continue;
+            }
+            ">" if symbol(at + 1) == ">" => {
+                depth = depth.saturating_sub(1);
+                at += 2;
+                continue;
+            }
+            ")" | "]" | "}" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    args.push(&lexemes[from.min(at)..at]);
+                    return (args, at + 1);
+                }
+            }
+            "," if depth == 1 => {
+                args.push(&lexemes[from..at]);
+                from = at + 1;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    args.push(&lexemes[from.min(lexemes.len())..]);
+    (args, lexemes.len())
+}
+
+/// A lemma as a table states it: its name, its text, its key, and whether
+/// its words are what a proof that cites it reads.
+type Stated = (String, String, Key, bool);
+
+/// The form of a table a definition writes out, reading no variable: what a
+/// proof that leaves it closed reads it by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Form {
+    /// `{e1, .., en}`, each member on its line.
+    Set(Vec<Piece>),
+    /// `<<r1, .., rn>>`: its rows.
+    Tuple(Vec<Piece>),
+    /// `[f1 |-> e1, ..]`: each field and its value.
+    Record(Vec<(String, Piece)>),
+    /// `[f1 : S1, ..]`: each field and the set of its values, each on its
+    /// line.
+    Records(Vec<(String, Piece)>),
+    /// `[x \in S |-> CASE x = k1 -> e1 [] ..]`, a function over the domain `S`
+    /// whose rows do not read `x`, or `Op(.., x, ..) == CASE x = k1 -> e1 [] ..`:
+    /// the name its key is, its domain, each row by its key (a string or a
+    /// number), and the value of every other key.
+    Table {
+        by: String,
+        domain: Option<Piece>,
+        rows: Vec<(String, Piece)>,
+        other: Option<Piece>,
+    },
+}
+
+/// A part of a definition's text as a lemma writes it: on its one line, or
+/// its lines where they stand in the module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Piece {
+    text: String,
+    lines: bool,
+}
+
+impl Piece {
+    /// The whole definition of `body`, its lines where they stand.
+    fn whole(body: &Body) -> Self {
+        Self {
+            text: body.text.clone(),
+            lines: true,
+        }
+    }
+
+    /// The part `range` of `text`, a definition's lines.
+    fn of(text: &str, range: Range<usize>) -> Self {
+        let range = trimmed(text, range);
+        let slice = &text[range.clone()];
+        if !slice.contains('\n') {
+            return Self {
+                text: slice.to_string(),
+                lines: false,
+            };
+        }
+        let column = text[..range.start]
+            .rsplit('\n')
+            .next()
+            .map_or(0, |line| line.chars().count());
+        Self {
+            text: format!("{}{slice}", " ".repeat(column)),
+            lines: true,
+        }
+    }
+}
+
+/// `range` of `text` without the space around it.
+fn trimmed(text: &str, range: Range<usize>) -> Range<usize> {
+    let slice = &text[range.clone()];
+    let start = range.start + (slice.len() - slice.trim_start().len());
+    let end = range.end - (slice.len() - slice.trim_end().len());
+    start..end.max(start)
+}
+
+/// The depth of brackets each byte of `text` stands at, and none in a string
+/// or a comment: a bracket stands at the depth outside it, `<<` and `>>` are
+/// brackets, and `[]` is none.
+fn depths(text: &str) -> Vec<Option<usize>> {
+    let bytes = text.as_bytes();
+    let mut out = vec![None; bytes.len()];
+    let mut depth = 0usize;
+    let mut at = 0;
+    while at < bytes.len() {
+        let next = bytes.get(at + 1).copied();
+        match bytes[at] {
+            b'"' => {
+                at += 1;
+                while at < bytes.len() && bytes[at] != b'"' {
+                    if bytes[at] == b'\\' {
+                        at += 1;
+                    }
+                    at += 1;
+                }
+                at += 1;
+            }
+            b'\\' if next == Some(b'*') => {
+                while at < bytes.len() && bytes[at] != b'\n' {
+                    at += 1;
+                }
+            }
+            b'(' if next == Some(b'*') => {
+                let mut nested = 0usize;
+                while at < bytes.len() {
+                    if bytes[at] == b'(' && bytes.get(at + 1) == Some(&b'*') {
+                        nested += 1;
+                        at += 2;
+                    } else if bytes[at] == b'*' && bytes.get(at + 1) == Some(&b')') {
+                        nested = nested.saturating_sub(1);
+                        at += 2;
+                        if nested == 0 {
+                            break;
+                        }
+                    } else {
+                        at += 1;
+                    }
+                }
+            }
+            b'[' if next == Some(b']') => {
+                out[at] = Some(depth);
+                out[at + 1] = Some(depth);
+                at += 2;
+            }
+            b'<' if next == Some(b'<') => {
+                out[at] = Some(depth);
+                out[at + 1] = Some(depth);
+                depth += 1;
+                at += 2;
+            }
+            b'>' if next == Some(b'>') => {
+                depth = depth.saturating_sub(1);
+                out[at] = Some(depth);
+                out[at + 1] = Some(depth);
+                at += 2;
+            }
+            b'(' | b'[' | b'{' => {
+                out[at] = Some(depth);
+                depth += 1;
+                at += 1;
+            }
+            b')' | b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                out[at] = Some(depth);
+                at += 1;
+            }
+            _ => {
+                out[at] = Some(depth);
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The places in `range` of `text` where `sep` stands at `depth`; `->` is
+/// not the end of `|->`.
+fn at_depth(
+    text: &str,
+    depths: &[Option<usize>],
+    range: Range<usize>,
+    depth: usize,
+    sep: &str,
+) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    range
+        .filter(|at| {
+            depths.get(*at) == Some(&Some(depth))
+                && bytes[*at..].starts_with(sep.as_bytes())
+                && !(sep == "->" && *at > 0 && bytes[*at - 1] == b'|')
+        })
+        .collect()
+}
+
+/// `range` of `text` cut at each place `sep` stands at `depth`.
+fn cut(
+    text: &str,
+    depths: &[Option<usize>],
+    range: Range<usize>,
+    depth: usize,
+    sep: &str,
+) -> Vec<Range<usize>> {
+    let mut parts = Vec::new();
+    let mut from = range.start;
+    for at in at_depth(text, depths, range.clone(), depth, sep) {
+        if at < from {
+            continue;
+        }
+        parts.push(from..at);
+        from = at + sep.len();
+    }
+    parts.push(from..range.end.max(from));
+    parts
+}
+
+/// What `range` of `text` holds between `open` and `close`, where they
+/// enclose all of it.
+fn enclosed(
+    text: &str,
+    depths: &[Option<usize>],
+    range: Range<usize>,
+    open: &str,
+    close: &str,
+) -> Option<Range<usize>> {
+    let range = trimmed(text, range);
+    let bytes = &text.as_bytes()[range.clone()];
+    if range.len() < open.len() + close.len()
+        || !bytes.starts_with(open.as_bytes())
+        || !bytes.ends_with(close.as_bytes())
+    {
+        return None;
+    }
+    let outer = depths.get(range.start).copied().flatten()?;
+    let inner = range.start + open.len()..range.end - close.len();
+    inner
+        .clone()
+        .all(|at| depths[at].is_none_or(|depth| depth > outer))
+        .then_some(inner)
+}
+
+/// Whether `word` is a name.
+fn is_name(word: &str) -> bool {
+    word.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && word.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Whether `word` is a string or a number, as a key is written.
+fn is_key(word: &str) -> bool {
+    let quoted = word.len() >= 2
+        && word.starts_with('"')
+        && word.ends_with('"')
+        && !word[1..word.len() - 1].contains('"');
+    quoted || (!word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The words of `text` as a key is read by them.
+fn words_of(text: &str) -> Vec<String> {
+    tla_lex::lex(text)
+        .iter()
+        .filter_map(|lexeme| spelled(&lexeme.token).map(str::to_string))
+        .collect()
+}
+
+impl Form {
+    /// The form of the definition of `body`, where it is a table.
+    fn of(body: &Body) -> Option<Self> {
+        let text = body.text.as_str();
+        let depths = depths(text);
+        let whole = trimmed(text, 0..text.len());
+        if !body.params.is_empty() {
+            let (by, rows, other) = cases(text, &depths, whole, 0, &body.params)?;
+            return Some(Self::Table {
+                by,
+                domain: None,
+                rows,
+                other,
+            });
+        }
+        if let Some(inner) = enclosed(text, &depths, whole.clone(), "{", "}") {
+            if !at_depth(text, &depths, inner.clone(), 1, ":").is_empty() {
+                return None;
+            }
+            let members = items(text, &depths, inner)?;
+            return members
+                .iter()
+                .all(|member| !member.lines)
+                .then_some(Self::Set(members));
+        }
+        if let Some(inner) = enclosed(text, &depths, whole.clone(), "<<", ">>") {
+            return items(text, &depths, inner).map(Self::Tuple);
+        }
+        let inner = enclosed(text, &depths, whole, "[", "]")?;
+        if let Some(maps) = at_depth(text, &depths, inner.clone(), 1, "|->")
+            .first()
+            .copied()
+        {
+            if let Some((bound, set)) = text[inner.start..maps].split_once("\\in") {
+                let by = bound.trim();
+                let begins = inner.start + bound.len() + 3;
+                let domain = Piece::of(text, begins..begins + set.len());
+                if !is_name(by) || domain.lines || domain.text.is_empty() {
+                    return None;
+                }
+                let keys = [by.to_string()];
+                let (by, rows, other) = cases(text, &depths, maps + 3..inner.end, 1, &keys)?;
+                let free = rows.iter().all(|(_, value)| {
+                    !tla_lex::lex(&value.text)
+                        .iter()
+                        .any(|lexeme| matches!(&lexeme.token, Token::Word(word) if *word == by))
+                });
+                return free.then_some(Self::Table {
+                    by,
+                    domain: Some(domain),
+                    rows,
+                    other,
+                });
+            }
+            return labelled(text, &depths, inner, "|->").map(Self::Record);
+        }
+        let fields = labelled(text, &depths, inner, ":")?;
+        fields
+            .iter()
+            .all(|(_, set)| !set.lines)
+            .then_some(Self::Records(fields))
+    }
+
+    /// The lemmas of the table `body` defines, each by its name, its text, its
+    /// key and whether its words are what a proof reads, each proved by the
+    /// definition alone, what it reads left closed; `boolean` where its values
+    /// are truth values, and `taken` the names a bound name must not be.
+    fn lemmas(&self, body: &Body, boolean: bool, taken: &BTreeSet<String>) -> Vec<Stated> {
+        let name = body.name.as_str();
+        let by: &[&str] = &[name];
+        let shape = format!("{name}Shape");
+        let row = |at: usize| format!("{name}Row{}", at + 1);
+        let equals = if boolean { "<=>" } else { "=" };
+        match self {
+            Self::Set(members) => {
+                let listed: Vec<&str> = members.iter().map(|member| member.text.as_str()).collect();
+                let mut out = vec![(
+                    shape.clone(),
+                    lemma(
+                        &shape,
+                        "",
+                        &format!("{name} \\subseteq {{{}}}", listed.join(", ")),
+                        by,
+                    ),
+                    Key::Always,
+                    false,
+                )];
+                for (at, member) in members.iter().enumerate() {
+                    out.push((
+                        row(at),
+                        lemma(&row(at), "", &format!("({}) \\in {name}", member.text), by),
+                        Key::Words(words_of(&member.text)),
+                        true,
+                    ));
+                }
+                out
+            }
+            Self::Tuple(rows) => {
+                let own: Vec<String> = (1..=rows.len())
+                    .map(|index| format!("{name}[{index}]"))
+                    .collect();
+                let mut out = vec![(
+                    shape.clone(),
+                    lemma(&shape, "", &format!("{name} = <<{}>>", own.join(", ")), by),
+                    Key::Always,
+                    false,
+                )];
+                for (at, value) in rows.iter().enumerate() {
+                    let index = (at + 1).to_string();
+                    out.push((
+                        row(at),
+                        lemma(
+                            &row(at),
+                            "",
+                            &related(&format!("{name}[{index}]"), "=", value),
+                            by,
+                        ),
+                        Key::Index(name.to_string(), index),
+                        true,
+                    ));
+                }
+                out
+            }
+            Self::Record(fields) => {
+                let own: Vec<String> = fields
+                    .iter()
+                    .map(|(field, _)| format!("{field} |-> {name}.{field}"))
+                    .collect();
+                let mut out = vec![(
+                    shape.clone(),
+                    lemma(&shape, "", &format!("{name} = [{}]", own.join(", ")), by),
+                    Key::Always,
+                    false,
+                )];
+                for (at, (field, value)) in fields.iter().enumerate() {
+                    out.push((
+                        row(at),
+                        lemma(
+                            &row(at),
+                            "",
+                            &related(&format!("{name}.{field}"), "=", value),
+                            by,
+                        ),
+                        Key::Words(vec![field.clone()]),
+                        true,
+                    ));
+                }
+                out
+            }
+            Self::Records(fields) => {
+                let mut member = "r".to_string();
+                while taken.contains(&member) {
+                    member.push('_');
+                }
+                let own: Vec<String> = fields
+                    .iter()
+                    .map(|(field, _)| format!("{field} |-> {member}.{field}"))
+                    .collect();
+                let typed: String = fields
+                    .iter()
+                    .map(|(field, set)| format!(" /\\ {member}.{field} \\in ({})", set.text))
+                    .collect();
+                let formula = format!(
+                    "{member} \\in {name} <=> ({member} = [{}]{typed})",
+                    own.join(", ")
+                );
+                vec![(
+                    shape.clone(),
+                    lemma(&shape, &member, &formula, by),
+                    Key::Always,
+                    true,
+                )]
+            }
+            Self::Table {
+                by: key,
+                domain,
+                rows,
+                other,
+            } => {
+                let keys: Vec<&str> = rows.iter().map(|(written, _)| written.as_str()).collect();
+                let keys = keys.join(", ");
+                let others = format!("{name}Other");
+                let mut out = Vec::new();
+                match domain {
+                    Some(domain) => {
+                        out.push((
+                            shape.clone(),
+                            lemma(
+                                &shape,
+                                "",
+                                &format!("DOMAIN {name} = ({})", domain.text),
+                                by,
+                            ),
+                            Key::Always,
+                            false,
+                        ));
+                        for (at, (row_key, value)) in rows.iter().enumerate() {
+                            out.push((
+                                row(at),
+                                lemma(
+                                    &row(at),
+                                    "",
+                                    &related(&format!("{name}[{row_key}]"), "=", value),
+                                    by,
+                                ),
+                                Key::Words(vec![row_key.clone()]),
+                                true,
+                            ));
+                        }
+                        if let Some(other) = other {
+                            out.push((
+                                others.clone(),
+                                lemma(
+                                    &others,
+                                    &format!("{key} \\in {}", domain.text),
+                                    &format!(
+                                        "{key} \\notin {{{keys}}} => {}",
+                                        related(&format!("{name}[{key}]"), "=", other)
+                                    ),
+                                    by,
+                                ),
+                                Key::Always,
+                                false,
+                            ));
+                        }
+                    }
+                    None => {
+                        let params = body.params.join(", ");
+                        let applied = format!("{name}({params})");
+                        for (at, (row_key, value)) in rows.iter().enumerate() {
+                            out.push((
+                                row(at),
+                                lemma(
+                                    &row(at),
+                                    &params,
+                                    &format!(
+                                        "{key} = {row_key} => {}",
+                                        related(&applied, equals, value)
+                                    ),
+                                    by,
+                                ),
+                                Key::Words(vec![row_key.clone()]),
+                                true,
+                            ));
+                        }
+                        if let Some(other) = other {
+                            out.push((
+                                others.clone(),
+                                lemma(
+                                    &others,
+                                    &params,
+                                    &format!(
+                                        "{key} \\notin {{{keys}}} => {}",
+                                        related(&applied, equals, other)
+                                    ),
+                                    by,
+                                ),
+                                Key::Always,
+                                false,
+                            ));
+                        }
+                    }
+                }
+                out
+            }
+        }
+    }
+}
+
+/// The items of `inner` of `text` that stand apart by commas, none empty.
+fn items(text: &str, depths: &[Option<usize>], inner: Range<usize>) -> Option<Vec<Piece>> {
+    if text[inner.clone()].trim().is_empty() {
+        return Some(Vec::new());
+    }
+    cut(text, depths, inner, 1, ",")
+        .into_iter()
+        .map(|item| {
+            let piece = Piece::of(text, item);
+            (!piece.text.is_empty()).then_some(piece)
+        })
+        .collect()
+}
+
+/// The fields of `inner` of `text`, each a name, `sep` and its value.
+fn labelled(
+    text: &str,
+    depths: &[Option<usize>],
+    inner: Range<usize>,
+    sep: &str,
+) -> Option<Vec<(String, Piece)>> {
+    cut(text, depths, inner, 1, ",")
+        .into_iter()
+        .map(|item| {
+            let at = *at_depth(text, depths, item.clone(), 1, sep).first()?;
+            let field = text[item.start..at].trim();
+            let value = Piece::of(text, at + sep.len()..item.end);
+            if !is_name(field) || value.text.is_empty() {
+                return None;
+            }
+            Some((field.to_string(), value))
+        })
+        .collect()
+}
+
+/// A `CASE` read as a table: the name each guard holds equal to a key, each
+/// row's key and value, and the value of `OTHER`.
+type Cases = (String, Vec<(String, Piece)>, Option<Piece>);
+
+/// The rows of the `CASE` that `range` of `text` is, at `depth`, where each
+/// guard but `OTHER` is one of `keys`, the same one, equal to a string or a
+/// number.
+fn cases(
+    text: &str,
+    depths: &[Option<usize>],
+    range: Range<usize>,
+    depth: usize,
+    keys: &[String],
+) -> Option<Cases> {
+    let range = trimmed(text, range);
+    let written = &text[range.clone()];
+    if !written
+        .strip_prefix("CASE")
+        .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+    {
+        return None;
+    }
+    let mut by: Option<String> = None;
+    let mut rows: Vec<(String, Piece)> = Vec::new();
+    let mut other: Option<Piece> = None;
+    for arm in cut(text, depths, range.start + 4..range.end, depth, "[]") {
+        let to = *at_depth(text, depths, arm.clone(), depth, "->").first()?;
+        let guard = text[arm.start..to].trim();
+        let value = Piece::of(text, to + 2..arm.end);
+        if guard == "OTHER" {
+            other = Some(value);
+            continue;
+        }
+        let (name, key) = guard.split_once('=')?;
+        let (name, key) = (name.trim(), key.trim());
+        if !keys.iter().any(|k| k == name)
+            || !is_key(key)
+            || by.as_deref().is_some_and(|b| b != name)
+        {
+            return None;
+        }
+        by = Some(name.to_string());
+        rows.push((key.to_string(), value));
+    }
+    Some((by?, rows, other))
+}
+
+/// `lhs op (value)`, the value on its line or its lines where they stand.
+fn related(lhs: &str, op: &str, value: &Piece) -> String {
+    if value.lines {
+        format!("{lhs} {op} (\n{}\n        )", value.text)
+    } else {
+        format!("{lhs} {op} ({})", value.text)
+    }
+}
+
+/// The lemma `name` that states `formula`, for every value of the names
+/// `bound` binds where there are any, proved by the definitions `defs`.
+fn lemma(name: &str, bound: &str, formula: &str, defs: &[&str]) -> String {
+    let quantified = if bound.is_empty() {
+        String::new()
+    } else {
+        format!("    \\A {bound} :\n")
+    };
+    format!(
+        "LEMMA {name} ==\n{quantified}        {formula}\n  BY DEF {}\n",
+        defs.join(", ")
+    )
 }
 
 /// The lemma `name` that `body` is the definition of its operator, for
-/// every value of its parameters, proved by that definition alone. The
-/// definition's lines keep their columns, so a list of bullets in it is read
-/// as it is in the module.
-fn defining(name: &str, body: &Body) -> String {
-    let (bound, applied) = if body.params.is_empty() {
-        (String::new(), body.name.clone())
+/// every value of its parameters, proved by that definition alone; by `<=>`
+/// where it is a truth value. The definition's lines keep their columns, so
+/// a list of bullets in it is read as it is in the module.
+fn defining(name: &str, body: &Body, boolean: bool) -> String {
+    let params = body.params.join(", ");
+    let applied = if body.params.is_empty() {
+        body.name.clone()
     } else {
-        let params = body.params.join(", ");
-        (
-            format!("    \\A {params} :\n"),
-            format!("{}({params})", body.name),
-        )
+        format!("{}({params})", body.name)
     };
-    format!(
-        "LEMMA {name} ==\n{bound}        {applied} = (\n{}\n        )\n  BY DEF {}\n",
-        body.text, body.name
+    let equals = if boolean { "<=>" } else { "=" };
+    lemma(
+        name,
+        &params,
+        &related(&applied, equals, &Piece::whole(body)),
+        &[body.name.as_str()],
     )
 }
 
 /// The skeleton of `theorem`, a theorem of the model `model` whose
 /// variables, in the order the model declares them, are `variables`, and
-/// whose module's operators have the stages `stages`.
-pub fn print(model: &str, theorem: &Theorem, variables: &[String], stages: &Stages) -> Skeleton {
-    Printer::new(model, theorem, variables, stages, None).skeleton()
+/// whose definitions a proof opens and leaves closed as `definitions` holds.
+pub fn print(
+    model: &str,
+    theorem: &Theorem,
+    variables: &[String],
+    definitions: &Definitions,
+) -> Skeleton {
+    Printer::new(model, theorem, variables, definitions, None).skeleton()
 }
 
 /// The skeleton of the run that takes `theorem.without` out of its
@@ -261,13 +1514,13 @@ pub fn print_without(
     model: &str,
     theorem: &Theorem,
     variables: &[String],
-    stages: &Stages,
+    definitions: &Definitions,
 ) -> Skeleton {
     Printer::new(
         model,
         theorem,
         variables,
-        stages,
+        definitions,
         Some(theorem.without.as_str()),
     )
     .skeleton()
@@ -368,8 +1621,10 @@ struct Printer<'a> {
     model: &'a str,
     theorem: &'a Theorem,
     variables: &'a [String],
-    /// The stages of the model's operators, each opened by its lemma.
-    stages: &'a Stages,
+    /// What a proof opens, and the lemmas of what it leaves closed.
+    definitions: &'a Definitions,
+    /// The lemmas the proofs printed so far cite, which the base states.
+    cited: RefCell<BTreeSet<String>>,
     /// The invariant the proof is of: the theorem's, or the one with a part
     /// taken out.
     invariant: String,
@@ -387,7 +1642,7 @@ impl<'a> Printer<'a> {
         model: &'a str,
         theorem: &'a Theorem,
         variables: &'a [String],
-        stages: &'a Stages,
+        definitions: &'a Definitions,
         without: Option<&'a str>,
     ) -> Self {
         let parts: Vec<&Part> = theorem
@@ -404,7 +1659,8 @@ impl<'a> Printer<'a> {
             model,
             theorem,
             variables,
-            stages,
+            definitions,
+            cited: RefCell::new(BTreeSet::new()),
             invariant,
             parts,
             without,
@@ -414,26 +1670,40 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// The modules, the base printed last of all, as it states the lemmas
+    /// the others cite.
     fn skeleton(&self) -> Skeleton {
         let theorem = self.theorem;
-        let mut modules = Vec::new();
-        if theorem.rests_on_houdini() {
-            modules.push((theorem.constants_module(), self.constants()));
-        }
-        modules.push((theorem.base_module(), self.base()));
+        let mut proofs = Vec::new();
         for action in &theorem.actions {
-            modules.push((theorem.step_module(&action.name), self.step(action)));
+            proofs.push((theorem.step_module(&action.name), self.step(action)));
         }
         if theorem.refines.is_some() {
             for action in &theorem.actions {
-                modules.push((
+                proofs.push((
                     theorem.refinement_module(&action.name),
                     self.refinement_step(action),
                 ));
             }
         }
-        modules.push((theorem.module.clone(), self.top()));
+        proofs.push((theorem.module.clone(), self.top()));
+        let mut modules = Vec::new();
+        if theorem.rests_on_houdini() {
+            modules.push((theorem.constants_module(), self.constants()));
+        }
+        modules.push((theorem.base_module(), self.base()));
+        modules.extend(proofs);
         Skeleton { modules }
+    }
+
+    /// What a proof that opens `defs` opens besides and the lemmas it cites
+    /// ([`Definitions::opened`]), each lemma kept for the base to state.
+    fn opening(&self, defs: &[&str]) -> (Vec<&'a str>, Vec<&'a str>) {
+        let (lemmas, opened) = self.definitions.opened(defs);
+        self.cited
+            .borrow_mut()
+            .extend(lemmas.iter().map(|lemma| lemma.to_string()));
+        (lemmas, opened)
     }
 
     fn open(&self, name: &str, extends: &[String]) -> String {
@@ -567,7 +1837,7 @@ impl<'a> Printer<'a> {
                     let hint = hints.parts.get(name).cloned().unwrap_or_default();
                     let mut defs = vec![first, name, ty];
                     defs.extend(strs(&hint.defs));
-                    let (lemmas, opened) = self.stages.opened(&defs);
+                    let (lemmas, opened) = self.opening(&defs);
                     let mut facts = strs(&hint.facts);
                     facts.extend(lemmas);
                     defs.extend(opened);
@@ -593,7 +1863,7 @@ impl<'a> Printer<'a> {
                         let hint = hints.parts.get(*part).cloned().unwrap_or_default();
                         let mut defs = vec![first, *part, ty];
                         defs.extend(strs(&hint.defs));
-                        let (lemmas, opened) = self.stages.opened(&defs);
+                        let (lemmas, opened) = self.opening(&defs);
                         defs.extend(opened);
                         out.push_str(&format!(
                             "{label}. ASSUME NEW {} \\in {} PROVE {part}({}){prime}\n",
@@ -678,13 +1948,17 @@ impl<'a> Printer<'a> {
             ));
             out.push('\n');
         }
-        if !self.stages.lemmas.is_empty() {
-            out.push_str(
-                "\n\\* Each stage of an operator of the model, as the lemma that states its\n\
-                 \\* definition: a proof that opens the operator cites the lemma of each\n\
-                 \\* stage it reaches, and opens one stage at a time (docs/adr/0179).\n",
-            );
-            for (_, _, lemma) in &self.stages.lemmas {
+        let cited = self.cited.borrow();
+        let lemmas = self.definitions.texts(&cited);
+        if !lemmas.is_empty() {
+            out.push_str(&format!(
+                "\n\\* Each definition a proof leaves closed, by the lemmas that state it\n\
+                 \\* (docs/adr/0179): a stage of an operator, and a definition written out\n\
+                 \\* in more than {WRITTEN_OUT} words, by its definition; a table written out in\n\
+                 \\* the module, by its shape and by each row a proof reads by its key. A\n\
+                 \\* proof cites them in place of opening the definition.\n"
+            ));
+            for lemma in lemmas {
                 out.push('\n');
                 out.push_str(lemma);
             }
@@ -794,7 +2068,7 @@ impl<'a> Printer<'a> {
             promise_vars.as_str(),
         ];
         defs.extend(strs(&hint.defs));
-        let (lemmas, opened) = self.stages.opened(&defs);
+        let (lemmas, opened) = self.opening(&defs);
         let mut facts = strs(&hint.facts);
         facts.extend(lemmas);
         defs.extend(opened);
@@ -816,7 +2090,7 @@ impl<'a> Printer<'a> {
         facts.extend(strs(&hint.facts));
         let mut all = defs.to_vec();
         all.extend(strs(&hint.defs));
-        let (lemmas, opened) = self.stages.opened(&all);
+        let (lemmas, opened) = self.opening(&all);
         facts.extend(lemmas);
         all.extend(opened);
         (facts, all)
@@ -1014,7 +2288,7 @@ mod tests {
     /// more than the base.
     #[test]
     fn a_step_module_proves_each_part_of_the_invariant_kept_by_its_action() {
-        let skeleton = print("Mutex", &mutex(), &variables(), &Stages::default());
+        let skeleton = print("Mutex", &mutex(), &variables(), &Definitions::default());
         let names: Vec<&str> = skeleton.modules.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1050,7 +2324,7 @@ mod tests {
     /// invariant and PTL.
     #[test]
     fn the_top_module_proves_the_induction_by_the_case_split_of_next() {
-        let skeleton = print("Mutex", &mutex(), &variables(), &Stages::default());
+        let skeleton = print("Mutex", &mutex(), &variables(), &Definitions::default());
         let expected = format!(
             "---- MODULE MutexProof ----\n{OPENING}\
              EXTENDS MutexProofStepAcquire, MutexProofStepRelease\n\n\
@@ -1081,7 +2355,7 @@ mod tests {
     /// with its bullets out of line.
     #[test]
     fn the_run_without_a_part_proves_the_invariant_that_lacks_it() {
-        let skeleton = print_without("Mutex", &mutex(), &variables(), &Stages::default());
+        let skeleton = print_without("Mutex", &mutex(), &variables(), &Definitions::default());
         let base = skeleton.text("MutexProofBase").expect("a base");
         assert!(
             base.ends_with(
@@ -1124,7 +2398,7 @@ mod tests {
         theorem
             .actions
             .push(serde_json::from_value(json!({"name": "Tick"})).expect("an action"));
-        let skeleton = print("Mutex", &theorem, &variables(), &Stages::default());
+        let skeleton = print("Mutex", &theorem, &variables(), &Definitions::default());
         let names: Vec<&str> = skeleton.modules.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1176,7 +2450,7 @@ mod tests {
             "implies": {"Exclusion": {"facts": ["L2"]}}
         }))
         .expect("hints");
-        let skeleton = print("Mutex", &theorem, &variables(), &Stages::default());
+        let skeleton = print("Mutex", &theorem, &variables(), &Definitions::default());
         let release = skeleton.text("MutexProofStepRelease").expect("a step");
         assert!(
             release.contains("<1> USE Assumptions, L0 DEF TypeOK, Inv\n"),
@@ -1229,7 +2503,12 @@ mod tests {
     /// declared budget is not the first thing a module uses.
     #[test]
     fn a_part_over_a_set_is_proved_at_a_new_element_of_it() {
-        let skeleton = print("Links", &links(), &links_variables(), &Stages::default());
+        let skeleton = print(
+            "Links",
+            &links(),
+            &links_variables(),
+            &Definitions::default(),
+        );
         let expected = format!(
             "---- MODULE LinksProofStepClose ----\n{LINKS_OPENING}EXTENDS LinksProofBase\n\
              USE SMTT(\"r5\"), Zenon\n\n\
@@ -1266,7 +2545,12 @@ mod tests {
     /// type invariant or a part where the invariant is unfolded.
     #[test]
     fn the_top_module_proves_each_part_over_a_set_at_the_initial_state() {
-        let skeleton = print("Links", &links(), &links_variables(), &Stages::default());
+        let skeleton = print(
+            "Links",
+            &links(),
+            &links_variables(),
+            &Definitions::default(),
+        );
         let expected = format!(
             "---- MODULE LinksProof ----\n{LINKS_OPENING}\
              EXTENDS LinksProofStepClose\nUSE SMTT(\"r5\"), Zenon\n\n\
@@ -1299,7 +2583,12 @@ mod tests {
     /// or leaves its group's quantifier out of the invariant that lacks it.
     #[test]
     fn the_run_without_a_part_over_a_set_keeps_the_rest_of_its_group() {
-        let skeleton = print_without("Links", &links(), &links_variables(), &Stages::default());
+        let skeleton = print_without(
+            "Links",
+            &links(),
+            &links_variables(),
+            &Definitions::default(),
+        );
         let base = skeleton.text("LinksProofBase").expect("a base");
         assert!(
             base.ends_with(
@@ -1339,7 +2628,12 @@ mod tests {
             }}}
         }))
         .expect("hints");
-        let skeleton = print("Links", &theorem, &links_variables(), &Stages::default());
+        let skeleton = print(
+            "Links",
+            &theorem,
+            &links_variables(),
+            &Definitions::default(),
+        );
         let close = skeleton.text("LinksProofStepClose").expect("a step");
         assert!(
             close.contains(
@@ -1382,11 +2676,16 @@ mod tests {
         assert_eq!(used, "USE SMTT(\"r5\"), Zenon\n");
         let methods: Vec<&str> = super::super::tlaps::DEFAULT_METHODS.split(',').collect();
         assert_eq!(methods, ["smt", "zenon"]);
-        let skeleton = print("Mutex", &mutex(), &variables(), &Stages::default());
+        let skeleton = print("Mutex", &mutex(), &variables(), &Definitions::default());
         for (name, text) in &skeleton.modules {
             assert!(!text.contains("SMTT"), "{name}: {text}");
         }
-        let skeleton = print("Links", &links(), &links_variables(), &Stages::default());
+        let skeleton = print(
+            "Links",
+            &links(),
+            &links_variables(),
+            &Definitions::default(),
+        );
         for (name, text) in &skeleton.modules {
             assert!(
                 text.contains("\nUSE SMTT(\"r5\"), Zenon\n"),
@@ -1436,7 +2735,7 @@ mod tests {
             "Counter",
             &counter(),
             &["x".to_string(), "y".to_string()],
-            &Stages::default(),
+            &Definitions::default(),
         );
         let names: Vec<&str> = skeleton.modules.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
@@ -1504,7 +2803,7 @@ mod tests {
             "Counter",
             &counter(),
             &["x".to_string(), "y".to_string()],
-            &Stages::default(),
+            &Definitions::default(),
         );
         let base = skeleton.text("CounterProofBase").expect("a base");
         assert!(
@@ -1561,8 +2860,8 @@ mod tests {
             "obligations": 0
         }))
         .expect("a theorem");
-        let stages = Stages::read(&[FLAT, LIB]);
-        let skeleton = print("Flat", &theorem, &["x".to_string()], &stages);
+        let definitions = Definitions::read(&[FLAT, LIB]);
+        let skeleton = print("Flat", &theorem, &["x".to_string()], &definitions);
         let base = skeleton.text("FlatProofBase").expect("the base");
         assert!(
             base.ends_with(
@@ -1596,9 +2895,151 @@ mod tests {
         for closed in ["Microstep_x1Def", "Unread", "Microstep_x1,"] {
             assert!(!top.contains(closed), "{closed} in\n{top}");
         }
-        let without = print_without("Flat", &theorem, &["x".to_string()], &stages);
+        let without = print_without("Flat", &theorem, &["x".to_string()], &definitions);
         assert!(without
             .text("FlatProofBase")
             .is_some_and(|text| text.contains("LEMMA Microstep_x1Def ==")));
+    }
+
+    const TABLE: &str = "---- MODULE Table ----\n\
+        EXTENDS Naturals, Sequences\n\
+        VARIABLES x\n\
+        Keys == {\"a\", \"b\"}\n\
+        Row(k, v) == [key |-> k, val |-> v]\n\
+        Rows == <<\n    Row(1, 10),\n    Row(2, 20)\n>>\n\
+        Start == [at |-> 0, seen |-> {}]\n\
+        Cell == [at : Nat, seen : SUBSET Keys]\n\
+        Pick(k) ==\n    CASE k = \"a\" -> 1\n      [] k = \"b\" -> 2\n      [] OTHER -> 0\n\
+        Init == x = Start.at\n\
+        Step == x' = Pick(\"a\") + Rows[2].val /\\ x \\in 0..Len(Rows)\n\
+        Hold == x' = x /\\ Start \\in Cell\n\
+        ====\n";
+
+    /// The theorem of a model with the actions `actions` and the one part
+    /// `Positive`.
+    fn theorem_of(module: &str, actions: &[&str]) -> Theorem {
+        let actions: Vec<serde_json::Value> =
+            actions.iter().map(|name| json!({ "name": name })).collect();
+        serde_json::from_value(json!({
+            "module": module,
+            "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+            "invariant": {"name": "Inv", "parts": ["Positive"]},
+            "type_invariant": "TypeOK",
+            "actions": actions,
+            "assumptions": {"module": "TableAssumptions", "facts": ["Assumptions"]},
+            "implies": [],
+            "without": "Positive",
+            "obligations": 0
+        }))
+        .expect("a theorem")
+    }
+
+    /// docs/adr/0179, "Amended 2026-12-07": a table written out in the module
+    /// is never opened by a proof; the base states its shape and each of its
+    /// rows as lemmas proved by its definition, and a cell cites the shape of
+    /// each table it reaches and each row whose key what it reads holds. Turns
+    /// red if a cell opens a table (the whole table again in each obligation),
+    /// cites a row it does not read or misses one it does, or a lemma of a
+    /// table states another row, shape or key.
+    #[test]
+    fn a_table_is_never_opened_and_a_proof_reads_the_rows_it_reads() {
+        let theorem = theorem_of("TableProof", &["Step", "Hold"]);
+        let definitions = Definitions::read(&[TABLE]);
+        let skeleton = print("Table", &theorem, &["x".to_string()], &definitions);
+        for (module, text) in &skeleton.modules {
+            if module == "TableProofBase" {
+                continue;
+            }
+            for line in text.lines() {
+                let Some((_, opened)) = line.split_once(" DEF ") else {
+                    continue;
+                };
+                for table in ["Keys", "Rows", "Start", "Cell", "Pick"] {
+                    assert!(
+                        !opened.split(", ").any(|name| name == table),
+                        "{module} opens {table}: {line}"
+                    );
+                }
+            }
+        }
+        let step = skeleton
+            .text("TableProofStepStep")
+            .expect("the step of Step");
+        assert!(
+            step.contains(
+                "<1>1. TypeOK'\n  BY RowsShape, RowsRow2, PickRow1, PickOther DEF Step, TypeOK, Row\n"
+            ),
+            "{step}"
+        );
+        let hold = skeleton
+            .text("TableProofStepHold")
+            .expect("the step of Hold");
+        assert!(
+            hold.contains(
+                "<1>1. TypeOK'\n  BY KeysShape, StartShape, StartRow1, StartRow2, CellShape DEF Hold, TypeOK\n"
+            ),
+            "{hold}"
+        );
+        let top = skeleton.text("TableProof").expect("the top module");
+        assert!(
+            top.contains("<1>1. TypeOK\n  BY StartShape, StartRow1 DEF Init, TypeOK\n"),
+            "{top}"
+        );
+        let base = skeleton.text("TableProofBase").expect("the base");
+        for lemma in [
+            "LEMMA KeysShape ==\n        Keys \\subseteq {\"a\", \"b\"}\n  BY DEF Keys\n",
+            "LEMMA RowsShape ==\n        Rows = <<Rows[1], Rows[2]>>\n  BY DEF Rows\n",
+            "LEMMA RowsRow2 ==\n        Rows[2] = (Row(2, 20))\n  BY DEF Rows\n",
+            "LEMMA StartShape ==\n        Start = [at |-> Start.at, seen |-> Start.seen]\n  BY DEF Start\n",
+            "LEMMA StartRow1 ==\n        Start.at = (0)\n  BY DEF Start\n",
+            "LEMMA StartRow2 ==\n        Start.seen = ({})\n  BY DEF Start\n",
+            "LEMMA CellShape ==\n    \\A r :\n        r \\in Cell <=> (r = [at |-> r.at, seen |-> r.seen] /\\ r.at \\in (Nat) /\\ r.seen \\in (SUBSET Keys))\n  BY DEF Cell\n",
+            "LEMMA PickRow1 ==\n    \\A k :\n        k = \"a\" => Pick(k) = (1)\n  BY DEF Pick\n",
+            "LEMMA PickOther ==\n    \\A k :\n        k \\notin {\"a\", \"b\"} => Pick(k) = (0)\n  BY DEF Pick\n",
+        ] {
+            assert!(base.contains(lemma), "{lemma} in\n{base}");
+        }
+        for uncited in ["KeysRow1", "RowsRow1", "PickRow2"] {
+            assert!(!base.contains(uncited), "{uncited} in\n{base}");
+        }
+    }
+
+    const GROWN: &str = "---- MODULE Grown ----\n\
+        EXTENDS Naturals\n\
+        VARIABLES x\n\
+        Leaf == 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10\n\
+        Twice(a) == a + a\n\
+        Grown == Twice(Twice(Twice(Twice(Twice(Twice(Leaf))))))\n\
+        Big == x' = Grown\n\
+        ====\n";
+
+    /// docs/adr/0179, "Amended 2026-12-07": a definition written out (each
+    /// argument where its parameter stands) in more than `WRITTEN_OUT` words
+    /// has the definition it reads that shortens it most closed, and cited by
+    /// the lemma of its definition. `Grown` is 1279 words with `Twice` opened, 127
+    /// with `Leaf` closed and 31 with `Twice` closed. Turns red if what a proof
+    /// opens is weighed without its arguments, if the definition closed is not
+    /// the one that shortens it most, or if a closed definition is opened.
+    #[test]
+    fn a_definition_written_out_past_the_bound_is_cited_by_its_lemma() {
+        let theorem = theorem_of("GrownProof", &["Big"]);
+        let definitions = Definitions::read(&[GROWN]);
+        let skeleton = print("Grown", &theorem, &["x".to_string()], &definitions);
+        let big = skeleton.text("GrownProofStepBig").expect("the step of Big");
+        assert!(
+            big.contains("<1>1. TypeOK'\n  BY TwiceDef DEF Big, TypeOK, Leaf, Grown\n"),
+            "{big}"
+        );
+        let base = skeleton.text("GrownProofBase").expect("the base");
+        assert!(
+            base.contains(
+                "LEMMA TwiceDef ==\n    \\A a :\n        Twice(a) = (\n            a + a\n        )\n  BY DEF Twice\n"
+            ),
+            "{base}"
+        );
+        assert!(
+            !base.contains("GrownDef") && !base.contains("LeafDef"),
+            "{base}"
+        );
     }
 }
