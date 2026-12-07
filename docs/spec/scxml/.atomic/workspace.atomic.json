@@ -9354,6 +9354,11 @@
           "file": "backends/c/runtime/include/sce/types.h",
           "symbol": "sce_delay_ticks_ms",
           "kind": "implements"
+        },
+        {
+          "file": "sce/include/common/SendSchedulingHelper.h",
+          "symbol": "schedulerTicks",
+          "kind": "implements"
         }
       ],
       "normative_excerpt": {

@@ -1079,10 +1079,12 @@ bool ActionExecutorImpl::executeSendAction(const SendAction &action) {
         // argument that cannot be evaluated: error.execution with the send
         // id, the message discarded rather than scheduled under some default
         // wait, and the block ends (§scxml-4.9). An expression that throws
-        // reaches the catch below. A static delay was judged above.
+        // reaches the catch below. A static delay was judged above. The
+        // schedulers count milliseconds, so the delay waits its microseconds
+        // rounded up to the next one, never down (ARCHITECTURE.md, "Durations").
         std::chrono::milliseconds delay{0};
         if (!action.getDelay().empty()) {
-            delay = *SendSchedulingHelper::parseDelayString(action.getDelay());
+            delay = SendSchedulingHelper::schedulerTicks(*SendSchedulingHelper::parseDelayString(action.getDelay()));
         } else if (!action.getDelayExpr().empty()) {
             const std::string delayStr = evaluateExpression(action.getDelayExpr());
             const auto parsed = SendSchedulingHelper::parseDelayString(delayStr);
@@ -1094,7 +1096,7 @@ bool ActionExecutorImpl::executeSendAction(const SendAction &action) {
                 }
                 return false;
             }
-            delay = *parsed;
+            delay = SendSchedulingHelper::schedulerTicks(*parsed);
         }
 
         // ALL script engine operations complete - now safe to call EventDispatcher

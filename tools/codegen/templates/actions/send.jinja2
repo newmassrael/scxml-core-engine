@@ -564,7 +564,9 @@ if (::SCE::SendHelper::isUnreachableTarget(dynamicTarget)) {
 // W3C SCXML 6.2: the wait is named by an expression evaluated now, at send
 // time. The expression failing is the argument error, and so is a value that
 // is not the CSS2 time the clause names (ARCHITECTURE.md, "Durations"): the
-// message is not scheduled under some default wait.
+// message is not scheduled under some default wait. The scheduler counts
+// milliseconds, so the wait is the delay's microseconds rounded up to the next
+// one, never down (ARCHITECTURE.md, "Durations").
 [[maybe_unused]] std::chrono::milliseconds delayMs{0};
 {% if action.native_delay %}
 {# `datamodel="sce-static"`: the wait is a string computed from the machine's
@@ -585,7 +587,7 @@ if (::SCE::SendHelper::isUnreachableTarget(dynamicTarget)) {
     if (!parsedDelay) {
 {{ send_arg_error('SendDelayInvalid', "<send> delayexpr is not a CSS2 time", block_end, '        ') }}
     }
-    delayMs = *parsedDelay;
+    delayMs = ::SCE::SendSchedulingHelper::schedulerTicks(*parsedDelay);
 }
 {% elif has_script %}
 {
@@ -599,14 +601,15 @@ if (::SCE::SendHelper::isUnreachableTarget(dynamicTarget)) {
     if (!parsedDelay) {
 {{ send_arg_error('SendDelayInvalid', "<send> delayexpr is not a CSS2 time", block_end, '        ') }}
     }
-    delayMs = *parsedDelay;
+    delayMs = ::SCE::SendSchedulingHelper::schedulerTicks(*parsedDelay);
 }
 {% else %}
 #error "SCE codegen drift: `<send delayexpr=>` is a dynamic attribute, yet this machine emits no script engine. script_engine_analyzer::send_has_dynamic_attr must raise SendDynamicAttr for it."
 {% endif %}
 {% elif action.delay %}
-// The build read the static delay once, by the grammar every engine shares.
-[[maybe_unused]] const std::chrono::milliseconds delayMs{ {{ action.delay_ms }} };
+// The build read the static delay once, by the grammar every engine shares, in
+// microseconds; the scheduler waits them rounded up to its next millisecond.
+[[maybe_unused]] const std::chrono::milliseconds delayMs = ::SCE::SendSchedulingHelper::schedulerTicks(std::chrono::microseconds{ {{ action.delay_us }} });
 {% endif %}
 {% set has_delay = action.delay or action.delayexpr %}
 {% if is_http and action.targetexpr %}
@@ -797,7 +800,7 @@ engine.raise(Engine::EventWithMetadata::platformError(
    named, so a host-served send carrying one waits exactly as an ordinary send
    does. The scheduled form performs the same act from `tick()` at the
    deadline, including the §scxml-6.2 report for an act nobody performed. #}
-{% set host_delay_ms = action.delay_ms if (action.delay_ms is defined and action.delay_ms is not none and action.delay_ms > 0) else 0 %}
+{% set host_delay_us = action.delay_us if (action.delay_us is defined and action.delay_us is not none and action.delay_us > 0) else 0 %}
 // §scxml-6.2.5: "{{ action.send_type }}" is served by the host, which declared
 // it to this build. Dispatch rather than refuse.
 {
@@ -823,9 +826,9 @@ engine.raise(Engine::EventWithMetadata::platformError(
     // carried back out as a W3C child's send to its parent carries it
     // (§scxml-6.4.1) — the value the non-host Mesh route already reads.
     hostRequest.invokeId = engine.currentEventInvokeId();
-{% if action.delayexpr or host_delay_ms > 0 %}
+{% if action.delayexpr or host_delay_us > 0 %}
 {% if not action.delayexpr %}
-    const auto hostDelayMs = std::chrono::milliseconds{ {{ host_delay_ms }} };
+    const auto hostDelayMs = ::SCE::SendSchedulingHelper::schedulerTicks(std::chrono::microseconds{ {{ host_delay_us }} });
 {% endif %}
     // §scxml-6.2.4: arm it. The engine performs the act when the deadline
     // arrives and reports it there if nobody does, so the unregistered-handler

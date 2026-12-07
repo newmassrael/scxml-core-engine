@@ -9,6 +9,7 @@
 
 #include "common/SendSchedulingHelper.h"
 
+#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -32,15 +33,29 @@ TEST(Durations, ADelayIsReadAsTheOneCss2TimeEveryEngineReads) {
         const auto name = row.at("name").get<std::string>();
         const auto text = row.at("text").get<std::string>();
         const auto got = SCE::SendSchedulingHelper::parseDelayString(text);
-        if (row.at("ms").is_null()) {
+        if (row.at("us").is_null()) {
             EXPECT_FALSE(got.has_value())
-                << name << ": \"" << text << "\" read as " << got->count() << " ms, the table says it is not a time";
+                << name << ": \"" << text << "\" read as " << got->count() << " us, the table says it is not a time";
         } else {
-            const auto want = row.at("ms").get<int64_t>();
+            const auto want = row.at("us").get<int64_t>();
             ASSERT_TRUE(got.has_value()) << name << ": \"" << text << "\" refused, the table says " << want;
             EXPECT_EQ(got->count(), want) << name << ": \"" << text << "\"";
         }
     }
+}
+
+// A delay below a millisecond is held as its microseconds, and the scheduler,
+// which counts milliseconds, waits the next whole one for it and never none
+// (ARCHITECTURE.md, "Durations").
+TEST(Durations, ADelayBelowATickWaitsAWholeTick) {
+    using std::chrono::microseconds;
+    const auto parsed = SCE::SendSchedulingHelper::parseDelayString("0.3ms");
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->count(), 300);
+    EXPECT_EQ(SCE::SendSchedulingHelper::schedulerTicks(microseconds{300}).count(), 1);
+    EXPECT_EQ(SCE::SendSchedulingHelper::schedulerTicks(microseconds{1500}).count(), 2);
+    EXPECT_EQ(SCE::SendSchedulingHelper::schedulerTicks(microseconds{2000}).count(), 2);
+    EXPECT_EQ(SCE::SendSchedulingHelper::schedulerTicks(microseconds{0}).count(), 0);
 }
 
 }  // namespace
