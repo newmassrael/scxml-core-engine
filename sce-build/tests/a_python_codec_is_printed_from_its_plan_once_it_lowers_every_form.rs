@@ -1256,14 +1256,20 @@ fn refusal_of<T, E: std::fmt::Debug>(generated: Result<T, E>, why: &str) -> Stri
 
 /// Holds that the Python backend refuses the document at `path` by `clause`:
 /// its generation answers `generate/unsupported-feature` naming it, and writes
-/// nothing.
+/// nothing. A text codec ([`TEXT_CODEC`]) is refused as one the Python lane
+/// does not serve, `codegen/text-codec-not-served` naming that lane.
 fn assert_refused_by(path: &Path, clause: &str) {
     let refusal = refusal_of(
         compile_forge_file(path, Language::Python, &[], &ForgeCompileOptions::default()),
         "a document the Python backend refuses is not written",
     );
+    let named = if clause == TEXT_CODEC {
+        refusal.contains("CodegenTextCodecNotServed") && refusal.contains("lane: Generated(Python)")
+    } else {
+        refusal.contains("UnsupportedFeature") && refusal.contains(clause)
+    };
     assert!(
-        refusal.contains("UnsupportedFeature") && refusal.contains(clause),
+        named,
         "{} is refused by `{clause}`: {refusal}",
         path.display()
     );
@@ -1609,7 +1615,8 @@ const REFUSED: &[(&str, &str)] = &[];
 /// beyond docs/adr/0085 Landing order step 3a the Python printer does not
 /// lower yet (docs/adr/0101, Landing order step 4e), and the maps of one record
 /// a record signed by name is held to (docs/adr/0109, D9), whose record entry
-/// it does not lower either.
+/// it does not lower either; and the text codecs a grammar reads
+/// ([`TEXT_CODEC`]), which only the lanes that print a grammar's reader serve.
 const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
     (
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_composed.scxml",
@@ -1626,7 +1633,22 @@ const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
         "CBOR entry 'note' holds `record:Note`, a type of the language whose record the printer \
          does not lower in a CBOR codec yet",
     ),
+    (
+        "tests/fixtures/static_datamodel/codec_semver_text.scxml",
+        TEXT_CODEC,
+    ),
+    (
+        "tests/fixtures/static_datamodel/codec_sort_text.scxml",
+        TEXT_CODEC,
+    ),
 ];
+
+/// What the Python printer names a codec a grammar reads by
+/// (`sce:encoding="grammar"`). Such a codec is not a form the printer could
+/// come to lower: the lane does not serve the encoding (docs/adr/0185, D8),
+/// and its generation is refused before the printer is asked, as
+/// `codegen/text-codec-not-served` naming the Python lane.
+const TEXT_CODEC: &str = "a text codec read by a grammar";
 
 /// The directories of the repository that hold codec documents beside the
 /// resources: the Rust conformance fixtures, the conformance contexts, the
