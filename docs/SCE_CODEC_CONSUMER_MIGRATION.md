@@ -5592,3 +5592,29 @@ runtime name it uses is renamed: `vle` keeps its model, its names and its runtim
   `uint32` does not on its account.
 - **A Rust crate that matches on `sce_build`'s `RefusalKind` meets one more kind**, `VarintOutOfRange`, and
   `EncodeFailure::ALL` holds `VleWidthOverflow`; a match without a wildcard arm adds them.
+
+## A cold codec is a table only where its table is the smaller: `ColdCodecs::Smaller` (ADR 0203)
+
+Landing: the commit that adds this section. A build that does not ask for `ColdCodecs::Smaller` generates exactly what
+it did: no public type, generated name, golden or byte on any wire changes.
+
+- **A third cold form.** `ForgeCompileOptions::cold_codecs` takes `ColdCodecs::Smaller` beside `Tables` (still the
+  default) and `Printed`. A build that names its hot roots and asks for it has each cold codec generated as a table
+  only where a size model finds its table smaller than its printed body in every type and the set's tables save more
+  than the walker, and printed with its fields out of line otherwise. Every layout the `Tables` build states is still
+  stated, so a codec's types do not depend on the answer. Each cold codec's unit says the answer in one comment line,
+  "`{Codec}` by the size model (docs/adr/0203): ...", with each type's bytes as a table and printed and the reason. At
+  the stated coefficients every cold codec is printed, so a `Printed` build and a `Smaller` build generate the same
+  forms today.
+- **The model's answers, per codec.** `HotCodecs::size_of(codec)` and `HotCodecs::sizes()` give each cold codec's
+  `sce_build::forge::size_model::CodecSize` (its form, each type's two figures, the reason), which serialises for a
+  size ledger to put beside what it reads of the image. A hot codec and one kept printed have none.
+- **Refitting the model.** `BodyReadSites::build_lists_sized(hot, printed, &model)` is `build_lists` with the
+  coefficients a build hands (`sce_build::forge::size_model::SizeModel`); `build_lists` and `hot_codecs` use
+  `SizeModel::THIRTY_TWO_BIT`.
+- **Two public fields more.** A Rust crate that builds `BodyReadForms` or `SetCodec` by a struct literal adds
+  `BodyReadForms::model_printed` (whether the model prints the codec) and `SetCodec::table_refused` (why no table
+  states the codec, as its generation answers, or `None`); one that gives `BodyReadForms` the rest by
+  `..Default::default()`, or has them made by `InlineDecode::forms` and `BodyReadSites::of_documents`, changes
+  nothing. A match on `ColdCodecs` without a wildcard
+  arm adds `Smaller`.

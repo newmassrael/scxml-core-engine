@@ -147,6 +147,10 @@
   - ADR 0077 section 7: the containers a profile answers with for a codec's variable fields state their layout (D2).
   - ADR 0130 and ADR 0173 decision 5: a chain's admission may name the field of the read's record each known entry is
     kept in (D6).
+- Amended by: ADR 0203 (2026-12-08, D5): D1's "no cost model inside SCE" holds for instructions and for every build
+  but one. A build that asks for `ColdCodecs::Smaller` has the generator choose each cold codec's form by a stated
+  model of its bytes (a table only where it is smaller than the printed body in every type and the set pays the
+  walker), and each codec's unit says the figures; hotness and `--printed` stay the build's declarations.
 - Related: ADR 0081 (a codec's encode is planned once and each backend prints the plan), ADR 0065 section 6 (the
   refinement program; lists held within their bounds, R7, and the law on the inputs of a list's entries judged in the
   scan, R8), ADR 0077 (a declared bound is part of a field's type), ADR 0128 (every read total, one verdict), ADR 0136
