@@ -128,6 +128,18 @@ impl KeyInputs {
         Self { hasher }
     }
 
+    /// The inputs of the key an obligation of `kind` carries in a manifest
+    /// of obligations (docs/adr/0169, D5): the content its discharge is a
+    /// function of, whichever discharger takes it. It is tagged as an
+    /// obligation's, not a discharger's, so it is never the key of a record
+    /// the store keeps.
+    pub fn obligation(kind: &str) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(DOMAIN);
+        feed(&mut hasher, "obligation", kind.as_bytes());
+        Self { hasher }
+    }
+
     /// One more input, `value` under the name `name`.
     pub fn field(mut self, name: &str, value: &[u8]) -> Self {
         feed(&mut self.hasher, name, value);
@@ -476,6 +488,32 @@ mod tests {
         );
         assert_ne!(one, of(&[("a", "xy"), ("b", "Z")]));
         assert_eq!(one.as_str().len(), 64);
+    }
+
+    /// Turns red if an obligation's key is a discharger's of the same inputs,
+    /// or two kinds of obligation given the same inputs share a key.
+    #[test]
+    fn an_obligation_keys_apart_from_every_discharge() {
+        let inductive = KeyInputs::obligation("inductive").field("x", b"1").key();
+        assert_ne!(
+            inductive,
+            KeyInputs::obligation("total").field("x", b"1").key()
+        );
+        for discharger in [
+            Discharger::Tlaps,
+            Discharger::Kani,
+            Discharger::Verus,
+            Discharger::Cbmc,
+        ] {
+            assert_ne!(inductive, KeyInputs::of(discharger).field("x", b"1").key());
+            assert_ne!(
+                KeyInputs::obligation(discharger.name())
+                    .field("x", b"1")
+                    .key(),
+                KeyInputs::of(discharger).field("x", b"1").key(),
+                "an obligation's tag is input"
+            );
+        }
     }
 
     /// Turns red if two dischargers given the same inputs share a key, if a

@@ -312,6 +312,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // The deployments and the schedules the operator names on the command line
     // (`formal schedules`).
     ("src/formal/schedules.rs", Why::Operator, &[("check", 2)]),
+    // The documents the operator names on the command line (`formal obligations`), read whole
+    // for the kind their root declares before they are parsed.
+    ("src/formal/obligations.rs", Why::Operator, &[("derive", 1)]),
     // The seams manifest the operator names (docs/adr/0170, D6), and what it declares in the
     // operator's work tree: the statecharts and seam documents it names, the seam document read
     // again where a mutant made in it is judged.
