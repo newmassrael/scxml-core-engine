@@ -15798,7 +15798,9 @@ fn render_codec(
     // codec it imports, and the values a `<chain>.has(…)` predicate looks
     // for must be values that identifier can hold. The bits a chain leaves
     // out of that identifier are read from the same resolution, once, here.
-    validate_cross_codec_chain_entry_id(m, imports)?;
+    // A known identity's body names an import no type holds, so the chains are
+    // validated against every import the document names.
+    validate_cross_codec_chain_entry_id(m, every_import)?;
     // docs/adr/0100 §1.1: a chain does not end on a flag its entry's tag covers.
     validate_cross_codec_chain_end_outside_entry_tag(m, imports)?;
     let chain_masks = chain_identifier_masks(m, imports);
