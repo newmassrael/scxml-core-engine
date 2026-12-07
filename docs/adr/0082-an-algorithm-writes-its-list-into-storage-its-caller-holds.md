@@ -4,6 +4,7 @@
   rule of 2026-10-26 and 2026-10-27: the most long-term correct structure, textbook in its foundations, cost
   ignored, and accepted the draft the same day.
 - Date: 2026-11-03
+- Amended: 2026-12-07, the destination is the returned list alone (below, "Amendment 2026-12-07").
 - Amends:
   - SCE_FORGE.md §4.12, whose byte-buffer-build and bounded-list tables give C11 a "by-value
     `<symbol>_result_t`" and Rust a `Result<SceOwnedList<T, N>, _>` return.
@@ -265,3 +266,36 @@ changes each backend says how (ADR 0078):
 ## Questions left open
 
 None. Decided 2026-11-03; the first step is 2 above.
+
+## Amendment 2026-12-07: the destination is the returned list alone
+
+Byte-buffer-build v2 (SCE_FORGE.md §4.12) keeps a body's output in the caller's destination (§1) and holds every
+other list of the body in the body's own frame, as each backend holds a local of its kind. It still refused any
+buffer in a body that returns none: a working list's overflow leaves through the channel the output's does, and
+without an output Rust and C11 had none. A consumer's algorithm needs exactly such a list: it walks a list of
+licenses, takes each license's codes whole from one algorithm into a list local, lends that local to another
+algorithm, and returns an enum.
+
+**Decision.** A list local is an ordinary bounded local:
+
+- it is declared with its bound, and built by `<sce:append>` or taken whole from a call that returns a list (§3's
+  commit on success: on Rust the callee writes a destination of its own type, which the local copies);
+- it is read as an argument, by `<sce:foreach>`, by index and by `len`;
+- the destination of §1 is the list the signature returns, and only that list. Every other list is held in the
+  body's own frame on every backend, as v2's working lists are.
+
+A body that returns no buffer and appends to a list declares `may-fail`, whose return is then the channel: Rust's
+`AlgorithmError::CapacityExceeded` through `?`, C11's `{ .ok = false, .why = SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED }`.
+One that does not is refused at the list's `name` (`validation/incompatible-attributes`), and so is a
+`<sce:return>` of a list in a body whose signature returns none, at its `expr`. A byte or text buffer is still only
+ever the output.
+
+**What does not change.** A call that takes or returns a list stays on `ALGORITHM_LIST_CALL_BACKENDS` (Rust); every
+other lane refuses it by name where it is written, and holds a list the body does not return wherever no such call
+is made. No host-facing signature changes: a document that declares such a list was refused before and is
+accepted now, so `docs/SCE_CODEC_CONSUMER_MIGRATION.md` gains no section.
+
+**What holds it.** `sce-build/tests/an_algorithm_reads_a_list_it_does_not_return.rs` (the whole take and the lending
+on Rust, compiled and run; the list held on every algorithm backend; the call refused by name elsewhere; both
+refusals), the two rows of `sce-build/tests/an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it.rs`, and
+`algorithm_list_local_distinct` in the numerical conformance harness.
