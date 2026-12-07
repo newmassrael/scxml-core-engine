@@ -390,17 +390,26 @@ impl Reading<'_> {
 
     /// The values the datamodel holds of each `<data>` the environment gives
     /// `when` (docs/adr/0115, D15), in the saved form, by their ids; none
-    /// where the machine reads no such value.
+    /// where the machine reads no such value. The turn's instant is given
+    /// as a turn opens, as an input is, by its name `_x.now_ms`
+    /// (docs/adr/0172, D6).
     fn given(&self, tables: &ModelTables, when: Chosen) -> Result<Map<String, Json>, String> {
+        let given_when = |chosen: Chosen| {
+            chosen == when || (when == Chosen::Sampled && chosen == Chosen::Instant)
+        };
         let mut given = Map::new();
         let (Some(typed), true) = (
             &tables.typed,
-            tables.chosen.iter().any(|(_, chosen)| *chosen == when),
+            tables.chosen.iter().any(|(_, chosen)| given_when(*chosen)),
         ) else {
             return Ok(given);
         };
         let datamodel = self.value("datamodel")?;
-        for (id, _) in tables.chosen.iter().filter(|(_, chosen)| *chosen == when) {
+        for (id, chosen) in tables
+            .chosen
+            .iter()
+            .filter(|(_, chosen)| given_when(*chosen))
+        {
             let value = typed
                 .iter()
                 .find(|(field, _)| field == id)
@@ -411,7 +420,12 @@ impl Reading<'_> {
                         &datamodel,
                     )
                 })?;
-            given.insert(id.clone(), value);
+            let name = if *chosen == Chosen::Instant {
+                crate::forge::expr::TURN_INSTANT.to_string()
+            } else {
+                id.clone()
+            };
+            given.insert(name, value);
         }
         Ok(given)
     }
@@ -1598,6 +1612,62 @@ mod tests {
             RunTrace::from_json(&run.to_json()).expect("the scenario reads"),
             run,
             "a scenario with what its environment gave is a run trace"
+        );
+    }
+
+    /// docs/adr/0172, D6: the turn's instant the model chose is said as the
+    /// inputs are, by its name `_x.now_ms`, from the start and again where a
+    /// turn opened at another moment, and a step's datamodel says it not.
+    /// Turns red if the instant is said under the field the model holds it
+    /// in, dropped, or said as data a step writes.
+    #[test]
+    fn a_scenario_says_the_moment_each_turn_opened_at() {
+        let instant = super::super::static_terms::INSTANT_DATA;
+        let logged = "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>, \
+                      called |-> <<[Call_log |-> [line |-> <<104, 105>>]]>>]";
+        let report = typed_report(logged)
+            .replacen(
+                "name |-> <<104, 105>>]",
+                &format!("name |-> <<104, 105>>, {instant} |-> 0]"),
+                2,
+            )
+            .replace(
+                "name |-> <<104, 105>>]",
+                &format!("name |-> <<104, 105>>, {instant} |-> 100]"),
+            );
+        let mut tables = typed_tables();
+        if let Some(typed) = tables.typed.as_mut() {
+            typed.push((
+                instant.to_string(),
+                Held::Integer(Width {
+                    signed: false,
+                    bits: 64,
+                }),
+            ));
+        }
+        tables.chosen = vec![(instant.to_string(), Chosen::Instant)];
+        let run =
+            scenario(&read(&report).expect("a behaviour"), &rows(), &tables).expect("a scenario");
+        let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
+        assert!(run.given.deployed.is_empty());
+        assert_eq!(
+            run.given.sampled,
+            [
+                Sampled {
+                    after: 0,
+                    inputs: object(serde_json::json!({"_x.now_ms": "0"})),
+                },
+                Sampled {
+                    after: 1,
+                    inputs: object(serde_json::json!({"_x.now_ms": "100"})),
+                },
+            ]
+        );
+        assert_eq!(
+            run.said[0].datamodel,
+            Some(object(
+                serde_json::json!({"count": 0, "total": "0", "name": "hi"})
+            ))
         );
     }
 

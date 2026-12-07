@@ -57,6 +57,7 @@ use super::algorithm_terms::{self, Callees};
 use super::document_flat;
 use super::static_terms::{
     self, At, Computation, Operation, Payload, Printed, Printer, Reading, Unheld, Untranslated,
+    INSTANT_DATA,
 };
 use super::FormalError;
 
@@ -1460,9 +1461,15 @@ const INPUT: &str = "a value of the host's, which a model chooses anew as each t
 /// Why a read of the turn's instant, `_x.now_ms` (docs/adr/0172, D3), is
 /// refused in a `sce-static` document, the one data model that declares it:
 /// as [`INPUT`], a model chooses it as each turn opens, never below the
-/// last (D6).
+/// last (D6), from the moments the exploration names, and it names none.
 const INSTANT: &str = "the turn's instant, which a model chooses as each turn opens, never \
-     below the last (docs/adr/0172, D6), a choice no translation writes yet";
+     below the last (docs/adr/0172, D6), from the moments the exploration names, and it names \
+     none (<sce:sampled data=\"_x.now_ms\">)";
+
+/// Why a `<data>` of the id [`INSTANT_DATA`] is refused: the model holds
+/// the turn's instant under that field of the datamodel.
+const INSTANT_TAKEN: &str = "the id of the field the model holds the turn's instant `_x.now_ms` \
+     under (docs/adr/0172, D6)";
 
 /// Why a `<data>` the deployment supplies (`sce:from="deployment"`,
 /// docs/adr/0109, D12) is refused: it holds a value of its type from the
@@ -1630,7 +1637,9 @@ pub struct ModelTables {
     pub seam_bytes: bool,
     /// Each `<data>` of a `sce-static` document whose value the environment
     /// gives (`DocSample`, docs/adr/0115, D15), by its id, in document
-    /// order: a scenario says it apart from the data a step writes.
+    /// order, then the turn's instant where the model holds it, under
+    /// [`INSTANT_DATA`]: a scenario says each apart from the data a step
+    /// writes.
     pub chosen: Vec<(String, Chosen)>,
     /// The values of each event from outside that carries data, by its
     /// name, as values of the module's events: one for each record of its
@@ -1652,6 +1661,9 @@ pub enum Chosen {
     /// Again as each turn opens: an input of the host's
     /// (`sce:direction="in"`, docs/adr/0172, D2 and D6).
     Sampled,
+    /// Again as each turn opens, never below the last turn's: the turn's
+    /// instant, `_x.now_ms` (docs/adr/0172, D3 and D6).
+    Instant,
 }
 
 /// The most events a queue of a document holds (docs/adr/0156, D17),
@@ -3861,7 +3873,9 @@ impl<'m> Writer<'m> {
             if !is_tla_identifier(&variable.id) {
                 self.refuse(place.clone(), Construct::Name(variable.id.clone()));
             }
-            let refused = if variable.is_input() || variable.from_deployment {
+            let refused = if variable.id == INSTANT_DATA {
+                Some(Construct::Data(INSTANT_TAKEN))
+            } else if variable.is_input() || variable.from_deployment {
                 // docs/adr/0109, D12 and docs/adr/0172, D1: no value of the
                 // document's; the environment gives it (docs/adr/0115, D15).
                 match self.chosen_kind(variable) {
@@ -3916,10 +3930,17 @@ impl<'m> Writer<'m> {
                 self.refuse(place, construct);
             }
         }
+        // docs/adr/0172, D6: the moment each turn opens at, held after the
+        // data where the document reads it and the exploration names it.
+        let instant = self.instant();
         if let Some(statics) = self.statics.as_mut() {
             for (variable, held) in &held_data {
                 statics.held.insert(variable.id.clone(), held.clone());
                 statics.order.push(variable.id.clone());
+            }
+            if let Some(held) = &instant {
+                statics.held.insert(INSTANT_DATA.to_string(), held.clone());
+                statics.order.push(INSTANT_DATA.to_string());
             }
         }
         for (variable, held) in &held_data {
@@ -3940,6 +3961,11 @@ impl<'m> Writer<'m> {
             held_data
                 .iter()
                 .map(|(variable, held)| (variable.id.clone(), held.clone()))
+                .chain(
+                    instant
+                        .iter()
+                        .map(|held| (INSTANT_DATA.to_string(), held.clone())),
+                )
                 .collect(),
         );
         let bound = self.composed(
@@ -3958,6 +3984,11 @@ impl<'m> Writer<'m> {
         let fields: Vec<String> = held_data
             .iter()
             .map(|(variable, held)| format!("{} |-> {}", variable.id, held.start()))
+            .chain(
+                instant
+                    .iter()
+                    .map(|held| format!("{INSTANT_DATA} |-> {}", held.start())),
+            )
             .collect();
         if fields.is_empty() {
             "[v \\in {} |-> 0]".to_string()
@@ -4068,6 +4099,52 @@ impl<'m> Writer<'m> {
         self.choices.push((variable.id.clone(), when, values));
         self.values.chosen.push((variable.id.clone(), when));
         Ok(held)
+    }
+
+    /// The turn's instant, `_x.now_ms` (docs/adr/0172, D3), as the model
+    /// holds it where the document reads it: a `uint64` chosen as each turn
+    /// opens from the moments the exploration names for it
+    /// (`<sce:sampled data="_x.now_ms">`), never below the last turn's (D6).
+    /// Its choice is recorded ([`Self::choices`]) and its moments are a
+    /// bound every run chooses from, so its last moment is where time ends
+    /// in the model, by name. None where the document reads no instant, the
+    /// exploration names no moment of it, or the model is an observer's, to
+    /// which no environment gives one: each read is then refused by name
+    /// ([`INSTANT`]).
+    fn instant(&mut self) -> Option<Held> {
+        let instant = crate::forge::expr::TURN_INSTANT;
+        if self.role == Role::Observer || !crate::forge::turn_sample::reads_instant(self.model) {
+            return None;
+        }
+        let sampled = self.given.sampled;
+        let given = sampled.iter().find(|given| given.name == instant)?;
+        let held = Held::Integer(Width {
+            signed: false,
+            bits: 64,
+        });
+        let mut terms: Vec<String> = Vec::with_capacity(given.values.len());
+        for written in &given.values {
+            match self.explored_value(&held, written) {
+                Ok(term) => terms.push(term),
+                Err(why) => self.problems.push(format!(
+                    "the moments of `{instant}`{}: {why}",
+                    given_at(given)
+                )),
+            }
+        }
+        terms.sort();
+        terms.dedup();
+        self.values.bounds.push(format!(
+            "the moments of `{instant}` the exploration names ({})",
+            terms.len()
+        ));
+        let values = format!("{{{}}}", terms.join(", "));
+        self.choices
+            .push((INSTANT_DATA.to_string(), Chosen::Instant, values));
+        self.values
+            .chosen
+            .push((INSTANT_DATA.to_string(), Chosen::Instant));
+        Some(held)
     }
 
     /// A value the exploration names, `written` as JSON in the saved form,
@@ -4237,6 +4314,12 @@ impl<'m> Writer<'m> {
             let set = match when {
                 Chosen::Deployed => format!("(IF start THEN {values} ELSE {{d.{id}}})"),
                 Chosen::Sampled => values.clone(),
+                // docs/adr/0172, D6: never below the moment of the last turn,
+                // the start's being 0, below every moment.
+                Chosen::Instant => {
+                    let moment = self.fresh_name("Moment");
+                    format!("{{{moment} \\in {values} : {moment} >= d.{id}}}")
+                }
             };
             binds.push(format!("{name} \\in {set}"));
         }
@@ -4303,7 +4386,8 @@ impl<'m> Writer<'m> {
 
     /// A problem for each set of values the exploration names for a value
     /// the deployment supplies or an input that the document does not
-    /// declare so.
+    /// declare so, and for moments of the turn's instant it names for a
+    /// document that reads none.
     fn unclaimed(&mut self) {
         let declared = |chosen: Chosen| -> BTreeSet<String> {
             self.declared()
@@ -4311,6 +4395,7 @@ impl<'m> Writer<'m> {
                 .filter(|variable| match chosen {
                     Chosen::Deployed => variable.from_deployment,
                     Chosen::Sampled => variable.is_input(),
+                    Chosen::Instant => false,
                 })
                 .map(|variable| variable.id.clone())
                 .collect()
@@ -4326,7 +4411,18 @@ impl<'m> Writer<'m> {
                 ));
             }
         }
+        let reads_instant = crate::forge::turn_sample::reads_instant(self.model);
         for given in self.given.sampled {
+            if given.name == crate::forge::expr::TURN_INSTANT {
+                if !reads_instant {
+                    self.problems.push(format!(
+                        "moments are named for `{}`{}, which the document does not read",
+                        given.name,
+                        given_at(given)
+                    ));
+                }
+                continue;
+            }
             if !inputs.contains(&given.name) {
                 self.problems.push(format!(
                     "values are named for `{}`{}, which is no input of the document \
@@ -4642,10 +4738,17 @@ impl<'m> Writer<'m> {
                     Untranslated::Input(id) => {
                         expression_refusal(text, format!("`{id}` is an input, {INPUT}"))
                     }
-                    Untranslated::Instant => expression_refusal(
-                        text,
-                        format!("`{}` is {INSTANT}", crate::forge::expr::TURN_INSTANT),
-                    ),
+                    Untranslated::Instant => {
+                        let why = if self.role == Role::Observer {
+                            OBSERVER_GIVEN
+                        } else {
+                            INSTANT
+                        };
+                        expression_refusal(
+                            text,
+                            format!("`{}` is {why}", crate::forge::expr::TURN_INSTANT),
+                        )
+                    }
                     Untranslated::Why(why) => expression_refusal(text, why),
                 };
                 self.refuse(place, construct);
@@ -8029,14 +8132,16 @@ mod tests {
     /// An input (docs/adr/0172, D1) and the turn's instant (D3) are declared
     /// only in a `sce-static` document, and each is what a model chooses as
     /// each turn opens (D6): an input of an integer kind with no declared
-    /// range, of which the exploration names no value, and the instant, which
-    /// no translation writes yet, are each named at the input's `<data>` and
+    /// range, of which the exploration names no value, and the instant, of
+    /// which it names no moment, are each named at the input's `<data>` and
     /// at every read of either, the reads of the lease's `delayexpr` among
     /// them. The document is valid as a file is.
     /// Turns red if an input is refused as a `<data>` with no value, its read
     /// as a name the document does not declare, or `_x.now_ms` as a member of
     /// an object, and if `_x.now_ms` is read as the turn's instant in a
     /// document whose data model has no such instant.
+    /// (The instant read where moments are named:
+    /// [`the_turns_instant_is_chosen_from_the_moments_the_exploration_names`].)
     #[test]
     fn an_input_and_the_turns_instant_are_named_where_the_model_refuses_them() {
         let found = refused(&static_file("static_lease.scxml"), Options::default());
@@ -9297,6 +9402,145 @@ mod tests {
             "{unnamed:#?}"
         );
     }
+
+    /// docs/adr/0172, D6: the turn's instant is held under its own field of
+    /// the datamodel, starting at 0, and chosen as each turn opens from the
+    /// moments the exploration names, never below the last turn's; the
+    /// moments are a bound, and every read of `_x.now_ms` reads the field.
+    /// Turns red if a read of the instant is refused where moments are
+    /// named, the instant is chosen below the last moment or held at one,
+    /// its moments are no bound, or it is said apart from no data of a step.
+    #[test]
+    fn the_turns_instant_is_chosen_from_the_moments_the_exploration_names() {
+        let document = static_fixture(INSTANT_READ);
+        let outside = ["tick".to_string(), "seen".to_string()];
+        let sampled = [ExploredValues {
+            name: crate::forge::expr::TURN_INSTANT.to_string(),
+            values: vec!["250".to_string(), "0".to_string(), "100".to_string()],
+            line: Some(4),
+        }];
+        let model = write(
+            &document,
+            "doc.scxml",
+            Options {
+                events: &outside,
+                given: Given {
+                    manifest: "exploration.scxml",
+                    payloads: &[],
+                    deployed: &[],
+                    sampled: &sampled,
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        let text = format!("{}{}", model.text, model.flat);
+        for expected in [
+            "DocSample(start, d) ==\n    {[d EXCEPT !._x_now_ms = ",
+            " \\in {0, 100, 250} : ",
+            " >= d._x_now_ms}}",
+            "_x_now_ms |-> 0",
+            "data._x_now_ms",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert_eq!(
+            model.tables.chosen,
+            [(INSTANT_DATA.to_string(), Chosen::Instant)]
+        );
+        assert_eq!(
+            model.tables.bounds,
+            ["the moments of `_x.now_ms` the exploration names (3)"]
+        );
+        let typed = model.tables.typed.expect("the data's kinds");
+        assert_eq!(
+            typed.last(),
+            Some(&(
+                INSTANT_DATA.to_string(),
+                Held::Integer(Width {
+                    signed: false,
+                    bits: 64
+                })
+            ))
+        );
+    }
+
+    /// docs/adr/0172, D6: moments named for a document that reads no
+    /// instant are a problem of the exploration, and a `<data>` of the id
+    /// the instant is held under is refused by its id. Turns red if either
+    /// is let through.
+    #[test]
+    fn the_field_of_the_instant_is_no_data_and_its_moments_are_read() {
+        let sampled = [ExploredValues {
+            name: crate::forge::expr::TURN_INSTANT.to_string(),
+            values: vec!["0".to_string()],
+            line: Some(4),
+        }];
+        let unread = static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                version="1.0" datamodel="sce-static" initial="a">
+            <datamodel>
+                <data id="count" sce:type="uint8" expr="0"/>
+            </datamodel>
+            <state id="a"/>
+        </scxml>"#,
+        );
+        match write(
+            &unread,
+            "doc.scxml",
+            Options {
+                given: Given {
+                    manifest: "exploration.scxml",
+                    payloads: &[],
+                    deployed: &[],
+                    sampled: &sampled,
+                },
+                ..Options::default()
+            },
+        ) {
+            Err(FormalError::Declaration { manifest, problems }) => {
+                assert_eq!(manifest, "exploration.scxml");
+                assert_eq!(
+                    problems,
+                    [
+                        "moments are named for `_x.now_ms` (line 4), which the document does \
+                      not read"
+                    ]
+                );
+            }
+            other => panic!("expected a problem of the exploration, got {other:?}"),
+        }
+        let taken = static_fixture(&INSTANT_READ.replace(
+            r#"<data id="late" sce:type="bool" expr="false"/>"#,
+            r#"<data id="late" sce:type="bool" expr="false"/>
+            <data id="_x_now_ms" sce:type="uint64" expr="0"/>"#,
+        ));
+        let found = refused(&taken, Options::default());
+        assert!(
+            found.contains(&format!(
+                "the <data> `_x_now_ms`: a <data> with {INSTANT_TAKEN}"
+            )),
+            "{found:#?}"
+        );
+    }
+
+    /// A document that reads the turn's instant in a condition and in an
+    /// assignment.
+    const INSTANT_READ: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="open">
+        <datamodel>
+            <data id="opened_ms" sce:type="uint64" expr="0"/>
+            <data id="late" sce:type="bool" expr="false"/>
+        </datamodel>
+        <state id="open">
+            <transition event="tick" cond="_x.now_ms &gt;= opened_ms + 100" type="internal">
+                <assign location="late" expr="true"/>
+            </transition>
+            <transition event="seen" type="internal">
+                <assign location="opened_ms" expr="_x.now_ms"/>
+            </transition>
+        </state>
+    </scxml>"#;
 
     /// A document that reads a value the deployment supplies, two inputs and
     /// an event from outside whose data holds a byte string.

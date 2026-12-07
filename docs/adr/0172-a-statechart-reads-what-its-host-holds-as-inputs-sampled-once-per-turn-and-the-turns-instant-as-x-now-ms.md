@@ -28,6 +28,8 @@
   replays `scenarios/static_lease.json`, and no lane refuses an input or `_x.now_ms`. Step 5 is not built.
 - Amended 2026-11-30: D1a, an input's declared range, at the consumer's request.
 - Amended 2026-11-30: D6, the values the model chooses an input and `_x.now_ms` from, and what is refused.
+- Built 2026-12-08: step 6 for `_x.now_ms` in the module of a `sce-static` document (D6, "Built 2026-12-08"); the
+  tie of the instant to the timed module's clock is not built.
 - Date: 2026-11-30
 - Amends (each gains an "Amended by: ADR 0172" line in the landing that moves it):
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.15 (the `sce-static` data model): `sce:direction="in"` on a statechart's
@@ -194,6 +196,19 @@ and `_x.now_ms` in its refusal of such a document (`INPUT` and `INSTANT`, `sce-b
 `bool` or an input of a declared range named nothing takes every value, and a value outside the range is a problem of
 the exploration. An integer input of no declared range named nothing, and `_x.now_ms`, are still refused by name
 (`INPUT` and `INSTANT`).
+
+**Built 2026-12-08** (the instant): an exploration names the moments a turn may open at in
+`<sce:sampled data="_x.now_ms">`, and the model holds the instant as a `uint64` field of the datamodel, `_x_now_ms`
+(`static_terms::INSTANT_DATA`), 0 at the start and chosen as each turn opens (`TurnOpened`) from the moments named
+that are not below it, so the last moment named is where time ends in the model, a bound named "the moments of
+`_x.now_ms` the exploration names (N)". Every read of `_x.now_ms` reads the field; a `<data>` of that id is refused
+by its id (`INSTANT_TAKEN`); moments named for a document that reads no instant are a problem of the exploration; a
+document that reads it named no moment is refused at each read by name (`INSTANT`), and an observer's read by
+`OBSERVER_GIVEN`. A scenario says the moment each turn opened at among the inputs, by the name `_x.now_ms`
+(`run_trace::Sampled`). Not built: D3's one clock in the timed module. Its clock (`Clock.tla`) counts the ticks left
+to each send and not the instant, so a delayed send does not yet come due against the same variable; the untimed
+module, which lets a send come due at any moment, holds every behaviour the one clock allows, so a safety verdict
+that holds there holds of it, and a verdict that needs the two tied is not given.
 
 ### D7. Lanes
 

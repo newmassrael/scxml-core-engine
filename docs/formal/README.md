@@ -217,7 +217,8 @@ the whole space where the environment waits, and a machine that never settles ag
 An exploration names the values the environment gives a `sce-static` machine (docs/adr/0115, D15, its amendment of
 2026-12-07): the data an event from outside carries (`<sce:value>` under its `<sce:event>`, a byte string written
 `{"hex": "..."}`), the values a `<data>` the deployment supplies may hold (`<sce:deployed>`, chosen once at the start)
-and those an input of the host may hold (`<sce:sampled>`, chosen anew as each turn opens). Each set that is not every
+and those an input of the host may hold (`<sce:sampled>`, chosen anew as each turn opens), and the moments a turn may
+open at (`<sce:sampled data="_x.now_ms">`, never below the last turn's, docs/adr/0172, D6). Each set that is not every
 value of its kind is a bound a verdict that holds names. An algorithm a condition or a block calls is written into the
 machine's flat module as the operator its body is (docs/adr/0156, "Amended: D17's byte strings, values given and
 algorithms as built"). The fixture's `cantp.scxml`, a connection of ISO 15765-2 transport, is judged both ways: its
