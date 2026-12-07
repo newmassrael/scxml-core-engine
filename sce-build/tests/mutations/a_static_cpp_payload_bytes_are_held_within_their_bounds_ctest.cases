@@ -9,9 +9,10 @@
 # variable of four, into a record's field of eight and into a whole record, and compares
 # them in a guard; it expects a value past the bound to leave what it was written to as
 # it was and `errors` to count it, a byte above 0x7F to be one byte and not the two of
-# its character, and a payload that carries a character past U+00FF, which is no byte, to
-# be refused with nothing written, and a frame past the eight bytes its schema declares to
-# be refused whole where the payload is read, on the routes that write none of it too.
+# its character, and a frame past the eight bytes its schema declares to be refused whole
+# where the payload is read, on the routes that write none of it too. A scenario writes a
+# byte string as its bytes in hexadecimal and cannot spell a character past U+00FF; the
+# refusal of one is held by `JsonText` to tests/json_text/payload_refusal.json.
 # The mutants take one decision away each:
 #
 #   a frame past its schema's bound is read, and not refused where the payload is read;

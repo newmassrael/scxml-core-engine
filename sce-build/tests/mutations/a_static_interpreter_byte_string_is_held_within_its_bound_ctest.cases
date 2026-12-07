@@ -15,7 +15,8 @@
 # The library also refuses a character past U+00FF, which is no byte. No value of
 # this scenario holds one — its literals are printable ASCII — so the case that judges
 # that refusal is the one of the bytes a payload carries in
-# (`a_static_interpreter_payload_bytes_are_held_within_their_bounds_ctest.cases`).
+# (`a_static_interpreter_payload_bytes_are_held_within_their_bounds_ctest.cases`), judged
+# by the entry of tests/json_text/payload_refusal.json that holds such a character.
 #
 # The library is embedded in the generator, so the regeneration is the build the
 # ctest names. Anchors are literal slices of the source; an edit that moves one is

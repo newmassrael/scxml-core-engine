@@ -15,6 +15,12 @@
 #   a character past U+00FF is let through by the library's reader of a byte string;
 #   a record taken whole from a payload is not held to the bound of its bytes field.
 #
+# A scenario writes a byte string as its bytes in hexadecimal and cannot spell a character
+# past U+00FF, so the refusal of one is judged in the same binary by
+# `TheLibraryNamesEachRefusalByItsCodePointerAndBound`, which reads every entry of
+# tests/json_text/payload_refusal.json through the library's `field`, "a byte string
+# holding a character past U+00FF" among them.
+#
 # A fourth case, that the Interpreter was not said to hold a payload's byte string and
 # so refused the document by name, was retired with the staging it flipped
 # (`StaticTarget::lowers_payload_bytes`), when the last language lowered the last
@@ -27,7 +33,7 @@
 
 mutation_ctest --test-dir build -R '^static_datamodel_lowered$'
 mutation_targets sce-build/src/forge/static_js/sce_static.js sce-build/src/forge/static_lowering.rs
-mutation_oracles tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp sce-build/tests/fixtures/static_datamodel/static_payload_bytes.scxml sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_bytes.json
+mutation_oracles tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp sce-build/tests/fixtures/static_datamodel/static_payload_bytes.scxml sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_bytes.json tests/json_text/payload_refusal.json
 
 mutation_case "a payload's byte string is read by the library as a value of no type" <<'PY'
 edit("sce-build/src/forge/static_js/sce_static.js",

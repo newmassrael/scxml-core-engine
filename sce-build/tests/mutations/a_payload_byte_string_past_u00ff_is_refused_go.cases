@@ -1,0 +1,35 @@
+# Mutation cases for "a byte string holding a character past U+00FF is refused as no
+# byte text" under the Go runtime's payload reader (docs/SCE_ACCEPTED_SUBSET.md §2.15,
+# "A byte string"; docs/adr/0087, sections 2.3 and 2.4).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_payload_byte_string_past_u00ff_is_refused_go.cases`.
+#
+# The wire spells a byte string as the text of its bytes, a character to a byte, so a
+# character past U+00FF is no byte and the reader refuses it as `notByteText`. A replay
+# scenario writes a byte string as its bytes in hexadecimal, which spell no such
+# character, so no scenario can observe the refusal; the shared refusal table does, in its
+# entry "a byte string holding a character past U+00FF".
+# `TestEveryCaseOfTheSharedTableIsRefusedWithItsCodePointerAndBound` reads every entry of
+# tests/json_text/payload_refusal.json through `LiftPayload` and `PayloadValue.Bytes`,
+# and holds each refusal's code, pointer and bound to the table. The mutant takes the
+# decision away:
+#
+#   a character past U+00FF is read as the byte its low eight bits make.
+#
+# The step of `static_payload_bytes` that wrote such a character judged it, in
+# `a_static_go_payload_bytes_are_held_within_their_bounds_go.cases`,
+# until a scenario's byte string became its hexadecimal bytes and the step was retired.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_go backends/go/runtime .
+mutation_targets backends/go/runtime/event_payload.go
+mutation_oracles backends/go/runtime/payload_refusal_test.go tests/json_text/payload_refusal.json
+
+mutation_case "a character past U+00FF is read as the byte its low eight bits make" <<'PY'
+edit("backends/go/runtime/event_payload.go",
+     "		if r > 0xFF {\n			return nil, v.refuse(RefusalNotByteText,",
+     "		if r > 0x10FFFF {\n			return nil, v.refuse(RefusalNotByteText,")
+PY
