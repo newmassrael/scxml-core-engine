@@ -527,7 +527,7 @@ fn a_deployment_is_held_to_the_values_its_machine_declares() {
         "static_deployment",
         r#"{
   "machine": "static_deployment",
-  "deployment": { "limits": { "max_rows": 2, "label": "main" }, "port": 8080 },
+  "deployment": { "limits": { "max_rows": 2, "label": "main" }, "port": 2 },
   "steps": [ { "expect": { "state": "serving" } } ]
 }
 "#,

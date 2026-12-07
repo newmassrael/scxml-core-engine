@@ -3039,7 +3039,7 @@ mod tests {
         assert_eq!(found(None), vec![("no-deployment", String::new())]);
         assert_eq!(
             found(Some(
-                json!({"limits": {"max_rows": 2, "label": "main"}, "port": 8080})
+                json!({"limits": {"max_rows": 2, "label": "main"}, "port": 2})
             )),
             vec![
                 ("unknown-deployment-value", "/deployment/port".to_string()),
