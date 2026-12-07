@@ -14,7 +14,7 @@
 ///
 /// ## Why this is not [`Hal`](crate::Hal)
 ///
-/// [`Hal::now_ticks_ms`](crate::Hal::now_ticks_ms) is an associated function
+/// [`Hal::now_ticks_us`](crate::Hal::now_ticks_us) is an associated function
 /// reached through `P::Hal`, so the clock a generated machine reads is fixed
 /// when the machine is *compiled*. That is the right shape for the platform
 /// primitives the HAL exists for — a firmware image has one tick source — but
@@ -27,6 +27,17 @@
 /// It stays `Copy`, allocation-free and `dyn`-free so the no_std profile keeps
 /// the surface the HAL was introduced for.
 ///
+/// ## Every reading is microseconds
+///
+/// A `<send delay>` is held to its microsecond (ARCHITECTURE.md "Durations"),
+/// and its deadline is the turn's reading plus that many microseconds, so
+/// every reading of this clock is a count of microseconds since its origin:
+/// [`SceClock::Manual`]'s value and what a [`SceClock::Source`] returns
+/// included. A host that keeps its own time in milliseconds hands the engine
+/// a thousand times its reading. A clock coarser than a microsecond answers in
+/// steps of its resolution, and a deadline between two steps is reached at the
+/// step after it, never before.
+///
 /// ## The default depends on the platform
 ///
 /// An engine that is never given a clock reads [`SceClock::Hal`] where the
@@ -36,7 +47,7 @@
 /// target, only by its host). A default that read a clock the platform does not
 /// have would not be a default but a trap that fires at the first `initialize`,
 /// so there time is the host's from the first call: it moves the engine with
-/// [`Engine::advance_time_ms`](crate::Engine::advance_time_ms), or installs its
+/// [`Engine::advance_time_us`](crate::Engine::advance_time_us), or installs its
 /// own reading with [`SceClock::Source`] through
 /// [`EngineState::set_clock`](crate::EngineState::set_clock) before `initialize`.
 ///
@@ -52,12 +63,12 @@
 /// // is the host's monotonic clock.
 /// # #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 /// assert!(matches!(SceClock::default(), SceClock::Hal));
-/// // Host-owned time — deterministic, and the only kind `advance_time_ms` moves.
+/// // Host-owned time — deterministic, and the only kind `advance_time_us` moves.
 /// assert!(matches!(SceClock::Manual(0), SceClock::Manual(0)));
 /// ```
 #[derive(Debug, Clone, Copy)]
 pub enum SceClock {
-    /// Read `<P::Hal as Hal>::now_ticks_ms()` — the host's monotonic wall
+    /// Read `<P::Hal as Hal>::now_ticks_us()` — the host's monotonic wall
     /// clock under [`StdHal`](crate::StdHal), and whatever tick source an
     /// embedded consumer wired otherwise.
     ///
@@ -66,22 +77,24 @@ pub enum SceClock {
     /// cannot answer and asking for this clock stops the engine at the first
     /// reading with a message that names the alternatives.
     Hal,
-    /// Host-owned time, in milliseconds since an origin of the host's
+    /// Host-owned time, in microseconds since an origin of the host's
     /// choosing. The engine's "now" is exactly this value and moves only when
-    /// [`Engine::advance_time_ms`](crate::Engine::advance_time_ms) moves it.
+    /// [`Engine::advance_time_us`](crate::Engine::advance_time_us) (or its
+    /// millisecond twin, [`Engine::advance_time_ms`](crate::Engine::advance_time_ms))
+    /// moves it.
     ///
     /// A machine driven this way reaches the same configuration on every run
     /// regardless of the load on the machine it runs on, which is what a
     /// simulation, a replay, a discrete-event scheduler and a deterministic
     /// test all need.
     Manual(u64),
-    /// A reading function the host supplies, returning milliseconds since an
+    /// A reading function the host supplies, returning microseconds since an
     /// origin of its choosing.
     ///
     /// For a host whose time source is neither the policy's HAL nor its own
     /// bookkeeping — an RTOS tick counter reached through a C symbol, a media
     /// clock, a simulation running faster than real time. Must be
-    /// non-decreasing, for the reason on [`EngineState::now_ms`](crate::EngineState::now_ms).
+    /// non-decreasing, for the reason on [`EngineState::now_us`](crate::EngineState::now_us).
     ///
     /// A plain `fn` pointer rather than a closure so the variant stays `Copy`
     /// and allocation-free; a host needing captured state puts it behind the
@@ -90,7 +103,7 @@ pub enum SceClock {
 }
 
 impl SceClock {
-    /// One reading of this clock, in milliseconds since its origin. `hal_now`
+    /// One reading of this clock, in microseconds since its origin. `hal_now`
     /// is what the machine's HAL answers for [`SceClock::Hal`], the one part of
     /// the reading that is the machine's own.
     ///

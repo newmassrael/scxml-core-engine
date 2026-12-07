@@ -180,7 +180,7 @@ fn the_engine_says_when_it_is_next_due() {
 // ═══════════════════════════════════════════════════════════════════════════
 
 thread_local! {
-    /// `(now_ms, step_ms, readings)` for [`stepping_now`].
+    /// `(now_us, step_us, readings)` for [`stepping_now`].
     static STEPPING: Cell<(u64, u64, u32)> = const { Cell::new((0, 0, 0)) };
 }
 
@@ -202,9 +202,10 @@ fn stepping_now() -> u64 {
 }
 
 /// Arm [`stepping_now`] with a stall of `step_ms` per reading and reset its
-/// counter. Thread-local, so parallel test threads do not share it.
+/// counter. The clock answers microseconds, as every engine clock does.
+/// Thread-local, so parallel test threads do not share it.
 fn install_stepping(step_ms: u64) {
-    STEPPING.with(|c| c.set((0, step_ms, 0)));
+    STEPPING.with(|c| c.set((0, step_ms.saturating_mul(1_000), 0)));
 }
 
 /// How many readings [`stepping_now`] has served since [`install_stepping`].
@@ -446,11 +447,16 @@ fn now_ms_answers_on_every_kind_of_clock() {
         "the wall clock went backwards between two readings: {a} then {b}"
     );
 
-    let manual = started_on(SceClock::Manual(7));
+    let manual = started_on(SceClock::Manual(7_300));
+    assert_eq!(
+        manual.now_us(),
+        7_300,
+        "a manual clock reads exactly what the host set, and initialize() must not \
+         have moved it"
+    );
     assert_eq!(
         manual.now_ms(),
         7,
-        "a manual clock reads exactly what the host set, and initialize() must not \
-         have moved it"
+        "the millisecond reading is the millisecond the microsecond one falls in"
     );
 }

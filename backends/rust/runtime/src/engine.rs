@@ -64,7 +64,7 @@ use std::sync::{Arc, Mutex};
 // `Duration` is re-exported by `std::time` from `core::time` and is therefore
 // available under both build profiles. The scheduler does not read `Instant`
 // directly under either profile: monotonic-time reads route through
-// `<P::Hal>::now_ticks_ms()` so the [`Hal`] trait is the single host-clock
+// `<P::Hal>::now_ticks_us()` so the [`Hal`] trait is the single host-clock
 // surface (see the `SchedTimePoint` alias below and `sched_now` /
 // `sched_now_plus` helpers).
 //
@@ -88,7 +88,7 @@ use crate::helpers::configuration::ConfigurationRejection;
 use crate::helpers::event_queue::{EventQueueMut, EventQueueStorage, QueuedEvent};
 use crate::helpers::microstep::{self, Behaviour, Buffers, Entered};
 use crate::helpers::run_store::{RunStorage, RunStoreMut};
-use crate::helpers::send::delay_ticks_ms;
+use crate::helpers::send::delay_ticks_us;
 use crate::helpers::state_policy_concepts as concepts;
 use crate::helpers::tables::{DocumentTables, EventId, HistoryId, StateId, TransitionId};
 use crate::helpers::unique_id_generator::AUTO_SEND_ID_MAX_LEN;
@@ -116,8 +116,8 @@ const CHILD_MESH_ROUTER_HELD: &str =
 // Scheduler time point alias (SCE Protocol-Synthesis RFC §synth-5-J-2 HAL)
 // ─────────────────────────────────────────────────────────────────────
 // `SchedTimePoint` decouples the scheduler's comparable-timestamp type from
-// the host clock. Both build profiles use `u64` millisecond ticks read from
-// `<P::Hal as Hal>::now_ticks_ms()` — the [`Hal`] trait is the single host-
+// the host clock. Both build profiles use `u64` microsecond ticks read from
+// `<P::Hal as Hal>::now_ticks_us()` — the [`Hal`] trait is the single host-
 // clock surface, so a custom `H: Hal` impl (e.g. an advance-able TestHal for
 // deterministic timer-firing tests) takes effect identically under std and
 // no_std. The `PullScheduler` itself holds no clock source: all time-comparing
@@ -196,20 +196,22 @@ pub(crate) const MAX_MACROSTEP_MICROSTEPS: usize = 1000;
 /// ([`EngineState::set_max_external_events_per_call`]).
 pub(crate) const MAX_EXTERNAL_EVENTS_PER_CALL: u32 = 10_000;
 
-/// Comparable timestamp used by the scheduler: `u64` millisecond ticks read
-/// from `<P::Hal as Hal>::now_ticks_ms()` under both std and no_std.
+/// Comparable timestamp used by the scheduler: `u64` microsecond ticks read
+/// from `<P::Hal as Hal>::now_ticks_us()` under both std and no_std.
 ///
-/// Under std the default `StdHal::now_ticks_ms()` implementation still reads
+/// Under std the default `StdHal::now_ticks_us()` implementation still reads
 /// `std::time::Instant`, so the production clock source is unchanged from
 /// pre-HAL-routing behaviour. The difference is that the scheduler now routes
 /// through the trait, which means a consumer-provided `H: Hal` impl (assigned
 /// via `StatePolicy::Hal = H`) is consulted on every scheduler read — making
 /// synthetic-clock tests viable on host as well as embedded.
 ///
-/// Resolution is milliseconds: a `<send delay>` is read to its microsecond
-/// (§scxml-6.2.2 CSS2 duration), and the scheduler waits it in whole ticks,
-/// rounded up ([`delay_ticks_ms`]), so a delay is never due before it has
-/// passed.
+/// Resolution is microseconds: a `<send delay>` is read to its microsecond
+/// (§scxml-6.2.2 CSS2 duration), and its deadline is the turn's reading plus
+/// exactly that many ([`delay_ticks_us`]), with no millisecond between the
+/// text and the deadline. A clock coarser than a microsecond reaches a deadline
+/// between two of its steps at the step after it, so a delay is never due
+/// before it has passed.
 pub type SchedTimePoint = u64;
 
 /// §scxml-6.2: pull-style scheduler for `<send delay>` events.
@@ -832,7 +834,7 @@ impl<S: ScheduledSendIdLike, const N: usize> PullScheduler<S, N> {
     /// Whether any scheduled events are ready to fire (ready_at <= now).
     ///
     /// Caller supplies the current time — see `Engine<P>::has_ready_events` for
-    /// the wrapper that reads `<P::Hal>::now_ticks_ms()`.
+    /// the wrapper that reads `<P::Hal>::now_ticks_us()`.
     pub fn has_ready_events_at(&self, now: SchedTimePoint) -> bool {
         self.entries.iter().any(|e| e.ready_at <= now)
     }
@@ -861,8 +863,9 @@ impl<S: ScheduledSendIdLike, const N: usize> PullScheduler<S, N> {
         next_due(&self.entries, now)
     }
 
-    /// When the earliest still-queued entry comes due, whether or not it is
-    /// ready yet. `None` when nothing is scheduled.
+    /// When the earliest still-queued entry comes due, in microseconds on the
+    /// engine's clock, whether or not it is ready yet. `None` when nothing is
+    /// scheduled.
     ///
     /// The queue has always known this; nothing could ask. A host driving the
     /// machine has to decide when to call [`Engine::tick`] again, and without
@@ -875,7 +878,7 @@ impl<S: ScheduledSendIdLike, const N: usize> PullScheduler<S, N> {
 
     /// Every queued entry with the instant it comes due, in the order
     /// [`pop_ready_act_at`](Self::pop_ready_act_at) would take them: earliest
-    /// deadline first, entries due in the same millisecond in the order they
+    /// deadline first, entries due in the same microsecond in the order they
     /// were scheduled (the sort is stable, as the pop's `min_by_key` is).
     ///
     /// A saved state reads this, and writing it in pop order is what lets a
@@ -897,7 +900,7 @@ impl<S: ScheduledSendIdLike, const N: usize> PullScheduler<S, N> {
     /// later-scheduled event be delivered ahead of an earlier one whenever the
     /// host woke after both came due, which is the difference between a
     /// `<cancel>` landing and being lost. `Iterator::min_by_key` keeps the
-    /// first of equal keys, so same-millisecond entries stay in insertion
+    /// first of equal keys, so same-microsecond entries stay in insertion
     /// order.
     ///
     /// `#[inline]` so each profile's projection compiles to the same code as a
@@ -1663,8 +1666,8 @@ impl<P: StatePolicy> Engine<P> {
         // fixed for the turn as every deadline of it is. Only by the call that
         // opened it: a nested one finds the sample taken.
         if opened {
-            let now_ms = self.state.core.sched_now(EngineState::<P>::HAL_NOW);
-            self.policy.open_turn(now_ms);
+            let now_us = self.state.core.sched_now(EngineState::<P>::HAL_NOW);
+            self.policy.open_turn(now_us / 1_000);
         }
         // §scxml-6.4: a host-owned clock is a value, so the sessions this one
         // invoked hold the reading of the moment they started; they are moved
@@ -2841,7 +2844,7 @@ impl<P: StatePolicy> Engine<P> {
     }
 
     /// How long until this machine next needs [`tick`](Self::tick), in
-    /// milliseconds. `Some(0)` means something is due now; `None` means the
+    /// microseconds. `Some(0)` means something is due now; `None` means the
     /// scheduler is empty and no clock-driven wake-up is owed.
     ///
     /// [`NEEDS_EVENT_SCHEDULER`](StatePolicy::NEEDS_EVENT_SCHEDULER) tells a
@@ -2870,7 +2873,7 @@ impl<P: StatePolicy> Engine<P> {
     /// macrostep, and the deadline it keeps is armed there, so until that tick
     /// the scheduler holds nothing to wait for and a host asleep on the answer
     /// would never drive the machine at all. That is "now", `Some(0)`.
-    pub fn time_until_next_scheduled_ms(&self) -> Option<u64> {
+    pub fn time_until_next_scheduled_us(&self) -> Option<u64> {
         #[cfg(feature = "std")]
         if !self.state.restored_host_invokes.is_empty() {
             return Some(0);
@@ -2881,7 +2884,7 @@ impl<P: StatePolicy> Engine<P> {
             .next_ready_at()
             .map(|next| next.saturating_sub(self.state.sched_now()));
         let child = if concepts::has_child_tick::<P>() {
-            self.policy.next_child_deadline_ms()
+            self.policy.next_child_deadline_us()
         } else {
             None
         };
@@ -2892,12 +2895,21 @@ impl<P: StatePolicy> Engine<P> {
         }
     }
 
+    /// [`time_until_next_scheduled_us`](Self::time_until_next_scheduled_us) in
+    /// whole milliseconds, for a host whose timer counts them: a wait that is
+    /// no whole number of milliseconds is rounded up, so a host that sleeps
+    /// this long wakes with the deadline passed, never before it.
+    pub fn time_until_next_scheduled_ms(&self) -> Option<u64> {
+        self.time_until_next_scheduled_us()
+            .map(|us| us.div_ceil(1_000))
+    }
+
     // ════════════════════════════════════════
     // Clock (§scxml-6.2.2)
     // ════════════════════════════════════════
 
-    /// Move this engine's clock forward by `ms` and run whatever that made due
-    /// (§scxml-6.2).
+    /// Move this engine's clock forward by `us` microseconds and run whatever
+    /// that made due (§scxml-6.2).
     ///
     /// The host-owned twin of [`tick`](Self::tick): `tick` asks a clock that
     /// moves on its own what time it is, this one *sets* what time it is and
@@ -2913,17 +2925,27 @@ impl<P: StatePolicy> Engine<P> {
     /// does not, so the events it is waiting for would arrive on a schedule it
     /// did not choose. Refusing loudly is the same call the Kotlin and Python
     /// channels make on the same contract.
-    pub fn advance_time_ms(&mut self, ms: u64) {
+    pub fn advance_time_us(&mut self, us: u64) {
         let SceClock::Manual(now) = self.state.core.clock else {
             panic!(
-                "Engine::advance_time_ms needs SceClock::Manual; this engine has a \
+                "Engine::advance_time_us needs SceClock::Manual; this engine has a \
                  clock whose time the host does not own. Call set_clock(SceClock::Manual(0)) \
                  before initialize(), or drive this machine with tick() and \
-                 time_until_next_scheduled_ms()"
+                 time_until_next_scheduled_us()"
             );
         };
-        self.state.core.clock = SceClock::Manual(now.saturating_add(ms));
+        self.state.core.clock = SceClock::Manual(now.saturating_add(us));
         self.tick();
+    }
+
+    /// [`advance_time_us`](Self::advance_time_us) by `ms` milliseconds, a
+    /// thousand microseconds each.
+    ///
+    /// # Panics
+    ///
+    /// As [`advance_time_us`](Self::advance_time_us) does.
+    pub fn advance_time_ms(&mut self, ms: u64) {
+        self.advance_time_us(ms.saturating_mul(1_000));
     }
 
     // ════════════════════════════════════════
@@ -3225,8 +3247,8 @@ impl<P: StatePolicy> Engine<P> {
             // The scheduler's own answer wins whenever it is nearer: sleeping
             // past a deadline is what turns a coarse interval into a document
             // that behaves differently, and waking on it costs nothing extra.
-            let wait = match self.time_until_next_scheduled_ms() {
-                Some(ms) => poll_interval.min(Duration::from_millis(ms)),
+            let wait = match self.time_until_next_scheduled_us() {
+                Some(us) => poll_interval.min(Duration::from_micros(us)),
                 None => poll_interval,
             };
             std::thread::sleep(wait);
@@ -3553,7 +3575,7 @@ impl<P: StatePolicy> EngineState<P> {
     /// The one part of reading the [`clock`](Self::clock) that is this
     /// machine's: what its HAL answers for [`SceClock::Hal`]. Handed to the
     /// clock code in [`EngineCore`], which is one copy for every machine.
-    const HAL_NOW: fn() -> SchedTimePoint = <P::Hal as Hal>::now_ticks_ms;
+    const HAL_NOW: fn() -> SchedTimePoint = <P::Hal as Hal>::now_ticks_us;
 
     /// §scxml-3.13: what time it is, for everything this turn arms or judges.
     ///
@@ -3561,8 +3583,8 @@ impl<P: StatePolicy> EngineState<P> {
     /// macrostep as a chain of those, so "now" is a property of the turn the
     /// engine is in rather than of the statement asking for it. Between turns
     /// there is no turn for it to be a property of, and the host's queries
-    /// ([`time_until_next_scheduled_ms`](Engine::time_until_next_scheduled_ms),
-    /// [`now_ms`](Self::now_ms)) read the clock live.
+    /// ([`time_until_next_scheduled_us`](Engine::time_until_next_scheduled_us),
+    /// [`now_us`](Self::now_us)) read the clock live.
     ///
     /// The latch and the reading are [`EngineCore::sched_now`], one copy for
     /// every machine; this hands it the machine's HAL.
@@ -3597,19 +3619,19 @@ impl<P: StatePolicy> EngineState<P> {
 
     /// Resolve `now + delay` for scheduling.
     ///
-    /// Adds the delay's ticks ([`delay_ticks_ms`]) to
+    /// Adds the delay's microseconds ([`delay_ticks_us`]) to
     /// [`sched_now`](Self::sched_now) via `saturating_add`, clamping a
     /// pathologically large delay to `u64::MAX` rather than wrapping
-    /// (`u64::MAX` ms ≈ 584 million years, so the clamp is operationally
-    /// indistinguishable from "infinity").
+    /// (`u64::MAX` microseconds ≈ 584 thousand years, so the clamp is
+    /// operationally indistinguishable from "infinity").
     ///
-    /// The clock ticks in milliseconds on both profiles, coarser than the
-    /// microseconds a delay is read to, so a delay that is no whole number of
-    /// ticks waits the next one: rounded up, never down, since §scxml-6.2
-    /// delivers a delayed event no earlier than its delay.
+    /// The clock counts microseconds on both profiles, the precision a delay is
+    /// read to, so the deadline is the delay exactly: no millisecond is
+    /// between the text and the deadline, and §scxml-6.2's "no earlier than
+    /// its delay" holds by construction.
     #[inline]
     fn sched_now_plus(&self, delay: Duration) -> SchedTimePoint {
-        self.sched_now().saturating_add(delay_ticks_ms(delay))
+        self.sched_now().saturating_add(delay_ticks_us(delay))
     }
 
     // ════════════════════════════════════════
@@ -5002,7 +5024,8 @@ impl<P: StatePolicy> EngineState<P> {
     /// Schedule an event for delayed delivery. Returns the send ID.
     ///
     /// Resolves the current clock via `sched_now_plus`
-    /// — `<P::Hal>::now_ticks_ms() + delay_ms` under both profiles — and
+    /// — the turn's reading plus the delay's microseconds under both
+    /// profiles — and
     /// forwards to the clock-source-agnostic
     /// [`PullScheduler::schedule_event_at`].
     pub fn schedule_event(
@@ -5346,10 +5369,10 @@ impl<P: StatePolicy> EngineState<P> {
     }
 
     /// This engine's current reading of [`clock`](Self::clock), in
-    /// milliseconds since that clock's origin.
+    /// microseconds since that clock's origin.
     ///
     /// The absolute counterpart of
-    /// [`time_until_next_scheduled_ms`](Engine::time_until_next_scheduled_ms)'s
+    /// [`time_until_next_scheduled_us`](Engine::time_until_next_scheduled_us)'s
     /// relative answer. A host owning time through [`SceClock::Manual`] uses it
     /// to say where in the run it is; a host on the wall clock uses it to
     /// correlate an engine's deadlines with its own log.
@@ -5359,8 +5382,15 @@ impl<P: StatePolicy> EngineState<P> {
     /// A clock that went backwards between two readings would un-due an entry
     /// the scheduler had already judged ready, so an [`SceClock::Source`] must
     /// be non-decreasing.
-    pub fn now_ms(&self) -> u64 {
+    pub fn now_us(&self) -> u64 {
         self.sched_now()
+    }
+
+    /// [`now_us`](Self::now_us) in whole milliseconds: the millisecond the
+    /// reading falls in, as a clock face shows it. The instant a document
+    /// reads as `_x.now_ms` is this reading of the turn (docs/adr/0172).
+    pub fn now_ms(&self) -> u64 {
+        self.sched_now() / 1_000
     }
 
     // ════════════════════════════════════════
@@ -6172,7 +6202,7 @@ impl<P: StatePolicy> EngineState<P> {
     #[cfg(feature = "std")]
     pub(crate) fn running_host_invokes(&self) -> Vec<RunningHostInvoke> {
         let pending = self.scheduler.pending();
-        let now = self.now_ms();
+        let now = self.now_us();
         let mut running: Vec<RunningHostInvoke> = self
             .host_processors
             .running()

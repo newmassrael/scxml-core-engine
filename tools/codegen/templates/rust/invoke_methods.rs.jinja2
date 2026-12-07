@@ -65,7 +65,7 @@
 {% macro child_deadline(invoke_info, slot) %}
         if !self.pending_done_invoke_{{ invoke_info.field_suffix }} {
             if let Some(ref child) = self.{{ slot }} {
-                if let Some(due) = child.time_until_next_scheduled_ms() {
+                if let Some(due) = child.time_until_next_scheduled_us() {
                     soonest = Some(soonest.map_or(due, |nearest| nearest.min(due)));
                 }
             }
@@ -1009,10 +1009,11 @@
 {% endif %}
 {% endfor %}
 
-    // W3C SCXML 6.4: the nearest deadline among the running children, so a host
-    // that walks time by `time_until_next_scheduled_ms` does not step over a
-    // timer a child armed. The ticking above is what makes it this machine's.
-    fn do_next_child_deadline_ms(&self) -> Option<u64> {
+    // W3C SCXML 6.4: the nearest deadline among the running children, in
+    // microseconds, so a host that walks time by `time_until_next_scheduled_us`
+    // does not step over a timer a child armed. The ticking above is what makes
+    // it this machine's.
+    fn do_next_child_deadline_us(&self) -> Option<u64> {
         let mut soonest: Option<u64> = None;
 {% for invoke_info in model.invokes | scxml %}
 {{ child_deadline(invoke_info, "child_" ~ invoke_info.field_suffix) }}

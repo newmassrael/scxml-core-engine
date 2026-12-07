@@ -3561,8 +3561,8 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 
     // W3C SCXML 6.4: a running child's timers are deadlines of this machine's
     // clock, since this machine is what ticks it.
-    fn next_child_deadline_ms(&self) -> Option<u64> {
-        self.do_next_child_deadline_ms()
+    fn next_child_deadline_us(&self) -> Option<u64> {
+        self.do_next_child_deadline_us()
     }
 
     // W3C SCXML 6.4: an invoked session reads its parent's time — on a

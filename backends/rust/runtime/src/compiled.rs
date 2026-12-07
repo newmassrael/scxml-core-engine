@@ -89,7 +89,7 @@ use crate::hal::Hal;
 use crate::helpers::event_queue::EventQueueStorage;
 #[cfg(feature = "std")]
 use crate::helpers::invoke_processing::{InvokingSession, ParentEventQueue, SessionEvent};
-use crate::helpers::send::delay_ticks_ms;
+use crate::helpers::send::delay_ticks_us;
 use crate::helpers::tables::EventId;
 use crate::policy::{CurrentEventData, StatePolicy};
 use crate::scheduler_storage::sealed::SchedulerOps;
@@ -546,7 +546,7 @@ impl<P: StatePolicy> RunClock for CompiledClock<P> {
 
 impl<P: StatePolicy> CompiledClock<P> {
     /// What the machine's HAL answers for [`SceClock::Hal`].
-    const HAL_NOW: fn() -> SchedTimePoint = <P::Hal as Hal>::now_ticks_ms;
+    const HAL_NOW: fn() -> SchedTimePoint = <P::Hal as Hal>::now_ticks_us;
 
     /// What time it is for the turn the machine is in: the latched reading
     /// inside one, a live reading between them, as the engine answers.
@@ -618,7 +618,7 @@ impl<P: StatePolicy> CompiledClock<P> {
     }
 
     /// The next delayed event the open turn delivers, taken off the queue: the
-    /// one due first at the turn's reading, entries due in the same millisecond
+    /// one due first at the turn's reading, entries due in the same microsecond
     /// in the order they were armed, or `None` when none is due. One at a time,
     /// so the transitions one takes may cancel a later one before it is taken,
     /// as `Engine::tick` takes them.
@@ -718,7 +718,7 @@ impl<P: StatePolicy> CompiledClock<P> {
         event_data: &str,
         sender: &str,
     ) {
-        let ready_at = self.now().saturating_add(delay_ticks_ms(delay));
+        let ready_at = self.now().saturating_add(delay_ticks_us(delay));
         self.scheduler.schedule_event_as(
             P::event_id(event),
             ready_at,
@@ -763,29 +763,44 @@ impl<S, E, P: StatePolicy, Q, D, I, C> CompiledRun<S, E, CompiledClock<P>, Q, D,
         self.time.clock = clock;
     }
 
-    /// This machine's reading of its clock, in milliseconds since that clock's
+    /// This machine's reading of its clock, in microseconds since that clock's
     /// origin: the turn's latched instant inside a turn, a live reading
-    /// between turns, as [`EngineState::now_ms`](crate::EngineState::now_ms)
+    /// between turns, as [`EngineState::now_us`](crate::EngineState::now_us)
     /// answers.
-    pub fn now_ms(&self) -> u64 {
+    pub fn now_us(&self) -> u64 {
         self.time.now()
     }
 
-    /// The instant the earliest delayed send waiting in this machine's queue
-    /// comes due, whether or not it is due yet; `None` when nothing waits, as
+    /// [`now_us`](Self::now_us) in whole milliseconds, as
+    /// [`EngineState::now_ms`](crate::EngineState::now_ms) answers.
+    pub fn now_ms(&self) -> u64 {
+        self.time.now() / 1_000
+    }
+
+    /// The instant, in microseconds on the machine's clock, the earliest
+    /// delayed send waiting in this machine's queue comes due, whether or not
+    /// it is due yet; `None` when nothing waits, as
     /// [`EngineState::next_ready_at`](crate::EngineState::next_ready_at)
     /// answers.
     pub fn next_ready_at(&self) -> Option<SchedTimePoint> {
         self.time.scheduler.next_ready_at()
     }
 
-    /// How long until the earliest delayed send comes due, `Some(0)` when one
-    /// is due already and `None` when nothing waits, as
-    /// `Engine::time_until_next_scheduled_ms` answers for a machine that
+    /// How long, in microseconds, until the earliest delayed send comes due,
+    /// `Some(0)` when one is due already and `None` when nothing waits, as
+    /// `Engine::time_until_next_scheduled_us` answers for a machine that
     /// invokes nothing.
-    pub fn time_until_next_scheduled_ms(&self) -> Option<u64> {
+    pub fn time_until_next_scheduled_us(&self) -> Option<u64> {
         self.next_ready_at()
-            .map(|next| next.saturating_sub(self.now_ms()))
+            .map(|next| next.saturating_sub(self.now_us()))
+    }
+
+    /// [`time_until_next_scheduled_us`](Self::time_until_next_scheduled_us)
+    /// in whole milliseconds, rounded up, as
+    /// `Engine::time_until_next_scheduled_ms` answers.
+    pub fn time_until_next_scheduled_ms(&self) -> Option<u64> {
+        self.time_until_next_scheduled_us()
+            .map(|us| us.div_ceil(1_000))
     }
 
     /// How many events the host told the running machine before it ticked it,
@@ -838,24 +853,24 @@ impl<S, E, P: StatePolicy, Q, D, I, C> CompiledRun<S, E, CompiledClock<P>, Q, D,
         self.time.cancel_event(send_id)
     }
 
-    /// Move a host-owned clock forward by `ms`, the first half of
-    /// `advance_time_ms`, whose tick the printed body runs. The printed
+    /// Move a host-owned clock forward by `us` microseconds, the first half
+    /// of `advance_time_us`, whose tick the printed body runs. The printed
     /// body's.
     ///
     /// # Panics
     ///
-    /// If the clock is not [`SceClock::Manual`], as `Engine::advance_time_ms`
+    /// If the clock is not [`SceClock::Manual`], as `Engine::advance_time_us`
     /// panics: the caller believes it owns time and it does not.
     #[doc(hidden)]
-    pub fn advance_clock(&mut self, ms: u64) {
+    pub fn advance_clock(&mut self, us: u64) {
         let SceClock::Manual(now) = self.time.clock else {
             panic!(
-                "advance_time_ms needs SceClock::Manual; this machine has a clock whose time the \
+                "advance_time_us needs SceClock::Manual; this machine has a clock whose time the \
                  host does not own. Call set_clock(SceClock::Manual(0)) before initialize(), or \
-                 drive this machine with tick() and time_until_next_scheduled_ms()"
+                 drive this machine with tick() and time_until_next_scheduled_us()"
             );
         };
-        self.time.clock = SceClock::Manual(now.saturating_add(ms));
+        self.time.clock = SceClock::Manual(now.saturating_add(us));
     }
 }
 

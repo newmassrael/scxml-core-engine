@@ -1113,7 +1113,11 @@ impl World {
             actor.record.is_none(),
             "{name} is recorded, and a restart is not an event a scenario can give a machine"
         );
-        let mut engine = restore(&actor.engine, SceClock::Manual(now_ms));
+        // The engine's clock counts microseconds; the world's, milliseconds.
+        let mut engine = restore(
+            &actor.engine,
+            SceClock::Manual(now_ms.saturating_mul(1_000)),
+        );
         connect(&mut engine, &actor.endpoint, None, actor.host.clone());
         actor.engine = engine;
         actor.given.clear();
@@ -1223,8 +1227,11 @@ impl World {
     ) {
         let endpoint = self.endpoint_for(name, router);
         let mut engine = Engine::new(policy);
+        // The engine's clock counts microseconds; the world's, milliseconds.
         engine.set_clock(SceClock::Manual(
-            u64::try_from(self.clock.now_ms()).unwrap_or(0),
+            u64::try_from(self.clock.now_ms())
+                .unwrap_or(0)
+                .saturating_mul(1_000),
         ));
         let record = read.map(|read| Record {
             read,

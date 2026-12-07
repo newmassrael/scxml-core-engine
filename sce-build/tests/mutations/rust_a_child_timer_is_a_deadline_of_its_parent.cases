@@ -25,7 +25,7 @@ mutation_oracles backends/rust/tests/tests/a_child_timer_is_a_deadline_of_its_pa
 
 mutation_case "the engine does not ask its policy for a child's deadline" <<'PY'
 edit("backends/rust/runtime/src/engine.rs",
-     """            self.policy.next_child_deadline_ms()""",
+     """            self.policy.next_child_deadline_us()""",
      """            None""")
 PY
 
@@ -37,6 +37,6 @@ PY
 
 mutation_case "the generated policy counts no running child's timers" <<'PY'
 edit("rust-integration:backends/rust/tests/src/integration/a_child_timer_is_a_deadline_of_its_parent/a_child_timer_is_a_deadline_of_its_parent_sm.rs",
-     """if let Some(due) = child.time_until_next_scheduled_ms() {""",
-     """if let Some(due) = child.time_until_next_scheduled_ms().filter(|_| false) {""")
+     """if let Some(due) = child.time_until_next_scheduled_us() {""",
+     """if let Some(due) = child.time_until_next_scheduled_us().filter(|_| false) {""")
 PY

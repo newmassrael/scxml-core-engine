@@ -68,7 +68,9 @@ use core::marker::PhantomData;
 ///
 /// 1. [`now_ticks_ms`](Hal::now_ticks_ms) — monotonic, non-decreasing across
 ///    calls within a single process lifetime. The epoch is implementation-
-///    defined; only differences between two calls carry meaning.
+///    defined; only differences between two calls carry meaning. A HAL whose
+///    tick source is finer than a millisecond also answers
+///    [`now_ticks_us`](Hal::now_ticks_us), on the same epoch.
 /// 2. [`wake`](Hal::wake) — wakes any task blocked waiting for the runtime's
 ///    next macrostep. On single-threaded hosts this is a no-op; on no_std
 ///    targets it typically signals an embassy executor or sets an RTOS event.
@@ -77,12 +79,29 @@ use core::marker::PhantomData;
 ///    this just calls `f()` directly; on no_std targets it pairs with the
 ///    `cortex-m` crate's `interrupt::free` or `critical-section`.
 pub trait Hal {
-    /// Monotonic millisecond tick count (§scxml-6.2 delay scheduling clock).
+    /// Monotonic millisecond tick count.
     ///
     /// The epoch is implementation-defined; only differences between calls
-    /// have meaning. Per the spec's "ticks" mandate the resolution is
-    /// milliseconds, matching the W3C SCXML `<send delay>` granularity.
+    /// have meaning. The engine reads [`now_ticks_us`](Hal::now_ticks_us),
+    /// which answers this reading in microseconds unless the HAL has a finer
+    /// one.
     fn now_ticks_ms() -> u64;
+
+    /// Monotonic microsecond tick count, on the epoch of
+    /// [`now_ticks_ms`](Hal::now_ticks_ms): the clock every deadline of the
+    /// engine's `<send delay>` queue is read against (§scxml-6.2).
+    ///
+    /// A delay is held to its microsecond, and a deadline is the turn's
+    /// reading plus that many microseconds, so a HAL that reads a finer tick
+    /// source answers it here and a delay of `300us` comes due 300
+    /// microseconds after the turn that armed it. The default answers the
+    /// millisecond tick in microseconds: a clock that moves a millisecond at a
+    /// time reaches a deadline between two of its ticks at the tick after it,
+    /// never before, since a delayed event is delivered no earlier than its
+    /// delay.
+    fn now_ticks_us() -> u64 {
+        Self::now_ticks_ms().saturating_mul(1_000)
+    }
 
     /// Signal the runtime's external-event waiter that work is available.
     ///
@@ -119,9 +138,9 @@ pub trait Hal {
 ///
 /// ## Implementation notes
 ///
-/// - `now_ticks_ms` uses `std::time::Instant`'s monotonic-since-process-
-///   start clock, milliseconds. Process-lifetime monotonicity is guaranteed
-///   by the platform clock.
+/// - `now_ticks_us` uses `std::time::Instant`'s monotonic-since-process-
+///   start clock, microseconds, and `now_ticks_ms` the whole milliseconds of
+///   it. Process-lifetime monotonicity is guaranteed by the platform clock.
 /// - `wake` is a no-op: a `std` host that drives its engine itself learns of
 ///   a post through the waker it installs on the engine's inbox
 ///   ([`crate::inbox`]).
@@ -143,23 +162,30 @@ pub struct StdHal {
 /// loud-panicking fallback when no real HAL is wired.
 #[cfg(feature = "std")]
 impl Hal for StdHal {
+    // The millisecond reading is the microsecond one, whole milliseconds of it,
+    // so the two never disagree about the epoch.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    fn now_ticks_ms() -> u64 {
+        Self::now_ticks_us() / 1_000
+    }
+
     // The HAL is the door to the OS clock; this arm exists only where there is one
     // (clippy.toml bans the call everywhere else in the crate).
     #[allow(clippy::disallowed_methods)]
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    fn now_ticks_ms() -> u64 {
+    fn now_ticks_us() -> u64 {
         // SAFETY: the EPOCH OnceLock is process-monotonic; Instant is
         // guaranteed monotonic-non-decreasing on every supported platform.
-        // The conversion `Duration::as_millis() -> u128` is wider than `u64`
-        // by design; we narrow with `as u64` accepting the wrap at ~584
-        // million years, which is well beyond any conceivable process
-        // lifetime.
+        // `Duration::as_micros() -> u128` is wider than `u64` by design; a
+        // reading past `u64::MAX` microseconds (about 584 thousand years)
+        // saturates.
         use std::sync::OnceLock;
         use std::time::Instant;
 
         static EPOCH: OnceLock<Instant> = OnceLock::new();
         let epoch = *EPOCH.get_or_init(Instant::now);
-        Instant::now().saturating_duration_since(epoch).as_millis() as u64
+        u64::try_from(Instant::now().saturating_duration_since(epoch).as_micros())
+            .unwrap_or(u64::MAX)
     }
 
     // `wasm32-unknown-unknown` hands a module no clock: `Instant::now()` compiles
@@ -173,8 +199,9 @@ impl Hal for StdHal {
         panic!(
             "StdHal has no clock to read on wasm32-unknown-unknown: the target provides none. \
              Give the engine host-owned time instead, before initialize(): \
-             Engine::set_clock(SceClock::Manual(ms)) and Engine::advance_time_ms, or \
-             SceClock::Source(read) with the host's own reading (in a browser, performance.now())."
+             Engine::set_clock(SceClock::Manual(us)) and Engine::advance_time_us, or \
+             SceClock::Source(read) with the host's own reading in microseconds (in a \
+             browser, performance.now() * 1000)."
         )
     }
 
@@ -341,6 +368,38 @@ mod tests {
     fn no_op_hal_ticks_returns_zero() {
         assert_eq!(NoOpHal::now_ticks_ms(), 0);
         assert_eq!(NoOpHal::now_ticks_ms(), 0);
+        assert_eq!(NoOpHal::now_ticks_us(), 0);
+    }
+
+    /// A HAL that answers only milliseconds answers microseconds on the same
+    /// epoch: its millisecond reading, a thousand of them.
+    #[test]
+    fn a_millisecond_hal_answers_its_reading_in_microseconds() {
+        struct Millis;
+        impl Hal for Millis {
+            fn now_ticks_ms() -> u64 {
+                7
+            }
+            fn wake() {}
+            fn irq_save<F, R>(f: F) -> R
+            where
+                F: FnOnce() -> R,
+            {
+                f()
+            }
+        }
+        assert_eq!(Millis::now_ticks_us(), 7_000);
+    }
+
+    /// The host's two readings are one clock: the millisecond one is the whole
+    /// milliseconds of the microsecond one taken before it, or a later one.
+    #[test]
+    fn std_hal_reads_microseconds_on_the_epoch_of_its_milliseconds() {
+        let us = StdHal::now_ticks_us();
+        let ms = StdHal::now_ticks_ms();
+        let after = StdHal::now_ticks_us();
+        assert!(us / 1_000 <= ms, "{us}us then {ms}ms");
+        assert!(ms <= after / 1_000, "{ms}ms then {after}us");
     }
 
     #[test]

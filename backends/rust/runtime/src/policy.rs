@@ -1206,17 +1206,17 @@ pub trait StatePolicy: Sized + 'static {
     /// [`Engine::tick`](crate::Engine::tick) to propagate scheduler ticks to children.
     fn tick_children(&mut self, _engine: &mut EngineState<Self>) {}
 
-    /// §scxml-6.4: the nearest deadline of any running child, in milliseconds
+    /// §scxml-6.4: the nearest deadline of any running child, in microseconds
     /// from now, or `None` when no child has one.
     ///
     /// Generated only when `HAS_CHILD_TICK` is `true`. A child is ticked by its
     /// parent ([`tick_children`](Self::tick_children)), so a moment a child
     /// needs is a moment of this machine's clock too, and
-    /// [`Engine::time_until_next_scheduled_ms`](crate::Engine::time_until_next_scheduled_ms)
+    /// [`Engine::time_until_next_scheduled_us`](crate::Engine::time_until_next_scheduled_us)
     /// counts it: a host that walks time by that answer must not step over a
     /// timer the child armed. A child that has ended answers nothing, and a
     /// child's own children count through the child's own answer.
-    fn next_child_deadline_ms(&self) -> Option<u64> {
+    fn next_child_deadline_us(&self) -> Option<u64> {
         None
     }
 
@@ -1228,9 +1228,9 @@ pub trait StatePolicy: Sized + 'static {
     /// default says.
     fn follow_clock_in_children(&mut self, _clock: crate::SceClock) {}
 
-    /// docs/adr/0172, D2 and D3: a turn has opened at `now_ms`, the one
-    /// reading of the machine's clock every deadline of the turn is judged
-    /// against and every delay of it is measured from (see
+    /// docs/adr/0172, D2 and D3: a turn has opened at `now_ms`, the whole
+    /// milliseconds of the one reading of the machine's clock every deadline of
+    /// the turn is judged against and every delay of it is measured from (see
     /// [`Engine::step`](crate::Engine::step) and its siblings, each a turn).
     ///
     /// A policy whose document has an input or reads `_x.now_ms` takes the

@@ -1161,7 +1161,7 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
         LeaseRow::default()
     )));
     let Ok(()) = machine.initialize();
-    assert_eq!(machine.next_ready_at(), Some(100));
+    assert_eq!(machine.next_ready_at(), Some(100_000));
     machine.advance_time_ms(60);
     machine.policy().actions().heard.set(60);
     machine.advance_time_ms(40);
@@ -1172,7 +1172,7 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
     );
     assert_eq!(
         machine.next_ready_at(),
-        Some(160),
+        Some(160_000),
         "re-armed for one lease after the receipt at 60"
     );
     machine.process_event(heard);
@@ -1183,7 +1183,7 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
     assert_eq!(machine.policy().checked_at(), 170);
     assert_eq!(
         machine.next_ready_at(),
-        Some(250),
+        Some(250_000),
         "re-armed for one lease after the receipt at 150, not after the turn's 170"
     );
     assert_eq!(machine.time_until_next_scheduled_ms(), Some(80));
@@ -1321,13 +1321,13 @@ fn a_compiled_ranged_lease_reads_its_inputs_as_its_engine_does() {
         RangedLeaseRow::default()
     )));
     let Ok(()) = machine.initialize();
-    assert_eq!(machine.next_ready_at(), Some(100));
+    assert_eq!(machine.next_ready_at(), Some(100_000));
     machine.advance_time_ms(60);
     machine.policy().actions().heard.set(60);
     machine.advance_time_ms(40);
     assert_eq!(
         machine.next_ready_at(),
-        Some(160),
+        Some(160_000),
         "re-armed for one lease after the receipt at 60"
     );
     let longer = Lease::new(150).expect("150 ms lies in the lease's range");
@@ -1335,7 +1335,7 @@ fn a_compiled_ranged_lease_reads_its_inputs_as_its_engine_does() {
     machine.advance_time_ms(60);
     assert_eq!(
         machine.next_ready_at(),
-        Some(210),
+        Some(210_000),
         "re-armed for the longer lease after the receipt at 60"
     );
     assert_eq!(machine.get_current_state(), LeaseRangedState::Open);
@@ -1398,15 +1398,15 @@ fn a_compiled_keep_alive_beats_as_its_engine_does() {
     let Ok(()) = machine.initialize();
     machine.process_event(event("start"));
     assert_eq!(machine.unattended_scheduler_steps(), 1);
-    assert_eq!(machine.next_ready_at(), Some(25));
+    assert_eq!(machine.next_ready_at(), Some(25_000));
     machine.advance_time_ms(25);
-    assert_eq!(machine.next_ready_at(), Some(50));
+    assert_eq!(machine.next_ready_at(), Some(50_000));
     machine.advance_time_ms(100);
     assert_eq!(machine.now_ms(), 125);
-    assert_eq!(machine.next_ready_at(), Some(150));
+    assert_eq!(machine.next_ready_at(), Some(150_000));
     machine.advance_time_ms(10);
     machine.process_event(event("traffic"));
-    assert_eq!(machine.next_ready_at(), Some(160));
+    assert_eq!(machine.next_ready_at(), Some(160_000));
     machine.process_event(event("pause"));
     assert_eq!(machine.get_current_state(), KeepAliveState::Idle);
     assert_eq!(machine.next_ready_at(), None);
@@ -1459,14 +1459,14 @@ fn a_compiled_settle_timer_lets_a_cancel_win_the_race_its_engine_lets_win() {
         Host::default()
     )));
     let Ok(()) = machine.initialize();
-    assert_eq!(machine.next_ready_at(), Some(50));
+    assert_eq!(machine.next_ready_at(), Some(50_000));
     machine.advance_time_ms(100);
     assert_eq!(machine.get_current_state(), SettleTimerState::Settled);
     assert_eq!(machine.next_ready_at(), None);
     machine.process_event(event("reset"));
-    assert_eq!(machine.next_ready_at(), Some(150));
+    assert_eq!(machine.next_ready_at(), Some(150_000));
     machine.process_event(event("signal"));
-    assert_eq!(machine.next_ready_at(), Some(180));
+    assert_eq!(machine.next_ready_at(), Some(180_000));
     machine.advance_time_ms(100);
     assert!(machine.is_in_final_state());
     assert_eq!(machine.next_ready_at(), None);
@@ -1514,7 +1514,7 @@ fn a_compiled_late_tick_honours_the_cancel_its_engine_honours() {
         machine.get_current_state(),
         LateTickHonoursCancelState::Active
     );
-    assert_eq!(machine.next_ready_at(), Some(350));
+    assert_eq!(machine.next_ready_at(), Some(350_000));
     machine.advance_time_ms(100);
     assert_eq!(
         machine.terminal_state(),

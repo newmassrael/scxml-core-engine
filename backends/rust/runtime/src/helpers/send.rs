@@ -406,14 +406,15 @@ pub fn parse_delay_to_us(s: &str) -> Option<u64> {
     (us <= MAX_DELAY_US).then_some(us)
 }
 
-/// The whole milliseconds of the scheduler's clock a delay waits: `delay`
-/// rounded up to the next tick, never down, since §scxml-6.2 delivers a
-/// delayed event no earlier than its delay. The clock of every profile ticks
-/// in milliseconds ([`crate::hal::Hal::now_ticks_ms`]), coarser than the
-/// microseconds [`parse_delay_to_us`] holds, so a delay of `0.3ms` waits one
-/// tick rather than none. A delay past `u64::MAX` ticks waits `u64::MAX`.
-pub fn delay_ticks_ms(delay: core::time::Duration) -> u64 {
-    u64::try_from(delay.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX)
+/// The microseconds of the scheduler's clock a delay waits. The clock of every
+/// profile counts microseconds ([`crate::hal::Hal::now_ticks_us`]), the
+/// precision [`parse_delay_to_us`] holds a delay to, so a delay read from its
+/// text waits exactly what it says: `0.3ms` is 300. A `Duration` finer than
+/// a microsecond, which no reader answers, is rounded up to the next one,
+/// never down, since §scxml-6.2 delivers a delayed event no earlier than its
+/// delay. A delay past `u64::MAX` microseconds waits `u64::MAX`.
+pub fn delay_ticks_us(delay: core::time::Duration) -> u64 {
+    u64::try_from(delay.as_nanos().div_ceil(1_000)).unwrap_or(u64::MAX)
 }
 
 fn strip_suffix_ignore_case<'a>(text: &'a [u8], suffix: &[u8]) -> Option<&'a [u8]> {
@@ -651,7 +652,7 @@ mod mesh_target_table {
 
 #[cfg(all(test, feature = "std"))]
 mod duration_table {
-    use super::{delay_ticks_ms, parse_delay_to_us};
+    use super::{delay_ticks_us, parse_delay_to_us};
     use crate::json::{parse, Value};
     use core::time::Duration;
 
@@ -699,18 +700,20 @@ mod duration_table {
     }
 
     /// A delay below a millisecond is held as its microseconds, and the
-    /// scheduler's clock, which ticks in milliseconds, waits the next whole
-    /// tick for it and never none: a delayed event is delivered no earlier
-    /// than its delay.
+    /// scheduler, whose clock counts microseconds, waits exactly that many: no
+    /// millisecond anywhere between the text and the deadline. Only a
+    /// `Duration` finer than a microsecond is rounded, and up: a delayed event
+    /// is delivered no earlier than its delay.
     #[test]
-    fn a_delay_below_a_tick_waits_a_whole_tick() {
+    fn a_delay_is_waited_to_its_microsecond() {
         assert_eq!(parse_delay_to_us("0.3ms"), Some(300));
-        assert_eq!(delay_ticks_ms(Duration::from_micros(300)), 1);
-        assert_eq!(delay_ticks_ms(Duration::from_micros(1_500)), 2);
-        assert_eq!(delay_ticks_ms(Duration::from_micros(2_000)), 2);
-        assert_eq!(delay_ticks_ms(Duration::from_nanos(1)), 1);
-        assert_eq!(delay_ticks_ms(Duration::ZERO), 0);
-        assert_eq!(delay_ticks_ms(Duration::MAX), u64::MAX);
+        assert_eq!(delay_ticks_us(Duration::from_micros(300)), 300);
+        assert_eq!(delay_ticks_us(Duration::from_micros(1_500)), 1_500);
+        assert_eq!(delay_ticks_us(Duration::from_micros(2_000)), 2_000);
+        assert_eq!(delay_ticks_us(Duration::from_nanos(1)), 1);
+        assert_eq!(delay_ticks_us(Duration::from_nanos(1_001)), 2);
+        assert_eq!(delay_ticks_us(Duration::ZERO), 0);
+        assert_eq!(delay_ticks_us(Duration::MAX), u64::MAX);
     }
 }
 

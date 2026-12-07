@@ -134,7 +134,8 @@ where
         wall_now_ms: u64,
     ) -> Result<ServedMachine<P>, String> {
         let mut engine = Engine::new_boxed_with(|slot| self.host.build_policy(key, slot))?;
-        engine.set_clock(SceClock::Manual(wall_now_ms));
+        // The engine's clock counts microseconds; it starts at the wall's.
+        engine.set_clock(SceClock::Manual(wall_now_ms.saturating_mul(1_000)));
         endpoint::register(&mut engine, endpoint);
         self.host.register(key, &mut engine);
         engine
@@ -155,7 +156,7 @@ where
         let mut engine = P::restore_boxed(
             |slot| self.host.build_policy(key, slot).map_err(StateRefusal::new),
             state,
-            SceClock::Manual(wall_now_ms),
+            SceClock::Manual(wall_now_ms.saturating_mul(1_000)),
             wall_now_ms,
         )
         .map_err(|refusal| refusal.reason().to_string())?;
@@ -185,16 +186,16 @@ where
     fn run(&mut self, calls: Vec<EngineCall>, wall_now_ms: u64) -> bool {
         let told = !calls.is_empty();
         endpoint::apply_to(&mut self.engine, calls);
-        let now = self.engine.now_ms();
-        let elapsed = wall_now_ms.saturating_sub(now);
+        let now = self.engine.now_us();
+        let elapsed = wall_now_ms.saturating_mul(1_000).saturating_sub(now);
         let came_due = self
             .engine
-            .time_until_next_scheduled_ms()
+            .time_until_next_scheduled_us()
             .is_some_and(|after| after <= elapsed);
         // The clock moves to the wall clock and the engine ticks once at it;
         // a wall clock read behind the engine's leaves the engine where it is.
         if elapsed > 0 {
-            self.engine.advance_time_ms(elapsed);
+            self.engine.advance_time_us(elapsed);
         } else {
             self.engine.tick();
         }

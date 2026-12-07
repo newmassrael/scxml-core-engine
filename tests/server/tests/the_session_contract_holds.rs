@@ -150,7 +150,8 @@ where
 /// with its reminder waiting, as a server of the first build leaves it at its stop.
 fn saved_by_the_first_version(key: &str) -> Option<SavedState> {
     let mut engine = Engine::new(ServerUpgrade1Policy::new());
-    engine.set_clock(SceClock::Manual(T0));
+    // The engine's clock counts microseconds; T0 is the wall's millisecond.
+    engine.set_clock(SceClock::Manual(T0 * 1_000));
     // What the machine sends goes nowhere: only its state is wanted.
     engine.register_mesh_router(|_| Vec::new());
     let Ok(()) = engine.initialize();

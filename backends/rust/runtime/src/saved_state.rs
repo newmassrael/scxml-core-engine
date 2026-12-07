@@ -2962,6 +2962,29 @@ fn clamp_to_i64(ms: u64) -> u64 {
     ms.min(i64::MAX as u64)
 }
 
+/// The wall-clock moment, in milliseconds since the Unix epoch, a saved state
+/// writes for an entry due at `ready_at` on the engine's clock, which reads
+/// `now` while the wall reads `wall_now_ms`.
+///
+/// The engine holds a deadline to its microsecond; a saved state holds a
+/// moment of the wall clock, which two hosts agree on to no finer than a
+/// millisecond, so the wait left is written in whole milliseconds rounded up:
+/// a restored machine delivers the entry no earlier than its delay
+/// (§scxml-6.2), at most a millisecond after the moment the saving machine
+/// would have.
+fn wall_due(ready_at: u64, now: u64, wall_now_ms: u64) -> u64 {
+    let wait_ms = ready_at.saturating_sub(now).div_ceil(1_000);
+    clamp_to_i64(wall_now_ms.saturating_add(wait_ms))
+}
+
+/// The moment of the engine's clock, in microseconds, at which an entry a
+/// saved state holds as due at the wall-clock `due` comes due, when the engine
+/// reads `now` while the wall reads `wall_now_ms`: the milliseconds left,
+/// a thousand microseconds each, after now, and now for one already due.
+fn engine_due(due: u64, now: u64, wall_now_ms: u64) -> u64 {
+    now.saturating_add(due.saturating_sub(wall_now_ms).saturating_mul(1_000))
+}
+
 /// Save `engine`, a machine of the document whose saved state is bound to
 /// `shape`, with the `variables` its generated code read from its fields. The
 /// configuration is written in document order, and every waiting delayed
@@ -3162,7 +3185,7 @@ pub fn save<P: StatePolicy>(
 /// started with and the wall-clock moment its deadline comes due. Ordered by
 /// `(type, id)`.
 fn save_host_invokes<P: StatePolicy>(engine: &Engine<P>, wall_now_ms: u64) -> Vec<SavedHostInvoke> {
-    let now = engine.now_ms();
+    let now = engine.now_us();
     engine
         .running_host_invokes()
         .into_iter()
@@ -3178,9 +3201,9 @@ fn save_host_invokes<P: StatePolicy>(engine: &Engine<P>, wall_now_ms: u64) -> Ve
                 params,
                 data: request.event_data,
                 content: request.content,
-                due: running.due_at.map(|ready_at| {
-                    clamp_to_i64(wall_now_ms.saturating_add(ready_at.saturating_sub(now)))
-                }),
+                due: running
+                    .due_at
+                    .map(|ready_at| wall_due(ready_at, now, wall_now_ms)),
             }
         })
         .collect()
@@ -3216,14 +3239,14 @@ fn save_pending<P: StatePolicy>(
     use crate::engine::ScheduledAct;
     use crate::ScheduledRoute;
 
-    let now = engine.now_ms();
+    let now = engine.now_us();
     let name = |event: &EventId| P::get_event_name(P::event_of(*event)).to_string();
     let sends = engine
         .scheduler
         .pending()
         .into_iter()
         .map(|(ready_at, act)| {
-            let due = clamp_to_i64(wall_now_ms.saturating_add(ready_at.saturating_sub(now)));
+            let due = wall_due(ready_at, now, wall_now_ms);
             let act = match act {
                 // §scxml-5.10: a send is saved under its member's name. A name the
                 // document computed (`<send eventexpr>`, `name`) needs a script
@@ -4389,12 +4412,12 @@ fn rearm_host_invokes<P: StatePolicy>(
 ) {
     use crate::engine::RestoredDeadline;
 
-    let now = engine.now_ms();
+    let now = engine.now_us();
     for host in host_invokes {
         let deadline = match host.due {
             None => RestoredDeadline::None,
             Some(due) if due <= wall_now_ms => RestoredDeadline::Passed,
-            Some(due) => RestoredDeadline::At(now.saturating_add(due - wall_now_ms)),
+            Some(due) => RestoredDeadline::At(engine_due(due, now, wall_now_ms)),
         };
         engine.rearm_host_invoke(
             crate::HostInvokeRequest {
@@ -4558,8 +4581,8 @@ fn arm_pending<P: StatePolicy>(
             sender.to_string()
         }
     };
-    let now = engine.now_ms();
-    let ready_at = |due: u64| now.saturating_add(due.saturating_sub(wall_now_ms));
+    let now = engine.now_us();
+    let ready_at = |due: u64| engine_due(due, now, wall_now_ms);
     for read in pending {
         match read {
             ReadSend::Raise {
@@ -4683,6 +4706,23 @@ fn describe<P: StatePolicy>(rejection: &ConfigurationRejection<P::State>) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A deadline the engine holds to its microsecond is saved as the wall's
+    /// millisecond at or after it, never before, and read back as that many
+    /// whole milliseconds after the restoring engine's now.
+    #[test]
+    fn a_wait_below_a_millisecond_is_saved_as_the_next_whole_one() {
+        // 2_300us left, the wall at 1_000ms: due at 1_003ms, not 1_002ms.
+        assert_eq!(wall_due(5_300, 3_000, 1_000), 1_003);
+        // A whole number of milliseconds is written as it is.
+        assert_eq!(wall_due(5_000, 3_000, 1_000), 1_002);
+        // An entry already due is due at the wall's now.
+        assert_eq!(wall_due(2_000, 3_000, 1_000), 1_000);
+        // Read back on an engine at 40us whose wall reads 1_001ms: 2ms on.
+        assert_eq!(engine_due(1_003, 40, 1_001), 2_040);
+        // One that came due while the machine was away is due now.
+        assert_eq!(engine_due(999, 40, 1_001), 40);
+    }
 
     /// The saved list of the numbers `items`.
     fn numbers(items: &[u8]) -> Value {

@@ -342,7 +342,9 @@ where
     }
 
     fn follow(&mut self, now_ms: u64) {
-        self.engine.follow_clock(SceClock::Manual(now_ms));
+        // The engine's clock counts microseconds; the host's, milliseconds.
+        self.engine
+            .follow_clock(SceClock::Manual(now_ms.saturating_mul(1_000)));
     }
 
     fn door(&self, value: Box<dyn Any>) -> Option<Box<dyn Door>> {
@@ -956,7 +958,7 @@ impl Host {
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(from);
         });
-        engine.set_clock(SceClock::Manual(self.now_ms));
+        engine.set_clock(SceClock::Manual(self.now_ms.saturating_mul(1_000)));
         engine.attach_inbox(inbox);
         engine.set_max_external_events_per_call(NonZeroU32::MIN);
         // A start is no step, and no entry is written of it, so a world call

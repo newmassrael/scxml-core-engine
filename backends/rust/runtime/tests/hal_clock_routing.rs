@@ -24,7 +24,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use sce_rust_runtime::helpers::hierarchy::BoundedVec;
 use sce_rust_runtime::{
     state_scratch, state_words, DocumentTables, Engine, EngineState, EventId, Hal, HistoryId,
-    NoHistory, RunStore, StateId, StateKind, StatePolicy, StateRow, Target, TransitionId,
+    NoHistory, RunStore, SceClock, StateId, StateKind, StatePolicy, StateRow, Target, TransitionId,
     TransitionRow, Workspace,
 };
 
@@ -269,9 +269,9 @@ fn a_delay_below_a_tick_is_due_at_the_next_tick() {
     // Serialize against the other clock-driving test (see `CLOCK_LOCK`).
     let _clock = lock_clock();
 
-    // The scheduler counts whole milliseconds, and a delay is waited in ticks
-    // rounded up: 500us is one tick, never none, so the event is not due at
-    // the tick it was sent in and is due at the next.
+    // The deadline is 500us after the turn's reading, to the microsecond; this
+    // HAL ticks in whole milliseconds, so its clock reaches the deadline at the
+    // tick after the one the send was made in, never at that one.
     mock_set_ticks(2_000_000);
 
     let mut engine = Engine::<MockPolicy>::new(MockPolicy::new());
@@ -279,7 +279,7 @@ fn a_delay_below_a_tick_is_due_at_the_next_tick() {
 
     let _ = engine.schedule_event(Ev::Delayed, Duration::from_micros(500), "sid2", "", "");
 
-    // ready_at = 2_000_000 + 1 tick = 2_000_001.
+    // ready_at = 2_000_000_000us + 500us; the HAL reads 2_000_000_000us now.
     assert!(
         !engine.has_ready_events(),
         "a 500us delay waits one whole tick; it is not due at the tick it was sent in"
@@ -289,4 +289,38 @@ fn a_delay_below_a_tick_is_due_at_the_next_tick() {
         engine.has_ready_events(),
         "a 500us delay is due at the next tick"
     );
+}
+
+/// On a clock the host owns, a delay below a millisecond comes due exactly
+/// when its microseconds have passed: not a microsecond before, and with no
+/// millisecond between the delay and its deadline.
+#[test]
+fn a_delay_below_a_millisecond_is_due_at_its_microsecond() {
+    let mut engine = Engine::<MockPolicy>::new(MockPolicy::new());
+    engine.set_clock(SceClock::Manual(0));
+    let Ok(()) = engine.initialize();
+
+    let _ = engine.schedule_event(Ev::Delayed, Duration::from_micros(300), "sid3", "", "");
+    assert_eq!(engine.next_ready_at(), Some(300));
+    assert_eq!(engine.time_until_next_scheduled_us(), Some(300));
+    assert_eq!(
+        engine.time_until_next_scheduled_ms(),
+        Some(1),
+        "a host whose timer counts milliseconds sleeps past the deadline, never short of it"
+    );
+
+    engine.advance_time_us(299);
+    assert_eq!(
+        engine.next_ready_at(),
+        Some(300),
+        "299us after a 300us delay, the event still waits"
+    );
+    engine.advance_time_us(1);
+    assert_eq!(
+        engine.next_ready_at(),
+        None,
+        "300us after a 300us delay, the tick took the event"
+    );
+    assert_eq!(engine.now_us(), 300);
+    assert_eq!(engine.now_ms(), 0);
 }

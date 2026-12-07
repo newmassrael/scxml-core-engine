@@ -9316,11 +9316,6 @@
           "kind": "implements"
         },
         {
-          "file": "backends/rust/runtime/src/helpers/send.rs",
-          "symbol": "delay_ticks_ms",
-          "kind": "implements"
-        },
-        {
           "file": "backends/go/runtime/send.go",
           "symbol": "ParseDelayToUs",
           "kind": "implements"
@@ -9358,6 +9353,21 @@
         {
           "file": "sce/include/common/SendSchedulingHelper.h",
           "symbol": "schedulerTicks",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/rust/runtime/src/helpers/send.rs",
+          "symbol": "delay_ticks_us",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/rust/runtime/src/hal.rs",
+          "symbol": "now_ticks_us",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/rust/runtime/src/engine.rs",
+          "symbol": "advance_time_us",
           "kind": "implements"
         }
       ],
@@ -11865,16 +11875,6 @@
           "kind": "references"
         },
         {
-          "file": "backends/rust/runtime/src/engine.rs",
-          "symbol": "time_until_next_scheduled_ms",
-          "kind": "references"
-        },
-        {
-          "file": "backends/rust/runtime/src/policy.rs",
-          "symbol": "next_child_deadline_ms",
-          "kind": "references"
-        },
-        {
           "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "timeUntilNextScheduled",
           "kind": "references"
@@ -12029,6 +12029,16 @@
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "EngineState",
           "kind": "implements"
+        },
+        {
+          "file": "backends/rust/runtime/src/policy.rs",
+          "symbol": "next_child_deadline_us",
+          "kind": "references"
+        },
+        {
+          "file": "backends/rust/runtime/src/engine.rs",
+          "symbol": "time_until_next_scheduled_us",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -22938,6 +22948,24 @@
       "target_kind": "section",
       "target_id": "scxml-6.2",
       "reason": "renamed sce_parse_delay_us: a delay is read to its microsecond"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "renamed delay_ticks_us: the scheduler's clock counts microseconds"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4",
+      "reason": "renamed next_child_deadline_us: a child's deadline is counted in microseconds"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4",
+      "reason": "The deadline query's 6.4 contract is documented on the microsecond form; the ms form derives from it"
     }
   ],
   "frames": {},

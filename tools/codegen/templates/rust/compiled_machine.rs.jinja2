@@ -47,8 +47,9 @@
     policy's content functions is handed as `engine`, the name the action
     templates call it by; `tick` takes the due events earliest first and one
     at a time through the same door and selection; and the run answers the
-    engine's names for time (`set_clock`, `now_ms`, `next_ready_at`,
-    `time_until_next_scheduled_ms`, `advance_time_ms`). Every block of
+    engine's names for time (`set_clock`, `now_us`, `now_ms`, `next_ready_at`,
+    `time_until_next_scheduled_us`, `time_until_next_scheduled_ms`,
+    `advance_time_us`, `advance_time_ms`). Every block of
     content is one labelled block, as the engine's hooks write it, so the
     action templates end it where they end the engine's.
 
@@ -286,9 +287,10 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 ///
 /// Its document keeps time (docs/adr/0168, stage 2): each host call is one
 /// turn, as the engine's, opened with one reading of the clock and the
-/// policy's sample of the turn, and `tick` and `advance_time_ms` take the
-/// delayed events that have come due as `Engine` takes them. Through `Deref`
-/// it answers `set_clock`, `now_ms`, `next_ready_at` and
+/// policy's sample of the turn, and `tick`, `advance_time_us` and
+/// `advance_time_ms` take the delayed events that have come due as `Engine`
+/// takes them. Through `Deref` it answers `set_clock`, `now_us`, `now_ms`,
+/// `next_ready_at`, `time_until_next_scheduled_us` and
 /// `time_until_next_scheduled_ms` as `Engine` answers them.
 {% endif %}
 {% if macrostep %}
@@ -314,7 +316,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 /// `Engine` of its own document, and what the children send it, their
 /// `done.invoke` events and the events its host tells it are taken off one
 /// external queue, as `Engine`'s main loop takes them. Its children are
-/// ticked with it and read its clock, so `time_until_next_scheduled_ms`
+/// ticked with it and read its clock, so `time_until_next_scheduled_us`
 /// counts their deadlines, and through `Deref` it answers
 /// `error_cascade_events` and `last_error_cascade_event` as `Engine` answers
 /// them.
@@ -771,32 +773,49 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         self.sce_close_turn();
     }
 
-    /// Move the machine's host-owned clock forward by `ms` and take what that
-    /// made due, as `Engine::advance_time_ms` does.
+    /// Move the machine's host-owned clock forward by `us` microseconds and
+    /// take what that made due, as `Engine::advance_time_us` does.
     ///
     /// # Panics
     ///
     /// If the machine's clock is not `SceClock::Manual`: the caller believes
     /// it owns time and it does not.
-    pub fn advance_time_ms(&mut self, ms: u64) {
-        self.run.advance_clock(ms);
+    pub fn advance_time_us(&mut self, us: u64) {
+        self.run.advance_clock(us);
         self.tick();
+    }
+
+    /// `advance_time_us` by `ms` milliseconds, a thousand microseconds each,
+    /// as `Engine::advance_time_ms` does.
+    ///
+    /// # Panics
+    ///
+    /// As `advance_time_us` does.
+    pub fn advance_time_ms(&mut self, ms: u64) {
+        self.advance_time_us(ms.saturating_mul(1_000));
     }
 {% if invokes %}
 
-    /// How long until the earliest delayed send of the machine or of a
-    /// running child comes due, `Some(0)` when one is due already and `None`
-    /// when nothing waits, as `Engine::time_until_next_scheduled_ms` answers
-    /// for a machine that invokes: a child is ticked by its parent, so a
-    /// moment it needs is a moment of its parent's clock too.
-    pub fn time_until_next_scheduled_ms(&self) -> ::core::option::Option<u64> {
-        let own = self.run.time_until_next_scheduled_ms();
-        let child = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::next_child_deadline_ms(&self.policy);
+    /// How long, in microseconds, until the earliest delayed send of the
+    /// machine or of a running child comes due, `Some(0)` when one is due
+    /// already and `None` when nothing waits, as
+    /// `Engine::time_until_next_scheduled_us` answers for a machine that
+    /// invokes: a child is ticked by its parent, so a moment it needs is a
+    /// moment of its parent's clock too.
+    pub fn time_until_next_scheduled_us(&self) -> ::core::option::Option<u64> {
+        let own = self.run.time_until_next_scheduled_us();
+        let child = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::next_child_deadline_us(&self.policy);
         match (own, child) {
             (::core::option::Option::Some(own), ::core::option::Option::Some(child)) => ::core::option::Option::Some(own.min(child)),
             (own, ::core::option::Option::None) => own,
             (::core::option::Option::None, child) => child,
         }
+    }
+
+    /// `time_until_next_scheduled_us` in whole milliseconds, rounded up, as
+    /// `Engine::time_until_next_scheduled_ms` answers.
+    pub fn time_until_next_scheduled_ms(&self) -> ::core::option::Option<u64> {
+        self.time_until_next_scheduled_us().map(|us| us.div_ceil(1_000))
     }
 {% endif %}
 
@@ -805,8 +824,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// turn taken from it (docs/adr/0172, D2 and D3).
     #[inline]
     fn sce_open_turn(&mut self) {
-        let now_ms = self.run.clock_mut().open_turn();
-        <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::open_turn(&mut self.policy, now_ms);
+        let now_us = self.run.clock_mut().open_turn();
+        <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::open_turn(&mut self.policy, now_us / 1_000);
 {% if invokes %}
         // A host-owned clock is a value, so the children hold the
         // reading of the moment they started; they are moved to this turn's
