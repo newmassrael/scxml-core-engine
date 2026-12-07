@@ -33,7 +33,9 @@
    A `may-fail` algorithm (SCE_FORGE.md §3.4.1) returns its
    `<fn>_result_t` with `ok` false and `why` naming the failure; one that
    returns a list or bytes answers `false` and records the failure in the
-   record the harness hands it. A case that
+   record the harness hands it. A `bytes` return with no `may-fail` has every
+   append proven within its capacity (SCE_FORGE.md §4.12): its call returns
+   `void` and its answer is judged by length, then byte. A case that
    names a failure (`"fails": "overflow"`) is baked with `fails` set and no
    `expected`, and is judged by the failure's contract name before anything
    reads `expected`. #}
@@ -49,6 +51,7 @@
    and then by its value, so an absent answer equals only an absent one. #}
 {% macro c_optional(raw, ty) %}{% if raw is none %}{ .present = false, .value = 0 }{% else %}{ .present = true, .value = {{ raw | c_literal(ty) }} }{% endif %}{% endmacro %}
 {% set destination = f.output.list_of is defined or f.output.type == "bytes" or f.builds_text %}
+{% set written_always = f.output.type == "bytes" and not f.may_fail %}
 {# A map is lent by the address of its storage's core (docs/adr/0108, D6 items
    1, 2 and 4), which the algorithm reads `const` where it only reads it: the
    harness holds that address as `arg<i>`, whatever storage keeps the map. #}
@@ -312,7 +315,11 @@ static void test_{{ f.name }}(void) {
 {% if f.may_fail %}
         sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
 {% endif %}
+{% if written_always %}
+        {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}&actual);
+{% else %}
         const bool ok = {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}&actual{% if f.may_fail %}, &failure{% endif %});
+{% endif %}
 {% if f.may_fail %}
         if (cases[i].fails != NULL) {
             if (ok || strcmp(cases[i].fails, sce_forge_algorithm_error_name(failure.error)) != 0) {
@@ -423,7 +430,17 @@ static void test_{{ f.name }}(void) {
 {% endif %}
 {% elif f.output.type == "bytes" %}
 {# A `bytes` return is written into `<fn>_bytes_t { bytes[N], len }`,
-   compared by whether it was written, then length, then byte. #}
+   compared by whether it was written (a `may-fail` one), then length, then
+   byte. #}
+{% if written_always %}
+        if (actual.len != cases[i].expected_len) {
+            fprintf(stderr,
+                "FAIL: {{ label }} case %zu: len=%zu expected_len=%zu\n",
+                i, (size_t)actual.len, cases[i].expected_len);
+            ++g_failures;
+            continue;
+        }
+{% else %}
         if (!ok || actual.len != cases[i].expected_len) {
             fprintf(stderr,
                 "FAIL: {{ label }} case %zu: ok=%d len=%zu expected_len=%zu\n",
@@ -431,6 +448,7 @@ static void test_{{ f.name }}(void) {
             ++g_failures;
             continue;
         }
+{% endif %}
         for (size_t k = 0; k < actual.len; ++k) {
             if (actual.bytes[k] != cases[i].expected[k]) {
                 fprintf(stderr,

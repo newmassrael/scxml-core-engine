@@ -48351,7 +48351,7 @@ impl<'a> ListSpelling<'a> {
         let t = &self.elem_name;
         let record = self.is_record();
         match self.lang {
-            Language::Rust => format!("{pad}{local}.push({e})?;\n"),
+            Language::Rust => channel.rust_appended(pad, &format!("{local}.push({e})")),
             Language::Cpp if record => format!("{pad}{local}.push_back({e});\n"),
             Language::Cpp => format!("{pad}{local}.push_back(static_cast<{t}>({e}));\n"),
             Language::C11 => {
@@ -51078,9 +51078,11 @@ fn lower_algorithm_stmt(
                         } else {
                             format!("char::from_u32({e}).unwrap_or(char::REPLACEMENT_CHARACTER)")
                         };
-                        format!("{pad}{local}.try_push_char({scalar})?;\n")
+                        channel.rust_appended(pad, &format!("{local}.try_push_char({scalar})"))
                     }
-                    Language::Rust => format!("{pad}{local}.try_push_str(&({e}))?;\n"),
+                    Language::Rust => {
+                        channel.rust_appended(pad, &format!("{local}.try_push_str(&({e}))"))
+                    }
                     // The runtime appends the bytes whole or answers that they
                     // pass the destination's bound, and keeps the text
                     // terminated; a `may-fail` body's checked append records a
@@ -51192,7 +51194,9 @@ fn lower_algorithm_stmt(
                 )
                 .map_err(|refusal| rhs_site.place(refusal))?;
                 match lang {
-                    Language::Rust => format!("{pad}{local}.extend_from_slice({e})?;\n"),
+                    Language::Rust => {
+                        channel.rust_appended(pad, &format!("{local}.extend_from_slice({e})"))
+                    }
                     Language::Cpp => {
                         format!("{pad}{local}.insert({local}.end(), {e}.begin(), {e}.end());\n")
                     }
@@ -51228,7 +51232,7 @@ fn lower_algorithm_stmt(
                 )
                 .map_err(|refusal| rhs_site.place(refusal))?;
                 match lang {
-                    Language::Rust => format!("{pad}{local}.push({e})?;\n"),
+                    Language::Rust => channel.rust_appended(pad, &format!("{local}.push({e})")),
                     Language::Cpp => {
                         format!("{pad}{local}.push_back(static_cast<std::uint8_t>({e}));\n")
                     }
@@ -53801,6 +53805,11 @@ struct ReturnChannel<'a> {
     /// text there and answers that it did. `None` on every other backend and
     /// for every other return.
     rust_text_destination: Option<&'static str>,
+    /// Whether every append of the body is proven within its buffer's
+    /// capacity ([`crate::forge::int_ranges::appends_are_proven`]): a byte
+    /// string returned by an algorithm that declares no `may-fail`, which
+    /// Rust and C11 write with no failure to hand on.
+    appends_proven: bool,
 }
 
 /// The name of the Rust parameter an algorithm that returns a text writes it
@@ -53951,7 +53960,10 @@ fn text_bytes_appended(
 ) -> String {
     use crate::generator::Language;
     match lang {
-        Language::Rust => format!("{pad}{local}.extend_from_slice(str::as_bytes(&({e})))?;\n"),
+        Language::Rust => channel.rust_appended(
+            pad,
+            &format!("{local}.extend_from_slice(str::as_bytes(&({e})))"),
+        ),
         Language::Cpp => format!(
             "{pad}{{\n\
              {pad}    const std::string &__src = {e};\n\
@@ -54022,6 +54034,19 @@ fn c11_destination(local: &str) -> String {
 }
 
 impl ReturnChannel<'_> {
+    /// The Rust statement that makes the append `call`, whose `Result` is
+    /// the buffer's capacity failure (§4.12): handed on by `?`, or, where
+    /// every append of the body is proven within its capacity, read by the
+    /// runtime's `proven::appended`, which stops where the proof is broken
+    /// rather than drop what it appends.
+    fn rust_appended(&self, pad: &str, call: &str) -> String {
+        if self.appends_proven {
+            format!("{pad}sce_forge_runtime::algorithm::proven::appended({call});\n")
+        } else {
+            format!("{pad}{call}?;\n")
+        }
+    }
+
     /// The C++ type the body returns when it `may-fail`.
     fn cpp_result(&self) -> String {
         format!("SCE::Forge::AlgorithmResult<{}>", self.value_type)
@@ -54039,8 +54064,15 @@ impl ReturnChannel<'_> {
     /// C11's statement that leaves a body whose append ran past its buffer's
     /// capacity (§4.12): `false`, and in a `may-fail` algorithm the failure
     /// recorded in the caller's record, so the caller reads one failure for
-    /// every one the contract admits.
+    /// every one the contract admits. A body whose appends are all proven
+    /// stops instead, on a branch the proof leaves unreached.
     fn c11_capacity_exceeded(&self) -> String {
+        // An append the build proved within its capacity never takes this
+        // branch: reaching it is a broken proof, and the program stops there
+        // rather than drop a byte (`sce/portability.h`).
+        if self.appends_proven {
+            return "SCE_UNREACHED();".to_string();
+        }
         if self.may_fail {
             format!(
                 "sce_forge_algorithm_fail({C11_CALLER_FAILURE}, SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED); return false;"
@@ -54052,7 +54084,9 @@ impl ReturnChannel<'_> {
 
     /// The statement that returns `value`. `buffer` says the value is a
     /// buffer, whose Rust return is fallible whether or not the algorithm
-    /// declares `may-fail`: its append can exceed its capacity (§4.12).
+    /// declares `may-fail`, its append able to exceed its capacity (§4.12),
+    /// but where every append is proven within it: the call then answers
+    /// nothing.
     ///
     /// A backend without a failure channel never reaches here `may_fail`:
     /// `reject_may_fail_in_unsupported_lang` refuses the algorithm first.
@@ -54061,6 +54095,7 @@ impl ReturnChannel<'_> {
         match self.lang {
             // The buffer is already in the caller's destination (docs/adr/0082):
             // the return says only that it was written.
+            Language::Rust if buffer && self.appends_proven => format!("{pad}return;\n"),
             Language::Rust if buffer => format!("{pad}return Ok(());\n"),
             // A text is written into the caller's destination whole, refused
             // past its bound with the destination as it was (docs/adr/0184,
@@ -54088,6 +54123,7 @@ impl ReturnChannel<'_> {
             // A buffer is already in the caller's destination (docs/adr/0082): the
             // return says only that it was written. A scalar is computed first
             // and then wrapped.
+            Language::C11 if buffer && self.appends_proven => format!("{pad}return;\n"),
             Language::C11 if buffer => format!("{}{pad}return true;\n", self.check(pad)),
             Language::C11 if self.may_fail => format!(
                 "{pad}{{\n\
@@ -56353,6 +56389,11 @@ fn render_algorithm(
         })
         .transpose()?;
     let may_fail = m.signature.may_fail;
+    // A byte string returned by an algorithm that declares no `may-fail` has
+    // every append of its body proven within its buffer's capacity, or the
+    // algorithm was refused (`int_ranges::check`): Rust and C11 write it with
+    // no failure to hand on, a function that answers nothing.
+    let appends_proven = crate::forge::int_ranges::appends_are_proven(may_fail, return_scalar);
     let return_type = match (return_scalar, lang) {
         // The map is in the caller's destination: the call answers whether it
         // built it.
@@ -56432,8 +56473,11 @@ fn render_algorithm(
             })?;
             match lang {
                 // The bytes are written into the caller's `SceBytes<N>` or
-                // `<symbol>_bytes_t` (docs/adr/0082).
+                // `<symbol>_bytes_t` (docs/adr/0082), and the call answers
+                // whether they were, or nothing where every append is proven.
+                Language::Rust if appends_proven => "()".to_string(),
                 Language::Rust => format!("Result<(), {}>", rust_algorithm_failure(may_fail)),
+                Language::C11 if appends_proven => "void".to_string(),
                 Language::C11 => "bool".to_string(),
                 Language::Cpp => "std::vector<std::uint8_t>".to_string(),
                 Language::Go => "[]byte".to_string(),
@@ -56477,6 +56521,7 @@ fn render_algorithm(
         c11_destination: lang == Language::C11
             && (destination_buffer.is_some() || c11_map_output.is_some()),
         rust_text_destination,
+        appends_proven,
     };
     // Kotlin and C++ wrap every return, a buffer's included — their buffers
     // grow and have no failure of their own (§4.12).
@@ -56561,10 +56606,8 @@ fn render_algorithm(
             if append_buffers.values().any(|b| b.ty.list_elem().is_some()) {
                 names.push("BoundedList");
             }
-            // A `may-fail` algorithm names its error by path.
-            if !may_fail {
-                names.push("CapacityExceeded");
-            }
+            // No failure is named: a `may-fail` algorithm names its error by
+            // path, and one that does not has every append proven.
             vec![match names.as_slice() {
                 [one] => format!("use sce_portable_bytes::{one};"),
                 several => format!("use sce_portable_bytes::{{{}}};", several.join(", ")),
@@ -56932,9 +56975,18 @@ fn render_algorithm(
         "all_imports".into(),
         serde_json::to_value(&all_imports_val).unwrap_or_default(),
     );
+    // A Rust algorithm whose appends are all proven writes its bytes into the
+    // caller's destination and answers nothing, so its signature names no
+    // return type.
     ctx.insert(
         "has_return".into(),
-        m.signature.return_type.is_some().into(),
+        (m.signature.return_type.is_some() && !(lang == Language::Rust && appends_proven)).into(),
+    );
+    // C11 stops at `SCE_UNREACHED` where a proven append would pass its
+    // capacity, which `sce/portability.h` declares.
+    ctx.insert(
+        "appends_proven".into(),
+        (lang == Language::C11 && appends_proven).into(),
     );
     // Python's `x ?? d` is the runtime's `sce_algorithm.otherwise`, which a body
     // that does not declare `may-fail` reaches too (docs/adr/0055): whether the

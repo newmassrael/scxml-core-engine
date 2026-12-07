@@ -3026,6 +3026,40 @@ pub enum ValidationError {
         observed: Option<String>,
     },
 
+    /// SCE_FORGE.md §4.12, byte-buffer-build: an `<sce:append>` the range
+    /// analysis ([`crate::forge::int_ranges`]) cannot prove keeps its buffer
+    /// within the capacity the buffer's type states, in an algorithm that
+    /// returns a byte string and does not declare
+    /// `<sce:return may-fail="true">`. Such an algorithm answers its bytes and
+    /// nothing else, so an append past the capacity has no failure to become:
+    /// every append is proven and written with no failure to hand on, or the
+    /// algorithm is refused here, before any backend renders.
+    ///
+    /// No `fix`: two repairs are right and the record cannot choose — declare
+    /// `may-fail` so the failure reaches the caller, or guard the append so
+    /// the analysis proves the length it reaches. `observed` is the appended
+    /// expression as written.
+    #[error(
+        "algorithm '{algorithm}': the append of `{appended}` to `{buffer}` is not proven to keep \
+         it within {capacity} ({reached}), and the algorithm does not declare \
+         <sce:return may-fail=\"true\"> — declare it, or guard the append so the length it \
+         reaches is bounded"
+    )]
+    AlgorithmAppendPastCapacity {
+        algorithm: String,
+        /// The buffer appended to.
+        buffer: String,
+        /// The appended expression, as written.
+        appended: String,
+        /// The capacity the buffer's type states: `its 8 bytes`, `its 64
+        /// elements`, or `its bound, which the build gives no number`.
+        capacity: String,
+        /// What the analysis proved of the length the append reaches: `it can
+        /// reach 9 bytes`, or `no bound on the length it reaches is proven`.
+        reached: String,
+        observed: Option<String>,
+    },
+
     /// SCE_FORGE.md §3.4.1: a `<sce:require>` precondition in an algorithm
     /// that does not declare `<sce:return may-fail="true">`. A precondition
     /// that does not hold fails to the caller, and without the declaration

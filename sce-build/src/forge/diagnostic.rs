@@ -1391,6 +1391,11 @@ pub enum DiagnosticCode {
     //    declare `may-fail`. ───────────────────────────────────────────────
     #[serde(rename = "algorithm/undeclared-integer-failure")]
     AlgorithmUndeclaredIntegerFailure,
+    // An append the range analysis cannot prove within its buffer's
+    // capacity, in an algorithm that returns a byte string and does not
+    // declare `may-fail` (SCE_FORGE.md §4.12).
+    #[serde(rename = "algorithm/append-past-capacity")]
+    AlgorithmAppendPastCapacity,
     // A `<sce:require>` precondition in an algorithm that does not declare
     // `may-fail`, which has no failure to hand its caller.
     #[serde(rename = "algorithm/require-without-may-fail")]
@@ -4873,6 +4878,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         AlgorithmAppendTypeMismatch,
         // Integer arithmetic contract (SCE_FORGE.md §3.4.1)
         AlgorithmUndeclaredIntegerFailure,
+        AlgorithmAppendPastCapacity,
         AlgorithmRequireWithoutMayFail,
         // A codec call only where a failure has a caller (docs/adr/0205, D3)
         AlgorithmCodecCallWithoutMayFail,
@@ -6063,9 +6069,9 @@ impl DiagnosticCode {
             | AlgorithmCallArgCountMismatch => Some("SCE Protocol-Synthesis RFC §5.A + §5.L"),
 
             // ── Algorithm byte-buffer-build (SCE-owned, SCE_FORGE.md §4.12) ─
-            AlgorithmAppendTargetNotBuffer | AlgorithmAppendTypeMismatch => {
-                Some("SCE Forge §4.12")
-            }
+            AlgorithmAppendTargetNotBuffer
+            | AlgorithmAppendTypeMismatch
+            | AlgorithmAppendPastCapacity => Some("SCE Forge §4.12"),
 
             // ── The integer arithmetic contract (SCE_FORGE.md §3.4.1) ──
             AlgorithmUndeclaredIntegerFailure
@@ -6984,6 +6990,7 @@ impl DiagnosticCode {
             | AlgorithmAppendTargetNotBuffer
             | AlgorithmAppendTypeMismatch
             | AlgorithmUndeclaredIntegerFailure
+            | AlgorithmAppendPastCapacity
             | AlgorithmRequireWithoutMayFail
             | AlgorithmCodecCallWithoutMayFail
             | AlgorithmInoutOnMayFail
@@ -7676,6 +7683,7 @@ impl DiagnosticCode {
             AlgorithmAppendTargetNotBuffer => "algorithm/append-target-not-buffer",
             AlgorithmAppendTypeMismatch => "algorithm/append-type-mismatch",
             AlgorithmUndeclaredIntegerFailure => "algorithm/undeclared-integer-failure",
+            AlgorithmAppendPastCapacity => "algorithm/append-past-capacity",
             AlgorithmRequireWithoutMayFail => "algorithm/require-without-may-fail",
             AlgorithmCodecCallWithoutMayFail => "algorithm/codec-call-without-may-fail",
             AlgorithmInoutOnMayFail => "algorithm/inout-on-may-fail",
@@ -11373,6 +11381,30 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             // operation — so the record names neither.
             fix: None,
             key_fragments: vec![algorithm.clone(), operation.clone(), hazard.clone(), ty.clone()],
+        },
+        ValidationError::AlgorithmAppendPastCapacity {
+            algorithm,
+            buffer,
+            appended,
+            capacity,
+            observed,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::AlgorithmAppendPastCapacity,
+            stage: Stage::Validation,
+            expected: None,
+            // The append as written is what the author guards or declares
+            // for; the length it reaches is the message's.
+            actual: observed.clone(),
+            // Two repairs are right — declare `may-fail`, or guard the
+            // append — so the record names neither.
+            fix: None,
+            key_fragments: vec![
+                algorithm.clone(),
+                buffer.clone(),
+                appended.clone(),
+                capacity.clone(),
+            ],
         },
         ValidationError::CodecUndeclaredEncodeRefusal {
             codec,
@@ -21336,6 +21368,19 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:e63c3542ddb12c1f","code":"algorithm/append-type-mismatch","stage":"validation","spec":"SCE Forge §4.12","message":"algorithm: <sce:append target=\"out\">: expr must be uint8 or bytes, got uint16","expected":["uint8","bytes"],"actual":"wide"}"#,
             ),
+            (
+                "forge/algorithm-append-past-capacity",
+                ValidationError::AlgorithmAppendPastCapacity {
+                    algorithm: "frame".into(),
+                    buffer: "out".into(),
+                    appended: "pad".into(),
+                    capacity: "its 8 bytes".into(),
+                    reached: "it can reach 9 bytes".into(),
+                    observed: Some("pad".into()),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:1f9c31885a9511d5","code":"algorithm/append-past-capacity","stage":"validation","spec":"SCE Forge §4.12","message":"algorithm 'frame': the append of `pad` to `out` is not proven to keep it within its 8 bytes (it can reach 9 bytes), and the algorithm does not declare <sce:return may-fail=\"true\"> — declare it, or guard the append so the length it reaches is bounded","actual":"pad"}"#,
+            ),
             // ── The integer arithmetic contract (SCE_FORGE.md §3.4.1) ─
             (
                 "forge/algorithm-undeclared-integer-failure",
@@ -25717,6 +25762,7 @@ mod tests {
             // author's to choose.
             | ValidationLinkRowTypedTwice
             | AlgorithmUndeclaredIntegerFailure
+            | AlgorithmAppendPastCapacity
             | AlgorithmRequireWithoutMayFail
             | AlgorithmCodecCallWithoutMayFail
             | AlgorithmInoutOnMayFail
@@ -27053,6 +27099,7 @@ mod tests {
                 | AlgorithmAppendTargetNotBuffer
                 | AlgorithmAppendTypeMismatch
                 | AlgorithmUndeclaredIntegerFailure
+                | AlgorithmAppendPastCapacity
                 | AlgorithmRequireWithoutMayFail
                 | AlgorithmCodecCallWithoutMayFail
                 | AlgorithmInoutOnMayFail
@@ -28294,6 +28341,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | AlgorithmAppendTargetNotBuffer
             | AlgorithmAppendTypeMismatch
             | AlgorithmUndeclaredIntegerFailure
+            | AlgorithmAppendPastCapacity
             | AlgorithmRequireWithoutMayFail
             | AlgorithmCodecCallWithoutMayFail
             | AlgorithmInoutOnMayFail

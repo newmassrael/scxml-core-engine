@@ -344,11 +344,14 @@ fn the_interpreter_refuses_a_text_call_by_name() {
 
 /// What Rust spells for each call of [`CASES`], in order, every space removed:
 /// a text is written into an empty `SceString` of the return's bound in the
-/// machine's storage, which the call hands the algorithm last, and the
-/// variable takes it by the store a text proved to fit takes (the bound is 16
-/// on both sides); a byte string is written into an empty `SceBytes` and held
-/// to the variable's bound; a byte string handed over is lent by `&`, which
-/// Rust reads as the `&[u8]` the parameter takes.
+/// machine's storage, which the call hands the algorithm last, its failure
+/// handed on by `?`, and the variable takes it by the store a text proved to
+/// fit takes (the bound is 16 on both sides); a byte string is written into an
+/// empty `SceBytes` by a call that answers nothing, since the algorithm
+/// declares no `may-fail` and every append of it is proven within its bound
+/// (SCE_FORGE.md §4.12), and held to the variable's bound; a byte string
+/// handed over is lent by `&`, which Rust reads as the `&[u8]` the parameter
+/// takes.
 const RUST_SPELLINGS: [&[&str]; 3] = [
     &[
         "letmutsce_out=<SceStorageas::sce_portable_bytes::ListStorage>::empty_text();",
@@ -357,7 +360,7 @@ const RUST_SPELLINGS: [&[&str]; 3] = [
     ],
     &[
         "letmutsce_out=<SceStorageas::sce_portable_bytes::ListStorage>::empty_list();",
-        ",&mutsce_out)?;sce_out}",
+        ",&mutsce_out);sce_out}",
         "SceBytes::<16,SceStorage>::from_slice(",
     ],
     &["&(self.frame)"],
@@ -447,15 +450,15 @@ fn a_text_returned_is_no_value_anywhere_else() {
 /// removed: the call of `BytesOf` is handed the destination its machine holds
 /// for it in the one scratch, a `<symbol>_bytes_t` the machine's header
 /// declares, and no failure record, since the algorithm declares no
-/// `may-fail`; its `false` records the failure of the bound, and the view of
-/// what it wrote is held to the variable's bound before it is copied. The byte
-/// string `SizeOf` is handed is lent as the view of its buffer and its length.
+/// `may-fail`; it answers nothing, every append of it proven within its bound
+/// (SCE_FORGE.md §4.12), and the view of what it wrote is held to the
+/// variable's bound before it is copied. The byte string `SizeOf` is handed is
+/// lent as the view of its buffer and its length.
 const C11_SPELLINGS: [&[&str]; 2] = [
     &[
         "_bytes_tinto_",
         ",&sm->scratch.call.into_",
-        ")||(sce_forge_algorithm_fail(&sce_failure_,SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED),false)),\
-         (sce_forge_bytes_view_t){(constuint8_t*)(&sm->scratch.call.into_",
+        ")),(sce_forge_bytes_view_t){(constuint8_t*)(&sm->scratch.call.into_",
         ")->bytes,(&sm->scratch.call.into_",
         ")->len}",
         "sce_forge_bounded_bytes(&sce_failure_,((void)(",
@@ -491,6 +494,12 @@ fn c11_hands_each_byte_string_call_a_destination_and_lends_each_byte_string() {
     assert!(
         !code.contains(",&sce_failure_)||("),
         "an algorithm that declares no `may-fail` takes no failure record:\n{code}"
+    );
+    assert!(
+        !code.contains(
+            "||(sce_forge_algorithm_fail(&sce_failure_,SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED)"
+        ),
+        "a call whose appends are proven within its bound records no capacity failure:\n{code}"
     );
 }
 

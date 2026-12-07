@@ -13937,14 +13937,15 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             // failure `?` hands on. A text and a byte string are written the same
             // way, into an empty one of the return's bound, and the call answers
             // their bound's failure whatever the algorithm declares
-            // (docs/adr/0184, D1).
-            if *into_destination && *fails {
+            // (docs/adr/0184, D1), but for a byte string whose appends the build
+            // proved within that bound, whose call answers nothing.
+            if *into_destination {
                 let empty = if expr.ty == InferredType::Str {
                     RUST_TEXT_DESTINATION
                 } else {
                     RUST_LIST_DESTINATION
                 };
-                return Ok(rust_into_destination(callee, emitted_args, empty));
+                return Ok(rust_into_destination(callee, emitted_args, empty, *fails));
             }
             let call = RustExpr::call(callee, emitted_args);
             // A call of a `may-fail` function hands its failure on by `?`, as
@@ -14195,16 +14196,23 @@ const RUST_DESTINATION: &str = "sce_out";
 /// (docs/adr/0082, docs/adr/0184, D1), as the value the call is: the block that
 /// makes the destination `empty` ([`RUST_LIST_DESTINATION`] for a list and a
 /// byte string, [`RUST_TEXT_DESTINATION`] for a text), hands it to the call
-/// after `args`, passes the call's failure on by `?`, and is the destination.
-fn rust_into_destination(callee: RustExpr, mut args: Vec<RustExpr>, empty: &str) -> RustExpr {
+/// after `args`, passes the call's failure on by `?` where it `fails`, and is
+/// the destination.
+fn rust_into_destination(
+    callee: RustExpr,
+    mut args: Vec<RustExpr>,
+    empty: &str,
+    fails: bool,
+) -> RustExpr {
     args.push(RustExpr::atom(RUST_DESTINATION).prefixed(RustUnOp::RefMut));
+    let call = RustExpr::call(callee, args);
     RustExpr::block(
         vec![
             RustStmt::Let {
                 pattern: format!("mut {RUST_DESTINATION}"),
                 init: RustExpr::atom(empty),
             },
-            RustStmt::Expr(RustExpr::call(callee, args).tried()),
+            RustStmt::Expr(if fails { call.tried() } else { call }),
         ],
         RustExpr::atom(RUST_DESTINATION),
     )
@@ -14219,6 +14227,7 @@ pub fn rust_list_call_into_destination(callee: &str, args: &[&str]) -> String {
         RustExpr::atom(callee),
         args.iter().map(|arg| RustExpr::atom(*arg)).collect(),
         RUST_LIST_DESTINATION,
+        true,
     )
     .to_string()
 }
@@ -16550,20 +16559,25 @@ fn c_bytes_literal(bytes: &[u8]) -> String {
 
 /// The value of `call`, a call of an algorithm that writes the byte string it
 /// returns into `destination`, the address of the `<symbol>_bytes_t` its
-/// caller holds for the call (docs/adr/0187, D3): the call, whose `false`
+/// caller holds for the call (docs/adr/0187, D3): the call, and then the view
+/// of the bytes and the length it wrote. Where the call `fails`, its `false`
 /// records the failure of the destination's bound in the statement's
 /// `sce_failure_` (a no-op where an algorithm that declares `may-fail` has
-/// recorded its own first, since the first failure is the one kept), and then
-/// the view of the bytes and the length it wrote. The comma sequences the two,
-/// so the view is read once the call has answered, and the statement that
-/// takes it copies from it only when nothing failed.
-fn c_written_bytes(call: CExpr, destination: &str) -> CExpr {
+/// recorded its own first, since the first failure is the one kept); an
+/// algorithm whose appends are all proven within the bound answers nothing
+/// (`int_ranges::appends_are_proven`). The comma sequences the two, so the
+/// view is read once the call has answered, and the statement that takes it
+/// copies from it only when nothing failed.
+fn c_written_bytes(call: CExpr, destination: &str, fails: bool) -> CExpr {
     let written = |member: &str| CExpr::atom(format!("({destination})->{member}"));
+    let view = c_bytes_view(written("bytes"), written("len"));
+    if !fails {
+        return CExpr::atom(format!("((void)({call}), {view})"));
+    }
     CExpr::atom(format!(
         "((void)({call} || (sce_forge_algorithm_fail({failure}, \
          SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED), false)), {view})",
         failure = c_failure_slot(),
-        view = c_bytes_view(written("bytes"), written("len")),
     ))
 }
 
@@ -16862,10 +16876,11 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
             a.extend(storage.iter().cloned().map(CExpr::Atom));
             // A byte string an algorithm returns is written into the destination
             // the caller holds for the call, which is that storage, and the call
-            // answers whether it was (docs/adr/0187, D3): its value is the view of
-            // what was written ([`c_written_bytes`]). The statement's failure
-            // record is handed on only to an algorithm that declares `may-fail`,
-            // whose signature takes it after the destination.
+            // answers whether it was (docs/adr/0187, D3), or nothing where its
+            // appends are proven within the bound: its value is the view of what
+            // was written ([`c_written_bytes`]). The statement's failure record
+            // is handed on only to an algorithm that declares `may-fail`, whose
+            // signature takes it after the destination.
             if *into_destination && expr.ty == InferredType::Bytes {
                 let Some(destination) = storage else {
                     return Err(ExprError::UnsupportedConstruct {
@@ -16878,7 +16893,7 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
                 if *fails {
                     a.push(c_failure_slot());
                 }
-                return Ok(c_written_bytes(CExpr::call(symbol, a), destination));
+                return Ok(c_written_bytes(CExpr::call(symbol, a), destination, *fails));
             }
             // A generated algorithm writes the list it returns into the destination
             // the caller holds, which is that storage, and records its failure in the

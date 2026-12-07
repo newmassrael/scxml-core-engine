@@ -436,6 +436,29 @@ pub mod proven {
     fn index_proven_in_range_was_not() -> ! {
         panic!("an index SCE's interval analysis proved in range was not (SCE_FORGE.md §3.4.1)")
     }
+
+    /// An append to a buffer, `written` its answer, that the interval
+    /// analysis proved keeps the buffer within its capacity (SCE_FORGE.md
+    /// §4.12): what the algorithm that makes it, a byte string's that declares
+    /// no `may-fail`, reads in place of the failure it has no channel for.
+    /// The append is made whole; a refused one stops the program, from one
+    /// cold site, as a broken index proof does, and never drops in silence
+    /// what it appends.
+    #[inline(always)]
+    pub fn appended<E>(written: Result<(), E>) {
+        if written.is_err() {
+            append_proven_within_capacity_was_not();
+        }
+    }
+
+    /// The panic of [`appended`], out of line and cold.
+    #[cold]
+    #[inline(never)]
+    fn append_proven_within_capacity_was_not() -> ! {
+        panic!(
+            "an append SCE's interval analysis proved within its buffer's capacity was not (SCE_FORGE.md §4.12)"
+        )
+    }
 }
 
 /// A value of type `S` stored where a `T` is declared: the same value, or an
@@ -525,6 +548,48 @@ mod tests {
     #[should_panic(expected = "proved in range was not")]
     fn a_proven_index_below_zero_panics_and_reads_nothing_from_the_end() {
         let _ = proven::at_ref(&[3u8, 5, 7], -1i32);
+    }
+
+    /// SCE_FORGE.md §4.12: each append a body makes under the proof (a byte,
+    /// a byte string, a text and a code point) is made whole, up to the
+    /// buffer's bound itself, and answers nothing.
+    #[test]
+    fn a_proven_append_is_made_whole_up_to_the_bound() {
+        use sce_portable_bytes::{Inline, SceBytes, SceString};
+        let mut bytes = SceBytes::<4, Inline>::new();
+        proven::appended(bytes.push(1));
+        proven::appended(bytes.extend_from_slice(&[2, 3, 4]));
+        assert_eq!(bytes.as_slice(), &[1, 2, 3, 4]);
+        let mut text = SceString::<4, Inline>::new();
+        proven::appended(text.try_push_str("a"));
+        proven::appended(text.try_push_char('\u{e9}'));
+        proven::appended(text.try_push_str("b"));
+        assert_eq!(text.as_str(), "a\u{e9}b");
+    }
+
+    /// ... and each one that breaks the proof stops the program: a byte, a
+    /// byte string and a code point past the bound are never cut or dropped.
+    #[test]
+    #[should_panic(expected = "proved within its buffer's capacity was not")]
+    fn a_proven_push_past_the_bound_stops_the_program() {
+        let mut bytes = sce_portable_bytes::SceBytes::<1, sce_portable_bytes::Inline>::new();
+        proven::appended(bytes.push(1));
+        proven::appended(bytes.push(2));
+    }
+
+    #[test]
+    #[should_panic(expected = "proved within its buffer's capacity was not")]
+    fn a_proven_extension_past_the_bound_stops_the_program() {
+        let mut bytes = sce_portable_bytes::SceBytes::<2, sce_portable_bytes::Inline>::new();
+        proven::appended(bytes.extend_from_slice(&[1, 2, 3]));
+    }
+
+    #[test]
+    #[should_panic(expected = "proved within its buffer's capacity was not")]
+    fn a_proven_code_point_past_the_bound_stops_the_program() {
+        let mut text = sce_portable_bytes::SceString::<2, sce_portable_bytes::Inline>::new();
+        proven::appended(text.try_push_str("a"));
+        proven::appended(text.try_push_char('\u{e9}'));
     }
 
     #[test]

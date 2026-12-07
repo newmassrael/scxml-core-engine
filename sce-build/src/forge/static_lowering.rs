@@ -7221,7 +7221,9 @@ impl StaticTarget for RustTarget {
         let returns_map = matches!(returned, StaticSlot::Map(_));
         // ... and so is a text or a byte string, whose call answers the
         // failure of its bound whether or not the algorithm declares
-        // `may-fail` (docs/adr/0184, D1).
+        // `may-fail` (docs/adr/0184, D1), but for a byte string whose appends
+        // are proven within the bound, whose call answers nothing
+        // ([`crate::forge::type_ctx::StaticCallee::destination_can_overflow`]).
         let text_destination = match returned {
             StaticSlot::Scalar(SceType::String) => Some(RUST_TEXT_DESTINATION),
             StaticSlot::Scalar(SceType::Bytes) => Some(RUST_LIST_DESTINATION),
@@ -7232,7 +7234,8 @@ impl StaticTarget for RustTarget {
         }
         let call = format!("{}({})", spec.call, arguments.join(", "));
         let prelude: String = prelude.concat();
-        Some(if spec.callee.may_fail || text_destination.is_some() {
+        let can_fail = spec.callee.may_fail || spec.callee.destination_can_overflow();
+        Some(if can_fail {
             let received = if returns_list {
                 format!("    let mut r = {RUST_LIST_DESTINATION};\n    {call}?;\n")
             } else if let Some(empty) = text_destination {
@@ -7255,6 +7258,12 @@ impl StaticTarget for RustTarget {
             // `may-fail` (docs/SCE_ACCEPTED_SUBSET.md §2.15, docs/adr/0108, D5);
             // this call is refused by name.
             return None;
+        } else if let Some(empty) = text_destination {
+            format!(
+                "#[allow(non_snake_case)]\nfn {}{bounds}({}) -> {returned_type} {{\n{prelude}    let mut r = {empty};\n    {call};\n    {converted}\n}}",
+                spec.name,
+                declarations.join(", ")
+            )
         } else {
             format!(
                 "#[allow(non_snake_case)]\nfn {}{bounds}({}) -> {returned_type} {{\n{prelude}    let r = {call};\n    {converted}\n}}",

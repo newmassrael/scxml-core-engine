@@ -30,6 +30,7 @@
 {% endif %}{% if may_fail or uses_forge_algorithm %}#include "sce/forge/algorithm.h"  /* integer operations, SCE_FORGE.md §3.4.1 and §3.4.2 */
 {% endif %}{% if needs_optional %}#include "sce/forge/optional.h"  /* a value that may be absent, docs/adr/0055 */
 {% endif %}{% if needs_map %}#include "sce/forge/map.h"  /* a map lent by its caller, docs/adr/0108 */
+{% endif %}{% if appends_proven %}#include "sce/portability.h"  /* SCE_UNREACHED, past an append proven within its capacity, SCE_FORGE.md §4.12 */
 {% endif %}{% for line in runtime_imports %}{{ line }}
 {% endfor %}{% if all_imports %}{% for imp in all_imports %}{{ imp.include_stmt }}
 {% endfor %}{% endif %}

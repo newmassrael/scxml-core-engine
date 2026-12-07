@@ -39,13 +39,25 @@
 // (`expr::judged` over the algorithm's own scope, landed in the place the
 // value is stored in), so the width an operation is judged at is the width it
 // is emitted at.
+//
+// The length of each buffer the body appends to is one more term of the zone.
+// An append grows it by what it appends, between the least and the most that
+// can be (one element of a list, one byte, a literal's bytes, a name's bytes
+// as the facts bound its length), so a guard on the length (`while len(out) <
+// 8`), or on a counter the appends move with (`taken < 7`, `len(out) - taken`
+// held by the zone), bounds what the buffer reaches. An algorithm that returns
+// a byte string and does not declare `may-fail` answers its bytes and nothing
+// else, so each of its appends is proven within its buffer's capacity or the
+// algorithm is refused at it ([`appends_are_proven`]). A loop's `max-iter`
+// bounds no append: it is a build-time fold's budget, and a backend runs the
+// loop as long as its condition holds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::expr::{judged, BinOp, Expected, ExprKind, TypedExpr, UnaryOp};
-use crate::forge::model::{AlgorithmStmt, AlgorithmValueType};
+use crate::forge::model::{AlgorithmStmt, AlgorithmValueType, SceType};
 use crate::forge::narrowing::{
     after_algorithm_statement, loop_entry, proves_written, Chain, Facts,
 };
@@ -97,12 +109,46 @@ pub struct IntHazard {
     pub ty: InferredType,
 }
 
+/// One append the analysis could not prove keeps its buffer within the
+/// capacity the buffer's type states (SCE_FORGE.md §4.12).
+#[derive(Debug, Clone)]
+pub(crate) struct UnprovenAppend {
+    /// The appended expression, as written.
+    pub(crate) expr: String,
+    /// The attribute `expr` was read from, so a refusal lands on it.
+    pub(crate) spelling: Option<AttributeSpelling>,
+    /// The buffer appended to.
+    pub(crate) buffer: String,
+    /// What the buffer holds: bytes, or elements of a list.
+    pub(crate) unit: &'static str,
+    /// The most the buffer holds, `None` where its bound is no number the
+    /// build knows (a generic document's `$N`).
+    pub(crate) capacity: Option<i128>,
+    /// The most the analysis proved the buffer holds once the append is
+    /// made, `None` where it proved no bound.
+    pub(crate) reached: Option<i128>,
+}
+
 /// What the analysis found in a body: every operation it could not prove
-/// safe, and what it proved of each shift's count.
+/// safe, every append it could not prove within its buffer's capacity, and
+/// what it proved of each shift's count.
 #[derive(Debug)]
 pub(crate) struct Judgement {
     pub(crate) hazards: Vec<IntHazard>,
+    pub(crate) appends: Vec<UnprovenAppend>,
     pub(crate) shifts: ShiftCounts,
+}
+
+/// Whether an algorithm that declares `may_fail` or not, and returns
+/// `returned`, has every append of its body proven within its buffer's
+/// capacity, or is refused (`algorithm/append-past-capacity`): one that
+/// returns a byte string and does not declare `may-fail`. Such an algorithm
+/// answers its bytes and nothing else (SCE_FORGE.md §4.12), so where a
+/// backend bounds its buffers (Rust, C11) it is written with no failure to
+/// hand on, and its callers call it so. The one answer the analysis, the
+/// generator and every caller read.
+pub(crate) fn appends_are_proven(may_fail: bool, returned: Option<&SceType>) -> bool {
+    !may_fail && returned == Some(&SceType::Bytes)
 }
 
 /// Every operation of `body` that can fail, given `params` (name and type),
@@ -159,6 +205,8 @@ pub(crate) fn judge(
         recording: true,
         untyped: std::cell::Cell::new(false),
         proven: Facts::none(),
+        capacities: BTreeMap::new(),
+        appends: Vec::new(),
     };
     let mut env = Env::default();
     for (name, ty) in params {
@@ -183,6 +231,7 @@ pub(crate) fn judge(
     analysis.block(body, &mut env);
     (!analysis.untyped.get()).then_some(Judgement {
         hazards: analysis.found,
+        appends: analysis.appends,
         shifts: analysis.shifts,
     })
 }
@@ -453,12 +502,31 @@ impl Env {
     /// it is the left side of grows by `k`, each it is the right side of
     /// shrinks by `k`. A translation keeps the zone closed.
     fn shift(&mut self, term: &Term, k: i128) {
+        self.grow(term, k, Some(k));
+    }
+
+    /// `term` grew by at least `least` and at most `most`, `None` for an
+    /// amount nothing here bounds (an append of a byte string no fact bounds
+    /// the length of): each bound it is the left side of grows by `most`, or
+    /// is dropped, and each it is the right side of shrinks by `least`. A path
+    /// through `term` only weakens, by `most - least`, so every bound held
+    /// is still the least one and the zone stays closed.
+    fn grow(&mut self, term: &Term, least: i128, most: Option<i128>) {
         self.admit(term);
+        let Some(most) = most else {
+            self.forget_upper_bounds(term);
+            for ((_, b), c) in self.rel.iter_mut() {
+                if b == term {
+                    *c = c.saturating_sub(least);
+                }
+            }
+            return;
+        };
         for ((a, b), c) in self.rel.iter_mut() {
             if a == term {
-                *c = c.saturating_add(k);
+                *c = c.saturating_add(most);
             } else if b == term {
-                *c = c.saturating_sub(k);
+                *c = c.saturating_sub(least);
             }
         }
     }
@@ -528,6 +596,12 @@ struct Analysis<'c, 'a> {
     /// value of its element here too, and the body is judged rather than
     /// passed over as one the pipeline refuses.
     proven: Facts,
+    /// The capacity each buffer the body declares states in its type, `None`
+    /// for a bound the build gives no number ([`Self::judge_capacity`]).
+    capacities: BTreeMap<String, Option<i128>>,
+    /// Each append the reporting pass could not prove within its buffer's
+    /// capacity, in the order the body makes them.
+    appends: Vec<UnprovenAppend>,
 }
 
 /// Rounds a loop is iterated before its still-growing ranges are widened.
@@ -595,6 +669,16 @@ impl Analysis<'_, '_> {
                             env.length_is(name, 0);
                         }
                     }
+                }
+                // A buffer holds at most the bound its type states, the
+                // number its appends are judged against; a bound of a generic
+                // document's parameters is no number here.
+                if crate::forge::model::is_buffer_local(sce_type, init.as_deref()) {
+                    let capacity = sce_type
+                        .stated_outer_bound()
+                        .filter(|bound| bound.expr.is_none())
+                        .map(|bound| i128::from(bound.max));
+                    self.capacities.insert(name.clone(), capacity);
                 }
             }
             // A union local is built as a record local is, its tag among the
@@ -711,26 +795,16 @@ impl Analysis<'_, '_> {
                         }
                     }
                 }
-                // The buffer grew: what was below its length still is. An
-                // append of one element (a list's element, or a byte a byte
-                // buffer takes) grows it by exactly one, so every bound on its
-                // length moves by one — a name at most its length before is
-                // below it after: the append either wrote the element or ended
-                // the body. Any other append grows it by what nothing here
-                // bounds, and no bound above it is left.
-                let one_element = match self.declared_type(target) {
-                    Some(InferredType::List(_) | InferredType::ListBuffer(_)) => true,
-                    Some(InferredType::BytesBuffer) => self.typed(expr, None).is_some_and(|tree| {
-                        matches!(tree.ty, InferredType::Int { .. } | InferredType::UntypedInt)
-                    }),
-                    _ => false,
-                };
-                let length = Term::Len(target.to_string());
-                if one_element {
-                    env.shift(&length, 1);
-                } else {
-                    env.forget_upper_bounds(&length);
-                }
+                // The buffer grew: what was below its length still is. It
+                // grew by what the append adds, at least and at most
+                // ([`Self::appended_length`]): one element of a list, or a
+                // byte a byte buffer takes, moves every bound on its length by
+                // one — a name at most its length before is below it after:
+                // the append either wrote the element or ended the body. An
+                // append nothing here bounds leaves no bound above it.
+                let (least, most) = self.appended_length(target, expr, value, env);
+                env.grow(&Term::Len(target.to_string()), least, most);
+                self.judge_capacity(target, expr, expr_spelling.as_ref(), env);
             }
             // A map's key and value are judged like any expression
             // (docs/adr/0108, D3): each lands in an entry whose type no guard
@@ -1610,6 +1684,151 @@ impl Analysis<'_, '_> {
             }
         }
     }
+
+    /// How much an append of `expr`, of the range `value` where it is an
+    /// integer, adds to `target` at `env`, at least and at most (`None`
+    /// where nothing here bounds it): one element of a list; one byte of a
+    /// byte buffer for a byte; the UTF-8 bytes of a code point a text buffer
+    /// takes, one to four as its range says; and the bytes of a text or a
+    /// byte string, appended whole ([`byte_length`]). What the buffer does
+    /// not take is refused by its type where the append is lowered, and adds
+    /// nothing known here.
+    fn appended_length(
+        &self,
+        target: &str,
+        expr: &str,
+        value: Option<Interval>,
+        env: &Env,
+    ) -> (i128, Option<i128>) {
+        let buffer = self.declared_type(target);
+        if matches!(
+            buffer,
+            Some(InferredType::List(_) | InferredType::ListBuffer(_))
+        ) {
+            return (1, Some(1));
+        }
+        let Some(tree) = self.typed(expr, None) else {
+            return (0, None);
+        };
+        match (buffer, tree.ty) {
+            (
+                Some(InferredType::BytesBuffer),
+                InferredType::Int { .. } | InferredType::UntypedInt,
+            ) => (1, Some(1)),
+            (Some(InferredType::TextBuffer), ty) if ty.is_code_point() => {
+                (1, Some(value.map_or(4, |v| utf8_width(v.hi))))
+            }
+            (
+                Some(InferredType::BytesBuffer | InferredType::TextBuffer),
+                InferredType::Str | InferredType::Bytes,
+            ) => byte_length(&tree, env),
+            _ => (0, None),
+        }
+    }
+
+    /// On the reporting pass, record the append of `expr` to `buffer` where
+    /// the length the buffer reaches at `env`, past the append, is not proven
+    /// within the capacity its type states (SCE_FORGE.md §4.12). A buffer the
+    /// body does not declare is no buffer, and is refused where the append is
+    /// lowered (`algorithm/append-target-not-buffer`).
+    fn judge_capacity(
+        &mut self,
+        buffer: &str,
+        expr: &str,
+        spelling: Option<&AttributeSpelling>,
+        env: &Env,
+    ) {
+        if !self.recording || env.unreachable {
+            return;
+        }
+        let Some(capacity) = self.capacities.get(buffer).copied() else {
+            return;
+        };
+        let reached = entailed(env, &Term::Len(buffer.to_string()), &Term::Zero);
+        if capacity
+            .zip(reached)
+            .is_some_and(|(capacity, reached)| reached <= capacity)
+        {
+            return;
+        }
+        if self
+            .appends
+            .iter()
+            .any(|append| append.expr == expr && append.buffer == buffer)
+        {
+            return;
+        }
+        let unit = if matches!(
+            self.declared_type(buffer),
+            Some(InferredType::List(_) | InferredType::ListBuffer(_))
+        ) {
+            "elements"
+        } else {
+            "bytes"
+        };
+        self.appends.push(UnprovenAppend {
+            expr: expr.to_string(),
+            spelling: spelling.cloned(),
+            buffer: buffer.to_string(),
+            unit,
+            capacity,
+            reached,
+        });
+    }
+}
+
+/// How many bytes the text or byte string `node` holds at `env`, at least
+/// and at most (`None` where nothing here bounds it): a literal's own, a
+/// name's as the facts bound its length (the bytes `len` of a text counts,
+/// docs/adr/0187, D1), and the fewest and the most of the two arms of a
+/// conditional.
+fn byte_length(node: &TypedExpr, env: &Env) -> (i128, Option<i128>) {
+    let exactly = |n: usize| {
+        let n = i128::try_from(n).unwrap_or(i128::MAX);
+        (n, Some(n))
+    };
+    match &node.kind {
+        ExprKind::StringLit { value } => exactly(value.len()),
+        ExprKind::BytesLit { bytes } => exactly(bytes.len()),
+        ExprKind::Conditional {
+            consequent,
+            alternate,
+            ..
+        } => {
+            let (least_then, most_then) = byte_length(consequent, env);
+            let (least_else, most_else) = byte_length(alternate, env);
+            (
+                least_then.min(least_else),
+                most_then.zip(most_else).map(|(a, b)| a.max(b)),
+            )
+        }
+        _ => match collection_name_of(node) {
+            Some(name) => {
+                let length = Term::Len(name);
+                let least =
+                    entailed(env, &Term::Zero, &length).map_or(0, |d| d.saturating_neg().max(0));
+                (least, entailed(env, &length, &Term::Zero))
+            }
+            None => (0, None),
+        },
+    }
+}
+
+/// How many bytes UTF-8 encodes a code point of at most `most` in: one below
+/// U+0080, two below U+0800, three below U+10000 and four past it (RFC 3629,
+/// section 3). A code point that is no scalar value fails, or, where the
+/// analysis proved none is met, is written as U+FFFD, three bytes, which no
+/// bound here undercounts.
+fn utf8_width(most: i128) -> i128 {
+    if most < 0x80 {
+        1
+    } else if most < 0x800 {
+        2
+    } else if most < 0x1_0000 {
+        3
+    } else {
+        4
+    }
 }
 
 /// `node` as a term plus a constant, when it is one: an integer literal is
@@ -1961,7 +2180,9 @@ impl HazardKind {
 
 /// The integer arithmetic contract, enforced (SCE_FORGE.md §3.4.1): an
 /// algorithm that does not declare `may-fail` is refused at the first
-/// operation the analysis cannot prove safe.
+/// operation the analysis cannot prove safe, and one that returns a byte
+/// string besides at the first append it cannot prove within its buffer's
+/// capacity ([`appends_within_capacity`]).
 ///
 /// Judged once, before any backend renders, against the scope the renderer
 /// lowers the body in ([`AlgorithmTypes`](crate::forge::generator::AlgorithmTypes)),
@@ -1981,9 +2202,11 @@ pub(crate) fn check(
     let ctx = types.type_ctx(m, imports);
     // A body the typed pipeline refuses somewhere is not judged here: its
     // refusal is raised where that expression is lowered.
-    let Some(first) = judge_algorithm(m, &ctx).and_then(|found| found.hazards.into_iter().next())
-    else {
+    let Some(judgement) = judge_algorithm(m, &ctx) else {
         return Ok(());
+    };
+    let Some(first) = judgement.hazards.into_iter().next() else {
+        return appends_within_capacity(m, judgement.appends);
     };
     let at = ExpressionSite::new(&first.expr, first.spelling.as_ref()).locate(first.span.clone());
     // The operation as written; the parsed text of it when the attribute
@@ -2007,6 +2230,53 @@ pub(crate) fn check(
             observed: at.observed(),
         }
         .into();
+    Err(at.place(refusal))
+}
+
+/// The byte-buffer-build contract, enforced (SCE_FORGE.md §4.12): an
+/// algorithm that returns a byte string and does not declare `may-fail`
+/// ([`appends_are_proven`]) is refused at the first of `unproven`, the
+/// appends of its body the analysis could not prove within their buffer's
+/// capacity, placed at the appended expression as written. Its signature
+/// states no failure, so no backend may answer one: every append is proven,
+/// or the algorithm is not written.
+fn appends_within_capacity(
+    m: &crate::forge::model::AlgorithmModel,
+    unproven: Vec<UnprovenAppend>,
+) -> Result<(), crate::forge::error::ForgeError> {
+    use crate::forge::error::ValidationError;
+    use crate::forge::expression_site::ExpressionSite;
+    let returned = m
+        .signature
+        .return_type
+        .as_ref()
+        .and_then(AlgorithmValueType::scalar);
+    if !appends_are_proven(m.signature.may_fail, returned) {
+        return Ok(());
+    }
+    let Some(first) = unproven.into_iter().next() else {
+        return Ok(());
+    };
+    let appended = first.expr.trim();
+    let at =
+        ExpressionSite::new(&first.expr, first.spelling.as_ref()).locate(Some(0..appended.len()));
+    let capacity = match first.capacity {
+        Some(n) => format!("its {n} {}", first.unit),
+        None => "its bound, which the build gives no number".to_string(),
+    };
+    let reached = match first.reached {
+        Some(n) => format!("it can reach {n} {}", first.unit),
+        None => "no bound on the length it reaches is proven".to_string(),
+    };
+    let refusal: crate::forge::error::ForgeError = ValidationError::AlgorithmAppendPastCapacity {
+        algorithm: m.name.clone(),
+        buffer: first.buffer,
+        appended: appended.to_string(),
+        capacity,
+        reached,
+        observed: at.observed(),
+    }
+    .into();
     Err(at.place(refusal))
 }
 
@@ -2146,6 +2416,8 @@ fn statechart_analysis<'c, 'a>(tree: &TypedExpr, ctx: &'c TypeCtx<'a>) -> (Analy
         recording: true,
         untyped: std::cell::Cell::new(false),
         proven: Facts::none(),
+        capacities: BTreeMap::new(),
+        appends: Vec::new(),
     };
     let mut env = Env::default();
     declared_ranges(tree, ctx, &mut env);
@@ -2172,7 +2444,6 @@ fn declared_ranges(node: &TypedExpr, ctx: &TypeCtx<'_>, env: &mut Env) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::model::SceType;
 
     fn u8t() -> AlgorithmValueType {
         AlgorithmValueType::Scalar(SceType::Uint8)
@@ -3128,6 +3399,8 @@ mod tests {
             recording: true,
             untyped: std::cell::Cell::new(false),
             proven: Facts::none(),
+            capacities: BTreeMap::new(),
+            appends: Vec::new(),
         }
     }
 
@@ -3647,5 +3920,189 @@ mod tests {
         assert!(!proven(&names, SceType::Int16, "-x"));
         assert!(!proven(&names, SceType::Int16, "x / -1"));
         assert!(proven(&names, SceType::Int16, "x / 2"));
+    }
+
+    /// `<sce:append target="{target}" expr="{expr}"/>`.
+    fn append_to(target: &str, expr: &str) -> AlgorithmStmt {
+        AlgorithmStmt::Append {
+            target: target.into(),
+            target_spelling: None,
+            expr: expr.into(),
+            expr_spelling: None,
+        }
+    }
+
+    /// `<sce:var name="{name}" type="bytes[{bound}]"/>`: a byte buffer,
+    /// declared empty.
+    fn byte_buffer(name: &str, bound: u32) -> AlgorithmStmt {
+        AlgorithmStmt::Var {
+            name: name.into(),
+            name_spelling: None,
+            sce_type: AlgorithmValueType::algorithm_from_attr(&format!("bytes[{bound}]"))
+                .expect("a byte buffer is an algorithm's local"),
+            init: None,
+            type_spelling: None,
+            init_spelling: None,
+            capacity_spelling: None,
+        }
+    }
+
+    /// The appends of `body` to its byte buffer `out` the analysis could not
+    /// prove within the buffer's bound, as `(appended, buffer, capacity,
+    /// reached)`: each of `params` and `locals` typed as spelled.
+    fn unproven_appends(
+        params: &[(&str, &str)],
+        locals: &[(&str, &str)],
+        body: &[AlgorithmStmt],
+    ) -> Vec<(String, String, Option<i128>, Option<i128>)> {
+        let typed = |spelled: &str| {
+            AlgorithmValueType::algorithm_from_attr(spelled)
+                .unwrap_or_else(|| panic!("`{spelled}` is an algorithm's type"))
+        };
+        let mut ctx = TypeCtx::new();
+        for (n, spelled) in params.iter().chain(locals) {
+            let ty = typed(spelled);
+            let scalar = ty
+                .scalar()
+                .unwrap_or_else(|| panic!("`{spelled}` is a number, a text or a byte string"));
+            ctx.insert_var(n, InferredType::from_sce_type(scalar));
+        }
+        ctx.insert_var("out", InferredType::BytesBuffer);
+        let params: Vec<(String, AlgorithmValueType)> = params
+            .iter()
+            .map(|(n, spelled)| (n.to_string(), typed(spelled)))
+            .collect();
+        judge(&params, None, body, &ctx, &BTreeMap::new())
+            .expect("every expression of a unit-test body types")
+            .appends
+            .into_iter()
+            .map(|append| (append.expr, append.buffer, append.capacity, append.reached))
+            .collect()
+    }
+
+    /// The four bytes of a frame's header, then a pad byte while the frame is
+    /// shorter than its 8: the guard holds the length at most 7 where the
+    /// pad is appended, so every append is proven within the 8 bytes. The
+    /// loop's `max-iter` plays no part: the analysis reads the guard alone.
+    #[test]
+    fn an_append_a_length_guard_holds_below_the_bound_is_proven() {
+        let bytes = [
+            ("b0", "uint8"),
+            ("bs", "uint8"),
+            ("stmin", "uint8"),
+            ("pad", "uint8"),
+        ];
+        let body = [
+            byte_buffer("out", 8),
+            append_to("out", "b0"),
+            append_to("out", "bs"),
+            append_to("out", "stmin"),
+            while_("len(out) < 8", 5, vec![append_to("out", "pad")]),
+            ret("out"),
+        ];
+        let found = unproven_appends(&bytes, &[], &body);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    /// A message copied a byte a round while fewer than 7 are taken, after
+    /// one byte, then padded to 8: the copy's length stays at most one past
+    /// the count it has taken (`len(out) - taken <= 1`, kept by a round that
+    /// moves both by one and through the loop's widening), so the guard on
+    /// the count bounds the buffer, and the pad's own guard bounds the rest.
+    #[test]
+    fn an_append_a_counter_moving_with_the_length_bounds_is_proven() {
+        let params = [("b0", "uint8"), ("pad", "uint8"), ("msg", "bytes")];
+        let locals = [("i", "uint32"), ("taken", "uint32")];
+        let u32t = || AlgorithmValueType::Scalar(SceType::Uint32);
+        let body = [
+            byte_buffer("out", 8),
+            append_to("out", "b0"),
+            var("i", u32t(), "0"),
+            var("taken", u32t(), "0"),
+            while_(
+                "(i < len(msg)) && (taken < 7)",
+                7,
+                vec![
+                    append_to("out", "msg[i]"),
+                    assign("i", "i + 1"),
+                    assign("taken", "taken + 1"),
+                ],
+            ),
+            while_("len(out) < 8", 7, vec![append_to("out", "pad")]),
+            ret("out"),
+        ];
+        let found = unproven_appends(&params, &locals, &body);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    /// Three bytes, then six pads counted by a counter: the length is at
+    /// most three past the counter, the counter at most 5 where a pad is
+    /// appended, so the ninth byte of an 8-byte buffer is reachable and the
+    /// append is named with the 9 the analysis found it can reach.
+    #[test]
+    fn an_append_that_can_pass_the_bound_is_named_with_what_it_reaches() {
+        let bytes = [
+            ("b0", "uint8"),
+            ("bs", "uint8"),
+            ("stmin", "uint8"),
+            ("pad", "uint8"),
+        ];
+        let body = [
+            byte_buffer("out", 8),
+            append_to("out", "b0"),
+            append_to("out", "bs"),
+            append_to("out", "stmin"),
+            var("k", AlgorithmValueType::Scalar(SceType::Uint32), "0"),
+            while_(
+                "k < 6",
+                6,
+                vec![append_to("out", "pad"), assign("k", "k + 1")],
+            ),
+            ret("out"),
+        ];
+        assert_eq!(
+            unproven_appends(&bytes, &[("k", "uint32")], &body),
+            vec![("pad".to_string(), "out".to_string(), Some(8), Some(9))]
+        );
+    }
+
+    /// A loop nothing about the buffer's length guards (a flag ends it)
+    /// grows the buffer past every bound the widening keeps: the append is
+    /// named with no length proven.
+    #[test]
+    fn an_append_no_guard_bounds_is_named_with_no_length_proven() {
+        let body = [
+            byte_buffer("out", 8),
+            var("go", AlgorithmValueType::Scalar(SceType::Bool), "true"),
+            while_(
+                "go",
+                3,
+                vec![append_to("out", "pad"), assign("go", "pad > 3")],
+            ),
+            ret("out"),
+        ];
+        assert_eq!(
+            unproven_appends(&[("pad", "uint8")], &[("go", "bool")], &body),
+            vec![("pad".to_string(), "out".to_string(), Some(8), None)]
+        );
+    }
+
+    /// A text appended whole adds its bytes as far as its bound states them:
+    /// a literal of two and a parameter of at most 14 fill 16 exactly, and a
+    /// parameter of at most 15 can reach 17.
+    #[test]
+    fn a_text_appended_whole_adds_the_bytes_its_bound_states() {
+        let body = [
+            byte_buffer("out", 16),
+            append_to("out", "'K-'"),
+            append_to("out", "label"),
+            ret("out"),
+        ];
+        let found = unproven_appends(&[("label", "string[14]")], &[], &body);
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(
+            unproven_appends(&[("label", "string[15]")], &[], &body),
+            vec![("label".to_string(), "out".to_string(), Some(16), Some(17))]
+        );
     }
 }

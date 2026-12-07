@@ -38,11 +38,13 @@ fn algorithm(name: &str, signature: &str, body: &str) -> String {
 }
 
 /// A literal text and a text parameter, each appended whole to the byte
-/// buffer the algorithm returns.
+/// buffer the algorithm returns. The parameter's 14 bytes and the literal's
+/// two fill the 16 the buffer holds, so every append is proven within it and
+/// the algorithm declares no may-fail (SCE_FORGE.md §4.12).
 fn framed() -> String {
     algorithm(
         "framed",
-        r#"<sce:param name="label" type="string"/>
+        r#"<sce:param name="label" type="string[14]"/>
     <sce:return type="bytes[16]"/>"#,
         r#"<sce:var name="out" type="bytes[16]"/>
     <sce:append target="out" expr="'K-'"/>
@@ -98,8 +100,8 @@ fn each_backend_appends_a_texts_utf8_bytes() {
         (
             Language::Rust,
             &[
-                "out.extend_from_slice(str::as_bytes(&(\"K-\")))?;",
-                "out.extend_from_slice(str::as_bytes(&(label)))?;",
+                "sce_forge_runtime::algorithm::proven::appended(out.extend_from_slice(str::as_bytes(&(\"K-\"))));",
+                "sce_forge_runtime::algorithm::proven::appended(out.extend_from_slice(str::as_bytes(&(label))));",
             ][..],
         ),
         (

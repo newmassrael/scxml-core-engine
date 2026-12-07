@@ -16,7 +16,9 @@
    (docs/adr/0086, section 16.3), and the call answers `Result<(), CapacityExceeded>`;
    the oracle's cases stay within N, so the harness unwraps it and compares
    the slice element by element. A `bytes` return is the same bounded storage
-   (`SceBytes<N, S>`), its `expected` a JSON array of byte values.
+   (`SceBytes<N, S>`), its `expected` a JSON array of byte values; an
+   algorithm that returns one and declares no `may-fail` has every append
+   proven within N (SCE_FORGE.md §4.12), so its call answers nothing.
 
    A record argument or output (SCE_FORGE.md §4.12) is the event-schema's
    payload struct, built from and compared against a JSON object keyed by
@@ -60,7 +62,9 @@
    same answers whatever storage its caller keeps the map in, and builds its
    own maps and copies in the owned storage of the one it is lent (D3). #}
 {% set arguments %}{% for arg_ty in f.args %}{% if arg_ty == "bytes" or arg_ty.list_of is defined %}&arg{{ loop.index0 }}{% elif arg_ty.map is defined %}&{% if arg_ty.inout %}mut {% endif %}arg{{ loop.index0 }}{% else %}arg{{ loop.index0 }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endset %}
-{% if f.output.list_of is defined or f.output.type == "bytes" %}
+{% if f.output.type == "bytes" and not f.may_fail %}
+{% set call %}{ let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); fixtures::{{ f.name }}::{{ f.function }}({{ arguments }}{% if f.args %}, {% endif %}&mut sce_out); sce_out }{% endset %}
+{% elif f.output.list_of is defined or f.output.type == "bytes" %}
 {% set call %}{ let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); let written = fixtures::{{ f.name }}::{{ f.function }}({{ arguments }}{% if f.args %}, {% endif %}&mut sce_out); written.map(|()| sce_out) }{% endset %}
 {# A text output is written into a destination the caller holds too
    (docs/adr/0184, D1), its bound the one the algorithm's signature states. #}
@@ -228,8 +232,7 @@
 {% elif f.output.type == "bytes" %}
         let expected = {{ "case[\"expected\"]" | rust_unmarshal("bytes") }};
 {% if not f.may_fail %}
-        let actual = {{ call }}
-            .expect("{{ f.name }}: a case within the declared capacity");
+        let actual = {{ call }};
 {% endif %}
         assert_eq!(actual.as_slice(), expected.as_slice(), "{{ f.name }}");
 {% elif f.output.optional is defined %}

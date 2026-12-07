@@ -765,6 +765,7 @@ references against a real document and drift silently.
 
 | Code | Stage | Fix? | Spec |
 |---|---|---|---|
+| `algorithm/append-past-capacity` | `validation` | no | SCE Forge §4.12 |
 | `algorithm/append-target-not-buffer` | `validation` | no | SCE Forge §4.12 |
 | `algorithm/append-type-mismatch` | `validation` | no | SCE Forge §4.12 |
 | `algorithm/bc-mutation-forbidden` | `validation` | no | SCE Protocol-Synthesis RFC §5.A + §5.L |

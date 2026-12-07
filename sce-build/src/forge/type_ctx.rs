@@ -267,6 +267,19 @@ impl StaticCallee {
         matches!(ret, SceType::String | SceType::Bytes).then_some(ret)
     }
 
+    /// Whether a call of it can fail where it writes the text or the byte
+    /// string it returns into a destination of the return's bound
+    /// (docs/adr/0184, D1; [`Self::returned_text`]): a text can pass that
+    /// bound; a byte string can only where the algorithm declares `may-fail`,
+    /// since one that does not has every append proven within the bound
+    /// ([`crate::forge::int_ranges::appends_are_proven`]). `false` for every
+    /// other callee and return.
+    pub fn destination_can_overflow(&self) -> bool {
+        self.returned_text().is_some_and(|ret| {
+            !crate::forge::int_ranges::appends_are_proven(self.may_fail, Some(ret))
+        })
+    }
+
     /// The index, from 0, of the first byte string parameter of an algorithm a
     /// statechart calls: the slot a call lends the byte string its argument
     /// holds, as the view the parameter takes
@@ -1452,13 +1465,15 @@ fn value_func_sig(callee: &StaticCallee) -> Option<FuncSig> {
 /// (docs/adr/0184, D1): the algorithm writes what it returns into a destination
 /// the call hands it, of the return's bound, and the call answers whether it
 /// was written, a failure past that bound whether or not the algorithm declares
-/// `may-fail`. `sig` as it is for every other callee.
+/// `may-fail`, but for a byte string whose appends are proven within it
+/// ([`StaticCallee::destination_can_overflow`]). `sig` as it is for every
+/// other callee.
 fn into_destination(callee: &StaticCallee, sig: FuncSig) -> FuncSig {
     if callee.returned_text().is_none() {
         return sig;
     }
     FuncSig {
-        may_fail: true,
+        may_fail: sig.may_fail || callee.destination_can_overflow(),
         reading: crate::forge::types::CallReading::IntoDestination,
         ..sig
     }
@@ -1518,8 +1533,9 @@ fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<Fun
     Some(FuncSig {
         // A text or a byte string returned is written into a destination of
         // the return's bound, which fails past it (docs/adr/0184, D1): the call,
-        // through an adapter or not, answers that failure.
-        may_fail: callee.may_fail || callee.returned_text().is_some(),
+        // through an adapter or not, answers that failure, but for a byte
+        // string whose appends are proven within the bound.
+        may_fail: callee.may_fail || callee.destination_can_overflow(),
         ret_bound: callee.ret_bound.map(u64::from),
         bounds: callee.param_bounds.clone(),
         ..FuncSig::new(params, ret)
