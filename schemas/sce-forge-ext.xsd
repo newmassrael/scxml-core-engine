@@ -1190,18 +1190,49 @@
 
   <!-- The events that may come from outside, one `event` each, and the
        most that come in one run, which an exploration of properties that
-       assume `arrival when="settled"` does not write. `event` is local, as
-       the forms are. -->
+       assume `arrival when="settled"` does not write. An event that carries
+       data names the values it may carry, one `value` each, the JSON text of
+       one (a byte string written {"hex": "..."}), which the parser holds to
+       JSON and the properties judge to the event's schema. `event` and
+       `value` are local, as the forms are. -->
   <xs:element name="outside">
     <xs:complexType>
       <xs:sequence>
         <xs:element name="event" minOccurs="0" maxOccurs="unbounded">
           <xs:complexType>
+            <xs:sequence>
+              <xs:element name="value" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
+            </xs:sequence>
             <xs:attribute name="name" type="xs:string"/>
           </xs:complexType>
         </xs:element>
       </xs:sequence>
       <xs:attribute name="most" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- The values an exploration lets the environment give a <data> of the
+       machine: `deployed` for one the deployment supplies, chosen once when
+       the session starts, and `sampled` for an input of the host's, chosen
+       anew as each turn opens, each naming the <data> by its id and holding
+       one `value` per value it may hold, written as an event's are. That
+       there is at least one, and that each is a value of the <data>'s type,
+       are the parser's and the judge's rules. -->
+  <xs:element name="deployed">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="value" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="data" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="sampled">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="value" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="data" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 

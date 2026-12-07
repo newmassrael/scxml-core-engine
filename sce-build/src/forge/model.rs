@@ -9422,6 +9422,15 @@ pub struct RefinementClause {
 /// come from outside, with `most` the most of them that come in one run,
 /// written exactly where the properties do not assume `<sce:arrival
 /// when="settled"/>`. A document with no `<sce:outside>` lets none come.
+///
+/// What the environment gives beside the events is made finite the same way,
+/// each set by the `<sce:value>` elements that name its values, a JSON value
+/// each (a byte string written `{"hex": "..."}`): the data an event from
+/// outside may carry, one set per `<sce:event>`; the value a `<data
+/// sce:from="deployment">` holds, chosen once when the session starts, one
+/// `<sce:deployed data>` each; and the value an input of the host's
+/// (`sce:direction="in"`) holds, chosen anew as each turn opens, one
+/// `<sce:sampled data>` each.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ExplorationModel {
@@ -9437,6 +9446,20 @@ pub struct ExplorationModel {
     /// The names of the events that may come from outside, in document order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<String>,
+    /// The data each event from outside that names values may carry, by the
+    /// event's name, in document order; an event that names none carries
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payloads: Vec<ExploredValues>,
+    /// The values each `<data sce:from="deployment">` of the machine may
+    /// hold, by its id, in document order: one is chosen when the session
+    /// starts and held throughout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deployed: Vec<ExploredValues>,
+    /// The values each input of the machine (`sce:direction="in"`) may hold,
+    /// by its id, in document order: one is chosen as each turn opens.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sampled: Vec<ExploredValues>,
     /// The most events that come from outside in one run; none where the
     /// properties assume that the environment waits for the machine to
     /// settle (`<sce:arrival when="settled"/>`), which counts no arrival.
@@ -9447,6 +9470,20 @@ pub struct ExplorationModel {
     /// as a whole names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_location: Option<SourceLocation>,
+}
+
+/// The values an exploration names for one thing the environment gives
+/// (docs/adr/0115, D15): the data of an event from outside, a value the
+/// deployment supplies, or an input of the host's, by its name.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ExploredValues {
+    /// The event's name, or the id of the `<data>`.
+    pub name: String,
+    /// Each `<sce:value>` as written, a JSON value, in document order.
+    pub values: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
 }
 
 // ── View kind ──────────────────────────────────────────────────

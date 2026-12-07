@@ -4301,6 +4301,7 @@ fn parse_exploration(
         ));
     }
     let mut outside: Vec<String> = Vec::new();
+    let mut payloads: Vec<ExploredValues> = Vec::new();
     // `most` is written where the properties count the events that come;
     // where they assume that the environment waits for the machine to settle
     // it is not, which the judge holds, since it has both documents in hand.
@@ -4349,6 +4350,14 @@ fn parse_exploration(
                     },
                 ));
             }
+            let values = read_explored_values(&node, doc)?;
+            if !values.is_empty() {
+                payloads.push(ExploredValues {
+                    name: name.clone(),
+                    values,
+                    line: Some(row_of(&node)),
+                });
+            }
             outside.push(name);
         }
         if let Some((count, written)) = &most {
@@ -4370,14 +4379,106 @@ fn parse_exploration(
         }
     }
 
+    let deployed = read_explored_data(root, "deployed", doc, kind)?;
+    let sampled = read_explored_data(root, "sampled", doc, kind)?;
+
     Ok(ExplorationModel {
         name: label.identifier.to_string(),
         machine,
         features,
         outside,
+        payloads,
+        deployed,
+        sampled,
         most: most.map(|(count, _)| count),
         source_location: forge_source_location_of(root, doc),
     })
+}
+
+/// The values of one `<sce:deployed data>` or `<sce:sampled data>` each
+/// (docs/adr/0115, D15), `element` naming which: the id of the `<data>` it
+/// names and the values that `<data>` may hold, at least one, each `<data>`
+/// named once among the elements of its name. Whether the machine declares
+/// the `<data>`, and whether each value is one of its type, are the
+/// properties judge's to hold, which reads the machine.
+fn read_explored_data(
+    root: &roxmltree::Node,
+    element: &'static str,
+    doc: &str,
+    kind: ForgeKind,
+) -> Result<Vec<ExploredValues>, Located<ForgeError>> {
+    let written = format!("<sce:{element}>");
+    let mut read: Vec<ExploredValues> = Vec::new();
+    for node in sce_children(root, element) {
+        let name = required_text(&node, &written, "data", doc)?;
+        if read.iter().any(|held| held.name == name) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "data".into(),
+                    id: name,
+                },
+            ));
+        }
+        let values = read_explored_values(&node, doc)?;
+        if values.is_empty() {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: written.clone(),
+                    attr: "data".into(),
+                    value: name,
+                    rule: "at least one <sce:value>: the values the <data> may hold, one of \
+                           which is chosen"
+                        .into(),
+                },
+            ));
+        }
+        read.push(ExploredValues {
+            name,
+            values,
+            line: Some(row_of(&node)),
+        });
+    }
+    Ok(read)
+}
+
+/// The text of each `<sce:value>` child of `node`, in document order, each a
+/// JSON value (RFC 8259) trimmed of the space around it. A text that is no
+/// JSON value is refused on its element.
+fn read_explored_values(
+    node: &roxmltree::Node,
+    doc: &str,
+) -> Result<Vec<String>, Located<ForgeError>> {
+    sce_children(node, "value")
+        .map(|value| {
+            let text: String = value
+                .descendants()
+                .filter(roxmltree::Node::is_text)
+                .filter_map(|text| text.text())
+                .collect();
+            let text = text.trim().to_string();
+            match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(_) => Ok(text),
+                Err(why) => Err(located(
+                    &value,
+                    doc,
+                    ValidationError::AttributeRuleViolated {
+                        element: "<sce:value>".into(),
+                        attr: "(text)".into(),
+                        value: text,
+                        rule: format!(
+                            "a JSON value (RFC 8259), a byte string written {{\"hex\": \"...\"}}: \
+                             {why}"
+                        ),
+                    },
+                )),
+            }
+        })
+        .collect()
 }
 
 /// The `features` of an exploration's `<sce:machine>` (docs/adr/0115, D15):

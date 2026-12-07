@@ -2352,6 +2352,86 @@ mod tests {
         assert_eq!(counted.most, Some(3));
     }
 
+    /// docs/adr/0115, D15: an exploration names the data an event from
+    /// outside may carry, the values a `<data>` the deployment supplies may
+    /// hold and the values an input may hold, each a JSON value as written.
+    /// Turns red if a value is dropped, read out of order or kept where it is
+    /// no JSON value, or if a deployed or sampled `<data>` of no value, or
+    /// one named twice, is taken.
+    #[test]
+    fn an_exploration_names_the_values_the_environment_gives() {
+        let valued = EXPLORATION
+            .replace(
+                r#"<sce:event name="coin"/>"#,
+                r#"<sce:event name="coin"><sce:value>{"cents": 25}</sce:value>
+                    <sce:value> {"frame": {"hex": "023e80"}} </sce:value></sce:event>"#,
+            )
+            .replace(
+                "</sce:outside>",
+                r#"</sce:outside>
+                <sce:deployed data="limit"><sce:value>3</sce:value></sce:deployed>
+                <sce:sampled data="ready"><sce:value>true</sce:value>
+                    <sce:value>false</sce:value></sce:sampled>"#,
+            );
+        let ForgeDocument::Exploration(explored) = forge(&valued, "turnstile_exploration") else {
+            panic!("an exploration document");
+        };
+        let named = |values: &[crate::forge::model::ExploredValues]| -> Vec<(String, Vec<String>)> {
+            values
+                .iter()
+                .map(|held| (held.name.clone(), held.values.clone()))
+                .collect()
+        };
+        assert_eq!(
+            named(&explored.payloads),
+            [(
+                "coin".to_string(),
+                vec![
+                    r#"{"cents": 25}"#.to_string(),
+                    r#"{"frame": {"hex": "023e80"}}"#.to_string()
+                ]
+            )]
+        );
+        assert_eq!(
+            named(&explored.deployed),
+            [("limit".to_string(), vec!["3".to_string()])]
+        );
+        assert_eq!(
+            named(&explored.sampled),
+            [(
+                "ready".to_string(),
+                vec!["true".to_string(), "false".to_string()]
+            )]
+        );
+        assert_eq!(explored.outside, ["coin", "push"]);
+        for (text, what) in [
+            (
+                valued.replace("<sce:value>3</sce:value>", "<sce:value>{3}</sce:value>"),
+                "a value that is no JSON value",
+            ),
+            (
+                valued.replace(
+                    r#"<sce:deployed data="limit"><sce:value>3</sce:value></sce:deployed>"#,
+                    r#"<sce:deployed data="limit"/>"#,
+                ),
+                "a deployed <data> of no value",
+            ),
+            (
+                valued.replace(
+                    "</sce:sampled>",
+                    r#"</sce:sampled><sce:sampled data="ready"><sce:value>true</sce:value></sce:sampled>"#,
+                ),
+                "a sampled <data> named twice",
+            ),
+        ] {
+            let parsed = crate::forge::parser::parse_forge_with_imports(
+                &text,
+                crate::DocumentLabel::symmetric("turnstile_exploration"),
+            );
+            assert!(parsed.is_err(), "{what} must be refused");
+        }
+    }
+
     /// docs/adr/0115, D15: an exploration names the variant of the machine it
     /// explores by the features the machine is built with, and only an
     /// exploration does. Turns red if the list is read otherwise than

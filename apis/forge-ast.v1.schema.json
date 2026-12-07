@@ -2745,6 +2745,35 @@
       ],
       "type": "object"
     },
+    "ExploredValues": {
+      "description": "The values an exploration names for one thing the environment gives (docs/adr/0115, D15): the data of an event from outside, a value the deployment supplies, or an input of the host's, by its name.",
+      "properties": {
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The event's name, or the id of the `<data>`.",
+          "type": "string"
+        },
+        "values": {
+          "description": "Each `<sce:value>` as written, a JSON value, in document order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "values"
+      ],
+      "type": "object"
+    },
     "ExternDeclaration": {
       "description": "One `<sce:extern>` declaration after parse-time validation has matched it against the §synth-5-I baseline registry. Carried through `ParsedForge` so codegen can emit per-language `extern \"C\" { fn ... }` blocks without re-walking the XML.",
       "properties": {
@@ -5325,6 +5354,13 @@
         {
           "description": "The finite values a search of one machine is made over. See [`ExplorationModel`].",
           "properties": {
+            "deployed": {
+              "description": "The values each `<data sce:from=\"deployment\">` of the machine may hold, by its id, in document order: one is chosen when the session starts and held throughout.",
+              "items": {
+                "$ref": "#/definitions/ExploredValues"
+              },
+              "type": "array"
+            },
             "features": {
               "description": "The `features` of `<sce:machine>`, in the order written: the features the machine is built with, empty for the variant with no feature on, and none where the exploration names no variant.",
               "items": {
@@ -5361,6 +5397,20 @@
               "description": "The names of the events that may come from outside, in document order.",
               "items": {
                 "type": "string"
+              },
+              "type": "array"
+            },
+            "payloads": {
+              "description": "The data each event from outside that names values may carry, by the event's name, in document order; an event that names none carries none.",
+              "items": {
+                "$ref": "#/definitions/ExploredValues"
+              },
+              "type": "array"
+            },
+            "sampled": {
+              "description": "The values each input of the machine (`sce:direction=\"in\"`) may hold, by its id, in document order: one is chosen as each turn opens.",
+              "items": {
+                "$ref": "#/definitions/ExploredValues"
               },
               "type": "array"
             },
