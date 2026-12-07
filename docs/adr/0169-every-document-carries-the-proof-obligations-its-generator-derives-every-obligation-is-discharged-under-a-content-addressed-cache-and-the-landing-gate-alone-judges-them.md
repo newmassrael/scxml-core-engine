@@ -6,6 +6,8 @@
   to D15.
 - Amended by: ADR 0179 (2026-12-02, the owner): D6's cache holds a TLAPS module's per-obligation statuses, keyed by
   the digest of the module, of every module it reads, and of the pinned tlapm and its back ends.
+- Amended 2026-12-07: the commands of D5 and D14 built for a downstream repository, order steps 4 and 13 in part,
+  and what the two decisions left open settled (section "Amended 2026-12-07").
 - Date: 2026-11-29
 - Requested by: the owner, after the incident the Context states, who asked for the long-term, textbook structure,
   whatever it costs.
@@ -785,6 +787,78 @@ settlements and the four amendments below, which bind the order of work.
 ### Status
 
 Accepted (2026-11-29), with R1 to R4. Step 1 of the order of work starts with this acceptance.
+
+## Amended 2026-12-07: the obligation manifest and the allowlist, built for a downstream repository
+
+A downstream repository asked for both commands before the rest of the order of work, so order steps 4 and 13 land in
+part, with the decisions D5 and D14 left open settled below in the textbook form. What each step still owes stays
+owed, and the step's test is named where it is not the one the step names.
+
+The obligation manifest (D5, order step 4 in part):
+
+1. **What is derived.** The one kind derived is a statechart's inductive obligations (D2, "the generic obligations
+   are inductive"; ADR 0156 D4 and D9): for each candidate invariant of the document's flat module, the candidates
+   `sce-codegen model --houdini` lists, one obligation that every initial state satisfies it (the case `initial`) and
+   one per action of `Next` that a step of it, from a state of its type that satisfies every candidate, ends in one
+   that satisfies it (`AnyState /\ Inv /\ A => C'`), the action's parameters quantified over their ranges. Its
+   dischargers are `apalache`, the one-step check, and `tlc`, the exploration within the bounds that takes an
+   obligation the one-step check refutes on a state no run reaches. The kinds of D2.1 to D2.5, D3 and D10 are listed
+   apart (`underived`), each with the step that derives it, so that a manifest never reads as complete when it is
+   not. A document of another kind is listed with its source hash and derives none yet.
+2. **The name** is `<kind>:<document>:<node>:<candidate>:<case>`, the node `/scxml` for an obligation of the whole
+   machine: stable while the document keeps the node and the candidate. No `sce:req` token is part of it yet, since no
+   property is derived.
+3. **The key** is D6's digest under a domain of its own (`KeyInputs::obligation`), apart from every discharge's: the
+   statement, the invariant, the type invariant, the flat module, the assumptions, the capacity constants, the digest
+   of the semantics modules, the limits, and the digests of the pinned Apalache, TLC and Java archives. The document's
+   source hash is recorded among the inputs and is no part of the key: the flat module is what the generator made of
+   the document, so an edit that leaves it alone leaves the key alone, as an action is keyed by its own inputs and not
+   by the sources upstream of them (ADR 0097).
+4. **Output.** A person reads one line per obligation, the kinds not derived and a count. Under
+   `--error-format=json` the manifest is one line of JSON on stdout (`schemas/sce-obligations.v1.schema.json`). No
+   file is written: the manifest is a build output (D5, "not committed"), and a caller keeps it where it wants. The
+   command runs no tool. It exits 0; a statechart with no model is `formal/no-translation` (exit 7), and a document
+   its parser refuses leaves with its parser's diagnostic.
+5. **Not yet in it**: the exemption ledger (D4, order step 3) and the `sce:req` token. Each is a key the schema gains
+   when it lands, under ADR 0146 D5's policy for a `pre-release` surface.
+6. **Tests**: `sce-build/tests/a_statechart_lists_its_obligations.rs` (every candidate in each case, the names stable,
+   the key moved by a limit, each refusal) and the unit test
+   `the_obligations_schema_rejects_what_the_generator_does_not_write`. The step's
+   `every_document_derives_its_generic_obligations.rs` waits for the kinds of every `sce:kind`.
+
+The allowlist (D13 and D14, order step 13 in part):
+
+1. **The manifest** is `schemas/sce-formal-allowlist.v1.schema.json`, written by hand beside the repository's
+   documents: its version, the seams manifest whose implementations it holds, and its exemptions, each a pattern of
+   files and a reason. It carries no `generator` stamp, since no generator writes it.
+2. **The files judged** are those Git tracks in the work tree that holds the manifest. A file is code by its
+   extension, by the name of a build description, or by a first line that starts with `#!`; a file of data is not
+   judged.
+3. **Generated** is what ADR 0097's materialize and compare decide: every committed tree the repository declares in
+   `tools/codegen/trees` is materialized by the running generator, the one the repository pins (D14), and compared
+   with the checkout, and each difference is refused by its file. A repository whose generated code a script of its
+   own writes declares no tree, so none of its files is generated: it declares its trees, or exempts the files with a
+   reason.
+4. **A seam's body** is a file the seams manifest's Rust implementations name, read with `syn`. It may `use` the
+   generated units and `core::mem`, declare constants and the structs and enums its implementing types are, and
+   implement the seam's operations trait and its abstraction trait with no function the trait does not declare. Every
+   path of more than one segment starts at a name the file binds, `Self`, a primitive, the generated module or
+   `core::mem`, so a call names only what the generator wrote. It holds no `static` (D13), no `unsafe` and no macro but
+   a panic, an assertion and `matches!`. D14's "platform operations its declared resources name" admits none today,
+   since no seam declares a resource; a resource lands with the list of the operations it names. A body in a lane the
+   checker does not read, C11 today, is refused whole.
+5. **Exemptions** apply only to the files neither class judged. One with no reason, and one that waives no file, are
+   refused (D4). With `--base <rev>`, an exemption whose pattern the manifest at that revision does not have is
+   refused (D9's list that only shrinks); where that revision holds no manifest, this commit introduces the list.
+6. **Output.** A judgement that refuses nothing prints its counts and `every file is allowed` and exits 0. A refusal is
+   `formal/allowlist`, exit 1, naming each file refused and why; a manifest that is not one, or a base that is no
+   commit, is `formal/declaration`; a generator or an action cache that cannot be used is `formal/tool-unavailable`
+   (exit 15).
+7. **The fixture.** Step 13 names a fixture repository, `tests/formal/allowlist/`. A repository with commits cannot be a
+   tracked directory of this one, so the test builds it:
+   `sce-build/tests/a_downstream_checkout_is_held_to_its_allowlist.rs` writes a checkout from its constants,
+   materializes its tree with the suite's generator and commits it, then holds one case to each refusal the step
+   lists, the untouched checkout to its acceptance, and an exemption added since the base to D9's rule.
 
 ## Sources
 
