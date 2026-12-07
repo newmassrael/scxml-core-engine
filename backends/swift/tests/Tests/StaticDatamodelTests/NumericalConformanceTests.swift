@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: f6fdeb6c6f161e367bf630cfc029148e23a92e2d8aea088553980845f339f384
+// source-hash: cfab85ed792d85b71e1ce6af3dc5c7ea38862f0d546aa4c434494bcc30560601
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -1783,6 +1783,125 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 8, "codec_vle_zint_u64 reject 0: the refused decode moved the cursor")
     }
+}
+
+// MARK: - codec: codec_quic_varint_positions
+
+@Test func codecQuicVarintPositionsMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecQuicVarintPositions.frameLength
+
+    do {
+        let bound0 = try #require(BoundedBytes<CodecQuicVarintPositions.PayloadBound>([]))
+        let bound1 = try #require(BoundedList<CodecRepeatElem, CodecQuicVarintPositions.ItemsBound>([]))
+        let value = CodecQuicVarintPositions(offset: 0, payload: bound0, items: bound1, inner: CodecRepeatElem(seq: 0), body: .codecVariantSessionOpen(CodecVariantSessionOpen(version: 258)))
+        var sink = BytesSink()
+        try CodecQuicVarintPositions.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [0, 0, 0, 2, 0, 0, 1, 1, 2]
+        #expect(sink.bytes == expected, "codec_quic_varint_positions source 0: every integer in one byte; the open arm's tag is 1")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecQuicVarintPositions.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_quic_varint_positions source 0: the decode left bytes of the frame unread")
+        #expect(decoded.offset == value.offset, "codec_quic_varint_positions source 0: the decode presents another offset")
+        #expect(decoded.payload == value.payload, "codec_quic_varint_positions source 1: the decode presents another payload")
+        #expect(decoded.items == value.items, "codec_quic_varint_positions source 2: the decode presents another items")
+        #expect(decoded.inner == value.inner, "codec_quic_varint_positions source 3: the decode presents another inner")
+        #expect(decoded.body == value.body, "codec_quic_varint_positions source 4: the decode presents another body")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecQuicVarintPositions.PayloadBound>([90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90]))
+        let bound1 = try #require(BoundedList<CodecRepeatElem, CodecQuicVarintPositions.ItemsBound>([CodecRepeatElem(seq: 1), CodecRepeatElem(seq: 2), CodecRepeatElem(seq: 3)]))
+        let value = CodecQuicVarintPositions(offset: 151288809941952652, payload: bound0, items: bound1, inner: CodecRepeatElem(seq: 48879), body: .codecVariantSessionClose(CodecVariantSessionClose(reason: 9)))
+        var sink = BytesSink()
+        try CodecQuicVarintPositions.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [194, 25, 124, 94, 255, 20, 232, 140, 64, 64, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 3, 0, 1, 0, 2, 0, 3, 2, 190, 239, 128, 0, 64, 0, 9]
+        #expect(sink.bytes == expected, "codec_quic_varint_positions source 1: RFC 9000 A.1's eight-byte offset, a length of 64 in two bytes, and the close arm's tag 0x4000 in four")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecQuicVarintPositions.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_quic_varint_positions source 1: the decode left bytes of the frame unread")
+        #expect(decoded.offset == value.offset, "codec_quic_varint_positions source 0: the decode presents another offset")
+        #expect(decoded.payload == value.payload, "codec_quic_varint_positions source 1: the decode presents another payload")
+        #expect(decoded.items == value.items, "codec_quic_varint_positions source 2: the decode presents another items")
+        #expect(decoded.inner == value.inner, "codec_quic_varint_positions source 3: the decode presents another inner")
+        #expect(decoded.body == value.body, "codec_quic_varint_positions source 4: the decode presents another body")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecQuicVarintPositions.PayloadBound>([37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37]))
+        let bound1 = try #require(BoundedList<CodecRepeatElem, CodecQuicVarintPositions.ItemsBound>([CodecRepeatElem(seq: 7), CodecRepeatElem(seq: 7), CodecRepeatElem(seq: 7), CodecRepeatElem(seq: 7)]))
+        let bound2 = try #require(CodecQuicVarintPositionsUnknownTag(0x3BBD))
+        let value = CodecQuicVarintPositions(offset: 494878333, payload: bound0, items: bound1, inner: CodecRepeatElem(seq: 1), body: .default(tag: bound2, body: CodecVariantSessionClose(reason: 1)))
+        var sink = BytesSink()
+        try CodecQuicVarintPositions.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [157, 127, 62, 125, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 4, 0, 7, 0, 7, 0, 7, 0, 7, 2, 0, 1, 123, 189, 1]
+        #expect(sink.bytes == expected, "codec_quic_varint_positions source 2: RFC 9000 A.1's four-byte offset, a list at its bound, and a tag no arm names in two bytes")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecQuicVarintPositions.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_quic_varint_positions source 2: the decode left bytes of the frame unread")
+        #expect(decoded.offset == value.offset, "codec_quic_varint_positions source 0: the decode presents another offset")
+        #expect(decoded.payload == value.payload, "codec_quic_varint_positions source 1: the decode presents another payload")
+        #expect(decoded.items == value.items, "codec_quic_varint_positions source 2: the decode presents another items")
+        #expect(decoded.inner == value.inner, "codec_quic_varint_positions source 3: the decode presents another inner")
+        #expect(decoded.body == value.body, "codec_quic_varint_positions source 4: the decode presents another body")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecQuicVarintPositions.PayloadBound>([1, 2, 3]))
+        let bound1 = try #require(BoundedList<CodecRepeatElem, CodecQuicVarintPositions.ItemsBound>([CodecRepeatElem(seq: 65535)]))
+        let bound2 = try #require(CodecQuicVarintPositionsUnknownTag(0x3F))
+        let value = CodecQuicVarintPositions(offset: 15293, payload: bound0, items: bound1, inner: CodecRepeatElem(seq: 2), body: .default(tag: bound2, body: CodecVariantSessionClose(reason: 0)))
+        var sink = BytesSink()
+        try CodecQuicVarintPositions.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [123, 189, 3, 1, 2, 3, 1, 255, 255, 2, 0, 2, 63, 0]
+        #expect(sink.bytes == expected, "codec_quic_varint_positions source 3: RFC 9000 A.1's two-byte offset, and the largest tag of one byte")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecQuicVarintPositions.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_quic_varint_positions source 3: the decode left bytes of the frame unread")
+        #expect(decoded.offset == value.offset, "codec_quic_varint_positions source 0: the decode presents another offset")
+        #expect(decoded.payload == value.payload, "codec_quic_varint_positions source 1: the decode presents another payload")
+        #expect(decoded.items == value.items, "codec_quic_varint_positions source 2: the decode presents another items")
+        #expect(decoded.inner == value.inner, "codec_quic_varint_positions source 3: the decode presents another inner")
+        #expect(decoded.body == value.body, "codec_quic_varint_positions source 4: the decode presents another body")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecQuicVarintPositions.PayloadBound>([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]))
+        let bound1 = try #require(BoundedList<CodecRepeatElem, CodecQuicVarintPositions.ItemsBound>([]))
+        let bound2 = try #require(CodecQuicVarintPositionsUnknownTag(0x40))
+        let value = CodecQuicVarintPositions(offset: 4611686018427387903, payload: bound0, items: bound1, inner: CodecRepeatElem(seq: 3), body: .default(tag: bound2, body: CodecVariantSessionClose(reason: 2)))
+        var sink = BytesSink()
+        try CodecQuicVarintPositions.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [255, 255, 255, 255, 255, 255, 255, 255, 64, 100, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 2, 0, 3, 64, 64, 2]
+        #expect(sink.bytes == expected, "codec_quic_varint_positions source 4: the largest offset: eight bytes of ones; a payload at its bound; the smallest tag of two bytes")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecQuicVarintPositions.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_quic_varint_positions source 4: the decode left bytes of the frame unread")
+        #expect(decoded.offset == value.offset, "codec_quic_varint_positions source 0: the decode presents another offset")
+        #expect(decoded.payload == value.payload, "codec_quic_varint_positions source 1: the decode presents another payload")
+        #expect(decoded.items == value.items, "codec_quic_varint_positions source 2: the decode presents another items")
+        #expect(decoded.inner == value.inner, "codec_quic_varint_positions source 3: the decode presents another inner")
+        #expect(decoded.body == value.body, "codec_quic_varint_positions source 4: the decode presents another body")
+    }
+
+    do {
+        let bound0 = try #require(BoundedBytes<CodecQuicVarintPositions.PayloadBound>([]))
+        let bound1 = try #require(BoundedList<CodecRepeatElem, CodecQuicVarintPositions.ItemsBound>([]))
+        let value = CodecQuicVarintPositions(offset: 4611686018427387904, payload: bound0, items: bound1, inner: CodecRepeatElem(seq: 0), body: .codecVariantSessionOpen(CodecVariantSessionOpen(version: 1)))
+        var sink = BytesSink()
+        #expect(throws: CodecError.vleWidthOverflow, "codec_quic_varint_positions refused 0: the encode did not answer vle-width-overflow: 2^62: the first offset past the 62 bits of the encoding") {
+            try CodecQuicVarintPositions.encodeSource(value, into: &sink)
+        }
+        #expect(sink.bytes.isEmpty, "codec_quic_varint_positions refused 0: the encode wrote bytes before it refused")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecQuicVarintPositions.PayloadBound>([]))
+        let bound1 = try #require(BoundedList<CodecRepeatElem, CodecQuicVarintPositions.ItemsBound>([]))
+        let value = CodecQuicVarintPositions(offset: 18446744073709551615, payload: bound0, items: bound1, inner: CodecRepeatElem(seq: 0), body: .codecVariantSessionOpen(CodecVariantSessionOpen(version: 1)))
+        var sink = BytesSink()
+        #expect(throws: CodecError.vleWidthOverflow, "codec_quic_varint_positions refused 1: the encode did not answer vle-width-overflow: the largest value of the type") {
+            try CodecQuicVarintPositions.encodeSource(value, into: &sink)
+        }
+        #expect(sink.bytes.isEmpty, "codec_quic_varint_positions refused 1: the encode wrote bytes before it refused")
+    }
+
 }
 
 // MARK: - codec: codec_zenoh_close
