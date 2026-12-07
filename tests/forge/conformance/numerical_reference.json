@@ -49285,7 +49285,7 @@
       ],
       "sources": [
         {"source": {"msgId": 1, "payload": []}, "encoded": [1, 0], "note": "an empty payload: its length is zero"},
-        {"source": {"msgId": 3, "payload": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]}, "encoded": [3, 32, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31], "note": "a payload at the default of its named bound, sce:max-size=\"payload_max=32\""}
+        {"source": {"msgId": 3, "payload": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]}, "encoded": [3, 32, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31], "note": "a payload at 32, the default of its named bound payload_max"}
       ]
     },
     "codec_declared_bounds": {

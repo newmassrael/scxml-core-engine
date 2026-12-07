@@ -2901,7 +2901,7 @@ FIXTURES = {
         [
             ({"msgId": 1, "payload": []}, "an empty payload: its length is zero"),
             ({"msgId": 3, "payload": list(range(32))},
-             "a payload at the default of its named bound, sce:max-size=\"payload_max=32\""),
+             "a payload at 32, the default of its named bound payload_max"),
         ],
         "a length-ref payload whose bound names the limit payload_max (docs/adr/0077, "
         "section 8): built with no limit, its bound is the 32 after the name.",
