@@ -1167,3 +1167,30 @@ entry are read with them.
   runtimes would make which header a project reads depend on the order of its include paths, and renaming the C headers
   would break every C project that names them. Until the install is written so, the consumer's seam holds texts and
   integers alone, whose header includes nothing of SCE's.
+- **The C runtimes are installed so, each under a root of its own.** The install lays them out below
+  `include/sce-c`, one directory per exported target, as the source tree holds them one directory per target:
+  `include/sce-c/forge-runtime` holds the C forge runtime's `sce/forge/*.h` (`SCE::forge_runtime_c`, the name of its
+  in-tree alias), `include/sce-c/runtime` the C11 runtime's header tier, `sce/*.h`, which those headers include
+  (`SCE::sce_c_runtime`, which the forge runtime links), and `include/sce-c/seam-runtime` the standard seams' headers,
+  `seams/generated/*.h`, which the forge runtime's pump of a batching link includes (`SCE::seam_runtime_c`, which links
+  the forge runtime its byte strings are held in). Each target names its own directory and no other on its install
+  interface. A root per target, rather than one root shared by the three, makes the include path a target gives name
+  its headers alone: a C project that includes a header of a target it did not link fails to compile, rather than
+  reading it through another target's root, and a target compiles the same headers in a build tree and from an
+  install. The bodies of the standard seams are not installed; a deployment links the body of the seam it runs.
+- **A C project finds them as components of their own.** They are the export sets `SCE_ForgeRuntimeCTargets` and
+  `SCE_SeamRuntimeCTargets`, installed with the components `ForgeRuntimeC` and `SeamRuntimeC`, and
+  `find_package(SCE COMPONENTS forge_runtime_c)` and `seam_runtime_c` (which brings the first) load them and no C++
+  tier, named as the tiers' components are, after the target with `sce_` left out. A `find_package` with no
+  `COMPONENTS` loads them with every tier, which links nothing.
+- **`sce_add_forge` links them for C11, and a target that links both forge runtimes is refused.** `LANGUAGE c11` links
+  the target with `SCE::forge_runtime_c` and `SCE::seam_runtime_c`, and refuses a configuration that declares
+  neither, naming the component. Each forge runtime sets the compatible interface property `SCE_FORGE_RUNTIME`
+  (`cpp` and `c11`), so CMake refuses a target that links both when its build is generated: the order of its include
+  paths would otherwise choose which `sce/forge/algorithm.h` it reads. Generated C11 is compiled by a target of its
+  own; C++ over a C11 body, which waits for the C11 caller (docs/adr/0170, the amendment of order step 4, item 13), is
+  a decision of its own when it is written.
+- **The consumer's seam of a byte string.** `tests/seam_consumer/documents/receipt.scxml` holds a
+  `bytes[code_max=8]`, and the probe `seam` finds the C runtimes alone, generates it beside the dispenser with
+  `code_max` at 12, and runs its C11 body. The probe `mixed` links `SCE::sce_base` and `SCE::forge_runtime_c` in
+  one target, and `tests/install_tree_consumer/run.sh` holds its configure to failing on `SCE_FORGE_RUNTIME`.

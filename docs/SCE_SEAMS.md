@@ -535,6 +535,9 @@ bool badge_invariant(const badge_t *self);
 - A handle is a pointer to an incomplete `struct` (`link_tx`'s `link_tx_frame_buffer_t`). A text is held in the
   buffer of its bound and the byte of its terminator, `sce_static_string_<N>_t`, and passed by a pointer; a byte string
   in `sce_static_bytes_<N>_t`; a named bound in `<seam>_bytes_<limit>_t`, filled by `<seam>_bytes_<limit>_of`.
+- A seam that holds a byte string includes the C forge runtime's `sce/forge/bytes.h`, whose view
+  `sce_forge_bytes_view_t` the fill functions read; a seam of texts and integers alone includes nothing of SCE's. The
+  build entry links that runtime (section 4.3).
 - The header has no checked caller, and no C11 machine calls a seam yet (section 9).
 
 ### 4.3 Where they land, and the build entries
@@ -580,20 +583,29 @@ built
 - The crate depends on what a machine that calls a seam compiles against: `sce-rust-runtime` with its defaults (a breach
   is raised through its `SeamBreach`, which the `std` profile holds), `sce-forge-runtime` and `sce-portable-bytes`.
 
-The C11 side is the probe `seam` of `tests/install_tree_consumer`, a C project that finds an installed SCE and calls
+The C11 side is the probe `seam` of `tests/install_tree_consumer`, a C project that finds an installed SCE's C
+runtimes and no C++ tier (`find_package(SCE REQUIRED COMPONENTS seam_runtime_c)`) and calls
 
 ```cmake
 sce_add_forge(
     TARGET probe_seam
-    DOCUMENTS "${_sce_probe_seam}/documents/dispenser.scxml"
+    DOCUMENTS
+        "${_sce_probe_seam}/documents/dispenser.scxml"
+        "${_sce_probe_seam}/documents/receipt.scxml"
     LANGUAGE c11
-    LIMITS label_max=16
+    LIMITS label_max=16 code_max=12
 )
 ```
 
-and compiles `c11/cup_dispenser.c`, the body, and `c11/main.c`, the world and the calls, against the header with
-warnings as errors. No C11 machine calls a seam yet (section 9), so that program calls the body itself and checks what
-a checked caller checks. `scripts/gate install-consumer` builds and runs both. `tests/codegen_build_consumer` and the
+and compiles `c11/cup_dispenser.c` and `c11/receipt_printer.c`, the bodies, and `c11/main.c`, the worlds and the
+calls, against the headers with warnings as errors. The second seam, `documents/receipt.scxml`, holds a byte string,
+`bytes[code_max=8]`, so its header includes the C forge runtime's `sce/forge/bytes.h`. For `LANGUAGE c11`,
+`sce_add_forge` links the target with the C forge runtime and the C seam runtime (`SCE::forge_runtime_c`,
+`SCE::seam_runtime_c`), which an install ships as exported targets of their own, each under an include root of its
+own below `include/sce-c`: the C forge runtime's headers have the names of the C++ runtime's under `include/sce/forge`,
+so the two are never on one include path, and a target that links both is refused when its build is generated (ADR 0111,
+the amendment of 2026-12-07 on a deployment's limits). No C11 machine calls a seam yet (section 9), so that program calls
+the bodies itself and checks what a checked caller checks. `scripts/gate install-consumer` builds and runs both. `tests/codegen_build_consumer` and the
 probe `forge` generate standard algorithms through the same entries.
 
 The generated unit's `source-hash` folds the document, every document it imports and the limits, and the judge of seams
@@ -1078,10 +1090,6 @@ lists the premises it can see (section 6.4), and the records name the rest.
 - **A C11 or C++ caller.** CBMC proves a C11 body, but no C11 machine calls a seam: the checked caller, the call site in
   the generated machine and the delivery of its completion are not written for C11, and C++ over a C11 body waits for
   them ("Amended in order step 4", item 13). A seam above another is generated for Rust alone.
-- **A C11 seam of a byte string, built against an installed SCE.** Its header includes the C forge runtime's
-  `sce/forge/bytes.h`, which an install does not ship: the install's `sce/forge` headers are the C++ runtime's. Such a
-  seam is built in a tree that holds the C runtime until the C runtimes are installed as targets of their own (ADR 0111,
-  the amendment of 2026-12-07 on a deployment's limits).
 - **What the model refuses.** The cases of section 7's last paragraph, an `<sce:action>` of a statechart that imports a
   seam among them, have no model yet.
 - **The C11 simulated world, and a simulated world for a consumer.** Section 8's last paragraph.
