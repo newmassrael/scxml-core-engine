@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b845d54fe6abb165baf2e3953fe9022836716b0fce1ccd05b5fa5b823ad52016
+// source-hash: 82404b0c828ea44401e7a7f19bad1a73fce2de123efff2f7b4c319e023475029
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -3116,6 +3116,20 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         let expected = try oracleBytes(testCase.member("expected"))
         #expect(returned == expected, "algorithm_bytes_squeeze")
+    }}
+
+// MARK: - algorithm: algorithm_frame_padded
+
+@Test func algorithmFramePaddedMatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_frame_padded") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: UInt8.self)
+        let arg1 = try oracleInteger(args[1], as: UInt8.self)
+        let arg2 = try oracleInteger(args[2], as: UInt8.self)
+        let returned = AlgorithmFramePadded.algorithmFramePadded(arg0, arg1, arg2)
+        let expected = try oracleBytes(testCase.member("expected"))
+        #expect(returned == expected, "algorithm_frame_padded")
     }}
 
 // MARK: - algorithm: algorithm_fingerprint_input
