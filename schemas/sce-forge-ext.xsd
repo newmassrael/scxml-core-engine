@@ -2163,6 +2163,22 @@
       <xs:attribute ref="sce:max-size"/>
       <xs:attribute ref="sce:length-field"/>
       <xs:attribute ref="sce:present-if"/>
+      <!-- docs/adr/0201: the build feature the field is compiled under,
+           in Cargo's kebab case, as on <sce:arm feature>. The fields
+           one sce:present-if test holds set are an arm a build without
+           the feature leaves out, and its decode refuses a frame whose
+           gate selects that arm. Every field that test gates names the
+           feature, and the test's negation gates an arm every build
+           keeps; the parser refuses any other shape
+           (codec/group-feature-shape), which no grammar rule here can
+           say. -->
+      <xs:attribute name="feature" use="optional">
+        <xs:simpleType>
+          <xs:restriction base="xs:NCName">
+            <xs:pattern value="[a-z][a-z0-9\-]*"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
       <xs:attribute ref="sce:dma-burst-align"/>
       <xs:attribute ref="sce:length-arith"/>
       <!-- NL→IR Mapping Roadmap Item 4: physical-quantity annotation. -->
@@ -2424,6 +2440,14 @@
            `<carrier>.<flag>` (Local) and `parent.<flag>`
            (Parent) forms, with optional `!` negation. -->
       <xs:attribute ref="sce:present-if"/>
+      <!-- docs/adr/0201: as on <sce:field feature>. -->
+      <xs:attribute name="feature" use="optional">
+        <xs:simpleType>
+          <xs:restriction base="xs:NCName">
+            <xs:pattern value="[a-z][a-z0-9\-]*"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
     </xs:complexType>
   </xs:element>
 
@@ -2758,6 +2782,14 @@
       <!-- RFC §synth-5-B — optional present-if predicate gating the
            embed. Same grammar as `<sce:field sce:present-if>`. -->
       <xs:attribute ref="sce:present-if"/>
+      <!-- docs/adr/0201: as on <sce:field feature>. -->
+      <xs:attribute name="feature" use="optional">
+        <xs:simpleType>
+          <xs:restriction base="xs:NCName">
+            <xs:pattern value="[a-z][a-z0-9\-]*"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
       <!-- RFC §synth-5-B — optional `sce:length-from="<id>"` bounds
            the embedded codec's decode-time cursor scope to the named
            sibling integer field's value. The sibling is derived on

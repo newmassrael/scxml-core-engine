@@ -2778,6 +2778,7 @@ fn parse_cbor_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, P
         encode_may_fail: states_encode_may_fail(&w),
         admission_sets: Vec::new(),
         grammar: None,
+        unbuilt: Vec::new(),
     })
 }
 
@@ -2917,6 +2918,7 @@ fn parse_content_line_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<Codec
         encode_may_fail: states_encode_may_fail(&w),
         admission_sets: Vec::new(),
         grammar: None,
+        unbuilt: Vec::new(),
     })
 }
 
@@ -2979,6 +2981,7 @@ fn parse_grammar_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel
             tokens,
             rules,
         }),
+        unbuilt: Vec::new(),
     })
 }
 
@@ -3204,6 +3207,7 @@ fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseE
         encode_may_fail: states_encode_may_fail(&w),
         admission_sets: Vec::new(),
         grammar: None,
+        unbuilt: Vec::new(),
     };
 
     for (line, kids) in group(body) {
@@ -3361,6 +3365,7 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
         },
         flags: Vec::new(),
         present_if: None,
+        feature: None,
         repeat_body_alias: None,
         max_count: None,
         tlv_chain_body_alias: None,
@@ -3664,6 +3669,7 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                 })
             }
             Some("present-if") => f.present_if = Some(parse_present_if(tail(1), k.number)?),
+            Some("feature") => f.feature = Some(undo(tail(1), k.number)?),
             Some("flag") => f.flags.push(parse_flag_def(&kw, k.number)?),
             _ => {
                 return Err(ParseError {

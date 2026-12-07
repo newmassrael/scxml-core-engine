@@ -27,9 +27,11 @@ path = "src/lib.rs"
 # the reference evaluator are printed over those operators (docs/adr/0151, D4).
 alloc = ["sce-forge-runtime/alloc", "sce-forge-runtime/view-maintenance", "sce-portable-bytes/alloc"]
 # The build feature the second arm of `fixtures/codec_feature_gated_arm.scxml`
-# is compiled under (docs/adr/0072), on by default as a codec crate's arm
-# feature is. `tests/forge_feature_gated_arm.rs` holds each build to what it
-# decodes: the default one, and `--no-default-features --features alloc`.
+# is compiled under (docs/adr/0072), and the sliced arm of
+# `fixtures/codec_feature_gated_zbuf.scxml` (docs/adr/0201), on by default as a
+# codec crate's arm feature is. `tests/forge_feature_gated_arm.rs` and
+# `tests/forge_feature_gated_group.rs` hold each build to what it decodes: the
+# default one, and `--no-default-features --features alloc`.
 gated-arm = []
 # The build feature the identity 0x02 of `fixtures/codec_admission_push.scxml`
 # is known under (docs/adr/0199, D3), on by default as `gated-arm` is.

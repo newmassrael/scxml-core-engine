@@ -3395,6 +3395,22 @@ pub enum ValidationError {
         feature: String,
     },
 
+    /// docs/adr/0201: a field names a build feature (`feature="<name>"`)
+    /// outside the one shape that leaves a gated arm out of a build. The
+    /// fields that name it are the arm one positive test of a flag holds set,
+    /// every field that test gates names it and the codec names no other,
+    /// the test's negation gates an arm every build keeps, and no field
+    /// every build holds reads or measures a field of the arm. `reason`
+    /// names the rule the field breaks. The repair is the author's: align
+    /// the arm, or drop the attribute.
+    #[error("codec '{codec}': field '{field}' names the build feature '{feature}': {reason}")]
+    CodecGroupFeatureShape {
+        codec: String,
+        field: String,
+        feature: String,
+        reason: String,
+    },
+
     /// Variant-default deploy overlay rule: the `deploy.yaml`
     /// `variant_defaults:` overlay names a codec and an arm value,
     /// but the codec either has no `<sce:variant>` to dispatch over

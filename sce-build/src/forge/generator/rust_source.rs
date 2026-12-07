@@ -2105,7 +2105,9 @@ fn pascal_words(words: &str) -> String {
 pub(crate) fn group_type(codec: &str, group: &GateGroup) -> String {
     let pascal = pascal_words(&gate_words(group));
     match group.arms.as_slice() {
-        [arm] if arm.values == [false] => format!("{codec}Not{pascal}"),
+        // A sum whose other arm this build leaves out (docs/adr/0201) keeps
+        // the name it has in the build that holds both.
+        [arm] if arm.values == [false] && !group.is_sum() => format!("{codec}Not{pascal}"),
         _ => format!("{codec}{pascal}"),
     }
 }
@@ -3316,17 +3318,21 @@ impl<'a> Plan<'a> {
             } else {
                 "bool"
             };
+            let expr = self.said_input(&input.name, "src");
+            // A build that leaves out the one arm the input is set in says it
+            // clear whatever the value holds (docs/adr/0201), and reads
+            // nothing of `src`.
+            let src = if expr.contains("src") { "src" } else { "_src" };
             out.push_str(&format!(
                 "\x20   /// The flag-input `{name}` that `src` says: {by}.\n\
                  \x20   /// A parent hands the decode this bit and derives it from here for the\n\
                  \x20   /// encode.\n\
-                 \x20   pub fn input_{snake}<S: {trait_name} + ?Sized>(src: &S) -> {answer} {{\n\
+                 \x20   pub fn input_{snake}<S: {trait_name} + ?Sized>({src}: &S) -> {answer} {{\n\
                  \x20       {expr}\n\
                  \x20   }}\n\n",
                 name = input.name,
                 snake = Self::input_name(input),
                 trait_name = self.trait_name,
-                expr = self.said_input(&input.name, "src"),
             ));
         }
         out

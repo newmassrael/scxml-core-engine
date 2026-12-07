@@ -401,6 +401,18 @@ fn main() {
         &options,
     );
 
+    // Step 7b'': a gated arm compiled under a build feature (docs/adr/0201):
+    // the sliced arm of a ZBuf body, whose slices are the catalog's
+    // `codec_zenoh_value_slice` (Step 2). The same `gated-arm` feature decides
+    // whether the arm is compiled, and `forge_feature_gated_group.rs` decodes
+    // the same frames in either build.
+    generate_stripped_fixtures(
+        &["codec_feature_gated_zbuf"],
+        &source_fixtures,
+        &out_dir,
+        &options,
+    );
+
     // Step 7b': a chain inside a body a length bounds (docs/adr/0130). The body
     // is the catalog's `codec_tlv_chain_basic` (Step 2), whose chain is read
     // while bytes remain; `forge_chain_within_length.rs` reads the view with a

@@ -2350,6 +2350,13 @@ pub enum DiagnosticCode {
     #[serde(rename = "codec/variant-feature-on-required-arm")]
     CodecVariantFeatureOnRequiredArm,
 
+    // ── docs/adr/0201: a field names a build feature outside the one
+    //    shape that leaves a gated arm out of a build (the arm one
+    //    positive flag test holds set, beside an arm every build keeps).
+    //    Stage = Validation. ──
+    #[serde(rename = "codec/group-feature-shape")]
+    CodecGroupFeatureShape,
+
     // ── Parent-tag dispatch: a parent codec's
     //    `<sce:variant-dispatch flag="X.Y">` does not resolve — either
     //    the carrier X or the flag Y is not declared on the parent.
@@ -5104,6 +5111,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         CodecVariantNoDefaultArm,
         // docs/adr/0072 — an arm a build may leave out
         CodecVariantFeatureOnRequiredArm,
+        // docs/adr/0201 — a gated arm a build may leave out
+        CodecGroupFeatureShape,
         // RFC variant-default-overlay — deploy.yaml overlay names an undeclared arm
         CodecVariantDefaultOverlayArmNotDeclared,
         // Parent-tag dispatch — parent-side variant-dispatch (5 codes)
@@ -6099,6 +6108,7 @@ impl DiagnosticCode {
             | CodecVariantArmInnerMidUndeclared
             | CodecVariantNoDefaultArm
             | CodecVariantFeatureOnRequiredArm
+            | CodecGroupFeatureShape
             | CodecVariantDefaultOverlayArmNotDeclared
             | CodecVariantDispatchFlagNotResolved
             | CodecVariantDispatchBitWidthMismatch
@@ -7126,6 +7136,7 @@ impl DiagnosticCode {
             | CodecChainKnownIdOutsideIdentity
             | CodecVariantNoDefaultArm
             | CodecVariantFeatureOnRequiredArm
+            | CodecGroupFeatureShape
             | CodecVariantDefaultOverlayArmNotDeclared
             | CodecVariantDispatchFlagNotResolved
             | CodecVariantDispatchBitWidthMismatch
@@ -7798,6 +7809,7 @@ impl DiagnosticCode {
             CodecChainKnownIdOutsideIdentity => "codec/chain-known-id-outside-identity",
             CodecVariantNoDefaultArm => "codec/variant-no-default-arm",
             CodecVariantFeatureOnRequiredArm => "codec/variant-feature-on-required-arm",
+            CodecGroupFeatureShape => "codec/group-feature-shape",
             CodecVariantDefaultOverlayArmNotDeclared => {
                 "codec/variant-default-overlay-arm-not-declared"
             }
@@ -11569,6 +11581,22 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 arm_value.map_or_else(|| "<sce:default>".to_string(), |v| format!("{v:#x}")),
                 feature.clone(),
             ],
+        },
+        ValidationError::CodecGroupFeatureShape {
+            codec,
+            field,
+            feature,
+            reason: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodecGroupFeatureShape,
+            stage: Stage::Validation,
+            // The repair is the author's (align the arm, or drop the
+            // attribute), which no `Fix` variant spells; the feature as
+            // written places the record on the `feature=` attribute.
+            expected: None,
+            actual: Some(feature.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), field.clone(), feature.clone()],
         },
         ValidationError::CodecVariantDefaultOverlayArmNotDeclared {
             codec,
@@ -21664,6 +21692,18 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:adde1aedd18a1d68","code":"codec/variant-feature-on-required-arm","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.B","message":"codec 'request': <sce:arm value=0x3 default=\"true\"> names the build feature 'request-put-del', and every build must hold that arm: the codec's Default value is built from it; remove feature=\"request-put-del\" from it","actual":"request-put-del"}"#,
             ),
+            // ── docs/adr/0201 — a gated arm a build may leave out ─
+            (
+                "forge/codec-group-feature-shape",
+                ValidationError::CodecGroupFeatureShape {
+                    codec: "value_zbuf".into(),
+                    field: "encoding".into(),
+                    feature: "shm".into(),
+                    reason: "the field is not gated by sce:present-if, so it is in every frame and no build can leave it out".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:907582e8bb848796","code":"codec/group-feature-shape","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.B","message":"codec 'value_zbuf': field 'encoding' names the build feature 'shm': the field is not gated by sce:present-if, so it is in every frame and no build can leave it out","actual":"shm"}"#,
+            ),
             // ── RFC variant-default-overlay — deploy.yaml overlay ─
             (
                 "forge/codec-variant-default-overlay-arm-not-declared",
@@ -26061,6 +26101,7 @@ mod tests {
             | CodecVariantDuplicateDefaultArm
             | CodecVariantNoDefaultArm
             | CodecVariantFeatureOnRequiredArm
+            | CodecGroupFeatureShape
             | CodecVariantDispatchFlagHasStaticValue
             | CodecPresentIfRefsLaterField
             | CodecRepeatCountRefsLaterField
@@ -27062,6 +27103,7 @@ mod tests {
                 | CodecChainKnownIdOutsideIdentity
                 | CodecVariantNoDefaultArm
                 | CodecVariantFeatureOnRequiredArm
+                | CodecGroupFeatureShape
                 | CodecVariantDefaultOverlayArmNotDeclared
                 | CodecVariantDispatchFlagNotResolved
                 | CodecVariantDispatchBitWidthMismatch
@@ -27444,9 +27486,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            686,
+            687,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 686 distinct variants to match the DiagnosticCode \
+             expected 687 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -28311,6 +28353,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodecChainKnownIdOutsideIdentity
             | CodecVariantNoDefaultArm
             | CodecVariantFeatureOnRequiredArm
+            | CodecGroupFeatureShape
             | CodecVariantDefaultOverlayArmNotDeclared
             | CodecVariantDispatchFlagNotResolved
             | CodecVariantDispatchBitWidthMismatch

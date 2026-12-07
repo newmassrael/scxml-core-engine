@@ -1624,6 +1624,13 @@
           ],
           "description": "Per-field endianness override."
         },
+        "feature": {
+          "description": "The build feature this field is compiled under (docs/adr/0201): the `feature=\"<name>\"` of a field of the arm one gate holds set, which every field gated into that arm names. A build without the feature has no such arm, and its decode refuses a frame whose gate selects it. `None` for a field every build holds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "flags": {
           "description": "Named bits — RFC §synth-5-B flags primitive. Empty for plain fields; populated when the field was authored as a `<sce:flags>` container with `<sce:flag name=... bit=N/>` children. Codegen emits per-flag get/set accessors after the encode/decode methods without changing the wire layout (the field still occupies the same bytes as a regular unsigned-int).",
           "items": {

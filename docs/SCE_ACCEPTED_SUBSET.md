@@ -12839,7 +12839,49 @@ on the backends that print it.
   runtime's counting sink.
 - **Validation**: none; nothing a document states is refused on its account.
 
-## Appendix — `DiagnosticCode` index (686 codes)
+### §2.28 A gated arm compiled under a build feature — `feature` on a field (ADR 0201)
+
+`feature="<name>"` on `<sce:field>`, `<sce:repeat>` or `<sce:embed>` names a
+build feature, in the grammar of `<sce:arm feature>` (§2.8.3), that the field
+is compiled under. The fields that name it are the arm one `sce:present-if`
+test holds set, beside the arm its negation holds, which every build keeps. A
+build with the feature on holds both arms; a build with it off has the one,
+and its decode refuses a frame whose gate selects the other.
+
+```xml
+<sce:field id="value" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+           sce:length-field="value_len" sce:present-if="!after_shm"/>
+<sce:field id="encoding" sce:type="uint64" sce:byte="2" sce:bit-size="vle"
+           sce:present-if="after_shm" feature="shm"/>
+<sce:field id="slice_count" sce:type="uint64" sce:byte="3" sce:bit-size="vle"
+           sce:present-if="after_shm" feature="shm"/>
+<sce:repeat id="slices" type="slice" sce:byte="4" count="slice_count"
+            sce:present-if="after_shm" feature="shm"/>
+```
+
+- **Accepted** on the Rust backend: the codec is printed for the build with the
+  feature and for the build without it, and the two are merged under
+  `#[cfg(feature = "<name>")]` and its negation (ADR 0057 §9), checked against
+  each. The gate's group keeps its type and the arm every build keeps; the
+  arm left out, the generics, bounds and imports its fields bring, and its
+  read, write and size are under the feature. A build without it refuses a
+  frame whose gate selects the arm with `CodecError::VariantArmNotBuilt`, and
+  the flag input the gate is says the flag clear. The crate that compiles the
+  codec declares the feature, on by default.
+- **Refused by name** on C11, C++, Go, Kotlin, Python and Swift, and every
+  codec or document that holds such a codec, until each backend compiles an
+  arm out of a build.
+- **Validation**: every other shape is refused as `codec/group-feature-shape`,
+  naming the field: a field that names the feature and is not gated, or is
+  gated by a negated, or-ed or chain-entry test; a field the same test gates
+  that names no feature, or another; a test whose negation gates no field; a
+  codec whose variant arms name a feature too, or whose variant is chosen by a
+  field of the arm; and a field every build holds that reads or measures a
+  field of the arm. A name outside the grammar is refused by the XSD
+  (`xml/schema-validation`), and by the parser where the grammar does not run
+  (`validation/attribute-rule-violated`).
+
+## Appendix — `DiagnosticCode` index (687 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -13083,6 +13125,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `codec/chain-known-id-outside-identity` | Validation |
 | `codec/variant-no-default-arm` | Validation |
 | `codec/variant-feature-on-required-arm` | Validation |
+| `codec/group-feature-shape` | Validation |
 | `codec/variant-default-overlay-arm-not-declared` | Validation |
 | `codec/variant-dispatch-flag-not-resolved` | Validation |
 | `codec/variant-dispatch-bit-width-mismatch` | Validation |

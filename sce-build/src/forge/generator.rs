@@ -2835,7 +2835,7 @@ pub fn generate_cpp_with_imports_and_externs(
         ForgeDocument::Condition(m) => {
             render_condition(&env, m, imports, crate::generator::Language::Cpp)?
         }
-        ForgeDocument::Codec(m) => render_codec(
+        ForgeDocument::Codec(m) => render_codec_in_every_build(
             &env,
             m,
             imports,
@@ -13868,9 +13868,17 @@ fn rust_group_storage(
         // one assignment that does not satisfy it. A chain's memberships have
         // an arm under every assignment.
         let arm_refs: Vec<&ArmOfGroup<'_>> = arms.iter().collect();
+        // A frame whose gates select an arm this build leaves out is refused
+        // (docs/adr/0201), as a variant's tag of an arm left out is.
+        let not_built = rust_arm_not_built(made);
         let assign_in = |view: bool| -> String {
             let none = if made { "Ok(None)" } else { "None" };
-            let select = arm_by_gates(&tests, &arm_refs, optional.then_some(none), &|arm| {
+            let otherwise = if group.unbuilt.is_empty() {
+                optional.then_some(none)
+            } else {
+                Some(not_built)
+            };
+            let select = arm_by_gates(&tests, &arm_refs, otherwise, &|arm| {
                 rust_arm_made(&arm.2, &elements(arm, view), optional, made)
             });
             if made {
@@ -14808,9 +14816,13 @@ fn rust_group_in_place(ctx: &GroupDecode<'_>) -> Option<GroupInPlace> {
             let first = built
                 .iter()
                 .find(|f| index_of(&f.id) == Some(first_built))?;
-            let installed = arm_by_gates(tests, &arm_refs, optional.then_some("None"), &|arm| {
-                defaults_but(arm, None)
-            });
+            let otherwise = if group.unbuilt.is_empty() {
+                optional.then_some("None")
+            } else {
+                Some(rust_arm_not_built(false))
+            };
+            let installed =
+                arm_by_gates(tests, &arm_refs, otherwise, &|arm| defaults_but(arm, None));
             let stmt = stmts.get_mut(&first.id)?;
             *stmt = format!("{RUST_DECODE_OUT}.{accessor} = {installed};\n        {stmt}");
         }
@@ -14911,6 +14923,19 @@ fn in_arms_of(group: &str, cases: &[(String, String)], others: bool) -> String {
 /// it needs (a `break` out of a loop, the value a selection answers), and
 /// every read after it is a no-op.
 const RUST_ARM_NOT_HELD: &str = "cursor.fail(CodecError::PresentIfMismatch)";
+
+/// The value of a group whose gates select an arm this build leaves out
+/// (docs/adr/0201): the refusal a variant's tag of an arm left out has
+/// (docs/adr/0072), as the `Result` an arm made of a construction is, or
+/// recorded on the frame's reader beside the group's default, which no
+/// caller sees past the refusal.
+fn rust_arm_not_built(made: bool) -> &'static str {
+    if made {
+        "Err(CodecError::VariantArmNotBuilt)"
+    } else {
+        "{ cursor.fail(CodecError::VariantArmNotBuilt); Default::default() }"
+    }
+}
 
 /// `stmt`, which reads an element into its field `place` (`_out.<id>`) as an
 /// element outside a group is read, as it reads it into `_p`, the field of the
@@ -15570,7 +15595,104 @@ fn body_read_attribute(table: bool, every: bool, sites: u32) -> &'static str {
     }
 }
 
-/// The text of the codec `m` for `lang`.
+/// The text of the codec `m` for `lang`, for every build of it.
+///
+/// A codec whose gated arm names a build feature (docs/adr/0201) is printed
+/// for the build with the feature and for the build without it
+/// ([`CodecModel::without_feature`]), and the two Rust texts are merged into
+/// one whose every difference stands under `#[cfg]` (the merge of ADR 0057
+/// §9, [`rust_merge_feature_builds`]): the arm, the generics and the bounds
+/// its fields bring, its accessors, its read, its write and its size are each
+/// compiled where the feature is on. Every other codec, and a codec with a
+/// feature arm on a backend that refuses it by name
+/// ([`prints_feature_group_arm`]), is printed once ([`render_codec`]).
+fn render_codec_in_every_build(
+    env: &minijinja::Environment,
+    m: &CodecModel,
+    imports: &[ImportContext],
+    lang: crate::generator::Language,
+    forms: CodecForms,
+    options: &crate::ForgeCompileOptions,
+) -> Result<String, ForgeError> {
+    match m.group_feature() {
+        Some(feature) if prints_feature_group_arm(lang) => {
+            let with = render_codec(env, m, imports, lang, forms, options)?;
+            let without = render_codec(
+                env,
+                &m.without_feature(feature),
+                imports,
+                lang,
+                forms,
+                options,
+            )?;
+            rust_merge_feature_builds(&m.name, feature, &with, &without)
+        }
+        _ => render_codec(env, m, imports, lang, forms, options),
+    }
+}
+
+/// The one text of the codec `codec` for the build with the feature
+/// `feature` (`with`) and the build without it (`without`), each Rust text
+/// the codec is in that build (docs/adr/0201): merged as ADR 0057 §9 merges
+/// the variants of a product line, every part the two write alike written
+/// once and every other under `#[cfg(feature = "<feature>")]` or its
+/// negation, and checked as the lifted machine is (ADR 0057 §10): the merged
+/// text, resolved for each build, is the text that build printed. A merge
+/// that fails either is a generator defect, refused by name and never
+/// written.
+fn rust_merge_feature_builds(
+    codec: &str,
+    feature: &str,
+    with: &str,
+    without: &str,
+) -> Result<String, ForgeError> {
+    use crate::feature_selector::Selector;
+    use crate::lift_validation::{first_difference, Lifted, Reference};
+    use crate::variant_dialect::Dialect;
+    use crate::variant_merge::{merge, Unmerged, VariantSet};
+    let defect = |why: String| {
+        ForgeError::from(GenerateError::TemplateRender(format!(
+            "codec '{codec}': the builds with and without the feature '{feature}' \
+             (docs/adr/0201) {why}"
+        )))
+    };
+    let dialect = crate::variant_dialect::rust::Rust;
+    // Variant 0 is the build with the feature, variant 1 the build without.
+    let spell = |set: &VariantSet, within: &VariantSet| {
+        let on = Selector::Feature(feature.to_string());
+        let selector = if set == within {
+            Selector::True
+        } else if set.contains(&0) {
+            on
+        } else {
+            !on
+        };
+        dialect.spell(&selector)
+    };
+    let sources = [
+        (VariantSet::from([0]), with),
+        (VariantSet::from([1]), without),
+    ];
+    let merged = merge(&sources, &dialect, &spell)
+        .map_err(|Unmerged(why)| defect(format!("do not merge: {why}")))?;
+    let lifted = Lifted::parse(&merged, &|name| name == feature)
+        .map_err(|e| defect(format!("merge into a text that does not parse: {e}")))?;
+    for (on, text) in [(true, with), (false, without)] {
+        let reference = Reference::parse(text)
+            .map_err(|e| defect(format!("print a text that does not parse: {e}")))?;
+        let resolved = lifted.resolve(&|name| (name == feature).then_some(on));
+        if let Some(difference) = first_difference(&resolved, &reference) {
+            return Err(defect(format!(
+                "merge into a text that is not the build {} it: {difference}",
+                if on { "with" } else { "without" }
+            )));
+        }
+    }
+    Ok(merged)
+}
+
+/// The text of the codec `m` for `lang` in one build: the model holds the
+/// fields that build compiles ([`render_codec_in_every_build`]).
 // The compile options reach the renderer for the import identity, which a
 // CBOR codec's lines of the documents it reaches are written by
 // (docs/adr/0174, D1); what is printed is chosen by `forms`.
@@ -31127,7 +31249,35 @@ pub(crate) fn prints_chain_admission(lang: crate::generator::Language) -> bool {
 /// a chain's admission ([`prints_chain_admission`]). A backend that does not
 /// is asked of each codec whether it refuses it ([`codec_construct_refusal`]).
 pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
-    prints_identity_dispatch(lang) && prints_chain_admission(lang)
+    prints_identity_dispatch(lang) && prints_chain_admission(lang) && prints_feature_group_arm(lang)
+}
+
+/// Whether the backend of `lang` prints a gated arm whose fields name a build
+/// feature (docs/adr/0201): one that compiles the arm only where the feature
+/// is on and refuses a frame whose gate selects it where it is off. The Rust
+/// printer prints it, under the `#[cfg]` of a Cargo feature; every other
+/// backend refuses such a codec by name until it compiles an arm out of a
+/// build.
+pub(crate) fn prints_feature_group_arm(lang: crate::generator::Language) -> bool {
+    matches!(lang, crate::generator::Language::Rust)
+}
+
+/// [`codec_construct_refusal`] of a field of `m` that names a build feature
+/// (docs/adr/0201), the first in wire order.
+fn own_feature_group_arm_refusal(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+) -> Option<String> {
+    m.fields.iter().find_map(|f| {
+        f.feature.as_deref().map(|feature| {
+            format!(
+                "codec '{}': the field '{}' names the build feature '{feature}', and the \
+                 gated arm it is in, which a build without the feature leaves out, has no \
+                 {lang:?} lowering yet",
+                m.name, f.id
+            )
+        })
+    })
 }
 
 /// The sentence `generate` refuses the codec `m` with on `lang` for a
@@ -31160,6 +31310,11 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| {
             (!prints_chain_admission(lang))
                 .then(|| own_chain_admission_refusal(lang, m))
+                .flatten()
+        })
+        .or_else(|| {
+            (!prints_feature_group_arm(lang))
+                .then(|| own_feature_group_arm_refusal(lang, m))
                 .flatten()
         })
         .or_else(|| imported_construct_refusal(lang, "codec", &m.name, imports))
@@ -32740,7 +32895,7 @@ pub fn generate_kotlin_with_imports(
         ForgeDocument::Condition(m) => {
             render_condition(&env, m, imports, crate::generator::Language::Kotlin)?
         }
-        ForgeDocument::Codec(m) => render_codec(
+        ForgeDocument::Codec(m) => render_codec_in_every_build(
             &env,
             m,
             imports,
@@ -33107,7 +33262,7 @@ pub fn generate_rust_with_imports_and_externs(
         ForgeDocument::Condition(m) => {
             render_condition(&env, m, imports, crate::generator::Language::Rust)?
         }
-        ForgeDocument::Codec(m) => render_codec(
+        ForgeDocument::Codec(m) => render_codec_in_every_build(
             &env,
             m,
             imports,
@@ -38045,7 +38200,7 @@ pub fn generate_go_with_imports(
         ForgeDocument::Condition(m) => {
             render_condition(&env, m, imports, crate::generator::Language::Go)?
         }
-        ForgeDocument::Codec(m) => render_codec(
+        ForgeDocument::Codec(m) => render_codec_in_every_build(
             &env,
             m,
             imports,
@@ -38350,7 +38505,7 @@ pub fn generate_python_with_imports(
         ForgeDocument::Condition(m) => {
             render_condition(&env, m, imports, crate::generator::Language::Python)?
         }
-        ForgeDocument::Codec(m) => render_codec(
+        ForgeDocument::Codec(m) => render_codec_in_every_build(
             &env,
             m,
             imports,
@@ -39728,7 +39883,7 @@ pub fn generate_c11_with_imports_and_externs(
         ForgeDocument::Lookup(m) => {
             render_lookup(&env, m, imports, crate::generator::Language::C11)?
         }
-        ForgeDocument::Codec(m) => render_codec(
+        ForgeDocument::Codec(m) => render_codec_in_every_build(
             &env,
             m,
             imports,

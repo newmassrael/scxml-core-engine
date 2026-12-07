@@ -6186,6 +6186,7 @@ fn parse_cbor_codec(
         encode_may_fail: parse_encode_may_fail(root, doc)?,
         admission_sets: Vec::new(),
         grammar: None,
+        unbuilt: Vec::new(),
     })
 }
 
@@ -6568,6 +6569,7 @@ fn parse_content_line_codec(
         encode_may_fail: parse_encode_may_fail(root, doc)?,
         admission_sets: Vec::new(),
         grammar: None,
+        unbuilt: Vec::new(),
     })
 }
 
@@ -7022,6 +7024,7 @@ fn parse_grammar_codec(
             tokens,
             rules,
         }),
+        unbuilt: Vec::new(),
     })
 }
 
@@ -7522,6 +7525,10 @@ fn parse_codec(
     // step which has the import set.
     let variant = parse_codec_variant(&datamodel, &fields, label)?;
 
+    // docs/adr/0201: the fields that name a build feature are the one arm
+    // a gate holds set, beside an arm every build keeps.
+    validate_codec_group_feature(&fields, variant.as_ref(), label, &datamodel)?;
+
     // RFC §synth-5-B inline test vectors. Parsed against the field list
     // so each `<sce:decoded field="..." value|hex|string="..."/>` row
     // resolves to a typed value matching the field's `SceType`. Trunk
@@ -7546,6 +7553,7 @@ fn parse_codec(
         encode_may_fail: parse_encode_may_fail(root, label.diagnostic_label)?,
         grammar: None,
         admission_sets: parse_admission_sets(root, label.diagnostic_label)?,
+        unbuilt: Vec::new(),
     })
 }
 /// RFC flag inversion — parse the optional codec-level
@@ -9003,6 +9011,220 @@ fn read_build_feature(
     Ok(Some(feature.to_string()))
 }
 
+/// The build feature a field of a gated arm names (`feature="<name>"`,
+/// docs/adr/0201), or `None` when it names none: the attribute and the grammar
+/// of [`read_build_feature`], read on an SCE element (`<sce:field>`,
+/// `<sce:embed>`, `<sce:repeat>`, `<sce:tlv-chain>`, `<sce:flags>`), whose
+/// attributes are unqualified. On a `<data>` field, a W3C element, an
+/// unqualified attribute is no SCE attribute, so none is read there. Which
+/// fields may name one is the codec's rule, judged once the field list is
+/// whole ([`validate_codec_group_feature`]).
+fn read_field_feature(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    id: &str,
+) -> Result<Option<String>, Located<ForgeError>> {
+    if node.tag_name().namespace() != Some(SCE_NAMESPACE) {
+        return Ok(None);
+    }
+    read_build_feature(node, doc_name, format!("codec field '{id}'"))
+}
+
+/// docs/adr/0201: the one shape a codec's build feature takes on its fields.
+/// The fields one gate holds set are an arm a build may leave out, so every
+/// field `feature="<name>"` names:
+///
+/// - is gated by one positive test of a flag the codec reads or is given (a
+///   local carrier's flag or a flag input), the same test for every field
+///   that names the feature, and the codec names one feature;
+/// - stands beside an arm the gate's negation holds, which every build keeps;
+/// - is measured by a field of its own arm, and nothing outside the arm reads
+///   it (as a length, a count, a flags carrier, a chain or a variant's tag).
+///
+/// Every field that test gates names the feature, and the codec's variant
+/// arms name none (docs/adr/0072 is the other place a feature is written).
+/// Each other shape is refused as `codec/group-feature-shape`, naming the
+/// field and the rule it breaks.
+fn validate_codec_group_feature(
+    fields: &[CodecField],
+    variant: Option<&CodecVariant>,
+    label: DocumentLabel<'_>,
+    datamodel: &roxmltree::Node,
+) -> Result<(), Located<ForgeError>> {
+    let Some(named) = fields.iter().find(|f| f.feature.is_some()) else {
+        return Ok(());
+    };
+    let feature = named.feature.clone().unwrap_or_default();
+    let refuse = |field: &CodecField, reason: String| {
+        located(
+            &field_element(datamodel, &field.id),
+            label.diagnostic_label,
+            ValidationError::CodecGroupFeatureShape {
+                codec: label.identifier.to_string(),
+                field: field.id.clone(),
+                feature: feature.clone(),
+                reason,
+            },
+        )
+    };
+    let Some(gate) = named.present_if.as_ref() else {
+        return Err(refuse(
+            named,
+            "the field is not gated by sce:present-if, so it is in every frame and \
+             no build can leave it out"
+                .into(),
+        ));
+    };
+    if gate.negate || gate.or_with.is_some() || matches!(gate.scope, PresentIfScope::Chain) {
+        return Err(refuse(
+            named,
+            "its gate is not one positive test of a flag the codec reads or is \
+             given (a carrier's flag or a flag input): a negated, or-ed or \
+             chain-entry gate names no single arm a build can leave out"
+                .into(),
+        ));
+    }
+    for field in fields {
+        match field.feature.as_deref() {
+            Some(other) if other != feature => {
+                return Err(refuse(
+                    field,
+                    format!(
+                        "the field names the build feature '{other}' too; a codec \
+                         names one build feature, on the one arm its gate holds set"
+                    ),
+                ));
+            }
+            Some(_) if field.present_if.as_ref() != Some(gate) => {
+                return Err(refuse(
+                    field,
+                    format!(
+                        "the field is not gated by the same test as '{}', which names \
+                         the feature too; every field that names it is a field of the \
+                         one arm that test holds set",
+                        named.id
+                    ),
+                ));
+            }
+            None if field.present_if.as_ref() == Some(gate) => {
+                return Err(refuse(
+                    field,
+                    format!(
+                        "the field is gated by the same test as '{}', which names the \
+                         feature, and names none itself; every field of the arm a build \
+                         leaves out names the feature",
+                        named.id
+                    ),
+                ));
+            }
+            _ => {}
+        }
+    }
+    let negation = PresentIfPredicate {
+        negate: true,
+        ..gate.clone()
+    };
+    if !fields
+        .iter()
+        .any(|f| f.present_if.as_ref() == Some(&negation))
+    {
+        return Err(refuse(
+            named,
+            "no field is gated by the negation of its gate, so the gate has no other \
+             arm: a build without the feature keeps the arm the gate holds clear, and \
+             the codec declares none"
+                .into(),
+        ));
+    }
+    if variant.is_some_and(|v| {
+        v.arms.iter().any(|a| a.feature.is_some())
+            || v.default_arm.as_ref().is_some_and(|a| a.feature.is_some())
+    }) {
+        return Err(refuse(
+            named,
+            "the codec's variant arms name build features too; a codec leaves out \
+             a gated arm or variant arms, not both"
+                .into(),
+        ));
+    }
+    let in_arm = |id: &str| {
+        fields
+            .iter()
+            .any(|f| f.id == id && f.feature.as_deref() == Some(feature.as_str()))
+    };
+    // The variant every build holds is chosen by its tag.
+    if let Some(tag) = variant
+        .and_then(|v| v.tag_field.as_deref())
+        .filter(|tag| in_arm(tag))
+    {
+        let field = fields.iter().find(|f| f.id == tag).unwrap_or(named);
+        return Err(refuse(
+            field,
+            "the codec's <sce:variant> is chosen by it, and every build holds the \
+             variant"
+                .into(),
+        ));
+    }
+    for field in fields {
+        let arm_field = field.feature.is_some();
+        // What the field reads of its siblings: the length or count it is
+        // measured by, the carrier of its gate, and the chain a gate looks in.
+        let mut reads: Vec<&str> = Vec::new();
+        if let Some(length) = field.length_field.as_deref() {
+            reads.push(length.split('.').next().unwrap_or(length));
+        }
+        if let BitSize::Repeat {
+            count_ref: CountRef::LengthField(count),
+        } = &field.bit_size
+        {
+            reads.push(count.as_str());
+        }
+        if let Some(length) = field.embed_length_from.as_deref() {
+            reads.push(length);
+        }
+        let mut test = field.present_if.as_ref();
+        while let Some(p) = test {
+            if !matches!(p.scope, PresentIfScope::Input) {
+                reads.push(p.field_id.as_str());
+            }
+            test = p.or_with.as_deref();
+        }
+        for read in reads {
+            if !arm_field && in_arm(read) {
+                return Err(refuse(
+                    field,
+                    format!(
+                        "the field reads '{read}', a field of the arm a build without \
+                         the feature leaves out, and every build holds the field"
+                    ),
+                ));
+            }
+        }
+        if arm_field {
+            continue;
+        }
+        // A field every build holds that measures a field of the arm would
+        // measure nothing in a build without it.
+        let measures_arm = fields.iter().any(|f| {
+            f.feature.is_some()
+                && (f.length_field.as_deref().map(|l| l.split('.').next().unwrap_or(l))
+                    == Some(field.id.as_str())
+                    || matches!(&f.bit_size, BitSize::Repeat { count_ref: CountRef::LengthField(c) } if *c == field.id)
+                    || f.embed_length_from.as_deref() == Some(field.id.as_str()))
+        });
+        if measures_arm {
+            return Err(refuse(
+                field,
+                "the field measures a field of the arm a build without the feature \
+                 leaves out, and every build holds it; gate it into that arm and name \
+                 the feature on it"
+                    .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Whether `name` is in the grammar of [`read_build_feature`]:
 /// `[a-z][a-z0-9-]*`.
 fn is_feature_name(name: &str) -> bool {
@@ -9287,6 +9509,7 @@ pub fn parse_codec_field_from_node(
         None => None,
         Some(raw) => Some(parse_present_if_predicate(&raw, node, doc_name, &id)?),
     };
+    let feature = read_field_feature(node, doc_name, &id)?;
 
     // RFC §synth-5-B B3 DMA alignment primitive — `sce:dma-burst-align="N"`
     // declares this field's encoded-buffer offset is constrained to an
@@ -9378,6 +9601,7 @@ pub fn parse_codec_field_from_node(
         max_depth_limit: None,
         flags: Vec::new(),
         present_if,
+        feature,
         // RFC §synth-5-B B2/B3: `<sce:field>` carriers never hold a body
         // alias — only the dedicated `<sce:repeat>` /
         // `<sce:tlv-chain>` elements set these. Plain fields keep
@@ -10015,6 +10239,7 @@ fn parse_codec_repeat_from_node(
         None => None,
         Some(raw) => Some(parse_present_if_predicate(&raw, node, doc_name, &id)?),
     };
+    let feature = read_field_feature(node, doc_name, &id)?;
 
     Ok(CodecField {
         id,
@@ -10034,6 +10259,7 @@ fn parse_codec_repeat_from_node(
         max_depth_limit: None,
         flags: Vec::new(),
         present_if,
+        feature,
         repeat_body_alias: Some(body_alias),
         max_count,
         tlv_chain_body_alias: None,
@@ -10681,6 +10907,7 @@ fn parse_codec_tlv_chain_from_node(
         None => None,
         Some(raw) => Some(parse_present_if_predicate(&raw, node, doc_name, &id)?),
     };
+    let feature = read_field_feature(node, doc_name, &id)?;
 
     // `entry-id` names the part of an entry that tells its kind, so a later
     // field can be gated on which kinds the chain carried
@@ -10868,6 +11095,7 @@ fn parse_codec_tlv_chain_from_node(
         max_depth_limit,
         flags: Vec::new(),
         present_if,
+        feature,
         repeat_body_alias: None,
         max_count: None,
         tlv_chain_body_alias: Some(body_alias),
@@ -10980,6 +11208,7 @@ fn parse_codec_embed_from_node(
         None => None,
         Some(raw) => Some(parse_present_if_predicate(&raw, node, doc_name, &id)?),
     };
+    let feature = read_field_feature(node, doc_name, &id)?;
 
     // RFC §synth-5-B bounded embed — `sce:length-from="<id>"` bounds the embedded
     // codec's decode-time cursor scope. Cross-field validation
@@ -11004,6 +11233,7 @@ fn parse_codec_embed_from_node(
         max_depth_limit: None,
         flags: Vec::new(),
         present_if,
+        feature,
         repeat_body_alias: None,
         max_count: None,
         tlv_chain_body_alias: None,

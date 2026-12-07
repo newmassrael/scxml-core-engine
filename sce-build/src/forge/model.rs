@@ -3350,6 +3350,13 @@ pub struct CodecField {
     /// predicate is false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub present_if: Option<PresentIfPredicate>,
+    /// The build feature this field is compiled under (docs/adr/0201): the
+    /// `feature="<name>"` of a field of the arm one gate holds set, which
+    /// every field gated into that arm names. A build without the feature has
+    /// no such arm, and its decode refuses a frame whose gate selects it.
+    /// `None` for a field every build holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
     /// RFC §synth-5-B B2 repeat primitive — imported codec alias whose
     /// decode/encode handles each element. `Some(alias)` only when
     /// `bit_size = BitSize::Repeat`. Resolved against `<sce:import>`
@@ -4026,6 +4033,23 @@ pub struct CodecModel {
     /// order it names them. Empty for a document that names none, which keeps its AST.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub admission_sets: Vec<AdmissionSetDecl>,
+    /// The arms of gate groups this build leaves out (docs/adr/0201). It is no
+    /// fact of the document: the parser leaves it empty, and
+    /// [`CodecModel::without_feature`] fills it in the model of the build
+    /// without a feature, whose fields hold none of the arm's.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub unbuilt: Vec<UnbuiltArm>,
+}
+
+/// An arm of a gate group a build leaves out (docs/adr/0201): the gate its
+/// fields are present under, and the build feature they name.
+#[derive(Debug, Clone)]
+pub struct UnbuiltArm {
+    /// The predicate every field of the arm is gated by.
+    pub gate: PresentIfPredicate,
+    /// The build feature every field of the arm names.
+    pub feature: String,
 }
 
 /// How a codec lays its fields on the wire (SCE_FORGE.md §4.6).
@@ -5143,6 +5167,53 @@ impl CodecModel {
     /// classifies the codec as MCU-class.
     pub fn has_tlv_chain_fields(&self) -> bool {
         self.fields.iter().any(|f| f.is_tlv_chain())
+    }
+
+    /// The build feature the fields of a gated arm are compiled under
+    /// (docs/adr/0201): the one the codec's fields name, the parser holding a
+    /// codec to one. `None` where no field names one.
+    pub fn group_feature(&self) -> Option<&str> {
+        self.fields.iter().find_map(|f| f.feature.as_deref())
+    }
+
+    /// The model of the build without `feature` (docs/adr/0201): the fields
+    /// that name it left out, and the gate of their arm recorded as an arm the
+    /// build does not hold ([`Self::unbuilt`]). The group the gate decides
+    /// keeps its other arm, and the decode refuses a frame whose gate selects
+    /// the arm left out.
+    pub fn without_feature(&self, feature: &str) -> CodecModel {
+        let named = |f: &CodecField| f.feature.as_deref() == Some(feature);
+        let mut model = self.clone();
+        for gate in self
+            .fields
+            .iter()
+            .filter(|f| named(f))
+            .filter_map(|f| f.present_if.as_ref())
+        {
+            if !model.unbuilt.iter().any(|arm| arm.gate == *gate) {
+                model.unbuilt.push(UnbuiltArm {
+                    gate: gate.clone(),
+                    feature: feature.to_string(),
+                });
+            }
+        }
+        model.fields.retain(|f| !named(f));
+        model
+    }
+
+    /// Whether a field gated by `gate` is absent only where the value would
+    /// hold an arm this build leaves out ([`Self::unbuilt`]): `gate` is the
+    /// negation of the gate of such an arm, so every value the build holds
+    /// holds the field.
+    pub fn absent_only_unbuilt(&self, gate: &PresentIfPredicate) -> bool {
+        gate.or_with.is_none()
+            && self.unbuilt.iter().any(|arm| {
+                *gate
+                    == PresentIfPredicate {
+                        negate: !arm.gate.negate,
+                        ..arm.gate.clone()
+                    }
+            })
     }
 
     /// Whether the codec has any single-codec embed field (RFC §synth-5-B).

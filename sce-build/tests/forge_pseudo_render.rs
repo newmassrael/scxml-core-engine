@@ -958,9 +958,9 @@ fn each_signal_kind_renders_every_field_it_can_carry() {
 
 /// The codec kind, with every optional field of its widest type set.
 ///
-/// `CodecField` carries eighteen fields, which is why the rendering is
+/// `CodecField` carries nineteen fields, which is why the rendering is
 /// a block rather than a line and why this assertion is written whole:
-/// with eighteen optionals, a `contains` check would pass while most of
+/// with nineteen optionals, a `contains` check would pass while most of
 /// them were missing.
 #[test]
 fn a_codec_renders_every_field_it_can_carry() {
@@ -1044,6 +1044,7 @@ fn a_codec_renders_every_field_it_can_carry() {
                 })),
             })),
         }),
+        feature: Some("wide-arm".to_string()),
         repeat_body_alias: Some("rb".to_string()),
         max_count: Some(9),
         tlv_chain_body_alias: Some("tb".to_string()),
@@ -1127,6 +1128,7 @@ fn a_codec_renders_every_field_it_can_carry() {
         encode_may_fail: false,
         admission_sets: Vec::new(),
         grammar: None,
+        unbuilt: Vec::new(),
     };
 
     let expected = "\
@@ -1147,6 +1149,7 @@ terminate entry-flag more
     embed-length-from len
     dma-align 16
     present-if not input:hdr.ext or local:hdr.alt or not chain:ext has 0x2
+    feature wide-arm
     flag more bit 7 width 1 value 0x1
   variant tag-field hdr tag-flag mid peek-byte pk
     peek-flag k bit 0 width 2
@@ -1348,6 +1351,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         max_depth_limit: None,
         flags: Vec::new(),
         present_if: None,
+        feature: None,
         repeat_body_alias: None,
         max_count: None,
         tlv_chain_body_alias: Some("entry".to_string()),
@@ -1379,6 +1383,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
             line: None,
         }],
         grammar: None,
+        unbuilt: Vec::new(),
     };
     assert_eq!(
         render(&ForgeDocument::Codec(m)).unwrap(),

@@ -658,9 +658,18 @@ pub fn presented(roles: &CodecRoles, field: &CodecField) -> bool {
 /// there: a length or a count of content that is gated has nothing to be
 /// derived from when the gate is off, and the wire still holds a number, which
 /// the source states (docs/adr/0058 §1, "a length or count of gated content").
+///
+/// Content absent only where the value would hold an arm the build leaves out
+/// (docs/adr/0201) is there in every value the build holds, so its length is
+/// derived from it as an ungated field's is.
 pub fn stated_when_absent(m: &CodecModel, roles: &CodecRoles, id: &ElementId) -> bool {
     let measured = measured(m, roles, id);
-    !measured.is_empty() && measured.iter().all(|f| f.present_if.is_some())
+    !measured.is_empty()
+        && measured.iter().all(|f| {
+            f.present_if
+                .as_ref()
+                .is_some_and(|gate| !m.absent_only_unbuilt(gate))
+        })
 }
 
 /// Whether a source states `field` while its content is absent

@@ -5688,3 +5688,26 @@ Landing: the commit that adds this section. No byte any codec writes or reads ch
   `codec::measure` now asks. A consumer's own impl of `SourceWrite` compiles unchanged, and may answer `size` itself.
 - **The runtime gains `codec::vle_width(value, bits)`**, the width of a VLE out of line, which a generated `size_of`
   calls.
+
+## A gated arm's fields may name a build feature: `feature` on a field (ADR 0201)
+
+Landing: the commit that adds this section. No byte a codec without the attribute writes or reads changes, and its
+generated Rust is as it was.
+
+- **A Rust crate that compiles a codec whose fields name a feature declares the feature**, on by default as ADR 0072
+  asks of an arm's: `[features] default = ["shm"]` and `shm = []` in its `Cargo.toml`. The generated code tests it
+  with `#[cfg(feature = "shm")]` and `#[cfg(not(feature = "shm"))]`; a crate that does not declare it gets the
+  `unexpected_cfgs` warning, an error under `-D warnings`, and compiles the arm out.
+- **A crate whose codecs are compiled by a crate other than the one that declares the feature** forwards it:
+  `shm = ["codecs/shm"]`. A `check-cfg` entry (`[lints.rust] unexpected_cfgs = { level = "warn", check-cfg =
+  ['cfg(feature, values("shm"))'] }`) silences the warning but declares no feature, so the arm stays out; declare
+  the feature instead.
+- **In a build without the feature**, the group's enum has the one arm every build keeps, under the name it has in
+  every build; `input_<flag>` of the gate answers `false`; and a decode handed the gate set returns
+  `CodecError::VariantArmNotBuilt`. A `match` on the group with an arm for each variant puts
+  `#[cfg(feature = "shm")]` on the arm of the variant left out.
+- **The Rust generator refuses a malformed merge by name** (`generate` fails with a message naming the codec and the
+  feature); it is a generator defect, to report, never to work around.
+- **Every other backend refuses such a codec by name** (`... names the build feature '<name>' ... has no <Language>
+  lowering yet`). A consumer that also generates C, C++, Go, Kotlin, Python or Swift from the same document keeps a
+  copy of the document without the attribute for those backends until each follows.

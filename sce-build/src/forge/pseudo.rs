@@ -292,6 +292,7 @@
 //!         (one per identity, after admit)
 //!       embed-length-from <f> / dma-align <n> / quantity <s> <o> <u>
 //!       present-if [not] (local|input):<field>.<flag> [or ...]
+//!       feature <name>
 //!       flag <name> bit <n> width <n> [value <v>]
 //!     variant [tag-field <f>] [tag-flag <f>] [peek-byte <id>]
 //!       peek-flag <name> bit <n> width <n> [value <v>]
@@ -5165,6 +5166,9 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
         }
         if let Some(p) = &f.present_if {
             out.line(&format!("present-if {}", present_if_words(p)));
+        }
+        if let Some(feature) = &f.feature {
+            out.line(&format!("feature {}", text(feature)));
         }
         for fl in &f.flags {
             render_flag_def("flag", fl, out);

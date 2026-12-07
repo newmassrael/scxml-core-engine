@@ -617,6 +617,7 @@ mod tests {
                 encode_may_fail: false,
                 admission_sets: Vec::new(),
                 grammar: None,
+                unbuilt: Vec::new(),
             }),
             ForgeDocument::Validator(ValidatorModel {
                 name: "v".into(),

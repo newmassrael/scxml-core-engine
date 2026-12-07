@@ -376,6 +376,7 @@
         "codec/chain-known-id-outside-identity",
         "codec/variant-no-default-arm",
         "codec/variant-feature-on-required-arm",
+        "codec/group-feature-shape",
         "codec/variant-default-overlay-arm-not-declared",
         "codec/variant-dispatch-flag-not-resolved",
         "codec/variant-dispatch-bit-width-mismatch",

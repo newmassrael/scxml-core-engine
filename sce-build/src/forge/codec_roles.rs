@@ -279,6 +279,12 @@ pub struct GateGroup {
     /// one count (docs/adr/0065 §6 R5): the first is in every arm, and an arm
     /// that holds the second holds both as one value of one count.
     pub aligned: Option<(String, String)>,
+    /// The values of the gates that select an arm this build leaves out
+    /// (docs/adr/0201): the arm whose fields name a build feature, in the
+    /// build without it. A type of the group still lists it as a choice the
+    /// value may not make, and the decode refuses a frame whose gates hold
+    /// these values. Empty in every other build.
+    pub unbuilt: Vec<Vec<bool>>,
 }
 
 /// One arm of a [`GateGroup`].
@@ -293,8 +299,10 @@ pub struct GroupArm {
 
 impl GateGroup {
     /// Whether the group has more than one arm, so that a value says which.
+    /// An arm this build leaves out ([`GateGroup::unbuilt`]) is one: the
+    /// group is the same choice in every build, with fewer arms built.
     pub fn is_sum(&self) -> bool {
-        self.arms.len() > 1
+        self.arms.len() + self.unbuilt.len() > 1
     }
 
     /// The list `field` shares its count with in `arm`, when `field` is the
@@ -394,6 +402,7 @@ impl GateGroup {
             arms,
             absent,
             aligned: None,
+            unbuilt: Vec::new(),
         }
     }
 }
@@ -963,6 +972,9 @@ impl CodecRoles {
                 .collect();
             if let Some(absent) = &group.absent {
                 arms.push(format!("{} (none)", value(absent)));
+            }
+            for unbuilt in &group.unbuilt {
+                arms.push(format!("{} (not built)", value(unbuilt)));
             }
             if let Some((first, second)) = &group.aligned {
                 arms.push(format!("one count ({first}, {second})"));
@@ -1582,16 +1594,41 @@ fn gate_groups(
             aligned.push((index, first, second));
         }
     }
+    // The value of a gate that selects an arm this build leaves out
+    // (docs/adr/0201). The gate keeps its group however few elements the arm
+    // the build holds has: the value still says which arm it holds, and the
+    // decode refuses the one left out.
+    let unbuilt_value = |gate: &GateVar| {
+        model.unbuilt.iter().find_map(|arm| {
+            (gate_var(model, &arm.gate, held).as_ref() == Some(gate)).then_some(!arm.gate.negate)
+        })
+    };
     let mut groups: Vec<GateGroup> = sides
         .into_iter()
         .enumerate()
-        .filter(|(_, (_, set, clear))| set.len() + clear.len() >= 2)
-        .map(|(index, (gate, set, clear))| GateGroup {
-            aligned: aligned
-                .iter()
-                .find(|(side, _, _)| *side == index)
-                .map(|(_, first, second)| (first.clone(), second.clone())),
-            ..GateGroup::of_one(gate, set, clear)
+        .filter(|(_, (gate, set, clear))| {
+            set.len() + clear.len() >= 2 || unbuilt_value(gate).is_some()
+        })
+        .map(|(index, (gate, set, clear))| {
+            let unbuilt = unbuilt_value(&gate);
+            let group = GateGroup {
+                aligned: aligned
+                    .iter()
+                    .find(|(side, _, _)| *side == index)
+                    .map(|(_, first, second)| (first.clone(), second.clone())),
+                ..GateGroup::of_one(gate, set, clear)
+            };
+            match unbuilt {
+                // The value holds the arm the build keeps wherever it holds
+                // none of the arm left out, so it holds one in every frame
+                // the decode takes.
+                Some(value) => GateGroup {
+                    absent: None,
+                    unbuilt: vec![vec![value]],
+                    ..group
+                },
+                None => group,
+            }
         })
         .collect();
     groups.extend(members);
@@ -1823,6 +1860,7 @@ fn membership_groups(
             arms,
             absent: None,
             aligned: None,
+            unbuilt: Vec::new(),
         });
     }
     groups
@@ -1934,6 +1972,7 @@ fn disjunction_groups(
                 arms,
                 absent: Some(clauses.iter().map(|(_, negate)| *negate).collect()),
                 aligned: None,
+                unbuilt: Vec::new(),
             }
         })
         .collect()
