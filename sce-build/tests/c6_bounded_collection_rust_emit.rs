@@ -2,9 +2,9 @@
 //!
 //! Per SCE Protocol-Synthesis RFC §synth-5-L, this suite covers
 //! the Rust backend emit for `<scxml sce:kind="bounded-
-//! collection">`. The template emits a slot table over
-//! `Vec<Option<T>>` (std) / `heapless::Vec<Option<T>, N>` (no_std),
-//! a `[u64; CAPACITY]` generation array, a `[u32; (CAPACITY+31)/32]`
+//! collection">`. The template emits a slot table over the runtime's
+//! `slots::Slots<T, N>` (on the heap where the runtime has `alloc`, in the
+//! value where it has not), a `[u64; CAPACITY]` generation array, a `[u32; (CAPACITY+31)/32]`
 //! occupancy bitmap, and the operations contract from §synth-5-L
 //! (`insert` / `remove` / `get` / `find_by_index` /
 //! `iter` / `len` / `capacity`). Handle is SCE's one generational
@@ -175,32 +175,24 @@ fn happy_compile_const_no_index_by() {
         "no <sce:index-by> means no `pub fn find_by_index` method emit"
     );
 
-    // cfg-conditional backing storage (§synth-5-L), keyed on the
-    // consuming crate's ADDITIVE `std` feature (docs/adr/0053): the heap
-    // backing is what `std` adds, and the heapless one is its absence. A
-    // `no_std` feature that removed the heap is the shape a unified Cargo
-    // build cannot hold, so its spelling must not come back.
+    // The backing storage is the runtime's `Slots` (docs/adr/0053, amendment
+    // of 2026-12-07): the runtime chooses the heap or the value by its own
+    // `alloc`, where it is built, so the unit reads no feature of the crate
+    // that includes it. A `std` or `no_std` feature of that crate is what
+    // every consumer once had to declare, so no spelling of one may return.
     assert!(code.contains(
-        "#[cfg(feature = \"std\")]\ntype LocalSubTableBacking = ::std::vec::Vec<Option<SubscriptionEntry>>;"
-    ));
-    assert!(code.contains(
-        "#[cfg(not(feature = \"std\"))]\ntype LocalSubTableBacking = ::sce_forge_runtime::heapless::Vec"
+        "type LocalSubTableBacking = ::sce_forge_runtime::slots::Slots<SubscriptionEntry, CAPACITY>;"
     ));
     assert!(
-        !code.contains("feature = \"no_std\""),
-        "the emitted collection must not read a subtracting `no_std` feature"
+        !code.contains("feature = \""),
+        "the emitted collection must not read a feature of the crate that includes it"
     );
-    assert!(code.contains("::std::vec::Vec<Option<SubscriptionEntry>>"));
-    // Reached through the runtime's re-export, not as `::heapless`. This
-    // alias is private and no public signature exposes a heapless type, so
-    // naming the crate directly would oblige every consumer to declare a
-    // dependency for code they never wrote. Asserted in the full form
-    // because the bare `::heapless::Vec<…>` spelling is a substring of the
-    // re-exported one — a check for the short form passes either way and
-    // would not notice the regression.
-    assert!(
-        code.contains("::sce_forge_runtime::heapless::Vec<Option<SubscriptionEntry>, CAPACITY>")
-    );
+    // Reached through the runtime, never as `::heapless` or `::std`: the
+    // alias is private and no public signature exposes the storage, so
+    // naming either directly would oblige every consumer to declare a
+    // dependency, or a standard library, for code they never wrote.
+    assert!(!code.contains("::heapless::"));
+    assert!(!code.contains("::std::vec::Vec"));
 
     // Generation array + occupancy bitmap.
     assert!(code.contains("generation: [u64; CAPACITY]"));
@@ -1035,9 +1027,6 @@ fn a_retired_slot_is_never_taken_again_on_a_real_compiler() {
              [lib]\n\
              path = \"src/lib.rs\"\n\
              \n\
-             [features]\n\
-             std = []\n\
-             \n\
              [dependencies]\n\
              sce-forge-runtime = {{ path = {runtime:?} }}\n\
              \n\
@@ -1380,18 +1369,16 @@ fn composite_element_bounded_collection_builds_without_an_allocator() {
              [lib]\n\
              path = \"src/lib.rs\"\n\
              \n\
-             # The emitted collection's storage feature, declared and left\n\
-             # off: it only adds the heap, and a bare-metal crate asks for\n\
-             # none (docs/adr/0053), which is the build this probe is.\n\
-             [features]\n\
-             std = []\n\
+             # No feature: the emitted collection names none of this\n\
+             # crate's, and the runtime, left without `alloc`, holds its\n\
+             # slots in the value (docs/adr/0053, amendment of 2026-12-07).\n\
              \n\
-             # One entry, deliberately. The emitted collection stores its\n\
-             # slots in a heapless vector, and this crate declaring heapless\n\
-             # too is what kept the template free to name `::heapless`\n\
-             # directly — a dependency no consumer manifest was ever told\n\
-             # about. With the backing reached through the runtime's\n\
-             # re-export, a second line here would restore that blind spot.\n\
+             # One entry, deliberately. The emitted collection holds its\n\
+             # slots in the runtime's `Slots`, and a crate that declared\n\
+             # heapless too is what once kept the template free to name\n\
+             # `::heapless` directly — a dependency no consumer manifest was\n\
+             # ever told about. A second line here would restore that blind\n\
+             # spot.\n\
              [dependencies]\n\
              sce-forge-runtime = {{ path = {runtime:?} }}\n\
              \n\
@@ -1423,6 +1410,6 @@ fn composite_element_bounded_collection_builds_without_an_allocator() {
 
 // The probe crate used to re-derive the workspace's pinned `heapless`
 // version so its own dependency line could not drift onto a different one.
-// It no longer has that line: the emitted backing reaches heapless through
-// `sce_forge_runtime::heapless`, so the single pin the runtime carries is
+// It no longer has that line: the emitted backing is the runtime's
+// `slots::Slots`, so the single pin the runtime carries is
 // the only one in play and there is nothing left to keep in step.

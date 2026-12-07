@@ -1,7 +1,8 @@
 # ADR 0053 — The Rust runtime's features only add, and a bare-metal crate asks for none
 
 - Status: Accepted (2026-10-21) and implemented; amended 2026-10-21, when the owner answered the
-  three questions it left open, and 2026-11-25, when the `log` facade became a feature (see the
+  three questions it left open, 2026-11-25, when the `log` facade became a feature, and
+  2026-12-07, when generated Rust stopped naming a feature of the crate that includes it (see the
   amendments at the end)
 - Date: 2026-10-21
 - Scope: the `[features]` of `sce-rust-runtime` (`backends/rust/runtime/Cargo.toml`), the `cfg`
@@ -351,3 +352,51 @@ application crate reads `sce_rust_runtime::log` in the host build of the union a
 bare-metal crate calls `sce_log_debug!` in both its builds, the thumb one without the facade. The
 footprint probe's bare-metal images no longer link the facade, so their figures may move; the
 `nostd-mcu` gate weighs them on its next run.
+
+## Amendment, 2026-12-07: generated Rust names no feature of the crate that includes it
+
+A consumer that includes a generated codec and declares no `alloc` feature of its own builds with
+warnings, and with `-D warnings` does not build: the unit wrote `#[cfg(feature = "alloc")]` on its
+`extern crate alloc`, its `VecSink` import and its `encode_to_vec`, and a `cfg` in an included
+unit is read against the features of the crate it is compiled in (`unexpected_cfgs`). Section 3
+of the 2026-10-21 amendment took the same shape for a bounded collection, keyed on the consumer's
+`std`. Each asked the consumer to declare a feature for code it never wrote, and the answer it gave
+was its own, not the runtime's, which is the one that has the heap or not.
+
+The rule, over every Rust unit the generator prints: **a generated unit names no feature of the
+crate that includes it.** What exists only with a runtime's feature is declared through the
+runtime, which reads its own feature where it is built. Cargo turns a feature on for the runtime
+once any crate of a build asks for it, so a build holds one answer, and the unit exists exactly
+where the runtime that provides its items does.
+
+- **`sce_forge_runtime::with_alloc!`** takes items, or the items of an `impl` block, and gives them
+  back where `sce-forge-runtime` is built with `alloc` and nothing where it is not. It is defined
+  twice, once under each answer of the runtime's own `cfg`, which is the shape the 2026-11-25
+  amendment gave `__sce_log!`. A codec declares its `Vec` and `VecSink` imports and each
+  `encode_to_vec` (of the value, its owned form and its view) inside it.
+- **`sce_forge_runtime::__private::Vec`** is the vector such a unit names, re-exported with
+  `alloc`, so the unit writes no `extern crate alloc`.
+- **`sce_forge_runtime::slots::Slots<T, N>`** holds a bounded collection's `N` slots, on the heap
+  with the runtime's `alloc` and in the value without it. It replaces section 3 of the 2026-10-21
+  amendment: the collection reads no `std` of its consumer, and a consumer that declared
+  `std = []` for it may delete it. A collection reads and writes its slots by their index through
+  the slice they deref to, as it did through either vector.
+- **The features that existed only for generated code are gone.** `sce-rust-mesh` had `alloc`,
+  on by default and refused off, because its generated envelope codec read it; it now asks for
+  `alloc` of the runtime crates it depends on, and `sce-rust-browser-node` no longer names it.
+  The probe `nostd-codec-frame`, the scratch crates of `check_noalloc_codec.sh` and
+  `check_clippy_codec.sh` and the conformance harness of `forge_conformance` declared `alloc` or
+  `std` only so the goldens' `cfg` was a known one; they declare nothing, and the clippy crate
+  asks for the runtime's `alloc` on its dependency instead.
+
+Two things a unit prints keep a feature, and neither is the runtime's to answer. A feature a
+document declares for a variant arm (docs/adr/0072) or a feature model (docs/adr/0057) is the
+author's, spelled for the crate they build; the generator prints it because the document names it.
+The predicate a deployment's `--gate <codec>=<cfg>` gives a codec is written by its author too.
+
+What holds it: `sce-build/tests/a_generated_rust_unit_names_no_feature_of_its_crate.rs` prints
+every document of `tests/forge/resources` (a codec's view besides), a bounded collection with its
+element and a statechart, and finds no `cfg` predicate of any printed file that names a feature;
+`backends/rust/forge-runtime`'s own tests hold `with_alloc!` to the runtime's `alloc` and `Slots` to
+`N` slots, each empty when made. Every committed Rust tree that holds a codec or a bounded
+collection is regenerated.

@@ -8,8 +8,9 @@
 # `--no-default-features`, proving the borrowed zero-copy path is reachable on
 # a heap-free MCU target. Scalar codecs carry `&'a [u8]` / `&'a str` views and
 # list-bearing ones use `BoundedList<T, N, Inline>`, so every `Vec` / `String` /
-# `encode_to_vec` site has to stay behind `#[cfg(feature = "alloc")]` for this
-# to hold.
+# `encode_to_vec` site has to stay inside the runtime's `with_alloc!`, which
+# gives nothing where the runtime is built without `alloc`, for this to hold
+# (docs/adr/0053, amendment of 2026-12-07).
 #
 # Same reason it needed a local mirror as its sibling: the codec goldens are
 # not workspace members, so no other gate compiles them at all. The round that
@@ -19,4 +20,4 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 ./scripts/check_noalloc_codec.sh \
-    || sce_gate_fail "generated codecs no longer compile without alloc — an alloc-only item escaped its cfg gate"
+    || sce_gate_fail "generated codecs no longer compile without alloc — an alloc-only item escaped with_alloc!"

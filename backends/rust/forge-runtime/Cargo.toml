@@ -52,8 +52,9 @@ std = []
 critical-section = ["dep:critical-section"]
 
 [dependencies]
-# Fixed-capacity storage, `#![no_std]` and heap-free: the backing of a
-# generated bounded collection and the text a content line is read into.
+# Fixed-capacity storage, `#![no_std]` and heap-free: the slots of a
+# generated bounded collection where this crate is built without `alloc`
+# (`slots::Slots`) and the text a content line is read into.
 # Re-exported (`pub use heapless;`) so generated output references
 # `sce_forge_runtime::heapless` and consumers keep a single dependency edge
 # with one pinned heapless version. A codec's repeat or tlv-chain list is never

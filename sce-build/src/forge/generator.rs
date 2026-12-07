@@ -17491,7 +17491,8 @@ fn render_codec(
                 // owned-mirror type + the `into_owned(self)` deep-copy expr.
                 // Only consumed by the codec.rs template's `{Codec}Owned`
                 // block, which itself emits solely for borrowed codecs
-                // (`emit_owned`) under `#[cfg(feature = "alloc")]`.
+                // (`emit_owned`) and carries no allocator gate: its storage
+                // profile is a type parameter.
                 if matches!(lang, crate::generator::Language::Rust) {
                     let (rs_owned_type, rs_into_owned_expr) =
                         rust_owned_field_keys(f, m, &roles, imports, &l, false, None)?;
@@ -36176,7 +36177,7 @@ fn render_bounded_collection_rust(
         index_by_field => m.index_by.clone().unwrap_or_default(),
         index_by_rust_type => inputs.index_type,
         index_imports => inputs.index_imports,
-        runtime_dep => "sce_forge_runtime (its portable::SlotIndex, and heapless without std)",
+        runtime_dep => "sce_forge_runtime (its portable::SlotIndex and slots::Slots)",
         overflow_error_derives_attr => crate::rust_derive_policy::RustDeriveCategory::BoundedCollectionOverflowError.derives_attr(),
     };
     tmpl.render(ctx).map_err(|e| {
