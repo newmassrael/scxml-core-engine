@@ -2421,7 +2421,9 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 
 /// An exploration document (docs/adr/0115, D15): the machine it explores, the
 /// features it is built with where it names them, the most events that come
-/// from outside where it names them, and one line per event that may come.
+/// from outside where it names them, one line per event that may come with a
+/// line under it per value its data may be, and the values each `<data>` the
+/// deployment supplies or the host samples may hold.
 fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -2444,8 +2446,28 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
         out.nested(|out| {
             for event in &m.outside {
                 out.line(&format!("event {}", text(event)));
+                if let Some(data) = m.payloads.iter().find(|data| data.name == *event) {
+                    out.nested(|out| {
+                        for value in &data.values {
+                            out.line(&format!("value {}", text(value)));
+                        }
+                    });
+                }
             }
         });
+        for (word, data) in m
+            .deployed
+            .iter()
+            .map(|data| ("deployed", data))
+            .chain(m.sampled.iter().map(|data| ("sampled", data)))
+        {
+            out.line(&format!("{word} {}", text(&data.name)));
+            out.nested(|out| {
+                for value in &data.values {
+                    out.line(&format!("value {}", text(value)));
+                }
+            });
+        }
     });
     out.nodes
 }

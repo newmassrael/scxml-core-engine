@@ -1084,6 +1084,11 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "at most one <sce:outside most>, holding one <sce:event name> per event that may \
                  come; with none, no event comes. most is left out exactly where the properties \
                  assume <sce:arrival when=\"settled\"/>",
+                "an event that carries data names the values it may carry, one <sce:value> each, \
+                 a JSON value (a byte string written {\"hex\": \"...\"}); a <data> the deployment \
+                 supplies names its values in one <sce:deployed data>, chosen once as the session \
+                 starts, and an input of the host's in one <sce:sampled data>, chosen as each turn \
+                 opens",
                 "a declaration: it emits nothing, and a build never reads it",
             ],
             example: Example::Document(include_str!("../../kind-examples/exploration.scxml")),
