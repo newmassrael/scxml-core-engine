@@ -57,6 +57,18 @@
 //! Apalache's launcher warns, so the solver is left the rest: given that heap,
 //! the W3CTest388 run on a hosted runner of 16 GB ended on a signal
 //! (docs/adr/0156, D17).
+//!
+//! A transition a step cannot take is left out of a symbolic run
+//! ([`apalache::Disabled::Discarded`]), as Apalache leaves it out unless told
+//! otherwise. Apalache checks every invariant of a step on each transition's
+//! successor apart: kept, a transition that cannot be taken is asked every
+//! invariant at every step, each query proving again that no execution takes
+//! it, and is joined into the state every later step starts from. A run TLC
+//! searched reaches few states at each depth (W3CTest388's 17 over a depth of
+//! 9), so at each step most of the module's transitions cannot be taken: left
+//! out, each costs one query of whether it can, and the formula of every later
+//! step holds only the transitions taken. Leaving out what cannot be taken
+//! leaves every execution, so the run checks the same states.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -381,7 +393,8 @@ pub fn check_run(
 /// The run of Apalache that asks `asked`, by `tools`, for `length` steps from
 /// the module's start by its step, the modules in `formal`: given the
 /// `memory` the judge was given split so that the solver holds the larger
-/// part ([`tlc::Memory::solver_first`]).
+/// part ([`tlc::Memory::solver_first`]), and leaving out a transition a step
+/// cannot take ([`apalache::Disabled::Discarded`]).
 fn apalache_run<'a>(
     tools: apalache::Tools<'a>,
     memory: tlc::Memory,
@@ -400,7 +413,7 @@ fn apalache_run<'a>(
         next: "Next",
         invariants: &asked.invariants,
         length,
-        disabled: apalache::Disabled::Kept,
+        disabled: apalache::Disabled::Discarded,
     }
 }
 
@@ -638,12 +651,13 @@ mod tests {
     }
 
     /// A symbolic run is asked from the module's start by its step, for its
-    /// length, and gives the solver the larger part of the memory the judge
-    /// was given. Turns red if the heap is the judge's split for TLC, the
-    /// total moves, or the run asks another module, start, step, length or
-    /// invariant than it was asked.
+    /// length, gives the solver the larger part of the memory the judge was
+    /// given, and leaves out a transition a step cannot take. Turns red if
+    /// the heap is the judge's split for TLC, the total moves, a transition
+    /// that cannot be taken is kept, or the run asks another module, start,
+    /// step, length or invariant than it was asked.
     #[test]
-    fn a_symbolic_run_leaves_the_solver_the_larger_part_of_its_memory() {
+    fn a_symbolic_run_gives_the_solver_its_memory_and_no_step_it_cannot_take() {
         let asked = Asked {
             module: "MFlat".to_string(),
             extra: Vec::new(),
@@ -668,6 +682,7 @@ mod tests {
         );
         assert_eq!(run.constants, "CONSTANTS\nPart = TRUE\n");
         assert_eq!(run.invariants, ["Safe"]);
+        assert_eq!(run.disabled, apalache::Disabled::Discarded);
     }
 
     /// Turns red if Apalache's finding a violation, or not judging, passes as

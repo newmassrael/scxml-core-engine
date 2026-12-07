@@ -135,20 +135,32 @@ pub struct Run<'a> {
 
 /// What a run does with a transition of a step that cannot be taken from the
 /// state the step is taken from (`--discard-disabled`).
+///
+/// Apalache checks the invariants of a step on the successor of each
+/// transition apart, before it joins the transitions into the state the next
+/// step starts from (its invariant mode `before`): every invariant is asked
+/// of every transition it keeps, at every step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Disabled {
     /// Every transition of every step stays in the one formula, and the
     /// solver chooses among them where a state is asked about
-    /// (`--discard-disabled=false`): a search for states the run is not
-    /// given asks no query of its own for each transition.
+    /// (`--discard-disabled=false`): no transition is asked alone whether it
+    /// can be taken, and one that cannot is asked every invariant and joined
+    /// into the next state as one that can. A check of one step from every
+    /// value of a type (`super::inductive`, `super::houdini`), where every
+    /// transition may be taken, keeps them so.
     Kept,
     /// Each transition of a step is asked first whether it can be taken, and
-    /// one that cannot is left out (`--discard-disabled=true`). Where every
-    /// state is given, as a witness gives it, each such query is the step
-    /// relation at two known states, and a state is asked about in a formula
-    /// that holds the transitions taken alone; kept, the transitions of every
-    /// step are chosen together in the last query, whose cost grows with the
-    /// number of them to the power of the steps.
+    /// one that cannot is left out (`--discard-disabled=true`): it is asked
+    /// no invariant and is not joined into the next state. Where every state
+    /// is given, as a witness gives it, each such query is the step relation
+    /// at two known states, and a state is asked about in a formula that
+    /// holds the transitions taken alone; kept, the transitions of every step
+    /// are chosen together in the last query, whose cost grows with the
+    /// number of them to the power of the steps. A search from the initial
+    /// states of a run TLC searched (`super::symbolic`) reaches few states at
+    /// each step, from which most transitions cannot be taken, and leaves
+    /// them out so.
     Discarded,
 }
 
