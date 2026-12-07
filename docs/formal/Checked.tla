@@ -1,7 +1,8 @@
 ------------------------------ MODULE Checked ------------------------------
 (***************************************************************************)
 (* The integer operations of SCE_FORGE.md sections 3.4.1 and 3.4.2 as      *)
-(* every lane computes them (docs/adr/0156, D17), and the store of a text, *)
+(* every lane computes them (docs/adr/0156, D17), the store of a text and  *)
+(* of a byte string, a byte read at an index and an append to a buffer,    *)
 (* each answering Ok with its value, Fail with the failure every lane      *)
 (* names (overflow, divide-by-zero, out-of-range, capacity-exceeded,       *)
 (* precondition), or Beyond.                                               *)
@@ -134,6 +135,22 @@ Store(w, v) == Held(w, v)
 \* UTF-8 bytes, else the store fails capacity-exceeded.
 \* @type: (Int, Seq(Int)) => Ok(Seq(Int)) | Fail(Str) | Beyond(UNIT);
 StoreText(n, t) == IF TextSize(t) <= n THEN Ok(t) ELSE Fail(CapacityExceeded)
+
+\* A byte string stored where bytes[n] is declared (docs/SCE_ACCEPTED_SUBSET.md
+\* section 2.15, "A byte string"): it must fit the bound, else the store fails
+\* capacity-exceeded.
+\* @type: (Int, Seq(Int)) => Ok(Seq(Int)) | Fail(Str) | Beyond(UNIT);
+StoreBytes(n, b) == IF Len(b) <= n THEN Ok(b) ELSE Fail(CapacityExceeded)
+
+\* The byte of the byte string b at the index i, counted from 0, as every lane
+\* reads b[i]: out-of-range at an index outside it.
+\* @type: (Seq(Int), Int) => Ok(Int) | Fail(Str) | Beyond(UNIT);
+ByteAt(b, i) == IF 0 <= i /\ i < Len(b) THEN Ok(b[i + 1]) ELSE Fail(OutOfRange)
+
+\* The bytes t appended to the buffer b, which holds at most n
+\* (SCE_FORGE.md section 4.12): capacity-exceeded where they would pass it.
+\* @type: (Int, Seq(Int), Seq(Int)) => Ok(Seq(Int)) | Fail(Str) | Beyond(UNIT);
+Appended(n, b, t) == IF Len(b) + Len(t) <= n THEN Ok(b \o t) ELSE Fail(CapacityExceeded)
 
 \* a + b. Without AdditionChecked the addition wraps, as a lane that did not
 \* check it would.

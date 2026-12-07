@@ -1239,6 +1239,7 @@ fn typed_refusals(typed: &[(String, Held)]) -> Vec<String> {
             Held::Union { .. } => Some(unheld_composite(data, "a union")),
             Held::Optional(_) => Some(unheld_composite(data, "an optional value")),
             Held::Text { .. } => Some(unheld_composite(data, "a text")),
+            Held::Bytes { .. } => Some(unheld_composite(data, "a byte string")),
             Held::Integer(_) | Held::Boolean | Held::Enum { .. } => None,
         })
         .collect();

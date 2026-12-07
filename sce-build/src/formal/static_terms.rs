@@ -10,8 +10,9 @@
 //! a value of an enum is its variant's name, and a text its code points, held
 //! within its bound in UTF-8 bytes; a record is a record of its schema's
 //! fields, a union the variant of its case, and an optional value `Absent` or
-//! `Present` of its value. Each kind has one predicate and one type in
-//! Apalache's type system (Snowcat).
+//! `Present` of its value; a byte string is the sequence of its bytes, held
+//! within its bound. Each kind has one predicate and one type in Apalache's
+//! type system (Snowcat).
 //!
 //! An expression is the tree the data model's judge reads
 //! ([`crate::forge::expr::judged`]), typed against the scope every lane reads
@@ -65,7 +66,7 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
         TypeOf::Decimal(_) => Err(Unheld::Decimal),
         TypeOf::Inductive { .. } => Err(Unheld::Inductive),
         TypeOf::Text { max } => held_text(max.stated()),
-        TypeOf::Bytes { .. } => Err(Unheld::Kind(BYTES)),
+        TypeOf::Bytes { max } => held_bytes(max.stated()),
         // docs/adr/0055: absent, or present with a value of the element,
         // which is never itself optional.
         TypeOf::Optional { elem } => held(elem, scope).map(|elem| Held::Optional(Box::new(elem))),
@@ -103,7 +104,22 @@ fn held_text(max: Option<&Bound>) -> Result<Held, Unheld> {
 }
 
 const UNBOUNDED_TEXT: &str = "a text of no stated bound, which no place of the model holds";
-const BYTES: &str = "a byte string, whose form (docs/adr/0156, D17) no translation writes yet";
+
+/// A byte string of the bound `max` states (docs/adr/0156, D17): its bytes,
+/// at most `max` of them. One of no stated bound, or of a generic document's
+/// bound parameter, has no bound the model holds it within, as a text has
+/// none.
+fn held_bytes(max: Option<&Bound>) -> Result<Held, Unheld> {
+    match max {
+        Some(bound) if bound.expr.is_none() => Ok(Held::Bytes { bound: bound.max }),
+        Some(_) => Err(Unheld::Kind(
+            "a byte string of a bound parameter, which a generic document's instance fixes",
+        )),
+        None => Err(Unheld::Kind(UNBOUNDED_BYTES)),
+    }
+}
+
+const UNBOUNDED_BYTES: &str = "a byte string of no stated bound, which no place of the model holds";
 
 /// The fields of the record `alias` names in `scope`, in the schema's order,
 /// each with its kind read in the record's own scope.
@@ -171,7 +187,7 @@ fn held_scalar(scalar: &SceType, scope: &TypeScope) -> Result<Held, Unheld> {
         SceType::Bool => Ok(Held::Boolean),
         SceType::Float32 | SceType::Float64 => Err(Unheld::Real),
         SceType::String => Err(Unheld::Kind(UNBOUNDED_TEXT)),
-        SceType::Bytes => Err(Unheld::Kind(BYTES)),
+        SceType::Bytes => Err(Unheld::Kind(UNBOUNDED_BYTES)),
         SceType::Enum(reference) => match scope.enums.get(&reference.alias) {
             Some(scoped) => Ok(Held::Enum {
                 alias: reference.alias.clone(),
@@ -337,6 +353,20 @@ pub enum Computation {
     /// A text stored where `string[n]` is declared: it must fit the bound,
     /// which counts its UTF-8 bytes (Checked.tla's `StoreText`).
     StoreText(u32, Box<Computation>),
+    /// A byte string literal, as the bytes it denotes.
+    Bytes(Vec<u8>),
+    /// `len(v)`: the bytes of a byte string, or the UTF-8 bytes of a text
+    /// (docs/adr/0187, D1), `text` saying which.
+    Length {
+        of: Box<Computation>,
+        text: bool,
+    },
+    /// The byte of a byte string at an index from 0 (`b[i]`), which fails
+    /// out-of-range at an index outside it (Checked.tla's `ByteAt`).
+    ByteAt(Box<Computation>, Box<Computation>),
+    /// A byte string stored where `bytes[n]` is declared: it must fit the
+    /// bound (Checked.tla's `StoreBytes`).
+    StoreBytes(u32, Box<Computation>),
     /// A record built where a `<data>` is declared, each field by its name.
     Record(Vec<(String, Computation)>),
     /// A union built where a `<data>` is declared: the case of the variant,
@@ -359,6 +389,7 @@ impl Computation {
             | Computation::PayloadRecord(_)
             | Computation::In(_)
             | Computation::Text(_)
+            | Computation::Bytes(_)
             | Computation::Absent => Vec::new(),
             Computation::Not(inner)
             | Computation::Present(inner)
@@ -366,7 +397,10 @@ impl Computation {
             | Computation::Value(inner)
             | Computation::Field(inner, _)
             | Computation::Tag(inner, _)
-            | Computation::StoreText(_, inner) => vec![inner],
+            | Computation::StoreText(_, inner)
+            | Computation::StoreBytes(_, inner)
+            | Computation::Length { of: inner, .. } => vec![inner],
+            Computation::ByteAt(bytes, index) => vec![bytes, index],
             Computation::CaseField { union, .. } => vec![union],
             Computation::Compare(_, left, right)
             | Computation::And(left, right)
@@ -439,6 +473,7 @@ impl Computation {
                 .map(|held| Held::Optional(Box::new(held))),
             // A text stored is held within the bound of the place it lands in.
             Computation::StoreText(bound, _) => Some(Held::Text { bound: *bound }),
+            Computation::StoreBytes(bound, _) => Some(Held::Bytes { bound: *bound }),
             // A kind both sides hold: a literal's width is the place's to
             // check, not a kind it holds.
             Computation::Choose(_, yes, no) => {
@@ -465,6 +500,7 @@ impl Computation {
             | Computation::IsPresent(_) => "Bool".to_string(),
             Computation::Variant { .. } => "Str".to_string(),
             Computation::Text(_) => TEXT_TYPE.to_string(),
+            Computation::Bytes(_) => BYTES_TYPE.to_string(),
             // `c ? null : v` is of the type of the side that is no `null`.
             Computation::Choose(_, yes, no) if matches!(**yes, Computation::Absent) => {
                 no.snowcat(reading)
@@ -514,6 +550,16 @@ impl Computation {
 
 /// The type of a text, as Snowcat writes it: its code points.
 pub const TEXT_TYPE: &str = "Seq(Int)";
+
+/// The type of a byte string, as Snowcat writes it: its bytes.
+pub const BYTES_TYPE: &str = "Seq(Int)";
+
+/// A byte string written as the sequence of its bytes (Values.tla's form of
+/// a byte string): `<<2, 62, 128>>` for `02 3E 80`.
+pub fn byte_sequence(bytes: &[u8]) -> String {
+    let each: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    format!("<<{}>>", each.join(", "))
+}
 
 /// A text written as the sequence of its code points (Values.tla's form of
 /// a text): `<<104, 105>>` for `hi`.
@@ -678,10 +724,10 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
                 CheckedOp::Shr => Operation::Shr,
                 CheckedOp::UShr => Operation::Ushr,
                 CheckedOp::Index => {
-                    return Err(why(
-                        "an element of a list, whose form (docs/adr/0156, D17) no translation \
-                         writes yet",
-                    ))
+                    return match right {
+                        Some(index) => byte_at(left, index, reading),
+                        None => Err(why("an index of no position")),
+                    };
                 }
             };
             let mut operands = vec![computation(left, reading)?];
@@ -691,16 +737,43 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
             Ok(Computation::Checked(operation, width_of(expr)?, operands))
         }
         ExprKind::StringLit { value } => Ok(Computation::Text(value.clone())),
-        ExprKind::BytesLit { .. } | ExprKind::BytesView { .. } => Err(why(BYTES)),
-        ExprKind::Index { .. } => Err(why(
-            "an element of a list or the value at a key of a map, whose forms \
-             (docs/adr/0156, D17) no translation writes yet",
+        ExprKind::BytesLit { bytes } => Ok(Computation::Bytes(bytes.clone())),
+        ExprKind::BytesView { .. } => Err(why(
+            "a text read as its UTF-8 bytes, whose form (docs/adr/0156, D17) no translation \
+             writes yet",
         )),
+        ExprKind::Index { object, index } => byte_at(object, index, reading),
         // docs/adr/0055: the absent value of the optional value the place it
         // lands in, or the value it is compared with, holds.
         ExprKind::NullLit => Ok(Computation::Absent),
         ExprKind::Raw(text) => Err(why(format!("`{text}`, which no translation reads"))),
     }
+}
+
+/// `object[index]`: the byte of a byte string at the index, which fails
+/// out-of-range outside it; an element of any other collection is named.
+fn byte_at(
+    object: &TypedExpr,
+    index: &TypedExpr,
+    reading: &Reading<'_>,
+) -> Result<Computation, Untranslated> {
+    if !is_byte_string(object.ty) {
+        return Err(why(
+            "an element of a list or the value at a key of a map, whose forms \
+             (docs/adr/0156, D17) no translation writes yet",
+        ));
+    }
+    Ok(Computation::ByteAt(
+        boxed(object, reading)?,
+        boxed(index, reading)?,
+    ))
+}
+
+/// Whether a value of the type is a byte string the model holds as the
+/// sequence of its bytes: a `bytes` value, or a buffer an algorithm builds
+/// one in.
+fn is_byte_string(ty: InferredType) -> bool {
+    matches!(ty, InferredType::Bytes | InferredType::BytesBuffer)
 }
 
 /// [`computation`] of a node, boxed as an operand of another.
@@ -876,6 +949,26 @@ fn call(
             )),
         };
     }
+    // `len(v)`: the bytes of a byte string, or the UTF-8 bytes of a text
+    // (docs/adr/0187, D1).
+    if name == "len" {
+        return match args {
+            [arg] if is_byte_string(arg.ty) => Ok(Computation::Length {
+                of: boxed(arg, reading)?,
+                text: false,
+            }),
+            [arg] if matches!(arg.ty, InferredType::Str | InferredType::TextBuffer) => {
+                Ok(Computation::Length {
+                    of: boxed(arg, reading)?,
+                    text: true,
+                })
+            }
+            _ => Err(why(
+                "`len()` of a value that is no byte string or text, whose form (docs/adr/0156, \
+                 D17) no translation writes yet",
+            )),
+        };
+    }
     if args.iter().any(|arg| arg.ty == InferredType::Str) {
         return Err(why(format!(
             "a call of `{name}` on a text, {TEXT_FUNCTION}"
@@ -916,6 +1009,11 @@ fn binary(
             return Err(why(
                 "orders texts, an order (docs/adr/0151, D2) no translation of the model writes \
                  yet",
+            ));
+        }
+        if (is_byte_string(left.ty) || is_byte_string(right.ty)) && relation.orders() {
+            return Err(why(
+                "orders byte strings, an order no translation of the model writes yet",
             ));
         }
         return compare(relation, l, r, reading);
@@ -1237,6 +1335,26 @@ impl<'n> Printer<'n> {
                 let printed = self.print(inner, at);
                 self.sequence(vec![printed], |values| {
                     Printed::answered(format!("StoreText({bound}, {})", values[0]))
+                })
+            }
+            Computation::Bytes(bytes) => Printed::value(byte_sequence(bytes)),
+            Computation::Length { of, text } => self.wrapped(of, at, |value| {
+                if *text {
+                    format!("Utf8Length({value})")
+                } else {
+                    format!("Len({value})")
+                }
+            }),
+            Computation::ByteAt(bytes, index) => {
+                let printed = vec![self.print(bytes, at), self.print(index, at)];
+                self.sequence(printed, |values| {
+                    Printed::answered(format!("ByteAt({}, {})", values[0], values[1]))
+                })
+            }
+            Computation::StoreBytes(bound, inner) => {
+                let printed = self.print(inner, at);
+                self.sequence(vec![printed], |values| {
+                    Printed::answered(format!("StoreBytes({bound}, {})", values[0]))
                 })
             }
             Computation::Absent => Printed::value("Absent".to_string()),
