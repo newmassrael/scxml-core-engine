@@ -6,3 +6,9 @@ commit = "503b37b57ba6eec41f10f71a2e77af806235b91e"
 base = "a0d0225b6a017480436de179c92b124ff51fb57e"
 machine = "mf977c53d872e"
 at = 1796620225
+
+[return]
+reason = "unmeasured"
+detail = "the judge ended with status 1; a unit was stopped at its progress limit, which a judgment again would meet again (docs/rfc/0025, 4.3a): formal-isolation was stopped at its quiet limit on pc2: no output for 37m, with 777s of CPU; its last line: «Max cache size                       10 GiB»; where it waited is in its batch's log (BX_RUN_STALL)"
+report = "mb2af4e1c456c:0000000787-9adee531ad60/attempt-1.log"
+at = 1796627326
