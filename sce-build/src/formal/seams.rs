@@ -3056,18 +3056,8 @@ mod tests {
             validator.validate(&naming).is_ok(),
             "the schema admits a manifest that names a statechart"
         );
-        let mut limited = example();
-        limited["implementations"][0]["limits"] = json!({"frame_max": 2048});
-        fixture.generate_interface(&Limits::parse(["frame_max=2048"]).expect("a limit"));
-        assert_eq!(
-            fixture.declared(&limited),
-            Vec::<String>::new(),
-            "the declaration admits a manifest that names the limits its interface was generated at"
-        );
-        assert!(
-            validator.validate(&limited).is_ok(),
-            "the schema admits a manifest that names limits"
-        );
+        // Before the interface is generated at other limits below: the mutant is
+        // declared of the manifest with no limit, whose interface the tree holds.
         let mut framed = example();
         framed["implementations"][0]["mutants"][0] = json!({
             "breaks": "the seam is renamed",
@@ -3083,6 +3073,18 @@ mod tests {
         assert!(
             validator.validate(&framed).is_ok(),
             "the schema admits a mutant made in the seam"
+        );
+        let mut limited = example();
+        limited["implementations"][0]["limits"] = json!({"frame_max": 2048});
+        fixture.generate_interface(&Limits::parse(["frame_max=2048"]).expect("a limit"));
+        assert_eq!(
+            fixture.declared(&limited),
+            Vec::<String>::new(),
+            "the declaration admits a manifest that names the limits its interface was generated at"
+        );
+        assert!(
+            validator.validate(&limited).is_ok(),
+            "the schema admits a manifest that names limits"
         );
     }
 
