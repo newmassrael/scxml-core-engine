@@ -10602,7 +10602,7 @@ fn validate_link_framing(
     };
     forge::link_framing::judge_link(link, import_ctx)
         .map(|_| ())
-        .map_err(|refusal| forge::error::Located::new(refusal.into(), importing_doc, None, None))
+        .map_err(|refusal| forge::error::Located::new(refusal, importing_doc, None, None))
 }
 
 /// RFC §synth-5-C / §synth-5-E: every `<sce:rx-pool>`, `<sce:tx-pool>`

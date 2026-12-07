@@ -27,7 +27,7 @@
 //! framer: it is the length of the slot the instance receives into, which
 //! the deployment chooses.
 
-use crate::forge::error::ValidationError;
+use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecModel, Endian, FramerLength, LengthCounts, LinkModel, SceType,
@@ -134,10 +134,13 @@ pub fn frame_length(codec: &CodecModel, length: &FramerLength) -> Result<FrameLe
 /// framer's header, read from the framer's import among `imports`.
 /// `Ok(None)` for a link a prefix of its own frames, and for one whose framer
 /// is not an import the build read, which the reference's own check refuses.
+/// The refusal is a [`ValidationError::LinkFramingLengthField`] carried as a
+/// [`ForgeError`], the shape a link's generation and its document's check
+/// both return.
 pub fn judge_link(
     link: &LinkModel,
     imports: &[ImportContext],
-) -> Result<Option<FrameLength>, ValidationError> {
+) -> Result<Option<FrameLength>, ForgeError> {
     let Some(length) = &link.framer_length else {
         return Ok(None);
     };
@@ -150,12 +153,13 @@ pub fn judge_link(
     let Some(codec) = &framer.codec_model else {
         return Ok(None);
     };
-    frame_length(codec, length)
-        .map(Some)
-        .map_err(|why| ValidationError::LinkFramingLengthField {
+    frame_length(codec, length).map(Some).map_err(|why| {
+        ValidationError::LinkFramingLengthField {
             link_name: link.name.clone(),
             framer_alias: link.framer.clone(),
             length_field: length.field.clone(),
             why,
-        })
+        }
+        .into()
+    })
 }
