@@ -246,7 +246,7 @@ static inline sce_forge_procedure_run_result_t {{ execute_func }}(
     sce_forge_procedure_service_handler_t _handler,
     void *_handler_user_data{% for h in helper_fields %},
     {{ h.return_type }} (*{{ h.id }})({{ h.params_type }}){% endfor %}{% for f in input_fields %},
-    {{ f.c_param_type }} {{ f.id }}{% endfor %}) {
+    {{ f.c_param }}{% endfor %}) {
     {{ state_struct }} _st = {0};
     _st.service_handler = _handler;
     _st.service_handler_user_data = _handler_user_data;

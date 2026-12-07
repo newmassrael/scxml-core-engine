@@ -2304,7 +2304,10 @@ pub(crate) fn c_type(ty: &SceType) -> &'static str {
 /// The C declaration of `name` as a `ty`: `T name`, and a pointer's `*` written
 /// against the name, `const char *label`, as every pointer the runtime's headers
 /// and the hand-written C declare is. `ty` is a type as [`c_type`] and
-/// [`host_param_type`] spell it, a pointer's ending in its `*`.
+/// [`host_param_type`] spell it, a pointer's ending in its `*`. The one rule
+/// every generated C11 parameter is declared by: a host method's
+/// (`forge::native_action`'s `params_for`), an algorithm's
+/// ([`LangCtx::place_param`]) and a procedure's (`c_param` of its inputs).
 pub(crate) fn c_declaration(ty: &str, name: &str) -> String {
     match ty.strip_suffix('*') {
         Some(pointee) => format!("{} *{name}", pointee.trim_end()),
@@ -40446,7 +40449,10 @@ fn render_procedure_c(
         .map(|f| {
             serde_json::json!({
                 "id": filters::to_snake_case(f.id.clone()),
-                "c_param_type": l.param_type(&f.sce_type),
+                "c_param": c_declaration(
+                    &l.param_type(&f.sce_type),
+                    &filters::to_snake_case(f.id.clone()),
+                ),
             })
         })
         .collect();
@@ -40639,7 +40645,10 @@ fn render_procedure_c_l2(
             serde_json::json!({
                 "id": filters::to_snake_case(f.id.clone()),
                 "c_type": c_l2_type(&l, &f.sce_type),
-                "c_param_type": c_l2_param_type(&l, &f.sce_type),
+                "c_param": c_declaration(
+                    &c_l2_param_type(&l, &f.sce_type),
+                    &filters::to_snake_case(f.id.clone()),
+                ),
             })
         })
         .collect();
@@ -44194,7 +44203,7 @@ impl LangCtx {
         match self.lang {
             crate::generator::Language::Cpp => format!("{ty} {}", cpp_local_spelling(id)),
             crate::generator::Language::Go => format!("{} {ty}", go_local_spelling(id)),
-            crate::generator::Language::C11 => format!("{ty} {}", c11_local_spelling(id)),
+            crate::generator::Language::C11 => c_declaration(ty, &c11_local_spelling(id)),
             crate::generator::Language::Kotlin => {
                 format!("{}: {ty}", kotlin_local_spelling(id))
             }
