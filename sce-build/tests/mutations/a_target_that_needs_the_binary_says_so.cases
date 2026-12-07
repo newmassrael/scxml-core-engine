@@ -134,10 +134,16 @@ PY
 # that split in place — a case removing the split alone would survive,
 # because with the real flag present both halves answer the same. One case
 # doing both jobs, as with the comment strip above.
+#
+# The script now names its features once (`features=...`) and hands
+# `$features` to the command and the label alike, so the case spells the
+# command's list out without `cli` and leaves the label reading the variable:
+# the label still carries the flag three words later, as it did when the
+# split was found missing, and only the split keeps it out of the command.
 mutation_case "the lint lane drops the flag the declaration made it need" <<'PY'
 edit("scripts/gates/clippy.sh",
-     "--features cli,sce-rust-mesh/wss,sce-forge-conformance/alloc -- -D warnings",
-     "--features sce-rust-mesh/wss,sce-forge-conformance/alloc -- -D warnings")
+     '--features "$features" -- -D warnings',
+     "--features sce-rust-mesh/wss,sce-forge-conformance/alloc,sce-build/remote-cache,sce-build/ffi -- -D warnings")
 PY
 
 # ...and the two ways the reader stops seeing that lane at all. Neither is

@@ -46,11 +46,14 @@ PY
 
 # The payload of the event a transition is on is opened to the walk without the
 # enums its fields hold: a `<param>` that carries an enum field on has no alias to
-# name it by, and the fixture that relays one leaves the replay.
+# name it by, and the fixture that relays one leaves the replay. The whole schema
+# the call is handed is what the enum paths are read from; the event, its entries
+# and the place its data is held at are opened as before, so the case takes away
+# the enums alone.
 mutation_case "a payload's enum field has no wire name" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "                .or_else(|| composed_payloads.get(&trigger).map(String::as_str));\n            rewrites.open_payload(\n                Some(&trigger),\n                schema,\n                model.imported_event_schemas.get(&trigger),\n            );\n",
-     "                .or_else(|| composed_payloads.get(&trigger).map(String::as_str));\n")
+     "                schema,\n                model.imported_event_schemas.get(&trigger),\n                paths\n",
+     "                schema,\n                None,\n                paths\n")
 PY
 
 # The pairs of a record named by a `<content expr>` are noted as rewrites of
