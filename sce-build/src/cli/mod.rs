@@ -4388,7 +4388,8 @@ enum Commands {
     /// 1 with `formal/declaration` (the manifest is not as the tree is),
     /// `formal/verdict` (a run answered otherwise than declared),
     /// `formal/proof-unsound` (a proof takes a formula on trust) or
-    /// `formal/proof-incomplete` (an obligation is not proved),
+    /// `formal/proof-incomplete` (an obligation is not proved) or
+    /// `formal/allowlist` (a downstream file the allowlist does not accept),
     /// 7 with `formal/no-translation` (a document has no model), 15 with
     /// `formal/tool-unavailable` (a pinned tool or its runtime is missing, or
     /// is not the one pinned) or `formal/tool-out-of-memory` (a tool ran out
@@ -17883,6 +17884,32 @@ enum FormalCommand {
         #[arg(long, value_name = "SLOTS")]
         delayed_slots: Option<usize>,
     },
+    /// Judge a downstream repository against its allowlist (docs/adr/0169,
+    /// D13 and D14, and the amendment of 2026-12-07), at the revision of SCE
+    /// it pins.
+    ///
+    /// Every file Git tracks in the work tree that holds the manifest, and
+    /// that is code, must be generated (a file of a tree of
+    /// `tools/codegen/trees` whose bytes are what this generator writes), the
+    /// body of an implementation the seams manifest it names declares (Rust,
+    /// holding nothing but what implements the generator's signatures, and no
+    /// `static`), or exempted with a reason. Anything else is
+    /// `formal/allowlist` (exit 1): a generated file edited by hand, a body
+    /// that declares or calls what the generator did not write, an exemption
+    /// with no reason or that waives nothing, a file in a language the checker
+    /// does not read, and, with `--base`, an exemption the base's list does
+    /// not have. A manifest that is not one is `formal/declaration` (exit
+    /// 1); a generator or a cache it cannot use is `formal/tool-unavailable`
+    /// (exit 15).
+    Allowlist {
+        /// The allowlist manifest (`schemas/sce-formal-allowlist.v1.schema.json`).
+        #[arg(long)]
+        manifest: PathBuf,
+        /// The revision the candidate is judged against: an exemption the
+        /// manifest there does not have is refused, as the list only shrinks.
+        #[arg(long, value_name = "REV")]
+        base: Option<String>,
+    },
     /// Print the tools the judges run, as `sce-build/src/formal/toolchain.json`
     /// pins them (`schemas/sce-formal-toolchain.v1.schema.json`).
     Toolchain,
@@ -18414,6 +18441,15 @@ fn cmd_formal(judge: FormalCommand) {
                     &serde_json::to_string(&manifest)
                         .expect("an obligation manifest is JSON: texts, numbers and lists"),
                 ),
+            }
+        }
+        FormalCommand::Allowlist { manifest, base } => {
+            use crate::formal::allowlist;
+            let options = allowlist::Options {
+                base: base.as_deref(),
+            };
+            if let Err(err) = judged(|report| allowlist::check(&manifest, &options, report)) {
+                leave(err);
             }
         }
         FormalCommand::Toolchain => out_line(toolchain::TOOLCHAIN_JSON.trim_end()),

@@ -73,7 +73,7 @@ pub const METHODS: &[&str] = &[
 const CONSTRUCTORS: &[&str] = &["Ok", "Err", "Some", "Self"];
 
 /// The functions of `core::mem` clause 4 admits.
-const MEM: &[&str] = &["replace", "swap", "take"];
+pub(super) const MEM: &[&str] = &["replace", "swap", "take"];
 
 /// The fixed-width integers and the truth value, D2's scalar types.
 const SCALARS: &[&str] = &["bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"];
