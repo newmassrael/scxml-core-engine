@@ -592,6 +592,12 @@ impl Body<'_, '_> {
             }
             AlgorithmStmt::Return {
                 expr: Some(expr), ..
+            } if self.returned_whole(expr.trim()) => Ok(format!(
+                "Ok([{state} EXCEPT !.done = TRUE, !.ret = {state}.vars.{}])",
+                expr.trim()
+            )),
+            AlgorithmStmt::Return {
+                expr: Some(expr), ..
             } => {
                 let returns = self.returns;
                 let value = self.value(returns, expr, proven)?;
@@ -831,6 +837,18 @@ impl Body<'_, '_> {
             printed.text,
             then(&format!("ValueOf({name})")),
             failed(&name)
+        )
+    }
+
+    /// Whether a `<sce:return>` of `name` hands back what `name` holds whole,
+    /// by name and never judged as an expression, as every lane's lowering
+    /// returns it (`static_js_algorithm`'s `whole_values`, SCE_FORGE.md
+    /// section 4.12): a byte string, a text, a record or a union a parameter or
+    /// a local holds, a buffer the body builds among them.
+    fn returned_whole(&self, name: &str) -> bool {
+        matches!(
+            self.reading.variables.get(name),
+            Some(Held::Bytes { .. } | Held::Text { .. } | Held::Record { .. } | Held::Union { .. })
         )
     }
 
