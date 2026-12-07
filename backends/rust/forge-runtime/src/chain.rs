@@ -652,6 +652,15 @@ impl ChainAdmit {
         self.id.of(carrier)
     }
 
+    /// Whether this build of the admission knows the identity `id`: an
+    /// identity the document knows only under a build feature is known only in
+    /// a build with it (docs/adr/0199, D3), and a printed view's scan keeps an
+    /// entry of such an identity where this says the build knows it.
+    #[inline]
+    pub fn knows(&self, id: u64) -> bool {
+        self.known.iter().any(|&(known, _)| known == id)
+    }
+
     /// The identities whose entry the view keeps, each with its place.
     pub(crate) const fn kept(&self) -> &'static [KeptEntry] {
         self.kept
@@ -2544,5 +2553,22 @@ mod tests {
         const BIT_3: &ChainRules = &ChainRules::new().reserving(Span::range(3, 1), 1);
         let _ = ChainAdmit::new(&[(2, Repeat::Last)], Span::range(2, 2), Span::range(4, 1))
             .ruled(BIT_3);
+    }
+
+    /// docs/adr/0199, D3: an admission knows the identities of its table, and
+    /// an identity the build's table leaves out is one it does not know.
+    #[test]
+    fn an_admission_knows_the_identities_its_build_holds() {
+        const KNOWN: ChainAdmit = ChainAdmit::new(
+            &[(0x1, Repeat::Last), (0x2, Repeat::Refuse)],
+            Span {
+                shift: 0,
+                mask: 0x6f,
+            },
+            Span::range(4, 1),
+        );
+        assert!(KNOWN.knows(0x1));
+        assert!(KNOWN.knows(0x2));
+        assert!(!KNOWN.knows(0x3));
     }
 }

@@ -127,14 +127,29 @@ pub(crate) fn codec_names_in_every_build(m: &CodecModel) -> BTreeSet<String> {
     names.0
 }
 
-/// Which arms of a codec's variant a walk reads.
+/// The aliases a codec names only as the codec a known identity's body is
+/// read by (`<sce:known body>`, docs/adr/0199, D4): no type of the codec holds
+/// such an import, since the body is read by a function the chain's rules name
+/// by its path, so a backend renders the codec without it.
+pub(crate) fn codec_body_only_aliases(m: &CodecModel) -> BTreeSet<String> {
+    let mut all = Names(BTreeSet::new(), None);
+    all.codec(m, Arms::All);
+    let mut held = Names(BTreeSet::new(), None);
+    held.codec(m, Arms::Held);
+    all.0.difference(&held.0).cloned().collect()
+}
+
+/// Which arms of a codec's variant, and which bodies of its chains' known
+/// identities, a walk reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Arms {
-    /// Every arm: what some build of the codec names.
+    /// Every arm and every body: what some build of the codec names.
     All,
     /// The arms no build feature gates, and the catch-all, and the bodies of
     /// the known identities no build feature gates: what every build names.
     EveryBuild,
+    /// Every arm and no body: what a type of the codec holds.
+    Held,
 }
 
 /// The name of the tag of the union a document imports under an alias, as
@@ -284,10 +299,14 @@ impl Names<'_> {
             } = &field.bit_size
             {
                 for known in &admission.known {
-                    if arms == Arms::EveryBuild && known.feature.is_some() {
-                        continue;
+                    let read = match arms {
+                        Arms::All => true,
+                        Arms::EveryBuild => known.feature.is_none(),
+                        Arms::Held => false,
+                    };
+                    if read {
+                        self.opt_name(known.body.as_deref());
                     }
-                    self.opt_name(known.body.as_deref());
                 }
             }
         }
@@ -956,6 +975,38 @@ mod tests {
                    <sce:var name="k" type="enum:Kind" init="Kind.empty"/>"#,
         );
         assert!(tag_only(&also_read).is_empty());
+    }
+
+    /// docs/adr/0199, D4: a codec names the codec a known identity's body is
+    /// read by, and an import it names only so is held by none of its types.
+    #[test]
+    fn a_codec_names_the_body_a_known_identity_reads_and_holds_none_of_it() {
+        let parsed = parse(&format!(
+            r#"{HEAD} sce:kind="codec" name="c" sce:default-endian="big">
+                 <sce:import src="e.scxml" kind="codec" as="entry"/>
+                 <sce:import src="b.scxml" kind="codec" as="stamp"/>
+                 <datamodel>
+                   <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+                   <sce:tlv-chain id="exts" type="entry" sce:byte="1"
+                                  terminate-on="entry-flag" entry-flag-name="Z"
+                                  entry-id="header" entry-id-except="header.Z"
+                                  unknown-mandatory="refuse" mandatory-flag="header.M">
+                     <sce:known id="0x1" body="stamp"/>
+                   </sce:tlv-chain>
+                 </datamodel></scxml>"#
+        ));
+        let named: Vec<String> = named_aliases(&parsed.document, &parsed.cycles, &parsed.imports)
+            .expect("every expression reads")
+            .into_iter()
+            .collect();
+        assert_eq!(named, ["entry", "stamp"]);
+        let ForgeDocument::Codec(m) = &parsed.document else {
+            panic!("the document is a codec");
+        };
+        assert_eq!(
+            codec_body_only_aliases(m).into_iter().collect::<Vec<_>>(),
+            ["stamp"]
+        );
     }
 
     #[test]

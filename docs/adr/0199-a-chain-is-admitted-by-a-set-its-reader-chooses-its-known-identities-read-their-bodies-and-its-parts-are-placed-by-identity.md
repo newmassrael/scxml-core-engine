@@ -152,8 +152,11 @@ reserved value is `codec/chain-known-id-outside-identity`, its reason written ou
   any (the reserved mask and bits, where the body starts, the body table), which its `ChainAdmit` points to:
   `ChainAdmit` grows by one word, `None` for a chain that states none of it. The judgement is the one function
   ADR 0173 made, which reads them.
-- A codec that states no admission is generated as it was, byte for byte of its text but the source hash; its scan
-  calls no judgement and its hook's provided methods are never called. A hook's `admission` and `refused` are
+- A codec that states no admission is generated as it was but for two additions its text gains: the public site
+  constant of each chain (D6), which is no symbol of the image, and the two hidden answers of its hook trait,
+  `table_admission` and `table_refused`, by which the hook a view's table is handed answers the walker's
+  `admission` and `refused` for the entry type it names, as `table_admits` answers `admits` (ADR 0180, D4). Its
+  scan calls no judgement and those answers are never called. A hook's `admission` and `refused` are
   provided methods, so every hook written against ADR 0130 compiles unchanged.
 - No allocation: a set is a `static`, a refusal a value of three words, a body read borrows the frame.
 

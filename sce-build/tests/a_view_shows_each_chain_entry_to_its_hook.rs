@@ -172,8 +172,7 @@ fn a_chain_scan_shows_each_entry_to_the_hook_by_its_site() {
     let site = "static CODEC_ZENOH_OAM_EXTENSIONS_SCAN: \
                 ::sce_forge_runtime::codec::ChainScanTable = \
                 ::sce_forge_runtime::codec::ChainScanTable::new( \
-                ::sce_forge_runtime::codec::ChainSite { codec: \"codec_zenoh_oam\", \
-                field: \"extensions\" },";
+                CODEC_ZENOH_OAM_EXTENSIONS_SITE,";
     assert!(
         flat.contains(site),
         "the OAM chain's rule does not hold its site:\n{code}"
@@ -243,9 +242,10 @@ fn line_of<'c>(code: &'c str, head: &str) -> &'c str {
 /// The bounds of the hook trait of `codec`, as its declaration lists them, and
 /// that its one impl, for every type, asks for the same.
 ///
-/// The trait's items are the two by which it answers the view's table for the
+/// The trait's items are the four by which it answers the view's table for the
 /// entries the table shows (`table_admits`, `show_table_entry`,
-/// docs/adr/0180, D4), each hidden and with a body of its own, so the trait
+/// docs/adr/0180, D4; `table_admission`, `table_refused`, docs/adr/0199),
+/// each hidden and with a body of its own, so the trait
 /// asks a hook for its bounds alone and the impl for every type that is them
 /// is one.
 fn hook_bounds<'c>(code: &'c str, codec: &str) -> Vec<&'c str> {
@@ -279,13 +279,18 @@ fn hook_bounds<'c>(code: &'c str, codec: &str) -> Vec<&'c str> {
         .collect();
     assert_eq!(
         named,
-        ["table_admits", "show_table_entry"],
+        [
+            "table_admits",
+            "show_table_entry",
+            "table_admission",
+            "table_refused"
+        ],
         "{codec}Hook declares other items than its table's answers:\n{}",
         items.join("\n")
     );
     assert_eq!(
         heads.iter().filter(|l| **l == "#[doc(hidden)]").count(),
-        2,
+        4,
         "{codec}Hook does not hide its table's answers:\n{}",
         items.join("\n")
     );

@@ -22,10 +22,22 @@
     names are this one expression. #}
 {%- macro chain_admit_new(admit) -%}
 ::sce_forge_runtime::codec::ChainAdmit::new(
-    &[{% for k in admit.known %}({{ k.id }}, ::sce_forge_runtime::codec::Repeat::{{ k.repeat }}){% if not loop.last %}, {% endif %}{% endfor %}],
+    &[{% for k in admit.known %}{% if k.cfg %}{{ k.cfg }} {% endif %}({{ k.id }}, ::sce_forge_runtime::codec::Repeat::{{ k.repeat }}){% if not loop.last %}, {% endif %}{% endfor %}],
     ::sce_forge_runtime::codec::Span { shift: {{ admit.id_shift }}, mask: {{ admit.id_mask }} },
     ::sce_forge_runtime::codec::Span::range({{ admit.mandatory }}, 1),
-)
+){% if admit.rules %}
+.ruled({{ admit.rules.at }}){% endif %}
+{%- endmacro %}
+
+{#- What a chain adds to the identities it knows (docs/adr/0199, D2 and D4),
+    from the `rules` of the same context: the value of its entries' carrier it
+    reserves, and where an entry's body starts and the read of each body a
+    codec of its own reads. An identity known only under a build feature is
+    read under its cfg, as its admission knows it. #}
+{%- macro chain_rules_new(rules) -%}
+::sce_forge_runtime::codec::ChainRules::new(){% if rules.reserved %}
+    .reserving(::sce_forge_runtime::codec::Span::range({{ rules.reserved.bit }}, {{ rules.reserved.width }}), {{ rules.reserved.value }}){% endif %}{% if rules.bodies %}
+    .reading({{ rules.body_at }}, &[{% for b in rules.bodies %}{% if b.cfg %}{{ b.cfg }} {% endif %}::sce_forge_runtime::codec::KnownBody { id: {{ b.id }}, read: {{ b.read }} }{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %}
 {%- endmacro %}
 
 {#- How a chain is scanned (docs/adr/0173), from the same context: where it
@@ -34,7 +46,7 @@
     site its entries are shown to a hook at. #}
 {%- macro chain_scan_new(s) -%}
 ::sce_forge_runtime::codec::ChainScanTable::new(
-    ::sce_forge_runtime::codec::ChainSite { codec: "{{ s.codec }}", field: "{{ s.field }}" },
+    {{ s.site }},
     ::sce_forge_runtime::codec::ChainTable::new(
         ::sce_forge_runtime::codec::ChainEnd::{{ s.end }},
         {{ s.depth }},
@@ -60,6 +72,9 @@ impl{{ table.generics }} {{ value_type }}{{ table.args }} {
     /// its field and of the entry within the field's `Maybe`.
     const {{ chain.admit.kept_name }}: &'static [::sce_forge_runtime::codec::KeptEntry] = &[
 {% for kept in chain.admit.kept %}
+{% if kept.cfg %}
+        {{ kept.cfg }}
+{% endif %}
         ::sce_forge_runtime::codec::KeptEntry {
             id: {{ kept.id }},
             at: ::core::mem::offset_of!(Self, {{ kept.field }}),
@@ -67,6 +82,14 @@ impl{{ table.generics }} {{ value_type }}{{ table.args }} {
         },
 {% endfor %}
     ];
+
+{% endif %}
+{% if chain.admit and chain.admit.rules %}
+    /// What the chain `{{ chain.field }}` adds to the identities it knows
+    /// (docs/adr/0199): the value of its entries' carrier it reserves and the
+    /// read of each body a codec of its own reads, which its admission is
+    /// ruled by.
+    const {{ chain.admit.rules.name }}: &'static ::sce_forge_runtime::codec::ChainRules = &{{ chain_rules_new(chain.admit.rules) | indent(4) }};
 
 {% endif %}
 {% if chain.admit %}

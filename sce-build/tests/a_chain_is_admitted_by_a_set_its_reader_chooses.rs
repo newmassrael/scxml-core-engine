@@ -453,6 +453,129 @@ fn a_body_of_an_entry_whose_carrier_is_not_its_first_field_is_refused() {
     }
 }
 
+/// What `xml` generates to for Rust with its views, its whitespace read as one
+/// space.
+fn flat_rust(xml: &str) -> String {
+    generated_in(xml, &resources())
+        .unwrap_or_else(|e| panic!("the document generates for Rust: {e:?}\n{xml}"))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The path of the runtime's codec module, as the generated code names it.
+const RUNTIME: &str = "::sce_forge_runtime::codec::";
+
+/// docs/adr/0199, D1: each set is a `static` of the codec's module, its name
+/// the upper snake case of the set's, each rule as the document states it or
+/// its default; a document that names no set prints none.
+///
+/// Turns red where `admission_set_items` of `rust_view.rs` writes a rule of
+/// another set, or `codec.rs.jinja2` leaves out `admission_set_items`.
+#[test]
+fn rust_prints_each_set_as_a_static_of_the_codecs_module() {
+    let code = flat_rust(&chain(SETS, ADMITS, r#"<sce:known id="0x1"/>"#));
+    for (name, rules) in [
+        ("LENIENT", [false, false, false]),
+        ("STRICT", [true, true, true]),
+    ] {
+        let [unknown, reserved, unread] = rules;
+        let said = format!(
+            "pub static ADMISSION_{name}: {RUNTIME}AdmissionSet = {RUNTIME}AdmissionSet {{ \
+             refuse_unknown_mandatory: {unknown}, refuse_reserved: {reserved}, \
+             refuse_unread_body: {unread}, }};"
+        );
+        assert!(
+            code.contains(&said),
+            "the set is not printed as `{said}`:\n{code}"
+        );
+    }
+    let none = flat_rust(&chain("", ADMITS, r#"<sce:known id="0x1"/>"#));
+    assert!(
+        !none.contains("pub static ADMISSION_"),
+        "a document that names no set prints one:\n{none}"
+    );
+}
+
+/// docs/adr/0199, D2, D4 and D6: a chain that reserves a value and reads a
+/// body names both in one `ChainRules` its admission is ruled by, the body
+/// read by a function that reads the body codec's view, and the scan table
+/// names the chain's site by the public constant of the module.
+///
+/// Turns red where `chain_rules_new` of `forge_rust_table.jinja2` or the
+/// `rules` of `ChainScanPlan::context` change the rules, where
+/// `chain_admit_new` leaves out `.ruled`, where `chain_body_reads_item` reads
+/// another view, or where `chain_site_item` or `chain_scan_new` spell the site.
+#[test]
+fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
+    let code = flat_rust(&chain(
+        SETS,
+        &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf""#),
+        r#"<sce:known id="0x1" body="zint_body"/><sce:known id="0x2"/>"#,
+    ));
+    for said in [
+        format!(
+            "const PUSH_MESSAGE_EXTS_RULES: &{RUNTIME}ChainRules = &{RUNTIME}ChainRules::new() \
+             .reserving({RUNTIME}Span::range(0, 4), 0xf) \
+             .reading(1, &[{RUNTIME}KnownBody {{ id: 0x1, read: read_push_message_exts_body_0x1 }}]);"
+        ),
+        format!(
+            "static PUSH_MESSAGE_EXTS_ADMIT: {RUNTIME}ChainAdmit = {RUNTIME}ChainAdmit::new( \
+             &[(0x1, {RUNTIME}Repeat::Last), (0x2, {RUNTIME}Repeat::Last)], \
+             {RUNTIME}Span {{ shift: 0, mask: 0x6f }}, {RUNTIME}Span::range(4, 1), )"
+        ),
+        ".ruled(PUSH_MESSAGE_EXTS_RULES);".to_string(),
+        format!("fn read_push_message_exts_body_0x1(reader: &mut {RUNTIME}SceReader<'_>) {{ let _ = "),
+        "::CodecZenohExtZintView::read(reader); }".to_string(),
+        format!(
+            "pub const PUSH_MESSAGE_EXTS_SITE: {RUNTIME}ChainSite = \
+             {RUNTIME}ChainSite {{ codec: \"push_message\", field: \"exts\" }};"
+        ),
+        format!("{RUNTIME}ChainScanTable::new( PUSH_MESSAGE_EXTS_SITE,"),
+    ] {
+        assert!(code.contains(&said), "push_message does not print `{said}`:\n{code}");
+    }
+    // A chain that adds nothing to the identities it knows is ruled by nothing.
+    let plain = flat_rust(&chain(SETS, ADMITS, r#"<sce:known id="0x1"/>"#));
+    assert!(
+        !plain.contains("ChainRules") && !plain.contains(".ruled("),
+        "a chain that reserves nothing and reads no body is ruled:\n{plain}"
+    );
+}
+
+/// docs/adr/0199, D3: an identity known only in a build with a feature is
+/// under the feature's cfg in its admission's table, and the view keeps its
+/// entry where the build's admission knows it; its field is in every build.
+///
+/// Turns red where `chain_admit_new` of `forge_rust_table.jinja2` drops the
+/// known identity's `cfg`, or where the keep step of `ChainNotes` in
+/// `rust_view.rs` keeps the entry without asking `knows`.
+#[test]
+fn rust_knows_a_featured_identity_only_under_its_feature() {
+    let code = flat_rust(&chain(
+        SETS,
+        ADMITS,
+        r#"<sce:known id="0x1" keep="one_ext"/>
+      <sce:known id="0x2" feature="transport-shm" keep="shm_ext"/>"#,
+    ));
+    for said in [
+        format!(
+            "&[(0x1, {RUNTIME}Repeat::Last), #[cfg(feature = \"transport-shm\")] \
+             (0x2, {RUNTIME}Repeat::Last)]"
+        ),
+        "if _id == 0x1 { self.kept_one_ext.set(_e.clone()); }".to_string(),
+        "if _id == 0x2 && PUSH_MESSAGE_EXTS_ADMIT.knows(0x2) { \
+         self.kept_shm_ext.set(_e.clone()); }"
+            .to_string(),
+        format!("pub shm_ext: {RUNTIME}Maybe<"),
+    ] {
+        assert!(
+            code.contains(&said),
+            "push_message does not print `{said}`:\n{code}"
+        );
+    }
+}
+
 /// Every backend but Rust, each with the options its generation names: Go
 /// qualifies every import by its module.
 fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {

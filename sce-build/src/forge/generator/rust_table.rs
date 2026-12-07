@@ -1061,6 +1061,17 @@ fn read_of(
                 )
             });
             let mut rule = scan.context(&name, (m.name.as_str(), f.id.as_str()));
+            // docs/adr/0199, D2 and D4: the rules the chain's admission is
+            // ruled by are a constant of the value's table, as its admission
+            // is, which the admission names through `Self`.
+            if let Some(rules) = rule
+                .get_mut("admit")
+                .and_then(|admit| admit.get_mut("rules"))
+                .filter(|rules| rules.is_object())
+            {
+                let at = format!("Self::{}", rules["name"].as_str().unwrap_or_default());
+                rules["at"] = at.into();
+            }
             // The view keeps the entry of each known identity the document
             // names a field for (docs/adr/0180, D6), at the place of that
             // field, which its admission names; the owned type keeps none.
@@ -1078,6 +1089,13 @@ fn read_of(
                             "id": format!("{:#x}", k.identity),
                             "field": k.id,
                             "ty": k.ty(),
+                            // docs/adr/0199, D3: an identity known only in a
+                            // build with a feature is kept only there.
+                            "cfg": k
+                                .feature
+                                .as_deref()
+                                .map(super::rust_feature_cfg)
+                                .unwrap_or_default(),
                         })
                     })
                     .collect();

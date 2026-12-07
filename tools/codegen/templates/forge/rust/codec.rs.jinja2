@@ -813,6 +813,12 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 
 {{ layout_table.layout(struct_name ~ "Parts", parts_table_layout, document_digest) }}
 {% endif %}
+{% if admission_set_items is defined %}
+{# docs/adr/0199, D1: the admission sets the document names, which a hook
+   hands a read of a chain that states its admission. #}
+
+{{ admission_set_items }}
+{% endif %}
 {% if emit_views %}
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
@@ -942,6 +948,12 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
    one that carries nothing names the walk of its entry's module, and its own name is an
    alias of that walk. #}
 {% for field in wire_fields %}
+{% if field.view_chain_site is defined %}
+{{ field.view_chain_site }}
+{% endif %}
+{% if field.view_chain_body_reads is defined %}
+{{ field.view_chain_body_reads }}
+{% endif %}
 {% if field.view_walk_item is defined %}
 {{ field.view_walk_item }}
 {% endif %}
@@ -952,6 +964,13 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
    constants, so no `static` of the chain is printed. #}
 {% if field.view_chain_scan is defined and not view_table_route %}
 {% set s = field.view_chain_scan %}
+{% if s.admit and s.admit.rules %}
+/// What the chain `{{ s.field }}` adds to the identities it knows (docs/adr/0199):
+/// the value of its entries' carrier it reserves and the read of each body a
+/// codec of its own reads, which its admission is ruled by.
+const {{ s.admit.rules.name }}: &{{ runtime_codec }}::ChainRules = &{{ layout_table.chain_rules_new(s.admit.rules) }};
+
+{% endif %}
 /// How a view scans the chain `{{ s.field }}` (docs/adr/0173): where it ends,
 /// its depth, the bits of its entry's carrier that end it and the site its
 /// entries are shown to a hook at, as data the runtime's one scan reads.

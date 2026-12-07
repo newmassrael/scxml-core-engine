@@ -87,10 +87,19 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
                 "{name} scans its chain by a rule of its own (`{typed}`):\n{code}"
             );
         }
+        // docs/adr/0199, D6: the site is a public constant of the module,
+        // which the scan table names.
+        let site = format!(
+            "pub const {upper}_EXTENSIONS_SITE: {RUNTIME}ChainSite = \
+             {RUNTIME}ChainSite {{ codec: \"{name}\", field: \"extensions\" }};"
+        );
+        assert!(
+            code.contains(&site),
+            "{name} does not name its chain's site as a public constant:\n{code}"
+        );
         let table = format!(
             "static {upper}_EXTENSIONS_SCAN: {RUNTIME}ChainScanTable = \
-             {RUNTIME}ChainScanTable::new( \
-             {RUNTIME}ChainSite {{ codec: \"{name}\", field: \"extensions\" }}, \
+             {RUNTIME}ChainScanTable::new( {upper}_EXTENSIONS_SITE, \
              {RUNTIME}ChainTable::new( {RUNTIME}ChainEnd::Flag, "
         );
         assert!(

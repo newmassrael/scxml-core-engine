@@ -15588,6 +15588,28 @@ fn render_codec(
         inline_encode,
         body_read,
     } = forms;
+    // docs/adr/0199, D4: an import the codec names only as the codec a known
+    // identity's body is read by is held by none of its types; the body is read
+    // by a function the chain's rules name by its path. Every form below is
+    // rendered without it, and the reads of the bodies with it
+    // ([`rust_view::chain_body_reads_item`]).
+    let body_only = if matches!(lang, crate::generator::Language::Rust) {
+        crate::forge::import_use::codec_body_only_aliases(m)
+    } else {
+        std::collections::BTreeSet::new()
+    };
+    let every_import = imports;
+    let held_imports: Vec<ImportContext>;
+    let imports: &[ImportContext] = if body_only.is_empty() {
+        imports
+    } else {
+        held_imports = imports
+            .iter()
+            .filter(|i| !body_only.contains(&i.alias))
+            .cloned()
+            .collect();
+        &held_imports
+    };
     // docs/adr/0173 decision 3: the entry points of a Rust body outside the hot
     // closure of a build that names its hot roots read and write each field out
     // of line; every other entry point holds the field forms of ADR 0140. The
@@ -16720,6 +16742,31 @@ fn render_codec(
                                 entry_thread.inputs.len(),
                             );
                             let scan_table = rust_view::chain_scan_name(&m.name, &f.id);
+                            // docs/adr/0199, D6: the site the chain's entries are
+                            // shown to a hook at, a public constant of the module
+                            // that the scan table, the typed rule and a view's
+                            // table name.
+                            obj.insert(
+                                "view_chain_site".into(),
+                                rust_view::chain_site_item(&m.name, &f.id).into(),
+                            );
+                            // docs/adr/0199, D4: the read of each body a known
+                            // identity of the chain names, by the view of its
+                            // codec, which no type of this codec holds.
+                            if let Some(spans) =
+                                scan_plan.as_ref().ok().and_then(rust_view::ChainScanPlan::admission)
+                            {
+                                let reads =
+                                    rust_view::chain_body_reads_item(&m.name, &f.id, spans, |alias| {
+                                        every_import
+                                            .iter()
+                                            .find(|i| i.alias == alias && i.kind == "codec")
+                                            .map(|i| format!("{}::{}View", i.module, i.type_name))
+                                    });
+                                if !reads.is_empty() {
+                                    obj.insert("view_chain_body_reads".into(), reads.into());
+                                }
+                            }
                             // docs/adr/0173 decision 5: the Rust backend judges
                             // a chain's admission by its scan table, so a chain
                             // that states one and whose scan is no table is
@@ -19487,6 +19534,14 @@ fn render_codec(
                     }),
                 );
             }
+        }
+        // docs/adr/0199, D1: each admission set the document names is a
+        // `static` of the module, which a hook hands a read.
+        if !m.admission_sets.is_empty() {
+            ctx.insert(
+                "admission_set_items".into(),
+                rust_view::admission_set_items(m).into(),
+            );
         }
         if emit_views {
             let view_borrowed = codec_self_view_borrowed(m, imports);

@@ -603,7 +603,7 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     let said = format!(
         "impl {RUNTIME}ChainScanRule<super::codec_chain_prev_entry::CodecChainPrevEntryView> \
          for CodecChainPrevCarrierEntriesChain {{ \
-         const SITE: {RUNTIME}ChainSite = {RUNTIME}ChainSite {{ codec: \"codec_chain_prev_carrier\", field: \"entries\" }}; \
+         const SITE: {RUNTIME}ChainSite = CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE; \
          fn follows(_e: &super::codec_chain_prev_entry::CodecChainPrevEntryView) -> bool {{ _e.z() }} }}"
     );
     assert!(

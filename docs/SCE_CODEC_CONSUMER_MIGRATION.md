@@ -5643,7 +5643,9 @@ none of what follows reads as it read.
   says otherwise), and `refused(&mut self, site, RefusedEntry)`, the entry the judgement refused, the frame's
   refusal. Both are provided, so a hook written before compiles and reads as it read. `TableHook` gains the same
   two, keyed by the entry's `TableKey`; `ChainHookOf` answers them from the typed hook, and a generated
-  `{Codec}TableHook` from the `ChainHook` of each entry type its read reaches.
+  `{Codec}TableHook` from the `ChainHook` of each entry type its read reaches, through two hidden methods its
+  `{Codec}Hook` trait gains beside `table_admits`, `table_admission` and `table_refused`. Both have bodies, so a
+  type is a `{Codec}Hook` exactly where it was.
 - **A caller that chooses its rules per read** wraps its hook, `()` among them, in
   `sce_forge_runtime::codec::Admitting::new(&ADMISSION_STRICT, hook)` and reads with it; `Admitting::refusal`
   answers the chain and the entry its admission refused, `RefusedEntry { identity, mandatory, why }`, `why` one of
@@ -5654,7 +5656,8 @@ none of what follows reads as it read.
   (`reserved-flag`, `reserved-value`), on a known identity a build feature (`feature`, as an arm's, ADR 0072) and
   the codec its body is read by (`body`).
 - **`ChainAdmit` gains one word**, `Option<&'static ChainRules>`, and `ChainAdmit::ruled`; `ChainRules` (made by
-  `new`, `reserving` and `reading`), `KnownBody` and `BodyRead` are new. A crate that builds a `ChainAdmit` by
+  `new`, `reserving` and `reading`), `KnownBody` and `BodyRead` are new, and `ChainAdmit::knows` answers whether
+  an identity is known in the build. A crate that builds a `ChainAdmit` by
   hand with `ChainAdmit::new` builds it unchanged. `Admits::admits`, a sealed trait's method no crate outside the
   runtime calls, takes the set and the entry's bytes and answers the entry refused.
 - **Each chain's site is a public constant of its codec's module**, `{CODEC}_{FIELD}_SITE: ChainSite`, which every

@@ -304,6 +304,24 @@ pub(super) fn hook_item(
              ) -> Result<(), {RUNTIME_CODEC}::EntryRefused> {{\n        \
                  <H as {name}<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))\n    \
              }}\n\
+         \n    \
+             fn admission(\n        \
+                 &self,\n        \
+                 entry: &'static {RUNTIME_TABLE}::TableKey,\n        \
+                 site: {RUNTIME_CODEC}::ChainSite,\n    \
+             ) -> &'static {RUNTIME_CODEC}::AdmissionSet {{\n        \
+                 <H as {name}<'f>>::table_admission(self.0, entry, site)\n            \
+                     .unwrap_or(&{RUNTIME_CODEC}::AdmissionSet::DOCUMENT)\n    \
+             }}\n\
+         \n    \
+             fn refused(\n        \
+                 &mut self,\n        \
+                 entry: &'static {RUNTIME_TABLE}::TableKey,\n        \
+                 site: {RUNTIME_CODEC}::ChainSite,\n        \
+                 refused: {RUNTIME_CODEC}::RefusedEntry,\n    \
+             ) {{\n        \
+                 <H as {name}<'f>>::table_refused(self.0, entry, site, refused);\n    \
+             }}\n\
          }}\n",
         answers = table_answers(own, &children),
     )
@@ -322,14 +340,27 @@ pub(super) fn table_hook_name(type_name: &str) -> String {
 /// a type none of them holds.
 fn table_answers(entries: &[String], children: &[String]) -> String {
     let used = !(entries.is_empty() && children.is_empty());
-    let (entry, site, bytes) = if used {
-        ("entry", "site", "bytes")
+    let (entry, site, bytes, refused) = if used {
+        ("entry", "site", "bytes", "refused")
     } else {
-        ("_entry", "_site", "_bytes")
+        ("_entry", "_site", "_bytes", "_refused")
     };
     let mut admits = String::new();
     let mut shows = String::new();
+    let mut sets = String::new();
+    let mut refusals = String::new();
     for e in entries {
+        sets.push_str(&format!(
+            "        if {entry} == <{e} as {RUNTIME_TABLE}::TableType>::TABLE.key() {{\n            \
+                 return Some(<Self as {RUNTIME_CODEC}::ChainHook<'f, {e}>>::admission(self, {site}));\n        \
+             }}\n"
+        ));
+        refusals.push_str(&format!(
+            "        if {entry} == <{e} as {RUNTIME_TABLE}::TableType>::TABLE.key() {{\n            \
+                 <Self as {RUNTIME_CODEC}::ChainHook<'f, {e}>>::refused(self, {site}, {refused});\n            \
+                 return true;\n        \
+             }}\n"
+        ));
         admits.push_str(&format!(
             "        if {entry} == <{e} as {RUNTIME_TABLE}::TableType>::TABLE.key() {{\n            \
                  return Some(<Self as {RUNTIME_CODEC}::ChainHook<'f, {e}>>::ADMITS);\n        \
@@ -344,6 +375,16 @@ fn table_answers(entries: &[String], children: &[String]) -> String {
         ));
     }
     for c in children {
+        sets.push_str(&format!(
+            "        if let Some(set) = <Self as {c}>::table_admission(self, {entry}, {site}) {{\n            \
+                 return Some(set);\n        \
+             }}\n"
+        ));
+        refusals.push_str(&format!(
+            "        if <Self as {c}>::table_refused(self, {entry}, {site}, {refused}) {{\n            \
+                 return true;\n        \
+             }}\n"
+        ));
         admits.push_str(&format!(
             "        if let Some(admits) = <Self as {c}>::table_admits(self, {entry}) {{\n            \
                  return Some(admits);\n        \
@@ -375,6 +416,31 @@ fn table_answers(entries: &[String], children: &[String]) -> String {
                  {entry}: {RUNTIME_TABLE}::ShownEntry<'_, 'f>,\n    \
              ) -> Option<Result<(), {RUNTIME_CODEC}::EntryRefused>> {{\n\
          {shows}        None\n    \
+             }}\n\
+         \n    \
+             /// The set of rules the `ChainHook` of the type of `entry` judges the entries\n    \
+             /// of the chain `site` by (docs/adr/0199, D1); `None` for an entry of a type no\n    \
+             /// chain the read reaches holds.\n    \
+             #[doc(hidden)]\n    \
+             fn table_admission(\n        \
+                 &self,\n        \
+                 {entry}: &'static {RUNTIME_TABLE}::TableKey,\n        \
+                 {site}: {RUNTIME_CODEC}::ChainSite,\n    \
+             ) -> Option<&'static {RUNTIME_CODEC}::AdmissionSet> {{\n\
+         {sets}        None\n    \
+             }}\n\
+         \n    \
+             /// Hand `refused`, the entry of the chain `site` its admission refused, to the\n    \
+             /// `ChainHook` of the type of `entry` (docs/adr/0199, D5); false for an entry of\n    \
+             /// a type no chain the read reaches holds.\n    \
+             #[doc(hidden)]\n    \
+             fn table_refused(\n        \
+                 &mut self,\n        \
+                 {entry}: &'static {RUNTIME_TABLE}::TableKey,\n        \
+                 {site}: {RUNTIME_CODEC}::ChainSite,\n        \
+                 {refused}: {RUNTIME_CODEC}::RefusedEntry,\n    \
+             ) -> bool {{\n\
+         {refusals}        false\n    \
              }}\n"
     )
 }
@@ -1232,6 +1298,9 @@ pub(super) struct KeptField {
     pub id: String,
     pub identity: u64,
     pub entry: String,
+    /// The build feature the identity is known under (docs/adr/0199, D3), in a
+    /// build without which the view keeps no entry of it.
+    pub feature: Option<String>,
 }
 
 impl KeptField {
@@ -1273,6 +1342,7 @@ pub(super) fn kept_fields(chain: &CodecField, imports: &[ImportContext]) -> Vec<
                 id: codec_field_local_name(keep, crate::generator::Language::Rust),
                 identity: known.id,
                 entry: entry.clone(),
+                feature: known.feature.clone(),
             })
         })
         .collect()
@@ -1356,8 +1426,16 @@ impl ChainNotes<'_> {
                     format!("kept_{}: &'n mut {RUNTIME_CODEC}::Maybe<{entry}>", kept.id),
                     format!("kept_{0}: &mut _kept_{0}", kept.id),
                 ));
+                // An identity known only in a build with a feature is kept
+                // where the build knows it (docs/adr/0199, D3): its admission
+                // holds it only there.
+                let known = if kept.feature.is_some() {
+                    format!(" && {admit}.knows({:#x})", kept.identity)
+                } else {
+                    String::new()
+                };
                 steps.push(format!(
-                    "if _id == {:#x} {{\n                    \
+                    "if _id == {:#x}{known} {{\n                    \
                          self.kept_{}.set(_e.clone());\n                \
                      }}",
                     kept.identity, kept.id
@@ -1654,6 +1732,11 @@ impl ChainScanPlan {
         self.admit.is_some()
     }
 
+    /// What the scan judges each entry by, where the chain states it.
+    pub(super) fn admission(&self) -> Option<&AdmissionSpans> {
+        self.admit.as_ref()
+    }
+
     /// This scan as the eager read of an owned value makes it: one that judges
     /// no entry by what the chain admits, since it reads what the peer sent,
     /// as an observer does (docs/adr/0173 decision 5).
@@ -1675,25 +1758,69 @@ impl ChainScanPlan {
         // What the chain admits, its known identities ascending as the
         // runtime's admission checks them distinct by, each by the repeat rule
         // it states.
+        // An identity known only in a build with a feature is under its cfg
+        // in every table of the admission (docs/adr/0199, D3).
+        let cfg = |known: &KnownSpan| {
+            known
+                .feature
+                .as_deref()
+                .map(super::rust_feature_cfg)
+                .unwrap_or_default()
+        };
         let admit = self.admit.as_ref().map(|spans| {
             let known: Vec<serde_json::Value> = spans
                 .known
                 .iter()
                 .map(|known| {
                     let repeat = if known.refuse { "Refuse" } else { "Last" };
-                    serde_json::json!({ "id": format!("{:#x}", known.id), "repeat": repeat })
+                    serde_json::json!({
+                        "id": format!("{:#x}", known.id),
+                        "repeat": repeat,
+                        "cfg": cfg(known),
+                    })
                 })
                 .collect();
+            // What the chain adds to the identities it knows (docs/adr/0199,
+            // D2 and D4), where it adds anything: its reserved value and the
+            // read of each body a codec reads.
+            let bodies: Vec<serde_json::Value> = spans
+                .known
+                .iter()
+                .filter(|known| known.body.is_some())
+                .map(|known| {
+                    serde_json::json!({
+                        "id": format!("{:#x}", known.id),
+                        "read": chain_body_read_name(site.0, site.1, known.id),
+                        "cfg": cfg(known),
+                    })
+                })
+                .collect();
+            let rules = (spans.reserved.is_some() || !bodies.is_empty()).then(|| {
+                let rules = format!("{}_RULES", name.trim_end_matches("_SCAN"));
+                serde_json::json!({
+                    "name": rules,
+                    "at": rules,
+                    "reserved": spans.reserved.map(|reserved| serde_json::json!({
+                        "bit": reserved.bit,
+                        "width": reserved.width,
+                        "value": format!("{:#x}", reserved.value),
+                    })),
+                    "body_at": spans.body_at.unwrap_or(0),
+                    "bodies": bodies,
+                })
+            });
             serde_json::json!({
                 "name": format!("{}_ADMIT", name.trim_end_matches("_SCAN")),
                 "known": known,
                 "id_shift": spans.id_shift,
                 "id_mask": format!("{:#x}", spans.id_mask),
                 "mandatory": spans.mandatory,
+                "rules": rules,
             })
         });
         serde_json::json!({
             "name": name,
+            "site": chain_site_name(site.0, site.1),
             "codec": site.0,
             "field": site.1,
             "end": end,
@@ -1715,6 +1842,129 @@ pub(super) fn chain_scan_name(codec: &str, field: &str) -> String {
         filters::to_upper_snake_case(codec.to_string()),
         filters::to_upper_snake_case(field.to_string())
     )
+}
+
+/// The name of the public constant that is the site the entries of the chain
+/// field `field` of codec `codec` are shown to a hook at (docs/adr/0130):
+/// `{CODEC}_{FIELD}_SITE`, beside its scan table ([`chain_scan_name`]). The
+/// scan table, the typed rule and a view's table name it, and so does a hook
+/// that tells its chains apart (docs/adr/0199, D6).
+pub(super) fn chain_site_name(codec: &str, field: &str) -> String {
+    format!(
+        "{}_{}_SITE",
+        filters::to_upper_snake_case(codec.to_string()),
+        filters::to_upper_snake_case(field.to_string())
+    )
+}
+
+/// The public constant [`chain_site_name`] names, with what it says.
+pub(super) fn chain_site_item(codec: &str, field: &str) -> String {
+    format!(
+        "/// The site the entries of the chain `{field}` are shown to a hook at\n\
+         /// (docs/adr/0130), which a hook that tells its chains apart names rather\n\
+         /// than spells (docs/adr/0199, D6).\n\
+         pub const {}: {RUNTIME_CODEC}::ChainSite = {RUNTIME_CODEC}::ChainSite {{ codec: \"{codec}\", field: \"{field}\" }};\n",
+        chain_site_name(codec, field)
+    )
+}
+
+/// The name of the `static` an admission set of a codec's document is
+/// (docs/adr/0199, D1): `ADMISSION_{NAME}`, the upper snake case of the set's
+/// name.
+pub(super) fn admission_set_name(set: &str) -> String {
+    format!(
+        "ADMISSION_{}",
+        filters::to_upper_snake_case(set.to_string())
+    )
+}
+
+/// The `static` of each admission set the document of `m` names
+/// (docs/adr/0199, D1), in the order it names them: the set a hook hands a
+/// read of a chain that states its admission. Empty where it names none.
+pub(super) fn admission_set_items(m: &CodecModel) -> String {
+    m.admission_sets
+        .iter()
+        .map(|set| {
+            let rule = |refuse: bool, refused: &'static str, otherwise: &'static str| {
+                if refuse {
+                    refused
+                } else {
+                    otherwise
+                }
+            };
+            format!(
+                "/// The admission set `{name}` of the document (docs/adr/0199, D1): an\n\
+                 /// unknown mandatory entry {unknown}, the reserved value {reserved}, the\n\
+                 /// bytes a known body leaves unread {unread}.\n\
+                 pub static {item}: {RUNTIME_CODEC}::AdmissionSet = {RUNTIME_CODEC}::AdmissionSet {{\n    \
+                     refuse_unknown_mandatory: {},\n    \
+                     refuse_reserved: {},\n    \
+                     refuse_unread_body: {},\n\
+                 }};\n",
+                set.refuse_unknown_mandatory,
+                set.refuse_reserved,
+                set.refuse_unread_body,
+                name = set.name,
+                item = admission_set_name(&set.name),
+                unknown = rule(set.refuse_unknown_mandatory, "refused", "read past"),
+                reserved = rule(set.refuse_reserved, "refused", "read"),
+                unread = rule(set.refuse_unread_body, "refused", "read past"),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The name of the function that reads the body of an entry of the known
+/// identity `id` of the chain field `field` of codec `codec` (docs/adr/0199,
+/// D4): `read_{codec}_{field}_body_{id}`, the identity in hexadecimal.
+pub(super) fn chain_body_read_name(codec: &str, field: &str, id: u64) -> String {
+    format!(
+        "read_{}_{}_body_{id:#x}",
+        filters::to_upper_snake_case(codec.to_string()).to_lowercase(),
+        filters::to_upper_snake_case(field.to_string()).to_lowercase()
+    )
+}
+
+/// The functions that read the bodies of the known identities of the chain
+/// field `field` of codec `codec` whose admission is `spans`
+/// (docs/adr/0199, D4), one per identity whose body a codec reads: each reads
+/// that codec's view, `view` naming it by its path for the import alias that
+/// names the codec, from the reader it is handed, the body's bytes as a frame
+/// of their own, and drops it; what the read refuses is recorded in that
+/// reader, which the chain's admission asks. Each is under the cfg of the
+/// build feature its identity is known under, as the table that names it is.
+/// Empty where no body is read.
+pub(super) fn chain_body_reads_item(
+    codec: &str,
+    field: &str,
+    spans: &AdmissionSpans,
+    view: impl Fn(&str) -> Option<String>,
+) -> String {
+    let mut item = String::new();
+    for known in &spans.known {
+        let Some(alias) = known.body.as_deref() else {
+            continue;
+        };
+        let Some(view) = view(alias) else {
+            continue;
+        };
+        let cfg = known
+            .feature
+            .as_deref()
+            .map(|feature| format!("{}\n", super::rust_feature_cfg(feature)))
+            .unwrap_or_default();
+        item.push_str(&format!(
+            "/// The read of the body of an entry of the identity {id:#x} the chain `{field}`\n\
+             /// knows, by `{alias}` (docs/adr/0199, D4).\n\
+             {cfg}fn {name}(reader: &mut {RUNTIME_CODEC}::SceReader<'_>) {{\n    \
+                 let _ = {view}::read(reader);\n\
+             }}\n",
+            id = known.id,
+            name = chain_body_read_name(codec, field, known.id),
+        ));
+    }
+    item
 }
 
 /// How a view's scan reads where the chain whose rule is `rule` ends, off the
@@ -1758,8 +2008,9 @@ pub(super) fn chain_scan_rule_item(
         "// The scan of `{field}` reads this rule as a type and not as data: {why}\n\
          // (docs/adr/0173).\n\
          impl{generics} {RUNTIME_CODEC}::ChainScanRule<{entry}> for {rule} {{\n    \
-             const SITE: {RUNTIME_CODEC}::ChainSite = {RUNTIME_CODEC}::ChainSite {{ codec: \"{codec}\", field: \"{field}\" }};{follows}\n\
-         }}\n"
+             const SITE: {RUNTIME_CODEC}::ChainSite = {site};{follows}\n\
+         }}\n",
+        site = chain_site_name(codec, field),
     )
 }
 
@@ -2244,8 +2495,18 @@ mod tests {
             format!("if let Some(shown) = entry.as_view::<{entry}>() {{"),
             format!("if let Some(admits) = <Self as {child}>::table_admits(self, entry) {{"),
             format!(
+                "return Some(<Self as {RUNTIME_CODEC}::ChainHook<'f, {entry}>>::admission(self, site));"
+            ),
+            format!("<Self as {RUNTIME_CODEC}::ChainHook<'f, {entry}>>::refused(self, site, refused);"),
+            format!(
+                "if let Some(set) = <Self as {child}>::table_admission(self, entry, site) {{"
+            ),
+            format!("if <Self as {child}>::table_refused(self, entry, site, refused) {{"),
+            format!(
                 "impl<'f, H: ?Sized + CodecChainAdmitHook<'f>> {RUNTIME_TABLE}::TableHook<'f> for CodecChainAdmitTableHook<'_, H> {{"
             ),
+            "<H as CodecChainAdmitHook<'f>>::table_admission(self.0, entry, site)".to_string(),
+            "<H as CodecChainAdmitHook<'f>>::table_refused(self.0, entry, site, refused);".to_string(),
         ] {
             assert!(tabled.contains(&answer), "{answer}\n---\n{tabled}");
         }
