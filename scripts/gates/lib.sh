@@ -492,12 +492,21 @@ sce_gate_configure_tree() {
     shift 2
     local generator=""
     command -v ninja >/dev/null 2>&1 && generator="Ninja"
-    local cached=""
+    local cached="" program=""
     if [[ -f "$dir/CMakeCache.txt" ]]; then
         cached="$(sed -n 's/^CMAKE_GENERATOR:INTERNAL=//p' "$dir/CMakeCache.txt")"
+        program="$(sed -n 's/^CMAKE_MAKE_PROGRAM:[A-Z]*=//p' "$dir/CMakeCache.txt")"
         if [[ -n "$generator" && "$cached" != "$generator" ]] \
                 || [[ -z "$generator" && "$cached" == "Ninja" ]]; then
             sce_gate_step "emptying $dir: configured with '$cached', this run configures with '${generator:-the default generator}'"
+            find "$dir" -mindepth 1 -maxdepth 1 ! -name CACHEDIR.TAG -exec rm -rf {} +
+        # A tree records the path of the program that builds it, and a tree
+        # configured on another machine, or outside the image a gate runs in,
+        # names one this run does not have: cmake then refuses the configure
+        # ("Running '<path>' '--version' failed"). Such a tree cannot be built
+        # here, whatever its generator, so it is configured again.
+        elif [[ -n "$program" && ! -x "$program" ]]; then
+            sce_gate_step "emptying $dir: configured to build with '$program', which this run does not have"
             find "$dir" -mindepth 1 -maxdepth 1 ! -name CACHEDIR.TAG -exec rm -rf {} +
         fi
     fi
