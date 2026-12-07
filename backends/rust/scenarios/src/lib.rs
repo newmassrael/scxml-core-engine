@@ -21,6 +21,9 @@
 //! character of that code point: a scenario is read into that spelling as it is
 //! read ([`scenario_value`]), every value but its `deployment`, so a step's data
 //! is handed to the machine and what it holds is compared as the wire writes them.
+//! A machine built from the values its deployment supplies is given the scenario's
+//! `deployment`, the JSON a configuration file holds, through the reader its build
+//! wrote ([`deployment_of`]).
 
 pub mod child_mesh;
 pub mod hosts;
@@ -502,6 +505,33 @@ fn wire_text(digits: &str) -> String {
         .collect()
 }
 
+/// The values a machine's deployment supplies, read from the scenario `text`'s
+/// `deployment` by `read`, the reader the machine's build wrote
+/// (`<Machine>Deployment::read`), as a host reads a configuration file: a
+/// `deployment` the reader refuses fails the replay with the refusal, and a
+/// scenario that gives none fails it too.
+pub fn deployment_of<D, R: core::fmt::Debug>(
+    text: &str,
+    read: impl FnOnce(&str) -> Result<D, R>,
+) -> D {
+    let scenario: Value = serde_json::from_str(text).expect("a scenario is JSON");
+    let deployment = scenario.get("deployment").expect(
+        "the machine is built from the values its deployment supplies, and the scenario gives no `deployment`",
+    );
+    read(&deployment.to_string())
+        .unwrap_or_else(|refusal| panic!("the scenario's `deployment` is refused: {refusal:?}"))
+}
+
+/// Fails the replay when the scenario `text` gives a `deployment`: the machine is
+/// built from none, so the values would be read by nothing.
+pub fn no_deployment(text: &str) {
+    let scenario: Value = serde_json::from_str(text).expect("a scenario is JSON");
+    assert!(
+        scenario.get("deployment").is_none(),
+        "the scenario gives a `deployment`, and its machine declares no value its deployment supplies"
+    );
+}
+
 /// The state ids of a JSON array, as a set.
 fn id_set(ids: &Value) -> std::collections::BTreeSet<&str> {
     ids.as_array()
@@ -560,5 +590,33 @@ mod tests {
     #[should_panic(expected = "no hexadecimal byte")]
     fn a_pair_that_is_no_hexadecimal_byte_fails_the_replay() {
         bytes_as_wire(json!({"hex": "0g"}));
+    }
+
+    /// A machine built from its deployment's values is given the scenario's
+    /// `deployment` as the text a configuration file holds, and a scenario that
+    /// gives none, or gives one a machine reads nothing of, fails the replay.
+    #[test]
+    fn the_deployment_is_handed_to_the_reader_as_a_configuration_text() {
+        let read = |text: &str| -> Result<String, ()> { Ok(text.to_string()) };
+        let given = r#"{"machine": "m", "deployment": {"hosts": ["a"]}, "steps": []}"#;
+        assert_eq!(deployment_of(given, read), r#"{"hosts":["a"]}"#);
+        no_deployment(r#"{"machine": "m", "steps": []}"#);
+        let none = std::panic::catch_unwind(|| deployment_of(r#"{"steps": []}"#, read));
+        assert!(
+            none.is_err(),
+            "a scenario that gives no deployment builds nothing"
+        );
+        let refused = std::panic::catch_unwind(|| {
+            deployment_of(given, |_: &str| -> Result<(), &str> { Err("too many") })
+        });
+        assert!(
+            refused.is_err(),
+            "a deployment the reader refuses fails the replay"
+        );
+        let unread = std::panic::catch_unwind(|| no_deployment(given));
+        assert!(
+            unread.is_err(),
+            "a deployment nothing reads fails the replay"
+        );
     }
 }
