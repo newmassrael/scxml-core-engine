@@ -257,6 +257,9 @@ pub struct {{ world_type }}<C> {
     pub state: {{ state_type }},
     choose: C,
     handles: u64,
+{% for f in functions %}
+    {{ f.field }}: Vec<(String, {{ f.result }})>,
+{% endfor %}
 }
 
 impl<C> {{ world_type }}<C>
@@ -269,6 +272,9 @@ where
             state: {{ state_type }}::initial(),
             choose,
             handles: 0,
+{% for f in functions %}
+            {{ f.field }}: Vec::new(),
+{% endfor %}
         }
     }
 }
@@ -286,6 +292,19 @@ where
 {% for r in c.requires %}
         assert!({{ r.rust }}, {{ r.message }});
 {% endfor %}
+{% if c.memo %}
+        // A function of the world answers its arguments as it did before.
+        let mut sce_key = String::new();
+{% for k in c.memo.key %}
+{% if not loop.first %}
+        sce_key.push(',');
+{% endif %}
+        SimAnswer::write({{ k }}, &mut sce_key);
+{% endfor %}
+        if let Some((_, held)) = self.{{ c.memo.field }}.iter().find(|(given, _)| *given == sce_key) {
+            return held.clone();
+        }
+{% endif %}
         let old = self.state.clone();
         let mut answers = Vec::new();
 {% if c.candidates %}
@@ -318,6 +337,9 @@ where
         self.state = answer.2;
 {% if c.fresh_handle %}
         self.handles += 1;
+{% endif %}
+{% if c.memo %}
+        self.{{ c.memo.field }}.push((sce_key, answer.1.clone()));
 {% endif %}
 {% if c.result %}
         answer.1

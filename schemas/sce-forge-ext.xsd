@@ -1480,6 +1480,23 @@
             <xs:attribute name="result" type="xs:string"/>
           </xs:complexType>
         </xs:element>
+        <!-- docs/adr/0170, the amendment of 2026-12-07: a function of the
+             world, uninterpreted and functional, its parameters and its
+             result each a bool, a fixed-width integer, a byte string or a
+             text. A body calls it as it calls a call, and the contracts of
+             the init and the operations apply it by its name; it states no
+             contract and no frame. That its name is no contract operation's
+             and its types are those is the parser's rule
+             (`validation/seam-name-taken`, `validation/seam-type-unbounded`). -->
+        <xs:element name="function">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="param" type="sce:seamParamType" minOccurs="0" maxOccurs="unbounded"/>
+            </xs:sequence>
+            <xs:attribute name="name" type="xs:string"/>
+            <xs:attribute name="result" type="xs:string"/>
+          </xs:complexType>
+        </xs:element>
       </xs:choice>
     </xs:complexType>
   </xs:element>

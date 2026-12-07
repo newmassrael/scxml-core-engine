@@ -17,7 +17,10 @@ use crate::forge::model::{
     SeamFailure, SeamField, SeamHandle, SeamInit, SeamLiteral, SeamModel, SeamModifies,
     SeamOperation, SeamParam, SeamType, SeamWorld, SCE_NAMESPACE,
 };
-use crate::forge::seam::{admits, HANDLE_TYPES, RECORD_RESULT, RESERVED, VALUE_TYPES, WORLD};
+use crate::forge::seam::{
+    admits, admits_in_function, CONTRACT_OPERATIONS, FUNCTION_TYPES, HANDLE_TYPES, RECORD_RESULT,
+    RESERVED, VALUE_TYPES, WORLD,
+};
 use crate::forge::value_type::{is_parameter_name, TypeOf, ValueType};
 use crate::DocumentLabel;
 
@@ -44,6 +47,10 @@ enum Slot {
     /// 5). Its fields are judged where the imports are read
     /// ([`crate::forge::seam::check`]).
     OperationResult,
+    /// A parameter or the result of a function of the world: a `bool`, a
+    /// fixed-width integer, a byte string or a text (docs/adr/0170, the
+    /// amendment of 2026-12-07).
+    Function,
 }
 
 /// The names one scope of a seam's contract reads, each with what holds it,
@@ -230,9 +237,12 @@ fn read_below(
         );
     }
     for call in &world.calls {
-        scope
-            .names
-            .insert(call.name.clone(), format!("the world call '{}'", call.name));
+        let what = if call.function {
+            format!("the function '{}' of the world", call.name)
+        } else {
+            format!("the world call '{}'", call.name)
+        };
+        scope.names.insert(call.name.clone(), what);
     }
     let mut below = Vec::new();
     for node in root.children().filter(|c| {
@@ -300,7 +310,7 @@ fn read_world(node: &roxmltree::Node, doc: &str) -> Result<SeamWorld, Refused> {
     // The handles and the world state's fields are one scope: a world call's
     // contract reads the fields by name, and a handle is named by a type.
     let mut scope = Scope::reserved();
-    for child in sce_children_among(node, &["handle", "world-state", "call"]) {
+    for child in sce_children_among(node, &["handle", "world-state", "call", "function"]) {
         match child.tag_name().name() {
             "handle" => {
                 let name = read_name(&child, doc, "<sce:handle>")?;
@@ -349,15 +359,21 @@ fn read_world(node: &roxmltree::Node, doc: &str) -> Result<SeamWorld, Refused> {
     let mut call_names = Scope {
         names: BTreeMap::new(),
     };
+    // A call and a function are one scope: a body calls each by its name on
+    // the world, and a function is a call of no contract.
     for child in &call_nodes {
-        let call = read_call(child, doc, &world, &scope)?;
-        call_names.take(
-            child,
-            doc,
-            &format!("<sce:call name=\"{}\">", call.name),
-            &call.name,
-            format!("the world call '{}'", call.name),
-        )?;
+        let (call, element, what) = if child.tag_name().name() == "function" {
+            let function = read_function(child, doc, &scope)?;
+            let element = format!("<sce:function name=\"{}\">", function.name);
+            let what = format!("the function '{}' of the world", function.name);
+            (function, element, what)
+        } else {
+            let call = read_call(child, doc, &world, &scope)?;
+            let element = format!("<sce:call name=\"{}\">", call.name);
+            let what = format!("the world call '{}'", call.name);
+            (call, element, what)
+        };
+        call_names.take(child, doc, &element, &call.name, what)?;
         world.calls.push(call);
     }
     Ok(world)
@@ -503,14 +519,15 @@ fn read_type(
 ) -> Result<SeamType, Refused> {
     let text = required_text(node, element, attr, doc)?;
     let admitted = || -> Vec<String> {
-        let handles: &[&str] = match slot {
-            Slot::Value => &[],
-            Slot::WorldCall => HANDLE_TYPES,
-            Slot::OperationResult => &[RECORD_RESULT],
+        let (values, more): (&[&str], &[&str]) = match slot {
+            Slot::Value => (VALUE_TYPES, &[]),
+            Slot::WorldCall => (VALUE_TYPES, HANDLE_TYPES),
+            Slot::OperationResult => (VALUE_TYPES, &[RECORD_RESULT]),
+            Slot::Function => (FUNCTION_TYPES, &[]),
         };
-        VALUE_TYPES
+        values
             .iter()
-            .chain(handles)
+            .chain(more)
             .map(|s| (*s).to_string())
             .collect()
     };
@@ -562,7 +579,11 @@ fn read_type(
     let written = read_resolved_type(node, doc, element, attr, &text, OptionalElems::Scalar)?;
     let ty = written.bounded().map_err(|_| refused())?;
     let record = slot == Slot::OperationResult && matches!(ty, TypeOf::Record { .. });
-    if !record && !admits(&ty) {
+    let admitted_here = match slot {
+        Slot::Function => admits_in_function(&ty),
+        Slot::Value | Slot::WorldCall | Slot::OperationResult => admits(&ty),
+    };
+    if !record && !admitted_here {
         return Err(refused());
     }
     Ok(SeamType::Value(ty))
@@ -723,6 +744,58 @@ fn read_call(
         requires,
         ensures,
         modifies,
+        function: false,
+        source_line: Some(row_of(node)),
+    })
+}
+
+/// One `<sce:function name result>` of the world (docs/adr/0170, the amendment
+/// of 2026-12-07): an uninterpreted function of its `<sce:param>`s, each and
+/// its result a `bool`, a fixed-width integer, a byte string or a text. It
+/// states no contract and no frame: what it answers is what the contracts of
+/// the init and the operations say of its application, and it answers the
+/// same for the same arguments. Its name is no operation a contract applies
+/// by name already (`len`, `slice`, `old`), and its parameters are named
+/// in the world's scope, as a call's are.
+fn read_function(
+    node: &roxmltree::Node,
+    doc: &str,
+    world_scope: &Scope,
+) -> Result<SeamCall, Refused> {
+    let name = read_name(node, doc, "<sce:function>")?;
+    let element = format!("<sce:function name=\"{name}\">");
+    if let Some((_, taken_by)) = CONTRACT_OPERATIONS.iter().find(|(op, _)| *op == name) {
+        return Err(located(
+            node,
+            doc,
+            ValidationError::SeamNameTaken {
+                element,
+                name,
+                taken_by: (*taken_by).to_string(),
+            },
+        ));
+    }
+    let owner = format!("the function '{name}' of the world");
+    let mut scope = world_scope.clone();
+    let params = read_params(node, doc, &owner, Slot::Function, &[], &mut scope)?;
+    let Some(result) = read_result(node, doc, &element, Slot::Function, &[])? else {
+        return Err(located(
+            node,
+            doc,
+            ValidationError::MissingAttribute {
+                element,
+                attr: "result".into(),
+            },
+        ));
+    };
+    Ok(SeamCall {
+        name,
+        params,
+        result: Some(result),
+        requires: Vec::new(),
+        ensures: Vec::new(),
+        modifies: Vec::new(),
+        function: true,
         source_line: Some(row_of(node)),
     })
 }

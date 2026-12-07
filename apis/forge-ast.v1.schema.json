@@ -9400,13 +9400,18 @@
       "type": "object"
     },
     "SeamCall": {
-      "description": "One `<sce:call>` of a seam's world (docs/adr/0170, D1): its precondition is an obligation of the body, its postcondition what the body may assume. Its contract reads its parameters, `result` and the world state's fields by their names.",
+      "description": "One `<sce:call>` of a seam's world (docs/adr/0170, D1): its precondition is an obligation of the body, its postcondition what the body may assume. Its contract reads its parameters, `result` and the world state's fields by their names. A `<sce:function>` of the world is read as a call too, one of no contract and no frame whose answer is a function of its arguments ([`SeamCall::function`]).",
       "properties": {
         "ensures": {
           "items": {
             "$ref": "#/definitions/ContractClause"
           },
           "type": "array"
+        },
+        "function": {
+          "default": false,
+          "description": "Whether it is a function of the world, a `<sce:function>` (docs/adr/0170, the amendment of 2026-12-07): an uninterpreted function that answers the same for the same arguments and changes nothing, which a body calls as it calls any call and the contracts of the init and the operations apply by its name.",
+          "type": "boolean"
         },
         "modifies": {
           "description": "Its frame, the fields it may change, in document order: every field it does not list keeps its value (docs/adr/0170, D1).",

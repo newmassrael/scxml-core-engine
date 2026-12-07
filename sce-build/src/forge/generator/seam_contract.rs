@@ -37,6 +37,48 @@ use crate::forge::value_type::{TypeOf, ValueType};
 /// The name a contract measures a byte string by, `len(b)`.
 const LEN: &str = "len";
 
+/// The method of a generated world that answers the function of the world
+/// `name` (docs/adr/0170, the amendment of 2026-12-07), `sce_apply_<name>`,
+/// which the world takes beside its calls' names, so a call that spells it is
+/// refused by name.
+pub(super) fn apply_method(name: &str) -> String {
+    format!("sce_apply_{}", snake(name))
+}
+
+/// The call of a generated world's memo of the function of the world
+/// `function` from the world's own method of it, `self.sce_apply_<name>(..)`:
+/// each parameter read as a contract reads its shape in Rust, so a body that
+/// calls the function and a contract that applies it ask the one memo with
+/// the same arguments (docs/adr/0170, the amendment of 2026-12-07).
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn applied_in_world(function: &SeamCall) -> String {
+    let args: Vec<String> = function
+        .params
+        .iter()
+        .map(|p| {
+            let ident = snake(&p.name);
+            // Rust reads every shape a function takes; a record, which it
+            // does not read whole, is no parameter of one.
+            Shape::of(&p.sce_type)
+                .read(ident.clone(), Dialect::Rust)
+                .unwrap_or(ident)
+        })
+        .collect();
+    format!("self.{}({})", apply_method(&function.name), args.join(", "))
+}
+
+/// Whether `node` applies a function of the world of `m` anywhere in it.
+fn applies_a_function(node: &TypedExpr, m: &SeamModel) -> bool {
+    if let ExprKind::Call { callee, .. } = &node.kind {
+        if matches!(&callee.kind, ExprKind::Ident(function) if m.function(function).is_some()) {
+            return true;
+        }
+    }
+    node.children()
+        .into_iter()
+        .any(|child| applies_a_function(child, m))
+}
+
 /// The specification function the Verus dialect writes a quotient by: the
 /// expression language's quotient truncates toward zero, as Rust's does, and
 /// the division of Verus's integers does not.
@@ -361,6 +403,11 @@ pub(super) struct Translator<'t> {
     l: &'t LangCtx,
     enums: &'t BTreeSet<String>,
     dialect: Dialect,
+    /// The place a function of the world is applied at, where the
+    /// translation's code holds one: the Kani harness's world, which answers
+    /// each by a memo of its own ([`apply_method`]). None where a contract
+    /// that applies one has no translation.
+    functions: Option<&'t str>,
 }
 
 /// A translated expression: its Rust text and its shape.
@@ -378,7 +425,17 @@ impl<'t> Translator<'t> {
             l,
             enums,
             dialect: Dialect::Rust,
+            functions: None,
         }
+    }
+
+    /// The same translation, each function of the world applied at `place`
+    /// (docs/adr/0170, the amendment of 2026-12-07): `<place>.sce_apply_<name>(..)`,
+    /// a method of the world that answers the same for the same arguments.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn applying_functions_at(mut self, place: &'t str) -> Self {
+        self.functions = Some(place);
+        self
     }
 
     /// The translation of the contracts of `m` into Verus's specifications
@@ -390,6 +447,7 @@ impl<'t> Translator<'t> {
             l,
             enums,
             dialect: Dialect::Verus,
+            functions: None,
         }
     }
 
@@ -420,6 +478,7 @@ impl<'t> Translator<'t> {
             l,
             enums,
             dialect: Dialect::C11,
+            functions: None,
         }
     }
 
@@ -607,6 +666,9 @@ impl<'t> Translator<'t> {
                 let ExprKind::Ident(function) = &callee.kind else {
                     return Err(self.untranslated(node, cond, "a call"));
                 };
+                if let Some(applied) = self.m.function(function) {
+                    return self.apply(applied, args, reading, now, node, cond);
+                }
                 match (function.as_str(), args.as_slice()) {
                     (OLD, [value]) => self.term(value, reading, false, cond),
                     (LEN | SLICE, _) if dialect == Dialect::Verus => {
@@ -739,10 +801,65 @@ impl<'t> Translator<'t> {
         }
     }
 
+    /// The function of the world `applied` applied to `args`: in the Rust of
+    /// a translation that holds a world (`applying_functions_at`), the
+    /// world's memo of it, `<place>.sce_apply_<name>(..)`, each argument read
+    /// as its shape is (a byte string and a text as their bytes, an integer
+    /// as `i128`), its answer read as its result's shape is. Every other
+    /// translation has none: the checked caller holds no world, and Verus's and
+    /// CBMC's harnesses apply no function (docs/adr/0170, the amendment of
+    /// 2026-12-07).
+    fn apply(
+        &self,
+        applied: &SeamCall,
+        args: &[TypedExpr],
+        reading: &Reading<'_>,
+        now: bool,
+        node: &TypedExpr,
+        cond: &str,
+    ) -> Result<Term, ForgeError> {
+        let (Dialect::Rust, Some(place)) = (self.dialect, self.functions) else {
+            return Err(self.untranslated(
+                node,
+                cond,
+                &format!(
+                    "the function `{}` of the world, which the Rust harness alone applies",
+                    applied.name
+                ),
+            ));
+        };
+        let Some(SeamType::Value(answer)) = &applied.result else {
+            unreachable!(
+                "a function of the world answers a value: its reader requires one \
+                 (forge::parser::seam::read_function)"
+            )
+        };
+        let args = args
+            .iter()
+            .map(|arg| Ok(self.term(arg, reading, now, cond)?.code))
+            .collect::<Result<Vec<_>, ForgeError>>()?;
+        let shape = Shape::of_value(answer);
+        Ok(Term {
+            code: self.read(
+                &shape,
+                format!(
+                    "{place}.{}({})",
+                    apply_method(&applied.name),
+                    args.join(", ")
+                ),
+                node,
+                cond,
+            )?,
+            shape,
+        })
+    }
+
     /// Whether `clause` reads a field of `fields` bare or a field of the
-    /// world, outside `old` or inside it: a clause the checked caller leaves
-    /// to the body's proof, since the caller holds neither the abstract state
-    /// nor the world (docs/adr/0170, the amendment of order step 6, item 5).
+    /// world, outside `old` or inside it, or applies a function of the world:
+    /// a clause the checked caller leaves to the body's proof, since the
+    /// caller holds neither the abstract state nor the world (docs/adr/0170,
+    /// the amendment of order step 6, item 5, and the amendment of
+    /// 2026-12-07).
     pub(super) fn reads_a_field(
         &self,
         clause: &ContractClause,
@@ -750,7 +867,16 @@ impl<'t> Translator<'t> {
         params: &[SeamParam],
     ) -> Result<bool, ForgeError> {
         let (bare, world) = self.fields(std::slice::from_ref(clause), fields, params)?;
-        Ok(!bare.is_empty() || !world.is_empty())
+        if !bare.is_empty() || !world.is_empty() {
+            return Ok(true);
+        }
+        let tree = parse_to_ast(&clause.cond).map_err(|_| {
+            refused(
+                self.m,
+                format!("the harness cannot read the condition `{}`", clause.cond),
+            )
+        })?;
+        Ok(applies_a_function(&tree, self.m))
     }
 
     /// The fields `clauses` read, of `fields` read bare and of the world,

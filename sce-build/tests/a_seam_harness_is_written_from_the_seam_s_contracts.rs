@@ -190,7 +190,7 @@ fn the_operation_of_link_tx_starts_from_any_state_inv_admits() {
             "type Body = super::CopyingLinkTx;",
             "    Body { staged: Any::any() }",
             "fn operation_tx() {",
-            "    let mut world = HarnessWorld { state: Any::any() };",
+            "    let mut world = HarnessWorld { state: Any::any(), functions: HarnessFunctions::default() };",
             "    kani::assume(<Body as LinkTxAbstraction>::invariant(&body));",
             "    let before = <Body as LinkTxAbstraction>::abstract_state(&body);",
             "    let frame: LinkTxBytesFrameMax = Any::any();",

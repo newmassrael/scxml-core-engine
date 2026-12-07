@@ -290,11 +290,23 @@ impl Any for HarnessWorldState {
     }
 }
 
+/// The answers of the functions of the world (docs/adr/0170, the amendment of
+/// 2026-12-07): of each, the arguments of every application and the answer
+/// chosen for them the first time, so the same arguments answer the same.
+#[derive(Default)]
+pub struct HarnessFunctions {
+{% for f in functions %}
+    pub {{ f.ident }}: core::cell::RefCell<Vec<({{ f.key_type }}, {{ f.result }})>>,
+{% endfor %}
+}
+
 /// The world the seam's contracts describe and no more: each call asserts its
 /// precondition, chooses its result and the fields its frame lists, and
-/// assumes its postcondition (the amendment of order step 3, item 4).
+/// assumes its postcondition (the amendment of order step 3, item 4); a
+/// function of the world answers from its memo.
 pub struct HarnessWorld {
     pub state: HarnessWorldState,
+    pub functions: HarnessFunctions,
 {% for c in callers %}
     pub {{ c.accessor }}: {{ c.caller }}<{{ c.data }}, {{ c.unused }}, fn() -> u64>,
 {% endfor %}
@@ -307,6 +319,9 @@ impl {{ world_trait }} for HarnessWorld {
 {% for c in calls %}
 
     fn {{ c.ident }}(&mut self{{ c.params }}){% if c.result %} -> {{ c.result }}{% endif %} {
+{% if c.apply %}
+        {{ c.apply }}
+{% else %}
 {% for r in c.requires %}
         assert!({{ r.rust }}, {{ r.message }});
 {% endfor %}
@@ -323,6 +338,7 @@ impl {{ world_trait }} for HarnessWorld {
 {% if c.result %}
         result
 {% endif %}
+{% endif %}
     }
 {% endfor %}
 {% for c in callers %}
@@ -332,6 +348,25 @@ impl {{ world_trait }} for HarnessWorld {
     }
 {% endfor %}
 }
+{% if functions %}
+
+impl HarnessWorld {
+{% for f in functions %}
+
+    /// The function `{{ f.name }}` of the world: the answer it gave these
+    /// arguments before, or any value, which it gives them from now on.
+    pub fn {{ f.method }}(&self{{ f.params }}) -> {{ f.result }} {
+        let key = {{ f.key }};
+        if let Some((_, answer)) = self.functions.{{ f.ident }}.borrow().iter().find(|(held, _)| *held == key) {
+            return answer.clone();
+        }
+        let answer: {{ f.result }} = Any::any();
+        self.functions.{{ f.ident }}.borrow_mut().push((key, answer.clone()));
+        answer
+    }
+{% endfor %}
+}
+{% endif %}
 {% if callers %}
 
 /// The clock each checked caller below times its calls by: any time, so a
@@ -379,6 +414,7 @@ fn any_body() -> Body {
 fn init() {
     let mut world = HarnessWorld {
         state: HarnessWorldState::initial(),
+        functions: HarnessFunctions::default(),
 {% for c in callers %}
         {{ c.accessor }}: {{ c.caller }}::new({{ c.data }}::initial(), {{ c.unused }}, any_clock as fn() -> u64),
 {% endfor %}
@@ -435,12 +471,13 @@ fn {{ op.harness }}() {
 {% if callers %}
     let mut world = HarnessWorld {
         state: Any::any(),
+        functions: HarnessFunctions::default(),
 {% for c in callers %}
         {{ c.accessor }}: {{ c.caller }}::new({{ c.data }}::any(), {{ c.unused }}, any_clock as fn() -> u64),
 {% endfor %}
     };
 {% else %}
-    let mut world = HarnessWorld { state: Any::any() };
+    let mut world = HarnessWorld { state: Any::any(), functions: HarnessFunctions::default() };
 {% endif %}
     let mut body = any_body();
     kani::assume(<Body as {{ abstraction_trait }}>::invariant(&body));

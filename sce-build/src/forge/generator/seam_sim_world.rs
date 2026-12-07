@@ -42,6 +42,7 @@ use super::seam_world::{literal_text, message, world_calls, world_state_fields, 
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
 use crate::forge::seam::{Below, Enumeration};
+use crate::forge::value_type::TypeOf;
 use crate::formal::seam_model::{
     DEFAULT_BYTE_VALUES, DEFAULT_INT_VALUES, DEFAULT_MAX_BYTES_LENGTH,
 };
@@ -84,6 +85,10 @@ const LOCAL_NAMES: &[(&str, &str)] = &[
     ),
     ("at", "the answer the simulated world's host chose"),
     ("text", "the text of an answer of the simulated world"),
+    (
+        "sce_key",
+        "the text of the arguments of a function of the world",
+    ),
 ];
 
 /// The integers the simulated world tries: the contract module's
@@ -200,8 +205,12 @@ pub(super) fn render_seam_sim_world_rust(
         }));
     }
 
-    // The calls.
+    // The calls. A function of the world (docs/adr/0170, the amendment of
+    // 2026-12-07) answers as a call of no contract the first time it is
+    // given its arguments, and as it did from then on: its memo is a field of
+    // the world, keyed by the text of its arguments.
     let mut calls = Vec::with_capacity(m.world.calls.len());
+    let mut functions = Vec::new();
     for call in world_calls(m, &l, &names, &translator)? {
         let what = format!("the world call `{}`", call.call.name);
         let mut locals = Scope::new(m, Language::Rust);
@@ -279,6 +288,28 @@ pub(super) fn render_seam_sim_world_rust(
                 "witnesses": call.witnesses.get(name).cloned().unwrap_or_default(),
             }));
         }
+        let memo = match (&call.call.result, call.call.function) {
+            (Some(SeamType::Value(ty)), true) => {
+                let field = format!("sce_{}_answers", call.ident);
+                functions.push(serde_json::json!({
+                    "field": field,
+                    "result": names.value(&l, ty),
+                }));
+                // A byte string and a text are handed by reference, every
+                // other value as it is.
+                let key: Vec<String> = call
+                    .call
+                    .params
+                    .iter()
+                    .map(|p| match p.sce_type.value() {
+                        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => snake(&p.name),
+                        _ => format!("&{}", snake(&p.name)),
+                    })
+                    .collect();
+                Some(serde_json::json!({ "field": field, "key": key }))
+            }
+            _ => None,
+        };
         let admitted = if call.ensures.is_empty() {
             "true".to_string()
         } else {
@@ -307,6 +338,7 @@ pub(super) fn render_seam_sim_world_rust(
                 m.name
             )),
             "fresh_handle": fresh_handle,
+            "memo": memo,
         }));
     }
 
@@ -340,5 +372,6 @@ pub(super) fn render_seam_sim_world_rust(
         serde_json::json!(world_state_fields(m, &l, &names)),
     );
     ctx.insert("calls".into(), serde_json::json!(calls));
+    ctx.insert("functions".into(), serde_json::json!(functions));
     l.render(env, "seam_sim_world", ctx)
 }

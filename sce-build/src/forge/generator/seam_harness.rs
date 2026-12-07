@@ -34,7 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::seam_contract::{param_shapes, quoted, Named, Reading, Shape, Translator};
+use super::seam_contract::{apply_method, param_shapes, quoted, Named, Reading, Shape, Translator};
 use super::seam_interface::{byte_bounds, refused, snake, text_bounds, variant, RustNames, Scope};
 use super::seam_world::{
     literal_text, message, shapes, unit_of, world_calls, world_state_fields, Units,
@@ -88,6 +88,10 @@ const MODULE_NAMES: &[(&str, &str)] = &[
     ("any_body", "the harness's body of any fields"),
     ("init", "the harness of the init"),
     ("HarnessBelow", "the harness's state of the seams below"),
+    (
+        "HarnessFunctions",
+        "the harness's answers of the functions of the world",
+    ),
     ("any_clock", "the harness's clock of the seams below"),
 ];
 
@@ -591,7 +595,10 @@ pub(super) fn render_seam_harness_rust(
     let state_type = names.state_type();
     let abstraction_trait = names.abstraction_trait();
     let enum_aliases: BTreeSet<String> = enums.keys().cloned().collect();
-    let translator = Translator::new(m, &l, &enum_aliases);
+    // A contract of the init or of an operation applies a function of the
+    // world at the harness's world, `world` (docs/adr/0170, the amendment of
+    // 2026-12-07).
+    let translator = Translator::new(m, &l, &enum_aliases).applying_functions_at("world");
 
     // The module's names: the seam's unit's, brought in whole, the units of its
     // enumerations, and the harness's own.
@@ -686,6 +693,10 @@ pub(super) fn render_seam_harness_rust(
         )?;
         below_fields(one, &one.alias, &mut below_paths);
     }
+
+    // The functions of the world, each answered by a memo of the harness's
+    // world beside its calls (docs/adr/0170, the amendment of 2026-12-07).
+    let functions = harness_functions(m, &l, &names)?;
 
     // The world, read as the simulated world reads it (`seam_world`).
     let world_fields = shapes(&m.world.state);
@@ -946,11 +957,19 @@ pub(super) fn render_seam_harness_rust(
         }));
     }
 
-    // The unwinding bound (the amendment of order step 3, item 7).
+    // The unwinding bound (the amendment of order step 3, item 7), the
+    // fields of the records the operations answer among the values compared
+    // (the amendment of 2026-12-07).
+    let record_lengths = names
+        .records()
+        .values()
+        .flat_map(|record| record.fields.iter().map(|(_, ty)| ty))
+        .flat_map(lengths);
     let seam_bound = m
         .value_types()
         .into_iter()
         .flat_map(lengths)
+        .chain(record_lengths)
         .chain(below_lengths(below))
         .max()
         .unwrap_or(0);
@@ -970,6 +989,7 @@ pub(super) fn render_seam_harness_rust(
         serde_json::json!(world_state_fields),
     );
     ctx.insert("calls".into(), serde_json::json!(calls));
+    ctx.insert("functions".into(), serde_json::json!(functions));
     ctx.insert("operations_trait".into(), operations_trait.into());
     ctx.insert("abstraction_trait".into(), abstraction_trait.into());
     ctx.insert("has_state".into(), (!m.state.is_empty()).into());
@@ -980,6 +1000,76 @@ pub(super) fn render_seam_harness_rust(
     ctx.insert("operations".into(), serde_json::json!(operations));
     ctx.insert("unwind".into(), unwind.into());
     l.render(env, "seam_harness", ctx)
+}
+
+/// The functions of the world of `m` as the harness's world answers them
+/// (docs/adr/0170, the amendment of 2026-12-07), each a memo of the answers it
+/// gave, by the arguments it gave them for: an application to arguments it
+/// has answered answers as it did, and one to others chooses any value of the
+/// result's type, the random oracle of a model checker sampled lazily. Each
+/// argument is held as a contract reads it: a byte string and a text as their
+/// bytes, an integer as `i128`, a `bool` as it is. Each memo's method is taken
+/// beside the world's calls.
+fn harness_functions(
+    m: &SeamModel,
+    l: &LangCtx,
+    names: &RustNames,
+) -> Result<Vec<serde_json::Value>, ForgeError> {
+    let mut methods = Scope::new(m, Language::Rust);
+    for call in m.world.calls.iter().filter(|call| !call.function) {
+        methods.hold(
+            &snake(&call.name),
+            format!("the world call `{}`", call.name),
+        );
+    }
+    let mut functions = Vec::new();
+    for function in m.functions() {
+        let method = apply_method(&function.name);
+        methods.take(
+            &method,
+            format!(
+                "the harness's answer of the function `{}` of the world",
+                function.name
+            ),
+        )?;
+        let Some(SeamType::Value(answer)) = &function.result else {
+            return Err(refused(
+                m,
+                format!(
+                    "the function `{}` of the world answers no value",
+                    function.name
+                ),
+            ));
+        };
+        let mut params = String::new();
+        let mut key_type = String::from("(");
+        let mut key = String::from("(");
+        for (at, param) in function.params.iter().enumerate() {
+            let arg = format!("arg{at}");
+            let (ty, held, value) = match param.sce_type.value() {
+                Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => {
+                    ("&[u8]", "Vec<u8>", format!("{arg}.to_vec()"))
+                }
+                Some(TypeOf::Scalar(SceType::Bool)) => ("bool", "bool", arg.clone()),
+                _ => ("i128", "i128", arg.clone()),
+            };
+            params.push_str(&format!(", {arg}: {ty}"));
+            key_type.push_str(&format!("{held}, "));
+            key.push_str(&format!("{value}, "));
+        }
+        key_type.push(')');
+        key.push(')');
+        functions.push(serde_json::json!({
+            "name": function.name,
+            "ident": snake(&function.name),
+            "method": method,
+            "params": params,
+            "key_type": key_type,
+            "key": key,
+            "result": names.value(l, answer),
+        }));
+    }
+    Ok(functions)
 }
 
 /// The parameters of the init or an operation as the harness holds them: each

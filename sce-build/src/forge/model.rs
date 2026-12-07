@@ -10105,7 +10105,9 @@ impl SeamFrame {
 /// One `<sce:call>` of a seam's world (docs/adr/0170, D1): its precondition is
 /// an obligation of the body, its postcondition what the body may assume. Its
 /// contract reads its parameters, `result` and the world state's fields by
-/// their names.
+/// their names. A `<sce:function>` of the world is read as a call too, one of
+/// no contract and no frame whose answer is a function of its arguments
+/// ([`SeamCall::function`]).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct SeamCall {
@@ -10123,7 +10125,15 @@ pub struct SeamCall {
     /// does not list keeps its value (docs/adr/0170, D1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifies: Vec<SeamModifies>,
-    /// Source line of the `<sce:call>`, where a refusal of it anchors.
+    /// Whether it is a function of the world, a `<sce:function>`
+    /// (docs/adr/0170, the amendment of 2026-12-07): an uninterpreted function
+    /// that answers the same for the same arguments and changes nothing, which
+    /// a body calls as it calls any call and the contracts of the init and the
+    /// operations apply by its name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub function: bool,
+    /// Source line of the `<sce:call>` or the `<sce:function>`, where a
+    /// refusal of it anchors.
     #[serde(skip, default)]
     pub source_line: Option<u32>,
 }
@@ -10209,6 +10219,20 @@ impl SeamOperation {
 }
 
 impl SeamModel {
+    /// The function of the world named `name` (docs/adr/0170, the amendment of
+    /// 2026-12-07), which a contract of the init or of an operation applies.
+    pub fn function(&self, name: &str) -> Option<&SeamCall> {
+        self.world
+            .calls
+            .iter()
+            .find(|call| call.function && call.name == name)
+    }
+
+    /// The functions of the world, in document order.
+    pub fn functions(&self) -> impl Iterator<Item = &SeamCall> {
+        self.world.calls.iter().filter(|call| call.function)
+    }
+
     /// Whether the seam is pure (docs/adr/0170, D4, and the amendment in order
     /// step 7): no abstract state and no init to establish one, and no world,
     /// no handle, no world state, no call and no seam below, so each operation

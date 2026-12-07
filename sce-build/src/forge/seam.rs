@@ -34,8 +34,8 @@ use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, Valid
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
     ContractClause, EnumModel, EnumRef, EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind,
-    ParsedForge, SceType, SeamField, SeamFrame, SeamInit, SeamLiteral, SeamModel, SeamModifies,
-    SeamParam, SeamType,
+    ParsedForge, SceType, SeamCall, SeamField, SeamFrame, SeamInit, SeamLiteral, SeamModel,
+    SeamModifies, SeamParam, SeamType,
 };
 use crate::forge::static_enum::{CallEnums, EnumReading};
 use crate::forge::types::{EnumScope, FuncSig, InferredType, RecordShape, TypeCtx};
@@ -64,10 +64,49 @@ pub const HANDLE_TYPES: &[&str] = &["handle:<name>", "optional<handle:<name>>"];
 
 /// The type an operation's result also takes (docs/adr/0170, D1, "a record of
 /// both"; the amendment in order step 5): a record an event-schema document
-/// declares, each of its fields a `bool`, a fixed-width integer or an
-/// enumeration the seam imports, which a postcondition reads field by field as
+/// declares, each of its fields a `bool`, a fixed-width integer, an
+/// enumeration the seam imports, or a byte string or a text of a bound (the
+/// amendment of 2026-12-07), which a postcondition reads field by field as
 /// `result.<field>`.
-pub const RECORD_RESULT: &str = "record:<alias> of bool, fixed-width integer and enum:<alias>                                  fields, as an operation's result";
+pub const RECORD_RESULT: &str = "record:<alias> of bool, fixed-width integer, enum:<alias>, \
+                                 bytes[N] and string[N] fields, as an operation's result";
+
+/// The types a function of the world takes and answers (docs/adr/0170, the
+/// amendment of 2026-12-07), as a refusal lists them: the values an
+/// uninterpreted function is applied to and answers in every checker that
+/// reads one, without an enumeration's alias or a list's count.
+pub const FUNCTION_TYPES: &[&str] = &[
+    "bool",
+    "uint8",
+    "uint16",
+    "uint32",
+    "uint64",
+    "int8",
+    "int16",
+    "int32",
+    "int64",
+    "bytes[N]",
+    "string[N]",
+];
+
+/// The operations a contract applies by name, each with what it is, as a
+/// refusal of a function of the world that takes one of their names says it:
+/// a function is applied by its name as these are, so it takes none of theirs
+/// (docs/adr/0170, the amendment of 2026-12-07).
+pub const CONTRACT_OPERATIONS: &[(&str, &str)] = &[
+    (
+        "len",
+        "`len(b)`, the length a contract reads a byte string or a text by",
+    ),
+    (
+        SLICE,
+        "`slice(b, from, to)`, the bytes a contract reads a byte string's part by",
+    ),
+    (
+        contract::OLD,
+        "`old(e)`, which a postcondition reads the value of `e` before the call by",
+    ),
+];
 
 /// The name an operation's and the init's contract reads the world state by,
 /// `world.<field>`.
@@ -141,6 +180,31 @@ pub fn admits(ty: &ValueType) -> bool {
 /// no parameter of a generic document.
 fn written(bound: &Bound) -> bool {
     bound.limit.is_none() && bound.expr.is_none()
+}
+
+/// Whether a function of the world takes or answers a value of `ty`
+/// (docs/adr/0170, the amendment of 2026-12-07): `bool`, a fixed-width
+/// integer, `bytes[N]` or `string[N]`, each bound read as [`admits`] reads
+/// it. An enumeration is left out: a function is uninterpreted, and an
+/// enumeration's answer is what a world call states with its contract.
+pub fn admits_in_function(ty: &ValueType) -> bool {
+    match ty {
+        TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
+        TypeOf::Scalar(scalar) => {
+            matches!(scalar, SceType::Bool) || scalar.int_value_range().is_some()
+        }
+        _ => false,
+    }
+}
+
+/// Whether a record an operation answers takes a field of `ty`
+/// (docs/adr/0170, the amendment in order step 5 and the amendment of
+/// 2026-12-07): a scalar of a seam, or a byte string or a text of a bound.
+fn admits_in_record(ty: &ValueType) -> bool {
+    match ty {
+        TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
+        other => admits_scalar(other),
+    }
 }
 
 /// `bool`, a fixed-width integer or `enum:<alias>`.
@@ -223,7 +287,6 @@ impl ResultRecord {
 /// import: what every reader of a seam's results reads a record's fields
 /// from. An import that cannot be read, or is of no event schema, is left
 /// out, [`check`]'s to refuse.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn result_records(
     parsed: &ParsedForge,
     base_dir: &Path,
@@ -257,7 +320,8 @@ fn record_import<'i>(imports: &'i [ForgeImport], alias: &str) -> Option<&'i Forg
 /// Each record an operation of `model` answers, read from its import and
 /// held to what a seam's result takes (docs/adr/0170, the amendment in order
 /// step 5): an import of an event schema the alias names, each field a
-/// `bool`, a fixed-width integer or an enumeration, and each enumeration one
+/// `bool`, a fixed-width integer, an enumeration, or a byte string or a text
+/// of a bound (the amendment of 2026-12-07), and each enumeration one
 /// the seam imports by the alias the record imports it by. Answered by alias,
 /// as [`result_records`] answers them.
 fn check_records(
@@ -315,11 +379,12 @@ fn check_records(
         let schema_dir = source.path.parent().unwrap_or(base_dir);
         let record = ResultRecord::of(declared);
         for (field, ty) in &record.fields {
-            let rule = if !admits_scalar(ty) {
+            let rule = if !admits_in_record(ty) {
                 Some(format!(
                     "each field of a record an operation answers is a `bool`, a fixed-width \
-                     integer or an enumeration (docs/adr/0170, the amendment in order step 5); \
-                     the field `{field}` is `{ty}`"
+                     integer, an enumeration, or a byte string or a text of a bound \
+                     (docs/adr/0170, the amendment in order step 5 and the amendment of \
+                     2026-12-07); the field `{field}` is `{ty}`"
                 ))
             } else {
                 ty.enum_aliases().into_iter().find_map(|enum_alias| {
@@ -940,7 +1005,11 @@ fn check_contracts(
     let mut world_fields = fields_of(&model.world.state, &format!("{WORLD}."));
     world_fields.extend(below_fields.iter().map(|(path, ty)| (path.clone(), ty)));
     let world = (world_fields.as_slice(), records.as_slice());
-    for call in &model.world.calls {
+    // A function of the world is applied in the contracts of the init and
+    // the operations alone: a world call's contract states the world, and a
+    // function is what the world answers (the amendment of 2026-12-07).
+    let functions: Vec<&SeamCall> = model.functions().collect();
+    for call in model.world.calls.iter().filter(|call| !call.function) {
         let mut names = params_of(&call.params);
         names.extend(fields_of(&model.world.state, ""));
         let place = Scope {
@@ -948,6 +1017,7 @@ fn check_contracts(
             result: call.result.as_ref().and_then(|r| r.value()),
             result_fields: Vec::new(),
             world: None,
+            functions: &[],
         };
         place.judge(&call.requires, &call.ensures, enums, document)?;
     }
@@ -957,6 +1027,7 @@ fn check_contracts(
             result: init.result.value(),
             result_fields: Vec::new(),
             world: Some(world),
+            functions: &functions,
         };
         place.judge(&init.requires, &init.ensures, enums, document)?;
     }
@@ -980,12 +1051,14 @@ fn check_contracts(
                     .map(|(field, ty)| (format!("{RESULT}.{field}"), ty))
                     .collect(),
                 world: Some(world),
+                functions: &functions,
             },
             None => Scope {
                 names,
                 result: op.result.as_ref().and_then(|r| r.value()),
                 result_fields: Vec::new(),
                 world: Some(world),
+                functions: &functions,
             },
         };
         place.judge(&op.requires, &op.ensures, enums, document)?;
@@ -997,12 +1070,14 @@ fn check_contracts(
 /// clauses read, its result, which a postcondition alone reads, whole or, where
 /// it is a record, field by field by their paths below `result`, and, where it
 /// reads them so, the world state's fields by their paths below `world` and
-/// the records those paths pass through.
+/// the records those paths pass through, and the functions of the world it
+/// applies.
 struct Scope<'m, 'w> {
     names: Vec<Named<'m>>,
     result: Option<&'m ValueType>,
     result_fields: Vec<Named<'m>>,
     world: Option<(&'w [Named<'m>], &'w [String])>,
+    functions: &'w [&'m SeamCall],
 }
 
 impl Scope<'_, '_> {
@@ -1022,6 +1097,7 @@ impl Scope<'_, '_> {
             Place::Precondition,
             &self.names,
             records,
+            self.functions,
             enums,
             document,
         )?;
@@ -1037,6 +1113,7 @@ impl Scope<'_, '_> {
             Place::Postcondition,
             &self.names,
             &records,
+            self.functions,
             enums,
             document,
         )
@@ -1045,12 +1122,15 @@ impl Scope<'_, '_> {
 
 /// Judge each of `clauses`, at `place`, in the scope of `names`, the
 /// records `records` (`world` and the paths below it, where the scope reads
-/// the world), the enumerations the document imports and the byte operations.
+/// the world), the functions of the world `functions`, each applied to
+/// arguments of its parameters' types and answering its result's, the
+/// enumerations the document imports and the byte operations.
 fn judge_clauses(
     clauses: &[ContractClause],
     place: Place,
     names: &[Named<'_>],
     records: &[String],
+    functions: &[&SeamCall],
     enums: &BTreeMap<String, Enumeration>,
     document: &str,
 ) -> Result<(), Located<ForgeError>> {
@@ -1091,6 +1171,20 @@ fn judge_clauses(
         SLICE,
         FuncSig::new(vec![InferredType::Bytes, index, index], InferredType::Bytes),
     );
+    let typed = |ty: Option<&ValueType>| ty.map_or(InferredType::Unknown, InferredType::of_value);
+    for function in functions {
+        ctx.insert_func(
+            function.name.as_str(),
+            FuncSig::new(
+                function
+                    .params
+                    .iter()
+                    .map(|param| typed(param.sce_type.value()))
+                    .collect(),
+                typed(function.result.as_ref().and_then(SeamType::value)),
+            ),
+        );
+    }
     let var_alias = |path: &str| {
         names
             .iter()

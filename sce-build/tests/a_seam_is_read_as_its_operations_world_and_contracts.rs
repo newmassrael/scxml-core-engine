@@ -410,6 +410,55 @@ const CASES: &[Case] = &[
         code: "expression/unknown-identifier",
         exit: 4,
     },
+    // The functions of the world (the amendment of 2026-12-07).
+    Case {
+        name: "function_named_len",
+        body: r#"  <sce:world>
+    <sce:function name="len" result="uint8">
+      <sce:param name="frame" type="bytes[8]"/>
+    </sce:function>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-name-taken",
+        exit: 3,
+    },
+    Case {
+        name: "function_of_an_enumeration",
+        body: r#"  <sce:world>
+    <sce:function name="sent" result="bool">
+      <sce:param name="outcome" type="enum:tx_result"/>
+    </sce:function>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "function_of_no_result",
+        body: r#"  <sce:world>
+    <sce:function name="digest">
+      <sce:param name="frame" type="bytes[8]"/>
+    </sce:function>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+        code: "validation/missing-attribute",
+        exit: 3,
+    },
+    Case {
+        name: "function_in_a_world_call",
+        body: r#"  <sce:world>
+    <sce:function name="even" result="bool">
+      <sce:param name="frame" type="bytes[8]"/>
+    </sce:function>
+    <sce:call name="transmit" result="bool">
+      <sce:param name="frame" type="bytes[8]"/>
+      <sce:ensure cond="result === even(frame)"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+        code: "expression/unsupported-builtin",
+        exit: 4,
+    },
     // The frame (the amendment that states the frame, item 4).
     Case {
         name: "frame_of_no_world_state",
@@ -1254,7 +1303,8 @@ fn an_operation_answers_a_record_its_postcondition_reads_field_by_field() {
 
 /// Each place a record is not taken is refused by its rule: a parameter of a
 /// record (a record answers, it is not passed), a result whose alias no
-/// event-schema import names, a record of a field no scalar of a seam is, a
+/// event-schema import names, a record of a field that is neither a scalar of
+/// a seam nor a byte string or a text of a bound (a float), a
 /// record whose enumeration the seam imports by another alias than the
 /// record's, and a postcondition that reads a field the record does not
 /// declare. Turns red if any of them is accepted, or refused by another rule
@@ -1285,11 +1335,11 @@ fn a_record_is_refused_where_a_seam_does_not_take_one() {
             code: "validation/invalid-attribute",
         },
         RecordCase {
-            name: "record_of_a_text",
+            name: "record_of_a_float",
             body: ANSWERS_A_RECORD.to_string(),
             record: answer(
                 "tx_result",
-                r#"    <data id="label" sce:type="string[8]" sce:direction="in"/>"#,
+                r#"    <data id="ratio" sce:type="float64" sce:direction="in"/>"#,
             ),
             code: "validation/attribute-rule-violated",
         },
@@ -1323,4 +1373,64 @@ fn a_record_is_refused_where_a_seam_does_not_take_one() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A record an operation answers holds a byte string and a text of a bound
+/// beside its scalars (docs/adr/0170, the amendment of 2026-12-07), and its
+/// postcondition reads their lengths. Turns red if `admits_in_record` in
+/// `forge::seam` refuses a byte string or a text.
+#[test]
+fn a_record_holds_a_byte_string_and_a_text_of_a_bound() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let anchor = r#"    <sce:ensure cond="result.count === count"/>"#;
+    assert!(ANSWERS_A_RECORD.contains(anchor), "the anchor moved");
+    let body = ANSWERS_A_RECORD.replace(
+        anchor,
+        r#"    <sce:ensure cond="result.count === count"/>
+    <sce:ensure cond="len(result.label) &lt;= 8 &amp;&amp; len(result.digest) &lt;= 4"/>"#,
+    );
+    with_answer(
+        dir.path(),
+        "tally",
+        &body,
+        &answer(
+            "tx_result",
+            r#"    <data id="label" sce:type="string[8]" sce:direction="in"/>
+    <data id="digest" sce:type="bytes[4]" sce:direction="in"/>"#,
+        ),
+    );
+    let output = check(dir.path(), "tally.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A function of the world (docs/adr/0170, the amendment of 2026-12-07) is
+/// applied by its name in an operation's postcondition, at the types of its
+/// parameters, and answers the type of its result: a byte string compared with
+/// the operation's own. Turns red if `check_contracts` in `forge::seam` puts
+/// no function in an operation's scope (`judge_clauses`' `functions`), or if
+/// the reader refuses `<sce:function>` in `<sce:world>`.
+#[test]
+fn a_function_of_the_world_is_applied_in_a_postcondition() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let body = r#"  <sce:world>
+    <sce:function name="digest" result="bytes[4]">
+      <sce:param name="frame" type="bytes[8]"/>
+      <sce:param name="salt" type="uint16"/>
+    </sce:function>
+  </sce:world>
+  <sce:operation name="seal" result="bytes[4]">
+    <sce:param name="frame" type="bytes[8]"/>
+    <sce:ensure cond="result === digest(frame, 7)"/>
+  </sce:operation>"#;
+    std::fs::write(dir.path().join("seal.scxml"), seam("seal", body)).expect("write the seam");
+    let output = check(dir.path(), "seal.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

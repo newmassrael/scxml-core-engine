@@ -289,11 +289,43 @@ fn record_type(
     language: Language,
 ) -> String {
     match records.get(alias) {
+        // A Rust payload that holds a byte string or a text is generic over
+        // the storage it holds them in (docs/adr/0086, section 16.3); a seam
+        // holds its values inline, as its own byte strings are (the amendment
+        // of 2026-12-07).
+        Some(record)
+            if matches!(language, Language::Rust)
+                && record
+                    .fields
+                    .iter()
+                    .any(|(_, ty)| matches!(ty, TypeOf::Bytes { .. } | TypeOf::Text { .. })) =>
+        {
+            format!(
+                "{}<::sce_portable_bytes::Inline>",
+                event_schema_payload_type(&record.document, language)
+            )
+        }
         Some(record) => event_schema_payload_type(&record.document, language),
         None => unreachable!(
             "the record `{alias}` an operation answers is imported, as forge::seam::check holds \
              it, and these names are made with the seam's imports (with_records)"
         ),
+    }
+}
+
+/// The first line of the documentation of the world call `call`: a function
+/// of the world (docs/adr/0170, the amendment of 2026-12-07) says what an
+/// implementation of the world owes it, the same answer for the same
+/// arguments, since it states no contract.
+fn world_call_head(call: &SeamCall) -> String {
+    if call.function {
+        format!(
+            "The function `{}` of the world: it answers the same for the same arguments \
+             and changes nothing.",
+            call.name
+        )
+    } else {
+        format!("The world call `{}`.", call.name)
     }
 }
 
@@ -975,7 +1007,7 @@ pub(super) fn render_seam_rust(
             .unwrap_or_default();
         world_items.push(item(
             rust_doc(&contract_paragraphs(
-                format!("The world call `{}`.", call.name),
+                world_call_head(call),
                 &call.requires,
                 &call.ensures,
                 &[],
@@ -1474,7 +1506,7 @@ pub(super) fn render_seam_c11(
             .unwrap_or_else(|| "void".to_string());
         calls.push(item(
             c_doc(&contract_paragraphs(
-                format!("The world call `{}`.", call.name),
+                world_call_head(call),
                 &call.requires,
                 &call.ensures,
                 &[],

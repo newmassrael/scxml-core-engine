@@ -23,7 +23,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::seam_contract::{
-    param_shapes, quoted, Equated, Named, Reading, Shape, Source, Translator,
+    applied_in_world, param_shapes, quoted, Equated, Named, Reading, Shape, Source, Translator,
 };
 use super::seam_interface::{refused, snake, variant, RustNames, Scope};
 use super::*;
@@ -206,6 +206,10 @@ pub(super) struct WorldCall<'m> {
     /// domain ([`witnesses`]), by `result` and by the document names of the
     /// fields in `chosen`.
     pub(super) witnesses: BTreeMap<String, Vec<String>>,
+    /// Where the call is a function of the world (docs/adr/0170, the
+    /// amendment of 2026-12-07), the Kani harness's world's answer to it:
+    /// its memo of the function, which the contracts that apply it ask too.
+    pub(super) apply: Option<String>,
 }
 
 impl WorldCall<'_> {
@@ -218,6 +222,7 @@ impl WorldCall<'_> {
             "requires": self.requires,
             "chosen": self.chosen.iter().map(String::as_str).map(snake).collect::<Vec<_>>(),
             "ensures": self.ensures,
+            "apply": self.apply,
         })
     }
 }
@@ -295,6 +300,7 @@ pub(super) fn world_calls<'m>(
             chosen,
             ensures,
             witnesses: witnessed,
+            apply: call.function.then(|| applied_in_world(call)),
         });
     }
     Ok(calls)

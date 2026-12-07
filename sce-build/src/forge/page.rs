@@ -235,6 +235,10 @@ pub enum Word {
     World,
     Init,
     Operation,
+    /// A function of a seam's world (docs/adr/0170, the amendment of
+    /// 2026-12-07): its signature alone, since it states no contract and no
+    /// frame, so its line opens no block.
+    Function,
     /// The heads of the declaration kinds of the test profile
     /// (docs/SCE_TEST_PROFILE.md §11). What each declares is nested under
     /// it, so the line names the word a shape closes the block with.
@@ -510,6 +514,7 @@ impl Word {
         Word::World,
         Word::Init,
         Word::Operation,
+        Word::Function,
         Word::TestTemplate,
         Word::TestPortType,
         Word::TestConfiguration,
@@ -745,6 +750,7 @@ fn en_word(w: Word) -> &'static str {
         Word::World => "world",
         Word::Init => "init",
         Word::Operation => "operation",
+        Word::Function => "function",
         Word::TestTemplate => "test-template",
         Word::TestPortType => "test-port-type",
         Word::TestConfiguration => "test-configuration",
@@ -1388,6 +1394,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::World => "세계",
         Word::Init => "초기화",
         Word::Operation => "연산",
+        Word::Function => "함수",
         Word::TestTemplate => "시험템플릿",
         Word::TestPortType => "시험포트형",
         Word::TestConfiguration => "시험구성",

@@ -2798,6 +2798,17 @@ fn render_seam(m: &SeamModel) -> Vec<Node> {
                     out.line(&seam_field_line(field));
                 }
                 for call in &world.calls {
+                    // A function of the world states no contract and no
+                    // frame: its signature is the whole of it.
+                    if call.function {
+                        out.line_of(seam_signature(
+                            Word::Function,
+                            &call.name,
+                            &call.params,
+                            call.result.as_ref(),
+                        ));
+                        continue;
+                    }
                     out.line_of(seam_signature(
                         Word::Call,
                         &call.name,
