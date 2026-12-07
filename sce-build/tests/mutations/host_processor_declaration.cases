@@ -266,15 +266,19 @@ PY
 # `check_and_generate_agree_about_a_host_declaration` asserts they do not.
 # Re-aimed 2026-10-27 when the call moved into the shared preparation; the
 # earlier form deleted the call at `check`'s site and no longer has one to
-# delete.
+# delete. Re-aimed 2026-12-07 when `check` judged each document of the
+# closure of its imports through one preparation, which reads the lists from
+# the flags every such document is checked under.
 mutation_case "check accepts the declaration and never applies it" <<'PY'
 edit("sce-build/src/cli/mod.rs",
-     """                parent_template: false,
-                host_processor: &host_processor,
-                host_invoker: &host_invoker,""",
-     """                parent_template: false,
+     """                parent_template: as_child,
+                host_processor,
+                host_invoker,
+                source_hex: None,""",
+     """                parent_template: as_child,
                 host_processor: &[],
-                host_invoker: &[],""")
+                host_invoker: &[],
+                source_hex: None,""")
 PY
 
 mutation_case "check does not publish what it was told" <<'PY'
