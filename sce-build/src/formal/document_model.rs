@@ -9138,9 +9138,11 @@ mod tests {
     /// string read as every lane reads it, a walk over a byte string a fold of
     /// as many passes as its bound, an append held to the buffer's bound, and
     /// a loop a fold of one pass more than its max-iter, the last failing
-    /// `loop-passes` (docs/adr/0169, D2). Turns red if a call is refused
-    /// (`static_terms::call`), an operator is written without its type, or a
-    /// fold loses its bound (`Body::folded`).
+    /// `loop-passes` (docs/adr/0169, D2), and a buffer returned by its name
+    /// whole, as every lane returns it. Turns red if a call is refused
+    /// (`static_terms::call`), an operator is written without its type, a
+    /// fold loses its bound (`Body::folded`), or a buffer returned by name is
+    /// judged as a value (`Body::returned_whole`).
     #[test]
     fn an_algorithm_a_document_calls_is_the_operator_its_body_is() {
         let written = write(
@@ -9157,7 +9159,7 @@ mod tests {
             "\\* @type: (Int, Int) => Ok(Seq(Int)) | Fail(Str) | Beyond(UNIT);\n\
              DocAlgorithm_cantp_flow_control(",
             "ByteAt(",
-            ".vars.frame, 0)",
+            ".vars.frame, DocState",
             "Shr(\"uint8\", ValueOf(",
             "EXCEPT !.vars.b = DocWalked",
             ", 8, [at |-> Ok(",
