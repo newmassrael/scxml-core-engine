@@ -825,11 +825,6 @@ pub struct FixtureDocument {
 }
 
 impl FixtureDocument {
-    /// Whether the document is there to read.
-    pub fn exists(&self) -> bool {
-        document_exists(&self.path)
-    }
-
     /// The path, for a sentence about the document.
     pub fn display(&self) -> std::path::Display<'_> {
         self.path.display()
@@ -2791,7 +2786,7 @@ pub fn lang_supports_fixture(
     );
     if is_non_mcu && matches!(fixture.spec, FixtureSpec::Codec { .. }) {
         let document = fixture.document(resource_dir);
-        if document.exists() && codec_has_mcu_only_features(&document)? {
+        if document_exists(&document.path) && codec_has_mcu_only_features(&document)? {
             return Ok(false);
         }
     }
@@ -2801,7 +2796,7 @@ pub fn lang_supports_fixture(
     // bounded — which is the same answer the generator reads.
     if matches!(fixture.spec, FixtureSpec::Codec { .. }) {
         let document = fixture.document(resource_dir);
-        if document.exists() {
+        if document_exists(&document.path) {
             let model = read_codec_model(&document, &fixture.name)?;
             if model.encoding == crate::forge::model::CodecEncoding::Cbor
                 && crate::forge::cbor_codec::refusal(language, &model).is_some()
@@ -2847,7 +2842,7 @@ pub fn lang_supports_fixture(
         && !crate::forge::generator::lowers_may_fail(language)
     {
         let document = fixture.document(resource_dir);
-        if document.exists() && read_algorithm_may_fail(&document, &fixture.name)? {
+        if document_exists(&document.path) && read_algorithm_may_fail(&document, &fixture.name)? {
             return Ok(false);
         }
     }
@@ -2859,7 +2854,7 @@ pub fn lang_supports_fixture(
         && !crate::forge::codegen_matrix::ALGORITHM_MAP_BACKENDS.contains(&language)
     {
         let document = fixture.document(resource_dir);
-        if document.exists() && read_algorithm_holds_map(&document, &fixture.name)? {
+        if document_exists(&document.path) && read_algorithm_holds_map(&document, &fixture.name)? {
             return Ok(false);
         }
     }
@@ -2872,7 +2867,8 @@ pub fn lang_supports_fixture(
         && !crate::forge::codegen_matrix::ALGORITHM_TEXT_BUFFER_BACKENDS.contains(&language)
     {
         let document = fixture.document(resource_dir);
-        if document.exists() && read_algorithm_builds_text(&document, &fixture.name)? {
+        if document_exists(&document.path) && read_algorithm_builds_text(&document, &fixture.name)?
+        {
             return Ok(false);
         }
     }
@@ -2912,7 +2908,7 @@ fn generator_writes_fixture(
     resource_dir: &Path,
 ) -> Result<bool, String> {
     let document = fixture.document(resource_dir);
-    if !document.exists() {
+    if !document_exists(&document.path) {
         return Ok(false);
     }
     let path = &document.path;
@@ -5598,7 +5594,7 @@ pub fn render_harness(
                 // printer lowers. A Swift codec printed from its plan holds no element
                 // its encode derives and each byte string and text in its
                 // bounded type, which its `cases` fragment makes.
-                if document.exists() {
+                if document_exists(&document.path) {
                     // Each printer compiles the document the fixture's
                     // arguments make.
                     let _arguments = document.scope()?;
@@ -5640,7 +5636,7 @@ pub fn render_harness(
                             .unwrap_or(false);
                     }
                 }
-                if document.exists() {
+                if document_exists(&document.path) {
                     derive_codec_shape(
                         &document,
                         &fixture_name,

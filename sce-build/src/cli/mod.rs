@@ -18799,7 +18799,7 @@ fn cmd_list_fixtures(args: &ListFixturesArgs) {
                     *slot = false;
                     continue;
                 }
-                if document.exists() {
+                if crate::conformance::document_exists(&document.path) {
                     *slot = crate::conformance::has_test_vectors(&document).unwrap_or(false);
                 }
             }
