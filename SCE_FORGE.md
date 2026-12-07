@@ -1014,6 +1014,7 @@ Byte-level encode/decode. Bit position, size, endianness.
 | `tail` | Remaining bytes from `sce:byte` to end of frame | `sce:max-size` (the most bytes the field holds) |
 | `length-ref` | Size determined by another field's value | `sce:length-field="<field-id>"`, `sce:max-size` (the most bytes the field holds) |
 | `vle` | The canonical Zenoh ZInt (`uint16`, `uint32`, `uint64`), matching `zenoh` / `zenoh-pico` | none |
+| `quic-varint` | The QUIC variable-length integer of RFC 9000 §16 (`uint8`, `uint16`, `uint32`, `uint64`) | none |
 
 A `vle` field is a ZInt64 on the wire whatever its type, and its type bounds the value, not the encoding
 (SCE Protocol-Synthesis RFC Appendix B). A decode reads one ZInt as upstream Zenoh reads every one: up to eight
@@ -1023,6 +1024,18 @@ a `uint16` field reads `81 80 80 00` (the value 1 in four bytes) as 1 and refuse
 refuses a value for the length of its encoding. An encode writes the minimal encoding, at most 3 bytes for a
 `uint16`, 5 for a `uint32` and 9 for a `uint64`; that bounds what an encode writes and sizes its buffer, not what a
 decode reads.
+
+A `quic-varint` field (docs/adr/0198) is one to eight bytes: the two highest bits of the first byte name a length of
+1, 2, 4 or 8 bytes, and the rest of those bytes hold the value, most significant first, so a value holds at most
+62 bits. A decode reads every length, a longer one than the value needs included (`40 25` is 37, as `25` is),
+refuses a value past the type (`VleWidthOverflow`, `codec/vle-width-overflow`) and answers an input that ends
+inside the integer with `NeedMoreBytes`. An encode writes the shortest length: one byte below 2^6, two below 2^14,
+four below 2^30 and eight from there, so at most 2 bytes for a `uint8`, 4 for a `uint16` and 8 for a `uint32` or a
+`uint64`. A `uint8`, `uint16` or `uint32` field's write is total; a `uint64` value past 2^62 - 1 has no encoding,
+and the encode refuses it with `VleWidthOverflow` before it writes a byte, which its codec states (below). A
+`quic-varint` stands wherever a `vle` may: a plain field, the `sce:length-field` of a `length-ref` field, the
+count of an `<sce:repeat>`, the `sce:length-from` of an `<sce:embed>` and a variant's `tag`. Any other
+`sce:type` is refused as `validation/attribute-rule-violated`, as for `vle`.
 
 A `tail` or `length-ref` field without `sce:max-size`, and a `<sce:repeat>` without `max-count`, are refused as
 `validation/missing-attribute` (docs/adr/0077 §5): the bound is the codec's to state.
@@ -1111,7 +1124,8 @@ of kinds (docs/adr/0099, amendment of 2026-11-16): Rust's `Result`, a C11 status
 
 **Whether the encode can refuse a value — `sce:encode-may-fail`** (docs/adr/0065). An encode is total when every value a source can present (docs/adr/0058 §1) has a frame. It refuses a value at these places:
 
-- a byte or text length past a length field narrower than 64 bits, or empty where the wire holds the length less one (`sce:length-arith`);
+- a byte or text length past a length field narrower than 64 bits, or past 2^62 - 1 in a `uint64` `quic-varint` one, or empty where the wire holds the length less one (`sce:length-arith`);
+- a value past 2^62 - 1 in a `uint64` `quic-varint` field the value presents or states (docs/adr/0198);
 - a gated field whose presence disagrees with a gate the encoder cannot derive (a flag a parent passes in that the value does not say, `a.X || b.Y`, `<chain>.has(..)`);
 - a held codec that says one of its flag inputs, and is handed it from elsewhere: a flag bound to every entry of a list or a chain, the parent's own input, or an input a chain supplies from the entry before;
 - two lists that share one count with different lengths;
@@ -1128,7 +1142,7 @@ A codec states which kind it is on its root:
 
 **Fields one gate decides** (docs/adr/0065 §6 R4b). The presented fields gated on one flag-input one bit wide, or on one one-bit flag of the codec's own carrier, form a group when there are two or more of them; a length stated while its content is absent belongs to the side where the content is not, when all of its content is on one side of that one gate. A stated length whose content is under two gates, or on both sides of one, belongs to no group: the value presents it alone, stating it where all of its content is absent and saying nothing of it where some is there, and the encode refuses a stated length beside content that says another (`InconsistentSource`). On Rust a group of one side is a struct `{Codec}{Gate}` a value holds or not (`Option`), and a group of two sides is an enum of that name with a side `{Gate}` for while the gate holds and `Not{Gate}` for while it does not. Each form holds the group in one field named after the gate, and the source trait presents it by one accessor; the encode derives the gate from the side. An element whose type differs between the forms (text, bytes, a list, a body) is a type parameter of the group. A disjunction `a.X || b.Y` of one-bit flags of the codec's own carrier that no other gate reads is a group too (§6 R4c): an arm for each assignment of the flags that satisfies it, named after the flags it holds set (`WantsA`, `WantsAWantsB`), each holding every field the gate gates, held as an `Option` that is `None` under the one assignment that does not satisfy it; the flags are derived from the arm. The C++ codec printed from its plan holds a group as one element too: a group of one side as its arm's class, held where the gate is on that side, and a sum as a `std::variant` of its arms' classes, held in a `std::optional` where the gates allow no arm (docs/adr/0081 step 4). A list a group holds whose entries say an input it hands them is held to its law in each arm that holds it, as it is held alone (§6 R8): a flag of the carrier bound to every entry is the list's start where the value holds an arm that holds the list, and the bit the value presents where it holds another arm or none. An input of the codec's own bound to every entry is said by that start likewise, and by nothing where the value holds another arm or none (§6 R4e): `{Codec}::input_{i}(src)` is an `Option` read off the group's accessor, since a list a group holds has no accessor of its own. Such a list that a gate decides and that shares its count with a list always there (§6 R5) is held to its law in the one `Aligned` of the two the arm holds, which counts it as the list it holds. The list always there of such two, where its own entries say an input it hands them, is held to its law in every arm, the first of the `Aligned` where the arm holds both and alone in the other: a flag of the carrier bound to its entries is its start whichever arm the value holds. The other backends hold the fields one by one.
 
-The build holds the statement to the places it finds, once, before any backend renders. A codec that states it is total and refuses somewhere is `codec/undeclared-encode-refusal`, at the first such place, with what the value can say there. A codec that states `true` and refuses nowhere is `codec/encode-may-fail-without-refusal`. A conversion that cannot fail is not a refusal: a length into a 64-bit field, a count bounded by its list's `sce:max-count` into a field that holds the bound, a known arm's tag, and a default arm's tag, which the arm holds as a value inside the bits the tag is read from and outside every arm's tag (docs/adr/0065 §6 R3).
+The build holds the statement to the places it finds, once, before any backend renders. A codec that states it is total and refuses somewhere is `codec/undeclared-encode-refusal`, at the first such place, with what the value can say there. A codec that states `true` and refuses nowhere is `codec/encode-may-fail-without-refusal`. A conversion that cannot fail is not a refusal: a length into a 64-bit field other than a `quic-varint`, a count bounded by its list's `sce:max-count` into a field that holds the bound, a known arm's tag, and a default arm's tag, which the arm holds as a value inside the bits the tag is read from and outside every arm's tag (docs/adr/0065 §6 R3).
 
 On Rust, a total codec's encode returns only its sink's error:
 
