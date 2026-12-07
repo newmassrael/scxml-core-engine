@@ -9,13 +9,12 @@
 // Do not edit — regenerate from the source SCXML file.
 //
 // SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
-// container whose occupancy varies at runtime. Backing storage, chosen by the
-// consuming crate's own `std` feature (§synth-5-L):
-//   - with `std`:    `Vec<Option<T>>` capped at CAPACITY.
-//   - without `std`: `heapless::Vec<Option<T>, CAPACITY>`.
-// The feature only adds, as `sce-rust-runtime`'s does (docs/adr/0053): the
-// consuming crate declares `std = []` and lists it in `default`, and a
-// bare-metal crate depends on it with `default-features = false`.
+// container whose occupancy varies at runtime. Backing storage is the
+// runtime's `slots::Slots<T, CAPACITY>`: CAPACITY slots of `Option<T>`, on
+// the heap where `sce-forge-runtime` is built with its `alloc` feature, and in
+// the value where it is not. The runtime makes that choice where it is built,
+// so this unit names no feature of the crate that includes it (docs/adr/0053,
+// amendment of 2026-12-07).
 // A parallel `[u64; CAPACITY]` generation counter and a
 // `[u32; (CAPACITY + 31)/32]` occupancy bitmap turn the linear backing
 // into a slot-table with use-after-remove detection.
@@ -97,29 +96,17 @@ pub type {{ pascal }}Handle = ::sce_forge_runtime::portable::SlotIndex;
 {{ overflow_error_derives_attr }}
 pub struct {{ pascal }}OverflowError;
 
-{# cfg-conditional backing storage per §synth-5-L. The
-   #![cfg_attr(...)] form keeps the type alias visible to both
-   feature configurations so generated test code doesn't need
-   feature-aware imports.
+{# The backing storage is the runtime's (docs/adr/0053, amendment of
+   2026-12-07). It was a pair of aliases under the consuming crate's `std`
+   feature, which every crate that included a collection had to declare; the
+   runtime's `Slots` asks its own `alloc` instead, where the runtime is
+   built, so the unit names no feature and the consumer declares none. The
+   slots are read and written by their index through the slice they deref to,
+   and their count is CAPACITY from construction on.
 
-   The feature read is the consuming crate's `std`, and it adds: its
-   absence is the bare-metal storage. It was a `no_std` feature that took
-   the heap away, which a Cargo build that unified a bare-metal crate with
-   an application crate turned on for both (docs/adr/0053, amendment of
-   2026-10-21).
-
-   The heapless arm reaches heapless through the runtime's re-export
-   (`sce_forge_runtime::heapless`, the form the sibling codec template
-   already uses) rather than naming `::heapless` directly. This alias is
-   private and the crate exposes no heapless type in any public
-   signature, so a consumer never writes the name — naming it here would
-   have made heapless a dependency their manifest must declare to
-   compile code they never wrote. Consumers keep a single dependency
-   edge, on one pinned heapless version. #}
-#[cfg(feature = "std")]
-type {{ pascal }}Backing = ::std::vec::Vec<Option<{{ element_stored }}>>;
-#[cfg(not(feature = "std"))]
-type {{ pascal }}Backing = ::sce_forge_runtime::heapless::Vec<Option<{{ element_stored }}>, CAPACITY>;
+   The alias is private and the crate exposes no storage type in any public
+   signature, so a consumer never writes the name. #}
+type {{ pascal }}Backing = ::sce_forge_runtime::slots::Slots<{{ element_stored }}, CAPACITY>;
 
 /// `{{ pascal }}` — RFC §synth-5-L bounded-collection over element type
 /// `{{ element_pascal }}`. Capacity `{{ capacity }}`,
@@ -145,17 +132,8 @@ impl Default for {{ pascal }} {
 impl {{ pascal }} {
     /// Construct an empty `{{ pascal }}` with all slots free.
     pub fn new() -> Self {
-        let mut slots = {{ pascal }}Backing::new();
-        #[cfg(feature = "std")]
-        slots.reserve_exact(CAPACITY);
-        for _ in 0..CAPACITY {
-            #[cfg(feature = "std")]
-            slots.push(None);
-            #[cfg(not(feature = "std"))]
-            let _ = slots.push(None);
-        }
         Self {
-            slots,
+            slots: {{ pascal }}Backing::new(),
             generation: [0; CAPACITY],
             bitmap: [0; BITMAP_WORDS],
             count: 0,

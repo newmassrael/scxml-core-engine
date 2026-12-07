@@ -45,16 +45,14 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
+# alloc ON for the runtime: matches the downstream consumer build and
+# exercises the heap-backed facades (\`encode_to_vec\`) and the owned
+# projection's heap storage as well as the borrowed views. The facades exist
+# where the runtime is built with \`alloc\` (docs/adr/0053, amendment of
+# 2026-12-07), so this crate declares no feature of its own, as no consumer
+# does.
 [dependencies]
-sce-forge-runtime = { path = "$RUNTIME", default-features = false }
-
-# alloc ON: matches the downstream consumer build and exercises the
-# alloc-gated owned projection (\`{Codec}Owned\` / \`into_owned\`) as well as
-# the borrowed views. Declaring the feature also makes the goldens'
-# \`#[cfg(feature = "alloc")]\` blocks recognized cfg rather than "unexpected".
-[features]
-default = ["alloc"]
-alloc = ["sce-forge-runtime/alloc"]
+sce-forge-runtime = { path = "$RUNTIME", default-features = false, features = ["alloc"] }
 
 [workspace]
 EOF

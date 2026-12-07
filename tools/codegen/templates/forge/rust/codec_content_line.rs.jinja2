@@ -81,14 +81,15 @@ use sce_forge_runtime::content_line::{note_capacity, ContentLineReader, ContentL
 {% if enum_tables %}
 use sce_forge_runtime::content_line::EnumTexts;
 {% endif %}
-// `VecSink` and the heap-backed `encode_to_vec` facade are gated on the
-// runtime's `alloc` feature, as they are for a positional codec.
-#[cfg(feature = "alloc")]
-extern crate alloc;
-#[cfg(feature = "alloc")]
-use alloc::vec::Vec;
-#[cfg(feature = "alloc")]
-use sce_forge_runtime::codec::VecSink;
+// `VecSink` and the heap-backed `encode_to_vec` facade exist where the
+// runtime is built with its `alloc` feature, as they do for a positional
+// codec: the runtime's `with_alloc!` reads that choice, so this unit names no
+// feature of the crate that includes it (docs/adr/0053, amendment of
+// 2026-12-07).
+sce_forge_runtime::with_alloc! {
+    use sce_forge_runtime::__private::Vec;
+    use sce_forge_runtime::codec::VecSink;
+}
 {% if all_imports %}
 
 {% for imp in all_imports %}
@@ -217,12 +218,13 @@ impl<S: {{ storage_trait }}> {{ struct_name }}In<S> {
         {{ struct_name }}Wire::encode_form(self, w)
     }
 
-    /// [`encode`](Self::encode) into a new `Vec`.
-    #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Result<Vec<u8>, CodecError> {
-        let mut out: Vec<u8> = Vec::new();
-        self.encode(&mut VecSink::new(&mut out))?;
-        Ok(out)
+    sce_forge_runtime::with_alloc! {
+        /// [`encode`](Self::encode) into a new `Vec`.
+        pub fn encode_to_vec(&self) -> Result<Vec<u8>, CodecError> {
+            let mut out: Vec<u8> = Vec::new();
+            self.encode(&mut VecSink::new(&mut out))?;
+            Ok(out)
+        }
     }
 {% else %}
     /// Encode this component into `w`. No value is one a line refuses
@@ -231,12 +233,13 @@ impl<S: {{ storage_trait }}> {{ struct_name }}In<S> {
         {{ struct_name }}Wire::encode_form(self, w)
     }
 
-    /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.
-    #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
-        let mut out: Vec<u8> = Vec::new();
-        let Ok(()) = self.encode(&mut VecSink::new(&mut out));
-        out
+    sce_forge_runtime::with_alloc! {
+        /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.
+        pub fn encode_to_vec(&self) -> Vec<u8> {
+            let mut out: Vec<u8> = Vec::new();
+            let Ok(()) = self.encode(&mut VecSink::new(&mut out));
+            out
+        }
     }
 {% endif %}
 }

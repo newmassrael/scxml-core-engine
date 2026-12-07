@@ -5,9 +5,10 @@
 # Verify-before-ship gate for the borrowed zero-copy codec round:
 # proves that SCE-generated scalar codecs compile under `no_std`
 # WITHOUT the `alloc` feature. The generated codec structs hold
-# borrowed zero-copy views (`&'a [u8]` / `&'a str`) and gate every
-# `Vec` / `String` / `VecSink` / `encode_to_vec` site behind
-# `#[cfg(feature = "alloc")]`, so the decode + sink-based encode path
+# borrowed zero-copy views (`&'a [u8]` / `&'a str`) and declare every
+# `Vec` / `VecSink` / `encode_to_vec` site inside the runtime's
+# `with_alloc!`, which gives nothing where the runtime is built without
+# `alloc` (docs/adr/0053, amendment of 2026-12-07), so the decode + sink-based encode path
 # is reachable on a heap-free MCU target. This is the SCE-side mirror
 # of the consumer build that motivated the round (a downstream
 # codec crate failing `--no-default-features`).
@@ -103,11 +104,9 @@ publish = false
 sce-forge-runtime = { path = "$RUNTIME", default-features = false }
 sce-portable-bytes = { path = "$PORTABLE", default-features = false }
 
-# Declared (but left OFF for this gate) so the codec goldens'
-# \`#[cfg(feature = "alloc")]\` blocks are recognized cfg rather than
-# "unexpected" — keeps the no-alloc build warning-clean.
-[features]
-alloc = ["sce-forge-runtime/alloc", "sce-portable-bytes/alloc"]
+# No feature of this crate: a generated unit names none of the crate that
+# includes it (docs/adr/0053, amendment of 2026-12-07). Its heap facades exist
+# where the runtime is built with \`alloc\`, which this gate leaves off.
 
 [workspace]
 EOF
@@ -226,9 +225,6 @@ publish = false
 [dependencies]
 sce-forge-runtime = { path = "$RUNTIME", default-features = false }
 sce-portable-bytes = { path = "$PORTABLE", default-features = false }
-
-[features]
-alloc = ["sce-forge-runtime/alloc", "sce-portable-bytes/alloc"]
 
 [workspace]
 EOF

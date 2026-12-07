@@ -17,13 +17,6 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
-# The fewest features this crate builds with: `alloc`, which src/lib.rs
-# refuses to go without (the reason is above `default` below). The rustdoc
-# gate (scripts/gates/rustdoc-links.sh) documents a library with the fewest
-# features it builds with, which is none unless the library says otherwise.
-[package.metadata.sce]
-fewest-features = ["alloc"]
-
 # A server machine on the WebSocket binding for another language's client to
 # talk to (backends/kotlin/mesh's cross-language loopback test runs it).
 [[example]]
@@ -74,13 +67,6 @@ name = "https_signature_cross_language"
 required-features = ["https"]
 
 [features]
-# The generated modules gate their heap-backed facades (`encode_to_vec`, the
-# growable sink) on the feature of the crate that holds them, spelled
-# `alloc`. This crate cannot work without them — the router core keeps a
-# map of held envelopes — so the feature is on by default, and turning it
-# off is refused in src/lib.rs rather than left to fail inside a module.
-default = ["alloc"]
-alloc = ["sce-forge-runtime/alloc", "sce-portable-bytes/alloc"]
 # The WebSocket binding (SCE_MESH.md §mesh-18): a server that accepts and a
 # client that dials, moving bytes and readiness between a socket and the
 # core. Off by default: the core is transport-free, and a host that brings
@@ -132,8 +118,13 @@ https-conformance = ["https", "dep:rcgen"]
 browser = ["dep:sha2", "dep:base64", "dep:sce-rust-crypto", "dep:serde_json"]
 
 [dependencies]
-sce-forge-runtime = { path = "../forge-runtime", default-features = false }
-sce-portable-bytes = { path = "../portable-bytes", default-features = false }
+# With `alloc`, always: the router core keeps a map of held envelopes on the
+# heap, and the generated modules' heap-backed facades (`encode_to_vec`, the
+# growable sink) exist where the runtime is built with it. The runtime reads
+# its own feature for them (docs/adr/0053, amendment of 2026-12-07), so this
+# crate declares none of its own for generated code.
+sce-forge-runtime = { path = "../forge-runtime", default-features = false, features = ["alloc"] }
+sce-portable-bytes = { path = "../portable-bytes", default-features = false, features = ["alloc"] }
 # The engine's host-processor surface: a `<send target="#peer">` reaches the
 # router as the runtime's `HostSendRequest`, so the router reads the one
 # shape every generated send site fills rather than a second copy of it.
