@@ -53,7 +53,7 @@ pub enum ShiftCount {
 }
 
 /// What the interval analysis proved of each shift's count in a body
-/// ([`crate::forge::int_ranges::shift_counts`]): keyed by the expression as
+/// ([`crate::forge::int_ranges::body_proofs`]): keyed by the expression as
 /// written, trimmed, and the start and end of the shift in it, which is where
 /// the expression pipeline finds the same shift when it lowers the same text. A
 /// shift written once and judged at several points of the body holds the least
@@ -1611,19 +1611,28 @@ pub struct TypeCtx<'a> {
     /// operation proven so records no failure: Rust prints it through the forge
     /// runtime's `algorithm::proven` and every other backend prints its
     /// operator ([`discharge_proven_arithmetic`]). The body of an algorithm
-    /// that declares `may-fail` leaves it off and checks every operation, as
-    /// the contract says such a body does (SCE_FORGE.md §3.4.1).
+    /// that declares `may-fail` leaves it off: what the analysis of the whole
+    /// body proved is read there instead ([`Self::proven_in_body`]).
     ///
     /// [`discharge_proven_arithmetic`]: crate::forge::expr::discharge_proven_arithmetic
     pub proves_operations: bool,
     /// What the interval analysis proved of each shift's count in the body of
-    /// an algorithm that does not declare `may-fail` ([`ShiftCounts`]), set by
-    /// the algorithm renderer and empty everywhere else. A shift it holds is
-    /// printed as the language's own operator where the count is proven below
-    /// the width, and as the total shift otherwise (SCE_FORGE.md §3.4.1, "The
-    /// width of a shift"); a shift it does not hold is judged by its count's
-    /// type and spelling alone.
+    /// an algorithm ([`ShiftCounts`]), set by the algorithm renderer and empty
+    /// everywhere else. A shift it holds is printed as the language's own
+    /// operator where the count is proven below the width, as the total shift
+    /// where it is proven at least 0, and, in a `may-fail` body, checked where
+    /// it is proven neither (SCE_FORGE.md §3.4.1, "The width of a shift"); a
+    /// shift it does not hold is judged by its count's type and spelling alone.
     pub shift_counts: ShiftCounts,
+    /// What the interval analysis proved of the integer operations, index
+    /// reads and narrowing stores of the body of an algorithm that declares
+    /// `may-fail`, by the expression each is written in, set by the algorithm
+    /// renderer and empty everywhere else. Where failures are received
+    /// ([`Self::receives_failures`]) an operation it proves is discharged at
+    /// build and keeps the form it has in a body that declares no failure,
+    /// and only one it does not prove is checked when it runs (SCE_FORGE.md
+    /// §3.4.1).
+    pub(crate) proven_in_body: crate::forge::int_ranges::ProvenInBody,
     /// Whether `len(x)` is a `uint32` here rather than an untyped integer that
     /// takes the width of what it meets. Set for a `sce-static` statechart,
     /// whose accepted subset says a length is a `uint32` (docs/SCE_ACCEPTED_SUBSET.md
@@ -2083,6 +2092,7 @@ impl<'a> TypeCtx<'a> {
             integers_proven: false,
             proves_operations: false,
             shift_counts: ShiftCounts::new(),
+            proven_in_body: std::collections::BTreeMap::new(),
             lengths_are_uint32: false,
             exact_integers: false,
             reject_unknown_callees: false,

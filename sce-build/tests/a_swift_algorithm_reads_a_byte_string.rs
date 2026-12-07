@@ -54,13 +54,21 @@ fn a_byte_string_parameter_is_an_array_of_bytes_read_by_its_count_and_index() {
     );
 }
 
+/// A body that may fail reads a byte the analysis cannot prove inside the
+/// bytes through the checked read, which throws an index outside them; one it
+/// proves, `data[i]` under `i < n`, is read as a body that declares no failure
+/// reads it (SCE_FORGE.md §3.4.1).
 #[test]
-fn a_byte_read_of_a_body_that_may_fail_is_a_checked_read() {
+fn a_byte_read_of_a_body_that_may_fail_is_checked_where_it_is_not_proven() {
     let code =
         swift_of("stdlib/text/utf8_length.scxml").expect("a byte string parameter is written");
     assert!(
-        code.contains("(try Checked.at(data, i))"),
-        "an index outside the bytes throws and is not read: {code}"
+        code.contains("(try Checked.at(data, "),
+        "`data[i + k]` is not proven inside the bytes, so it throws: {code}"
+    );
+    assert!(
+        !code.contains("(try Checked.at(data, i))"),
+        "`data[i]` is proven inside the bytes under `i < n`: {code}"
     );
 }
 

@@ -33,7 +33,10 @@
 // to its whole type, which the guarding condition then narrows again, and a
 // bound still growing is dropped. What remains is an
 // over-approximation: every hazard it reports is an operation the analysis
-// could not prove safe, and every one it does not report is proven safe.
+// could not prove safe, and every one it does not report is proven safe. In a
+// body that declares `may-fail` the operations it proves are written as they
+// are in one that declares none, and only the others are checked
+// (`body_proofs`).
 //
 // It judges each expression against the same typed tree the emitters lower
 // (`expr::judged` over the algorithm's own scope, landed in the place the
@@ -97,6 +100,45 @@ pub enum HazardKind {
     NotAScalarValue,
 }
 
+/// What the analysis proves of one operation of the integer arithmetic
+/// contract (SCE_FORGE.md §3.4.1), each the proof of one rewrite a body that
+/// receives failures makes of it in `crate::forge::expr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Proof {
+    /// An integer `+ - * / %` or unary `-` whose result lies in its type,
+    /// whose divisor is not 0 and does not divide the minimum by -1.
+    Arithmetic,
+    /// An index read at least 0 and below its collection's length.
+    Index,
+    /// An integer value that the place it is stored in, a local, a returned
+    /// value or a call's argument, holds: one whose type holds `lo` to `hi`.
+    /// The place is part of the proof, so a value proven to fit one place is
+    /// never taken as fitting a narrower one the same text is stored in.
+    Fits { lo: i128, hi: i128 },
+}
+
+impl Proof {
+    /// That a value fits a place of type `place`, `None` for a place of no
+    /// integer type.
+    pub(crate) fn fits_in(place: InferredType) -> Option<Self> {
+        type_range(place).map(|slot| Self::Fits {
+            lo: slot.lo,
+            hi: slot.hi,
+        })
+    }
+}
+
+/// Where the reporting pass proved an operation ([`Analysis::safe_at`]):
+/// what it proved, the expression it is written in, trimmed, and the start
+/// and end of the operation in it.
+type ProvenAt = (Proof, String, usize, usize);
+
+/// What the analysis proved of the operations of an algorithm's body, by the
+/// expression each is written in, trimmed: the text the expression pipeline
+/// lowers, where it finds each operation again at the range the parser placed
+/// it at ([`crate::forge::types::TypeCtx::proven_in_body`]).
+pub(crate) type ProvenInBody = BTreeMap<String, ProvenOperations>;
+
 /// One operation the analysis could not prove safe.
 #[derive(Debug, Clone)]
 pub struct IntHazard {
@@ -113,6 +155,23 @@ pub struct IntHazard {
     /// [`HazardKind::IndexOutOfRange`] and [`HazardKind::NegativeShiftCount`]
     /// the type of the index or the count.
     pub ty: InferredType,
+}
+
+impl IntHazard {
+    /// The proof this hazard denies the operation it is reported at
+    /// ([`ProvenOperations`]): `None` for a kind no emitter discharges by a
+    /// proof, a shift's count (which [`ShiftCounts`] holds instead) and a code
+    /// point appended to a text buffer.
+    fn refutes(&self) -> Option<Proof> {
+        match self.kind {
+            HazardKind::Overflow | HazardKind::DivideByZero | HazardKind::MinDividedByMinusOne => {
+                Some(Proof::Arithmetic)
+            }
+            HazardKind::IndexOutOfRange => Some(Proof::Index),
+            HazardKind::DoesNotFit => Proof::fits_in(self.ty),
+            HazardKind::NegativeShiftCount | HazardKind::NotAScalarValue => None,
+        }
+    }
 }
 
 /// One append the analysis could not prove keeps its buffer within the
@@ -136,13 +195,14 @@ pub(crate) struct UnprovenAppend {
 }
 
 /// What the analysis found in a body: every operation it could not prove
-/// safe, every append it could not prove within its buffer's capacity, and
-/// what it proved of each shift's count.
+/// safe, every append it could not prove within its buffer's capacity, what
+/// it proved of each shift's count, and each operation it proved.
 #[derive(Debug)]
 pub(crate) struct Judgement {
     pub(crate) hazards: Vec<IntHazard>,
     pub(crate) appends: Vec<UnprovenAppend>,
     pub(crate) shifts: ShiftCounts,
+    pub(crate) proven: ProvenInBody,
 }
 
 /// Whether an algorithm that declares `may_fail` or not, and returns
@@ -236,10 +296,12 @@ pub(crate) fn judge(
         env.constrain(&Term::Len(name.clone()), &Term::Zero, *max);
     }
     analysis.block(body, &mut env);
+    let proven = operations_by_expression(&analysis.safe, &analysis.found);
     (!analysis.untyped.get()).then_some(Judgement {
         hazards: analysis.found,
         appends: analysis.appends,
         shifts: analysis.shifts,
+        proven,
     })
 }
 
@@ -582,10 +644,12 @@ struct Analysis<'c, 'a> {
     /// string it takes holds (docs/adr/0192, D3): what `len` of it is at most.
     stated_lengths: BTreeMap<String, i128>,
     found: Vec<IntHazard>,
-    /// Where each integer `+ - * / %` and unary `-` the reporting pass judged
-    /// unable to fail is written ([`Self::safe_at`]): what
-    /// [`proven_operations`] discharges, beside the hazards it does not.
-    safe: BTreeSet<(usize, usize)>,
+    /// Where each operation the reporting pass judged unable to fail is
+    /// written ([`Self::safe_at`]): an integer `+ - * / %` and unary `-`, an
+    /// index read, and an integer value stored in a narrower place. What
+    /// [`proven_operations`] and [`ProvenInBody`] discharge, beside the
+    /// hazards they do not.
+    safe: BTreeSet<ProvenAt>,
     /// What each shift's count is proven to be, at every point the body
     /// reaches it ([`Self::record_shift`]).
     shifts: ShiftCounts,
@@ -1234,7 +1298,8 @@ impl Analysis<'_, '_> {
     }
 
     /// Record a [`HazardKind::DoesNotFit`] when `value`, the range of `node`,
-    /// reaches past what `place` holds.
+    /// reaches past what `place` holds, and that the store fits
+    /// ([`Proof::Fits`]) where it does not reach past it.
     fn fits(
         &mut self,
         node: &TypedExpr,
@@ -1258,7 +1323,13 @@ impl Analysis<'_, '_> {
         if is_integer_literal(node) {
             return;
         }
-        if !value.within(slot) {
+        if value.within(slot) {
+            let proof = Proof::Fits {
+                lo: slot.lo,
+                hi: slot.hi,
+            };
+            self.safe_at(node, expr, proof);
+        } else {
             self.hazard_in(node, expr, spelling, HazardKind::DoesNotFit, place);
         }
     }
@@ -1343,16 +1414,19 @@ impl Analysis<'_, '_> {
         }
     }
 
-    /// Record that the operation `node` cannot fail, on the reporting pass: its
-    /// result lies in its type and, for a `/` or a `%`, its divisor is not 0
-    /// and does not divide the minimum by -1. An operation the parser placed
-    /// nowhere is not recorded, and is never proven.
-    fn safe_at(&mut self, node: &TypedExpr) {
+    /// Record that the operation `node` of `expr` cannot fail, on the
+    /// reporting pass, as `proof` says ([`Proof`]): an arithmetic result
+    /// lies in its type and, for a `/` or a `%`, its divisor is not 0 and
+    /// does not divide the minimum by -1; an index lies inside its
+    /// collection; a stored value lies in its place's type. An operation the
+    /// parser placed nowhere is not recorded, and is never proven.
+    fn safe_at(&mut self, node: &TypedExpr, expr: &str, proof: Proof) {
         if !self.recording {
             return;
         }
         if let Some(span) = &node.span {
-            self.safe.insert((span.start, span.end));
+            self.safe
+                .insert((proof, expr.trim().to_string(), span.start, span.end));
         }
     }
 
@@ -1429,7 +1503,7 @@ impl Analysis<'_, '_> {
                             hi: -v.lo,
                         };
                         if r.within(own) {
-                            self.safe_at(node);
+                            self.safe_at(node, expr, Proof::Arithmetic);
                         } else {
                             self.hazard(node, expr, spelling, HazardKind::Overflow);
                         }
@@ -1464,7 +1538,7 @@ impl Analysis<'_, '_> {
                     BinOp::Add | BinOp::Sub | BinOp::Mul => {
                         let result = arith(*op, l, r);
                         if result.within(own) {
-                            self.safe_at(node);
+                            self.safe_at(node, expr, Proof::Arithmetic);
                         } else {
                             self.hazard(node, expr, spelling, HazardKind::Overflow);
                         }
@@ -1481,7 +1555,7 @@ impl Analysis<'_, '_> {
                             self.hazard(node, expr, spelling, HazardKind::MinDividedByMinusOne);
                         }
                         if !by_zero && !min_by_minus_one {
-                            self.safe_at(node);
+                            self.safe_at(node, expr, Proof::Arithmetic);
                         }
                         Some(if *op == BinOp::Mod {
                             modulo_range(l, r).clamp(own)
@@ -1654,7 +1728,9 @@ impl Analysis<'_, '_> {
                     },
                     None => false,
                 };
-                if !in_range {
+                if in_range {
+                    self.safe_at(node, expr, Proof::Index);
+                } else {
                     self.hazard_in(node, expr, spelling, HazardKind::IndexOutOfRange, index.ty);
                 }
                 own
@@ -2325,8 +2401,9 @@ impl HazardKind {
 /// Judged once, before any backend renders, against the scope the renderer
 /// lowers the body in ([`AlgorithmTypes`](crate::forge::generator::AlgorithmTypes)),
 /// so every backend and `check` refuse the same documents. A `may-fail`
-/// algorithm is not judged: every operation of its body is checked when it
-/// runs, whatever the analysis could prove.
+/// algorithm is not refused: an operation of its body the analysis could not
+/// prove is checked when it runs, and one it proved keeps the form it has in
+/// a body that declares no failure ([`body_proofs`]).
 pub(crate) fn check(
     m: &crate::forge::model::AlgorithmModel,
     imports: &[crate::forge::generator::ImportContext],
@@ -2450,46 +2527,97 @@ fn judge_algorithm(
     )
 }
 
-/// What the analysis proved of each shift's count in the body of `m`, an
-/// algorithm that does not declare `may-fail`, judged in `ctx`, the scope its
-/// renderer lowers it in ([`TypeCtx::shift_counts`]). Empty for a body the
-/// typed pipeline refuses somewhere, whose refusal is raised where that
-/// expression is lowered.
+/// What the analysis proved in the body of `m`, judged in `ctx`, the scope
+/// its renderer lowers it in: each shift's count ([`TypeCtx::shift_counts`])
+/// and each integer operation, index read and narrowing store it proved
+/// unable to fail ([`TypeCtx::proven_in_body`]). Empty for a body the typed
+/// pipeline refuses somewhere, whose refusal is raised where that expression
+/// is lowered.
 ///
-/// Every count of such a body is proven at least 0, or the algorithm was
-/// refused (`check`); what this adds is which counts are proven below the
-/// width, where every language's own operator computes the shift.
-pub(crate) fn shift_counts(
+/// In an algorithm that does not declare `may-fail` every count is proven at
+/// least 0 and every operation proven, or the algorithm was refused
+/// (`check`); what this adds there is which counts are proven below the
+/// width, where every language's own operator computes the shift. In one that
+/// declares `may-fail` it is what keeps each proven operation the form it has
+/// in a body that declares no failure (SCE_FORGE.md §3.4.1): only an
+/// operation the analysis could not prove is checked when it runs.
+///
+/// [`TypeCtx::proven_in_body`]: crate::forge::types::TypeCtx::proven_in_body
+pub(crate) fn body_proofs(
     m: &crate::forge::model::AlgorithmModel,
     ctx: &TypeCtx<'_>,
-) -> ShiftCounts {
+) -> BodyProofs {
     judge_algorithm(m, ctx)
-        .map(|judgement| judgement.shifts)
+        .map(|judgement| BodyProofs {
+            shifts: judgement.shifts,
+            operations: judgement.proven,
+        })
         .unwrap_or_default()
 }
 
-/// The integer `+ - * / %` and unary `-` of one expression that cannot fail
-/// ([`proven_operations`]), by where the parser placed each.
+/// What [`body_proofs`] answers.
 #[derive(Debug, Default)]
+pub(crate) struct BodyProofs {
+    /// What each shift's count is proven to be.
+    pub(crate) shifts: ShiftCounts,
+    /// Each operation proven unable to fail, by the expression it is in.
+    pub(crate) operations: ProvenInBody,
+}
+
+/// The operations of one expression that cannot fail, by what is proven of
+/// each ([`Proof`]) and where the parser placed it: the integer `+ - * / %`
+/// and unary `-` [`proven_operations`] proves of a statechart's expression,
+/// and those, the index reads and the narrowing stores the analysis of an
+/// algorithm's body proves ([`ProvenInBody`]).
+#[derive(Debug, Default, Clone)]
 pub(crate) struct ProvenOperations {
     /// Each operation the analysis judged unable to fail.
-    safe: BTreeSet<(usize, usize)>,
-    /// Each operation it reported a hazard at: an overflow, a divisor that can
-    /// be 0, or a minimum divided by -1.
-    failing: BTreeSet<(usize, usize)>,
+    safe: BTreeSet<(Proof, usize, usize)>,
+    /// Each operation it reported a hazard at ([`IntHazard::refutes`]).
+    failing: BTreeSet<(Proof, usize, usize)>,
 }
 
 impl ProvenOperations {
-    /// Whether the operation `node` is proven unable to fail: judged safe where
-    /// the parser placed it, and no hazard reported there. Two operations the
-    /// passes before emission placed at one range are proven together or not
-    /// at all, and one placed nowhere is never proven.
+    /// Whether the integer `+ - * / %` or unary `-` `node` is proven unable
+    /// to fail ([`Self::holds_as`]).
     pub(crate) fn holds(&self, node: &TypedExpr) -> bool {
+        self.holds_as(Proof::Arithmetic, node)
+    }
+
+    /// Whether `proof` holds of the operation `node`: judged so where the
+    /// parser placed it, and no hazard that denies it reported there. An
+    /// expression the body holds at several points is proven only where every
+    /// point the analysis reached proved it. Two operations the passes before
+    /// emission placed at one range are proven together or not at all, and one
+    /// placed nowhere is never proven.
+    pub(crate) fn holds_as(&self, proof: Proof, node: &TypedExpr) -> bool {
         node.span.as_ref().is_some_and(|span| {
-            let at = (span.start, span.end);
+            let at = (proof, span.start, span.end);
             self.safe.contains(&at) && !self.failing.contains(&at)
         })
     }
+}
+
+/// The operations `safe` records proven and `found` reports hazards at,
+/// gathered by the expression each is written in, trimmed.
+fn operations_by_expression(safe: &BTreeSet<ProvenAt>, found: &[IntHazard]) -> ProvenInBody {
+    let mut by: ProvenInBody = BTreeMap::new();
+    for (proof, expr, start, end) in safe {
+        by.entry(expr.clone())
+            .or_default()
+            .safe
+            .insert((*proof, *start, *end));
+    }
+    for hazard in found {
+        let (Some(proof), Some(span)) = (hazard.refutes(), hazard.span.as_ref()) else {
+            continue;
+        };
+        by.entry(hazard.expr.trim().to_string())
+            .or_default()
+            .failing
+            .insert((proof, span.start, span.end));
+    }
+    by
 }
 
 /// The integer operations of `tree` that cannot fail when every value it reads
@@ -2501,28 +2629,16 @@ impl ProvenOperations {
 /// expression holds is read at the range that condition leaves it
 /// (`n > 0 ? n - 1 : 0`), as a guard narrows a name in an algorithm's body.
 ///
-/// An index read and a store into a narrower type are not judged here: a
+/// An index read and a store into a narrower type are not discharged by it: a
 /// list's declared bound holds its length from above and never from below, so
 /// an index can always miss, and a narrowing is judged by the types alone
 /// where the expression is lowered.
 pub(crate) fn proven_operations(tree: &TypedExpr, ctx: &TypeCtx<'_>) -> ProvenOperations {
     let (mut analysis, env) = statechart_analysis(tree, ctx);
     analysis.eval(tree, "", None, &env);
-    let failing = analysis
-        .found
-        .iter()
-        .filter(|hazard| {
-            matches!(
-                hazard.kind,
-                HazardKind::Overflow | HazardKind::DivideByZero | HazardKind::MinDividedByMinusOne
-            )
-        })
-        .filter_map(|hazard| hazard.span.as_ref().map(|span| (span.start, span.end)))
-        .collect();
-    ProvenOperations {
-        safe: analysis.safe,
-        failing,
-    }
+    operations_by_expression(&analysis.safe, &analysis.found)
+        .remove("")
+        .unwrap_or_default()
 }
 
 /// The values `tree`, an integer expression of a `sce-static` statechart, can
@@ -4342,5 +4458,119 @@ mod tests {
             unproven_appends(&[("label", "string[15]")], &[], &body),
             vec![("label".to_string(), "out".to_string(), Some(16), Some(17))]
         );
+    }
+
+    /// Whether `proof` holds of the root of `written`, an expression of
+    /// `body`, by what the analysis of `body` proved ([`ProvenInBody`]): every
+    /// name in `names` typed as given, the first `params` of them parameters,
+    /// and `written` typed in the place `place` as the renderer lowers it.
+    fn proven_in_body(
+        names: &[(&str, SceType)],
+        params: usize,
+        body: &[AlgorithmStmt],
+        written: &str,
+        place: SceType,
+        proof: Proof,
+    ) -> bool {
+        let mut ctx = TypeCtx::new();
+        for (n, t) in names {
+            ctx.insert_var(n, InferredType::from_sce_type(t));
+        }
+        let signature: Vec<(String, AlgorithmValueType)> = names[..params]
+            .iter()
+            .map(|(n, t)| (n.to_string(), AlgorithmValueType::of_scalar(t.clone())))
+            .collect();
+        let ret = AlgorithmValueType::of_scalar(SceType::Uint8);
+        let proven = judge(&signature, Some(&ret), body, &ctx, &BTreeMap::new())
+            .expect("every expression of a unit-test body types")
+            .proven;
+        let tree = judged(
+            written,
+            &ctx,
+            Expected::Hint(InferredType::from_sce_type(&place)),
+        )
+        .expect("the expression types");
+        proven
+            .get(written)
+            .is_some_and(|operations| operations.holds_as(proof, &tree))
+    }
+
+    /// An operation a guard proves is proven where the body writes it once,
+    /// and an expression written at two points is proven only where both are:
+    /// `x + 1` under `x < 10` is, and the same text unguarded beside it can
+    /// pass 255, so neither is (a `may-fail` body checks both).
+    #[test]
+    fn an_expression_is_proven_only_where_every_point_of_it_is() {
+        let names = [("x", SceType::Uint8), ("y", SceType::Uint8)];
+        let guarded = vec![
+            var("y", u8t(), "0"),
+            if_("x < 10", vec![assign("y", "x + 1")]),
+            ret("y"),
+        ];
+        assert!(proven_in_body(
+            &names,
+            1,
+            &guarded,
+            "x + 1",
+            SceType::Uint8,
+            Proof::Arithmetic
+        ));
+        let mut twice = guarded.clone();
+        twice.insert(2, assign("y", "x + 1"));
+        assert!(!proven_in_body(
+            &names,
+            1,
+            &twice,
+            "x + 1",
+            SceType::Uint8,
+            Proof::Arithmetic
+        ));
+    }
+
+    /// A value stored in a place is proven to fit where its range lies in the
+    /// place's type, and the place is part of the proof: `w & 255` fits a
+    /// `uint8`; `w` fits the `uint32` it is stored in at one point and not the
+    /// `uint8` it is stored in at another, each judged apart.
+    #[test]
+    fn a_store_is_proven_to_fit_where_its_range_lies_in_its_place() {
+        let names = [
+            ("w", SceType::Uint32),
+            ("low", SceType::Uint8),
+            ("high", SceType::Uint8),
+            ("same", SceType::Uint32),
+        ];
+        let body = [
+            var("low", u8t(), "w & 255"),
+            var("high", u8t(), "w"),
+            var("same", AlgorithmValueType::Scalar(SceType::Uint32), "w"),
+            ret("low ^ high"),
+        ];
+        let into = |place: SceType| {
+            Proof::fits_in(InferredType::from_sce_type(&place)).expect("an integer place")
+        };
+        assert!(proven_in_body(
+            &names,
+            1,
+            &body,
+            "w & 255",
+            SceType::Uint8,
+            into(SceType::Uint8)
+        ));
+        assert!(!proven_in_body(
+            &names,
+            1,
+            &body,
+            "w",
+            SceType::Uint8,
+            into(SceType::Uint8)
+        ));
+        assert!(proven_in_body(
+            &names,
+            1,
+            &body,
+            "w",
+            SceType::Uint32,
+            into(SceType::Uint32)
+        ));
     }
 }

@@ -281,8 +281,9 @@ fn an_undeclared_shift_by_a_count_that_can_be_below_zero_is_refused() {
     }
 }
 
-/// Rust checks every integer operation at its declared width and returns
-/// the value inside the `Result` the checks `?` out of; the same document
+/// Rust checks every integer operation the analysis cannot prove at its
+/// declared width and returns the value inside the `Result` the checks `?`
+/// out of; the same document
 /// without the declaration, its operation proven, emits the proven operation
 /// (SCE_FORGE.md §3.4.1, "A proven operation in Rust") and a plain return.
 #[test]

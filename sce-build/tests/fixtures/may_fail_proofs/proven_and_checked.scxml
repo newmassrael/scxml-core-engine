@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A may-fail algorithm whose body holds both kinds of integer operation the
+  contract names (SCE_FORGE.md 3.4.1): ones the interval analysis proves and
+  ones it cannot. The walk over the input reads each byte under `i < n` and
+  steps `i + 1` there, and `i & 255` is stored in a uint8, all proven; the
+  sum of two uint32 values, a read at an index nothing guards and a uint32
+  stored in a uint8 are not. Each proven one keeps the form it has in a body
+  that declares no failure, and only the others are checked.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="bytes"/>
+    <sce:param name="bonus" type="uint32"/>
+    <sce:return type="uint32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="n" type="uint32" init="len(data)"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:var name="sum" type="uint32" init="0"/>
+    <sce:while cond="i &lt; n">
+      <sce:assign target="sum" expr="sum ^ data[i]"/>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:var name="low" type="uint8" init="i &amp; 255"/>
+    <sce:var name="wide" type="uint8" init="n"/>
+    <sce:var name="picked" type="uint8" init="data[bonus]"/>
+    <sce:var name="total" type="uint32" init="sum + bonus"/>
+    <sce:return expr="total ^ low ^ wide ^ picked"/>
+  </sce:body>
+</scxml>

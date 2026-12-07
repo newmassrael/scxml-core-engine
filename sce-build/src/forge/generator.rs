@@ -54331,8 +54331,9 @@ impl ReturnChannel<'_> {
 }
 
 /// The backends that lower `<sce:return may-fail="true">`: every integer
-/// operation checked, and a failure returned through the target's failure
-/// channel instead of a value (SCE_FORGE.md §3.4.1).
+/// operation the range analysis does not prove checked, and a failure
+/// returned through the target's failure channel instead of a value
+/// (SCE_FORGE.md §3.4.1).
 ///
 /// A backend joins this list in the commit that teaches it the checked
 /// lowering. Until then the algorithm is refused for it, because the
@@ -55543,7 +55544,8 @@ impl<'a> AlgorithmTypes<'a> {
         // representation, so the flag stays off for every other kind.
         type_ctx.project_str_args_as_bytes_view = true;
         // SCE_FORGE.md §3.4.1: a `may-fail` algorithm checks every integer
-        // operation it emits, not only the ones the range analysis flags.
+        // operation it emits that the range analysis does not prove
+        // (`TypeCtx::proven_in_body`, set where the body is rendered).
         type_ctx.receives_failures = m.signature.may_fail;
         // An algorithm that does not declare `may-fail` was refused unless the
         // analysis proved each of its integer operations and index reads: Rust
@@ -55903,15 +55905,19 @@ fn render_algorithm(
         }
     }
     let mut type_ctx = types.type_ctx(m, imports);
-    // SCE_FORGE.md §3.4.1, "The width of a shift": what the interval analysis
-    // proved of each shift's count, judged in the scope `int_ranges::check`
-    // judged the body in, so a shift whose count is proven below its width is
-    // the language's own operator and every other one the total shift. A
-    // `may-fail` body is not judged, and checks every count its type does not
-    // prove at least 0.
-    if !m.signature.may_fail {
-        type_ctx.shift_counts =
-            crate::forge::int_ranges::shift_counts(m, &types.type_ctx(m, imports));
+    // SCE_FORGE.md §3.4.1: what the interval analysis proved of the body,
+    // judged in the scope `int_ranges::check` judged it in. A shift whose
+    // count is proven below its width is the language's own operator, one
+    // proven at least 0 the total shift, and, in a `may-fail` body, any other
+    // checked ("The width of a shift"). In a `may-fail` body every integer
+    // operation, index read and narrowing store the analysis proved keeps the
+    // form it has in a body that declares no failure, and only those it could
+    // not prove are checked; a body that declares none was refused unless it
+    // proved them all, and prints each proven (`TypeCtx::integers_proven`).
+    let proofs = crate::forge::int_ranges::body_proofs(m, &types.type_ctx(m, imports));
+    type_ctx.shift_counts = proofs.shifts;
+    if m.signature.may_fail {
+        type_ctx.proven_in_body = proofs.operations;
     }
     // docs/adr/0092, Landing order step 5: a union the algorithm holds is the
     // type its own unit declares, which a read of its member is spelled on.

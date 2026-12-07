@@ -669,6 +669,19 @@ fn lower_at(
         }
         check_integer_indexing(&mut ast, Discharge::AtRun);
         check_integer_narrowing(&mut ast, slot_type(slot));
+        // SCE_FORGE.md §3.4.1: in the body of a `may-fail` algorithm what the
+        // interval analysis proved keeps the form it has in a body that
+        // declares no failure; only what it could not prove is checked.
+        if let Some(proven) = ctx.proven_in_body.get(expr) {
+            discharge_proven_arithmetic(&mut ast, proven, target);
+            discharge_proven_reads(&mut ast, proven, target);
+        }
+        // A shift whose count is not a literal is left the operator only
+        // where the analysis proved the count below the width
+        // ([`settle_shifts`]), and Rust prints it as a proven one.
+        if matches!(target, ExprTarget::Rust) {
+            prove_shifts(&mut ast);
+        }
         if matches!(target, ExprTarget::C) {
             views_for_bytes_equality(&mut ast);
         }
@@ -5111,9 +5124,12 @@ pub(crate) enum Discharge {
     /// failure is handed to the caller in place of a value.
     AtRun,
     /// When the document is built: the interval analysis proved that the
-    /// operation, in an algorithm that does not declare `may-fail`, never
-    /// fails, and the algorithm was refused had it not
-    /// (`algorithm/undeclared-integer-failure`). Rust prints it through the
+    /// operation never fails, in an algorithm that does not declare
+    /// `may-fail`, which was refused had it not
+    /// (`algorithm/undeclared-integer-failure`), or in one that does, whose
+    /// operations it could not prove are checked ([`AtRun`](Self::AtRun)),
+    /// or in a statechart's expression by its declared types
+    /// ([`discharge_proven_arithmetic`]). Rust prints it through the
     /// forge runtime's `algorithm::proven`, so the crate a generated file is
     /// compiled in holds no operator and no index of its own; every other
     /// backend prints the operator, and is never handed this node.
@@ -5395,6 +5411,79 @@ pub(crate) fn discharge_proven_arithmetic(
     };
 }
 
+/// Discharge at build every checked index read and narrowing store of `node`
+/// that `proven` holds ([`Proof::Index`], [`Proof::Fits`]): in the body of an
+/// algorithm that declares `may-fail`, a read the interval analysis proved
+/// inside its collection and a value it proved within the narrower place it is
+/// stored in ([`TypeCtx::proven_in_body`]). Each takes the form it has in a
+/// body that declares no failure: Rust reads the index through the forge
+/// runtime's `algorithm::proven` ([`Discharge::AtBuild`]) and every other
+/// target reads it as written, and a store is the value itself, which every
+/// target converts to its place as it does there. Runs after
+/// [`check_integer_indexing`] and [`check_integer_narrowing`], whose checked
+/// node it either keeps or turns back into what the author wrote.
+///
+/// [`Proof::Index`]: crate::forge::int_ranges::Proof::Index
+/// [`Proof::Fits`]: crate::forge::int_ranges::Proof::Fits
+/// [`TypeCtx::proven_in_body`]: crate::forge::types::TypeCtx::proven_in_body
+fn discharge_proven_reads(
+    node: &mut TypedExpr,
+    proven: &crate::forge::int_ranges::ProvenOperations,
+    target: ExprTarget,
+) {
+    use crate::forge::int_ranges::Proof;
+    for child in node.children_mut() {
+        discharge_proven_reads(child, proven, target);
+    }
+    // A narrowing node is typed as its place, which the proof that its value
+    // fits names.
+    let proof = match &node.kind {
+        ExprKind::Checked {
+            op: CheckedOp::Index,
+            discharge: Discharge::AtRun,
+            ..
+        } => Some(Proof::Index),
+        ExprKind::Checked {
+            op: CheckedOp::Narrow,
+            discharge: Discharge::AtRun,
+            ..
+        } => Proof::fits_in(node.ty),
+        _ => None,
+    };
+    if !proof.is_some_and(|proof| proven.holds_as(proof, node)) {
+        return;
+    }
+    let placeholder = ExprKind::NullLit;
+    match std::mem::replace(&mut node.kind, placeholder) {
+        ExprKind::Checked {
+            op: CheckedOp::Index,
+            left,
+            right: Some(right),
+            ..
+        } => {
+            node.kind = if matches!(target, ExprTarget::Rust) {
+                ExprKind::Checked {
+                    op: CheckedOp::Index,
+                    left,
+                    right: Some(right),
+                    discharge: Discharge::AtBuild,
+                }
+            } else {
+                ExprKind::Index {
+                    object: left,
+                    index: right,
+                }
+            };
+        }
+        ExprKind::Checked {
+            op: CheckedOp::Narrow,
+            left,
+            ..
+        } => *node = *left,
+        other => node.kind = other,
+    }
+}
+
 /// Mark every shift of `node` that [`settle_shifts`] left the operator it is,
 /// whose count is therefore proven at least 0 and below the width, as proven
 /// ([`Discharge::AtBuild`]), for the Rust emitter: `clippy::arithmetic_side_effects`
@@ -5445,8 +5534,9 @@ fn prove_shifts(node: &mut TypedExpr) {
 /// `may-fail`, what the interval analysis proved of it
 /// ([`TypeCtx::shift_counts`]); that analysis refused the algorithm unless
 /// every count is at least 0 ([`TypeCtx::integers_proven`]). A `may-fail`
-/// body checks every count its type does not prove, as it checks every
-/// operation of the contract and not only those the analysis flags.
+/// body checks every count neither its type nor the analysis proves at least
+/// 0, as it checks every operation of the contract the analysis does not
+/// prove.
 ///
 /// [`TypeCtx::shift_counts`]: crate::forge::types::TypeCtx::shift_counts
 /// [`TypeCtx::integers_proven`]: crate::forge::types::TypeCtx::integers_proven
