@@ -305,15 +305,16 @@ pub use crate::view::{ListIter, ListView, ListWalk, ListWalkWith, NonEmptyListVi
 // from the same path as the cursor it starts from.
 pub use crate::reader::SceReader;
 pub use crate::records::{
-    show_entry, ChainHook, ChainSite, EntryRefused, Record, RecordRead, RecordReadWith, Records,
+    show_entry, AdmissionSet, Admitting, ChainHook, ChainSite, EntryRefused, Record, RecordRead,
+    RecordReadWith, Records, Refusal, RefusedEntry,
 };
 // The one read of a chain into its list and the one scan of a chain a view
 // keeps as its bytes, which every generated chain calls (docs/adr/0136), the
 // scan by its rule as data where the rule is (docs/adr/0173).
 pub use crate::chain::{
-    read_chain_into, walk_chain, walk_chain_with, Admits, AdmitsEvery, ChainAdmit, ChainEnd,
-    ChainEnds, ChainRule, ChainScan, ChainScanRule, ChainScanTable, ChainScanned, EntryCarriers,
-    KeptEntry, Repeat, KNOWN_IDENTITIES,
+    read_chain_into, walk_chain, walk_chain_with, Admits, AdmitsEvery, BodyRead, ChainAdmit,
+    ChainEnd, ChainEnds, ChainRule, ChainRules, ChainScan, ChainScanRule, ChainScanTable,
+    ChainScanned, EntryCarriers, KeptEntry, KnownBody, Repeat, KNOWN_IDENTITIES,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).

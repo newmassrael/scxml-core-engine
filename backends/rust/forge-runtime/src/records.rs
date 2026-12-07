@@ -18,6 +18,11 @@
 //! read, in the one read of the frame, as the read decoded it and as the bytes
 //! it occupies, and may refuse it ([`EntryRefused`]); what it refuses is the
 //! frame's refusal, [`CodecError::ChainEntryRefused`] (docs/adr/0171).
+//!
+//! A chain that states which entries it admits is judged by the set of rules
+//! its hook hands the read ([`AdmissionSet`], [`ChainHook::admission`]), and an
+//! entry it refuses is handed back to the hook with its identity and why
+//! ([`RefusedEntry`], [`ChainHook::refused`], docs/adr/0199).
 
 use core::marker::PhantomData;
 
@@ -49,6 +54,76 @@ impl From<EntryRefused> for CodecError {
     }
 }
 
+/// The rules a chain that states which entries it admits is judged by, as one
+/// read chooses them (docs/adr/0199, D1): what an entry of an identity the
+/// chain does not know and marked mandatory does, whether an entry whose
+/// carrier holds the chain's reserved value is refused, and whether the bytes a
+/// known identity's body leaves unread are. A document names its sets
+/// (`<sce:admission-set>`), each a `static` of the codec's module, and a hook
+/// hands the read the one it chooses ([`ChainHook::admission`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdmissionSet {
+    /// An entry of an identity the chain does not know and marked mandatory
+    /// refuses the frame; otherwise it is read past and not shown.
+    pub refuse_unknown_mandatory: bool,
+    /// An entry whose carrier holds the chain's reserved value refuses the
+    /// frame, whatever its mandatory flag says.
+    pub refuse_reserved: bool,
+    /// The bytes a known identity's body leaves unread refuse the frame;
+    /// otherwise they are read past.
+    pub refuse_unread_body: bool,
+}
+
+impl AdmissionSet {
+    /// The set a read is judged by where its hook chooses none: the rule of
+    /// the document's admission as ADR 0173 decision 5 states it, an unknown
+    /// mandatory entry refused, the reserved value and a body's unread bytes
+    /// read.
+    pub const DOCUMENT: Self = Self {
+        refuse_unknown_mandatory: true,
+        refuse_reserved: false,
+        refuse_unread_body: false,
+    };
+}
+
+impl Default for AdmissionSet {
+    fn default() -> Self {
+        Self::DOCUMENT
+    }
+}
+
+/// Why a chain's admission refused an entry (docs/adr/0199, D5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// The chain does not know the entry's identity, the entry is marked
+    /// mandatory, and the set refuses such an entry.
+    UnknownMandatory,
+    /// The entry's carrier holds the chain's reserved value, and the set
+    /// refuses it.
+    Reserved,
+    /// A second entry of a known identity whose repeat the chain refuses.
+    Repeated,
+    /// The codec of the known identity's body refused its bytes, as it says.
+    MalformedBody(CodecError),
+    /// The known identity's body left bytes unread, and the set refuses them.
+    UnreadBody,
+}
+
+/// An entry a chain's admission refused, as the hook is handed it
+/// ([`ChainHook::refused`], docs/adr/0199, D5): its identity as the admission
+/// reads it, the flag that marks it mandatory clear; whether it was marked
+/// mandatory; and why it was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefusedEntry {
+    /// The entry's identity, the mandatory flag clear.
+    pub identity: u64,
+    /// Whether the entry was marked mandatory.
+    pub mandatory: bool,
+    /// Why the admission refused it.
+    pub why: Refusal,
+}
+
 /// What a generated read shows each entry of a chain whose entries are `E` to
 /// (docs/adr/0171): `entry` is the entry as the read decoded it and `bytes`
 /// the bytes it occupies in the frame, both of the frame's lifetime `'f`, so
@@ -69,6 +144,11 @@ impl From<EntryRefused> for CodecError {
 /// That is the rule of a participant of the traffic, which a hook reads as by
 /// default ([`Self::ADMITS`]); a hook that reads for an observer of it sets
 /// `ADMITS` false and is shown every entry, as a chain that states nothing.
+///
+/// A participant's hook chooses the set of rules each chain is judged by
+/// ([`Self::admission`]) and is handed the entry the judgement refused
+/// ([`Self::refused`]); both are provided, so a hook that says nothing of them
+/// reads by the document's rule (docs/adr/0199).
 pub trait ChainHook<'f, E: ?Sized> {
     /// Whether the scan judges the entries of a chain that states its
     /// admission before this hook is shown them (docs/adr/0173 decision 5):
@@ -77,6 +157,20 @@ pub trait ChainHook<'f, E: ?Sized> {
 
     /// Admit or refuse one entry of the chain `site`.
     fn entry(&mut self, site: ChainSite, entry: &E, bytes: &'f [u8]) -> Result<(), EntryRefused>;
+
+    /// The set of rules the entries of the chain `site` are judged by, where
+    /// the chain states which entries it admits (docs/adr/0199, D1):
+    /// [`AdmissionSet::DOCUMENT`] unless the hook chooses another.
+    #[inline(always)]
+    fn admission(&self, _site: ChainSite) -> &'static AdmissionSet {
+        &AdmissionSet::DOCUMENT
+    }
+
+    /// The entry of the chain `site` its admission refused, the frame's
+    /// refusal (docs/adr/0199, D5). A failed frame judges nothing more, so a
+    /// read hands a hook at most one.
+    #[inline(always)]
+    fn refused(&mut self, _site: ChainSite, _refused: RefusedEntry) {}
 }
 
 impl<'f, E: ?Sized> ChainHook<'f, E> for () {
@@ -109,6 +203,66 @@ pub fn show_entry<'f, E: ?Sized, H: ChainHook<'f, E>>(
     let bytes = reader.since(at);
     if let Err(refused) = hook.entry(site, entry, bytes) {
         reader.fail(refused.into());
+    }
+}
+
+/// The hook `H` read under one set of rules for every chain it is shown
+/// (docs/adr/0199, D1), which keeps the entry its admission refused: a caller
+/// that chooses its rules per read and not per chain wraps its hook, `()`
+/// among them, in this one. Every entry is shown to `H` as `H` is shown it,
+/// and each refusal is handed to `H` too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Admitting<H> {
+    set: &'static AdmissionSet,
+    refusal: Option<(ChainSite, RefusedEntry)>,
+    hook: H,
+}
+
+impl<H> Admitting<H> {
+    /// `hook`, every chain it is shown judged by `set`.
+    pub fn new(set: &'static AdmissionSet, hook: H) -> Self {
+        Self {
+            set,
+            refusal: None,
+            hook,
+        }
+    }
+
+    /// The entry the read's admission refused, with the chain it is of, where
+    /// it refused one: the frame's refusal.
+    pub fn refusal(&self) -> Option<(ChainSite, RefusedEntry)> {
+        self.refusal
+    }
+
+    /// The hook every entry is shown to.
+    pub fn hook(&self) -> &H {
+        &self.hook
+    }
+
+    /// The hook every entry is shown to, and nothing else of the read.
+    pub fn into_hook(self) -> H {
+        self.hook
+    }
+}
+
+impl<'f, E: ?Sized, H: ChainHook<'f, E>> ChainHook<'f, E> for Admitting<H> {
+    const ADMITS: bool = H::ADMITS;
+
+    #[inline(always)]
+    fn entry(&mut self, site: ChainSite, entry: &E, bytes: &'f [u8]) -> Result<(), EntryRefused> {
+        self.hook.entry(site, entry, bytes)
+    }
+
+    #[inline(always)]
+    fn admission(&self, _site: ChainSite) -> &'static AdmissionSet {
+        self.set
+    }
+
+    fn refused(&mut self, site: ChainSite, refused: RefusedEntry) {
+        if self.refusal.is_none() {
+            self.refusal = Some((site, refused));
+        }
+        self.hook.refused(site, refused);
     }
 }
 

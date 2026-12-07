@@ -17,7 +17,9 @@ use crate::__private::Sealed;
 use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptEntry, Repeat};
 use crate::codec::{CodecError, SceSink, SliceSink};
 use crate::reader::SceReader;
-use crate::records::{ChainHook, ChainSite, EntryRefused};
+use crate::records::{
+    AdmissionSet, Admitting, ChainHook, ChainSite, EntryRefused, Refusal, RefusedEntry,
+};
 use sce_portable_bytes::{BoundedList, Inline, SceBytes, SceString};
 
 /// The digest the test tables' keys carry.
@@ -2546,6 +2548,51 @@ fn a_view_judges_its_chains_entries_by_what_the_chain_admits() {
     let (view, verdict, shown) = hops_read::<Hops<'_>, true>(&mandatory);
     assert_eq!(verdict, Ok(()));
     assert_eq!((view.hops.len(), shown), (2, 2));
+}
+
+/// The set that reads past an unknown mandatory entry (docs/adr/0199, D1).
+static READ_PAST: AdmissionSet = AdmissionSet {
+    refuse_unknown_mandatory: false,
+    ..AdmissionSet::DOCUMENT
+};
+
+// A view's table judges a chain by the set its typed hook chooses, and hands
+// that hook the entry the set refuses (docs/adr/0199, D1 and D5), as a
+// printed scan does.
+#[test]
+fn a_views_table_judges_by_the_set_its_hook_chooses_and_hands_it_the_refusal() {
+    let mandatory = [0x81, 0x10, 0x45, 0x20, 0xAA];
+
+    let mut typed = Admitting::new(&AdmissionSet::DOCUMENT, CountHops::<false> { shown: 0 });
+    let mut hook = ChainHookOf::<_, Hop>::new(&mut typed);
+    let mut reader = SceReader::new(&mandatory);
+    let view: Hops<'_> = read_hooked(&mut reader, &mut hook);
+    assert_eq!(reader.verdict(), Err(CodecError::ChainEntryRefused));
+    assert_eq!(view.hops.len(), 1);
+    assert_eq!(
+        typed.refusal(),
+        Some((
+            EXTS_SITE,
+            RefusedEntry {
+                identity: 5,
+                mandatory: true,
+                why: Refusal::UnknownMandatory,
+            }
+        ))
+    );
+
+    let mut typed = Admitting::new(&READ_PAST, CountHops::<false> { shown: 0 });
+    let mut hook = ChainHookOf::<_, Hop>::new(&mut typed);
+    let mut reader = SceReader::new(&mandatory);
+    let view: Hops<'_> = read_hooked(&mut reader, &mut hook);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(
+        view.hops.len(),
+        2,
+        "the identity 5 is read past and counted"
+    );
+    assert_eq!(typed.hook().shown, 1, "and not shown");
+    assert_eq!(typed.refusal(), None);
 }
 
 /// A view of the chain of [`Hops`] that keeps the entry of each identity it

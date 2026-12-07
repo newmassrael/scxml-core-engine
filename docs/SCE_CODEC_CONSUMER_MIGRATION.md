@@ -5632,3 +5632,31 @@ Landing: the commit that adds this section. No generated tree, runtime or codec 
   declares `sce:encode-may-fail`, in an algorithm that does not declare `may-fail`. A `match` over
   `DiagnosticCode` names `AlgorithmCodecCallWithoutMayFail`, and a `match` over `ValidationError` names the
   variant of the same name.
+
+## A chain is admitted by a set its reader chooses, and its entries' bodies are read by their codecs (ADR 0199)
+
+Landing: the commits that add ADR 0199. No byte any codec writes or reads changes, and a codec whose document states
+none of what follows reads as it read.
+
+- **`ChainHook` gains two provided methods**: `admission(&self, site) -> &'static AdmissionSet`, the set of rules
+  the chain `site` is judged by where it states which entries it admits (`AdmissionSet::DOCUMENT` unless the hook
+  says otherwise), and `refused(&mut self, site, RefusedEntry)`, the entry the judgement refused, the frame's
+  refusal. Both are provided, so a hook written before compiles and reads as it read. `TableHook` gains the same
+  two, keyed by the entry's `TableKey`; `ChainHookOf` answers them from the typed hook, and a generated
+  `{Codec}TableHook` from the `ChainHook` of each entry type its read reaches.
+- **A caller that chooses its rules per read** wraps its hook, `()` among them, in
+  `sce_forge_runtime::codec::Admitting::new(&ADMISSION_STRICT, hook)` and reads with it; `Admitting::refusal`
+  answers the chain and the entry its admission refused, `RefusedEntry { identity, mandatory, why }`, `why` one of
+  `Refusal::UnknownMandatory`, `Reserved`, `Repeated`, `MalformedBody(CodecError)` and `UnreadBody`
+  (`#[non_exhaustive]`). The frame's verdict is still `CodecError::ChainEntryRefused`; `CodecError` is unchanged.
+- **A document names its sets** (`<sce:admission-set name unknown-mandatory reserved unread-body>`), each a
+  `pub static ADMISSION_<NAME>: AdmissionSet` of the codec's module, and may state on a chain a reserved value
+  (`reserved-flag`, `reserved-value`), on a known identity a build feature (`feature`, as an arm's, ADR 0072) and
+  the codec its body is read by (`body`).
+- **`ChainAdmit` gains one word**, `Option<&'static ChainRules>`, and `ChainAdmit::ruled`; `ChainRules` (made by
+  `new`, `reserving` and `reading`), `KnownBody` and `BodyRead` are new. A crate that builds a `ChainAdmit` by
+  hand with `ChainAdmit::new` builds it unchanged. `Admits::admits`, a sealed trait's method no crate outside the
+  runtime calls, takes the set and the entry's bytes and answers the entry refused.
+- **Each chain's site is a public constant of its codec's module**, `{CODEC}_{FIELD}_SITE: ChainSite`, which every
+  scan of the chain names: a hook that tells chains apart compares the site it is shown with it, where it spelled
+  the codec's and the field's names itself. No `ChainSiteId` is generated (ADR 0199 D6).

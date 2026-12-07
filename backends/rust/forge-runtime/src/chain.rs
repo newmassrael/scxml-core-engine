@@ -45,7 +45,7 @@
 use crate::codec::{push_keeping, CodecError, EntryKinds};
 use crate::law::Judge;
 use crate::reader::SceReader;
-use crate::records::{show_entry, ChainHook, ChainSite};
+use crate::records::{show_entry, AdmissionSet, ChainHook, ChainSite, Refusal, RefusedEntry};
 use crate::storage::HeldList;
 use crate::table::{ChainTable, Span};
 use crate::view::ListWalkWith;
@@ -381,18 +381,160 @@ pub struct ChainAdmit {
     /// The known identities a view's table keeps the entry of, each with
     /// its place in the view (docs/adr/0180, D6).
     kept: &'static [KeptEntry],
+    /// The rules the chain adds to what it knows: its reserved value and the
+    /// codecs its known identities' bodies are read by (docs/adr/0199, D2 and
+    /// D4); `None` for a chain that states neither, so an admission of none
+    /// is one word larger and reads nothing more.
+    rules: Option<&'static ChainRules>,
 }
 
-/// How the scan judged one entry by a chain's admission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Admission {
-    /// The entry is shown to the hook.
-    Shown,
-    /// The entry is read past and not shown: an identity the chain does not
-    /// know, not marked mandatory.
-    Skipped,
-    /// The entry refuses the frame.
-    Refused,
+/// The read of a known identity's body by the codec its document names
+/// (docs/adr/0199, D4): a generated function that reads the codec's view from
+/// the reader it is handed, the body's bytes as a frame of their own, and drops
+/// it; what it refuses is recorded in that reader.
+pub type BodyRead = fn(&mut SceReader<'_>);
+
+/// A known identity whose body is read by a codec of its own
+/// (docs/adr/0199, D4).
+#[derive(Clone, Copy)]
+pub struct KnownBody {
+    /// The identity, one the chain knows.
+    pub id: u64,
+    /// The read of its body.
+    pub read: BodyRead,
+}
+
+impl core::fmt::Debug for KnownBody {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("KnownBody")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a chain adds to the identities it knows (docs/adr/0199, D2 and D4): the
+/// value of its carrier that is reserved, where it reserves one, and the
+/// known identities whose body a codec of their own reads, the body being the
+/// entry's bytes from `body_at`, past its identifier carrier. Made by
+/// [`ChainRules::new`], [`ChainRules::reserving`] and [`ChainRules::reading`]
+/// in the constant that holds it, and joined to its admission by
+/// [`ChainAdmit::ruled`], which checks it against the identities the chain
+/// knows.
+#[derive(Debug, Clone, Copy)]
+pub struct ChainRules {
+    /// The bits of the carrier the reserved value is held in, where they lie;
+    /// zero where the chain reserves none.
+    reserved_mask: u64,
+    /// The reserved value, where it lies in the carrier.
+    reserved_bits: u64,
+    /// Where an entry's body starts within the bytes it occupies.
+    body_at: usize,
+    /// The known identities whose body is read, each with its read.
+    bodies: &'static [KnownBody],
+}
+
+impl PartialEq for ChainRules {
+    /// Two rules are one where they reserve the same value and read the same
+    /// table of bodies: a body's read is a function, compared by the table
+    /// that holds it and not by its address, which a build may merge or split.
+    fn eq(&self, other: &Self) -> bool {
+        self.reserved_mask == other.reserved_mask
+            && self.reserved_bits == other.reserved_bits
+            && self.body_at == other.body_at
+            && core::ptr::eq(self.bodies, other.bodies)
+    }
+}
+
+impl Eq for ChainRules {}
+
+impl Default for ChainRules {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ChainRules {
+    /// The rules of a chain that reserves no value and reads no body.
+    pub const fn new() -> Self {
+        Self {
+            reserved_mask: 0,
+            reserved_bits: 0,
+            body_at: 0,
+            bodies: &[],
+        }
+    }
+
+    /// These rules, the value `value` of the range `flag` of the entry's
+    /// identifier carrier reserved (docs/adr/0199, D2). Made in the constant
+    /// that holds it, so a value past its range does not compile.
+    pub const fn reserving(self, flag: Span, value: u64) -> Self {
+        assert!(
+            flag.mask != 0,
+            "a reserved value is held in a range of the carrier"
+        );
+        assert!(
+            value & !flag.mask == 0,
+            "a reserved value lies within the range it is held in"
+        );
+        Self {
+            reserved_mask: flag.in_place(),
+            reserved_bits: if flag.shift >= 64 {
+                0
+            } else {
+                value << flag.shift
+            },
+            ..self
+        }
+    }
+
+    /// These rules, the body of each identity of `bodies` read by its read,
+    /// from the byte `body_at` of the bytes its entry occupies
+    /// (docs/adr/0199, D4). Made in the constant that holds it, so an identity
+    /// named twice does not compile.
+    pub const fn reading(self, body_at: usize, bodies: &'static [KnownBody]) -> Self {
+        let mut k = 0;
+        while k < bodies.len() {
+            let mut before = 0;
+            while before < k {
+                assert!(
+                    bodies[before].id != bodies[k].id,
+                    "a known identity's body is read by one codec"
+                );
+                before += 1;
+            }
+            k += 1;
+        }
+        Self {
+            body_at,
+            bodies,
+            ..self
+        }
+    }
+
+    /// Whether the entry whose identifier carrier is `carrier` holds the
+    /// reserved value.
+    #[inline]
+    fn reserved(&self, carrier: u64) -> bool {
+        self.reserved_mask != 0 && carrier & self.reserved_mask == self.reserved_bits
+    }
+
+    /// Read the body of the entry of the known identity `id` that occupies
+    /// `bytes`, where a codec reads it, as `set` judges it: the body codec's
+    /// refusal, then the bytes it left unread where `set` refuses them.
+    fn read_body(&self, set: &AdmissionSet, id: u64, bytes: &[u8]) -> Result<(), Refusal> {
+        let Some(body) = self.bodies.iter().find(|body| body.id == id) else {
+            return Ok(());
+        };
+        let mut reader = SceReader::new(bytes.get(self.body_at..).unwrap_or(&[]));
+        (body.read)(&mut reader);
+        if let Err(refused) = reader.verdict() {
+            return Err(Refusal::MalformedBody(refused));
+        }
+        if set.refuse_unread_body && reader.remaining() != 0 {
+            return Err(Refusal::UnreadBody);
+        }
+        Ok(())
+    }
 }
 
 impl ChainAdmit {
@@ -423,6 +565,48 @@ impl ChainAdmit {
             id,
             mandatory: mandatory.in_place(),
             kept: &[],
+            rules: None,
+        }
+    }
+
+    /// This admission, judged by `rules` besides the identities it knows
+    /// (docs/adr/0199, D2 and D4): each identity whose body `rules` reads is
+    /// one it knows, and where the reserved value lies within the bits of an
+    /// identity, no known identity holds it. Made in the constant that holds
+    /// it, so a rule that breaks either does not compile.
+    pub const fn ruled(self, rules: &'static ChainRules) -> Self {
+        let mut b = 0;
+        while b < rules.bodies.len() {
+            let mut known = false;
+            let mut at = 0;
+            while at < self.known.len() {
+                if self.known[at].0 == rules.bodies[b].id {
+                    known = true;
+                }
+                at += 1;
+            }
+            assert!(known, "a chain reads the body of an identity it knows");
+            b += 1;
+        }
+        let identity = self.id.in_place();
+        if rules.reserved_mask != 0 && rules.reserved_mask & !identity == 0 {
+            let mut at = 0;
+            while at < self.known.len() {
+                let bits = if self.id.shift >= 64 {
+                    0
+                } else {
+                    self.known[at].0 << self.id.shift
+                };
+                assert!(
+                    bits & rules.reserved_mask != rules.reserved_bits,
+                    "no identity a chain knows holds its reserved value"
+                );
+                at += 1;
+            }
+        }
+        Self {
+            rules: Some(rules),
+            ..self
         }
     }
 
@@ -480,14 +664,30 @@ impl ChainAdmit {
         self.kept.iter().find(|kept| kept.id == id)
     }
 
-    /// Judge the entry whose identifier carrier is `carrier`, `seen` holding
-    /// the known identities the chain has read before it, which this notes.
+    /// Judge the entry whose identifier carrier is `carrier` and which
+    /// occupies `bytes` by `set`, `seen` holding the known identities the
+    /// chain has read before it, which this notes: `Ok(true)` where it is
+    /// shown, `Ok(false)` where it is read past, and why where it is refused.
+    ///
+    /// The order is fixed (docs/adr/0199, D5): the reserved value, where `set`
+    /// refuses it, whatever the entry's mandatory flag says; then the identity,
+    /// a known one by its repeat and then its body, an unknown one by its
+    /// mandatory flag where `set` refuses such an entry.
     ///
     /// The known identities are searched in order: a chain knows at most
     /// [`KNOWN_IDENTITIES`], and one pass over them is the least code a search
     /// of them can be, where a binary search over pairs of 64-bit keys is a
     /// loop of three-way comparisons of two words each on a 32-bit core.
-    fn judge(&self, carrier: u64, seen: &mut u64) -> Admission {
+    fn judge(
+        &self,
+        set: &AdmissionSet,
+        carrier: u64,
+        bytes: &[u8],
+        seen: &mut u64,
+    ) -> Result<bool, Refusal> {
+        if set.refuse_reserved && self.rules.is_some_and(|rules| rules.reserved(carrier)) {
+            return Err(Refusal::Reserved);
+        }
         let id = self.id.of(carrier);
         let found = self
             .known
@@ -501,36 +701,49 @@ impl ChainAdmit {
                 let again = *seen & bit != 0;
                 *seen |= bit;
                 if again && repeat == Repeat::Refuse {
-                    Admission::Refused
-                } else {
-                    Admission::Shown
+                    return Err(Refusal::Repeated);
+                }
+                match self.rules {
+                    Some(rules) => rules.read_body(set, id, bytes).map(|()| true),
+                    None => Ok(true),
                 }
             }
-            None if carrier & self.mandatory != 0 => Admission::Refused,
-            None => Admission::Skipped,
+            None if carrier & self.mandatory != 0 && set.refuse_unknown_mandatory => {
+                Err(Refusal::UnknownMandatory)
+            }
+            None => Ok(false),
         }
     }
 
-    /// Whether the entry whose identifier carrier is `carrier` is shown to a
-    /// hook that reads as a participant: every entry of a frame that has
-    /// failed, which a show shows nothing of, and otherwise what [`Self::judge`]
-    /// says, its refusal recorded in `reader` as the frame's. One function out
-    /// of line, generic over nothing, for every chain that states its
-    /// admission, and linked by no program none of whose chains states one;
-    /// the walker of a table's chain calls it too (docs/adr/0180, D4).
+    /// Whether the entry whose identifier carrier is `carrier` and which
+    /// occupies `bytes` is shown to a hook that reads as a participant, judged
+    /// by `set`: every entry of a frame that has failed, which a show shows
+    /// nothing of, and otherwise what [`Self::judge`] says, its refusal
+    /// recorded in `reader` as the frame's and answered as the entry it
+    /// refused (docs/adr/0199, D5). One function out of line, generic over
+    /// nothing, for every chain that states its admission, and linked by no
+    /// program none of whose chains states one; the walker of a table's chain
+    /// calls it too (docs/adr/0180, D4).
     #[inline(never)]
-    pub(crate) fn admit(&self, reader: &mut SceReader<'_>, carrier: u64, seen: &mut u64) -> bool {
+    pub(crate) fn admit(
+        &self,
+        reader: &mut SceReader<'_>,
+        set: &AdmissionSet,
+        carrier: u64,
+        bytes: &[u8],
+        seen: &mut u64,
+    ) -> Result<bool, RefusedEntry> {
         if reader.failed() {
-            return true;
+            return Ok(true);
         }
-        match self.judge(carrier, seen) {
-            Admission::Shown => true,
-            Admission::Skipped => false,
-            Admission::Refused => {
-                reader.fail(CodecError::ChainEntryRefused);
-                false
+        self.judge(set, carrier, bytes, seen).map_err(|why| {
+            reader.fail(CodecError::ChainEntryRefused);
+            RefusedEntry {
+                identity: self.id.of(carrier),
+                mandatory: carrier & self.mandatory != 0,
+                why,
             }
-        }
+        })
     }
 }
 
@@ -546,11 +759,20 @@ pub trait Admits: sealed::Sealed + Copy {
     /// told from the first entry of its identity.
     type Seen: Default;
 
-    /// Whether the entry whose identifier carrier is `carrier` is shown to a
-    /// hook that reads as a participant, `seen` holding what the scan noted of
-    /// the entries before it; a refusal is recorded in `reader` as the frame's
-    /// (docs/adr/0128).
-    fn admits(self, reader: &mut SceReader<'_>, carrier: u64, seen: &mut Self::Seen) -> bool;
+    /// Whether the entry whose identifier carrier is `carrier` and which
+    /// occupies `bytes` is shown to a hook that reads as a participant, judged
+    /// by `set`, `seen` holding what the scan noted of the entries before it:
+    /// `Ok(true)` where it is shown, `Ok(false)` where it is read past, and the
+    /// entry refused where it is, its refusal recorded in `reader` as the
+    /// frame's (docs/adr/0128, docs/adr/0199).
+    fn admits(
+        self,
+        reader: &mut SceReader<'_>,
+        set: &AdmissionSet,
+        carrier: u64,
+        bytes: &[u8],
+        seen: &mut Self::Seen,
+    ) -> Result<bool, RefusedEntry>;
 }
 
 mod sealed {
@@ -569,8 +791,15 @@ impl Admits for AdmitsEvery {
     type Seen = ();
 
     #[inline(always)]
-    fn admits(self, _reader: &mut SceReader<'_>, _carrier: u64, _seen: &mut ()) -> bool {
-        true
+    fn admits(
+        self,
+        _reader: &mut SceReader<'_>,
+        _set: &AdmissionSet,
+        _carrier: u64,
+        _bytes: &[u8],
+        _seen: &mut (),
+    ) -> Result<bool, RefusedEntry> {
+        Ok(true)
     }
 }
 
@@ -580,8 +809,15 @@ impl Admits for &'static ChainAdmit {
     type Seen = u64;
 
     #[inline(always)]
-    fn admits(self, reader: &mut SceReader<'_>, carrier: u64, seen: &mut u64) -> bool {
-        ChainAdmit::admit(self, reader, carrier, seen)
+    fn admits(
+        self,
+        reader: &mut SceReader<'_>,
+        set: &AdmissionSet,
+        carrier: u64,
+        bytes: &[u8],
+        seen: &mut u64,
+    ) -> Result<bool, RefusedEntry> {
+        ChainAdmit::admit(self, reader, set, carrier, bytes, seen)
     }
 }
 
@@ -810,10 +1046,21 @@ where
         let entry = W::read_with(reader, &args, hook);
         let carrier = entry.carrier(rule.carrier);
         // The admission is the participant's rule: a hook that reads for an
-        // observer is shown every entry (docs/adr/0173 decision 5).
-        if !<H as ChainHook<'f, W::Entry<'f>>>::ADMITS
-            || rule.admit.admits(reader, carrier, &mut seen)
-        {
+        // observer is shown every entry (docs/adr/0173 decision 5). A
+        // participant's hook chooses the set of rules the chain is judged by
+        // and is handed the entry they refuse (docs/adr/0199, D1 and D5).
+        let shown = !<H as ChainHook<'f, W::Entry<'f>>>::ADMITS || {
+            let set = <H as ChainHook<'f, W::Entry<'f>>>::admission(hook, rule.site);
+            let bytes = reader.since(at);
+            match rule.admit.admits(reader, set, carrier, bytes, &mut seen) {
+                Ok(shown) => shown,
+                Err(refused) => {
+                    <H as ChainHook<'f, W::Entry<'f>>>::refused(hook, rule.site, refused);
+                    false
+                }
+            }
+        };
+        if shown {
             show_entry(reader, hook, rule.site, &entry, at);
         }
         // Counted where its read and its show are whole, and judged where it
@@ -1989,5 +2236,313 @@ mod tests {
         assert_eq!(by_type(&mut r, &mut (), scan(), None).count, 3);
         assert_eq!(tallied.judged.as_slice(), &[2, 3, 4][..]);
         assert_eq!(counted.0, 3);
+    }
+
+    /// The head's bits 5 and 6 hold the value 3 on an entry of the reserved
+    /// encoding.
+    const RESERVED: u8 = 0x60;
+
+    /// The body of identity 1: one byte, 0 to 2, as a target is.
+    fn target_body(r: &mut SceReader<'_>) {
+        let value = r.take_array::<1>()[0];
+        if value > 2 {
+            r.fail(CodecError::UndeclaredEnumValue);
+        }
+    }
+
+    /// The body of identity 2: no field, so every byte of it is unread.
+    fn empty_body(_r: &mut SceReader<'_>) {}
+
+    /// The bodies of identities 1 and 2, past the head.
+    const BODIES: &[KnownBody] = &[
+        KnownBody {
+            id: 1,
+            read: target_body,
+        },
+        KnownBody {
+            id: 2,
+            read: empty_body,
+        },
+    ];
+
+    /// The reserved encoding and the bodies of [`BODIES`] (docs/adr/0199).
+    const RULES: &ChainRules = &ChainRules::new()
+        .reserving(Span::range(5, 2), 3)
+        .reading(1, BODIES);
+
+    /// [`ADMIT`]'s identities, judged by [`RULES`] besides.
+    static RULED: ChainAdmit = ChainAdmit::new(
+        &[(1, Repeat::Last), (2, Repeat::Refuse)],
+        Span::range(2, 2),
+        Span::range(4, 1),
+    )
+    .ruled(RULES);
+
+    /// [`FRAME_ANY`], admitting by [`RULED`].
+    static FRAME_RULED: ChainScanTable<&'static ChainAdmit> =
+        scan_table(ChainEnd::Frame, None).admitting(&RULED);
+
+    /// The strict set: every rule refuses.
+    static STRICT: AdmissionSet = AdmissionSet {
+        refuse_unknown_mandatory: true,
+        refuse_reserved: true,
+        refuse_unread_body: true,
+    };
+
+    /// The set that reads past an unknown mandatory entry, as a reader of
+    /// discovery traffic may.
+    static READ_PAST: AdmissionSet = AdmissionSet {
+        refuse_unknown_mandatory: false,
+        ..AdmissionSet::DOCUMENT
+    };
+
+    /// What a scan under a set answers: the count, the verdict, the heads
+    /// shown and the entry refused.
+    type Judged = (
+        u32,
+        Result<(), CodecError>,
+        heapless::Vec<u8, 4>,
+        Option<RefusedEntry>,
+    );
+
+    /// Scan `bytes` by [`FRAME_RULED`] under `set`: the count, the verdict,
+    /// the heads shown and the entry refused.
+    fn scan_under(set: &'static AdmissionSet, bytes: &'static [u8]) -> Judged {
+        let mut hook = Admitting::new(set, below_all());
+        let (count, verdict, _) = scan_by(&FRAME_RULED, bytes, &mut hook);
+        let refusal = hook.refusal().map(|(site, refused)| {
+            assert_eq!(site, SITE);
+            refused
+        });
+        (count, verdict, hook.into_hook().seen, refusal)
+    }
+
+    fn refused(identity: u64, mandatory: bool, why: Refusal) -> Option<RefusedEntry> {
+        Some(RefusedEntry {
+            identity,
+            mandatory,
+            why,
+        })
+    }
+
+    #[test]
+    fn the_document_set_reads_as_the_admission_read_before_any_set() {
+        assert_eq!(AdmissionSet::default(), AdmissionSet::DOCUMENT);
+        // A hook that chooses no set is judged by the document's: the
+        // reserved encoding read, an unknown mandatory entry refused.
+        assert_eq!(
+            scan_by(&FRAME_RULED, &[RESERVED | 0x08], &mut ()),
+            (1, Ok(()), 0)
+        );
+        assert_eq!(
+            scan_by(&FRAME_RULED, &[0x1C], &mut ()),
+            (0, Err(CodecError::ChainEntryRefused), 0)
+        );
+    }
+
+    #[test]
+    fn a_set_that_refuses_the_reserved_value_refuses_it_first_whatever_the_entry_is() {
+        // A known identity of the reserved encoding.
+        assert_eq!(
+            scan_under(&AdmissionSet::DOCUMENT, &[RESERVED | 0x08]),
+            (1, Ok(()), heapless::Vec::from_slice(&[0x68]).unwrap(), None)
+        );
+        assert_eq!(
+            scan_under(&STRICT, &[RESERVED | 0x08]),
+            (
+                0,
+                Err(CodecError::ChainEntryRefused),
+                heapless::Vec::new(),
+                refused(2, false, Refusal::Reserved)
+            )
+        );
+        // An unknown one, not marked mandatory: read past by the document's
+        // set, refused by the strict one.
+        assert_eq!(scan_under(&AdmissionSet::DOCUMENT, &[RESERVED | 0x0C]).0, 1);
+        assert_eq!(
+            scan_under(&STRICT, &[RESERVED | 0x0C]).3,
+            refused(3, false, Refusal::Reserved)
+        );
+        // An unknown one marked mandatory: the reserved value is judged first.
+        assert_eq!(
+            scan_under(&STRICT, &[RESERVED | 0x1C]).3,
+            refused(3, true, Refusal::Reserved)
+        );
+    }
+
+    #[test]
+    fn a_set_chooses_whether_an_unknown_mandatory_entry_is_refused_or_read_past() {
+        assert_eq!(
+            scan_under(&AdmissionSet::DOCUMENT, &[0x1C]),
+            (
+                0,
+                Err(CodecError::ChainEntryRefused),
+                heapless::Vec::new(),
+                refused(3, true, Refusal::UnknownMandatory)
+            )
+        );
+        // Read past and counted, not shown.
+        assert_eq!(
+            scan_under(&READ_PAST, &[0x1C, 0x08]),
+            (2, Ok(()), heapless::Vec::from_slice(&[0x08]).unwrap(), None)
+        );
+    }
+
+    #[test]
+    fn a_known_identitys_body_is_read_by_its_codec_and_its_refusal_is_the_frames() {
+        // Identity 1 with its byte: a target of 2 is read, one of 3 refused as
+        // its codec refuses it.
+        assert_eq!(
+            scan_under(&STRICT, &[0x05, 0x02]),
+            (1, Ok(()), heapless::Vec::from_slice(&[0x05]).unwrap(), None)
+        );
+        assert_eq!(
+            scan_under(&AdmissionSet::DOCUMENT, &[0x05, 0x03]),
+            (
+                0,
+                Err(CodecError::ChainEntryRefused),
+                heapless::Vec::new(),
+                refused(
+                    1,
+                    false,
+                    Refusal::MalformedBody(CodecError::UndeclaredEnumValue)
+                )
+            )
+        );
+        // No byte: the body is short.
+        assert_eq!(
+            scan_under(&AdmissionSet::DOCUMENT, &[0x04]).3,
+            refused(1, false, Refusal::MalformedBody(CodecError::NeedMoreBytes))
+        );
+    }
+
+    #[test]
+    fn a_set_chooses_whether_the_bytes_a_body_leaves_unread_are_refused() {
+        // Identity 2 carries a byte its body codec reads none of.
+        assert_eq!(
+            scan_under(&AdmissionSet::DOCUMENT, &[0x09, 0x07]),
+            (1, Ok(()), heapless::Vec::from_slice(&[0x09]).unwrap(), None)
+        );
+        assert_eq!(
+            scan_under(&STRICT, &[0x09, 0x07]),
+            (
+                0,
+                Err(CodecError::ChainEntryRefused),
+                heapless::Vec::new(),
+                refused(2, false, Refusal::UnreadBody)
+            )
+        );
+        // Without the byte, nothing is unread.
+        assert_eq!(scan_under(&STRICT, &[0x08]).1, Ok(()));
+    }
+
+    #[test]
+    fn a_repeat_is_refused_before_its_body_is_read() {
+        assert_eq!(
+            scan_under(&STRICT, &[0x08, 0x09, 0x07]).3,
+            refused(2, false, Refusal::Repeated)
+        );
+    }
+
+    /// Counts the refusals it is handed.
+    struct Tally {
+        refusals: u32,
+    }
+
+    impl<'f> ChainHook<'f, Entry> for Tally {
+        fn entry(
+            &mut self,
+            _site: ChainSite,
+            _entry: &Entry,
+            _bytes: &'f [u8],
+        ) -> Result<(), EntryRefused> {
+            Ok(())
+        }
+
+        fn admission(&self, _site: ChainSite) -> &'static AdmissionSet {
+            &STRICT
+        }
+
+        fn refused(&mut self, site: ChainSite, _refused: RefusedEntry) {
+            assert_eq!(site, SITE);
+            self.refusals += 1;
+        }
+    }
+
+    #[test]
+    fn the_first_entry_refused_is_the_frames_and_the_only_one_a_hook_is_handed() {
+        // Both entries offend; the scan stops at the first.
+        let mut hook = Tally { refusals: 0 };
+        assert_eq!(
+            scan_by(&FRAME_RULED, &[0x1C, RESERVED | 0x08], &mut hook),
+            (0, Err(CodecError::ChainEntryRefused), 0)
+        );
+        assert_eq!(hook.refusals, 1);
+        let (_, _, _, first) = scan_under(&STRICT, &[0x1C, RESERVED | 0x08]);
+        assert_eq!(first, refused(3, true, Refusal::UnknownMandatory));
+    }
+
+    #[test]
+    fn an_observer_is_judged_by_no_set() {
+        let mut hook = Admitting::new(
+            &STRICT,
+            Observer {
+                seen: heapless::Vec::new(),
+            },
+        );
+        assert_eq!(
+            scan_by(
+                &FRAME_RULED,
+                &[0x1C, RESERVED | 0x08, 0x05, 0x03],
+                &mut hook
+            ),
+            (3, Ok(()), 0)
+        );
+        assert_eq!(hook.refusal(), None);
+        assert_eq!(hook.hook().seen, [0x1C, 0x68, 0x05]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a chain reads the body of an identity it knows")]
+    fn rules_that_read_the_body_of_an_identity_the_chain_does_not_know_are_refused() {
+        const UNKNOWN: &[KnownBody] = &[KnownBody {
+            id: 3,
+            read: empty_body,
+        }];
+        const READS_3: &ChainRules = &ChainRules::new().reading(1, UNKNOWN);
+        let _ = ChainAdmit::new(&[(1, Repeat::Last)], Span::range(2, 2), Span::range(4, 1))
+            .ruled(READS_3);
+    }
+
+    #[test]
+    #[should_panic(expected = "a reserved value lies within the range it is held in")]
+    fn a_reserved_value_past_its_range_is_refused() {
+        let _ = ChainRules::new().reserving(Span::range(5, 2), 4);
+    }
+
+    #[test]
+    #[should_panic(expected = "a known identity's body is read by one codec")]
+    fn an_identity_whose_body_is_read_twice_is_refused() {
+        const TWICE: &[KnownBody] = &[
+            KnownBody {
+                id: 1,
+                read: empty_body,
+            },
+            KnownBody {
+                id: 1,
+                read: target_body,
+            },
+        ];
+        let _ = ChainRules::new().reading(1, TWICE);
+    }
+
+    #[test]
+    #[should_panic(expected = "no identity a chain knows holds its reserved value")]
+    fn a_known_identity_that_holds_the_reserved_value_is_refused() {
+        // The reserved value is bit 3 set, within the identity's bits 2 and
+        // 3: identity 2 holds it.
+        const BIT_3: &ChainRules = &ChainRules::new().reserving(Span::range(3, 1), 1);
+        let _ = ChainAdmit::new(&[(2, Repeat::Last)], Span::range(2, 2), Span::range(4, 1))
+            .ruled(BIT_3);
     }
 }

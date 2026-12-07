@@ -887,8 +887,22 @@ unsafe fn chain_entry<'f>(
         decode(link.entry, reader, slot, &[], hook);
         link.carrier(slot)
     };
+    // A participant's hook chooses the set of rules the chain is judged by
+    // and is handed the entry they refuse (docs/adr/0199, D1 and D5).
     let admitted = match link.admit {
-        Some(admit) if hook.admits(link.entry.key()) => admit.admit(reader, carrier, seen),
+        Some(admit) if hook.admits(link.entry.key()) => {
+            let key = link.entry.key();
+            let site = link.scan.site();
+            let set = hook.admission(key, site);
+            let bytes = reader.since(at);
+            match admit.admit(reader, set, carrier, bytes, seen) {
+                Ok(shown) => shown,
+                Err(refused) => {
+                    hook.refused(key, site, refused);
+                    false
+                }
+            }
+        }
         _ => true,
     };
     if admitted {
