@@ -117,15 +117,18 @@ public:
      * surrounding ASCII whitespace aside, a non-negative number (digits with
      * an optional fraction of at least one digit, or a leading '.' and digits;
      * no sign, no exponent) followed directly by "ms" or "s", either case. The
-     * milliseconds are computed in exact decimal and truncated, never through
-     * a double, and never exceed INT64_MAX. tests/durations/css2_time.json
-     * holds the cases every engine is measured against.
+     * microseconds are computed in exact decimal, never through a double, and
+     * never exceed INT64_MAX: a delay is held at the precision its text
+     * states, and a digit past the microsecond that is not zero rounds it up
+     * to the next one, since a delayed event is delivered no earlier than its
+     * delay. tests/durations/css2_time.json holds the cases every engine is
+     * measured against.
      *
      * @return the delay, or std::nullopt when the text is not a time — a bare
      *         number included — so the caller raises the argument error rather
      *         than choosing a wait
      */
-    static std::optional<std::chrono::milliseconds> parseDelayString(const std::string &delayStr) {
+    static std::optional<std::chrono::microseconds> parseDelayString(const std::string &delayStr) {
         const auto isSpace = [](char c) {
             return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
         };
@@ -140,10 +143,10 @@ public:
         const auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
         int64_t scale = 0;
         if (end - begin >= 2 && lower(delayStr[end - 2]) == 'm' && lower(delayStr[end - 1]) == 's') {
-            scale = 1;
+            scale = 1000;
             end -= 2;
         } else if (end - begin >= 1 && lower(delayStr[end - 1]) == 's') {
-            scale = 1000;
+            scale = 1000000;
             end -= 1;
         } else {
             return std::nullopt;
@@ -168,30 +171,54 @@ public:
             return std::nullopt;
         }
         constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
-        int64_t ms = 0;
+        int64_t us = 0;
         for (size_t i = begin; i < wholeEnd; ++i) {
             const int64_t digit = delayStr[i] - '0';
-            if (ms > (kMax - digit) / 10) {
+            if (us > (kMax - digit) / 10) {
                 return std::nullopt;
             }
-            ms = ms * 10 + digit;
+            us = us * 10 + digit;
         }
-        if (ms > kMax / scale) {
+        if (us > kMax / scale) {
             return std::nullopt;
         }
-        ms *= scale;
-        // Only the fraction digits that name whole milliseconds count; the
-        // rest truncate.
+        us *= scale;
+        // The fraction digits that name whole microseconds count; any other
+        // that is not zero leaves a part of one, which rounds the delay up.
         int64_t place = scale / 10;
-        for (size_t i = wholeEnd + 1; hasFraction && i < end && place > 0; ++i) {
+        bool part = false;
+        for (size_t i = wholeEnd + 1; hasFraction && i < end; ++i) {
+            if (place == 0) {
+                part = part || delayStr[i] != '0';
+                continue;
+            }
             const int64_t add = (delayStr[i] - '0') * place;
-            if (ms > kMax - add) {
+            if (us > kMax - add) {
                 return std::nullopt;
             }
-            ms += add;
+            us += add;
             place /= 10;
         }
-        return std::chrono::milliseconds{ms};
+        if (part) {
+            if (us == kMax) {
+                return std::nullopt;
+            }
+            ++us;
+        }
+        return std::chrono::microseconds{us};
+    }
+
+    /**
+     * @brief The whole milliseconds of the scheduler's clock a delay waits
+     *
+     * Every scheduler of the C++ engines counts milliseconds, coarser than the
+     * microseconds parseDelayString holds, so a delay that is no whole number
+     * of them waits the next one: rounded up, never down, since §scxml-6.2
+     * delivers a delayed event no earlier than its delay. A delay of 0.3ms
+     * waits one millisecond rather than none.
+     */
+    static std::chrono::milliseconds schedulerTicks(std::chrono::microseconds delay) {
+        return std::chrono::ceil<std::chrono::milliseconds>(delay);
     }
 };
 
