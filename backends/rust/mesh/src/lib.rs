@@ -40,12 +40,6 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(not(feature = "alloc"))]
-compile_error!(
-    "sce-rust-mesh needs the `alloc` feature: the router core holds envelopes on the heap, \
-     and the generated envelope codec's growable facade is gated on it"
-);
-
 extern crate alloc;
 
 pub mod causal;

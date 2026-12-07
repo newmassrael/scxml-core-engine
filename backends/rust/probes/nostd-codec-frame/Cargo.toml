@@ -31,12 +31,10 @@ path = "src/lib.rs"
 crate-type = ["staticlib"]
 
 [dependencies]
+# Without `alloc`: the instrument is the heap-free tier a bare-metal client
+# builds. The goldens name no feature of this crate (docs/adr/0053, amendment
+# of 2026-12-07), so it declares none.
 sce-forge-runtime = { path = "../../forge-runtime", default-features = false }
-
-# Declared and left off, so the goldens' `#[cfg(feature = "alloc")]` blocks are
-# a known cfg: the instrument is the heap-free tier a bare-metal client builds.
-[features]
-alloc = ["sce-forge-runtime/alloc"]
 
 # The profile a bare-metal client builds its images at, as `nostd-footprint`'s
 # is: a frame measured at another opt-level answers another question.

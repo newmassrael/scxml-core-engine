@@ -33,15 +33,16 @@
 
 use sce_forge_runtime::codec::{CodecError, SceCursor, SceReader, SceSink};
 // RFC §synth-5-B: `VecSink` and the heap-backed `encode_to_vec` facade
-// are gated on the `alloc` feature (see
+// exist where the runtime is built with its `alloc` feature (see
 // `backends/rust/forge-runtime/src/codec.rs`). MCU / `no_std` consumers see
-// only the sink-based primary `encode` + `SliceSink` paths.
-#[cfg(feature = "alloc")]
-extern crate alloc;
-#[cfg(feature = "alloc")]
-use alloc::vec::Vec;
-#[cfg(feature = "alloc")]
-use sce_forge_runtime::codec::VecSink;
+// only the sink-based primary `encode` + `SliceSink` paths. The runtime's
+// `with_alloc!` reads that choice where the runtime is built, so this unit
+// names no feature of the crate that includes it (docs/adr/0053, amendment
+// of 2026-12-07).
+sce_forge_runtime::with_alloc! {
+    use sce_forge_runtime::__private::Vec;
+    use sce_forge_runtime::codec::VecSink;
+}
 {% if all_imports %}
 
 {% for imp in all_imports %}
@@ -737,31 +738,33 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
         {{ struct_name }}Wire::encode_form(self, w{{ encode_args_with_comma }})
     }
 
+    sce_forge_runtime::with_alloc! {
 {% if max_bytes_fit %}
-    /// Heap-backed convenience facade. Pre-reserves
-    /// `MAX_ENCODED_BYTES` so the worst-case write path performs at
-    /// most one allocation, then delegates to `encode` over a
+        /// Heap-backed convenience facade. Pre-reserves
+        /// `MAX_ENCODED_BYTES` so the worst-case write path performs at
+        /// most one allocation, then delegates to `encode` over a
 {% else %}
-    /// Heap-backed convenience facade. It reserves nothing, since the
-    /// largest frame passes `u32` (docs/adr/0077 §7), and delegates to
-    /// `encode` over a
+        /// Heap-backed convenience facade. It reserves nothing, since the
+        /// largest frame passes `u32` (docs/adr/0077 §7), and delegates to
+        /// `encode` over a
 {% endif %}
-    /// `VecSink`. Returns the freshly-encoded byte vector, or the error
-    /// `encode` refuses a value with: one the encoding cannot carry (a
-    /// length past its type, a list past its bound) or one a gate
-    /// disagrees with. Callers targeting zero-alloc hot paths should call
-    /// `encode` directly against a caller-owned sink.
-    ///
-    /// Gated on the `alloc` feature — `VecSink` lives behind the
-    /// same gate (see `backends/rust/forge-runtime/src/codec.rs`). MCU /
-    /// `no_std` builds without `alloc` only see the sink-based
-    /// primary `encode`.
-    #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Result<Vec<u8>, CodecError>{% if emit_owned %} where S: {{ struct_name }}Write{% endif %} {
-        let mut _sce_v: Vec<u8> = {{ encode_vec }};
-        let mut _sce_sink = VecSink::new(&mut _sce_v);
-        self.encode(&mut _sce_sink{{ encode_args_with_comma }})?;
-        Ok(_sce_v)
+        /// `VecSink`. Returns the freshly-encoded byte vector, or the error
+        /// `encode` refuses a value with: one the encoding cannot carry (a
+        /// length past its type, a list past its bound) or one a gate
+        /// disagrees with. Callers targeting zero-alloc hot paths should call
+        /// `encode` directly against a caller-owned sink.
+        ///
+        /// Present exactly where `sce-forge-runtime` is built with its `alloc`
+        /// feature, as `VecSink` is: the runtime's `with_alloc!` reads that
+        /// choice, so the crate that includes this unit declares nothing for it
+        /// (docs/adr/0053, amendment of 2026-12-07). `no_std` builds without
+        /// `alloc` see only the sink-based primary `encode`.
+        pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Result<Vec<u8>, CodecError>{% if emit_owned %} where S: {{ struct_name }}Write{% endif %} {
+            let mut _sce_v: Vec<u8> = {{ encode_vec }};
+            let mut _sce_sink = VecSink::new(&mut _sce_v);
+            self.encode(&mut _sce_sink{{ encode_args_with_comma }})?;
+            Ok(_sce_v)
+        }
     }
 {% else %}
     /// Encode `self` into the caller-owned sink. Every value has a frame
@@ -773,29 +776,31 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
         {{ struct_name }}Wire::encode_form(self, w{{ encode_args_with_comma }})
     }
 
+    sce_forge_runtime::with_alloc! {
 {% if max_bytes_fit %}
-    /// Heap-backed convenience facade. Pre-reserves
-    /// `MAX_ENCODED_BYTES` so the worst-case write path performs at
-    /// most one allocation, then delegates to `encode` over a
+        /// Heap-backed convenience facade. Pre-reserves
+        /// `MAX_ENCODED_BYTES` so the worst-case write path performs at
+        /// most one allocation, then delegates to `encode` over a
 {% else %}
-    /// Heap-backed convenience facade. It reserves nothing, since the
-    /// largest frame passes `u32` (docs/adr/0077 §7), and delegates to
-    /// `encode` over a
+        /// Heap-backed convenience facade. It reserves nothing, since the
+        /// largest frame passes `u32` (docs/adr/0077 §7), and delegates to
+        /// `encode` over a
 {% endif %}
-    /// `VecSink`, and returns the freshly-encoded bytes: the encode refuses
-    /// no value and the vector cannot run out of room. Callers targeting
-    /// zero-alloc hot paths should call `encode` directly against a
-    /// caller-owned sink.
-    ///
-    /// Gated on the `alloc` feature — `VecSink` lives behind the
-    /// same gate (see `backends/rust/forge-runtime/src/codec.rs`). MCU /
-    /// `no_std` builds without `alloc` only see the sink-based
-    /// primary `encode`.
-    #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Vec<u8>{% if emit_owned %} where S: {{ struct_name }}Write{% endif %} {
-        let mut _sce_v: Vec<u8> = {{ encode_vec }};
-        let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v){{ encode_args_with_comma }});
-        _sce_v
+        /// `VecSink`, and returns the freshly-encoded bytes: the encode refuses
+        /// no value and the vector cannot run out of room. Callers targeting
+        /// zero-alloc hot paths should call `encode` directly against a
+        /// caller-owned sink.
+        ///
+        /// Present exactly where `sce-forge-runtime` is built with its `alloc`
+        /// feature, as `VecSink` is: the runtime's `with_alloc!` reads that
+        /// choice, so the crate that includes this unit declares nothing for it
+        /// (docs/adr/0053, amendment of 2026-12-07). `no_std` builds without
+        /// `alloc` see only the sink-based primary `encode`.
+        pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Vec<u8>{% if emit_owned %} where S: {{ struct_name }}Write{% endif %} {
+            let mut _sce_v: Vec<u8> = {{ encode_vec }};
+            let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v){{ encode_args_with_comma }});
+            _sce_v
+        }
     }
 {% endif %}
 }
@@ -1213,27 +1218,29 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
         {{ struct_name }}Wire::encode_form(self, w{{ encode_args_with_comma }})
     }
 
-    /// Heap-backed convenience facade over [`Self::encode`], which refuses a
-    /// value it cannot carry.
-    #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Result<Vec<u8>, CodecError> {
-        let mut _sce_v: Vec<u8> = {{ encode_vec }};
-        let mut _sce_sink = VecSink::new(&mut _sce_v);
-        self.encode(&mut _sce_sink{{ encode_args_with_comma }})?;
-        Ok(_sce_v)
+    sce_forge_runtime::with_alloc! {
+        /// Heap-backed convenience facade over [`Self::encode`], which refuses a
+        /// value it cannot carry.
+        pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Result<Vec<u8>, CodecError> {
+            let mut _sce_v: Vec<u8> = {{ encode_vec }};
+            let mut _sce_sink = VecSink::new(&mut _sce_v);
+            self.encode(&mut _sce_sink{{ encode_args_with_comma }})?;
+            Ok(_sce_v)
+        }
     }
 {% else %}
     pub fn encode<S: SceSink>(&self, w: &mut S{{ encode_params_after_first_arg }}) -> Result<(), S::Error> {
         {{ struct_name }}Wire::encode_form(self, w{{ encode_args_with_comma }})
     }
 
-    /// Heap-backed convenience facade over [`Self::encode`], which refuses no
-    /// value (docs/adr/0065).
-    #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Vec<u8> {
-        let mut _sce_v: Vec<u8> = {{ encode_vec }};
-        let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v){{ encode_args_with_comma }});
-        _sce_v
+    sce_forge_runtime::with_alloc! {
+        /// Heap-backed convenience facade over [`Self::encode`], which refuses no
+        /// value (docs/adr/0065).
+        pub fn encode_to_vec(&self{{ encode_params_after_first_arg }}) -> Vec<u8> {
+            let mut _sce_v: Vec<u8> = {{ encode_vec }};
+            let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v){{ encode_args_with_comma }});
+            _sce_v
+        }
     }
 {% endif %}
 {% if has_flags %}

@@ -28,7 +28,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-sce-rust-mesh = { path = "../mesh", default-features = false, features = ["alloc", "browser"] }
+sce-rust-mesh = { path = "../mesh", default-features = false, features = ["browser"] }
 # The version `Cargo.lock` holds is the one `wasm-bindgen-cli` must be: the generated glue and the
 # module are only compatible at the same version.
 wasm-bindgen = "0.2"

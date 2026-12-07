@@ -149,6 +149,52 @@ pub use sce_portable_bytes as portable;
 #[cfg(feature = "alloc")]
 pub mod procedure;
 
+// The slots a generated bounded collection keeps its entries in, on the heap
+// with `alloc` and in the value without it (docs/adr/0053, amendment of
+// 2026-12-07).
+pub mod slots;
+
+/// The items it is given where this crate is built with its `alloc` feature,
+/// and nothing where it is not (docs/adr/0053, amendment of 2026-12-07).
+///
+/// Generated code declares what exists only with an allocator through this
+/// macro: a codec's import of [`codec::VecSink`] and its `encode_to_vec`
+/// facade. The macro is defined twice, once under each answer of this crate's
+/// own `cfg`, so the question is asked where this crate is built. Cargo turns
+/// the feature on for this crate once any crate of a build asks for it, so the
+/// items exist exactly where the runtime that provides them does, and the crate
+/// that includes a generated unit declares no feature for them. A `cfg`
+/// written into the unit would be read against that crate's features instead.
+///
+/// It takes items, or the items of an `impl` block, and gives them back as
+/// they were written.
+#[cfg(feature = "alloc")]
+#[macro_export]
+macro_rules! with_alloc {
+    ($($item:tt)*) => {
+        $($item)*
+    };
+}
+
+/// The items it is given where this crate is built with its `alloc` feature,
+/// and nothing where it is not (docs/adr/0053, amendment of 2026-12-07).
+///
+/// Generated code declares what exists only with an allocator through this
+/// macro: a codec's import of `codec::VecSink` and its `encode_to_vec`
+/// facade. The macro is defined twice, once under each answer of this crate's
+/// own `cfg`, so the question is asked where this crate is built. Cargo turns
+/// the feature on for this crate once any crate of a build asks for it, so the
+/// items exist exactly where the runtime that provides them does, and the crate
+/// that includes a generated unit declares no feature for them. A `cfg`
+/// written into the unit would be read against that crate's features instead.
+///
+/// It takes items, or the items of an `impl` block, and gives back nothing.
+#[cfg(not(feature = "alloc"))]
+#[macro_export]
+macro_rules! with_alloc {
+    ($($item:tt)*) => {};
+}
+
 /// What generated code alone names (docs/adr/0180, D3).
 #[doc(hidden)]
 pub mod __private {
@@ -166,6 +212,36 @@ pub mod __private {
     pub trait Form {}
 
     impl<T: Form + ?Sized> Form for &T {}
+
+    /// The vector a codec's `encode_to_vec` returns, named by a unit that
+    /// declares the facade through [`crate::with_alloc!`], so the unit names
+    /// no `alloc` crate of its own and the crate that includes it declares
+    /// none.
+    #[cfg(feature = "alloc")]
+    pub use alloc::vec::Vec;
+}
+
+/// [`with_alloc!`] gives its items back where this crate has `alloc` and
+/// nothing where it has not, in the position a generated codec uses it in: the
+/// items of an `impl` block.
+#[cfg(test)]
+mod with_alloc_tests {
+    trait Given {
+        const GIVEN: bool = false;
+    }
+
+    struct Probe;
+
+    impl Given for Probe {
+        crate::with_alloc! {
+            const GIVEN: bool = true;
+        }
+    }
+
+    #[test]
+    fn the_items_exist_exactly_where_this_crate_has_alloc() {
+        assert_eq!(<Probe as Given>::GIVEN, cfg!(feature = "alloc"));
+    }
 }
 
 #[cfg(test)]

@@ -20251,26 +20251,19 @@ fn rustc_run_generated_set(
         .canonicalize()
         .map_err(|e| format!("canonicalize sce-portable-bytes: {e}"))?;
 
-    // Generated codec modules carry `#[cfg(feature = "alloc")]` guards around
-    // `VecSink` / `encode_to_vec` so MCU / no_std consumers see only the
-    // sink-based primary, and a generated bounded collection keys its slot
-    // storage on the crate's own `std` (a heap `Vec` with it, a `heapless`
-    // one without; docs/adr/0053). The alloc profile opts the entire crate in
-    // so the heap facade is exercised in the rustc-check + sidecar round-trip
-    // tests; the no-alloc profile leaves every feature off, which is what
-    // makes a reachable `alloc` symbol a hard error rather than a silent
-    // dependency.
-    let (feature_block, dep_features) = match profile {
-        RustcProfile::Alloc | RustcProfile::AllocFullDebugInfo => (
-            "default = [\"alloc\", \"std\"]\nalloc = []\nstd = []",
-            r#", features = ["alloc"]"#,
-        ),
-        // The `alloc` and `std` features stay *declared* so the generated
-        // `#[cfg(feature = ...)]` guards remain known cfgs (an undeclared one
-        // is `unexpected_cfgs`, i.e. a warning-as-error that would mask the
-        // allocator question). They are simply never enabled, here or on the
-        // runtime crates.
-        RustcProfile::NoAlloc => ("default = []\nalloc = []\nstd = []", ""),
+    // A generated codec's `VecSink` import and `encode_to_vec` facade exist
+    // where the runtime is built with `alloc`, and a generated bounded
+    // collection's slots are on the heap there and in the value elsewhere: the
+    // runtime asks its own feature (`with_alloc!`, `slots::Slots`;
+    // docs/adr/0053, amendment of 2026-12-07), so this crate declares no
+    // feature for generated code, as no consumer does. The alloc profile turns
+    // `alloc` on for the runtime crates, so the heap facade is exercised in
+    // the rustc-check + sidecar round-trip tests; the no-alloc profile leaves
+    // it off, which is what makes a reachable `alloc` symbol a hard error
+    // rather than a silent dependency.
+    let dep_features = match profile {
+        RustcProfile::Alloc | RustcProfile::AllocFullDebugInfo => r#", features = ["alloc"]"#,
+        RustcProfile::NoAlloc => "",
     };
     let cargo_toml = format!(
         r#"[package]
@@ -20280,9 +20273,6 @@ edition = "2021"
 
 [lib]
 path = "src/lib.rs"
-
-[features]
-{feature_block}
 
 [dependencies]
 sce-forge-runtime = {{ path = "{}", default-features = false{dep_features} }}

@@ -5592,3 +5592,26 @@ runtime name it uses is renamed: `vle` keeps its model, its names and its runtim
   `uint32` does not on its account.
 - **A Rust crate that matches on `sce_build`'s `RefusalKind` meets one more kind**, `VarintOutOfRange`, and
   `EncodeFailure::ALL` holds `VleWidthOverflow`; a match without a wildcard arm adds them.
+
+## A generated Rust unit names no feature of the crate that includes it (ADR 0053, amendment of 2026-12-07)
+
+Landing: the commit that adds this section. A generated codec wrote `#[cfg(feature = "alloc")]` and a generated
+bounded collection `#[cfg(feature = "std")]`, each read against the features of the crate that includes the unit, so
+a consumer that declared neither met `unexpected_cfgs` (an error under `-D warnings`) and a consumer that declared
+one carried a feature only for generated code. The runtime now answers both by its own `alloc`, where it is built.
+
+- **A consumer declares nothing for `alloc` or `std`.** Delete `alloc = [...]` and `std = []` where they existed only
+  for generated code, with their entries in `default`. Where such a feature also forwarded to
+  `sce-forge-runtime/alloc`, ask for it on the dependency instead:
+  `sce-forge-runtime = { ..., features = ["alloc"] }`.
+- **`encode_to_vec` exists exactly where `sce-forge-runtime` is built with `alloc`**, which Cargo turns on for the
+  runtime once any crate of the build asks for it. A unit declares the facade, and its `Vec` and `VecSink`
+  imports, inside `sce_forge_runtime::with_alloc! { ... }`, which gives back its items with the runtime's `alloc`
+  and nothing without it; the vector is `sce_forge_runtime::__private::Vec`, so the unit writes no
+  `extern crate alloc`. A bare-metal crate that leaves `alloc` off sees the sink-based `encode` alone, as before.
+- **A bounded collection holds its slots in `sce_forge_runtime::slots::Slots<T, CAPACITY>`**: on the heap where the
+  runtime is built with `alloc`, in the value where it is not. It was the heap where the consumer declared and set
+  `std`, the value elsewhere; a crate whose build asks for the runtime's `alloc` while it set no `std` now holds its
+  slots on the heap. The collection's API, its `CAPACITY` and its handles are unchanged.
+- **`sce-rust-mesh` has no `alloc` feature.** It asks for the runtime's `alloc` itself; a crate that wrote
+  `features = ["alloc", ...]` on it drops `"alloc"`.
