@@ -1,0 +1,37 @@
+{
+  "machine": "static_deployed_frames",
+  "about": "A machine built from the values its deployment supplies (docs/adr/0109, D12), `retry_ms` and `max_rounds`, given in `deployment` as the configuration a host reads from a file. Each `framed.taken` hands a frame, which the machine keeps and lends to `HotpTruncate` (RFC 4226 dynamic truncation) in a guard: an odd number takes the duty `txFrame(frame)`, released by `stopTx` on leaving `sending`, writes the number into `code` by an assignment that lends the frame again, and sends `retry` to the internal queue after `retry_ms`; an even one is counted in `skipped`. Each `retry` counts a round and sends the frame again until `max_rounds` were made, then the machine cools for 2s. The frame `abcdefg2` has offset 2 and the number 0x63646566, even; `abcdefg1` has offset 1 and the number 0x62636465, 1650680933, odd. A step's `host_calls` are the calls made in that step, in order, a byte string written as its bytes in hexadecimal. Every read is at least 500ms from a due time, so an engine that arms a send at the instant its clock was moved to and one that arms it at the instant the send came due read the same answer. Expected values are derived from the document and the configuration, not observed from a backend.",
+  "deployment": { "retry_ms": 1000, "max_rounds": 2 },
+  "steps": [
+    { "note": "started on the deployment's values: waiting, nothing asked of the host",
+      "expect": { "state": "waiting", "variables": { "code": 0, "rounds": 0, "skipped": 0 }, "host_calls": [] } },
+
+    { "note": "an even number: the guard lent the frame to the algorithm, and the frame is skipped",
+      "event": "framed.taken", "data": { "sensor": 1, "frame": {"hex": "6162636465666732"} },
+      "expect": { "state": "waiting", "variables": { "code": 0, "rounds": 0, "skipped": 1 }, "host_calls": [] } },
+
+    { "note": "an odd number: the frame is sent, the number written into `code`, and `retry` armed for 1000ms",
+      "event": "framed.taken", "data": { "sensor": 1, "frame": {"hex": "6162636465666731"} },
+      "expect": { "state": "sending", "variables": { "code": 1650680933, "rounds": 0, "skipped": 1 },
+                  "host_calls": [ { "action": "txFrame", "args": [ {"hex": "6162636465666731"} ] } ] } },
+
+    { "note": "500ms in: `retry` is not due until 1000ms",
+      "advance_ms": 500,
+      "expect": { "state": "sending", "variables": { "rounds": 0 }, "host_calls": [] } },
+
+    { "note": "1500ms in: `retry` came due, a round was made and the frame sent again, the duty released first",
+      "advance_ms": 1000,
+      "expect": { "state": "sending", "variables": { "code": 1650680933, "rounds": 1 },
+                  "host_calls": [ { "action": "stopTx", "args": [] },
+                                  { "action": "txFrame", "args": [ {"hex": "6162636465666731"} ] } ] } },
+
+    { "note": "3500ms in: the second `retry` made the last round the deployment allows, and the machine cools",
+      "advance_ms": 2000,
+      "expect": { "state": "cooling", "variables": { "rounds": 2 },
+                  "host_calls": [ { "action": "stopTx", "args": [] } ] } },
+
+    { "note": "6500ms in: `cooled` came due, and the machine waits for the next frame",
+      "advance_ms": 3000,
+      "expect": { "state": "waiting", "variables": { "code": 1650680933, "rounds": 2, "skipped": 1 }, "host_calls": [] } }
+  ]
+}

@@ -179,6 +179,7 @@
 #include "static_composed_payload_sm.h"
 #include "static_composed_relay_sm.h"
 #include "static_counter_sm.h"
+#include "static_deployed_frames_sm.h"
 #include "static_deployment_saved.h"
 #include "static_deployment_sm.h"
 #include "static_donedata_content_sm.h"
@@ -3548,19 +3549,24 @@ static void deployment_prepare(void) {
     memset(&deployment_values, 0, sizeof(deployment_values));
 }
 
-static bool deployment_deploy(void *sm, const char *configuration) {
-    (void)sm;
-    char pointer[STATIC_DEPLOYMENT_DEPLOYMENT_POINTER_CAP];
-    pointer[0] = '\0';
-    uint32_t bound = 0u;
-    const char *refused =
-        static_deployment_deployment_read(configuration, &deployment_values, pointer, sizeof(pointer), &bound);
-    if (refused != NULL) {
-        (void)fprintf(stderr, "static_deployment: the deployment was refused at '%s': %s\n", pointer, refused);
-        return false;
+// The driver's `deploy` of the machine `M`, whose constants are prefixed `U`: the scenario's
+// `deployment` read into `VALUES` by the machine's own reader, false for a configuration the
+// reader refuses, with the place it names and why.
+#define DEPLOYMENT_READER(M, U, VALUES)                                                                                \
+    static bool M##_deploy(void *sm, const char *configuration) {                                                      \
+        (void)sm;                                                                                                      \
+        char pointer[U##_DEPLOYMENT_POINTER_CAP];                                                                      \
+        pointer[0] = '\0';                                                                                             \
+        uint32_t bound = 0u;                                                                                           \
+        const char *refused = M##_deployment_read(configuration, &VALUES, pointer, sizeof(pointer), &bound);           \
+        if (refused != NULL) {                                                                                         \
+            (void)fprintf(stderr, #M ": the deployment was refused at '%s': %s\n", pointer, refused);                  \
+            return false;                                                                                              \
+        }                                                                                                              \
+        return true;                                                                                                   \
     }
-    return true;
-}
+
+DEPLOYMENT_READER(static_deployment, STATIC_DEPLOYMENT, deployment_values)
 
 static bool deployment_start(void *sm) {
     return static_deployment_init((static_deployment_t *)sm, &deployment_values) == STATIC_DEPLOYMENT_START_OK;
@@ -3608,7 +3614,96 @@ static const variable_t deployment_variables[] = {
 STATIC_SCENARIO_CORE_DEPLOYED(static_deployment, deployment_states, deployment_variables, NULL, no_lists, no_records,
                               NULL, NULL, NULL, NULL, deployment_prepare(), NULL, NULL, NULL, NULL, NULL, NULL,
                               static_deployment_save_and_restore, static_deployment_saved, NULL, deployment_start,
-                              deployment_deploy)
+                              static_deployment_deploy)
+
+// static_deployed_frames (docs/adr/0109, D12; docs/adr/0038): a machine built from the values its
+// deployment supplies that lends a byte string to an algorithm in a guard and in an assignment and
+// to a duty its host takes, and paces itself with delayed sends to its internal queue. The host
+// installed here only records, so it says it simulates, and the machine is started through the
+// entry that names a simulated host on a clock the scenario owns, once the scenario's `deployment`
+// is read. What it heard is written as the compact JSON a scenario's `host_calls` states, a frame
+// as the text of its bytes, each byte the `\u00XX` escape of its character, and handed back through
+// the same `host_call_heard`.
+static static_deployed_frames_deployment_t frames_values;
+
+static void frames_hears_tx_frame(void *user_data, const uint8_t *frame, size_t frame_len) {
+    (void)user_data;
+    static const char digits[] = "0123456789abcdef";
+    static const char head[] = "{\"action\":\"txFrame\",\"args\":[\"";
+
+    /* The machine holds the frame as a bytes[8], so no frame it hands is longer. */
+    enum { FRAME_CAP = 8 };
+
+    char call[sizeof(head) + 6u * FRAME_CAP + 4u];
+    if (frame_len > (size_t)FRAME_CAP) {
+        host_hears("{\"action\":\"txFrame\",\"args\":[\"a frame past its bound\"]}");
+        return;
+    }
+    size_t at = sizeof(head) - 1u;
+    memcpy(call, head, at);
+    for (size_t i = 0; i < frame_len; ++i) {
+        call[at++] = '\\';
+        call[at++] = 'u';
+        call[at++] = '0';
+        call[at++] = '0';
+        call[at++] = digits[frame[i] >> 4];
+        call[at++] = digits[frame[i] & 0x0Fu];
+    }
+    memcpy(call + at, "\"]}", 4u);
+    host_hears(call);
+}
+
+static void frames_hears_stop_tx(void *user_data) {
+    (void)user_data;
+    host_hears("{\"action\":\"stopTx\",\"args\":[]}");
+}
+
+/* The host holds nothing of a run before this one, and no values are read yet. */
+static void frames_prepare(void) {
+    memset(&frames_values, 0, sizeof(frames_values));
+    host_heard.len = 0u;
+    host_heard.text[0] = '\0';
+}
+
+DEPLOYMENT_READER(static_deployed_frames, STATIC_DEPLOYED_FRAMES, frames_values)
+
+/* The host is installed with the machine, on the clock the scenario moves, before the first
+   entry runs; the machine copies the table and the values in. */
+static bool frames_start(void *sm) {
+    static_deployed_frames_actions_t host;
+    memset(&host, 0, sizeof(host));
+    host.realization = SCE_ACTION_SIMULATES;
+    host.tx_frame = frames_hears_tx_frame;
+    host.stop_tx = frames_hears_stop_tx;
+    return static_deployed_frames_init_with_clock_and_simulated_actions((static_deployed_frames_t *)sm,
+                                                                        sce_clock_manual(0u), &host, &frames_values) ==
+           STATIC_DEPLOYED_FRAMES_START_OK;
+}
+
+static bool static_deployed_frames_advance_clock(void *sm, int64_t ms) {
+    static_deployed_frames_advance_time_ms((static_deployed_frames_t *)sm, (uint64_t)ms);
+    static_deployed_frames_run((static_deployed_frames_t *)sm);
+    return true;
+}
+
+VARIABLE_READER(static_deployed_frames, code)
+VARIABLE_READER(static_deployed_frames, rounds)
+VARIABLE_READER(static_deployed_frames, skipped)
+
+static const name_value_t frames_states[] = {
+    {"waiting", STATIC_DEPLOYED_FRAMES_STATE_WAITING},
+    {"judging", STATIC_DEPLOYED_FRAMES_STATE_JUDGING},
+    {"sending", STATIC_DEPLOYED_FRAMES_STATE_SENDING},
+    {"cooling", STATIC_DEPLOYED_FRAMES_STATE_COOLING},
+};
+static const variable_t frames_variables[] = {
+    {"code", static_deployed_frames_read_code},
+    {"rounds", static_deployed_frames_read_rounds},
+    {"skipped", static_deployed_frames_read_skipped},
+};
+STATIC_SCENARIO_CORE_DEPLOYED(static_deployed_frames, frames_states, frames_variables, NULL, no_lists, no_records, NULL,
+                              NULL, NULL, NULL, frames_prepare(), static_deployed_frames_advance_clock, host_call_heard,
+                              NULL, NULL, NULL, NULL, NULL, NULL, NULL, frames_start, static_deployed_frames_deploy)
 
 // todo_peer: replayed through the readers `todo_peer_scenario.h` declares, which
 // `test_static_large.c` replays it through at the bounds of a team.
@@ -4223,6 +4318,7 @@ int main(void) {
     bad |= static_record_list_rows_scenario("static_record_list_rows", 9);
     bad |= static_union_scenario("static_union", 47);
     bad |= static_deployment_scenario("static_deployment", 4);
+    bad |= static_deployed_frames_scenario("static_deployed_frames", 7);
     bad |= static_map_scenario("static_map", 14);
     bad |= static_map_full_scenario("static_map_full", 9);
     bad |= static_map_record_scenario("static_map_record", 10);

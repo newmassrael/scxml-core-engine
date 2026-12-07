@@ -21,6 +21,10 @@
 use crate::integration::static_datamodel::static_child_host__sce_synth_invoke__worker_sm::StaticChildHostSceSynthInvokeWorkerActions;
 use crate::integration::static_datamodel::static_child_host_hybrid_sm::RecordingStaticChildHostHybridActions;
 use crate::integration::static_datamodel::static_child_host_sm::RecordingStaticChildHostActions;
+use crate::integration::static_datamodel::static_deployed_frames_sm::{
+    RecordingStaticDeployedFramesActions, StaticDeployedFramesActionsCall,
+    StaticDeployedFramesPolicy,
+};
 use crate::integration::static_datamodel::static_host_call_sm::{
     RecordingStaticHostCallActions, StaticHostCallActionsCall, StaticHostCallPolicy,
 };
@@ -76,6 +80,31 @@ pub fn static_host_duty(
             }
             StaticHostDutyActionsCall::StopKeepalive => {
                 json!({"action": "stop_keepalive", "args": []})
+            }
+        })
+        .collect();
+    *seen = calls.len();
+    fresh
+}
+
+/// The calls `static_deployed_frames` made of its host since `seen` of them were
+/// read. The frame its duty is handed is a byte string, which a scenario states as
+/// the machine's wire writes one once it is read (`crate::bytes_as_wire`): the text
+/// of its bytes, each byte the character of that code point.
+pub fn static_deployed_frames(
+    engine: &Engine<StaticDeployedFramesPolicy<RecordingStaticDeployedFramesActions>>,
+    seen: &mut usize,
+) -> Vec<Value> {
+    let calls = engine.policy().actions().calls();
+    let fresh = calls[*seen..]
+        .iter()
+        .map(|call| match call {
+            StaticDeployedFramesActionsCall::TxFrame { frame } => {
+                let text: String = frame.iter().copied().map(char::from).collect();
+                json!({"action": "txFrame", "args": [text]})
+            }
+            StaticDeployedFramesActionsCall::StopTx => {
+                json!({"action": "stopTx", "args": []})
             }
         })
         .collect();

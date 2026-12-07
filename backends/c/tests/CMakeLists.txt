@@ -3326,6 +3326,16 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
                    event_shapes_rows.scxml shape_held.scxml event_shape_held.scxml
                    shape_board.scxml event_shape_boarded.scxml
     )
+    # A machine built from the values its deployment supplies (docs/adr/0109, D12) that lends a
+    # byte string to an algorithm and to a duty, on a clock the scenario moves: the staging
+    # carries the schema of its event and the algorithm, whose header is generated once beside it.
+    sce_c_integration_generation(_HOTP_TRUNCATE
+        "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/algorithm_hotp_truncate.scxml")
+    sce_generate_static_integration_c_test(static_deployed_frames
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_deployed_frames.scxml"
+        STAGE_ALSO schema_framed.scxml algorithm_hotp_truncate.scxml
+    )
     # A machine built from the values its deployment supplies (docs/adr/0109, D12): a record of
     # the schema it imports and a list of texts, read with the machine's own reader and saved and
     # restored with the values beside it, so the staging carries the record's schema.
@@ -3729,6 +3739,8 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_lift_list_SOURCES}
         ${INTEGRATION_C_TEST_static_union_SOURCES}
         ${INTEGRATION_C_TEST_static_deployment_SOURCES}
+        ${INTEGRATION_C_TEST_static_deployed_frames_SOURCES}
+        ${_HOTP_TRUNCATE_HEADERS}
         ${INTEGRATION_C_TEST_static_map_SOURCES}
         ${INTEGRATION_C_TEST_static_map_full_SOURCES}
         ${INTEGRATION_C_TEST_static_map_record_SOURCES}
