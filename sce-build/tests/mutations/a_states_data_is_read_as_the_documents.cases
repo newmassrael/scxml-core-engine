@@ -19,7 +19,11 @@ mutation_targets sce-build/src/parser.rs
 
 mutation_case "a state's data is read by the text-only reader again" <<'PY'
 edit("sce-build/src/parser.rs",
-     r'''                    if let Some(variable) = Self::read_data(&data, model, source_name)? {
+     r'''                    if let Some(mut variable) = Self::read_data(&data, model, source_name)? {
+                        // docs/adr/0206, D2: the document's own datamodel,
+                        // read before any state's, declares every open value.
+                        let opens = open_values(&model.variables);
+                        bind_open_bounds(&data, &mut variable, &opens, source_name)?;
                         state.datamodel.push(variable);
                     }''',
      r'''                    let content = character_data(&data).trim().to_string();
@@ -35,13 +39,21 @@ PY
 
 mutation_case "a kind a state declares is passed over" <<'PY'
 edit("sce-build/src/parser.rs",
-     r'''                    if let Some(variable) = Self::read_data(&data, model, source_name)? {
+     r'''                    if let Some(mut variable) = Self::read_data(&data, model, source_name)? {
+                        // docs/adr/0206, D2: the document's own datamodel,
+                        // read before any state's, declares every open value.
+                        let opens = open_values(&model.variables);
+                        bind_open_bounds(&data, &mut variable, &opens, source_name)?;
                         state.datamodel.push(variable);
                     }''',
      r'''                    if data.attribute(("http://sce.dev/ext", "kind")).is_some() {
                         continue;
                     }
-                    if let Some(variable) = Self::read_data(&data, model, source_name)? {
+                    if let Some(mut variable) = Self::read_data(&data, model, source_name)? {
+                        // docs/adr/0206, D2: the document's own datamodel,
+                        // read before any state's, declares every open value.
+                        let opens = open_values(&model.variables);
+                        bind_open_bounds(&data, &mut variable, &opens, source_name)?;
                         state.datamodel.push(variable);
                     }''')
 PY

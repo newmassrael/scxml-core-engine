@@ -19437,6 +19437,13 @@ fn type_rule_refusal(
             value,
             rule: refusal.rule(),
         },
+        // docs/adr/0206, D2: an open bound where none stands.
+        TypeRefusal::OpenBoundMisplaced { .. } => ValidationError::OpenBoundMisplaced {
+            element: element.to_string(),
+            attr: attr.into(),
+            value,
+            rule: refusal.rule(),
+        },
         _ => ValidationError::AttributeRuleViolated {
             element: element.to_string(),
             attr: attr.into(),
@@ -19531,8 +19538,32 @@ fn read_written_type(
     text: &str,
     admitted: OptionalElems,
 ) -> Result<WrittenType, Located<ForgeError>> {
+    read_written_type_by(
+        node,
+        doc_name,
+        element,
+        attr,
+        text,
+        admitted,
+        WrittenType::read,
+    )
+}
+
+/// [`read_written_type`], the text read by `read`: [`WrittenType::read`] for
+/// every position but a statechart's own variable, whose type alone may name
+/// an open value (`[@room]`, docs/adr/0206, D2) and is read by
+/// [`WrittenType::read_admitting_open`].
+fn read_written_type_by(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    element: &str,
+    attr: &str,
+    text: &str,
+    admitted: OptionalElems,
+    read: fn(&str) -> Result<WrittenType, TypeRefusal>,
+) -> Result<WrittenType, Located<ForgeError>> {
     let optional = text.trim().starts_with(AlgorithmValueType::OPTIONAL_PREFIX);
-    let written = WrittenType::read(text).map_err(|refusal| match refusal {
+    let written = read(text).map_err(|refusal| match refusal {
         TypeRefusal::Unknown { .. } | TypeRefusal::NestedOptional { .. } if optional => {
             optional_elem_refusal(node, doc_name, element.to_string(), attr, text, admitted)
         }
@@ -19760,6 +19791,7 @@ fn fold_legacy_bound(
         limit: legacy.limit.clone(),
         min: 0,
         expr: None,
+        open: None,
     };
     match written.clone().with_outer_bound(bound) {
         Ok(folded) => Ok((resolve(folded), None)),
@@ -19947,13 +19979,17 @@ pub(crate) fn read_static_variable_type(
     element: &str,
     text: &str,
 ) -> Result<AlgorithmValueType, Located<ForgeError>> {
-    let written = read_written_type(
+    // docs/adr/0206, D2: a statechart's own variable is the one place a bound
+    // may name an open value; the statechart binds each to its range once its
+    // variables are read.
+    let written = read_written_type_by(
         data,
         doc_name,
         element,
         "sce:type",
         text,
         OptionalElems::OrRecord,
+        WrittenType::read_admitting_open,
     )?;
     // `sce:capacity` is the synonym only where the type has a length to bound;
     // anywhere else it is refused where the variable's rules are.

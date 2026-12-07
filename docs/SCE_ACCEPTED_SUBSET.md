@@ -7922,6 +7922,36 @@ Go, Python, Swift, C11 and the Interpreter's lowering refuse the `<data>` by nam
 reader. `sce-build/tests/a_machine_reads_the_values_its_deployment_supplies.rs` holds
 the rules, and `a_deployment_value_is_no_line_of_the_saved_shape` the shape.
 
+**A value its opener gives: `sce:from="open"`** (docs/adr/0206, D1, D2 and D5).
+`<data id="room" sce:type="uint32" sce:from="open" sce:range-min="1" sce:range-max="4096"/>`
+declares an open value: a top-level variable whoever opens the machine gives once, before
+any variable is declared, and that the machine holds unchanged for its life. It is a
+`uint8`, a `uint16` or a `uint32`, its range read as an input's is (`sce:range-min`,
+`sce:range-max`, each end left out at its type's own): the most is the value's build
+maximum and the least the value at which the build proves what a place it bounds holds.
+It takes no `expr`, no `<sce:set>`, no in-line content and no `sce:direction`, is
+declared in the document's own `<datamodel>`, and a test component declares none
+(`scxml/static-datamodel-rule` for each, and for a range that is no range of it). A bound
+of a statechart's own variable may name it, at any depth of the type: `bytes[@room]`,
+`map<uint32, bytes[@room]>[@instances]`. Every size the build computes of such a type is
+computed at the build maximum. An open bound anywhere else (an event's field, a codec's
+entry, an algorithm's slot, a deployment value, an input, an open value's own type), one
+that names no open value of the document, and a map an `<sce:call>` writes in place whose
+values hold one are `validation/open-bound-misplaced`. The machine reads the value in every
+guard and expression and in the initial value of every variable, and never writes it: a
+statement that writes it is `validation/open-value-assigned`, at every element
+`validation/deployment-value-assigned` names. A whole list, map or set written into a
+place of open bound `@n` is accepted where its own bound is `@n` or at most the least
+`n` admits, and is otherwise `validation/open-bound-unproved`; a text or a byte string is
+held to the open value where it is written, as one is held to a bound of the build; a
+text's or a byte string's initial value is at most that least. A child session is
+started by its parent, which has no storage to lend it, so an `<invoke>` of a child that
+declares an open value is refused at the invoke (`scxml/static-datamodel-rule`). No lane
+opens such a machine yet: every backend refuses the document by name
+(`generate/unsupported-feature`, the lanes listed in `OPEN_VALUE_BACKENDS`), as does the
+Interpreter's lowering (`sce-codegen lower`), and the formal model and the page refuse
+it by name. `sce-build/tests/an_open_value_bounds_a_statechart_variable.rs` holds the rules.
+
 **An input the host provides: `sce:direction="in"`** (docs/adr/0172, D1 and D2).
 
 - Amended by: ADR 0172 (D1 and D2, steps 2 and 3 of its order of work).
@@ -12725,7 +12755,7 @@ as the field counts, the header among them (`length-counts="frame"`).
   `validation/attribute-rule-violated`; an outbound row of another codec, or a
   headroom, is `generate/invalid-config`.
 
-## Appendix — `DiagnosticCode` index (682 codes)
+## Appendix — `DiagnosticCode` index (685 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12833,6 +12863,9 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/input-type` | Validation |
 | `validation/input-range` | Validation |
 | `validation/input-unread` | Validation |
+| `validation/open-value-assigned` | Validation |
+| `validation/open-bound-misplaced` | Validation |
+| `validation/open-bound-unproved` | Validation |
 | `validation/journal-value-assigned` | Validation |
 | `validation/principal-record` | Validation |
 | `validation/quote-refused` | Validation |

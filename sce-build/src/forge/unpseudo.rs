@@ -94,6 +94,7 @@ fn with_page_bound(
         limit,
         min: 0,
         expr: None,
+        open: None,
     })
     .map_err(|_| ParseError {
         line,
@@ -4028,6 +4029,8 @@ fn parse_variable(
         input_range: None,
         from_deployment: false,
         from_journal: false,
+        from_open: false,
+        open_range: None,
         host_handle: None,
         link: None,
         // Named by the analyzer, which a rendering has not been through.

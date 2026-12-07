@@ -413,6 +413,7 @@ fn canonical_bound(bound: &Bound) -> Bound {
         limit: None,
         min: bound.min,
         expr: bound.expr.clone(),
+        open: bound.open.clone(),
     }
 }
 

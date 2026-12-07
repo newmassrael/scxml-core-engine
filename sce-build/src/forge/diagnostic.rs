@@ -1089,6 +1089,18 @@ pub enum DiagnosticCode {
     /// An input no expression of the document reads (docs/adr/0172, D2).
     #[serde(rename = "validation/input-unread")]
     ValidationInputUnread,
+    /// A statement that writes an open value (`<data sce:from="open">`,
+    /// docs/adr/0206, D1), which the machine reads and never writes.
+    #[serde(rename = "validation/open-value-assigned")]
+    ValidationOpenValueAssigned,
+    /// A bound naming an open value (`[@room]`, docs/adr/0206, D2) where none
+    /// stands, or naming no open value of the statechart.
+    #[serde(rename = "validation/open-bound-misplaced")]
+    ValidationOpenBoundMisplaced,
+    /// A value written into a place of open bound that the build does not
+    /// prove fits on every open (docs/adr/0206, D5).
+    #[serde(rename = "validation/open-bound-unproved")]
+    ValidationOpenBoundUnproved,
     /// A statement that writes a value held to the journal's facts
     /// (`<data sce:from="journal">`, docs/adr/0114, D1) where no fact is
     /// applied.
@@ -4763,6 +4775,9 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationInputType,
         ValidationInputRange,
         ValidationInputUnread,
+        ValidationOpenValueAssigned,
+        ValidationOpenBoundMisplaced,
+        ValidationOpenBoundUnproved,
         ValidationJournalValueAssigned,
         // ADR 0116, D3 and D4: the record a person is read as, and a quote
         ValidationPrincipalRecord,
@@ -5797,6 +5812,11 @@ impl DiagnosticCode {
             }
             ValidationInputRange => Some("ADR 0172 D1a"),
             ValidationInputUnread => Some("ADR 0172 D2"),
+
+            // ── A bound a machine reads at its open (docs/adr/0206) ──
+            ValidationOpenValueAssigned => Some("ADR 0206 D1"),
+            ValidationOpenBoundMisplaced => Some("ADR 0206 D2"),
+            ValidationOpenBoundUnproved => Some("ADR 0206 D5"),
 
             // ── A value held to the journal's facts (docs/adr/0114, D1) ──
             ValidationJournalValueAssigned => Some("ADR 0114 D1"),
@@ -6865,6 +6885,9 @@ impl DiagnosticCode {
             | ValidationInputType
             | ValidationInputRange
             | ValidationInputUnread
+            | ValidationOpenValueAssigned
+            | ValidationOpenBoundMisplaced
+            | ValidationOpenBoundUnproved
             | ValidationJournalValueAssigned
             | ValidationPrincipalRecord
             | ValidationQuoteRefused
@@ -7548,6 +7571,9 @@ impl DiagnosticCode {
             ValidationInputType => "validation/input-type",
             ValidationInputRange => "validation/input-range",
             ValidationInputUnread => "validation/input-unread",
+            ValidationOpenValueAssigned => "validation/open-value-assigned",
+            ValidationOpenBoundMisplaced => "validation/open-bound-misplaced",
+            ValidationOpenBoundUnproved => "validation/open-bound-unproved",
             ValidationJournalValueAssigned => "validation/journal-value-assigned",
             ValidationPrincipalRecord => "validation/principal-record",
             ValidationQuoteRefused => "validation/quote-refused",
@@ -10658,6 +10684,53 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(input.clone()),
             fix: None,
             key_fragments: vec![input.clone()],
+        },
+        // docs/adr/0206, D1, D2 and D5: the place, the type or the value as
+        // written is `actual`; each repair is the author's choice, so neither
+        // `expected` nor `fix`.
+        ValidationError::OpenValueAssigned {
+            element,
+            attr,
+            location,
+            value,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationOpenValueAssigned,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(location.clone()),
+            fix: None,
+            key_fragments: vec![
+                element.clone(),
+                attr.clone(),
+                location.clone(),
+                value.clone(),
+            ],
+        },
+        ValidationError::OpenBoundMisplaced {
+            element,
+            attr,
+            value,
+            rule: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationOpenBoundMisplaced,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), attr.clone(), value.clone()],
+        },
+        ValidationError::OpenBoundUnproved {
+            element,
+            attr,
+            value,
+            rule: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationOpenBoundUnproved,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), attr.clone(), value.clone()],
         },
         // docs/adr/0114, D1: the place as written is `actual`; whether what
         // changes is a fold of the facts or a variable of the machine's own is
@@ -17732,6 +17805,53 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:6a6ccc632fcccf62","code":"validation/input-unread","stage":"validation","spec":"ADR 0172 D2","message":"<data id=\"heard_ms\" sce:direction=\"in\">: no expression of the document reads the input, and each turn asks its host for every input the document declares (docs/adr/0172, D2): read it, or remove it","actual":"heard_ms"}"#,
+            ),
+            (
+                // A write of an open value (docs/adr/0206, D1): the place as
+                // written is `actual`.
+                "forge/open-value-assigned",
+                ValidationError::OpenValueAssigned {
+                    element: "<assign>".into(),
+                    attr: "location".into(),
+                    location: "room".into(),
+                    value: "room".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:0b7e88106640d249","code":"validation/open-value-assigned","stage":"validation","spec":"ADR 0206 D1","message":"<assign> location=\"room\": writes 'room', a value read when the machine is opened, which the machine reads and never writes (docs/adr/0206, D1): keep what changes in a variable of the machine's own","actual":"room"}"#,
+            ),
+            (
+                // An open bound in an event schema's field (docs/adr/0206, D2):
+                // the type as written is `actual`.
+                "forge/open-bound-misplaced",
+                ValidationError::OpenBoundMisplaced {
+                    element: "field 'payload'".into(),
+                    attr: "sce:type".into(),
+                    value: "bytes[@room]".into(),
+                    rule: "the bound `[@room]` of `bytes` names an open value, which bounds a \
+                           statechart's own variable alone: an event's field, a codec's entry, an \
+                           algorithm's slot and every other interface states a bound the build \
+                           fixes, since its largest encoding is fixed at build (docs/adr/0206, D2)"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:5b29153307b3e712","code":"validation/open-bound-misplaced","stage":"validation","spec":"ADR 0206 D2","message":"field 'payload': sce:type 'bytes[@room]' names an open value where none stands: the bound `[@room]` of `bytes` names an open value, which bounds a statechart's own variable alone: an event's field, a codec's entry, an algorithm's slot and every other interface states a bound the build fixes, since its largest encoding is fixed at build (docs/adr/0206, D2)","actual":"bytes[@room]"}"#,
+            ),
+            (
+                // A whole list of a bound past the least of the open value its
+                // place names (docs/adr/0206, D5): the value as written is
+                // `actual`.
+                "forge/open-bound-unproved",
+                ValidationError::OpenBoundUnproved {
+                    element: "<assign>".into(),
+                    attr: "expr".into(),
+                    value: "recent()".into(),
+                    rule: "'rows' is a list<uint32>[16], which the build does not prove holds at \
+                           most the least the open value of the list<uint32>[@cells] expected \
+                           there admits"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:be44b48e469efc9c","code":"validation/open-bound-unproved","stage":"validation","spec":"ADR 0206 D5","message":"<assign> expr=\"recent()\": 'rows' is a list<uint32>[16], which the build does not prove holds at most the least the open value of the list<uint32>[@cells] expected there admits: the build proves a value fits an open bound where its bound is that open value or at most the least its sce:range-min admits (docs/adr/0206, D5)","actual":"recent()"}"#,
             ),
             (
                 // An assignment to a value held to the journal's facts where no
@@ -25538,6 +25658,9 @@ mod tests {
             | ValidationInputType
             | ValidationInputRange
             | ValidationInputUnread
+            | ValidationOpenValueAssigned
+            | ValidationOpenBoundMisplaced
+            | ValidationOpenBoundUnproved
             | ValidationJournalValueAssigned
             | ValidationPrincipalRecord
             | ValidationQuoteRefused
@@ -26722,6 +26845,9 @@ mod tests {
                 | ValidationInputAssigned | ValidationInputInitialized
                 | ValidationInputType | ValidationInputRange
                 | ValidationInputUnread
+                | ValidationOpenValueAssigned
+                | ValidationOpenBoundMisplaced
+                | ValidationOpenBoundUnproved
                 | ValidationJournalValueAssigned
                 | ValidationPrincipalRecord
                 | ValidationQuoteRefused
@@ -27280,9 +27406,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            682,
+            685,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 682 distinct variants to match the DiagnosticCode \
+             expected 685 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -27951,6 +28077,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ValidationInputType
             | ValidationInputRange
             | ValidationInputUnread
+            | ValidationOpenValueAssigned
+            | ValidationOpenBoundMisplaced
+            | ValidationOpenBoundUnproved
             | ValidationJournalValueAssigned
             | ValidationPrincipalRecord
             | ValidationQuoteRefused

@@ -1102,6 +1102,7 @@ pub fn derive_reads(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Loca
                 limit: Some(PAGE_LIMIT.to_string()),
                 min: 0,
                 expr: None,
+                open: None,
             },
         };
         let mut result_schema = result.clone();

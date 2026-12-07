@@ -212,10 +212,14 @@
        its reader's to hold (`type-param/unknown-parameter`). A bound may be an
        expression of bound parameters, of `+`, `*`, `/` by a positive number
        and parentheses (`[(4 * $N + 2) / 3]`, docs/adr/0192, D1); its reader
-       judges its structure (`bound-expr/constant`, `bound-expr/no-parameter`). -->
+       judges its structure (`bound-expr/constant`, `bound-expr/no-parameter`).
+
+       `@` begins a bound that names an open value of a statechart
+       (`[@room]`, docs/adr/0206, D2); where one stands, and which open value
+       it names, is its reader's to hold (`validation/open-bound-misplaced`). -->
   <xs:simpleType name="valueTypeExpression">
     <xs:restriction base="xs:string">
-      <xs:pattern value="\s*[A-Za-z_$][A-Za-z0-9_:&lt;&gt;\[\]()=.,\-\s$+*/]*"/>
+      <xs:pattern value="\s*[A-Za-z_$][A-Za-z0-9_:&lt;&gt;\[\]()=.,\-\s$+*/@]*"/>
     </xs:restriction>
   </xs:simpleType>
 

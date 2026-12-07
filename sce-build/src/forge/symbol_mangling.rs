@@ -908,6 +908,7 @@ impl Reader<'_> {
             limit,
             min,
             expr,
+            open: None,
         })
     }
 
@@ -1152,6 +1153,7 @@ mod tests {
             limit: None,
             min,
             expr: None,
+            open: None,
         }
     }
 
@@ -1215,6 +1217,7 @@ mod tests {
                         limit: Some("Z_limit".to_string()),
                         min: 0,
                         expr: Some(BoundExpr::parameter("N")),
+                        open: None,
                     }),
                     order: MapOrder::Put,
                 },

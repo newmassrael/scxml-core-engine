@@ -5270,6 +5270,15 @@ pub fn compile_forge_with_deploy(
             label.diagnostic_label,
         ));
     }
+    // A backend that opens no machine with an open value (docs/adr/0206, D7)
+    // refuses a statechart that declares one by name, as
+    // [`compile_forge_from_parsed`] does.
+    if let Some(refused) = forge::open_value_lanes::refusal(&doc, language) {
+        return Err(Located::in_file(
+            forge::error::ForgeError::from(refused),
+            label.diagnostic_label,
+        ));
+    }
     // A declaration has nothing to resolve or render, and imports nothing.
     if forge::codegen_matrix::lookup(doc.kind(), language)
         == forge::codegen_matrix::EmitOutcome::Declaration
@@ -6404,6 +6413,15 @@ pub fn compile_forge_from_parsed(
     // A backend that serves no decimal (docs/adr/0162, D12) refuses a document
     // that declares one by name, before it reads the document's imports.
     if let Some(refused) = forge::decimal_lanes::refusal(&parsed.document, language) {
+        return Err(Located::in_file(
+            forge::error::ForgeError::from(refused),
+            label.diagnostic_label,
+        ));
+    }
+    // A backend that opens no machine with an open value (docs/adr/0206, D7)
+    // refuses a statechart that declares one by name, before it reads the
+    // document's imports, as one that serves no decimal does.
+    if let Some(refused) = forge::open_value_lanes::refusal(&parsed.document, language) {
         return Err(Located::in_file(
             forge::error::ForgeError::from(refused),
             label.diagnostic_label,

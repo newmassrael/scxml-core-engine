@@ -493,6 +493,18 @@ pub const UNION_BACKENDS: &[Language] = &[
 /// naming the order of work ([`crate::forge::value_type::DECIMAL_LANDING`]).
 pub const DECIMAL_BACKENDS: &[Language] = &[Language::Rust];
 
+/// The backends that open a machine with an open value, `<data sce:from="open">`
+/// (docs/adr/0206, D7): the lanes whose generated constructor takes the values
+/// and, with no heap, the storage the bounds that name them hold. A backend
+/// joins this list in the change that lands its constructor and its storage,
+/// and in no other change. A backend not listed refuses every statechart that
+/// declares an open value by name (`generate/unsupported-feature`,
+/// [`crate::forge::open_value_lanes::refusal`]), naming the value and the lanes
+/// listed here, before it reads the document's imports; so does the lowering
+/// every target shares, the Interpreter's among them, before it reads a
+/// variable.
+pub const OPEN_VALUE_BACKENDS: &[Language] = &[];
+
 /// The backends of [`UNION_BACKENDS`] whose test profile (docs/SCE_TEST_PROFILE.md
 /// §11.9, §12.3) matches a union: a test template whose type reaches one,
 /// with its canonical form, and a test component that receives through such
