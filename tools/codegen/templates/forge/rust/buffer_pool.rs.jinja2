@@ -5,9 +5,10 @@
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="buffer-pool")
 // Runtime: sce_portable_bytes (`SlotIndex`, the one generational index of SCE).
-// The crate that includes this file depends on `sce-portable-bytes` itself: the
-// file names it by its absolute path, which a re-export through another crate
-// does not answer, so a crate without it fails with E0432 at the `pub use`.
+// A crate that includes this file names `sce-portable-bytes` among its own
+// dependencies: the file names it by its absolute path, which a re-export
+// through another crate does not answer, so without it the `pub use` fails
+// with E0432.
 // Do not edit — regenerate from the source SCXML file.
 //
 // SCE Protocol-Synthesis RFC §synth-5-E DMA-aligned slot table with the seven-state
