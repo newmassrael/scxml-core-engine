@@ -5,12 +5,15 @@
 // scenario"; sce-build/src/scenario_replay.rs). A byte string is written `{"hex": "<digits>"}`,
 // two hexadecimal digits a byte, either case, and a machine's wire writes one as the text of its
 // bytes, each byte the character of that code point. A C replay reads a scenario as text, so the
-// text is written into that spelling before it is read: each byte string becomes the JSON text
-// `"\u00XX..."`, an escape a byte, which every reader here reads as those characters. A replay
-// then hands a step's data to the machine, and compares what it holds, as the wire writes them,
-// with no type in hand. Shared by the replay of the static scenarios (static_scenario.h) and of
-// the host feature scenarios (test_host_features.c). No C machine is built from the values a
-// deployment supplies, so neither replay reads a scenario's `deployment`.
+// text is written into that spelling before it is read: each byte string becomes the JSON text of
+// those characters as a JSON writer writes them, a byte below 0x20, `"` and `\` as its `\u00XX`
+// escape, any other below 0x80 as itself and one above 0x7F as the UTF-8 of its character. A
+// machine's reader is so handed a character written as itself, `C3 BF` for the byte 0xFF, and
+// every reader here reads it, as it reads an escape, as that character. A replay then hands a
+// step's data to the machine, and compares what it holds, as the wire writes them, with no type in
+// hand. Shared by the replay of the static scenarios (static_scenario.h) and of the host feature
+// scenarios (test_host_features.c). No C machine is built from the values a deployment supplies,
+// so neither replay reads a scenario's `deployment`.
 
 #ifndef SCE_C_TESTS_SCENARIO_BYTES_H
 #define SCE_C_TESTS_SCENARIO_BYTES_H
@@ -22,6 +25,17 @@
 // Whether `c` is a hexadecimal digit, of either case.
 static bool sce_scenario_bytes_is_hex(char c) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+// The value of the hexadecimal digit `c`, of either case.
+static unsigned sce_scenario_bytes_digit(char c) {
+    if (c >= '0' && c <= '9') {
+        return (unsigned)(c - '0');
+    }
+    if (c >= 'a' && c <= 'f') {
+        return (unsigned)(c - 'a') + 10u;
+    }
+    return (unsigned)(c - 'A') + 10u;
 }
 
 // `p` past the whitespace JSON allows between tokens.
@@ -75,12 +89,34 @@ static bool sce_scenario_bytes_put(char *out, size_t cap, size_t *n, char ch) {
     return true;
 }
 
+// The byte whose two hexadecimal digits are at `pair` written at `out[*n]` as the character of its
+// code point inside a JSON string, as a JSON writer writes it: a byte below 0x20, `"` and `\` as
+// its `\u00XX` escape, any other below 0x80 as itself, and one above 0x7F as the two bytes of its
+// UTF-8. False when it does not fit in `cap` bytes with the terminator.
+static bool sce_scenario_bytes_put_byte(char *out, size_t cap, size_t *n, const char *pair) {
+    const unsigned byte = (sce_scenario_bytes_digit(pair[0]) << 4u) | sce_scenario_bytes_digit(pair[1]);
+    if (byte < 0x20u || byte == 0x22u || byte == 0x5Cu) {
+        const char escape[6] = {'\\', 'u', '0', '0', pair[0], pair[1]};
+        for (size_t k = 0; k < sizeof(escape); ++k) {
+            if (!sce_scenario_bytes_put(out, cap, n, escape[k])) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (byte < 0x80u) {
+        return sce_scenario_bytes_put(out, cap, n, (char)byte);
+    }
+    return sce_scenario_bytes_put(out, cap, n, (char)(0xC0u | (byte >> 6u))) &&
+           sce_scenario_bytes_put(out, cap, n, (char)(0x80u | (byte & 0x3Fu)));
+}
+
 // `from` copied into `out` (`cap` bytes, the terminator included), every byte string in it written
-// as the JSON text of its bytes, `"\u00XX..."`. NULL when the copy is whole, and otherwise what went
-// wrong: a byte string whose digits are not two a byte, which the vocabulary refuses
-// (`bytes-hex`) and a replay that went on would hold the machine to a value nobody meant, or an
-// `out` too small for the copy. A string is copied whole, so text that spells an object inside a
-// string is not read as one.
+// as the JSON text of its bytes (`sce_scenario_bytes_put_byte`). NULL when the copy is whole, and
+// otherwise what went wrong: a byte string whose digits are not two a byte, which the vocabulary
+// refuses (`bytes-hex`) and a replay that went on would hold the machine to a value nobody meant,
+// or an `out` too small for the copy. A string is copied whole, so text that spells an object
+// inside a string is not read as one.
 static const char *sce_scenario_bytes_as_wire(const char *from, char *out, size_t cap) {
     static const char *const too_long = "the scenario, its byte strings written out, is longer than the reader keeps";
     size_t n = 0;
@@ -119,11 +155,8 @@ static const char *sce_scenario_bytes_as_wire(const char *from, char *out, size_
                 return too_long;
             }
             for (size_t i = 0; i < count; i += 2u) {
-                const char escape[6] = {'\\', 'u', '0', '0', digits[i], digits[i + 1u]};
-                for (size_t k = 0; k < sizeof(escape); ++k) {
-                    if (!sce_scenario_bytes_put(out, cap, &n, escape[k])) {
-                        return too_long;
-                    }
+                if (!sce_scenario_bytes_put_byte(out, cap, &n, digits + i)) {
+                    return too_long;
                 }
             }
             if (!sce_scenario_bytes_put(out, cap, &n, '"')) {
