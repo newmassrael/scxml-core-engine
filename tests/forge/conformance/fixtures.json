@@ -929,6 +929,28 @@
       ]
     },
     {
+      "name": "codec_length_ref_named",
+      "kind": "codec",
+      "ref_section": "codecs",
+      "fields": [
+        {
+          "name": "msgId",
+          "type": "u8",
+          "compare": "equality"
+        },
+        {
+          "name": "len",
+          "type": "u8",
+          "compare": "equality"
+        },
+        {
+          "name": "payload",
+          "type": "bytes",
+          "compare": "equality"
+        }
+      ]
+    },
+    {
       "name": "codec_vle_zint_u16",
       "kind": "codec",
       "ref_section": "codecs",

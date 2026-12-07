@@ -60,12 +60,15 @@ fn resources_dir() -> PathBuf {
         .join("tests/forge/resources")
 }
 
-/// Values the document declares for `attr`, as `attr="N"`.
+/// Values the document declares for `attr`, as `attr="N"` or, where a limit
+/// names the bound, `attr="name=N"` (docs/adr/0077, section 8), whose number is
+/// `N`.
 fn declared_values(body: &str, attr: &str) -> BTreeSet<String> {
     let needle = format!("{attr}=\"");
     let mut out = BTreeSet::new();
     for (idx, _) in body.match_indices(&needle) {
         let rest = &body[idx + needle.len()..];
+        let rest = named_default(rest).unwrap_or(rest);
         let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
         // `attr="8"` — digits then the closing quote. Anything else
         // (an expression, a symbolic value) is not a bare integer and
@@ -75,6 +78,20 @@ fn declared_values(body: &str, attr: &str) -> BTreeSet<String> {
         }
     }
     out
+}
+
+/// The text after a limit's `name=` at the start of `value`, where it writes one: the
+/// name starts with a letter or `_` and holds letters, digits, `_`, `.` and `-`.
+fn named_default(value: &str) -> Option<&str> {
+    let (name, number) = value.split_once('=')?;
+    let starts_well = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    let holds_well = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+    (starts_well && holds_well).then_some(number)
 }
 
 /// Prose mentions of `attr` — `attr=N` with no quote — as
@@ -174,6 +191,11 @@ fn the_declaration_form_is_not_read_as_prose() {
     let body = r#"<sce:tlv-chain max-depth="8"/> <!-- max-depth=4 in the comment -->"#;
     assert_eq!(
         declared_values(body, "max-depth"),
+        BTreeSet::from(["8".to_string()]),
+    );
+    // A bound a limit names declares its default.
+    assert_eq!(
+        declared_values(r#"<sce:tlv-chain max-depth="depth_max=8"/>"#, "max-depth"),
         BTreeSet::from(["8".to_string()]),
     );
     assert_eq!(

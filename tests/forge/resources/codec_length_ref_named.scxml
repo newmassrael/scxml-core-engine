@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: codec kind — a length-prefixed payload whose bound
+     names the limit a deployment moves it by (docs/adr/0077, section 8). The
+     bound is written in its own attribute as a type's bracket writes a named
+     bound; built with no limit it is the number after the name, so every case
+     here is the case of codec_length_ref, and a length past that number is
+     refused as it is there. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_length_ref_named">
+  <datamodel>
+    <data id="msgId"   sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <data id="len"     sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <data id="payload" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref" sce:length-field="len" sce:max-size="payload_max=32"/>
+  </datamodel>
+</scxml>

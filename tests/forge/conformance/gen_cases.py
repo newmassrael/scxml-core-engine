@@ -215,6 +215,7 @@ from pathlib import Path
 
 import binary_model
 import content_line_model
+import named_bound
 import view_model
 
 REFERENCE = Path("tests/forge/conformance/numerical_reference.json")
@@ -6373,7 +6374,7 @@ class CborMap:
                     "type": ty,
                     "optional": optional,
                     "length": None if length is None else int(length),
-                    "most": None if most is None else int(most),
+                    "most": named_bound.bound_or_none(most),
                 }
             )
         self.by_key = sorted(self.entries, key=lambda e: e["key"])

@@ -207,6 +207,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from named_bound import bound_or_none
+
 RESOURCES = Path("tests/forge/resources")
 
 SCE = "{http://sce.dev/ext}"
@@ -1228,6 +1230,12 @@ def attribute_int(node, name: str, namespace: str = SCE) -> int | None:
     return int(value, 0) if value is not None else None
 
 
+def attribute_bound(node, name: str, namespace: str = SCE) -> int | None:
+    """A bound attribute, a number or `name=N` (docs/adr/0077, section 8), as
+    the number the document builds with when no limit is given."""
+    return bound_or_none(node.get(f"{namespace}{name}"))
+
+
 def read_enum(path: Path) -> Enum:
     """The enum at `path` (`sce:kind="enum"`), as its document declares it: its
     carrier, an unsigned number, and each variant's name and number, within
@@ -1383,9 +1391,9 @@ def read_held(
         count, until_eof = node.get("count"), node.get("until-eof") == "true"
         if (count is None) == (not until_eof):
             raise Unread(f"{stem}: `{id}` is counted and read to the end, or neither")
-        size, measured_by, most = "list", count, attribute_int(node, "max-count", "")
+        size, measured_by, most = "list", count, attribute_bound(node, "max-count", "")
     else:
-        size, measured_by, most = "list", None, attribute_int(node, "max-depth", "")
+        size, measured_by, most = "list", None, attribute_bound(node, "max-depth", "")
     end_flag = None
     if kind == "tlv-chain" and node.get("terminate-on", "exhaust-or-depth") != "exhaust-or-depth":
         if node.get("terminate-on") != "entry-flag":
@@ -1678,7 +1686,7 @@ def read_document(path: Path) -> Codec:
                 gate=read_gate(stem, node, inputs),
                 measured_by=length_field,
                 arith=attribute_int(node, "length-arith") or 0,
-                most=attribute_int(node, "max-size"),
+                most=attribute_bound(node, "max-size"),
                 aligned_at=aligned_at(stem, node),
                 enum=enum,
             )
@@ -2888,6 +2896,15 @@ FIXTURES = {
             ({"msgId": 2, "payload": [0xAA]}, "the length is derived from the payload"),
             ({"msgId": 3, "payload": list(range(32))}, "a payload at its bound"),
         ]
+    ),
+    "codec_length_ref_named": Fixture(
+        [
+            ({"msgId": 1, "payload": []}, "an empty payload: its length is zero"),
+            ({"msgId": 3, "payload": list(range(32))},
+             "a payload at the default of its named bound, sce:max-size=\"payload_max=32\""),
+        ],
+        "a length-ref payload whose bound names the limit payload_max (docs/adr/0077, "
+        "section 8): built with no limit, its bound is the 32 after the name.",
     ),
     "codec_vle_zint_u64": Fixture(
         [

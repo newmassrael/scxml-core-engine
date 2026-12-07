@@ -55,6 +55,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[2]
+
+# A bound is read as the conformance models read it, a number or `name=N`
+# (docs/adr/0077, section 8), by the one reader they share.
+sys.path.insert(0, str(HERE.parent / "conformance"))
+from named_bound import bound_number, bound_or_none  # noqa: E402
 CASES = HERE / "cases.json"
 CAPTURED = HERE / "captured.json"
 
@@ -167,10 +172,11 @@ class RecordList:
 
 
 def bracket_bound(type_text: str) -> tuple[str, int | None]:
-    """`string[16]` as (`string`, 16); a type with no bracket keeps None."""
+    """`string[16]` as (`string`, 16), and `string[name=16]` the same; a type
+    with no bracket keeps None."""
     if type_text.endswith("]") and "[" in type_text:
         base, bound = type_text[:-1].split("[", 1)
-        return base, int(bound)
+        return base, bound_number(bound)
     return type_text, None
 
 
@@ -184,7 +190,7 @@ def leaf_type(type_text: str, element: ET.Element, enums: dict[str, Enum], where
         bits, signed = integer_width(base, where)
         return Leaf("int", bits=bits, signed=signed)
     if base in ("string", "bytes"):
-        stated = bound if bound is not None else (int(most) if most is not None else None)
+        stated = bound if bound is not None else bound_or_none(most)
         exact = int(length) if length is not None else None
         return Leaf("text" if base == "string" else "bytes", most=stated, exact=exact)
     if base.startswith("enum:"):

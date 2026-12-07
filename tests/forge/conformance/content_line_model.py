@@ -37,6 +37,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from named_bound import bound_number
+
 RESOURCE = Path("tests/forge/resources/codec_content_line_event.scxml")
 FIXTURE = "codec_content_line_event"
 
@@ -166,11 +168,11 @@ def load(path: Path = RESOURCE):
                 type=type_,
                 text=data.attrib.get(SCE + "value") == "text",
                 required=not optional,
-                max_size=int(size) if size else None,
-                max_count=int(count) if count else None,
+                max_size=bound_number(size) if size else None,
+                max_count=bound_number(count) if count else None,
                 repeated=data.attrib.get(SCE + "repeated") == "true",
                 separator=data.attrib.get(SCE + "separator"),
-                max_values=int(values) if values else None,
+                max_values=bound_number(values) if values else None,
                 vocabulary=(
                     load_vocabulary(path, root, type_.removeprefix("enum:"))
                     if type_.startswith("enum:")
