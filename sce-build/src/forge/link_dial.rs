@@ -318,6 +318,7 @@ pub fn read_kinds(
             opened: link.instances.opened.clone(),
             closed: link.instances.closed.clone(),
             rows: Vec::new(),
+            framer: String::new(),
             line: import.line,
         };
         for event in kind.table_events() {

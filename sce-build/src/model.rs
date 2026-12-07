@@ -3968,6 +3968,12 @@ pub struct LinkKind {
     /// so not part of the IR.
     #[serde(skip)]
     pub rows: Vec<String>,
+    /// The name the document of the link's framer gives itself, whose value
+    /// the link's pump hands on beside each event a row raises; empty for a
+    /// link that declares no rows. Read where the imports resolve, so not part
+    /// of the IR.
+    #[serde(skip)]
+    pub framer: String,
     /// The line of the `<sce:import>` that imports it, where a refusal of the
     /// kind is placed. Not part of the IR.
     #[serde(skip)]

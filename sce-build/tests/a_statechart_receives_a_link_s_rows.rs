@@ -412,6 +412,19 @@ fn templates() -> PathBuf {
         .join("tools/codegen/templates")
 }
 
+/// The committed document, as the Rust lane writes it.
+fn rust_machine() -> String {
+    let mut m = sessions();
+    sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
+        .expect("nothing of the host's own is declared");
+    sce_build::generator::generate(
+        &m,
+        &sce_build::find_template_dir_for(sce_build::generator::Language::Rust),
+        false,
+    )
+    .unwrap_or_else(|refused| panic!("the Rust machine is written: {refused:?}"))
+}
+
 /// The two lanes that keep a machine's link table write the machine whose
 /// events carry the record views of the rows of its link. The Rust machine
 /// reads its own lane's templates, and the C11 machine the tree of every
@@ -422,12 +435,7 @@ fn the_lanes_that_keep_the_table_write_a_machine_that_receives_rows() {
     let mut m = sessions();
     sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
         .expect("nothing of the host's own is declared");
-    let rust = sce_build::generator::generate(
-        &m,
-        &sce_build::find_template_dir_for(sce_build::generator::Language::Rust),
-        false,
-    )
-    .unwrap_or_else(|refused| panic!("the Rust machine is written: {refused:?}"));
+    let rust = rust_machine();
     for event in ["session_greeting", "session_item", "session_frame"] {
         assert!(
             !rust.contains(&format!("fn raise_{event}(")),
@@ -439,4 +447,44 @@ fn the_lanes_that_keep_the_table_write_a_machine_that_receives_rows() {
     {
         panic!("the C11 machine is written: {refused:?}");
     }
+}
+
+/// docs/adr/0111, D2: the Rust machine receives each event its link's pump
+/// raises through the coupling it writes, which names the link's module and
+/// its framer's by the sibling convention: under the drive by
+/// `LinkEventsSessionsReceive`, off it by `LinkEventsSessionsPost`. Each event
+/// is made of the value its row carries, the framer's value where its record
+/// holds a header, and the handle of the instance, which the policy hands the
+/// engine back as the link's `link_row`.
+#[test]
+fn the_rust_machine_receives_each_row_s_event_through_its_coupling() {
+    let rust = rust_machine();
+    for written in [
+        "pub trait LinkEventsSessionsReceive {",
+        "fn receive_session(",
+        "pub trait LinkEventsSessionsPost {",
+        "fn post_session(",
+        "impl LinkEventsSessionsPost for ::sce_rust_runtime::EngineInbox<LinkEventsSessionsPolicy> {",
+        "received: &super::link_events_session::LinkEventsSessionReceived,",
+        "header: &super::link_events_frame::LinkEventsFrame,",
+        "super::link_events_session::LinkEventsSessionReceived::SessionGreeting(value) => (",
+        "version: value.version.as_option().copied(),",
+        "header: LinkEventsSessionsLinkEventsFrameViewRecord { msg_id: header.msg_id, payload_len: header.payload_len },",
+        "seq: value.seq,",
+        "msg_id: value.msg_id,",
+        "self.process_event_with(event, payload.data());",
+        "::sce_rust_runtime::InboxInput::external_typed(event, payload);",
+        "fn link_row(",
+        "LinkEventsSessionsEventData::SessionItem(row) => (0, &row.link),",
+    ] {
+        assert!(rust.contains(written), "the Rust machine writes {written}");
+    }
+    assert!(
+        rust.contains("-> (LinkEventsSessionsEvent, Self) {"),
+        "no value of the link's rows can fail its record, so the maker answers the event itself"
+    );
+    assert!(
+        !rust.contains("fn row_wire("),
+        "a machine whose readers read the typed data alone writes no wire"
+    );
 }

@@ -73,6 +73,7 @@ pub mod kind_basis;
 pub mod kind_catalog;
 pub mod lift;
 pub mod limits;
+pub mod link_coupling;
 pub mod link_dial;
 pub mod link_framing;
 pub mod link_rows;

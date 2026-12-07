@@ -746,6 +746,20 @@ fn main() {
         &rust_templates,
         &out_dir,
     );
+
+    // Step 14: a machine that receives the events its link's rows raise
+    // (docs/adr/0111, D2, as amended 2026-12-07). `link_events_sessions`
+    // imports the link `link_events_session` of Step 9, whose module and
+    // framer's its coupling names by the sibling convention, and
+    // `forge_link_events.rs` pumps frames over the loopback into it: under
+    // the drive, each event processed in the pump's call, and off it, posted
+    // into the engine's inbox.
+    generate_statechart_module(
+        "link_events_sessions",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
 }
 
 /// Generate the statechart `name` of `dir` to Rust into

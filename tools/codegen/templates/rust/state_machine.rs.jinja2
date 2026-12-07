@@ -463,6 +463,140 @@ type SceStorage = {{ machine_name }}Storage;
 // ── NL→IR Item C1 Path A: EventSchema typed `_event.data` payload ──
 {{ event_payload_defs }}
 {{ event_payload_entries }}
+{{ event_payload_row_wire }}
+{% endif %}
+{% if link_coupling %}
+// ── docs/adr/0111, D2: the events the rows of this machine's links raise, received ──
+{% for kind in link_coupling.kinds %}
+
+impl {{ machine_name }}Payload {
+    /// The event a row of the link `{{ kind.alias }}` raised, with its data, made of
+    /// what a pump of an instance of the link hands on: the value the row
+    /// carries, the framer's value, and `link`, the handle of the instance the
+    /// frame came in on (docs/adr/0111, D2).
+{% if kind.fallible %}
+    /// None where a text, a byte string or a list of the value does not fit
+    /// the record the event carries, whose bound is the one the codec's decode
+    /// holds it to, so the decode refuses it first.
+{% endif %}
+    fn received_{{ kind.method }}(
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        received: &{{ kind.received }},
+        {{ kind.header }}: &{{ kind.framer }},
+    ) -> {% if kind.fallible %}::core::option::Option<({{ machine_name }}Event, Self)>{% else %}({{ machine_name }}Event, Self){% endif %} {
+        {{ "::core::option::Option::Some(" if kind.fallible else "" }}match received {
+{% for row in kind.rows %}
+            {{ kind.received }}::{{ row.received }}({{ row.value }}) => (
+                {{ machine_name }}Event::{{ row.variant }},
+                Self::{{ row.variant }}({{ row.payload }} {
+{% for f in row.fields %}
+                    {{ f.id }}: {{ f.made }},
+{% endfor %}
+                }),
+            ),
+{% endfor %}
+        }{{ ")" if kind.fallible else "" }}
+    }
+}
+{% endfor %}
+
+/// The events the rows of this machine's links raise, received under the drive:
+/// each is processed now, its data lent to the call by reference
+/// (docs/adr/0111, D2; docs/adr/0124). Bring it into scope with
+/// `use …::{{ machine_name }}Receive;` and call it from the pump's `inject`.
+pub trait {{ machine_name }}Receive {
+{% for kind in link_coupling.kinds %}
+    /// The event a row of an instance of the link `{{ kind.alias }}` raised, handed
+    /// on by the instance's pump with the framer's value, processed now. `link`
+    /// is the handle of the instance; an event of an instance the link's table
+    /// no longer holds is discarded.
+    fn receive_{{ kind.method }}(
+        &mut self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        received: &{{ kind.received }},
+        header: &{{ kind.framer }},
+    );
+{% endfor %}
+}
+
+impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime::Engine<{{ machine_name }}Policy{{ policy_generics_use }}> {
+{% for kind in link_coupling.kinds %}
+    fn receive_{{ kind.method }}(
+        &mut self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        received: &{{ kind.received }},
+        header: &{{ kind.framer }},
+    ) {
+{% if kind.fallible %}
+        let ::core::option::Option::Some((event, payload)) =
+            {{ machine_name }}Payload::received_{{ kind.method }}(link, received, header)
+        else {
+            return;
+        };
+{% else %}
+        let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}(link, received, header);
+{% endif %}
+{% if link_coupling.wire %}
+        let event_data = payload.data();
+        self.process_event_with_wire(event, event_data, &event_data.row_wire());
+{% else %}
+        self.process_event_with(event, payload.data());
+{% endif %}
+    }
+{% endfor %}
+}
+
+/// The events the rows of this machine's links raise, posted from a thread that
+/// does not own the engine: each is queued with its record, and the engine takes
+/// it at its next boundary (docs/adr/0111, D2; docs/adr/0084). Bring it into
+/// scope with `use …::{{ machine_name }}Post;`.
+pub trait {{ machine_name }}Post {
+{% for kind in link_coupling.kinds %}
+    /// The event a row of an instance of the link `{{ kind.alias }}` raised, handed
+    /// on by the instance's pump with the framer's value, posted. `link` is the
+    /// handle of the instance; the engine discards the event if the link's table
+    /// no longer holds the instance when it takes it.
+    ///
+    /// # Errors
+    ///
+    /// The inbox's refusal, when it did not take the post; the record it was
+    /// handed is dropped.
+    fn post_{{ kind.method }}(
+        &self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        received: &{{ kind.received }},
+        header: &{{ kind.framer }},
+    ) -> ::core::result::Result<(), ::sce_rust_runtime::InboxRefusal<()>>;
+{% endfor %}
+}
+
+impl{{ policy_generics_decl }} {{ machine_name }}Post for ::sce_rust_runtime::EngineInbox<{{ machine_name }}Policy{{ policy_generics_use }}> {
+{% for kind in link_coupling.kinds %}
+    fn post_{{ kind.method }}(
+        &self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        received: &{{ kind.received }},
+        header: &{{ kind.framer }},
+    ) -> ::core::result::Result<(), ::sce_rust_runtime::InboxRefusal<()>> {
+{% if kind.fallible %}
+        let ::core::option::Option::Some((event, payload)) =
+            {{ machine_name }}Payload::received_{{ kind.method }}(link, received, header)
+        else {
+            return ::core::result::Result::Ok(());
+        };
+{% else %}
+        let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}(link, received, header);
+{% endif %}
+{% if link_coupling.wire %}
+        let wire = payload.data().row_wire();
+        let input = ::sce_rust_runtime::InboxInput::external_typed_with_data(event, payload, &wire);
+{% else %}
+        let input = ::sce_rust_runtime::InboxInput::external_typed(event, payload);
+{% endif %}
+        self.post(input).map_err(|refused| refused.map(|_| ()))
+    }
+{% endfor %}
+}
 {% endif %}
 {% if host_door %}
 // ── docs/adr/0111, D3: the door of the handles a host holds of what this machine keeps for it ──
@@ -2918,6 +3052,23 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
                 how,
                 scoped,
             },
+        ))
+    }
+{% endif %}{% if link_coupling %}
+
+    // docs/adr/0111, D2: the instance the event of a link's row came from, by
+    // the handle its record carries, which the engine holds to the link's table
+    // when it takes the event.
+    fn link_row(
+        event_data: Self::EventData<'_>,
+    ) -> ::core::option::Option<(usize, ::sce_rust_runtime::portable::SlotIndex)> {
+        let (kind, link) = match event_data {
+{% for kind in link_coupling.kinds %}{% for row in kind.rows %}            {{ machine_name }}EventData::{{ row.variant }}(row) => ({{ kind.index }}, &row.link),
+{% endfor %}{% endfor %}            _ => return ::core::option::Option::None,
+        };
+        ::core::option::Option::Some((
+            kind,
+            ::sce_rust_runtime::portable::SlotIndex::new(link.slot, link.generation),
         ))
     }
 {% endif %}

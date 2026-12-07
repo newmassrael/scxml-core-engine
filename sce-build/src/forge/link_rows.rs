@@ -164,8 +164,9 @@ type Derived = (String, EventSchemaModel, ScopedRecord);
 type ViewFields = (Vec<(String, ValueType)>, TypeScope);
 
 /// The rows of one link kind as [`type_rows`] types them: the kind's position,
-/// each event with its record, and the events in the order the rows name them.
-type TypedKind = (usize, Vec<(String, Derived)>, Vec<String>);
+/// each event with its record, the events in the order the rows name them, and
+/// the name of the link's framer.
+type TypedKind = (usize, Vec<(String, Derived)>, Vec<String>, String);
 
 /// Why a row of a link a machine imports is not typed.
 enum Untyped {
@@ -399,11 +400,15 @@ struct RowValue {
 }
 
 /// What a link a machine imports makes of its rows: each event with the
-/// record its data is, the records that record names, and the events in the
-/// order the rows first name them.
+/// record its data is, the records that record names, the events in the
+/// order the rows first name them, and the framer whose value a pump hands on
+/// beside each.
 struct LinkRows {
     rows: Vec<(String, Derived)>,
     events: Vec<String>,
+    /// The name the document of the link's framer gives itself, where the link
+    /// declares rows.
+    framer: String,
 }
 
 /// Read the rows of `link`, the document of the import `import` read from
@@ -421,6 +426,7 @@ fn link_rows(
     let mut out = LinkRows {
         rows: Vec::new(),
         events: Vec::new(),
+        framer: String::new(),
     };
     if link.inbound.is_empty() {
         return Ok(out);
@@ -432,6 +438,7 @@ fn link_rows(
             link.framer
         ))
     })?;
+    out.framer.clone_from(&framer.model.name);
     let mut values: Vec<(String, RowValue)> = Vec::new();
     for row in &link.inbound {
         let in_row = |why: String| {
@@ -620,11 +627,11 @@ pub fn type_rows(
             &mut views,
         )
         .map_err(|untyped| at_the_import(refusal(&link.name, &kind.alias, untyped)))?;
-        typed.push((index, read.rows, read.events));
+        typed.push((index, read.rows, read.events, read.framer));
     }
     // Each event is posted by one producer and typed by one record.
     let mut seen: Vec<&str> = Vec::new();
-    for (index, rows, _) in &typed {
+    for (index, rows, ..) in &typed {
         let kind = &model.link_kinds[*index];
         let at_the_import = |error: ForgeError| Located::new(error, diag_label, kind.line, None);
         for (event, (alias, ..)) in rows {
@@ -696,7 +703,7 @@ pub fn type_rows(
         model.imported_records.insert(alias.clone(), schema);
         model.imported_type_scope.records.insert(alias, scoped);
     }
-    for (index, rows, events) in typed {
+    for (index, rows, events, framer) in typed {
         for (event, (alias, schema, scoped)) in rows {
             model
                 .imported_event_schemas
@@ -706,6 +713,7 @@ pub fn type_rows(
             model.events.insert(event);
         }
         model.link_kinds[index].rows = events;
+        model.link_kinds[index].framer = framer;
     }
     Ok(())
 }

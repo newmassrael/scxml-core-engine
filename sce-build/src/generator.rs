@@ -5104,6 +5104,14 @@ fn render_rust(
             crate::filters::to_pascal_case(alias.to_string())
         )
     })?;
+    // docs/adr/0111, D2: the coupling of the links whose rows raise events,
+    // through which a host hands the machine each event a pump raises; none
+    // for a document that imports no such link.
+    let link_coupling = crate::forge::link_coupling::rust_coupling(
+        model,
+        &machine_name,
+        !payload.row_wire.is_empty(),
+    )?;
 
     // An `In()` is asked of the engine, which keeps the configuration.
     register_rust_dynamic_filters(env, model, &machine_name);
@@ -5238,6 +5246,8 @@ fn render_rust(
         event_payload_entries => &payload.entries,
         host_door => minijinja::Value::from_serialize(&host_door),
         links => minijinja::Value::from_serialize(&links),
+        link_coupling => minijinja::Value::from_serialize(&link_coupling),
+        event_payload_row_wire => &payload.row_wire,
         event_payload_lift => &payload.lift,
         event_payload_admit => &payload.admit,
         // docs/adr/0156, D17: the data a run trace says of each event the model

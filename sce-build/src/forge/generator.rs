@@ -6497,6 +6497,13 @@ pub struct RustEventPayload {
     /// a host lent to a machine that writes no wire, as it says a queued
     /// one's. `""` when no such event has a typed channel.
     pub trace_data: String,
+    /// The writer of the `_event.data` wire of the event of a link's row, for
+    /// a machine whose own readers read the wire too (a script engine, an
+    /// autoforwarded child): an inherent `row_wire` of the machine's
+    /// `EventData`, which a link's coupling writes beside the typed data it
+    /// lends or posts (docs/adr/0111, D2). `""` for a machine that imports no
+    /// link with rows, or whose readers read the typed data alone.
+    pub row_wire: String,
 }
 
 /// The struct the typed payload channel of the Rust machine `machine_name`
@@ -6575,6 +6582,7 @@ pub fn build_rust_event_payload(
         admit: String::new(),
         compiled_lends: String::new(),
         trace_data: String::new(),
+        row_wire: String::new(),
     };
     let enum_name = format!("{machine_name}Payload");
     // docs/adr/0124: the data of the event being processed as every reader
@@ -6657,6 +6665,9 @@ pub fn build_rust_event_payload(
     // per payload event whose data the document's model gives a type.
     let traced = crate::formal::document_model::events_with_data(model);
     let mut trace_arms = String::new();
+    // docs/adr/0111, D2: the arms that write the wire of a link row's data,
+    // one per row event, for a machine whose own readers read the wire.
+    let mut row_wire_arms = String::new();
     let mut data_borrows = false;
     // A document whose own engine or children read `_event.data` from the
     // wire keep their own copy of it (a script engine binds it, an
@@ -6854,6 +6865,16 @@ self.raise_external_typed_with_data(\n            {machine_name}Event::{variant}
                 "            {data_enum}::{variant}(event_data) => Some({lend_data}),\n"
             ));
         }
+        if wire_read
+            && model
+                .link_kinds
+                .iter()
+                .any(|kind| kind.rows.iter().any(|row| row == event))
+        {
+            row_wire_arms.push_str(&format!(
+                "            {data_enum}::{variant}(event_data) => {lend_data},\n"
+            ));
+        }
         // The lent entry of the event: one call pairs it with its data, as the
         // inject seam pairs it with its payload, so no event is lent another's.
         if injectable {
@@ -6984,6 +7005,19 @@ match event_data {{\n{admit_arms}            _ => {{}}\n        }}\n        Ok((
 match event_data {{\n{trace_arms}            _ => None,\n        }}\n    }}\n"
         )
     };
+    // A row's data is a record the machine reads by reference, so the enum
+    // borrows wherever a row rides it.
+    let row_wire = if row_wire_arms.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "impl {data_enum}<'_> {{\n    \
+/// The JSON of the data of an event a link's row raised, which this machine's\n    \
+/// readers of the `_event.data` wire read beside the typed data (docs/adr/0111, D2).\n    \
+fn row_wire(self) -> ::std::string::String {{\n        match self {{\n{row_wire_arms}            \
+_ => ::std::string::String::new(),\n        }}\n    }}\n}}\n"
+        )
+    };
     RustEventPayload {
         defs,
         type_name: enum_name,
@@ -6994,6 +7028,7 @@ match event_data {{\n{trace_arms}            _ => None,\n        }}\n    }}\n"
         admit,
         compiled_lends,
         trace_data,
+        row_wire,
     }
 }
 
