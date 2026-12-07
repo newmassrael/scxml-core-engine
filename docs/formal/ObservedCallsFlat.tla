@@ -199,6 +199,9 @@ DocData0 == [n |-> 0]
 \* @type: Str;
 DocBindData == NoContent
 
+\* @type: (Bool, $data) => Set($data);
+DocSample(start, d) == {d}
+
 \* @type: Set(Str);
 DocEventTags == {"Ev_", "Ev_done_2estate_2ea", "Ev_done_2estate_2ea1",
                  "Ev_done_2estate_2eb", "Ev_go"}
@@ -459,6 +462,10 @@ MacrostepDone(m) ==
 \* @type: Bool;
 Settled == phase = "loop" /\ MacrostepDone(Machine) /\ invoking = {} /\ externalQueue.len = 0
 
+\* AppendixD.tla's TurnOpened.
+\* @type: Set($data);
+TurnOpened == IF Settled THEN DocSample(FALSE, datamodel) ELSE {datamodel}
+
 \* @type: $fresult => Bool;
 Becomes(r) ==
     /\ active' = r.m.conf
@@ -478,7 +485,7 @@ Becomes(r) ==
 Init ==
     /\ active = Unstarted.conf
     /\ recorded = Unstarted.hist
-    /\ datamodel = Unstarted.data
+    /\ datamodel \in DocSample(TRUE, Unstarted.data)
     /\ internalQueue = Unstarted.intq
     /\ externalQueue = Unstarted.extq
     /\ delayed = Unstarted.delayed
@@ -663,9 +670,10 @@ Due(i) ==
         /\ externalQueue' = IF du_send.internal THEN externalQueue
                             ELSE QueueCat(externalQueue, <<du_send.event>>)
         /\ delayed' = DelayedRemove(delayed, i)
+        /\ datamodel' \in TurnOpened
         /\ told' = NoTold
-        /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome,
-                       invoking, services>>
+        /\ UNCHANGED <<active, recorded, currentEvent, phase, arrived, outcome, invoking,
+                       services>>
 
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;
@@ -674,8 +682,9 @@ Arrive(e) ==
     /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
     /\ externalQueue' = QueueCat(externalQueue, <<e>>)
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
+    /\ datamodel' \in TurnOpened
     /\ told' = NoTold
-    /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
+    /\ UNCHANGED <<active, recorded, internalQueue, delayed,
                    currentEvent, phase, outcome, invoking, services>>
 
 \* The machine's own steps, which LiveSpec's fairness is of.
