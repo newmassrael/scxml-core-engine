@@ -3596,6 +3596,14 @@ pub enum DiagnosticCode {
     /// calls outside its world, or is shared (docs/adr/0170, D5).
     #[serde(rename = "formal/seam-harness-incomplete")]
     FormalSeamHarnessIncomplete,
+    /// A file of a downstream checkout that `sce-codegen formal allowlist`
+    /// does not accept: a generated file whose bytes are not the pinned
+    /// generator's, a seam's body that declares or calls what the generator
+    /// did not write, a shared `static`, an exemption with no reason or new to
+    /// the list, or a file in a language the checker does not read
+    /// (docs/adr/0169, D13 and D14).
+    #[serde(rename = "formal/allowlist")]
+    FormalAllowlist,
     // ── Type parameters of a generic document (docs/adr/0166) ──
     /// A parameter declared by a document of a kind that takes none
     /// (docs/adr/0166, D1).
@@ -5277,6 +5285,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalProofIncomplete,
         FormalScheduleNotABehaviour,
         FormalSeamHarnessIncomplete,
+        FormalAllowlist,
         // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
         TypeParamKindNotParametric,
         TypeParamUnknownParameter,
@@ -5713,6 +5722,7 @@ impl DiagnosticCode {
             FormalProofUnsound | FormalProofIncomplete => Some("ADR 0179 D4"),
             FormalScheduleNotABehaviour => Some("ADR 0178 D7"),
             FormalSeamHarnessIncomplete => Some("ADR 0170 D5"),
+            FormalAllowlist => Some("ADR 0169 D14"),
 
             // ── Type parameters of a generic document (docs/adr/0166) ──
             TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
@@ -7274,6 +7284,7 @@ impl DiagnosticCode {
             | FormalProofIncomplete
             | FormalScheduleNotABehaviour
             | FormalSeamHarnessIncomplete
+            | FormalAllowlist
             | TypeParamKindNotParametric
             | TypeParamUnknownParameter
             | TypeParamParameterUnused
@@ -8050,6 +8061,7 @@ impl DiagnosticCode {
             FormalProofIncomplete => "formal/proof-incomplete",
             FormalScheduleNotABehaviour => "formal/schedule-not-a-behaviour",
             FormalSeamHarnessIncomplete => "formal/seam-harness-incomplete",
+            FormalAllowlist => "formal/allowlist",
             TypeParamKindNotParametric => "type-param/kind-not-parametric",
             TypeParamUnknownParameter => "type-param/unknown-parameter",
             TypeParamParameterUnused => "type-param/parameter-unused",
@@ -24704,6 +24716,14 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:5a2c92de0ebcb36d","code":"formal/seam-harness-incomplete","stage":"formal","spec":"ADR 0170 D5","message":"docs/formal/seams.json: 1 bod(y/ies) are refused before any harness runs, since a harness would not prove them complete: link_tx_bodies.rs: BlockingLinkTx: clause 2: the operation `tx` holds a `loop`, which has no constant bound","actual":"docs/formal/seams.json"}"#,
             ),
+            (
+                "formal/allowlist",
+                FormalError::Allowlist {
+                    manifest: "formal-allowlist.json".into(),
+                    refusals: vec!["bodies/src/generated/lamp.rs: the generated file is not what the pinned generator writes".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:2a92b480cce4c618","code":"formal/allowlist","stage":"formal","spec":"ADR 0169 D14","message":"formal-allowlist.json: 1 thing(s) the allowlist does not accept: bodies/src/generated/lamp.rs: the generated file is not what the pinned generator writes","actual":"formal-allowlist.json"}"#,
+            ),
         ]
     }
 
@@ -26307,6 +26327,10 @@ mod tests {
             // The repair is a body that keeps D5's condition (docs/adr/0170):
             // no candidate list.
             | FormalSeamHarnessIncomplete
+            // The repair is the downstream checkout's: write the file again
+            // with the pinned generator, keep a body to the generator's
+            // signatures, or give the exemption its reason: no candidate list.
+            | FormalAllowlist
             // docs/adr/0166: the repair of each is the author's (which
             // parameter to declare, use or give an argument): no candidate list.
             | TypeParamKindNotParametric
@@ -27346,6 +27370,7 @@ mod tests {
                 | FormalProofUnsound | FormalProofIncomplete
                 | FormalScheduleNotABehaviour
                 | FormalSeamHarnessIncomplete
+                | FormalAllowlist
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
@@ -28611,6 +28636,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // The judge of seams reads a seams manifest and the Rust of a
             // body, no statechart this harness drives.
             | FormalSeamHarnessIncomplete
+            // The allowlist reads a downstream checkout's files, no statechart
+            // this harness drives.
+            | FormalAllowlist
             // docs/adr/0166: a generic's declarations and an import's arguments,
             // read on forge documents; a statechart refuses a declaration at
             // its root, which no anchored statechart writes yet.
