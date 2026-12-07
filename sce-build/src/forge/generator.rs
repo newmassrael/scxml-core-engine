@@ -5055,12 +5055,12 @@ fn render_event_schema(
             };
             let rs_type = match (text_bound, bytes_bound) {
                 (Some(bound), _) => format!(
-                    "::sce_portable_bytes::SceString<{bound}, {}>",
+                    "::sce_forge_runtime::portable::SceString<{bound}, {}>",
                     crate::forge::composed_lowering::RUST_STORAGE
                 )
                 .into(),
                 (None, Some(bound)) => format!(
-                    "::sce_portable_bytes::SceBytes<{bound}, {}>",
+                    "::sce_forge_runtime::portable::SceBytes<{bound}, {}>",
                     crate::forge::composed_lowering::RUST_STORAGE
                 )
                 .into(),
@@ -46535,7 +46535,7 @@ fn lower_text_write(
             .map_err(|refusal| site.place(refusal))?;
             match lang {
                 Language::Rust => format!(
-                    "::sce_portable_bytes::sce_text!({bound}, {}, {literal})",
+                    "::sce_forge_runtime::portable::sce_text!({bound}, {}, {literal})",
                     crate::forge::composed_lowering::RUST_STORAGE
                 ),
                 Language::C11 => format!(
@@ -46643,7 +46643,7 @@ fn widened_text(lang: crate::generator::Language, bound: u32, text: &str) -> Str
     use crate::generator::Language;
     match lang {
         Language::Rust => format!(
-            "::sce_portable_bytes::SceString::<{bound}, {}>::widened({text})",
+            "::sce_forge_runtime::portable::SceString::<{bound}, {}>::widened({text})",
             crate::forge::composed_lowering::RUST_STORAGE
         ),
         Language::C11 => format!(
@@ -47251,7 +47251,7 @@ fn rust_algorithm_storage(
 ) -> (String, String) {
     use crate::forge::composed_lowering::RUST_STORAGE;
     if signature.contains(RUST_STORAGE) {
-        let bound = format!("{RUST_STORAGE}: ::sce_portable_bytes::ListStorage");
+        let bound = format!("{RUST_STORAGE}: ::sce_forge_runtime::portable::ListStorage");
         let generics = match generics
             .strip_prefix('<')
             .and_then(|inner| inner.strip_suffix('>'))
@@ -47263,7 +47263,7 @@ fn rust_algorithm_storage(
     } else if body.contains(RUST_STORAGE) {
         (
             generics,
-            format!("{pad}type {RUST_STORAGE} = ::sce_portable_bytes::Inline;\n{body}"),
+            format!("{pad}type {RUST_STORAGE} = ::sce_forge_runtime::portable::Inline;\n{body}"),
         )
     } else {
         (generics, body)
@@ -55069,7 +55069,7 @@ fn render_algorithm(
         });
     let text_destination = match (lang, &text_buffer) {
         (Language::Rust, Some((name, cap))) => Some(format!(
-            "{}: &mut ::sce_portable_bytes::SceString<{cap}, {}>",
+            "{}: &mut ::sce_forge_runtime::portable::SceString<{cap}, {}>",
             l.local_id(name),
             crate::forge::composed_lowering::RUST_STORAGE
         )),
@@ -55121,7 +55121,7 @@ fn render_algorithm(
                 ))
             })?;
             let parameter = format!(
-                "{RUST_TEXT_DESTINATION}: &mut ::sce_portable_bytes::SceString<{bound}, {}>",
+                "{RUST_TEXT_DESTINATION}: &mut ::sce_forge_runtime::portable::SceString<{bound}, {}>",
                 crate::forge::composed_lowering::RUST_STORAGE
             );
             params_str = if params_str.is_empty() {
@@ -55370,7 +55370,7 @@ fn render_algorithm(
             } else {
                 "{BoundedList, CapacityExceeded}"
             };
-            vec![format!("use sce_portable_bytes::{names};")]
+            vec![format!("use sce_forge_runtime::portable::{names};")]
         }
         (_, Language::Kotlin) if return_list.is_some() => {
             kotlin_list_buffer_import(&append_buffers)
@@ -55391,8 +55391,11 @@ fn render_algorithm(
                 names.push("CapacityExceeded");
             }
             vec![match names.as_slice() {
-                [one] => format!("use sce_portable_bytes::{one};"),
-                several => format!("use sce_portable_bytes::{{{}}};", several.join(", ")),
+                [one] => format!("use sce_forge_runtime::portable::{one};"),
+                several => format!(
+                    "use sce_forge_runtime::portable::{{{}}};",
+                    several.join(", ")
+                ),
             }]
         }
         // A text written into the caller's destination names the text by path
@@ -55402,7 +55405,7 @@ fn render_algorithm(
             if may_fail {
                 Vec::new()
             } else {
-                vec!["use sce_portable_bytes::CapacityExceeded;".to_string()]
+                vec!["use sce_forge_runtime::portable::CapacityExceeded;".to_string()]
             }
         }
         // A byte string returned is built in a `SceByteBuf`, and so is a text
@@ -55735,8 +55738,16 @@ fn render_algorithm(
     // and a field of a union's case a test of its tag proved is read through
     // its `union_case::proven`.
     // The header states the dependency the file has, which the document's tier
-    // (`runtime_dep`, read off its `may-fail`) does not see.
-    if lang == Language::Rust && body.contains("sce_forge_runtime::") {
+    // (`runtime_dep`, read off its `may-fail`) does not see. A byte string, a
+    // list or a text the algorithm builds names its type through the runtime's
+    // `portable` too (docs/adr/0053, amendment of 2026-12-07), in an import the
+    // body does not hold.
+    if lang == Language::Rust
+        && (body.contains("sce_forge_runtime::")
+            || runtime_imports
+                .iter()
+                .any(|import| import.contains("sce_forge_runtime::")))
+    {
         ctx.insert(
             "runtime_dep".into(),
             crate::forge::model::RuntimeDep::ForgeRuntime

@@ -4296,7 +4296,7 @@ an imported document's function is called through its module, so far fewer names
 decide anything there, and what it found is four faults.
 `a_rust_kind_keeps_an_authors_names_apart_from_its_own` compiles every renaming
 of the eight kinds as a module of a crate (`--edition=2021 --crate-type=lib -D
-warnings`) against the two runtime crates a generated file names, built once from
+warnings`) against the runtime crate a generated file names, built once from
 this tree with the workspace's lock file. The first run built 15 723 accepted
 renamings and 103 did not; the last built 15 763 and none failed. A function the
 file brings in with `use`

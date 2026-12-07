@@ -352,9 +352,9 @@ fn a_text_is_held_in_place_and_passed_by_reference_in_both_languages() {
   </sce:operation>"#;
     let unit = probe(operation, Language::Rust).unwrap_or_else(|why| panic!("{why}"));
     for expected in [
-        "pub type ProbeText8 = ::sce_portable_bytes::SceString<8, ::sce_portable_bytes::Inline>;",
-        "pub type ProbeText16 = ::sce_portable_bytes::SceString<16, ::sce_portable_bytes::Inline>;",
-        "pub type ProbeBytes4 = ::sce_portable_bytes::SceBytes<4, ::sce_portable_bytes::Inline>;",
+        "pub type ProbeText8 = ::sce_forge_runtime::portable::SceString<8, ::sce_forge_runtime::portable::Inline>;",
+        "pub type ProbeText16 = ::sce_forge_runtime::portable::SceString<16, ::sce_forge_runtime::portable::Inline>;",
+        "pub type ProbeBytes4 = ::sce_forge_runtime::portable::SceBytes<4, ::sce_forge_runtime::portable::Inline>;",
         "fn tag(&mut self, world: &mut W, name: &ProbeText8, frame: &ProbeBytes4) -> ProbeText16;",
         "fn tag(&mut self, name: &ProbeText8, frame: &ProbeBytes4) -> Result<ProbeText16, ProbeFault>;",
         "pub note: ProbeText8,",
@@ -597,7 +597,7 @@ fn link_tx_unit_at(frame_max: u32, language: Language) -> String {
 fn a_named_bound_names_the_type_at_every_number_the_deployment_gives() {
     let rust = link_tx_unit_at(2048, Language::Rust);
     for line in [
-        "pub type LinkTxBytesFrameMax = ::sce_portable_bytes::SceBytes<2048, ::sce_portable_bytes::Inline>;",
+        "pub type LinkTxBytesFrameMax = ::sce_forge_runtime::portable::SceBytes<2048, ::sce_forge_runtime::portable::Inline>;",
         "    fn transmit(&mut self, bytes: &LinkTxBytesFrameMax) -> tx_result::TxResult;",
         "    fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> tx_result::TxResult;",
     ] {
@@ -632,8 +632,8 @@ fn a_numbered_bound_and_a_named_one_of_one_number_are_two_names_of_one_buffer() 
   </sce:operation>"#;
     let rust = probe(body, Language::Rust).expect("probe generates its Rust unit");
     for line in [
-        "pub type ProbeBytes16 = ::sce_portable_bytes::SceBytes<16, ::sce_portable_bytes::Inline>;",
-        "pub type ProbeBytesFrameMax = ::sce_portable_bytes::SceBytes<16, ::sce_portable_bytes::Inline>;",
+        "pub type ProbeBytes16 = ::sce_forge_runtime::portable::SceBytes<16, ::sce_forge_runtime::portable::Inline>;",
+        "pub type ProbeBytesFrameMax = ::sce_forge_runtime::portable::SceBytes<16, ::sce_forge_runtime::portable::Inline>;",
         "    fn put(&mut self, world: &mut W, head: &ProbeBytes16, frame: &ProbeBytesFrameMax) \
          -> tx_result::TxResult;",
     ] {

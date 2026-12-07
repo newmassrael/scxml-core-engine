@@ -48,7 +48,7 @@ mod fixtures {
 // named `Payload::<SceStorage>`, as the generator names it, and an algorithm
 // that writes a list writes it into a destination of this storage.
 #[allow(dead_code)]
-type SceStorage = ::sce_portable_bytes::Inline;
+type SceStorage = ::sce_forge_runtime::portable::Inline;
 
 {% for f in fixtures %}
 {% if f.kind == "interpolation" or f.kind == "filter" or f.kind == "observer" or f.kind == "validator" or f.kind == "codec" %}

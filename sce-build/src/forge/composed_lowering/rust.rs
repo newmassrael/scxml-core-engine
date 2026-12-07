@@ -322,8 +322,9 @@ fn rust_copied(held: &Held) -> String {
 /// Named through the runtime every machine already depends on
 /// (`sce_rust_runtime::portable`, the crate re-exported whole), so a crate that
 /// holds a machine needs no dependency of its own on `sce-portable-bytes`. A
-/// schema unit names the same types as `::sce_portable_bytes`, a crate a forge
-/// unit depends on directly; the two paths are one type.
+/// forge unit names the same types through the forge runtime's re-export
+/// (`::sce_forge_runtime::portable`, docs/adr/0053, amendment of 2026-12-07);
+/// the two paths are one type.
 pub(crate) const RUST_PORTABLE: &str = "::sce_rust_runtime::portable";
 
 /// The storage every collection a generated Rust unit holds is named in
@@ -382,7 +383,8 @@ pub(crate) fn rust_bytes_type(max: u32) -> String {
 }
 
 /// The type a Rust unit holds a decimal in (docs/adr/0162, D12): the value of
-/// the `sce-decimal` crate `sce_portable_bytes` re-exports, its coefficient in
+/// the `sce-decimal` crate the portable crate re-exports, named through the
+/// forge runtime (`::sce_forge_runtime::portable::decimal`), its coefficient in
 /// the narrowest of `i32`, `i64` and `i128` that holds every value of the
 /// type, and its precision and scale its parameters, so the type carries them.
 pub(crate) fn rust_decimal_type(decimal: crate::forge::value_type::DecimalType) -> String {
@@ -392,7 +394,7 @@ pub(crate) fn rust_decimal_type(decimal: crate::forge::value_type::DecimalType) 
         _ => "Decimal128",
     };
     format!(
-        "::sce_portable_bytes::decimal::{carrier}<{}, {}>",
+        "::sce_forge_runtime::portable::decimal::{carrier}<{}, {}>",
         decimal.precision(),
         decimal.scale()
     )
@@ -804,8 +806,8 @@ impl ComposedSpelling for RustComposed<'_> {
     // ([`crate::forge::generator::event_schema_field_ident`]), and holds a
     // number, a `bool`, a text, a byte string, and a list or an optional value
     // of them, in the machine's own types: the portable crate's bounded
-    // storage, which the unit names as `::sce_portable_bytes` and the machine
-    // through [`RUST_PORTABLE`], one type, a byte string that is one entry of
+    // storage, which the unit names as `::sce_forge_runtime::portable` and the
+    // machine through [`RUST_PORTABLE`], one type, a byte string that is one entry of
     // the record among them, which [`ComposedSpelling::unit_entry_bytes`]
     // therefore copies whole.
     fn unit_field(&self, held: &Held, field: &str) -> Option<String> {

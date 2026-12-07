@@ -36,13 +36,20 @@ alloc = ["sce-portable-bytes/alloc"]
 # from `alloc`, so a crate that holds its codecs on the heap and prints no view
 # compiles none of them.
 view-maintenance = ["alloc"]
+# Re-export `sce-rust-regexp` as `regexp`: the walks of a regular language and
+# the normal forms of a text over the pinned Unicode data, which a generated
+# unit or machine that tests or normalises a text names through this crate
+# (docs/adr/0053, amendment of 2026-12-07). That crate needs Rust 1.87 (its
+# `icu_properties`), past this crate's 1.85, so only a build that calls it asks
+# for it, and that build declares the newer Rust.
+regexp = ["dep:sce-rust-regexp"]
 # Compile `grammar::text`, the reader of a text by a grammar (docs/adr/0163,
-# D6), which walks the scanners the build prints with `sce-rust-regexp`. That
-# crate needs Rust 1.87 (its `icu_properties`), past this crate's 1.85, so only
-# a machine that reads a text by a grammar asks for it, and its build declares
-# the newer Rust.
-grammar-text = ["dep:sce-rust-regexp"]
-# The lock of the queue's locked ring (`queue::locked`, docs/adr/0157 D3): the
+# D6), which walks the scanners the build prints with `sce-rust-regexp`, and so
+# turns on `regexp` and asks for the Rust it needs.
+grammar-text = ["regexp"]
+# The lock of the queue's locked ring (`queue::locked`, docs/adr/0157 D3), and
+# of a generated buffer pool's generation word on a target with no 64-bit
+# atomics, re-exported as `critical_section` for the pool to name: the
 # row of a `shared` queue that drops, evicts or closes runs ADR 0157's table
 # under one lock, and the crate takes it from the standard library under `std`,
 # or from the `critical-section` crate without it, whose implementation the

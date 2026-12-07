@@ -4,11 +4,13 @@
 //! The runtime crates a generated Rust file names, built from this tree for a
 //! suite that compiles generated files with `rustc` itself.
 //!
-//! A unit names `sce_portable_bytes` wherever its type is a key of a map
-//! (docs/adr/0108, D6 item 4) or holds a bounded text, and an algorithm names
-//! `sce_forge_runtime` wherever it can fail or computes an integer operation the
-//! interval analysis proved, so a crate of generated files is compiled against
-//! both, at the versions the workspace tests.
+//! A unit names the forge runtime wherever its type is a key of a map
+//! (docs/adr/0108, D6 item 4), holds a bounded text or a list, can fail or
+//! computes an integer operation the interval analysis proved, and it names
+//! the portable crate's types through the runtime's `portable` re-export, never
+//! the crate itself (docs/adr/0053, amendment of 2026-12-07). A crate of
+//! generated files is compiled against the runtime alone, at the version the
+//! workspace tests, so a unit that named another crate does not compile.
 
 #![allow(dead_code)]
 
@@ -16,8 +18,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The crates [`rustc_flags`] builds and finds, by the name `rustc` links each
-/// under.
-const CRATES: [&str; 2] = ["sce_forge_runtime", "sce_portable_bytes"];
+/// under: the runtime alone, the one crate a consumer of a generated unit
+/// declares.
+const CRATES: [&str; 1] = ["sce_forge_runtime"];
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -53,15 +56,13 @@ pub fn rustc_flags(scratch: &Path) -> Vec<String> {
              [lib]\n\
              path = \"src/lib.rs\"\n\
              \n\
-             # The two crates the generated files name, with the heap tier the\n\
-             # conformance crate builds them with.\n\
+             # The one crate the generated files name, with the heap tier the\n\
+             # conformance crate builds it with.\n\
              [dependencies]\n\
              sce-forge-runtime = {{ path = {forge:?}, default-features = false, features = [\"alloc\"] }}\n\
-             sce-portable-bytes = {{ path = {bytes:?}, default-features = false, features = [\"alloc\"] }}\n\
              \n\
              [workspace]\n",
             forge = root.join("backends/rust/forge-runtime").to_string_lossy(),
-            bytes = root.join("backends/rust/portable-bytes").to_string_lossy(),
         ),
     )
     .expect("write Cargo.toml");

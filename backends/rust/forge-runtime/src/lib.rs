@@ -130,10 +130,10 @@ extern crate self as sce_forge_runtime;
 #[cfg(test)]
 mod view_generated;
 
-// Re-export `heapless` so a generated bounded collection can spell its backing
-// as `sce_forge_runtime::heapless::Vec<T, N>` without a separate dependency
-// edge, one pinned version, owned by this runtime. A codec's list is never one:
-// it is the language's `BoundedList` (`portable`, below). `heapless` is
+// Re-export `heapless`, the fixed-capacity storage this runtime holds its
+// slots in without `alloc` (`slots`), so a crate that names a type of it
+// shares this runtime's one pinned version. A codec's list is never one: it is
+// the language's `BoundedList` (`portable`, below). `heapless` is
 // `#![no_std]` and heap-free, so this does not weaken the crate's pure no_std
 // no-alloc baseline.
 pub use heapless;
@@ -143,8 +143,28 @@ pub use heapless;
 // elements as `sce_forge_runtime::portable::Inline` or
 // `sce_forge_runtime::portable::Heap` (docs/adr/0086, section 16.3) without a
 // separate dependency edge, apart from this crate's codec profiles of the same
-// names (`codec::Inline`, `codec::Heap`).
+// names (`codec::Inline`, `codec::Heap`). A generated unit names every type
+// of that crate through this path, and never the crate itself, so a crate that
+// includes one depends on this runtime alone (docs/adr/0053, amendment of
+// 2026-12-07).
 pub use sce_portable_bytes as portable;
+
+// Re-export the walks of a regular language and the normal forms of a text over
+// the pinned Unicode data (`sce-rust-regexp`), which a generated unit or
+// machine that tests or normalises a text names as `sce_forge_runtime::regexp`
+// (docs/adr/0149, docs/adr/0188; docs/adr/0053, amendment of 2026-12-07). The
+// crate needs Rust 1.87, past this crate's 1.85, so only a build that calls it
+// asks for the feature `regexp`, as a build that reads a text by a grammar
+// asks for `grammar-text`, which turns it on.
+#[cfg(feature = "regexp")]
+pub use sce_rust_regexp as regexp;
+
+// Re-export the critical section a generated buffer pool takes its generation
+// word under on a target with no 64-bit atomics (docs/adr/0053, amendment of
+// 2026-12-07), so the pool names it as `sce_forge_runtime::critical_section`.
+// The target, not this crate, says what the section is.
+#[cfg(feature = "critical-section")]
+pub use critical_section;
 
 #[cfg(feature = "alloc")]
 pub mod procedure;

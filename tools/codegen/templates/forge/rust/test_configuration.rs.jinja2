@@ -14,7 +14,7 @@
 /// Where the records this configuration reads keep each text, byte string and
 /// list they hold.
 #[allow(dead_code)]
-type SceStorage = ::sce_portable_bytes::Inline;
+type SceStorage = ::sce_rust_runtime::portable::Inline;
 
 {# Every component's machine is named through the sibling module its statechart
    is generated as (`super::<name>_sm`), so the unit has no import line to leave

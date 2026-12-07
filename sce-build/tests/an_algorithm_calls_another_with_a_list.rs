@@ -194,7 +194,7 @@ fn a_rust_caller_lends_and_takes_lists_and_reads_a_record_that_holds_one() {
         "for &line in order.lines.iter() {",
         "(extra)?;",
         "let sce_taken_kept = {",
-        "let mut sce_dest = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list();",
+        "let mut sce_dest = <SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_list();",
         "(order.lines.as_slice(), &mut sce_dest)?;",
         "kept.clear();",
         "kept.extend_from_slice(&sce_taken_kept)?;",
@@ -269,12 +269,12 @@ fn the_rust_of_a_list_lent_and_taken_compiles_and_runs() {
         format!(
             "{modules}\n\
              fn main() {{\n\
-             \x20   let order: probe_order::ProbeOrderPayload<sce_portable_bytes::Inline> = probe_order::ProbeOrderPayload {{\n\
+             \x20   let order: probe_order::ProbeOrderPayload<sce_forge_runtime::portable::Inline> = probe_order::ProbeOrderPayload {{\n\
              \x20       id: 7,\n\
-             \x20       lines: sce_portable_bytes::BoundedList::from_slice(&[1u16, 2, 3, 4])\n\
+             \x20       lines: sce_forge_runtime::portable::BoundedList::from_slice(&[1u16, 2, 3, 4])\n\
              \x20           .expect(\"four lines fit\"),\n\
              \x20   }};\n\
-             \x20   let mut kept = sce_portable_bytes::BoundedList::<u16, 4, sce_portable_bytes::Inline>::new();\n\
+             \x20   let mut kept = sce_forge_runtime::portable::BoundedList::<u16, 4, sce_forge_runtime::portable::Inline>::new();\n\
              \x20   probe_caller::probe_caller(&order, &[5u16, 6], &mut kept)\n\
              \x20       .expect(\"the caller builds its list\");\n\
              \x20   assert_eq!(kept.as_slice(), &[1u16, 2, 3, 1][..]);\n\

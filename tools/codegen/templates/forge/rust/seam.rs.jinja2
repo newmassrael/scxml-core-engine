@@ -21,7 +21,7 @@
 /// It is named by the limit `{{ b.limit }}`, not by its number, so code that names it compiles
 /// unchanged at every number a deployment gives the limit.
 {% endif %}
-pub type {{ b.ident }} = ::sce_portable_bytes::SceBytes<{{ b.bound }}, ::sce_portable_bytes::Inline>;
+pub type {{ b.ident }} = ::sce_forge_runtime::portable::SceBytes<{{ b.bound }}, ::sce_forge_runtime::portable::Inline>;
 {% endfor %}
 {% for t in texts %}
 
@@ -30,7 +30,7 @@ pub type {{ b.ident }} = ::sce_portable_bytes::SceBytes<{{ b.bound }}, ::sce_por
 /// It is named by the limit `{{ t.limit }}`, not by its number, so code that names it compiles
 /// unchanged at every number a deployment gives the limit.
 {% endif %}
-pub type {{ t.ident }} = ::sce_portable_bytes::SceString<{{ t.bound }}, ::sce_portable_bytes::Inline>;
+pub type {{ t.ident }} = ::sce_forge_runtime::portable::SceString<{{ t.bound }}, ::sce_forge_runtime::portable::Inline>;
 {% endfor %}
 
 /// The world below the seam `{{ seam_name }}` (docs/adr/0170, D1 and D2): the calls an

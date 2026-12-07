@@ -35724,7 +35724,7 @@ mod tests {
         assert_eq!(
             taken,
             target.receiving_statement(
-                "let mut sce_out = <SceStorage as ::sce_portable_bytes::ListStorage>::empty_list(); \
+                "let mut sce_out = <SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_list(); \
                  call_f(&self.picked, &mut sce_out)?; \
                  self.picked.assign_from_slice((sce_out).as_slice())?;",
                 "FAILED;"

@@ -91,9 +91,10 @@ impl NormalForm {
     }
 }
 
-/// The function of `sce-portable-bytes` a Rust machine holds a normal form with: the text a writer
+/// The function of `sce-portable-bytes`, named through the forge runtime's
+/// re-export, a Rust machine holds a normal form with: the text a writer
 /// writes under a bound the build proved (docs/adr/0188, D4).
-const RUST_WRITTEN: &str = "::sce_portable_bytes::SceString";
+const RUST_WRITTEN: &str = "::sce_forge_runtime::portable::SceString";
 
 /// The Rust of `form` over `text`, an expression of `&str`: a block whose items declare the Unicode
 /// version the unit was built against and assert that it is the runtime's
@@ -157,8 +158,8 @@ mod tests {
         let written = rust_call(NormalForm::Nfkc, RustExpr::atom("text"), Some(2816)).to_string();
         assert!(
             written.contains(
-                "::sce_portable_bytes::SceString::<2816, SceStorage>::written(text, \
-                 ::sce_rust_regexp::nfkc)"
+                "::sce_forge_runtime::portable::SceString::<2816, SceStorage>::written(text, \
+                 ::sce_forge_runtime::regexp::nfkc)"
             ),
             "{written}"
         );
@@ -167,12 +168,12 @@ mod tests {
             "{written}"
         );
         assert!(
-            written.contains("::sce_rust_regexp::is_unicode_version(UNICODE_VERSION)"),
+            written.contains("::sce_forge_runtime::regexp::is_unicode_version(UNICODE_VERSION)"),
             "{written}"
         );
         let tested = rust_call(NormalForm::IsStabilized, RustExpr::atom("text"), None).to_string();
         assert!(
-            tested.contains("::sce_rust_regexp::is_stabilized(text)"),
+            tested.contains("::sce_forge_runtime::regexp::is_stabilized(text)"),
             "{tested}"
         );
     }

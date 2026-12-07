@@ -19,8 +19,8 @@
 //! Every document of the eight kinds is generated with each name it declares
 //! renamed to each candidate and each result is compiled as a module of a crate
 //! (`--edition=2021 --crate-type=lib -D warnings`, the contract the generated
-//! files are held to), against the two runtime crates a generated file names
-//! (`sce_forge_runtime` and `sce_portable_bytes`), built once from this tree
+//! files are held to), against the runtime crate a generated file names
+//! (`sce_forge_runtime`, whose `portable` holds the bounded types), built once from this tree
 //! with the lock file of the workspace so that the versions are the ones the
 //! workspace tests. The crates are not compiled to code: `--emit=metadata`
 //! type-checks and borrow-checks, which is what a name can break.

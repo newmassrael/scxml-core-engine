@@ -37,15 +37,15 @@ sce-rust-runtime = { path = "../runtime", default-features = false, features = [
 # 1.87 this crate declares. `view-maintenance`: a machine that holds a view keeps
 # it by the circuit the view's unit prints over the runtime's view operators,
 # which keep their state on the heap (docs/adr/0151, D4 and D9).
-sce-forge-runtime = { path = "../forge-runtime", features = ["grammar-text", "view-maintenance"] }
-# An algorithm that returns a list answers in the owned list this leaf crate
-# holds, which the static machines that assign one name by path.
+# `regexp`: a machine that normalises a text, or tests whether one is normalised
+# or stabilised, calls the normal forms of the pinned Unicode data through the
+# runtime's `regexp` re-export, and asserts at compile time that it holds the
+# version the machine was built against (docs/adr/0188, D5).
+sce-forge-runtime = { path = "../forge-runtime", features = ["grammar-text", "regexp", "view-maintenance"] }
+# The bounded types the hand-written tests build the values of a generated
+# record with. Generated code names them through the runtime's `portable`
+# re-export (docs/adr/0053, amendment of 2026-12-07); the tests name the crate.
 sce-portable-bytes = { path = "../portable-bytes" }
-# A machine that normalises a text, or tests whether one is normalised or
-# stabilised, calls the normal forms of the pinned Unicode data this crate
-# holds, and asserts at compile time that it holds the version the machine was
-# built against (docs/adr/0188, D5).
-sce-rust-regexp = { path = "../regexp" }
 # The seam a statechart calls and the body of it that is proved (docs/adr/0170,
 # the amendment of order step 6): the machine of the tree `rust-integration`
 # that calls the seam names that crate's unit of it as its sibling, so the

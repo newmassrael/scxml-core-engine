@@ -5,7 +5,9 @@
 name = "sce-seam-conformance"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# The runtime's own number: the generated units name it (below), and a package
+# builds with no Rust older than a dependency asks.
+rust-version = "1.85"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
@@ -20,10 +22,11 @@ path = "src/lib.rs"
 # The byte strings of the seams `sender`, `link_tx` and `label`
 # (`SenderBytesFrameMax`, `LinkTxBytesFrameMax`, `LabelBytes4`, an Inline `SceBytes`)
 # and the texts of `label` (`LabelText8`, an Inline `SceString`), which their
-# generated units and the harness `formal seams` writes name by this crate's own
-# name. No allocator:
-# an Inline collection holds its bound in the value.
-sce-portable-bytes = { path = "../portable-bytes", default-features = false }
+# generated units and the harness `formal seams` writes name through the
+# runtime's `portable` re-export: a generated unit names no crate but the
+# runtime (docs/adr/0053, amendment of 2026-12-07). No allocator: an Inline
+# collection holds its bound in the value.
+sce-forge-runtime = { path = "../forge-runtime", default-features = false }
 
 [lints]
 workspace = true

@@ -11,7 +11,7 @@ use super::init_outcome;
 /// A byte string of at most 64 bytes, held in place: every `bytes[frame_max=64]` of the seam.
 /// It is named by the limit `frame_max`, not by its number, so code that names it compiles
 /// unchanged at every number a deployment gives the limit.
-pub type LinkTxBytesFrameMax = ::sce_portable_bytes::SceBytes<64, ::sce_portable_bytes::Inline>;
+pub type LinkTxBytesFrameMax = ::sce_forge_runtime::portable::SceBytes<64, ::sce_forge_runtime::portable::Inline>;
 
 /// The world below the seam `link_tx` (docs/adr/0170, D1 and D2): the calls an
 /// implementation makes, each a precondition it keeps and a postcondition it may

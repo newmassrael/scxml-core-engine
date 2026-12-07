@@ -16,7 +16,7 @@
    holds a value of an enum is the enum fixture's own type, which the oracle
    writes as the name a variant declares: the value is the variant of that name,
    and an expected value is built the same way and compared as the enum. #}
-{% macro field_value(fld, raw, fixture) %}{% if fld.enum_document is defined %}{{ enum_value(fld.enum_document, fld.variants, raw, fixture ~ "." ~ fld.name) }}{% elif fld.type == "string" %}::sce_portable_bytes::SceString::<{{ fld.max_size }}, SceStorage>::from_text({{ raw | rust_unmarshal("string") }}).expect("{{ fixture }}.{{ fld.name }}: the case text fits the schema's bound"){% else %}{{ raw | rust_unmarshal(fld.type) }}{% endif %}{% endmacro %}
+{% macro field_value(fld, raw, fixture) %}{% if fld.enum_document is defined %}{{ enum_value(fld.enum_document, fld.variants, raw, fixture ~ "." ~ fld.name) }}{% elif fld.type == "string" %}::sce_forge_runtime::portable::SceString::<{{ fld.max_size }}, SceStorage>::from_text({{ raw | rust_unmarshal("string") }}).expect("{{ fixture }}.{{ fld.name }}: the case text fits the schema's bound"){% else %}{{ raw | rust_unmarshal(fld.type) }}{% endif %}{% endmacro %}
 {# A value of the union `u` (docs/adr/0092), read from the oracle's JSON `raw`,
    which holds the wire's object: the tag under its key, beside the fields of
    its case (section 2). The value is the case the tag names, holding the
