@@ -1091,7 +1091,7 @@ where
 mod tests {
     use super::*;
     use crate::codec::NoKinds;
-    use crate::records::EntryRefused;
+    use crate::records::{Admitting, EntryRefused};
     use crate::view::{ListView, ListWalk};
 
     /// An entry of one byte, and one more where its low bit is set; its high
@@ -2454,11 +2454,11 @@ mod tests {
     }
 
     /// Counts the refusals it is handed.
-    struct Tally {
+    struct RefusalTally {
         refusals: u32,
     }
 
-    impl<'f> ChainHook<'f, Entry> for Tally {
+    impl<'f> ChainHook<'f, Entry> for RefusalTally {
         fn entry(
             &mut self,
             _site: ChainSite,
@@ -2481,7 +2481,7 @@ mod tests {
     #[test]
     fn the_first_entry_refused_is_the_frames_and_the_only_one_a_hook_is_handed() {
         // Both entries offend; the scan stops at the first.
-        let mut hook = Tally { refusals: 0 };
+        let mut hook = RefusalTally { refusals: 0 };
         assert_eq!(
             scan_by(&FRAME_RULED, &[0x1C, RESERVED | 0x08], &mut hook),
             (0, Err(CodecError::ChainEntryRefused), 0)
