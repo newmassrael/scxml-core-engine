@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0199, D7): a chain whose parts are placed
+     by identity.
+
+     The chain's entries are codec_chain_admit_entry's: a header of ext_id
+     (bits 0..3), M (bit 4) and Z (bit 7), then a value byte. It knows 0x3,
+     0x1 and 0x2, in that order, which is the order the codec's parts place
+     and write them; the sender forwards at most one entry more, the depth of 4
+     less the three places. The flag Z of the message's header says whether
+     the chain is there, which it is where the parts place an entry.
+
+     Wire shape:
+       byte 0  : header  (Z at bit 7)
+       byte 1..: extensions, Z set on every entry but the last, where header.Z
+       last    : trailer (uint8)
+
+     Read by tests/forge_chain_placed.rs. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_chain_placed">
+  <sce:import src="../../../../tests/forge/resources/codec_chain_admit_entry.scxml"
+              kind="codec" as="codec_chain_admit_entry"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="extensions" type="codec_chain_admit_entry" sce:byte="1"
+                   sce:present-if="header.Z"
+                   max-depth="4" terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M"
+                   place="by-identity">
+      <sce:known id="0x3" keep="ext_three"/>
+      <sce:known id="0x1" keep="ext_one"/>
+      <sce:known id="0x2" repeat="refuse" keep="ext_two"/>
+    </sce:tlv-chain>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

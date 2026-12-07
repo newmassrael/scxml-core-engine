@@ -432,6 +432,16 @@ fn main() {
         &options,
     );
 
+    // Step 7b''': a chain whose parts are placed by identity (docs/adr/0199,
+    // D7). Its entry is the catalog's `codec_chain_admit_entry` (Step 2);
+    // `forge_chain_placed.rs` writes its parts and reads the frame back.
+    generate_stripped_fixtures(
+        &["codec_chain_placed"],
+        &source_fixtures,
+        &out_dir,
+        &options,
+    );
+
     // Step 7c: a CBOR map whose entries hold a bounded list of records
     // (docs/adr/0085, Landing order step 3a). The codec and the event schema of its
     // record are `sce-build`'s fixtures, which no generated tree hashes. The codec
