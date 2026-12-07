@@ -500,9 +500,11 @@ pub(crate) fn stage_modules(
 /// the bound, before the tool runs.
 const BOUND_REFUSED: i32 = 125;
 
-/// What one process printed and how it ended.
+/// What one process printed and how it ended: its status, or the signal
+/// that ended it where one did.
 pub(crate) struct Ran {
     pub(crate) status: Option<i32>,
+    pub(crate) signal: Option<i32>,
     pub(crate) stdout: String,
     pub(crate) stderr: String,
     /// Whether the guard on its wall clock ended it ([`run_guarded`]).
@@ -568,6 +570,9 @@ pub(crate) fn run_guarded(
         }),
         status => Ok(Ran {
             status,
+            // The bounding shell runs the tool by `exec`, so the signal
+            // that ended the process is the tool's own.
+            signal: signals::of(output.status),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
             guarded,
@@ -856,6 +861,27 @@ mod tests {
             Err(FormalError::Declaration { problems, .. }) => assert_eq!(problems, found),
             other => panic!("a stale module is refused, got {other:?}"),
         }
+    }
+
+    /// Turns red if a bounded run a signal ends is not told by the signal
+    /// that ended it, or one that exits is given a signal.
+    #[cfg(unix)]
+    #[test]
+    fn a_bounded_run_a_signal_ends_names_the_signal() {
+        let shell = |script: &str| {
+            run_bounded(
+                "sh",
+                std::path::Path::new("/bin/sh"),
+                &["-c".to_string(), script.to_string()],
+                1024,
+                |_| {},
+            )
+            .expect("the shell runs")
+        };
+        let ended = shell("kill -9 $$");
+        assert_eq!((ended.status, ended.signal), (None, Some(9)));
+        let exited = shell("exit 3");
+        assert_eq!((exited.status, exited.signal), (Some(3), None));
     }
 
     /// A directory may hold the semantics (this repository's `docs/formal`

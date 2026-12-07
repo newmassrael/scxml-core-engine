@@ -79,7 +79,7 @@ use super::tla_lex;
 use super::tlaps_skeleton::{self, Skeleton};
 use super::tlc;
 use super::toolchain::{self, TlapsOutput, TlapsPin};
-use super::{run_guarded, stage_modules, FormalError, MemoryLimit, Ran, WorkDir};
+use super::{run_guarded, signals, stage_modules, FormalError, MemoryLimit, Ran, WorkDir};
 
 /// The version of this reading of tlapm's output, a part of every key: a
 /// reader that reads the same output otherwise is another key.
@@ -149,6 +149,11 @@ const OUT_OF_MEMORY: [&str; 5] = [
     "Cannot allocate memory",
     "std::bad_alloc",
 ];
+
+/// The most lines a reading keeps of what tlapm printed last outside the
+/// toolbox's messages, and the most characters it keeps of each.
+const TAIL_LINES: usize = 8;
+const TAIL_WIDTH: usize = 200;
 
 /// The processes a judge runs at once, as `--jobs` gives them: tlapm's of
 /// `formal theorems`, and Apalache's of a round of Houdini of `formal models`.
@@ -334,12 +339,13 @@ impl Obligation {
 
 /// What tlapm printed of one module: the run that reports what the module's
 /// proofs leave missing or omitted, and the run that proves, its standard
-/// error and output and its exit status.
+/// error and output, its exit status and the signal that ended it.
 #[derive(Debug, Clone, Copy)]
 pub struct Printed<'a> {
     pub summary: &'a str,
     pub messages: &'a str,
     pub status: Option<i32>,
+    pub signal: Option<i32>,
 }
 
 /// What the judge read of one module's runs.
@@ -357,7 +363,13 @@ pub struct Reading {
     /// Whether the run that reports the module's proofs read it.
     pub summarized: bool,
     pub status: Option<i32>,
+    /// The signal that ended the run that proves, where one did.
+    pub signal: Option<i32>,
+    /// Whether tlapm printed that it ran out of memory.
     pub out_of_memory: bool,
+    /// The last lines the run that proves printed outside the toolbox's
+    /// messages, at most `TAIL_LINES` of them, each clipped.
+    pub tail: Vec<String>,
     /// The seconds of the guard that ended a run of the module, where one
     /// ended it: nothing of the module is decided.
     pub guarded: Option<u64>,
@@ -500,11 +512,7 @@ impl Reading {
             // tlapm leaves with a status other than 0 where an obligation
             // failed; where a clock ended one, the status says nothing more.
             if self.status != Some(0) && !clocked {
-                let how = match self.status {
-                    Some(status) => format!("with status {status}"),
-                    None => "on a signal".to_string(),
-                };
-                found.push(format!("{module}: tlapm ended {how}"));
+                found.push(format!("{module}: tlapm ended {}", self.ending()));
             }
         }
         found.extend(self.gaps.iter().map(|gap| format!("{module}: {gap}")));
@@ -530,6 +538,42 @@ impl Reading {
             ));
         }
         found
+    }
+
+    /// How the run that proves ended when it did not end as one that
+    /// finished does: its status, or the signal that ended it by number and
+    /// name; whether it printed that it ran out of memory; and the last lines
+    /// it printed outside the toolbox's messages. No such ending is left
+    /// unexplained.
+    fn ending(&self) -> String {
+        let how = match (self.status, self.signal) {
+            (Some(status), _) => format!("with status {status}"),
+            (None, Some(signal)) => format!("on {}", signals::named(signal)),
+            (None, None) => "on a signal it was not told".to_string(),
+        };
+        let memory = if self.out_of_memory {
+            "it printed that it ran out of memory"
+        } else {
+            "it printed no word of running out of memory"
+        };
+        let tail = if self.tail.is_empty() {
+            "it printed nothing outside the toolbox's messages".to_string()
+        } else {
+            format!(
+                "the last lines it printed outside the toolbox's messages: {}",
+                self.tail.join(" | ")
+            )
+        };
+        format!("{how}; {memory}; {tail}")
+    }
+}
+
+/// A line of what tlapm printed as a reading keeps it: at most
+/// `TAIL_WIDTH` characters, and a mark where it was cut.
+fn clipped(line: &str) -> String {
+    match line.char_indices().nth(TAIL_WIDTH) {
+        Some((at, _)) => format!("{}...", &line[..at]),
+        None => line.to_string(),
     }
 }
 
@@ -575,6 +619,7 @@ const ABNORMAL: [&str; 3] = [
 fn read_toolbox(printed: &Printed<'_>) -> Reading {
     let mut reading = Reading {
         status: printed.status,
+        signal: printed.signal,
         ..Reading::default()
     };
     let mut summary_count: Option<u64> = None;
@@ -609,9 +654,16 @@ fn read_toolbox(printed: &Printed<'_>) -> Reading {
                     value.push_str(line);
                 }
             }
-            (None, _) => {
+            (None, field) => {
                 if ABNORMAL.iter().any(|marker| line.contains(marker)) {
                     reading.errors.push(line.trim().to_string());
+                }
+                let said = line.trim();
+                if field.is_none() && !said.is_empty() {
+                    reading.tail.push(clipped(said));
+                    if reading.tail.len() > TAIL_LINES {
+                        reading.tail.remove(0);
+                    }
                 }
             }
         }
@@ -875,6 +927,7 @@ impl Prover<'_> {
                 summary: &summary_text,
                 messages: &messages,
                 status: proved.status,
+                signal: proved.signal,
             },
         );
         measure(&mut reading, &measured);
@@ -1659,6 +1712,21 @@ mod tests {
                 summary,
                 messages,
                 status,
+                signal: None,
+            },
+        )
+    }
+
+    /// A reading of a proving run `signal` ended, whose summary is
+    /// `SUMMARY`.
+    fn read_ended(messages: &str, signal: i32) -> Reading {
+        read_output(
+            TlapsOutput::Toolbox,
+            &Printed {
+                summary: SUMMARY,
+                messages,
+                status: None,
+                signal: Some(signal),
             },
         )
     }
@@ -1733,7 +1801,9 @@ mod tests {
         assert_eq!(
             reading.failures("M", STEP),
             vec![
-                "M: tlapm ended with status 1".to_string(),
+                "M: tlapm ended with status 1; it printed no word of running out of memory; it \
+                 printed nothing outside the toolbox's messages"
+                    .to_string(),
                 "M, theorem StepAcquire, step <1>2 (line 6): failed (false)".to_string()
             ]
         );
@@ -2002,7 +2072,11 @@ mod tests {
         assert!(!reading.complete());
         assert_eq!(
             reading.failures("M", STEP),
-            vec!["M: tlapm ended with status 3".to_string()]
+            vec![
+                "M: tlapm ended with status 3; it printed no word of running out of memory; \
+                 it printed nothing outside the toolbox's messages"
+                    .to_string()
+            ]
         );
 
         let reading = read(SUMMARY, "", Some(0));
@@ -2046,6 +2120,62 @@ mod tests {
         );
         // OCaml's runtime aborts, so a signal (SIGABRT) ends the run.
         assert!(read(SUMMARY, &aborted, None).out_of_memory);
+    }
+
+    /// Turns red if a run a signal ended is not told by the signal's number
+    /// and the name it has, or its failure line loses whether tlapm printed
+    /// that it ran out of memory or the last lines it printed outside the
+    /// toolbox's messages, or keeps more of them, or longer, than a reading
+    /// keeps.
+    #[test]
+    fn a_run_a_signal_ended_says_which_and_what_it_printed_last() {
+        let said: String = (1..=TAIL_LINES + 2)
+            .map(|n| format!("[INFO]: line {n}\n"))
+            .collect();
+        let reading = read_ended(&format!("{said}{}", messages("proved")), 9);
+        assert_eq!(reading.signal, Some(9));
+        assert!(!reading.out_of_memory);
+        assert!(!reading.complete());
+        let kept: Vec<String> = (3..=TAIL_LINES + 2)
+            .map(|n| format!("[INFO]: line {n}"))
+            .collect();
+        assert_eq!(reading.tail, kept);
+        assert_eq!(
+            reading.failures("M", STEP),
+            [format!(
+                "M: tlapm ended on signal 9 (SIGKILL: it was ended from outside, as the \
+                 kernel's out-of-memory killer ends a process); it printed no word of running \
+                 out of memory; the last lines it printed outside the toolbox's messages: {}",
+                kept.join(" | ")
+            )]
+        );
+
+        let printed = format!(
+            "Fatal error: exception Out_of_memory\n{}",
+            messages("proved")
+        );
+        assert_eq!(
+            read_ended(&printed, 6).failures("M", STEP),
+            [
+                "M: tlapm ended on signal 6 (SIGABRT); it printed that it ran out of memory; \
+                 the last lines it printed outside the toolbox's messages: Fatal error: \
+                 exception Out_of_memory"
+            ]
+        );
+
+        let long = "x".repeat(TAIL_WIDTH + 10);
+        let reading = read_ended(&format!("{long}\n{}", messages("proved")), 77);
+        assert_eq!(reading.tail, [format!("{}...", "x".repeat(TAIL_WIDTH))]);
+        assert!(reading.failures("M", STEP)[0].starts_with(
+            "M: tlapm ended on signal 77; it printed no word of running out of memory; "
+        ));
+        assert_eq!(
+            read_ended(&messages("proved"), 77).failures("M", STEP),
+            [
+                "M: tlapm ended on signal 77; it printed no word of running out of memory; \
+                 it printed nothing outside the toolbox's messages"
+            ]
+        );
     }
 
     /// Turns red if --jobs or --memory takes what is not a count, a count of
