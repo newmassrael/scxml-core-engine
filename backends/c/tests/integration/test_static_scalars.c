@@ -179,6 +179,8 @@
 #include "static_composed_payload_sm.h"
 #include "static_composed_relay_sm.h"
 #include "static_counter_sm.h"
+#include "static_deployment_saved.h"
+#include "static_deployment_sm.h"
 #include "static_donedata_content_sm.h"
 #include "static_donedata_record_sm.h"
 #include "static_donedata_sm.h"
@@ -3530,6 +3532,84 @@ STATIC_SCENARIO_CORE_SAVED(static_union, union_states, union_variables, static_u
                            NULL, NULL, NULL, NULL, static_union_presence, static_union_save_and_restore,
                            static_union_saved)
 
+// static_deployment (docs/adr/0109, D12): a machine built from the values its deployment supplies,
+// a record and a list of texts, which the replay reads out of the scenario's `deployment`, the
+// configuration a host reads from a file, with the machine's own reader, and starts the machine
+// from. A saved state holds none of them, so the machine is restored from the same values. The
+// texts it holds are buffers of their bounds, which no reader of this file walks, so each variable
+// a step states is read out of the machine's saved state.
+static static_deployment_deployment_t deployment_values;
+
+// Saved with no delayed send to carry, so the wall clock it is saved and restored at is one moment.
+#define DEPLOYMENT_SAVED_AT_MS INT64_C(1700000000000)
+
+/* The values of no run before this one. */
+static void deployment_prepare(void) {
+    memset(&deployment_values, 0, sizeof(deployment_values));
+}
+
+static bool deployment_deploy(void *sm, const char *configuration) {
+    (void)sm;
+    char pointer[STATIC_DEPLOYMENT_DEPLOYMENT_POINTER_CAP];
+    pointer[0] = '\0';
+    uint32_t bound = 0u;
+    const char *refused =
+        static_deployment_deployment_read(configuration, &deployment_values, pointer, sizeof(pointer), &bound);
+    if (refused != NULL) {
+        (void)fprintf(stderr, "static_deployment: the deployment was refused at '%s': %s\n", pointer, refused);
+        return false;
+    }
+    return true;
+}
+
+static bool deployment_start(void *sm) {
+    return static_deployment_init((static_deployment_t *)sm, &deployment_values) == STATIC_DEPLOYMENT_START_OK;
+}
+
+static bool static_deployment_save_and_restore(void *sm) {
+    static char text[16384];
+    size_t len = 0u;
+    sce_saved_error_t err;
+    if (!static_deployment_save((const static_deployment_t *)sm, DEPLOYMENT_SAVED_AT_MS, text, sizeof(text), &len,
+                                &err)) {
+        (void)fprintf(stderr, "static_deployment: the machine was not saved: %s\n", err.message);
+        return false;
+    }
+    static_deployment_destroy((static_deployment_t *)sm);
+    if (!static_deployment_restore((static_deployment_t *)sm, text, len, DEPLOYMENT_SAVED_AT_MS, &deployment_values,
+                                   &err)) {
+        (void)fprintf(stderr, "static_deployment: the machine was not restored: %s\n%s\n", err.message, text);
+        return false;
+    }
+    return true;
+}
+
+// The machine's saved text, ended by its terminator, or NULL for one it could not save.
+static const char *static_deployment_saved(void *sm) {
+    static char text[16384];
+    size_t len = 0u;
+    sce_saved_error_t err;
+    if (!static_deployment_save((const static_deployment_t *)sm, DEPLOYMENT_SAVED_AT_MS, text, sizeof(text) - 1u, &len,
+                                &err)) {
+        (void)fprintf(stderr, "static_deployment: the machine was not saved: %s\n", err.message);
+        return NULL;
+    }
+    text[len] = '\0';
+    return text;
+}
+
+static const name_value_t deployment_states[] = {
+    {"serving", STATIC_DEPLOYMENT_STATE_SERVING},
+};
+/* Every variable a step states is read out of the saved state; the empty name matches no scenario's. */
+static const variable_t deployment_variables[] = {
+    {"", NULL},
+};
+STATIC_SCENARIO_CORE_DEPLOYED(static_deployment, deployment_states, deployment_variables, NULL, no_lists, no_records,
+                              NULL, NULL, NULL, NULL, deployment_prepare(), NULL, NULL, NULL, NULL, NULL, NULL,
+                              static_deployment_save_and_restore, static_deployment_saved, NULL, deployment_start,
+                              deployment_deploy)
+
 // todo_peer: replayed through the readers `todo_peer_scenario.h` declares, which
 // `test_static_large.c` replays it through at the bounds of a team.
 
@@ -4142,6 +4222,7 @@ int main(void) {
     bad |= static_record_list_fields_scenario("static_record_list_fields", 3);
     bad |= static_record_list_rows_scenario("static_record_list_rows", 9);
     bad |= static_union_scenario("static_union", 47);
+    bad |= static_deployment_scenario("static_deployment", 4);
     bad |= static_map_scenario("static_map", 14);
     bad |= static_map_full_scenario("static_map_full", 9);
     bad |= static_map_record_scenario("static_map_record", 10);

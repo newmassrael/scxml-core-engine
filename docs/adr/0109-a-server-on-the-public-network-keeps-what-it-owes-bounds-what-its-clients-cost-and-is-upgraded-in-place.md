@@ -684,8 +684,30 @@ not) on Rust and C++; a scenario that tags in one host and verifies in the other
 - **Not for secrets.** A deployment value is in the machine's memory and in reach of `<log>`; keys and credentials
   stay in the host, named by id.
 - **Lanes:** Rust and C++ (D0); every other backend refuses `sce:from="deployment"` by name.
-- **Tested by:** a machine reading a record and a list from deploy.yaml and from a file, on Rust and C++; each
-  refusal code; a file with a value of the wrong type refusing the start with the field named.
+- **Amended 2026-12-07: C11 reads a deployment value too.** A C11 client core is built from values its deployment
+  supplies (a board's port numbers, an enable flag), and the refusal left it no way to declare them. C11 reads them
+  through the one deployment model (`DeploymentValues`) the Rust and C++ readers are printed from, in the shape
+  C11 gives every reader: the header declares `<machine>_deployment_t`, a member per value in the type a variable
+  of its type is held in, and `<machine>_deployment_read(text, out, pointer, pointer_cap, bound)`, which reads the
+  configuration's object by the runtime's lift reader (`sce_payload_lift`, ADR 0087 section 2.3) and each member by
+  the reader function a delivery's field of its type is read by, and answers NULL or the refusal's sentence, whose
+  code `sce_payload_refusal_code` gives, with its strict RFC 6901 pointer written into the caller's `pointer`
+  (`<MACHINE>_DEPLOYMENT_POINTER_CAP` bytes) and its bound into `*bound`; a refused read leaves `out` as it was.
+  C has no allocator and no closure, so the caller holds the pointer's room and the readers of the parts are
+  functions of the machine, declared beside its statements before the reader that calls them. Every construction
+  (each `_init*`, `_restore`) takes a `const <machine>_deployment_t *` after the map seed and copies it into the
+  machine before any variable takes its initial value, so no C11 machine is built on a value no deployment gave;
+  a child is no such machine (it is refused at its `<invoke>`), and neither is a start of a script data model.
+  The host C11 lane replays a scenario's `deployment` through the machine's own reader (a driver's `deploy`, before
+  its start); the MCU scenario table, whose start takes no argument, refuses such a machine by the value it reads.
+  Scope: `sce-build/src/forge/static_lowering.rs` (`CTarget::reads_deployment_values`, `deployment_value`),
+  `sce-build/src/generator.rs` (`render_c11`), the C11 templates (`state_machine.h`, `state_machine.c`,
+  `initial_entry`, `compiled_machine.h`, `saved.h`, `saved.c`), `sce-build/src/forge/generator/c11_scenario_table.rs`,
+  the C11 scenario reader (`backends/c/tests/integration/static_scenario.h` and its harness), and
+  `sce-build/tests/a_machine_reads_the_values_its_deployment_supplies.rs`.
+- **Tested by:** a machine reading a record and a list from deploy.yaml and from a file, on Rust and C++, and on C11
+  since the amendment (the `static_deployment` scenario, restore included); each refusal code; a file with a value
+  of the wrong type refusing the start with the field named.
 
 ### D13. The key-value feature has a durable reference store, with its first results in the same transaction
 

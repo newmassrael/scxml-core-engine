@@ -49,6 +49,13 @@
 {% if ns_maps.holds %}{% set ns_maps.judges = true %}{% endif %}
 {% if ns_maps.judges or static_seeds_algorithms %}{% set ns_maps.any = true %}{% endif %}
 {% set map_seed_param = ', sce_map_seed_t map_seed' if ns_maps.any else '' %}
+{# docs/adr/0109, D12: a machine whose deployment supplies values is built from
+   them, so every construction of it takes the deployment its host read
+   (`_deployment_read`) as the argument after the seed. A child session is no
+   such machine (the checker refuses one at its `<invoke>`), and neither is a
+   start of a script data model. Kept in step with the same `set`s in
+   `state_machine.c.jinja2`, `saved.h.jinja2` and `saved.c.jinja2`. #}
+{% set deployment_param = ', const ' ~ csym_prefix ~ model.name ~ '_deployment_t *deployment' if deployment else '' %}
 {# SCE Protocol-Synthesis RFC §synth-5-O: SCE-MAP marker anchoring the
    generated C11 header. Module-level form is a comment, not the
    `#line` directive — `#line` in a header would propagate into
@@ -493,6 +500,41 @@ const sce_answer_schema_t *{{ csym_prefix }}{{ model.name }}_answer_schemas(void
    other enums and the bounded strings a record holds, none of which name the
    payload or the event. #}
 {{ static_type_defs }}
+
+{% endif %}
+{% if deployment %}
+/* docs/adr/0109, D12: the values the deployment supplies
+   (`<data sce:from="deployment">`): the configuration the deployment wrote under
+   the machine (`config:`, which the build checked and wrote as JSON) or in the
+   file it names (`config_file:`). The machine is built from them, reads them and
+   never writes them, and no saved state holds them, so a restored machine is
+   built from the deployment's current values: every construction of it takes
+   one, filled by `{{ csym_prefix }}{{ model.name }}_deployment_read`. */
+typedef struct {{ csym_prefix }}{{ model.name }}_deployment {
+{% for value in deployment["values"] %}
+    /* The configuration's `{{ value.id }}`. */
+    {{ value.ty }} {{ value.name }};
+{% endfor %}
+} {{ csym_prefix }}{{ model.name }}_deployment_t;
+
+/* The room, its terminator counted, of the longest strict RFC 6901 pointer to a
+   place the configuration declares: what the `pointer` a refusal of
+   `_deployment_read` names its place in needs. */
+#define {{ csym_prefix | upper }}{{ model.name | upper }}_DEPLOYMENT_POINTER_CAP {{ deployment.path_bound + 1 }}u
+
+/* docs/adr/0109, D12: read the deployment's values out of `text`, the JSON
+   object of the configuration, into `out`, each member by the reader a
+   delivery's field of its type is read by (docs/adr/0086, section 4); a member
+   the machine declares no value of is stepped over. Answers NULL when it filled
+   `out`. Otherwise it answers the sentence of the refusal of the first place
+   that is no value of its type, whose code `sce_payload_refusal_code` gives;
+   `pointer`, of `pointer_cap` bytes (`..._DEPLOYMENT_POINTER_CAP`), holds the
+   place's strict RFC 6901 pointer, and `*bound` the bound it broke where the
+   code names one (`sce_payload_code_has_bound`). `out` is then left as it
+   was: the machine is not built, and the refusal is what its host is told. */
+SCE_WARN_UNUSED
+const char *{{ csym_prefix }}{{ model.name }}_deployment_read(const char *text, {{ csym_prefix }}{{ model.name }}_deployment_t *out,
+                                                     char *pointer, size_t pointer_cap, uint32_t *bound);
 
 {% endif %}
 {% if static_scratch_defs %}
@@ -1224,6 +1266,14 @@ typedef struct {{ csym_prefix }}{{ model.name }}_policy {
        <datamodel> wraps is one such data object. #}
     {{ field.ty }} {{ field.name }};
 {% endfor %}
+{% if deployment %}
+{% for value in deployment["values"] %}
+    /* docs/adr/0109, D12: the `{{ value.id }}` value the deployment supplies,
+       which the construction copies in before any variable takes its initial
+       value and nothing writes after. */
+    {{ value.ty }} {{ value.name }};
+{% endfor %}
+{% endif %}
 } {{ csym_prefix }}{{ model.name }}_policy_t;
 
 /* ── State machine instance ───────────────────────────────────────── */
@@ -1793,7 +1843,7 @@ void {{ csym_prefix }}{{ model.name }}_external_enqueue(const {{ csym_prefix }}{
 SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_host_processors({{ csym_prefix }}{{ model.name }}_t *sm,
                                   const sce_host_processor_registry_t *host_processors{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
 {% if model.needs_event_scheduler %}
 
 /* W3C SCXML 6.2.2 + 6.2.5: both seams at once — the clock this machine
@@ -1811,7 +1861,7 @@ SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock_and_host_processors({{ csym_prefix }}{{ model.name }}_t *sm,
                                   sce_clock_t clock,
                                   const sce_host_processor_registry_t *host_processors{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
 {% endif %}
 
 /* Change what serves `processor_type` on a machine that is already
@@ -1923,13 +1973,13 @@ bool {{ csym_prefix }}{{ model.name }}_fail_link_dial({{ csym_prefix }}{{ model.
 SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_host_invokers({{ csym_prefix }}{{ model.name }}_t *sm,
                                   const sce_host_invoker_registry_t *host_invokers{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
 {% if model.needs_event_scheduler %}
 SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock_and_host_invokers({{ csym_prefix }}{{ model.name }}_t *sm,
                                   sce_clock_t clock,
                                   const sce_host_invoker_registry_t *host_invokers{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
 {% endif %}
 {% if model.host_processor_types %}
 
@@ -1940,14 +1990,14 @@ SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_host_surfaces({{ csym_prefix }}{{ model.name }}_t *sm,
                                   const sce_host_processor_registry_t *host_processors,
                                   const sce_host_invoker_registry_t *host_invokers{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
 {% if model.needs_event_scheduler %}
 SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock_and_host_surfaces({{ csym_prefix }}{{ model.name }}_t *sm,
                                   sce_clock_t clock,
                                   const sce_host_processor_registry_t *host_processors,
                                   const sce_host_invoker_registry_t *host_invokers{% if has_native_actions %},
-                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
 {% endif %}
 {% endif %}
 {% endif %}
@@ -2051,7 +2101,7 @@ bool {{ csym_prefix }}{{ model.name }}_{{ var.reader.c11 }}(const {{ csym_prefix
    this call; whatever `user_data` points at must. */
 SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_actions({{ csym_prefix }}{{ model.name }}_t *sm,
-                                                          const {{ native_actions_interface }} *actions{{ map_seed_param }});
+                                                          const {{ native_actions_interface }} *actions{{ map_seed_param }}{{ deployment_param }});
 {% if takes_simulated_host %}
 
 /* docs/adr/0038: `_init_with_actions` for a host that only simulates the
@@ -2069,7 +2119,7 @@ SCE_WARN_UNUSED
    production wiring and a recorder is not. */
 SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_simulated_actions({{ csym_prefix }}{{ model.name }}_t *sm,
-                                                                    const {{ native_actions_interface }} *actions{{ map_seed_param }});
+                                                                    const {{ native_actions_interface }} *actions{{ map_seed_param }}{{ deployment_param }});
 {% endif %}
 {% else %}
 /* Initialize SM to its initial state (W3C SCXML 3.3 + 3.6 compound descend).
@@ -2095,9 +2145,16 @@ SCE_WARN_UNUSED
    docs/adr/0108, D8: `map_seed` is what this machine's maps hash their keys
    under (see the note on it above the machine's types).
 {% endif %}
+{% if deployment %}
+
+   docs/adr/0109, D12: `deployment` holds the values the machine is built from,
+   which `_deployment_read` filled; every `_init*` and `_restore` takes it,
+   copies it in before any variable takes its initial value, and keeps no
+   pointer to it.
+{% endif %}
 */
 SCE_WARN_UNUSED
-{{ init_rc }} {{ csym_prefix }}{{ model.name }}_init({{ csym_prefix }}{{ model.name }}_t *sm{{ map_seed_param }});
+{{ init_rc }} {{ csym_prefix }}{{ model.name }}_init({{ csym_prefix }}{{ model.name }}_t *sm{{ map_seed_param }}{{ deployment_param }});
 
 /* §scxml-6.4 (docs/adr/0098): start this machine as the child of an invoke,
    when it does not address its parent (one that may is started through
@@ -2110,7 +2167,7 @@ SCE_WARN_UNUSED
    values are read during this call only. It answers as `_init` does. */
 SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_invoked({{ csym_prefix }}{{ model.name }}_t *sm, sce_clock_t clock,
-                                                       const sce_handed_values_t *handed{{ map_seed_param }});
+                                                       const sce_handed_values_t *handed{{ map_seed_param }}{{ deployment_param }});
 {% endif %}
 
 /* docs/adr/0096: why the last start of this machine could not establish its
@@ -2181,7 +2238,7 @@ sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_session_id({{ cs
                                        const char *basic_http_access_uri{% endif %}{% if model.host_processor_types %},
                                        const sce_host_processor_registry_t *host_processors{% endif %}{% if model.host_invoker_types %},
                                        const sce_host_invoker_registry_t *host_invokers{% endif %}{% if has_native_actions %},
-                                       const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+                                       const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
 {% if model.needs_script_engine %}
 
 /* W3C SCXML C.2.3: initialize with the deployment's inbound BasicHTTP
@@ -2193,7 +2250,7 @@ sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_session_id({{ cs
 SCE_WARN_UNUSED
 {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_basic_http({{ csym_prefix }}{{ model.name }}_t *sm,
                                                             const char *basic_http_access_uri{% if has_native_actions %},
-                                                            const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+                                                            const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
 {% endif %}
 {% if model.may_address_parent %}
 /* W3C SCXML 6.4: Initialize an invoked-child SM with parent-routing
@@ -2269,7 +2326,7 @@ void {{ csym_prefix }}{{ model.name }}_invoked_begin({{ csym_prefix }}{{ model.n
                                        const char *parent_session_id,
                                        sce_parent_dispatch_fn dispatch,
                                        const char *invoke_id,
-                                       sce_clock_t clock{{ map_seed_param }});
+                                       sce_clock_t clock{{ map_seed_param }}{{ deployment_param }});
 void {{ csym_prefix }}{{ model.name }}_invoked_enter({{ csym_prefix }}{{ model.name }}_t *sm);
 
 /* §scxml-6.4 (docs/adr/0098): the values a parent's `<param>`s and `namelist`
@@ -2404,7 +2461,7 @@ int64_t {{ csym_prefix }}{{ model.name }}_time_until_next_scheduled_ms(const {{ 
    installs; `sce_clock_manual(0)` hands time to the host, which then drives the
    machine with `_advance_time_us` or `_advance_time_ms` instead of `_tick`. */
 SCE_WARN_UNUSED
-{{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock({{ csym_prefix }}{{ model.name }}_t *sm, sce_clock_t clock{% if has_native_actions %}, const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+{{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_clock({{ csym_prefix }}{{ model.name }}_t *sm, sce_clock_t clock{% if has_native_actions %}, const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
 
 /* §scxml-6.2: Move this machine's clock forward by `us` microseconds and run
    whatever that made due.
@@ -3130,7 +3187,7 @@ SCE_WARN_UNUSED
     sce_clock_t clock{% endif %}{% if model.needs_script_engine %},
     const char *basic_http_access_uri{% endif %}{% if model.host_processor_types %},
     const sce_host_processor_registry_t *host_processors{% endif %}{% if has_native_actions %},
-    const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+    const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
 
 /* W3C SCXML 3.3: Compile-time policy queries (mirror C++ `*Policy::*`). */
 {{ csym_prefix }}{{ model.name }}_state_t {{ csym_prefix }}{{ model.name }}_initial_state(void);
@@ -3287,7 +3344,7 @@ uint64_t {{ csym_prefix }}{{ model.name }}_core_now_us(const {{ csym_prefix }}{{
    what a restore stands the machine in a saved configuration from. Anything but
    `SCE_START_REFUSAL_NONE` built nothing that a host may drive. */
 sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_core_construct({{ csym_prefix }}{{ model.name }}_t *sm{% if saved_restore_args %},
-                                                      const {{ csym_prefix }}{{ model.name }}_restore_args_t *args{% endif %}{{ map_seed_param }});
+                                                      const {{ csym_prefix }}{{ model.name }}_restore_args_t *args{% endif %}{{ map_seed_param }}{{ deployment_param }});
 
 /* Stand a constructed machine in `configuration`, a configuration already judged to be one of
    this document, entering nothing (W3C SCXML 3.2): what `_init_at` does after it constructs. */

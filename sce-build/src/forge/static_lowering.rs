@@ -3308,9 +3308,10 @@ pub trait StaticTarget {
     /// Whether the machine reads the values its deployment supplies
     /// (`<data sce:from="deployment">`, docs/adr/0109, D12): it is built from
     /// them, each read from the configuration's JSON by the reader of its type
-    /// ([`DeploymentValues`]). Rust and C++ do (the ADR's D0); a target that
-    /// does not is refused where the `<data>` is walked, by name, rather than
-    /// left to start on a value no deployment gave.
+    /// ([`DeploymentValues`]). Rust and C++ do (the ADR's D0), and C11 (its
+    /// amendment of 2026-12-07); a target that does not is refused where the
+    /// `<data>` is walked, by name, rather than left to start on a value no
+    /// deployment gave.
     fn reads_deployment_values(&self) -> bool {
         false
     }
@@ -11053,6 +11054,10 @@ struct DeploymentPart {
     value: DeploymentValue,
     depth: u32,
     pointer: u64,
+    /// The functions of the machine its reader names
+    /// ([`crate::forge::composed_lowering::ComposedSpelling::take_functions`]),
+    /// which the machine declares beside its statements.
+    functions: Vec<String>,
 }
 
 /// A value the deployment supplies (docs/adr/0109, D12) as the machine holds
@@ -11073,7 +11078,7 @@ fn deployment_value(
         |why: String| GenerateError::unsupported(format!("{what}: {why} (docs/adr/0109, D12)"));
     if !target.reads_deployment_values() {
         return Err(refused(format!(
-            "a value a deployment supplies has no {} lowering yet; Rust and C++ read one",
+            "a value a deployment supplies has no {} lowering yet; Rust, C++ and C11 read one",
             target.name()
         )));
     }
@@ -11113,22 +11118,18 @@ fn deployment_value(
         .map_err(|e| refused(format!("its type has no depth: {e}")))?;
     let (_, pointer) = crate::forge::value_type::longest_pointer(&ty, &scope)
         .map_err(|e| refused(format!("its type has no longest pointer: {e}")))?;
-    // A reader of a part that is a function of the machine would have to be
-    // declared beside the machine's statements, where no deployment reader
-    // stands: the targets that read a deployment value read every part in
-    // place.
-    if !spelling.take_functions().is_empty() {
-        return Err(refused(format!(
-            "{} reads a part of the value by a function of the machine, which the reader of \
-             a deployment does not declare",
-            target.name()
-        )));
-    }
+    // The types its parts are held in are declared with the machine's, where the
+    // struct the deployment is read into names them ...
     for def in spelling.take_declared() {
         if !declarations.type_defs.contains(&def) {
             declarations.type_defs.push(def);
         }
     }
+    // ... and a reader of a part that is a function of the machine (C11, which
+    // has no closure) beside the machine's statements, before the machine's
+    // reader of its configuration, which calls it; every other target reads
+    // each part in place and answers none.
+    let functions = spelling.take_functions();
     // The member's own token, `~` and `/` escaped (RFC 6901, section 3).
     let token = var.id.replace('~', "~0").replace('/', "~1");
     Ok(DeploymentPart {
@@ -11140,6 +11141,7 @@ fn deployment_value(
         },
         depth,
         pointer: 1 + token.len() as u64 + pointer,
+        functions,
     })
 }
 
@@ -12286,7 +12288,12 @@ pub fn lower(
             // A value the deployment supplies has no initial value of the
             // document's: the machine is built from it (docs/adr/0109, D12).
             if var.from_deployment {
-                deployment_values.push(deployment_value(var, model, &mut declarations)?);
+                let mut part = deployment_value(var, model, &mut declarations)?;
+                rewrites
+                    .composed_defs
+                    .borrow_mut()
+                    .extend(std::mem::take(&mut part.functions));
+                deployment_values.push(part);
                 continue;
             }
             // An input is no field of the machine: it is held in the turn's sample,
@@ -25608,6 +25615,12 @@ impl StaticTarget for CTarget {
     }
     fn lift_import(&self) -> Option<String> {
         Some("#include <sce/event_payload.h>".to_string())
+    }
+    // The machine is built from its `_deployment_t`, which the machine's reader
+    // reads out of the configuration's JSON by the runtime's lift reader and each
+    // value's reader of its type (docs/adr/0109, D12, as amended 2026-12-07).
+    fn reads_deployment_values(&self) -> bool {
+        true
     }
     // The value is computed into the slot the append would fill, which nothing
     // reads until the count moves past it, so a value that failed leaves the list

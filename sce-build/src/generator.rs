@@ -6359,11 +6359,13 @@ fn render_c11(
     // docs/adr/0168, step 8: a document of the class is printed as its own
     // transitions beside its tables, from the plan of its effects; any other
     // is printed over its tables alone.
+    // A value the deployment supplies is a variable the machine holds as much as
+    // one of its own (docs/adr/0109, D12), which the lean machine keeps none of.
     let compiled = c11_compiled_machine(
         model,
         &model_lowered,
         payload.active,
-        !static_lowering.fields.is_empty(),
+        !static_lowering.fields.is_empty() || static_lowering.deployment.is_some(),
     );
     model_lowered.into_artifact_coordinates();
     let model_val = minijinja::Value::from_serialize(&model_lowered);
@@ -6412,6 +6414,9 @@ fn render_c11(
         static_imports => &static_lowering.imports,
         static_adapter_defs => static_lowering.adapter_defs.join("\n\n"),
         static_saved_shape => &static_saved_shape,
+        // docs/adr/0109, D12: the values the deployment supplies, which every
+        // construction takes and the machine's reader of its configuration reads.
+        deployment => minijinja::Value::from_serialize(&static_lowering.deployment),
         // docs/adr/0108, D8: the machine keeps its seed for the algorithms it
         // calls that take their caller's, whether or not it holds a map.
         static_seeds_algorithms => static_lowering.seeds_algorithms,
@@ -6475,6 +6480,9 @@ fn render_c11(
         static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
         static_published => minijinja::Value::from_serialize(&static_published),
         static_type_defs => static_lowering.type_defs.join("\n\n"),
+        // docs/adr/0109, D12: the values the deployment supplies, declared in the
+        // struct every construction takes, and the reader of its configuration.
+        deployment => minijinja::Value::from_serialize(&static_lowering.deployment),
         // The units whose types the header names: of the storage the machine holds
         // for its calls of algorithms (docs/adr/0082), and of the records its maps
         // hold (docs/adr/0108, D6 item 4).

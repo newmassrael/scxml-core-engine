@@ -191,10 +191,13 @@ static bool find(const name_value_t *table, size_t count, const char *name, int 
 //
 // INPUT writes what the host holds for an input (docs/adr/0172), or is NULL for a machine
 // that declares none, and START starts a machine the replay starts once the host holds
-// what the scenario's top `inputs` gives it, or is NULL for one INIT started.
-#define STATIC_SCENARIO_CORE_SAMPLED(M, STATES, VARIABLES, TEXT, LISTS, RECORDS, DONE, REAL, REAL_LIST, RECORD_REAL,   \
-                                     INIT, ADVANCE, HOST_CALLS, SENT, CHILD_HOSTS, DELIVER, PRESENCE, RESTORE, SAVED,  \
-                                     INPUT, START)                                                                     \
+// what the scenario's top `inputs` gives it, or is NULL for one INIT started. DEPLOY reads
+// the scenario's `deployment` with the machine's own reader (docs/adr/0109, D12) and keeps
+// the values START and RESTORE build the machine from, or is NULL for a machine built from
+// none.
+#define STATIC_SCENARIO_CORE_DEPLOYED(M, STATES, VARIABLES, TEXT, LISTS, RECORDS, DONE, REAL, REAL_LIST, RECORD_REAL,  \
+                                      INIT, ADVANCE, HOST_CALLS, SENT, CHILD_HOSTS, DELIVER, PRESENCE, RESTORE, SAVED, \
+                                      INPUT, START, DEPLOY)                                                            \
     static bool M##_read_record_field(void *sm, const char *name, size_t index, const char *field, int64_t *out) {     \
         for (size_t i = 0; RECORDS[i].name != NULL; ++i) {                                                             \
             if (strcmp(RECORDS[i].name, name) == 0) {                                                                  \
@@ -300,7 +303,8 @@ static bool find(const name_value_t *table, size_t count, const char *name, int 
                                               RESTORE,                                                                 \
                                               SAVED,                                                                   \
                                               INPUT,                                                                   \
-                                              START};                                                                  \
+                                              START,                                                                   \
+                                              DEPLOY};                                                                 \
         char path[512];                                                                                                \
         (void)snprintf(path, sizeof(path), "%s/%s.json", SCE_STATIC_SCENARIO_DIR, scenario);                           \
         int replayed = 0;                                                                                              \
@@ -319,6 +323,14 @@ static bool find(const name_value_t *table, size_t count, const char *name, int 
         INIT;                                                                                                          \
         return M##_replay(&sm, SENT, scenario, min_steps);                                                             \
     }
+
+// A machine built from no deployment.
+#define STATIC_SCENARIO_CORE_SAMPLED(M, STATES, VARIABLES, TEXT, LISTS, RECORDS, DONE, REAL, REAL_LIST, RECORD_REAL,   \
+                                     INIT, ADVANCE, HOST_CALLS, SENT, CHILD_HOSTS, DELIVER, PRESENCE, RESTORE, SAVED,  \
+                                     INPUT, START)                                                                     \
+    STATIC_SCENARIO_CORE_DEPLOYED(M, STATES, VARIABLES, TEXT, LISTS, RECORDS, DONE, REAL, REAL_LIST, RECORD_REAL,      \
+                                  INIT, ADVANCE, HOST_CALLS, SENT, CHILD_HOSTS, DELIVER, PRESENCE, RESTORE, SAVED,     \
+                                  INPUT, START, NULL)
 
 // A machine whose host is given no input, started by INIT.
 #define STATIC_SCENARIO_CORE_SAVED(M, STATES, VARIABLES, TEXT, LISTS, RECORDS, DONE, REAL, REAL_LIST, RECORD_REAL,     \

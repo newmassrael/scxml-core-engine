@@ -16,10 +16,11 @@
   `deployment/deploy.yaml` writes it under the machine, which `sce-codegen generate`, given
   the deployment, checks and writes as `deployment/static_deployment.config.json`; `deployment/from_file.json`
   is a file a host would name with `config_file:`; the other files of `deployment/` are
-  configurations the machine's reader refuses. Rust and C++ build the machine from them
+  configurations the machine's reader refuses. Rust, C++ and C11 build the machine from them
   (backends/rust/tests/tests/a_machine_reads_its_deployments_values.rs,
-  tests/integration/AMachineReadsItsDeploymentsValuesTest.cpp); every other backend
-  refuses the `<data>` by name.
+  tests/integration/AMachineReadsItsDeploymentsValuesTest.cpp,
+  backends/c/tests/integration/test_static_scalars.c); every other backend refuses the
+  `<data>` by name.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="serving" datamodel="sce-static" name="static_deployment">

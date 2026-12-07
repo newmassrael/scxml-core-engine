@@ -6,8 +6,8 @@
 // value of a type the deployment gives the machine before it starts. The machine
 // reads it and never writes it, so every statement that would write it is refused on
 // its own code and on the row of the element; its declaration takes no initial value
-// of the document's; and Rust and C++ build the machine from it while every other
-// backend, and the Interpreter's lowering, refuses it by name. A configuration the
+// of the document's; and Rust, C++ and C11 build the machine from it while every
+// other backend, and the Interpreter's lowering, refuses it by name. A configuration the
 // deployment writes under the machine (docs/SCE_ACCEPTED_SUBSET.md §2.8.4) is checked
 // against the document when the machine is generated, each refusal on its own code, and
 // written beside the machine as the JSON its reader reads.
@@ -132,16 +132,16 @@ fn assert_refused_at(out: &str, code: &str, line: u32) {
 }
 
 /// A machine that reads what its deployment supplies, an initial value among the
-/// reads, keeps every rule and is lowered by Rust and C++.
+/// reads, keeps every rule and is lowered by Rust, C++ and C11.
 #[test]
-fn a_value_the_deployment_supplies_is_read_and_lowered_by_rust_and_cpp() {
+fn a_value_the_deployment_supplies_is_read_and_lowered_by_rust_cpp_and_c11() {
     let doc = statechart("sce-static", "", READS);
     let (ok, out) = check(&["check"], &doc);
     assert!(
         ok,
         "the judge takes a value the deployment supplies:\n{out}"
     );
-    for language in ["rust", "cpp"] {
+    for language in ["rust", "cpp", "c11"] {
         let (ok, out) = check(&["check", "-l", language], &doc);
         assert!(
             ok,
@@ -276,9 +276,10 @@ fn a_child_that_declares_a_deployment_value_is_refused_at_its_invoke() {
     assert!(out.contains("limit"), "the child's value is named:\n{out}");
 }
 
-/// Rust and C++ read a value the deployment supplies (docs/adr/0109, D0); every other
-/// backend, and the Interpreter's lowering, refuses it by name where the `<data>` is
-/// walked, rather than starting the machine on a value no deployment gave.
+/// Rust and C++ read a value the deployment supplies (docs/adr/0109, D0), and C11 (D12
+/// as amended 2026-12-07); every other backend, and the Interpreter's lowering, refuses
+/// it by name where the `<data>` is walked, rather than starting the machine on a value
+/// no deployment gave.
 #[test]
 fn every_other_backend_refuses_a_deployment_value_by_name() {
     // A number alone, which every backend lowers as a variable, so the refusal is
@@ -301,14 +302,10 @@ fn every_other_backend_refuses_a_deployment_value_by_name() {
         let name = language.canonical_name();
         let (ok, out) = check(&["check", "-l", name], doc);
         match language {
-            Language::Rust | Language::Cpp => {
+            Language::Rust | Language::Cpp | Language::C11 => {
                 assert!(ok, "{name} reads a deployment value:\n{out}");
             }
-            Language::Kotlin
-            | Language::Go
-            | Language::Python
-            | Language::C11
-            | Language::Swift => {
+            Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
                 assert!(!ok, "{name} reads no deployment value yet:\n{out}");
                 assert!(
                     out.contains("\"code\":\"generate/unsupported-feature\""),
@@ -327,6 +324,102 @@ fn every_other_backend_refuses_a_deployment_value_by_name() {
         out.contains("generate/unsupported-feature")
             && out.contains("a value a deployment supplies has no ecmascript lowering"),
         "the Interpreter refuses it by name:\n{out}"
+    );
+}
+
+/// A machine whose deployment supplies the number `limit`, which an initial value and
+/// a statement read.
+const LIMIT_DOC: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="probe">
+  <datamodel>
+    <data id="limit" sce:type="uint32" sce:from="deployment"/>
+    <data id="count" sce:type="uint32" expr="limit"/>
+  </datamodel>
+  <state id="s">
+    <transition event="go" type="internal">
+      <assign location="count" expr="count + limit"/>
+    </transition>
+  </state>
+</scxml>
+"#;
+
+/// What `generate -l c11` writes for `doc`: every `.h` and `.c` file, joined.
+fn generated_c11(doc: &str) -> String {
+    let dir = tempdir().expect("tempdir");
+    for (name, text) in siblings() {
+        std::fs::write(dir.path().join(name), text).expect("write sibling");
+    }
+    let path = dir.path().join("probe.scxml");
+    std::fs::write(&path, doc).expect("write probe");
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).expect("out dir");
+    let out = Command::new(sce_codegen_bin())
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .arg("--error-format=json")
+        .arg("generate")
+        .arg("-l")
+        .arg("c11")
+        .arg("-o")
+        .arg(&out_dir)
+        .arg(&path)
+        .output()
+        .expect("invoke sce-codegen");
+    let said =
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "c11 generates the machine:\n{said}");
+    let mut code = String::new();
+    for entry in std::fs::read_dir(&out_dir).expect("read the output") {
+        let path = entry.expect("an entry").path();
+        if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext == "h" || ext == "c")
+        {
+            code.push_str(&std::fs::read_to_string(&path).expect("read a generated file"));
+        }
+    }
+    code
+}
+
+/// C11 builds the machine from its deployment (docs/adr/0109, D12 as amended
+/// 2026-12-07): the header declares the struct of the values and the reader of the
+/// configuration, which reads the object by the lift's reader and each member by the
+/// reader of its type; every start takes the deployment, and the construction copies
+/// each value in before any variable takes its initial value.
+#[test]
+fn c11_builds_the_machine_from_its_deployment() {
+    let code = generated_c11(LIMIT_DOC);
+    for held in [
+        "probe_deployment_t;",
+        "_DEPLOYMENT_POINTER_CAP ",
+        "probe_deployment_read(const char *text, ",
+        "sce_payload_lift(text, ",
+        "sce_payload_field(&sce_fields, \"limit\", &sce_at);",
+        "sce_refusal = sce_payload_value_u32(sce_at, sce_into);",
+        "(void)sce_payload_pointer_of_path(pointer, pointer_cap, sce_path);",
+        "probe_init(",
+        "_deployment_t *deployment)",
+        "sm->policy.v_limit = deployment->v_limit;",
+    ] {
+        assert!(
+            code.contains(held),
+            "no `{held}` in the C11 machine:\n{code}"
+        );
+    }
+    // Between the copy and the end of the construction's initial values
+    // (`_issue_session_identity`), the variable takes its initial value.
+    let copied = code
+        .find("sm->policy.v_limit = deployment->v_limit;")
+        .expect("the value is copied in");
+    let after = &code[copied..];
+    let built = after
+        .find("_issue_session_identity(sm, session_id);")
+        .expect("the construction issues the session's identity after its variables");
+    assert!(
+        after[..built].contains("sm->policy.v_count = "),
+        "the value is copied in before the initial value that reads it:\n{code}"
     );
 }
 
