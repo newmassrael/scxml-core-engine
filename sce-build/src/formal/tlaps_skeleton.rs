@@ -694,7 +694,7 @@ impl<'d> Writer<'d> {
                             let count = self.count(arg, scope);
                             bound.insert(param.clone(), Local::Words(count));
                         }
-                        total = total.saturating_add(self.count(*defined, &bound));
+                        total = total.saturating_add(self.count(defined, &bound));
                         at = end;
                     }
                     Local::Operator { .. } => {
