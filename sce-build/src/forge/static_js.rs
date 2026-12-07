@@ -2897,16 +2897,17 @@ fn lowered_algorithms(
 
 /// An algorithm document, read to be lowered: its model, the directory the
 /// imports it makes are resolved from, and the label a refusal of the document
-/// itself is located in, the path it was read from.
-struct ReadAlgorithm {
-    parsed: ParsedForge,
-    dir: PathBuf,
-    label: String,
+/// itself is located in, the path it was read from. The model of a document
+/// reads an algorithm it calls the same way (`crate::formal`).
+pub(crate) struct ReadAlgorithm {
+    pub(crate) parsed: ParsedForge,
+    pub(crate) dir: PathBuf,
+    pub(crate) label: String,
 }
 
 /// The document `import` names, read from `base_dir`. `None` for one that
 /// cannot be read, which the caller words in its own name for the document.
-fn read_algorithm(base_dir: &Path, import: &ForgeImport) -> Option<ReadAlgorithm> {
+pub(crate) fn read_algorithm(base_dir: &Path, import: &ForgeImport) -> Option<ReadAlgorithm> {
     let crate::forge::import_source::Imported { source, parsed } =
         crate::forge::import_source::imported(base_dir, import).ok()?;
     let parsed = parsed?;

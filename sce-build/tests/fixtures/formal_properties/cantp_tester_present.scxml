@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: whether a frame of ISO 15765-2 is the single frame
+     of the request 3E 80 (a tester present that asks for no response), its
+     first three bytes 02 3E 80. A walk over the frame's bytes, which the
+     model writes as a fold of as many passes as the frame's bound. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="cantp_tester_present" version="1.0">
+  <sce:signature>
+    <sce:param name="frame" type="bytes[8]"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="seen" type="uint8" init="0"/>
+    <sce:var name="same" type="bool" init="true"/>
+    <sce:foreach item="b" in="frame">
+      <sce:if cond="seen === 0 &amp;&amp; b !== 2">
+        <sce:assign target="same" expr="false"/>
+      </sce:if>
+      <sce:if cond="seen === 1 &amp;&amp; b !== 62">
+        <sce:assign target="same" expr="false"/>
+      </sce:if>
+      <sce:if cond="seen === 2 &amp;&amp; b !== 128">
+        <sce:assign target="same" expr="false"/>
+      </sce:if>
+      <sce:if cond="seen &lt; 8">
+        <sce:assign target="seen" expr="seen + 1"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="same &amp;&amp; seen &gt;= 3"/>
+  </sce:body>
+</scxml>

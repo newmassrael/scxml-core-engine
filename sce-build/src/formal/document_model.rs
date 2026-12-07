@@ -37,6 +37,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::Path;
 
 use crate::document_tables::{DocumentTables, StateKind, TargetRef, TransitionOrigin};
 use crate::ecmascript::parser::parse_expression;
@@ -52,6 +53,7 @@ use crate::forge::types::{InferredType, OptionalElem};
 use crate::model::{Action, BlockRole, Invoke, SCXMLModel, Variable};
 use crate::parser::SCXMLParser;
 
+use super::algorithm_terms::{self, Callees};
 use super::document_flat;
 use super::static_terms::{
     self, At, Computation, Operation, Payload, Printed, Printer, Reading, Unheld, Untranslated,
@@ -691,6 +693,7 @@ pub(super) fn write_with_facts(
     })?;
     let mut writer = Writer::new(model, &tables, Role::Machine, DOCUMENT_PREFIX);
     writer.given = options.given;
+    writer.read_algorithms(document);
     let module = options.module.unwrap_or(&model.name);
     writer.module_name(module);
     for name in options.events {
@@ -968,7 +971,7 @@ impl HeldCase {
 /// The type of a record of `fields`, as Snowcat writes it, its fields in the
 /// order of their names: one record type has one spelling, whatever order a
 /// schema declares its fields in.
-fn record_type(fields: &[(String, Held)]) -> String {
+pub(super) fn record_type(fields: &[(String, Held)]) -> String {
     let mut typed: Vec<String> = fields
         .iter()
         .map(|(name, held)| format!("{name}: {}", held.snowcat()))
@@ -1784,6 +1787,10 @@ struct StaticData {
     /// field in the schema's order, or none where a field has no form the
     /// model holds or a name no record of TLA+ holds.
     payloads: BTreeMap<String, Option<Vec<(String, Held)>>>,
+    /// Each algorithm the document imports, by the alias it calls it by: the
+    /// operator its body is written as, or why it has none
+    /// ([`Writer::read_algorithms`]). None before they are read.
+    algorithms: Callees,
 }
 
 impl StaticData {
@@ -1828,6 +1835,7 @@ impl StaticData {
             unheld: BTreeSet::new(),
             states: model.states.keys().cloned().collect(),
             payloads,
+            algorithms: Callees::new(),
         })
     }
 
@@ -1972,7 +1980,7 @@ fn fitted(held: &Held, got: &Computed) -> Option<Computation> {
 
 /// [`fitted`] of `value`, of the kind `kind` where it has one and of the
 /// type `ty`.
-fn fitted_value(
+pub(super) fn fitted_value(
     held: &Held,
     value: &Computation,
     kind: Option<&Held>,
@@ -2370,6 +2378,10 @@ struct Writer<'m> {
     /// that is no value of the kind it is given for, or a set given for what
     /// the document does not hold.
     problems: Vec<String>,
+    /// The operator each algorithm the document imports is written as, each
+    /// after the ones it calls ([`Writer::read_algorithms`]): the first
+    /// definitions of the tables, which every condition and block may call.
+    algorithm_text: String,
 }
 
 impl<'m> Writer<'m> {
@@ -2403,6 +2415,7 @@ impl<'m> Writer<'m> {
             given: Given::default(),
             choices: Vec::new(),
             problems: Vec::new(),
+            algorithm_text: String::new(),
         }
     }
 
@@ -3271,7 +3284,8 @@ impl<'m> Writer<'m> {
             .collect();
         let typed = self.role == Role::Machine;
 
-        let mut text = String::new();
+        // The algorithms the conditions and blocks call come first.
+        let mut text = self.algorithm_text.clone();
         let mut derived = String::new();
         let define = |text: &mut String, name: &str, ty: &str, value: &str| {
             if typed {
@@ -4581,6 +4595,7 @@ impl<'m> Writer<'m> {
                         }),
                         states: &statics.states,
                         enums: &model.imported_enums,
+                        algorithms: &statics.algorithms,
                     };
                     static_terms::computation(&tree, &reading).map(|value| Computed {
                         ty: value.snowcat(&reading),
@@ -4624,6 +4639,29 @@ impl<'m> Writer<'m> {
                 conf: "conf",
             },
         )
+    }
+
+    /// The algorithms the document imports and calls, each written as the
+    /// operator its body computes ([`algorithm_terms::translate`]), their
+    /// documents read from the directory of `document`, the path the
+    /// document was read from, as its own imports were. A call of one whose
+    /// body has no translation is refused where it is written, by why.
+    fn read_algorithms(&mut self, document: &str) {
+        let model = self.model;
+        if model.imported_callees.is_empty() {
+            return;
+        }
+        let Some(statics) = self.statics.as_mut() else {
+            return;
+        };
+        let dir = Path::new(document)
+            .parent()
+            .unwrap_or_else(|| Path::new(""));
+        let translated = algorithm_terms::translate(model, dir, &self.prefix, &mut self.fresh);
+        statics.algorithms = translated.callees;
+        self.algorithm_text = translated.text;
+        self.values.past_tlc.extend(translated.past_tlc);
+        self.texts.extend(translated.texts);
     }
 
     /// A name no other definition of the module takes.
@@ -8487,10 +8525,7 @@ mod tests {
     /// `text` parsed as a file of the directory `dir` (of the test fixtures)
     /// would be, its imports read from there, and analysed.
     fn fixture_text(dir: &str, text: &str) -> SCXMLModel {
-        let path = format!(
-            "{}/tests/fixtures/{dir}/formal_model.scxml",
-            env!("CARGO_MANIFEST_DIR")
-        );
+        let path = fixture_path(dir);
         let mut model = SCXMLParser::new()
             .parse_file_text(text, &path)
             .expect("the document is valid as a file is");
@@ -9059,6 +9094,147 @@ mod tests {
             </transition>
         </state>
     </scxml>"#;
+
+    /// A document that calls three algorithms of the fixtures of the formal
+    /// properties: one in a condition over a byte string of no stated bound,
+    /// one that walks a byte string, and one, in a block, that builds a byte
+    /// string by appends and a loop of a stated max-iter.
+    const CALLS: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="a">
+        <sce:import kind="algorithm" src="cantp_pci_type.scxml" as="PciType"/>
+        <sce:import kind="algorithm" src="cantp_tester_present.scxml" as="TesterPresent"/>
+        <sce:import kind="algorithm" src="cantp_flow_control.scxml" as="FlowControl"/>
+        <datamodel>
+            <data id="frame" sce:type="bytes[8]" expr="''"/>
+            <data id="sent" sce:type="bytes[8]" expr="''"/>
+        </datamodel>
+        <state id="a">
+            <transition event="go" cond="PciType(frame) === 1 &amp;&amp; !TesterPresent(frame)" type="internal">
+                <assign location="sent" expr="FlowControl(0, 8)"/>
+            </transition>
+        </state>
+    </scxml>"#;
+
+    /// The path [`fixture_text`] reads a text of the directory `dir` as.
+    fn fixture_path(dir: &str) -> String {
+        format!(
+            "{}/tests/fixtures/{dir}/formal_model.scxml",
+            env!("CARGO_MANIFEST_DIR")
+        )
+    }
+
+    /// docs/adr/0156, D17: an algorithm a document calls is the operator its
+    /// body is, written once in the flat module before the tables, and a call
+    /// of it is the operator's answer of the arguments: a byte of a byte
+    /// string read as every lane reads it, a walk over a byte string a fold of
+    /// as many passes as its bound, an append held to the buffer's bound, and
+    /// a loop a fold of one pass more than its max-iter, the last failing
+    /// `loop-passes` (docs/adr/0169, D2). Turns red if a call is refused
+    /// (`static_terms::call`), an operator is written without its type, or a
+    /// fold loses its bound (`Body::folded`).
+    #[test]
+    fn an_algorithm_a_document_calls_is_the_operator_its_body_is() {
+        let written = write(
+            &fixture_text("formal_properties", CALLS),
+            &fixture_path("formal_properties"),
+            Options::default(),
+        )
+        .expect("a model");
+        for expected in [
+            "\\* @type: (Seq(Int)) => Ok(Int) | Fail(Str) | Beyond(UNIT);\n\
+             DocAlgorithm_cantp_pci_type(",
+            "\\* @type: (Seq(Int)) => Ok(Bool) | Fail(Str) | Beyond(UNIT);\n\
+             DocAlgorithm_cantp_tester_present(",
+            "\\* @type: (Int, Int) => Ok(Seq(Int)) | Fail(Str) | Beyond(UNIT);\n\
+             DocAlgorithm_cantp_flow_control(",
+            "ByteAt(",
+            ".vars.frame, 0)",
+            "Shr(\"uint8\", ValueOf(",
+            "EXCEPT !.vars.b = DocWalked",
+            ", 8, [at |-> Ok(",
+            "Appended(8, ",
+            "Fail(LoopPasses)",
+            ", 6, [at |-> Ok(",
+            "DocAlgorithm_cantp_pci_type(data.frame)",
+            "DocAlgorithm_cantp_tester_present(data.frame)",
+            "DocAlgorithm_cantp_flow_control(0, 8)",
+        ] {
+            assert!(
+                written.flat.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.flat
+            );
+        }
+        // Written once, in the flat module alone.
+        assert_eq!(
+            written
+                .flat
+                .matches("DocAlgorithm_cantp_flow_control(DocArg")
+                .count(),
+            1,
+            "{}",
+            written.flat
+        );
+        assert!(
+            !written.text.contains("DocAlgorithm_cantp_pci_type(Doc"),
+            "{}",
+            written.text
+        );
+        for word in ["RECURSIVE", "CHOOSE", "ApaFoldSeqLeft"] {
+            assert!(!written.flat.contains(word), "{word} in\n{}", written.flat);
+        }
+    }
+
+    /// docs/adr/0169, D2: a `<sce:while>` that states no max-iter has no bound
+    /// on its passes, so the algorithm it is in has no operator and a call of
+    /// it is refused where it is written, by why; an algorithm that cannot be
+    /// read is refused by its source. Turns red if a loop of no max-iter is
+    /// written as a fold of some bound of its own choosing
+    /// (`Body::statement`), or an algorithm that cannot be read is left out
+    /// of the refusal (`Translator::imported`).
+    #[test]
+    fn a_call_of_an_algorithm_whose_body_has_no_translation_is_refused_by_why() {
+        let unbounded = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                version="1.0" datamodel="sce-static" initial="a">
+            <sce:import kind="algorithm" src="algorithm_totp_counter.scxml" as="TotpCounter"/>
+            <datamodel>
+                <data id="step" sce:type="uint64" expr="1"/>
+                <data id="counter" sce:type="bytes[8]" expr="''"/>
+            </datamodel>
+            <state id="a">
+                <transition event="go" type="internal">
+                    <assign location="counter" expr="TotpCounter(step)"/>
+                </transition>
+            </state>
+        </scxml>"#;
+        let found = match write(
+            &static_fixture(unbounded),
+            &fixture_path("static_datamodel"),
+            Options::default(),
+        ) {
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+            other => panic!("expected the document refused, got {other:?}"),
+        };
+        assert!(
+            found.iter().any(|refusal| refusal.contains(
+                "a call of `TotpCounter`: the algorithm `totp_counter`: the <sce:while \
+                 cond=\"k < 8\"> states no max-iter, so no bound holds its passes \
+                 (docs/adr/0169, D2)"
+            )),
+            "{found:#?}"
+        );
+        // Read from a directory the fixtures are not in, none of them is found.
+        let unread = refused(
+            &fixture_text("formal_properties", CALLS),
+            Options::default(),
+        );
+        assert!(
+            unread.iter().any(|refusal| refusal.contains(
+                "a call of `PciType`: the algorithm `cantp_pci_type.scxml` cannot be read"
+            )),
+            "{unread:#?}"
+        );
+    }
 
     /// docs/adr/0156, D17: a value of an enum is its variant's name, compared
     /// by equality alone, and the enum's variants in their declared order are
