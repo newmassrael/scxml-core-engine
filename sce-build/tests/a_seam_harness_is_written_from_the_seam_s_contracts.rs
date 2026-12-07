@@ -277,6 +277,45 @@ fn the_unwinding_bound_is_one_past_the_largest_loop() {
     holds(&shorter, &["#[kani::unwind(65)]"]);
 }
 
+/// A fixed array of integers is compared whole by `raw_eq`, which Kani
+/// unrolls as a loop over its bytes, so the unwinding bound counts its bytes:
+/// the four `uint64` generations `link_lend`'s state holds are 32 bytes,
+/// unwound to 33, and a probe's three `uint16` are 6, unwound to 7. Turns red
+/// if `lengths` counts a fixed array by its elements again (`bytewise_width`
+/// in `forge::generator::seam_harness`), which leaves every harness that
+/// compares the array whole (the init's, and each frame that keeps it) short
+/// of its unwinding.
+#[test]
+fn the_unwinding_bound_counts_the_bytes_of_an_array_of_integers() {
+    let lend = harness(
+        &repo_root().join("stdlib/link/link_lend.scxml"),
+        &target(
+            "link_lend",
+            "LoopbackLinkLend",
+            BodyFields::Named(vec![
+                "busy".into(),
+                "first".into(),
+                "slots".into(),
+                "generations".into(),
+            ]),
+            0,
+        ),
+    )
+    .expect("link_lend has a harness");
+    holds(&lend, &["#[kani::unwind(33)]"]);
+    assert!(!lend.contains("#[kani::unwind(5)]"), "{lend}");
+    let (_dir, path) = probe(
+        "wide",
+        r#"  <sce:state>
+    <sce:field name="marks" type="list&lt;uint16&gt;[3..3]" initial="0,0,0"/>
+  </sce:state>
+  <sce:operation name="tick"/>"#,
+    );
+    let wide =
+        harness(&path, &target("wide", "Wide", BodyFields::Unit, 0)).expect("wide has a harness");
+    holds(&wide, &["#[kani::unwind(7)]"]);
+}
+
 #[test]
 fn a_seam_of_no_init_and_no_state_has_neither_harness_part() {
     let (_dir, path) = probe(

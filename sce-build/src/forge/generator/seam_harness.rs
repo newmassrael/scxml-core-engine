@@ -1047,15 +1047,31 @@ fn enum_alias_of(ty: &ValueType) -> Option<&str> {
 
 /// The bounds of the byte strings and the texts and the lengths of the fixed
 /// arrays a value of `ty` holds: each a loop of that length in what copies or
-/// compares it.
+/// compares it. A fixed array whose elements core compares as bytes (the
+/// fixed-width integers, `bool` and fixed arrays of them, `BytewiseEq`) is
+/// compared whole by `raw_eq`, which Kani unrolls as a loop over its bytes,
+/// so its length counts its bytes (the amendment in order step 5); one of
+/// other elements is compared element by element, a loop of its length.
 fn lengths(ty: &ValueType) -> Vec<u32> {
     match ty {
         TypeOf::Bytes { max } | TypeOf::Text { max } => vec![max.max],
         TypeOf::List { elem, max } => {
             let mut all = lengths(elem);
-            all.push(max.max);
+            all.push(max.max.saturating_mul(bytewise_width(elem).unwrap_or(1)));
             all
         }
         _ => Vec::new(),
+    }
+}
+
+/// The width in bytes of a value of `ty` core compares as bytes: a
+/// fixed-width integer, a `bool`, or a fixed array of them; `None` for a
+/// value it compares otherwise (an enumeration, a float, a byte string).
+fn bytewise_width(ty: &ValueType) -> Option<u32> {
+    match ty {
+        TypeOf::Scalar(SceType::Bool) => Some(1),
+        TypeOf::Scalar(scalar) => scalar.int_bit_width().map(|bits| bits / 8),
+        TypeOf::List { elem, max } => max.max.checked_mul(bytewise_width(elem)?),
+        _ => None,
     }
 }

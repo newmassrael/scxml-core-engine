@@ -20,7 +20,7 @@
   judge order step 7 left (section "Amended in order step 4").
 - Amended 2026-12-06: eight decisions a C11 body of a seam that holds a text needed, the harness's refusal of a text
   retired (section "Amended for a C11 body that holds a text").
-- Amended 2026-12-06: eleven decisions order step 5 needed, a record an operation answers and `sce:std/link/lend`
+- Amended 2026-12-06: twelve decisions order step 5 needed, a record an operation answers and `sce:std/link/lend`
   with its bodies in both lanes, which replace the hand-written lending operations (section "Amended in order step
   5").
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
@@ -1209,8 +1209,8 @@ Order step 5 writes `sce:std/link/lend` after ADR 0111 order steps 3 and 3a, wit
 the consumer's cases 1 to 4. Its decisions are taken here by the standing rule of the amendments before it, each with
 the source it rests on. Item 1 amends D1's result types; items 2 to 6 amend the bullet of `sce:std/link/lend` under
 "The first seams"; items 7 and 8 are the bindings that replace the hand-written lending operations, as D2's last
-bullet asks; item 9 is the bodies and their mutants; item 10 is the consumer's cases 1 to 4; item 11 is what stays
-outside. No decision of ADR 0111 changes: the driver still hands prefix and batch as one range and returns the slot
+bullet asks; item 9 is the bodies and their mutants; item 10 is the consumer's cases 1 to 4; item 11 amends item 7
+of the amendment of order step 3; item 12 is what stays outside. No decision of ADR 0111 changes: the driver still hands prefix and batch as one range and returns the slot
 when the send is reported done (its D3), and the slot is named by its `SlotIndex` (its D4, as ADR 0154 amended it).
 No diagnostic code is added: each refusal below is one D6 or the amendment of order step 2 already names.
 
@@ -1276,7 +1276,16 @@ No diagnostic code is added: each refusal below is one D6 or the amendment of or
     own, which the rule refuses. The decision: a library seam checks a precondition over a book by asking the world
     that keeps the book, never by a book of its own; the consumer's driver is judged against `sce:std/link/lend` once
     it takes ADR 0111 D3's form, and against a seam of this shape until then.
-11. **What stays outside.** The contract module of `link_lend` is not committed beside `LinkTx.tla`: a committed
+11. **The unwinding bound counts a fixed array of integers by its bytes.** Item 7 of the amendment of order step 3
+    counts a fixed array by its length, the loop that copies or compares it element by element. Core compares a fixed
+    array whose elements compare as bytes (the fixed-width integers, `bool` and fixed arrays of them, `BytewiseEq`)
+    whole, by the intrinsic `raw_eq`, which Kani unrolls as a loop over its bytes: the four `uint64` generations of
+    `link_lend`'s state are a loop of 32, and a bound of 5 left every harness that compares the array whole (the
+    init's `abs(c) = initial`, and the frame of each operation that does not name it) short of its unwinding, and
+    each cover after the comparison unreached. So such an array counts its bytes, its length times its elements'
+    width, and an array of other elements (an enumeration's, a byte string's) its length as before. The C11 harness
+    compares a fixed array element by element, `.items[i]` of each index written out, so its bound is unchanged.
+12. **What stays outside.** The contract module of `link_lend` is not committed beside `LinkTx.tla`: a committed
     module records the count of states TLC must confirm (item 13 of the amendment of order step 2), and that count is
     measured by a run of the command and of TLC, which this step did not make. The lending operations shared with
     another context (the consumer's case 6) remain D5 clause 5's, a later record's.
