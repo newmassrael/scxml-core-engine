@@ -49,10 +49,12 @@ impl CloseCause {
 
 /// docs/adr/0108, D1: a value of this enum is a key of a map by the number its
 /// document declares for it.
-impl ::sce_portable_bytes::MapKey for CloseCause {
+impl ::sce_forge_runtime::portable::MapKey for CloseCause {
     const ATOMS: usize = 1;
     #[inline]
-    fn atom(&self, _at: usize) -> ::sce_portable_bytes::KeyAtom<'_> {
-        ::sce_portable_bytes::KeyAtom::Integer(::core::convert::From::from(self.to_underlying()))
+    fn atom(&self, _at: usize) -> ::sce_forge_runtime::portable::KeyAtom<'_> {
+        ::sce_forge_runtime::portable::KeyAtom::Integer(::core::convert::From::from(
+            self.to_underlying(),
+        ))
     }
 }

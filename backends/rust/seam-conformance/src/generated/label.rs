@@ -9,13 +9,16 @@
 // Do not edit — regenerate from the source SCXML file.
 
 /// A byte string of at most 4 bytes, held in place: every `bytes[4]` of the seam.
-pub type LabelBytes4 = ::sce_portable_bytes::SceBytes<4, ::sce_portable_bytes::Inline>;
+pub type LabelBytes4 =
+    ::sce_forge_runtime::portable::SceBytes<4, ::sce_forge_runtime::portable::Inline>;
 
 /// A UTF-8 text of at most 8 bytes, held in place: every `string[8]` of the seam.
-pub type LabelText8 = ::sce_portable_bytes::SceString<8, ::sce_portable_bytes::Inline>;
+pub type LabelText8 =
+    ::sce_forge_runtime::portable::SceString<8, ::sce_forge_runtime::portable::Inline>;
 
 /// A UTF-8 text of at most 16 bytes, held in place: every `string[16]` of the seam.
-pub type LabelText16 = ::sce_portable_bytes::SceString<16, ::sce_portable_bytes::Inline>;
+pub type LabelText16 =
+    ::sce_forge_runtime::portable::SceString<16, ::sce_forge_runtime::portable::Inline>;
 
 /// The world below the seam `label` (docs/adr/0170, D1 and D2): the calls an
 /// implementation makes, each a precondition it keeps and a postcondition it may

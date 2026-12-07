@@ -12,7 +12,7 @@
 // function, no instance state. `#![no_std]`-clean when no `bytes`
 // parameter (this fixture: no_std_clean = true).
 
-use sce_portable_bytes::BoundedList;
+use sce_forge_runtime::portable::BoundedList;
 
 use super::envelope_id;
 
@@ -24,7 +24,7 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0x6a36d2762ffe9f8e;
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]
-pub fn dedup_admit<SceStorage: ::sce_portable_bytes::ListStorage>(
+pub fn dedup_admit<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     window: &[envelope_id::EnvelopeIdPayload],
     id: envelope_id::EnvelopeIdPayload,
     capacity: u32,
