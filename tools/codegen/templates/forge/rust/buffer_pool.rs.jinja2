@@ -1216,7 +1216,7 @@ impl {{ pascal_name }}<Owned> {
 {% for t in seam %}
 {% if not t.from_holdable %}
     /// `{{ t.from_spec }} → {{ t.to_spec }}` — {{ t.trigger }}.
-    /// Spec §synth-5-E line {{ t.spec_line }}.
+    /// Spec §synth-5-E.
     ///
     /// Runtime-owned edge. `{{ t.from_spec }}` hands out no handle, so
     /// the slot is named by index — which is what the completion
@@ -1237,7 +1237,7 @@ impl {{ pascal_name }}<Owned> {
         };
 {% endif %}
 {% if t.cache_clean %}
-        // C5 cache-clean on this edge (spec §synth-5-E line {{ t.spec_line }}).
+        // C5 cache-clean on this edge (spec §synth-5-E).
         unsafe {
             sce_dcache_clean_by_addr(
                 slot.of(&self.store.0).0.as_ptr() as *const core::ffi::c_void,
@@ -1246,7 +1246,7 @@ impl {{ pascal_name }}<Owned> {
         }
 {% endif %}
 {% if t.cache_invalidate %}
-        // C5 cache-invalidate on this edge (spec §synth-5-E line {{ t.spec_line }}) —
+        // C5 cache-invalidate on this edge (spec §synth-5-E) —
         // evicts the stale lines the CPU holds for a region the DMA
         // has just rewritten.
         unsafe {
@@ -1272,7 +1272,7 @@ impl {{ pascal_name }}<Owned> {
 
 impl Slot<{{ t.from_pascal }}, ()> {
     /// `{{ t.from_spec }} → {{ t.to_spec }}` — {{ t.trigger }}.
-    /// Spec §synth-5-E line {{ t.spec_line }}.
+    /// Spec §synth-5-E.
     ///
     /// Runtime-owned edge. Consumes the handle, so the
     /// `{{ t.from_spec }}` view cannot outlive the transition.
@@ -1282,7 +1282,7 @@ impl Slot<{{ t.from_pascal }}, ()> {
     /// Calling it early publishes memory the peripheral still owns.
     pub unsafe fn {{ t.op_name }}(self, pool: &mut {{ pascal_name }}){% if t.to_holdable %} -> Slot<{{ t.to_pascal }}>{% endif %} {
 {% if t.cache_clean %}
-        // C5 cache-clean on this edge (spec §synth-5-E line {{ t.spec_line }}).
+        // C5 cache-clean on this edge (spec §synth-5-E).
         unsafe {
             sce_dcache_clean_by_addr(
                 self.no.of(&pool.store.0).0.as_ptr() as *const core::ffi::c_void,
@@ -1291,7 +1291,7 @@ impl Slot<{{ t.from_pascal }}, ()> {
         }
 {% endif %}
 {% if t.cache_invalidate %}
-        // C5 cache-invalidate on this edge (spec §synth-5-E line {{ t.spec_line }}).
+        // C5 cache-invalidate on this edge (spec §synth-5-E).
         unsafe {
             sce_dcache_invalidate_by_addr(
                 self.no.of_mut(&mut pool.store.0).0.as_mut_ptr() as *mut core::ffi::c_void,
@@ -1946,7 +1946,7 @@ impl<St: SlotStore> {{ pascal_name }}<St> {
 {% for t in seam %}
 {% if not t.from_holdable %}
     /// `{{ t.from_spec }} → {{ t.to_spec }}` — {{ t.trigger }}.
-    /// Spec §synth-5-E line {{ t.spec_line }}.
+    /// Spec §synth-5-E.
     ///
     /// Runtime-owned edge. `{{ t.from_spec }}` hands out no handle, so
     /// the slot is named by position — which is what the completion
@@ -1975,7 +1975,7 @@ impl<St: SlotStore> {{ pascal_name }}<St> {
             return {% if t.to_holdable %}None{% else %}false{% endif %};
         }
 {% if t.cache_clean %}
-        // C5 cache-clean on this edge (spec §synth-5-E line {{ t.spec_line }}).
+        // C5 cache-clean on this edge (spec §synth-5-E).
         unsafe {
             sce_dcache_clean_by_addr(
                 self.slot_ptr(slot) as *const core::ffi::c_void,
@@ -1984,7 +1984,7 @@ impl<St: SlotStore> {{ pascal_name }}<St> {
         }
 {% endif %}
 {% if t.cache_invalidate %}
-        // C5 cache-invalidate on this edge (spec §synth-5-E line {{ t.spec_line }}) —
+        // C5 cache-invalidate on this edge (spec §synth-5-E) —
         // evicts the stale lines the CPU holds for a region the DMA
         // has just rewritten.
         unsafe {
@@ -2012,7 +2012,7 @@ impl<St: SlotStore> {{ pascal_name }}<St> {
 
 impl Slot<{{ t.from_pascal }}, u64> {
     /// `{{ t.from_spec }} → {{ t.to_spec }}` — {{ t.trigger }}.
-    /// Spec §synth-5-E line {{ t.spec_line }}.
+    /// Spec §synth-5-E.
     ///
     /// Runtime-owned edge. Consumes the handle, so the
     /// `{{ t.from_spec }}` view cannot outlive the transition.
@@ -2022,7 +2022,7 @@ impl Slot<{{ t.from_pascal }}, u64> {
     /// Calling it early publishes memory the peripheral still owns.
     pub unsafe fn {{ t.op_name }}(self, pool: &{{ pascal_name }}<impl SlotStore>){% if t.to_holdable %} -> Slot<{{ t.to_pascal }}, u64>{% endif %} {
 {% if t.cache_clean %}
-        // C5 cache-clean on this edge (spec §synth-5-E line {{ t.spec_line }}).
+        // C5 cache-clean on this edge (spec §synth-5-E).
         unsafe {
             sce_dcache_clean_by_addr(
                 pool.slot_ptr(self.no) as *const core::ffi::c_void,
@@ -2031,7 +2031,7 @@ impl Slot<{{ t.from_pascal }}, u64> {
         }
 {% endif %}
 {% if t.cache_invalidate %}
-        // C5 cache-invalidate on this edge (spec §synth-5-E line {{ t.spec_line }}).
+        // C5 cache-invalidate on this edge (spec §synth-5-E).
         unsafe {
             sce_dcache_invalidate_by_addr(
                 pool.slot_ptr(self.no) as *mut core::ffi::c_void,
