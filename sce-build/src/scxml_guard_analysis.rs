@@ -552,10 +552,7 @@ fn consistent(facts: &[&GuardFact]) -> bool {
     }
     // A value read as false converts to 0 or to NaN, and NaN satisfies no
     // relation: a falsy term under a bound that excludes 0 is none.
-    if truthy == Some(false) && (lower.is_some() || upper.is_some()) && !admits(0.0) {
-        return false;
-    }
-    true
+    truthy != Some(false) || (lower.is_none() && upper.is_none()) || admits(0.0)
 }
 
 #[cfg(test)]

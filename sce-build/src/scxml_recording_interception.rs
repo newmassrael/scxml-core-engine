@@ -266,7 +266,7 @@ mod tests {
     /// Guards that can both hold, over the same expression, still intercept.
     #[test]
     fn a_descendant_whose_guard_can_hold_with_the_recordings_is_flagged() {
-        let body = FRAMES.replace("PciType(_event.data) === 3", "PciType(_event.data) < 3");
+        let body = FRAMES.replace("PciType(_event.data) === 3", "PciType(_event.data) &lt; 3");
         let f = found(&body);
         assert_eq!(f.len(), 1, "{f:?}");
         assert!(

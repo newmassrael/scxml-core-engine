@@ -7981,7 +7981,7 @@ fn check_reached_documents(
     units: &[crate::import_closure::Unit],
     features: &Option<Vec<String>>,
     flags: CheckFlags<'_>,
-    verdicts: &mut Vec<LanguageVerdict>,
+    verdicts: &mut [LanguageVerdict],
     error_format: ErrorFormat,
 ) {
     for unit in units.iter().skip(1) {
