@@ -12,10 +12,15 @@
   `link` is the instance's handle (sce:std/collection/slot_index.scxml), of
   the type link:<alias> of the link kind it is an instance of; `slot_length`
   and `frame_limit` are the instance's limits at run time, each at most the
-  pool's build bounds; `streamed` says the transport is a byte stream, so the
-  link writes its length prefix into the headroom in front of a frame; and
-  `reliable` says the transport delivers what it accepts, in order and without
-  loss, or reports the link lost. Both are the instance's, as the host found
+  pool's build bounds; `streamed` says the transport is a byte stream, which
+  carries no frame boundary of its own, so the link frames it in one of two
+  ways its document declares: by a length prefix, which the link writes into
+  the headroom in front of a frame and reads off the stream before it, or by
+  its framer codec (<sce:framer ref="C" length-field="F"/>), whose header's
+  field F states each frame's length, so the link writes nothing of its own
+  and reads the header, then the bytes it states; and `reliable` says the
+  transport delivers what it accepts, in order and without loss, or reports
+  the link lost. Both are the instance's, as the host found
   the transport it opened.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
