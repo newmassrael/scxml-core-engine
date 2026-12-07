@@ -374,7 +374,7 @@ fn length(run: &RunTrace) -> usize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Search {
     /// The trap is violated, by this run.
-    Found(RunTrace),
+    Found(Box<RunTrace>),
     /// The trap holds: no path within the exploration meets the goal.
     Holds,
     /// The search did not answer, for this reason.
@@ -428,7 +428,7 @@ fn select(
                         length: length(&run),
                         meets: met,
                     });
-                    scenarios.insert(name.clone(), run);
+                    scenarios.insert(name.clone(), *run);
                     Outcome::Taken {
                         path: name,
                         shortest: true,
@@ -531,7 +531,7 @@ pub fn choose(
                     &written.rows,
                     &written.machine.tables,
                 ) {
-                    Ok(run) => Search::Found(run),
+                    Ok(run) => Search::Found(Box::new(run)),
                     Err(why) => Search::Unanswered(format!(
                         "the run TLC gave of its trap is not read as a scenario every lane \
                          replays: {why}"
@@ -798,8 +798,8 @@ mod tests {
             bounds: vec!["the most events from outside (1)".to_string()],
         };
         let (chosen, _, _) = chosen_with(&within, |operator| match operator {
-            "Row2Trap" => Search::Found(to_the_coin()),
-            "Row3Trap" => Search::Found(to_the_second_coin()),
+            "Row2Trap" => Search::Found(Box::new(to_the_coin())),
+            "Row3Trap" => Search::Found(Box::new(to_the_second_coin())),
             _ => Search::Holds,
         });
         chosen.expect("the turnstile has paths")
@@ -859,8 +859,8 @@ mod tests {
             bounds: vec!["the most events from outside (1)".to_string()],
         };
         let (chosen, searched, lines) = chosen_with(&within, |operator| match operator {
-            "Row2Trap" => Search::Found(to_the_coin()),
-            "Row3Trap" => Search::Found(to_the_second_coin()),
+            "Row2Trap" => Search::Found(Box::new(to_the_coin())),
+            "Row3Trap" => Search::Found(Box::new(to_the_second_coin())),
             "Row5Trap" => Search::Holds,
             other => panic!("{other} is met by a path chosen before it, and is not searched"),
         });
@@ -930,8 +930,8 @@ mod tests {
         let (chosen, _, _) =
             chosen_with(&Verdict::HoldsOfTheWholeSpace, |operator| match operator {
                 "Row2Trap" => Search::Unanswered("TLC answered 75".to_string()),
-                "Row3Trap" => Search::Found(to_the_second_coin()),
-                "Row5Trap" => Search::Found(to_the_relock()),
+                "Row3Trap" => Search::Found(Box::new(to_the_second_coin())),
+                "Row5Trap" => Search::Found(Box::new(to_the_relock())),
                 other => panic!("{other} is met by a path chosen before it, and is not searched"),
             });
         match chosen {
@@ -944,7 +944,7 @@ mod tests {
             why: "TLC answered 75".to_string(),
         };
         let (chosen, _, _) = chosen_with(&unread, |operator| match operator {
-            "Row2Trap" => Search::Found(to_the_coin()),
+            "Row2Trap" => Search::Found(Box::new(to_the_coin())),
             _ => Search::Holds,
         });
         assert!(
@@ -952,7 +952,7 @@ mod tests {
             "{chosen:?}"
         );
         let (chosen, _, _) = chosen_with(&Verdict::HoldsOfTheWholeSpace, |_| {
-            Search::Found(to_the_coin())
+            Search::Found(Box::new(to_the_coin()))
         });
         assert!(
             matches!(chosen, Err(FormalError::Verdict { ref failures, .. })
