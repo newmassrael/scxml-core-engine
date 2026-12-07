@@ -300,6 +300,48 @@ fn corpus() -> Vec<(&'static str, String)> {
             format!(r#"{{"version": 3, "lane": "model", "steps": [{START}], "cycle": -1}}"#),
         ),
         (
+            "run_a_scenario_with_what_its_environment_gives",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "deployed": {{"limit": 4, "frame": [2, 62]}}, "sampled": [{{"after": 0, "inputs": {{"ready": false}}}}, {{"after": 1, "inputs": {{"ready": true}}}}]}}"#
+            ),
+        ),
+        (
+            "a_deployed_value_of_an_empty_name",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "deployed": {{"": 4}}}}"#
+            ),
+        ),
+        (
+            "deployed_values_that_are_no_object",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "deployed": [4]}}"#
+            ),
+        ),
+        (
+            "a_sampled_set_without_its_inputs",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "sampled": [{{"after": 0}}]}}"#
+            ),
+        ),
+        (
+            "a_sampled_set_of_a_negative_place",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "sampled": [{{"after": -1, "inputs": {{}}}}]}}"#
+            ),
+        ),
+        (
+            "a_sampled_set_with_an_unknown_field",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "sampled": [{{"after": 0, "inputs": {{}}, "at": 1}}]}}"#
+            ),
+        ),
+        (
+            "a_sampled_input_of_an_empty_name",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "sampled": [{{"after": 0, "inputs": {{"": true}}}}]}}"#
+            ),
+        ),
+        (
             "run_with_the_steps_of_its_door",
             format!(
                 r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "take", "table": "peer", "handle": {{"slot": 0, "generation": 0}}, "scope": null}}, {{"after": 1, "op": "take-end", "table": "peer", "handle": {{"slot": 0, "generation": 18446744073709551615}}, "end": "delivery-ended", "how": "dropped", "scoped": 0}}, {{"after": 1, "op": "run-end"}}]}}"#

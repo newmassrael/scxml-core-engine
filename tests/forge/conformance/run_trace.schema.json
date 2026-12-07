@@ -59,6 +59,20 @@
         "$ref": "#/definitions/input"
       }
     },
+    "deployed": {
+      "description": "The values a scenario's deployment gives the machine's data (`sce:from=\"deployment\"`, docs/adr/0109, D12), read once as the session starts: each `<data>` by its id with its value in the saved form (`schemas/sce-saved-state.v4.schema.json`), which a lane replaying the scenario gives as its deployment does (docs/adr/0115, D15). Said only by a scenario of a machine that reads such a value; never by a lane's trace port.",
+      "type": "object",
+      "propertyNames": {
+        "minLength": 1
+      }
+    },
+    "sampled": {
+      "description": "The values a scenario's host holds for the machine's inputs (`sce:direction=\"in\"`, docs/adr/0172, D1), each set from the moment it says on, in the order of the steps; a turn reads the set held as it opens (D2, docs/adr/0115, D15). Said only by a scenario of a machine that has inputs; never by a lane's trace port. The reader also refuses a set held from after the last step or not after the set ahead of it.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/sampled"
+      }
+    },
     "cycle": {
       "description": "The place, from 0, of the step a cycle the run takes again and again starts at: the steps from there on and the inputs that came after the step before it, which a lane replays once. The reader also refuses a place past the last step.",
       "type": "integer",
@@ -66,6 +80,29 @@
     }
   },
   "definitions": {
+    "sampled": {
+      "description": "The values the host holds for the machine's inputs from a moment of a scenario on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "after",
+        "inputs"
+      ],
+      "properties": {
+        "after": {
+          "description": "How many of the run's steps were over when the host began to hold them: from 0, the start.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "inputs": {
+          "description": "Each input by its id, with its value in the saved form.",
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1
+          }
+        }
+      }
+    },
     "after": {
       "description": "How many of the run's steps were over when the step of the door was taken: from 0, since a host may take a handle before the interpreter starts.",
       "type": "integer",
