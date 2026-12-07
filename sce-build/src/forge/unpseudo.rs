@@ -1369,9 +1369,9 @@ fn parse_buffer_pool(head: &Line<'_>, body: &[&Line<'_>]) -> Result<BufferPoolMo
 /// `link <name> class <c> framer <f> backpressure <p>
 /// [accept-stage-copy-rate]` with pool and event lines under it, and the
 /// lines of a batching transmit side: `headroom <h>` (of the transmit
-/// pool), `stages <n>`, `tx-room <e>`, `tx-idle <e>` and `closed <e>`; and
-/// the lines of a machine's table of its instances, `instances <n>` and
-/// `opened <e>`; and `framing codec` for a link its framer's header frames.
+/// pool), `stages <n>`, `tx-room <e>` and `tx-idle <e>`; and the lines of a
+/// machine's table of its instances, `instances <n>`, `opened <e>` and
+/// `closed <e>`; and `framing codec` for a link its framer's header frames.
 fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseError> {
     let w: Vec<&str> = head.text.split_whitespace().collect();
     let mut m = LinkModel {
@@ -1461,7 +1461,9 @@ fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseErr
             Some("tx-idle") => {
                 m.tx.tx_idle = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?)
             }
-            Some("closed") => m.tx.closed = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?),
+            Some("closed") => {
+                m.instances.closed = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?)
+            }
             Some("instances") => {
                 m.instances.capacity = Some(link_count(lw.get(1).copied().unwrap_or(""), l.number)?)
             }

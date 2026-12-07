@@ -7310,6 +7310,13 @@
             "null"
           ]
         },
+        "closed": {
+          "description": "`<sce:closed event=\"E\"/>`: posted when the instance is closed by either side, with the record `sce:std/link/closed.scxml`, as its last event. An event of every instance, a dialed or an opened one, a batching one or not, so it is no part of the transmit side.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "opened": {
           "description": "`<sce:opened event=\"E\"/>`: posted for an instance the host opened on its own, with the record `sce:std/link/opened.scxml`, before any other event of the instance.",
           "type": [
@@ -7398,13 +7405,6 @@
     "LinkTransmit": {
       "description": "What a link declares of its batching transmit side (docs/adr/0111, D3 and D4): a machine builds its batches in slots of the link's transmit pool, one open batch per stage at a time, and the driver takes what it armed in strict priority of the stage.",
       "properties": {
-        "closed": {
-          "description": "`<sce:closed event=\"E\"/>`: posted when the instance is closed by either side, with the record `sce:std/link/closed.scxml`, as its last event.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "headroom": {
           "description": "`<sce:tx-pool headroom=\"H\">`: the bytes a lent slot keeps in front of its frame, into which the driver writes the link's prefix (a stream's length) when it takes the slot. 0 for a datagram link.",
           "format": "uint32",

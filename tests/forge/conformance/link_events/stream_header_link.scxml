@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A server link for the stream_header protocol (items 13 and 14).
+  The server listens on two TCP ports. Both ports carry this same row table, but the machine
+  accepts a different version byte per port, and that per-port value is deployment data.
+  The machine therefore has to know which listener accepted each instance (item 14).
+  Checked on its own, this document is refused for declaring <sce:closed> with no <sce:stages> (item 13).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="stream_header_link" version="1.0">
+  <sce:import as="stream_header_frame" src="stream_header_frame.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="stream_header_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="4"/>
+  <sce:opened event="peer.opened"/>
+  <sce:closed event="peer.closed"/>
+  <sce:events>
+    <sce:inbound event="peer.keepalive" when="decoded.payload_type === 1"/>
+    <sce:inbound event="peer.message" when="decoded.payload_type !== 1"/>
+  </sce:events>
+</scxml>

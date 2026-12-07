@@ -316,7 +316,7 @@ pub fn read_kinds(
             link: link.name.clone(),
             capacity,
             opened: link.instances.opened.clone(),
-            closed: link.tx.closed.clone(),
+            closed: link.instances.closed.clone(),
             rows: Vec::new(),
             line: import.line,
         };

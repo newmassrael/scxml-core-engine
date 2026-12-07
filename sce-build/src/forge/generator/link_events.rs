@@ -495,7 +495,7 @@ pub(super) fn resolve(
                 headroom: m.tx.headroom,
                 room: posted(m.tx.tx_room.as_deref())?,
                 idle: posted(m.tx.tx_idle.as_deref())?,
-                closed: posted(m.tx.closed.as_deref())?,
+                closed: posted(m.instances.closed.as_deref())?,
             })
         }
         None => None,
@@ -563,7 +563,6 @@ fn transmit_side_is_whole(m: &LinkModel) -> Result<(), ForgeError> {
         ("<sce:tx-pool headroom>", m.tx.headroom != 0),
         ("<sce:tx-room>", m.tx.tx_room.is_some()),
         ("<sce:tx-idle>", m.tx.tx_idle.is_some()),
-        ("<sce:closed>", m.tx.closed.is_some()),
     ];
     match unbatched.iter().find(|(_, declared)| *declared) {
         Some((element, _)) => Err(refused(

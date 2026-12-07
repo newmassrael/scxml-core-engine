@@ -16280,8 +16280,9 @@ fn parse_link_inbound(
 
 /// What a link declares of the table a machine keeps of its instances
 /// (docs/adr/0111, D1): `<sce:instances capacity>`, the table's bound, a
-/// positive `u32`, and `<sce:opened event>`, the event the host's own open of
-/// an instance posts. Whether a machine that imports the link has the bound it
+/// positive `u32`, `<sce:opened event>`, the event the host's own open of
+/// an instance posts, and `<sce:closed event>`, the event its close posts,
+/// whoever closes it and whether it batches or not. Whether a machine that imports the link has the bound it
 /// needs is judged where the machine reads its imports.
 fn parse_link_instances(
     root: &roxmltree::Node,
@@ -16318,7 +16319,15 @@ fn parse_link_instances(
         Some(node) => Some(require_attr(&node, "event", "<sce:opened>", doc_name)?),
         None => None,
     };
-    Ok(LinkInstances { capacity, opened })
+    let closed = match find_sce_child(root, "closed") {
+        Some(node) => Some(require_attr(&node, "event", "<sce:closed>", doc_name)?),
+        None => None,
+    };
+    Ok(LinkInstances {
+        capacity,
+        opened,
+        closed,
+    })
 }
 
 /// `headroom="H"` of `<sce:tx-pool>`, 0 where it is not written.
@@ -16345,8 +16354,9 @@ fn parse_tx_headroom(
 
 /// A link's batching transmit side (docs/adr/0111, D3 and D4): `<sce:stages
 /// count>`, the headroom of `<sce:tx-pool>` (read with its `ref`), and the
-/// events its instances post, `<sce:tx-room>`, `<sce:tx-idle>` and
-/// `<sce:closed>`. What they need of the rest of the document (a transmit
+/// events its instances post, `<sce:tx-room>` and `<sce:tx-idle>`. An
+/// instance's `<sce:closed>` is its table's (`parse_link_instances`), whether it
+/// batches or not. What they need of the rest of the document (a transmit
 /// pool, an outbound row) is judged where the link is generated, against its
 /// imports.
 fn parse_link_transmit(
@@ -16391,7 +16401,6 @@ fn parse_link_transmit(
         headroom,
         tx_room: event_of("tx-room", "<sce:tx-room>")?,
         tx_idle: event_of("tx-idle", "<sce:tx-idle>")?,
-        closed: event_of("closed", "<sce:closed>")?,
     })
 }
 
