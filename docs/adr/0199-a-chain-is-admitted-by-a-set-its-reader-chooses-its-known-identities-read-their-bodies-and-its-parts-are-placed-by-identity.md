@@ -135,6 +135,26 @@ chain by its place, as it sets it today by the entry's index. The sender gives e
 included; the type names the slot, and the writer writes what is in it. A read is unchanged: the view keeps each
 known entry in its `keep` field (ADR 0180 D6) and its list holds every entry.
 
+What the placed value is, so that every value of it has a frame (ADR 0065 §6 R2):
+
+- `forwarded` is a `Bounded` run of at most the chain's `max-depth` less its places, so the places and the
+  forwarded entries together are never past the chain's bound; the runtime's `placed_entries` checks that sum
+  when the build compiles it. A chain that knows more identities than its `max-depth` is refused.
+- A value that places no entry writes no chain. A chain gated by `sce:present-if` is there where its parts place
+  an entry, and its gate's flag is derived from that, so the parts hold the placed value itself and no flag of it.
+  A chain ended by an entry flag holds one entry at least wherever it is there, so a placed one is gated.
+- The placed value's `Default` places nothing and forwards nothing, and its `entries()` is the walk the
+  encode writes, which the form trait of the parts presents as the chain's entries.
+- No `keep` of a placed chain is `forwarded`, the member the forwarded entries are in.
+- A table writes a list of the parts by the run it is laid out as (ADR 0180, D5), and the places are no run: a
+  codec with a placed chain is written printed, and `rust_table` says so as the reason no table states it.
+- A placed chain is a member of the parts of its own: a gate group that holds it, or a law its entries say an
+  input by, is refused by name.
+
+Each is refused at validation as D9 says: `place` without the admission, or a `<sce:known>` without its
+`keep`, is `codec/chain-admission-incomplete`; an ungated chain ended by an entry flag, or more identities than
+the depth, is `validation/attribute-rule-violated` on `place`.
+
 **D8. Rust prints all of it; every other backend refuses it by name.** As ADR 0173 decision 5 is printed: only a
 backend that shows a chain's entries to a hook reads as a participant. Every other backend refuses a codec that
 states an admission set, a reserved value, a body, a feature or a placed chain with `generate/unsupported-feature`,
@@ -191,5 +211,7 @@ reserved value is `codec/chain-known-id-outside-identity`, its reason written ou
 - **The body read by the entry codec's own arm.** An arm is chosen by the entry's encoding, not by its identity: a
   timestamp and a source info are both length-prefixed bytes. Refused.
 - **A `ChainSiteId`.** D6.
+- **The forwarded entries in a list of unbounded length, the sum checked when the parts are written.** The write
+  would refuse a value, and the encode of a codec whose every value has a frame refuses none. Refused.
 - **Placing every chain that states its admission by identity.** It would change the parts of every such codec,
   whose senders write lists today. Opt-in by `place`. Refused as a default.
