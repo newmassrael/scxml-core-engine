@@ -52,6 +52,11 @@ unset _sce_mesh_rev
 # mapping and once without would be rebuilt by each.
 source "$SCE_REPO_ROOT/scripts/lib/reproducible_paths.sh"
 
+# Every rustc warning an error in every Rust build of a gate, and so of every
+# hosted lane and bx unit: the policy is the checks', not the crates', which
+# deny none themselves (scripts/lib/rust_warnings.sh says why).
+source "$SCE_REPO_ROOT/scripts/lib/rust_warnings.sh"
+
 # The tag that marks a directory as a cache (`sce_gate_build_cache` below).
 source "$SCE_REPO_ROOT/scripts/lib/cachedir_tag.sh"
 

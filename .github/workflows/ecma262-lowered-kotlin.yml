@@ -113,6 +113,8 @@ jobs:
         # This step builds the debug profile alone, so a release binary
         # another build left in `target` is not a product of this commit.
         source scripts/lib/sce_codegen.sh
+        # With every rustc warning denied, as the gate below builds it.
+        source scripts/lib/rust_warnings.sh
         sce_codegen_drop_stale_release
         cargo build --bin sce-codegen --features cli -p sce-build
 

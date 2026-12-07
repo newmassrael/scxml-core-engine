@@ -2203,8 +2203,10 @@ RUNNER_INPUTS = (
     "scripts/lib/wasm_rust.sh",
     "scripts/lib/swift_pin.sh",
     # What the gate library sources for every gate: the mapping that keeps
-    # Cargo's home out of what a Rust build writes.
+    # Cargo's home out of what a Rust build writes, and the flag that makes
+    # every rustc warning an error.
     "scripts/lib/reproducible_paths.sh",
+    "scripts/lib/rust_warnings.sh",
     # What the runner and the gate library source for every gate: the tag that
     # marks a kept directory as a cache.
     "scripts/lib/cachedir_tag.sh",
@@ -2826,13 +2828,13 @@ INHERITS_WORKSPACE_LINTS = re.compile(
 def workspace_lint_failures(repo_root: Path) -> list[str]:
     """Every workspace member that does not inherit `[workspace.lints]`.
 
-    The root manifest's `[workspace.lints.rust]` denies every rustc warning,
-    and a member is held to it only by `[lints] workspace = true`. One without
-    the table builds on rustc's defaults: a warning in it fails nothing but a
-    clippy sweep that happens to compile that code, and cargo reports the
-    missing table only as a warning of its own. Ten members had none until
-    2026-11-14, among them every crate of the shared list and the Mesh crate,
-    whose `zenoh` and `conformance` features no clippy sweep compiles.
+    The root manifest's `[workspace.lints.rust]` holds the lint settings every
+    member builds with (the cfgs a build may set, among them), and a member is
+    held to them only by `[lints] workspace = true`; cargo reports a missing
+    table only as a warning of its own. Ten members had none until
+    2026-11-14, among them every crate of the shared list and the Mesh crate.
+    Whether a warning fails a build is not the table's to say
+    (`warnings_denial_failures`).
     """
     root_text = (repo_root / "Cargo.toml").read_text(encoding="utf-8")
     if not re.search(r"^\[workspace\.lints\.rust\]", root_text, re.M):
@@ -2848,12 +2850,70 @@ def workspace_lint_failures(repo_root: Path) -> list[str]:
         if not INHERITS_WORKSPACE_LINTS.search(manifest.read_text(encoding="utf-8")):
             failures.append(
                 f"{member}/Cargo.toml does not inherit the workspace lints: add "
-                f"`[lints]` with `workspace = true`, or a rustc warning in it fails "
-                f"no build")
+                f"`[lints]` with `workspace = true`, or it builds on rustc's own "
+                f"lint levels")
     # A lower bound, so a members list the parse stopped finding cannot pass.
     if len(members) < 20:
         failures.append(f"read {len(members)} workspace member(s) from the root "
                         f"Cargo.toml; a broken parse passes by reading none")
+    return failures
+
+
+# An inner attribute that denies or forbids lints, at the start of a line (a
+# doc comment quoting one is prose), and the lints it names.
+LINT_DENIAL_ATTRIBUTE = re.compile(r"^[ \t]*#!\[\s*(?:deny|forbid)\s*\(([^)]*)\)\s*\]", re.M)
+
+# A lints table's line that denies or forbids the whole `warnings` group,
+# as a level or as a table with a level.
+WARNINGS_DENIAL_LEVEL = re.compile(
+    r'^[ \t]*warnings[ \t]*=[ \t]*(?:"(?:deny|forbid)"|\{[^}\n]*\blevel[ \t]*=[ \t]*"(?:deny|forbid)")',
+    re.M)
+
+# Members whose own source may deny warnings: the probes are instruments no
+# dependent compiles, and the checks build some of them for
+# thumbv7em-none-eabihf, whose rustflags in .cargo/config.toml replace the
+# `-D warnings` scripts/lib/rust_warnings.sh gives every other build.
+WARNINGS_DENIAL_EXEMPT = ("backends/rust/probes/",)
+
+
+def denies_warnings_in_source(text: str) -> bool:
+    """Whether a crate root's `text` denies or forbids the `warnings` group."""
+    return any(re.search(r"(?<![\w:])warnings\b", lints)
+               for lints in LINT_DENIAL_ATTRIBUTE.findall(text))
+
+
+def warnings_denial_failures(repo_root: Path) -> list[str]:
+    """Where a crate a dependent compiles denies rustc warnings itself.
+
+    A crate's own lint levels reach every build of it: cargo caps the lints of
+    a registry or git dependency, not of a path one. On 2026-12-07 a crate
+    that took `backends/rust/scenarios` by path resolved libxml 0.3.28, which
+    deprecated a constructor `sce-build` called, and the workspace's
+    `warnings = "deny"` failed its build on a line it could not change. So
+    neither the workspace's lints nor a member's crate root deny the group;
+    the checks build with `-D warnings` (scripts/lib/rust_warnings.sh,
+    docs/adr/0053, the amendment of 2026-12-07).
+    """
+    failures: list[str] = []
+    root_text = (repo_root / "Cargo.toml").read_text(encoding="utf-8")
+    table = re.search(r"^\[workspace\.lints\.rust\][ \t]*\n(.*?)(?=^\[|\Z)",
+                      root_text, re.M | re.S)
+    if table and WARNINGS_DENIAL_LEVEL.search(table.group(1)):
+        failures.append("the root Cargo.toml's [workspace.lints.rust] denies "
+                        "`warnings`, which every member, and every build of one a "
+                        "dependent makes by path, inherits")
+    for member in workspace_members(repo_root):
+        if member.startswith(WARNINGS_DENIAL_EXEMPT):
+            continue
+        for root in ("src/lib.rs", "src/main.rs"):
+            path = repo_root / member / root
+            if path.is_file() and denies_warnings_in_source(
+                    path.read_text(encoding="utf-8")):
+                failures.append(
+                    f"{member}/{root} denies `warnings` in its source, so a "
+                    f"warning a new dependency or compiler raises fails a "
+                    f"dependent's build; the checks deny them "
+                    f"(scripts/lib/rust_warnings.sh)")
     return failures
 
 
@@ -7520,12 +7580,41 @@ def self_test(repo_root: Path) -> int:
     failures.extend(f"every-action-is-named-by-its-commit: {f}"
                     for f in unpinned_action_failures(repo_root))
 
-    # every-workspace-member-inherits-the-workspace-lints. The clippy gate's
-    # `-D warnings` reaches only what its sweep compiles; the workspace's own
-    # deny reaches every build of a member that inherits it.
+    # every-workspace-member-inherits-the-workspace-lints. The cfgs a build may
+    # set, and the other lint settings of the workspace, reach a member only
+    # through the table it inherits.
     cases += 1
     failures.extend(f"every-workspace-member-inherits-the-workspace-lints: {f}"
                     for f in workspace_lint_failures(repo_root))
+
+    # no-crate-a-dependent-compiles-denies-warnings. Warnings are errors in the
+    # checks' builds, never in a dependent's (scripts/lib/rust_warnings.sh).
+    cases += 1
+    fixture_roots = [
+        "#![deny(warnings)]",
+        "#![forbid(\n    unused,\n    warnings,\n)]",
+        "  #![deny(missing_docs, warnings)]",
+        "#![deny(clippy::panic)]",
+        "//! `#![deny(warnings)]` is refused",
+        "#![deny(unsafe_op_in_unsafe_fn)]",
+        "#![forbid(unsafe_code)]",
+    ]
+    caught = [i for i, text in enumerate(fixture_roots) if denies_warnings_in_source(text)]
+    if caught != [0, 1, 2]:
+        failures.append(
+            f"no-crate-a-dependent-compiles-denies-warnings: the fixture's roots 0-2 "
+            f"deny the warnings group and 3-6 do not; the reader caught {caught}")
+    fixture_levels = ['warnings = "deny"',
+                      'warnings = { level = "forbid", priority = -1 }',
+                      'warnings = "warn"',
+                      'unexpected_cfgs = { level = "deny" }']
+    caught = [i for i, line in enumerate(fixture_levels) if WARNINGS_DENIAL_LEVEL.search(line)]
+    if caught != [0, 1]:
+        failures.append(
+            f"no-crate-a-dependent-compiles-denies-warnings: the fixture's lines 0-1 "
+            f"deny the warnings group and 2-3 do not; the reader caught {caught}")
+    failures.extend(f"no-crate-a-dependent-compiles-denies-warnings: {f}"
+                    for f in warnings_denial_failures(repo_root))
 
     if failures:
         return print_self_test_failures(failures)

@@ -47988,7 +47988,7 @@ impl<'a> ListSpelling<'a> {
             }
             // A working buffer is the body's own: the destination's type, with its
             // bound reserved as the destination's is. `mut` only where the body
-            // appends to it, as a scalar local's (workspace `warnings = "deny"`).
+            // appends to it, as a scalar local's (`unused_mut` under `-D warnings`).
             (Language::Rust, BufferStorage::Working { appended }) => format!(
                 "{pad}let {}{local} = {}::with_capacity({cap});\n",
                 if appended { "mut " } else { "" },
@@ -48217,8 +48217,8 @@ fn lower_algorithm_body(
     let l = LangCtx::new(cfg.lang, cfg.imports);
     // Pre-pass: collect every local that an `<sce:assign target>` targets
     // anywhere in the body so the Var arm can choose `let` vs `let mut`
-    // on Rust without triggering `unused_mut` under workspace
-    // `warnings = "deny"`. Other backends are unaffected — Cpp/C11 emit
+    // on Rust without triggering `unused_mut` under `-D warnings`
+    // (the checks' builds, and a consumer's own). Other backends are unaffected — Cpp/C11 emit
     // bare `T name = expr;` (no mut/const keyword), Kotlin uses `var`
     // unconditionally (mutability discipline is the consumer's concern),
     // Go uses `var name T = expr` (mutability not statement-level), and
@@ -49876,8 +49876,8 @@ fn lower_algorithm_stmt(
                 };
             let local = l.local_id(name);
             // Rust: emit `let mut` only when the local is reassigned
-            // somewhere in the body (workspace `warnings = "deny"` makes
-            // an unused `mut` an error). The `<sce:assign>` pre-pass at
+            // somewhere in the body (`-D warnings` makes an unused `mut`
+            // an error). The `<sce:assign>` pre-pass at
             // the body root populates `assigned`; identifier-rooted
             // lvalues are checked against the *original* SCXML name (not
             // the snake-cased `local`) because `<sce:assign target>`

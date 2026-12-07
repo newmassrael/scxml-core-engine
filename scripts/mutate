@@ -216,6 +216,12 @@ source "$SCE_REPO_ROOT/scripts/lib/mutation_artifact_hash.sh"
 # side effects — which is what the duplicate's own comment was waiting for.
 # shellcheck source=scripts/lib/sce_build_jobs.sh
 source "$SCE_REPO_ROOT/scripts/lib/sce_build_jobs.sh"
+
+# A mutated tree is built with every rustc warning denied, as the gate that
+# runs this harness builds it, so a mutant is judged alike run by hand or by
+# `mutation-rounds` (the reasons are in the file sourced here).
+# shellcheck source=scripts/lib/rust_warnings.sh
+source "$SCE_REPO_ROOT/scripts/lib/rust_warnings.sh"
 # And the parser that reads a refused build for what refused it, which is the
 # half of an INCONCLUSIVE verdict this harness used to throw away.
 # shellcheck source=scripts/lib/mutation_build_refusal.sh
@@ -4438,7 +4444,7 @@ nothing was mutated, so nothing was tested"
         # The refusal is quoted because the verdict alone does not say what to
         # do next. "Does not compile" has at least three fixes in this corpus
         # — the case names a type the file does not import, or it deletes the
-        # last use of a binding under `warnings = "deny"`, or the site it edits
+        # last use of a binding under `-D warnings`, or the site it edits
         # has genuinely moved — and they are told apart by the compiler's first
         # line, which the harness is holding.
         local refusal reason

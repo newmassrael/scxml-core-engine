@@ -38,7 +38,8 @@
 # The three reasons, because two of them are properties of this workspace and
 # will catch the next case written here:
 #
-#   * `warnings = "deny"` is set workspace-wide (`Cargo.toml`). A mutation that
+#   * every rustc warning is denied in a mutated build (`-D warnings`,
+#     scripts/lib/rust_warnings.sh, which the harness sources). A mutation that
 #     removes the LAST use of a binding therefore does not warn, it fails —
 #     `if false {` left `reading` unused, and `= None` left `event` unused.
 #     Both are now spelled so the binding is still consumed and dropped, which

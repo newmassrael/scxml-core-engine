@@ -7,8 +7,8 @@
 # cargo doc with every rustdoc warning denied, over every library of the
 # workspace (mirror of doc-check.yml).
 #
-# The workspace `[lints]` deny broken intra-doc links, but that policy only
-# bites when something runs `cargo doc`. This gate used to document
+# A broken intra-doc link is a rustdoc warning, which `RUSTDOCFLAGS=-D warnings`
+# below makes an error, but only when something runs `cargo doc`. This gate used to document
 # sce-rust-runtime alone, and the libraries beside it rotted where nothing
 # read them: measured 2026-12-04, eight more libraries failed, sce-forge-runtime
 # with 93 errors. So the libraries are listed by `cargo metadata`, never by

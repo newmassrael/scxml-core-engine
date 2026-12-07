@@ -81,12 +81,14 @@ license = "AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SC
 repository = "https://github.com/newmassrael/scxml-core-engine"
 authors = ["newmassrael <newmassrael@gmail.com>"]
 
-# Workspace-wide rustc lint policy: any warning fails the build. Each
-# member crate opts in via `[lints] workspace = true`. Clippy categories
-# (style/complexity/pedantic) stay opt-in so generated-code crates do not
-# need blanket suppressions; rustc warnings are the strict guard.
+# Workspace-wide rustc lint settings, which each member inherits through
+# `[lints] workspace = true`. No level here denies the `warnings` group:
+# a member's lints reach every build of it, a dependent's that takes it by
+# path too, so a warning a new dependency release or compiler raises would
+# fail a build its author cannot change. Warnings are errors in this
+# repository's own checks instead, which build with `-D warnings`
+# (scripts/lib/rust_warnings.sh, docs/adr/0053, the amendment of 2026-12-07).
 [workspace.lints.rust]
-warnings = "deny"
 # `cfg(loom)` is set only by the forge runtime's loom models (SCE
 # Protocol-Synthesis RFC §synth-5-P, verification layer 3); declaring it keeps
 # every other build from reading the cfg as a typo.
