@@ -114,8 +114,15 @@ fn a_vle_adds_the_runtimes_one_width() {
     let code = rust_of("codec_zenoh_ext_zint");
     let wire = wire_impl(&code, "CodecZenohExtZintWire");
     let size = function(wire, "    pub fn size_of<");
+    // A codec a parent sets a flag of is sized by `size_of_in`, and
+    // `size_of` is that with none set.
+    let size = if size.contains("Self::size_of_in(") {
+        function(wire, "    pub fn size_of_in<")
+    } else {
+        size
+    };
     // A codec that writes its parts alone sizes them by one function.
-    let body = if size.contains("src.lowered(Self::size_parts)") {
+    let body = if size.contains("Self::size_parts") {
         function(wire, "    fn size_parts(")
     } else {
         size
@@ -228,4 +235,88 @@ fn an_arms_count_is_its_size() {
             "`count_{alias}` is not the size of its body:\n{count}"
         );
     }
+}
+
+/// Every size function of `code` (`size_of`, `size_of_in`, `size_parts`
+/// and an arm's `count_`), each from its head to its closing brace.
+fn size_functions(code: &str) -> Vec<&str> {
+    let heads = [
+        "pub fn size_of<",
+        "pub fn size_of_in<",
+        "fn size_parts(",
+        "pub fn count_",
+    ];
+    let mut out = Vec::new();
+    let mut at = 0;
+    for line in code.split_inclusive('\n') {
+        if line.starts_with("    ") && heads.iter().any(|head| line.trim_start().starts_with(head))
+        {
+            let rest = &code[at..];
+            if let Some(end) = rest.find("\n    }\n") {
+                out.push(&rest[..end + 6]);
+            }
+        }
+        at += line.len();
+    }
+    out
+}
+
+/// A size reads the flags a parent sets only where it is handed them, as the
+/// write reads them only in `write_printed_in`: the prologue the size shares
+/// with the write folds them into the carrier, so a size that runs it takes
+/// them (`size_of_in`), or binds none set (`size_of`, an arm's `count_`).
+///
+/// Turns red where `size_functions` of `rust_source.rs` prints the size's
+/// prologue in a function that takes no `over`, or `arm_size_statements`
+/// stops binding the flags none set.
+#[test]
+fn a_size_binds_the_flags_a_parent_sets_where_it_reads_them() {
+    for name in [
+        "codec_chain_prev_entry",
+        "codec_zenoh_ext_entry",
+        "codec_zenoh_msg_del",
+        "codec_zenoh_request",
+    ] {
+        let code = rust_of(name);
+        let sizes = size_functions(&code);
+        assert!(!sizes.is_empty(), "{name} prints no size:\n{code}");
+        for size in sizes {
+            if size.contains(" over.") || size.contains(", over)") {
+                assert!(
+                    size.contains("over: &") || size.contains("let over = &"),
+                    "a size of {name} reads the flags a parent sets and is not handed them:\n{size}"
+                );
+            }
+        }
+    }
+}
+
+/// A codec a parent sets a flag of has `size_of_in`, which takes the flags,
+/// and `size_of` is it with none set; a chain that writes each entry with
+/// the flag that says another follows sizes each entry with that flag.
+///
+/// Turns red where `size_functions` of `rust_source.rs` stops printing
+/// `size_of_in`, or the list of `streamed` sizes a chain's entries by
+/// `size_of` where the write hands them the flag.
+#[test]
+fn a_chain_sizes_each_entry_with_the_flag_it_writes_it_with() {
+    let code = rust_of("codec_chain_prev_carrier");
+    let entry = wire_impl(&code, "CodecChainPrevEntryWire");
+    let size = flat(function(entry, "    pub fn size_of<"));
+    assert!(
+        size.contains("Self::size_of_in(src, &CodecChainPrevEntryOverrides::default())"),
+        "the entry's size_of is not its size_of_in with no flag set:\n{size}"
+    );
+    let sized_in = function(entry, "    pub fn size_of_in<");
+    assert!(
+        sized_in.contains("over: &CodecChainPrevEntryOverrides")
+            && sized_in.contains("over.header_z"),
+        "the entry's size_of_in does not take the flags its prologue folds:\n{sized_in}"
+    );
+    let carrier = flat(wire_impl(&code, "CodecChainPrevCarrierWire"));
+    assert!(
+        carrier.contains("CodecChainPrevEntryWire::size_of_in(&_e, &")
+            && carrier.contains("CodecChainPrevEntryOverrides::header_z(_i + 1 < "),
+        "the chain does not size each entry with the flag it writes it with:\n{carrier}"
+    );
 }

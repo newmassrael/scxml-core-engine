@@ -25156,6 +25156,99 @@ mod tests {
     .expect("a chain must tell its entries what came before them");
 }
 
+/// A codec a parent sets a flag of is sized with that flag, as it is written
+/// (docs/adr/0200): `size_of_in` takes the flags `write_printed_in` takes, a
+/// chain sizes each entry with the flag that says another follows, and
+/// `size_of` is the size with none set. The entry of [`PREV_ENTRY_SET`] has
+/// such a flag, `Z` of its header, beside a field each side of a sum: the crate
+/// compiles only where every size binds the flags its prologue folds, and each
+/// size is the length the write writes.
+#[test]
+fn a_codec_a_parent_sets_a_flag_of_is_sized_with_the_flag_in_rust() {
+    const HARNESS: &str = r#"// Injected by a_codec_a_parent_sets_a_flag_of_is_sized_with_the_flag_in_rust.
+#[cfg(test)]
+mod tests {
+    use crate::codec_chain_prev_carrier::{CodecChainPrevCarrier, CodecChainPrevCarrierWire};
+    use crate::codec_chain_prev_entry::{CodecChainPrevEntryOverrides, CodecChainPrevEntryWire};
+    use crate::codec_chain_prev_gated::{CodecChainPrevGated, CodecChainPrevGatedWire};
+    use crate::codec_chain_prev_tail::{CodecChainPrevTail, CodecChainPrevTailWire};
+    use ::sce_forge_runtime::codec::{CountSink, SceCursor};
+
+    const AFTER: [u8; 6] = [@P_AFTER@];
+    const NONE: [u8; 5] = [@P_NONE@];
+    const ADJ: [u8; 8] = [@P_ADJ@];
+    const TAGGED: [u8; 8] = [@P_TAGGED@];
+    const ONLY: [u8; 3] = [@P_ONLY@];
+    const G_AFTER: [u8; 6] = [@G_AFTER@];
+    const G_MIDDLE: [u8; 8] = [@G_MIDDLE@];
+    const G_ABSENT: [u8; 1] = [@G_ABSENT@];
+
+    /// A size, whether the codec's encode can refuse (a `Result`) or not.
+    trait InBytes {
+        fn in_bytes(self) -> usize;
+    }
+
+    impl InBytes for usize {
+        fn in_bytes(self) -> usize {
+            self
+        }
+    }
+
+    impl<E: core::fmt::Debug> InBytes for Result<usize, E> {
+        fn in_bytes(self) -> usize {
+            self.expect("a value the codec decoded is sized")
+        }
+    }
+
+    #[test]
+    fn a_chain_is_the_size_of_the_frame_it_was_read_from() {
+        for frame in [&AFTER[..], &NONE[..], &ADJ[..], &TAGGED[..], &ONLY[..]] {
+            let v = CodecChainPrevCarrier::decode(&mut SceCursor::new(frame)).expect("decode");
+            assert_eq!(CodecChainPrevCarrierWire::size_of(&v).in_bytes(), frame.len());
+        }
+        for frame in [&AFTER[..], &ADJ[..], &TAGGED[..]] {
+            let v = CodecChainPrevTail::decode(&mut SceCursor::new(frame)).expect("decode");
+            assert_eq!(CodecChainPrevTailWire::size_of(&v).in_bytes(), frame.len());
+        }
+        for frame in [&G_AFTER[..], &G_MIDDLE[..], &G_ABSENT[..]] {
+            let v = CodecChainPrevGated::decode(&mut SceCursor::new(frame)).expect("decode");
+            assert_eq!(CodecChainPrevGatedWire::size_of(&v).in_bytes(), frame.len());
+        }
+    }
+
+    #[test]
+    fn an_entry_is_the_size_its_write_writes_with_the_flag_a_parent_sets() {
+        let flags = [
+            CodecChainPrevEntryOverrides::default(),
+            CodecChainPrevEntryOverrides::header_z(true),
+            CodecChainPrevEntryOverrides::header_z(false),
+        ];
+        for frame in [&AFTER[..], &ADJ[..], &TAGGED[..]] {
+            let v = CodecChainPrevCarrier::decode(&mut SceCursor::new(frame)).expect("decode");
+            for e in v.entries.iter() {
+                for over in &flags {
+                    let mut count = CountSink::new();
+                    assert!(CodecChainPrevEntryWire::write_printed_in(e, &mut count, over).is_ok());
+                    assert_eq!(CodecChainPrevEntryWire::size_of_in(e, over).in_bytes(), count.len());
+                }
+                assert_eq!(
+                    CodecChainPrevEntryWire::size_of(e).in_bytes(),
+                    CodecChainPrevEntryWire::size_of_in(e, &flags[0]).in_bytes()
+                );
+            }
+        }
+    }
+}
+"#;
+    rustc_test_codec_set_with_extra(
+        &resource_dir(),
+        PREV_ENTRY_SET,
+        &[("chain_prev_size.rs", &prev_frames_in(HARNESS))],
+        "chain_prev_size",
+    )
+    .expect("a codec a parent sets a flag of must be sized with the flag");
+}
+
 // ── An upstream zenoh Query's value: the consumer's shape, on the real bytes ──
 //
 // `codec_zenoh_query_value` is a chain over `codec_zenoh_value_entry`, whose ZBuf

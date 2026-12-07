@@ -6252,6 +6252,13 @@ impl<'a> Plan<'a> {
     /// table has no printed program: its size is its table's write run into a
     /// sink that counts, which walks the one walker of every table and copies no
     /// writer (docs/adr/0180, D5).
+    ///
+    /// The size takes what the write takes. A codec with flags a parent sets
+    /// ([`Self::overridable`]) has `size_of_in`, the size of
+    /// `write_printed_in` with those flags, and `size_of` is that with none
+    /// set, as `write_printed` is: the prologue the two share folds the flags
+    /// into the carrier, and a gate test of the size reads the carrier the
+    /// write reads.
     fn size_functions(&self) -> String {
         let form = &self.trait_name;
         let params = self.input_params();
@@ -6262,14 +6269,45 @@ impl<'a> Plan<'a> {
         } else {
             "usize"
         };
+        let overrides = self.overrides_name();
+        let overridden = !self.overridable().is_empty();
+        let (sized, over_param, over_arg) = if overridden {
+            ("size_of_in", format!(", over: &{overrides}"), ", over")
+        } else {
+            ("size_of", String::new(), "")
+        };
         let doc = "\x20   /// The bytes [`Self::encode_form`] writes for `src`, found without\n\
                    \x20   /// writing them: the sum of the widths of its fields, each codec it\n\
                    \x20   /// holds by its own `size_of` (docs/adr/0200).\n";
+        // Where a parent sets a flag, `size_of` is the size with none set and
+        // the function the body is printed in is `size_of_in`.
+        let (head, own_doc) = if overridden {
+            (
+                format!(
+                    "{doc}\
+                     \x20   #[inline]\n\
+                     \x20   pub fn size_of<S: {form} + ?Sized>(src: &S{params}) -> {ret} {{\n\
+                     \x20       Self::size_of_in(src{args}, &{overrides}::default())\n\
+                     \x20   }}\n\n"
+                ),
+                "\x20   /// [`Self::size_of`] with the flags a parent sets in place of the\n\
+                 \x20   /// ones `src` holds, the size of `write_printed_in`.\n",
+            )
+        } else {
+            (String::new(), doc)
+        };
         if self.input.table_route {
-            let (_, run, out) = counted(&format!("src.write_form(&mut _c{args})"), may_fail);
+            let (_, run, out) = counted(
+                &if overridden {
+                    format!("src.write_form_in(&mut _c{args}, over)")
+                } else {
+                    format!("src.write_form(&mut _c{args})")
+                },
+                may_fail,
+            );
             return format!(
-                "{doc}\
-                 \x20   pub fn size_of<S: {form} + ?Sized>(src: &S{params}) -> {ret} {{\n\
+                "{head}{own_doc}\
+                 \x20   pub fn {sized}<S: {form} + ?Sized>(src: &S{params}{over_param}) -> {ret} {{\n\
                  \x20       let mut _c = ::sce_forge_runtime::codec::CountSink::new();\n\
                  \x20       {run}\n\
                  \x20       {out}\n\
@@ -6277,18 +6315,22 @@ impl<'a> Plan<'a> {
             );
         }
         if let Some(bytes) = self.constant_size() {
-            // Nothing a value holds moves a width: the size is the constant, and
-            // a parent that holds the codec folds it.
+            // Nothing a value holds moves a width, and no flag a parent sets
+            // does: the size is the constant, and a parent that holds the codec
+            // folds it.
             let mut used = vec!["let _ = src;".to_string()];
             used.extend(
                 self.given_inputs()
                     .map(|input| format!("let _ = {};", Self::input_name(input))),
             );
+            if overridden {
+                used.push("let _ = over;".to_string());
+            }
             let used: String = used.iter().map(|l| format!("\x20       {l}\n")).collect();
             return format!(
-                "{doc}\
+                "{head}{own_doc}\
                  \x20   #[inline(always)]\n\
-                 \x20   pub fn size_of<S: {form} + ?Sized>(src: &S{params}) -> {ret} {{\n\
+                 \x20   pub fn {sized}<S: {form} + ?Sized>(src: &S{params}{over_param}) -> {ret} {{\n\
                  {used}\
                  \x20       {bytes}\n\
                  \x20   }}\n"
@@ -6298,31 +6340,39 @@ impl<'a> Plan<'a> {
         let inline = write_attribute(self.input.inline_encode);
         // A value the write reads for its bytes alone (a carrier's bits, an
         // input it states) is read by the prologue the size shares with the
-        // write, and the size reads it no further.
-        let allow = "\x20   #[allow(unused_variables)]\n";
+        // write, and the size reads it no further: the carrier's bits are
+        // folded, the flags a parent sets among them, and read where a gate
+        // test reads them.
+        let allow = "\x20   #[allow(unused_variables, unused_assignments)]\n";
         if self.lowers_to_parts() {
             // Every form is read into its parts, as the write reads it, and the
-            // size of the parts is one function whatever the form. No such codec
-            // takes a flag input.
+            // size of the parts is one function whatever the form.
             let parts = self.parts_anon();
+            // A closure that only passes the parts on is the function itself
+            // (clippy's `redundant_closure`).
+            let then = if args.is_empty() && over_arg.is_empty() {
+                "Self::size_parts".to_string()
+            } else {
+                format!("|_p| Self::size_parts(_p{args}{over_arg})")
+            };
             return format!(
-                "{doc}\
+                "{head}{own_doc}\
                  {inline}\
-                 \x20   pub fn size_of<S: {form} + ?Sized>(src: &S) -> {ret} {{\n\
-                 \x20       src.lowered(Self::size_parts)\n\
+                 \x20   pub fn {sized}<S: {form} + ?Sized>(src: &S{params}{over_param}) -> {ret} {{\n\
+                 \x20       src.lowered({then})\n\
                  \x20   }}\n\n\
                  \x20   /// The bytes the parts writer writes for the parts `src`.\n\
                  {allow}\
-                 \x20   fn size_parts(src: &{parts}) -> {ret} {{\n\
+                 \x20   fn size_parts(src: &{parts}{params}{over_param}) -> {ret} {{\n\
                  {body}\
                  \x20   }}\n"
             );
         }
         format!(
-            "{doc}\
+            "{head}{own_doc}\
              {inline}\
              {allow}\
-             \x20   pub fn size_of<S: {form} + ?Sized>(src: &S{params}) -> {ret} {{\n\
+             \x20   pub fn {sized}<S: {form} + ?Sized>(src: &S{params}{over_param}) -> {ret} {{\n\
              {body}\
              \x20   }}\n"
         )
@@ -7053,7 +7103,7 @@ impl<'a> Plan<'a> {
              \x20   /// The bytes [`Self::write_{name}`] writes for `src` and `body`,\n\
              \x20   /// found without writing them: the sum of their widths\n\
              \x20   /// (docs/adr/0200).\n\
-             \x20   #[allow(unused_variables)]\n\
+             \x20   #[allow(unused_variables, unused_assignments)]\n\
              \x20   #[doc(hidden)]\n\
              {allow_count}\
              {cfg}\
@@ -7069,11 +7119,23 @@ impl<'a> Plan<'a> {
     /// [`Self::arms`] (docs/adr/0200): the size of the codec's program with
     /// the arm fixed, as the entry's write writes it, or the size of the parts
     /// the entry makes where the codec lowers its forms to its parts. `pair`
-    /// says the default arm is handed as its checked pair.
+    /// says the default arm is handed as its checked pair. The entry's write
+    /// sets no flag a parent sets ([`Self::overridable`]), so the size is
+    /// found with none set, as `size_of` finds it.
     fn arm_size_statements(&self, index: usize, arm: &Arm, pair: bool) -> Vec<String> {
         self.fixed_tag_read.set(false);
+        let overridden = !self.overridable().is_empty();
         let lines = if self.lowers_to_parts() {
-            let call = format!("Self::size_parts(&{})", self.parts_of_arm(arm));
+            let over = if overridden {
+                format!(", &{}::default()", self.overrides_name())
+            } else {
+                String::new()
+            };
+            let call = format!(
+                "Self::size_parts(&{}{}{over})",
+                self.parts_of_arm(arm),
+                self.input_args()
+            );
             self.fixed_tag_read.set(true);
             vec![call]
         } else {
@@ -7093,6 +7155,9 @@ impl<'a> Plan<'a> {
         }
         if arm.value.is_none() && !self.fixed_tag_read.get() {
             statements.push("let _ = tag;".to_string());
+        }
+        if overridden && !self.lowers_to_parts() {
+            statements.push(format!("let over = &{}::default();", self.overrides_name()));
         }
         statements.extend(lines);
         statements
@@ -8126,17 +8191,38 @@ impl<'a> Plan<'a> {
                 };
                 if self.sizing.get() {
                     // Each entry's size, the inputs the chain hands the next one
-                    // updated as the write updates them; the flag a chain sets on
-                    // an entry is a bit of it and no width.
+                    // updated as the write updates them. An entry the write
+                    // hands the flag that says another follows is sized with
+                    // that flag set as the write sets it, by the entry's
+                    // `size_of_in`, so a width the flag decides is the one the
+                    // write writes.
                     let pass = self.size_pass(child_alias(field).unwrap_or_default(), &field.id);
+                    let ends = self.chain_end_flag(list).map(|member| {
+                        format!(
+                            ", &{}::{member}(_i + 1 < {})",
+                            child.overrides_path,
+                            self.count_local(field)
+                        )
+                    });
+                    let (by, over) = match &ends {
+                        Some(over) => ("size_of_in", over.as_str()),
+                        None => ("size_of", ""),
+                    };
                     let size = |entry: &str| {
-                        format!("_n += {}::size_of({entry}{args}){pass};", child.type_name)
+                        format!(
+                            "_n += {}::{by}({entry}{args}{over}){pass};",
+                            child.type_name
+                        )
                     };
                     match list.slots {
                         Some(key) => {
                             let named =
                                 format!("&{}::named()", key_type(self.name(), &field.id, key));
-                            body.push(format!("for _s in {value} {{"));
+                            body.push(if ends.is_some() {
+                                format!("for (_i, _s) in {value}.enumerate() {{")
+                            } else {
+                                format!("for _s in {value} {{")
+                            });
                             body.push("    match _s {".to_string());
                             body.push(format!("        {RUNTIME_CODEC}::Slot::Entry(_e) => {{"));
                             body.push(format!("            {}", size("&_e")));
@@ -8154,7 +8240,15 @@ impl<'a> Plan<'a> {
                             body.push("}".to_string());
                         }
                         None => {
-                            body.push(format!("for _e in {value} {{"));
+                            // A list held to its law is walked through it
+                            // where the write walks it so.
+                            body.push(match &ends {
+                                Some(_) if list.lawful => {
+                                    format!("for (_i, _e) in {value}.into_iter().enumerate() {{")
+                                }
+                                Some(_) => format!("for (_i, _e) in {value}.enumerate() {{"),
+                                None => format!("for _e in {value} {{"),
+                            });
                             body.push(format!("    {}", size("&_e")));
                             body.extend(updates);
                             body.push("}".to_string());

@@ -45,9 +45,14 @@ checks a QUIC integer's width makes), with each write replaced by the width it a
 - a padded positional tail sets the sum to at least the tail's offset, as the write fills the frame up to it from
   the start of its sink.
 
-A flag a parent sets in an entry (a chain's "another follows") is a bit of a byte the entry writes, not a width: a
-flag a parent may set is one the value presents, which gates no field, so the entry's size does not depend on it.
-Because the size and the write are one program printed twice, they cannot disagree; the test-vector sidecars and
+**D2a. The size takes what the write takes.** A codec with flags a parent sets in place of the ones the value
+presents (a chain's "another follows", `{Codec}Overrides`) writes by `write_printed_in(src, w, over)`, whose
+prologue folds those flags into the carrier; a field gated on such a flag and derived whole is written where the
+folded carrier says, so a width can depend on the flag. Its wire has `size_of_in(src, over)`, the size of
+`write_printed_in` with the same flags, printed from the same prologue, and `size_of(src)` is `size_of_in` with
+none set, as `write_printed` is `write_printed_in` with none set. A chain that writes its entries with the flag
+set from where each stands sizes each entry by `size_of_in` with that flag; `count_{arm}`, the size of an arm's
+entry, which sets no such flag, is found with none set. Because the size and the write are one program printed twice, they cannot disagree; the test-vector sidecars and
 `Measured::write_into` hold each size to the bytes the write wrote.
 
 **D3. A constant-size codec folds to its constant.** Where every write of the program has a width the plan states
@@ -76,8 +81,8 @@ code shows as a write into a sink the size does not have and does not compile.
 
 ## Consequences
 
-- Each printed codec's wire gains `size_of`, and `size_parts` where it writes its parts alone; `count_printed` is
-  gone. A consumer that called `count_printed` (hidden from the documentation) calls `size_of`.
+- Each printed codec's wire gains `size_of`, `size_of_in` where a parent sets a flag of it, and `size_parts`
+  where it writes its parts alone; `count_printed` is gone. A consumer that called `count_printed` (hidden from the documentation) calls `size_of`.
 - No byte any codec writes or reads changes. The committed goldens of `tests/forge/expected` regenerate with
   `size_of` printed and `count_printed` removed.
 - A frame that states the encoded length of a body no longer holds a second copy of that body's writer for each
