@@ -60,6 +60,7 @@ use super::document_model::{
 use super::houdini::Houdini;
 use super::seam_model::{BYTE_VALUES, INT_VALUES, MAX_BYTES_LENGTH};
 use super::theorems::{Action, Param};
+use super::tla_lex::{self, Token};
 
 /// The flat module's variable that holds the configuration, as the record of
 /// one flag a state a configuration may hold: what a state of a document's
@@ -578,12 +579,82 @@ fn overlay(
     }
 }
 
+/// The operator a `LET` is written in: its name, which names each operator
+/// a stage of the `LET` is lifted into, and its parameters, each with its
+/// type.
+#[derive(Debug, Clone, Copy)]
+struct Owner {
+    name: &'static str,
+    params: &'static [(&'static str, &'static str)],
+}
+
+/// The type of a machine.
+const FLAT_MACHINE: &str = "$fmachine";
+/// The type of the history values.
+const FLAT_HIST: &str = "$fhist";
+/// The type of a condition.
+const BOOLEAN: &str = "Bool";
+/// The type of what a condition answers (Effects.tla's `Condition`).
+const ANSWERED: &str = "{holds: Bool, raise: Seq($event), cut: Bool}";
+/// The type of the answers of the calls (`InvokeAnswers`).
+const ANSWERS: &str = "Set($fanswer)";
+
+const SELECT_EVENTLESS: Owner = Owner {
+    name: "SelectEventlessTransitions",
+    params: &[("m", FLAT_MACHINE)],
+};
+const SELECT: Owner = Owner {
+    name: "SelectTransitions",
+    params: &[("e", "$event"), ("m", FLAT_MACHINE)],
+};
+const MICROSTEP: Owner = Owner {
+    name: "Microstep",
+    params: &[("sel", "$fselection"), ("m", FLAT_MACHINE)],
+};
+const START_FROM: Owner = Owner {
+    name: "StartFrom",
+    params: &[("m", FLAT_MACHINE)],
+};
+const STOP_RESULT: Owner = Owner {
+    name: "StopResult",
+    params: &[],
+};
+const INVOKE_ANSWERS: Owner = Owner {
+    name: "InvokeAnswers",
+    params: &[],
+};
+
+/// One definition of a `LET`: its name, the type of its value, whether
+/// that type is written for Apalache, and its text.
+struct Def {
+    name: String,
+    ty: &'static str,
+    annotated: bool,
+    text: String,
+}
+
 /// The definitions of one operator's `LET`, in the order each is first
-/// needed, so each reads only those before it, each with the type Apalache
-/// is given for it where its text alone does not decide one.
+/// needed, so each reads only those before it, each with the type of its
+/// value, written for Apalache where its text alone does not decide one.
+///
+/// A stage of a chain the `LET` builds, the machine after one state is
+/// exited or entered or one row's content has run, reads the stage before
+/// it more than once: as both branches of a choice, or as the base of an
+/// `EXCEPT` whose `@` and nested paths read it again. tlapm expands
+/// every `LET` of every definition before a back end sees an obligation,
+/// those it keeps hidden too, and so writes each stage out as many times as
+/// it is read, a text that grows by a factor with each stage
+/// (docs/adr/0179, "What tlapm does with a chain of stages"). So a stage
+/// is a top-level operator of what it reads (`Microstep_xr2(ms_ex2,
+/// ms_xr1)`), and the `LET` names it applied to the stage before, once:
+/// every checker reads one definition of it, and a proof opens one stage
+/// at a time.
 struct Lets {
+    owner: Owner,
     prefix: &'static str,
-    defs: Vec<(String, Option<&'static str>, String)>,
+    defs: Vec<Def>,
+    /// The operators the stages are lifted into, each as it is printed.
+    lifted: Vec<String>,
 }
 
 /// The type of a sequence of states' ids, as the record a step tells holds
@@ -592,27 +663,64 @@ struct Lets {
 /// one has no context that decides it, so the definition is given its type.
 const STATE_SEQUENCE: &str = "Seq(Str)";
 
+/// Whether `text` is one name and nothing else.
+fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// The names `text` reads: each word that is not a field, read after a
+/// `.` or written before `|->`.
+fn names_read(text: &str) -> BTreeSet<String> {
+    let words = tla_lex::lex(text);
+    let symbol = |at: usize, of: &str| match words.get(at).map(|w| &w.token) {
+        Some(Token::Symbol(s)) => s == of,
+        _ => false,
+    };
+    words
+        .iter()
+        .enumerate()
+        .filter_map(|(at, lexeme)| match &lexeme.token {
+            Token::Word(word) => Some((at, word)),
+            _ => None,
+        })
+        .filter(|(at, _)| {
+            !at.checked_sub(1).is_some_and(|b| symbol(b, ".")) && !symbol(at + 1, "|")
+        })
+        .map(|(_, word)| word.clone())
+        .collect()
+}
+
 impl Lets {
-    fn new(prefix: &'static str) -> Self {
+    fn new(owner: Owner, prefix: &'static str) -> Self {
         Self {
+            owner,
             prefix,
             defs: Vec::new(),
+            lifted: Vec::new(),
         }
     }
 
-    /// Define `text` under the operator's prefix and `suffix`: its name.
-    fn define(&mut self, suffix: &str, text: String) -> String {
+    fn push(&mut self, suffix: &str, ty: &'static str, annotated: bool, text: String) -> String {
         let name = format!("{}{suffix}", self.prefix);
-        self.defs.push((name.clone(), None, text));
+        self.defs.push(Def {
+            name: name.clone(),
+            ty,
+            annotated,
+            text,
+        });
         name
+    }
+
+    /// Define `text`, a value of type `ty`, under the operator's prefix
+    /// and `suffix`: its name.
+    fn define(&mut self, suffix: &str, ty: &'static str, text: String) -> String {
+        self.push(suffix, ty, false, text)
     }
 
     /// Define `text` as [`Lets::define`] does, annotated with its type
     /// `ty` for Apalache.
     fn define_typed(&mut self, suffix: &str, ty: &'static str, text: String) -> String {
-        let name = format!("{}{suffix}", self.prefix);
-        self.defs.push((name.clone(), Some(ty), text));
-        name
+        self.push(suffix, ty, true, text)
     }
 
     /// `cond` named by a definition where it is more than a constant or an
@@ -622,9 +730,62 @@ impl Lets {
             Cond::Const(_) | Cond::Atom(_) => cond,
             _ => {
                 let text = cond.tla();
-                Cond::Atom(self.define(suffix, text))
+                Cond::Atom(self.define(suffix, BOOLEAN, text))
             }
         }
+    }
+
+    /// The stage `suffix` of a chain, a value of type `ty`: `text`, which
+    /// reads the stage before it.
+    fn stage(&mut self, suffix: &str, ty: &'static str, text: String) -> String {
+        let within = Lets::new(self.owner, self.prefix);
+        self.stage_within(suffix, ty, within, &text)
+    }
+
+    /// The stage `suffix` of a chain, a value of type `ty`: `body` under
+    /// the definitions of `within`, the steps it takes from the stage
+    /// before it. The stage is the operator `<owner>_<suffix>` of the
+    /// parameters of the owner and the names of this `LET` it reads, in
+    /// that order, and is defined here as that operator applied to them; a
+    /// stage that is another's name is that name.
+    fn stage_within(&mut self, suffix: &str, ty: &'static str, within: Lets, body: &str) -> String {
+        if within.defs.is_empty() && is_name(body) {
+            return self.define(suffix, ty, body.to_string());
+        }
+        let text = within.block(body);
+        self.lifted.extend(within.lifted);
+        let read = names_read(&text);
+        let params: Vec<(String, &'static str)> = self
+            .owner
+            .params
+            .iter()
+            .filter(|(name, _)| read.contains(*name))
+            .map(|&(name, ty)| (name.to_string(), ty))
+            .chain(
+                self.defs
+                    .iter()
+                    .filter(|def| read.contains(&def.name))
+                    .map(|def| (def.name.clone(), def.ty)),
+            )
+            .collect();
+        let operator = format!("{}_{suffix}", self.owner.name);
+        let names: Vec<&str> = params.iter().map(|(name, _)| name.as_str()).collect();
+        let types: Vec<&str> = params.iter().map(|(_, ty)| *ty).collect();
+        let signature = match types.as_slice() {
+            [] => ty.to_string(),
+            [one] => format!("{one} => {ty}"),
+            _ => format!("({}) => {ty}", types.join(", ")),
+        };
+        let applied = if names.is_empty() {
+            operator
+        } else {
+            format!("{operator}({})", names.join(", "))
+        };
+        self.lifted.push(format!(
+            "\\* The stage {}{suffix} of {}.\n\\* @type: {signature};\n{applied} ==\n{text}\n\n",
+            self.prefix, self.owner.name
+        ));
+        self.define(suffix, ty, applied)
     }
 
     /// The body of an operator: the definitions in a `LET`, and `body`.
@@ -633,17 +794,25 @@ impl Lets {
             return format!("    {body}");
         }
         let mut text = String::new();
-        for (at, (name, ty, def)) in self.defs.iter().enumerate() {
+        for (at, def) in self.defs.iter().enumerate() {
             let lead = if at == 0 { "    LET " } else { "        " };
-            match ty {
-                Some(ty) => text.push_str(&format!(
-                    "{lead}\\* @type: {ty};\n        {name} == {def}\n"
-                )),
-                None => text.push_str(&format!("{lead}{name} == {def}\n")),
+            let (name, ty, text_of) = (&def.name, def.ty, &def.text);
+            if def.annotated {
+                text.push_str(&format!(
+                    "{lead}\\* @type: {ty};\n        {name} == {text_of}\n"
+                ));
+            } else {
+                text.push_str(&format!("{lead}{name} == {text_of}\n"));
             }
         }
         text.push_str(&format!("    IN  {body}"));
         text
+    }
+
+    /// The operators the stages are lifted into, each printed before the
+    /// operator that reads them, and the body of that operator.
+    fn finish(self, body: &str) -> (String, String) {
+        (self.lifted.concat(), self.block(body))
     }
 }
 
@@ -967,6 +1136,7 @@ impl<'a> Flat<'a> {
                 Some(cond) => {
                     let name = lets.define(
                         &format!("c{t}"),
+                        ANSWERED,
                         format!(
                             "{DOCUMENT_PREFIX}Guard({}, m.data, m.event, m.conf)",
                             tla_string(cond)
@@ -1029,7 +1199,7 @@ impl<'a> Flat<'a> {
             for (enabled, t) in arms.iter().rev() {
                 chosen = choice(enabled, &t.to_string(), &chosen);
             }
-            let name = lets.define(&format!("f{}", k + 1), choice(&active, &chosen, "0"));
+            let name = lets.define(&format!("f{}", k + 1), "Int", choice(&active, &chosen, "0"));
             found.push(Some(name));
             rows_of.push(arms.iter().map(|(_, t)| *t).collect());
         }
@@ -1139,10 +1309,14 @@ impl<'a> Flat<'a> {
         }
     }
 
-    /// The body of `SelectEventlessTransitions(m)`, or of
-    /// `SelectTransitions(e, m)`, and the rows each slot may find.
-    fn selection(&self, eventless: bool) -> (String, Vec<Vec<usize>>) {
-        let mut lets = Lets::new(if eventless { "nl_" } else { "ev_" });
+    /// The stages of `SelectEventlessTransitions(m)`, or of
+    /// `SelectTransitions(e, m)`, its body, and the rows each slot may find.
+    fn selection(&self, eventless: bool) -> (String, String, Vec<Vec<usize>>) {
+        let mut lets = if eventless {
+            Lets::new(SELECT_EVENTLESS, "nl_")
+        } else {
+            Lets::new(SELECT, "ev_")
+        };
         let selection = self.select(eventless, &mut lets);
         let picks: Vec<String> = selection
             .kept
@@ -1159,7 +1333,8 @@ impl<'a> Flat<'a> {
             concatenation(&selection.raises),
             selection.cuts.tla()
         );
-        (lets.block(&body), selection.rows_of)
+        let (lifted, body) = lets.finish(&body);
+        (lifted, body, selection.rows_of)
     }
 
     /// Each state of `order` that is exited runs its `<onexit>` and leaves
@@ -1182,7 +1357,11 @@ impl<'a> Flat<'a> {
                 "[{ran} EXCEPT !.conf.{} = IF ExitOneByOne THEN FALSE ELSE @]",
                 self.field(*y)
             );
-            prev = lets.define(&format!("{tag}{}", k + 1), choice(exited, &left, &prev));
+            prev = lets.stage(
+                &format!("{tag}{}", k + 1),
+                FLAT_MACHINE,
+                choice(exited, &left, &prev),
+            );
         }
         prev
     }
@@ -1449,13 +1628,16 @@ impl<'a> Flat<'a> {
             } else {
                 String::new()
             };
-            let mut current = lets.define(
+            let mut within = Lets::new(lets.owner, lets.prefix);
+            let mut current = within.define(
                 &format!("{step}a"),
+                FLAT_MACHINE,
                 format!("[{prev} EXCEPT !.conf.{} = TRUE{invoked}]", self.field(x)),
             );
             if let Some(block) = &doc.on_entry[x] {
-                current = lets.define(
+                current = within.define(
                     &format!("{step}b"),
+                    FLAT_MACHINE,
                     format!("RunBlock({}, {current})", tla_string(block)),
                 );
             }
@@ -1466,7 +1648,11 @@ impl<'a> Flat<'a> {
                 .and_then(|&number| doc.row(number).content.clone());
             if let (Some(content), Some(by_default)) = (initial_content, entry.default.get(&x)) {
                 let ran = format!("RunBlock({}, {current})", tla_string(&content));
-                current = lets.define(&format!("{step}c"), choice(by_default, &ran, &current));
+                current = within.define(
+                    &format!("{step}c"),
+                    FLAT_MACHINE,
+                    choice(by_default, &ran, &current),
+                );
             }
             if let Some(writes) = entry.content.get(&x) {
                 let mut text = current.clone();
@@ -1474,18 +1660,20 @@ impl<'a> Flat<'a> {
                     let ran = format!("RunBlock({}, {current})", tla_string(block));
                     text = choice(when, &ran, &text);
                 }
-                current = lets.define(&format!("{step}d"), text);
+                current = within.define(&format!("{step}d"), FLAT_MACHINE, text);
             }
             if doc.is_final(x) {
                 let parent = doc.parent[x];
                 if parent == doc.root {
-                    current = lets.define(
+                    current = within.define(
                         &format!("{step}e"),
+                        FLAT_MACHINE,
                         format!("[{current} EXCEPT !.phase = \"exit\"]"),
                     );
                 } else {
-                    current = lets.define(
+                    current = within.define(
                         &format!("{step}w"),
+                        FLAT_MACHINE,
                         format!(
                             "IF DoneCompound THEN [{current} EXCEPT !.intq = QueueCat(@, <<{}>>)] \
                              ELSE {current}",
@@ -1505,11 +1693,16 @@ impl<'a> Flat<'a> {
                             "[{current} EXCEPT !.intq = QueueCat(@, <<{}>>)]",
                             self.done(grand)
                         );
-                        current = lets.define(&format!("{step}e"), choice(&every, &done, &current));
+                        current = within.define(
+                            &format!("{step}e"),
+                            FLAT_MACHINE,
+                            choice(&every, &done, &current),
+                        );
                     }
                 }
             }
-            prev = lets.define(&step, choice(entered, &current, &prev));
+            let text = choice(entered, &current, &prev);
+            prev = lets.stage_within(&step, FLAT_MACHINE, within, &text);
         }
         prev
     }
@@ -1546,11 +1739,11 @@ impl<'a> Flat<'a> {
         (machine, sequence)
     }
 
-    /// The body of `Microstep(sel, m)`: exit, the rows' content, enter, for a
-    /// selection whose slot i finds one of `picks[i]`.
-    fn microstep(&self, picks: &[Vec<usize>]) -> String {
+    /// The stages of `Microstep(sel, m)` and its body: exit, the rows'
+    /// content, enter, for a selection whose slot i finds one of `picks[i]`.
+    fn microstep(&self, picks: &[Vec<usize>]) -> (String, String) {
         let doc = self.doc;
-        let mut lets = Lets::new("ms_");
+        let mut lets = Lets::new(MICROSTEP, "ms_");
         let is = |i: usize, t: usize| Cond::atom(format!("sel.pick[{}] = {t}", i + 1));
         let mut slot_domains: Vec<BTreeMap<usize, Cond>> = Vec::with_capacity(picks.len());
         for (i, rows) in picks.iter().enumerate() {
@@ -1607,12 +1800,16 @@ impl<'a> Flat<'a> {
                     format!("!.{} = {}", self.field(*h), choice(&when, &value, "@"))
                 })
                 .collect();
-            let hist = lets.define("hist", format!("[m.hist EXCEPT {}]", arms.join(", ")));
-            let base = lets.define("e0", format!("[m EXCEPT !.hist = {hist}]"));
+            let hist = lets.define(
+                "hist",
+                FLAT_HIST,
+                format!("[m.hist EXCEPT {}]", arms.join(", ")),
+            );
+            let base = lets.define("e0", FLAT_MACHINE, format!("[m EXCEPT !.hist = {hist}]"));
             (hist, base)
         };
         let (exited, exit_sequence) = self.exit_chain(&mut lets, &base, &exits);
-        let exited = lets.define("exited", exited);
+        let exited = lets.define("exited", FLAT_MACHINE, exited);
         let left = if exits.is_empty() {
             exited
         } else {
@@ -1632,7 +1829,11 @@ impl<'a> Flat<'a> {
             if !uninvoked.is_empty() {
                 removed.push(format!("!.inv = @ \\ ({})", uninvoked.join(" \\cup ")));
             }
-            lets.define("left", format!("[{exited} EXCEPT {}]", removed.join(", ")))
+            lets.stage(
+                "left",
+                FLAT_MACHINE,
+                format!("[{exited} EXCEPT {}]", removed.join(", ")),
+            )
         };
         let exit_sequence = lets.define_typed("exitSeq", STATE_SEQUENCE, exit_sequence);
         // AppendixD.tla's Microstep: the content of each row taken, in the
@@ -1655,9 +1856,9 @@ impl<'a> Flat<'a> {
                     grouped(&text)
                 );
             }
-            prev = lets.define(&format!("c{}", i + 1), text);
+            prev = lets.stage(&format!("c{}", i + 1), FLAT_MACHINE, text);
         }
-        let fired_machine = lets.define("fired", prev);
+        let fired_machine = lets.define("fired", FLAT_MACHINE, prev);
         let fired: Vec<(Cond, usize)> = picks
             .iter()
             .enumerate()
@@ -1665,26 +1866,32 @@ impl<'a> Flat<'a> {
             .collect();
         let entry = self.entry(&fired, &hist, &fired_machine, &mut lets);
         let (entered, entry_sequence) = self.enter_chain(&mut lets, &fired_machine, &entry);
-        let entered = lets.define("entered", entered);
+        let entered = lets.define("entered", FLAT_MACHINE, entered);
         let entry_sequence = lets.define_typed("entrySeq", STATE_SEQUENCE, entry_sequence);
-        lets.block(&format!(
+        lets.finish(&format!(
             "[m |-> {entered},\n        told |-> [exited |-> {exit_sequence}, fired |-> Fired(sel), \
              entered |-> {entry_sequence},\n                  called |-> {entered}.calls]]"
         ))
     }
 
-    /// The body of `StartFrom(m)`: running, every `<data>` bound early, then
-    /// the document's initial transition entered. A datamodel that starts as
-    /// each value written has no block that binds it (`BindData` is
-    /// `NoContent`); a `sce-static` document's block computes each value
-    /// (`ModelTables::bind`), and runs as AppendixD.tla's `RunBlock` runs it.
-    fn start(&self) -> String {
+    /// The stages of `StartFrom(m)` and its body: running, every `<data>`
+    /// bound early, then the document's initial transition entered. A
+    /// datamodel that starts as each value written has no block that binds
+    /// it (`BindData` is `NoContent`); a `sce-static` document's block
+    /// computes each value (`ModelTables::bind`), and runs as AppendixD.tla's
+    /// `RunBlock` runs it.
+    fn start(&self) -> (String, String) {
         let doc = self.doc;
-        let mut lets = Lets::new("st_");
-        let running = lets.define("b", "[m EXCEPT !.phase = \"loop\"]".to_string());
+        let mut lets = Lets::new(START_FROM, "st_");
+        let running = lets.define(
+            "b",
+            FLAT_MACHINE,
+            "[m EXCEPT !.phase = \"loop\"]".to_string(),
+        );
         let begun = match &doc.tables.bind {
             Some(block) => lets.define(
                 "bound",
+                FLAT_MACHINE,
                 format!("RunBlock({}, {running})", tla_string(block)),
             ),
             None => running,
@@ -1692,44 +1899,46 @@ impl<'a> Flat<'a> {
         let first = doc.initial_of.get(&doc.root).copied().unwrap_or(0);
         let entry = self.entry(&[(TRUE, first)], "m.hist", &begun, &mut lets);
         let (entered, sequence) = self.enter_chain(&mut lets, &begun, &entry);
-        let entered = lets.define("entered", entered);
+        let entered = lets.define("entered", FLAT_MACHINE, entered);
         let sequence = lets.define_typed("entrySeq", STATE_SEQUENCE, sequence);
-        lets.block(&format!(
+        lets.finish(&format!(
             "[m |-> {entered},\n        told |-> [NoTold EXCEPT !.fired = <<{first}>>, \
              !.entered = {sequence},\n                                !.called = {entered}.calls]]"
         ))
     }
 
-    /// The body of `StopResult`: every active state exited in exit order,
-    /// then none active and the session ended.
-    fn stop(&self) -> String {
-        let mut lets = Lets::new("sp_");
+    /// The stages of `StopResult` and its body: every active state exited in
+    /// exit order, then none active and the session ended.
+    fn stop(&self) -> (String, String) {
+        let mut lets = Lets::new(STOP_RESULT, "sp_");
         let members: Vec<(usize, Cond)> = self
             .states
             .iter()
             .map(|&y| (y, Cond::atom(format!("{ACTIVE}.{}", self.field(y)))))
             .collect();
         let (stopped, sequence) = self.exit_chain(&mut lets, "Machine", &members);
-        let stopped = lets.define("stopped", stopped);
+        let stopped = lets.define("stopped", FLAT_MACHINE, stopped);
         let sequence = lets.define_typed("seq", STATE_SEQUENCE, sequence);
-        lets.block(&format!(
+        lets.finish(&format!(
             "[m |-> [{stopped} EXCEPT !.conf = Inactive, \
              !.phase = \"end\", !.inv = {{}}],\n        told |-> [NoTold EXCEPT !.exited = {sequence}, \
              !.called = {stopped}.calls]]"
         ))
     }
 
-    /// The body of `InvokeAnswers`: AppendixD.tla's `Invoked(Machine,
-    /// services)`, each state of `Invokers` that is left to invoke making its
-    /// calls in document order, each from the state of the seams the calls
-    /// before it leave (the operator `DocInvokeAfter` the tables write).
-    fn invoke_answers(&self) -> String {
-        let mut lets = Lets::new("ia_");
+    /// The stages of `InvokeAnswers` and its body: AppendixD.tla's
+    /// `Invoked(Machine, services)`, each state of `Invokers` that is left
+    /// to invoke making its calls in document order, each from the state of
+    /// the seams the calls before it leave (the operator `DocInvokeAfter` the
+    /// tables write).
+    fn invoke_answers(&self) -> (String, String) {
+        let mut lets = Lets::new(INVOKE_ANSWERS, "ia_");
         let mut answers = "{NoAnswer(services)}".to_string();
         for (k, state) in self.doc.tables.invokers.iter().enumerate() {
             let state = tla_string(state);
-            answers = lets.define(
+            answers = lets.stage(
                 &(k + 1).to_string(),
+                ANSWERS,
                 format!(
                     "IF {state} \\in invoking\n                 \
                      THEN DocInvokeAfter({state}, {answers}, datamodel, currentEvent, {ACTIVE})\n                 \
@@ -1737,7 +1946,7 @@ impl<'a> Flat<'a> {
                 ),
             );
         }
-        lets.block(&answers)
+        lets.finish(&answers)
     }
 
     /// The aliases of the flat module's records: the configuration, one flag
@@ -2186,8 +2395,8 @@ impl<'a> Flat<'a> {
     /// The module.
     fn module(&self, head: &Head<'_>) -> String {
         let doc = self.doc;
-        let (eventless, eventless_rows) = self.selection(true);
-        let (evented, evented_rows) = self.selection(false);
+        let (eventless_stages, eventless, eventless_rows) = self.selection(true);
+        let (evented_stages, evented, evented_rows) = self.selection(false);
         // A microstep takes what either selection may find.
         let picks: Vec<Vec<usize>> = eventless_rows
             .iter()
@@ -2338,9 +2547,9 @@ impl<'a> Flat<'a> {
         text.push_str(MACHINE);
 
         text.push_str(&format!(
-            "\\* AppendixD.tla's SelectEventlessTransitions.\n\
+            "{eventless_stages}\\* AppendixD.tla's SelectEventlessTransitions.\n\
              \\* @type: $fmachine => $fselection;\nSelectEventlessTransitions(m) ==\n{eventless}\n\n\
-             \\* AppendixD.tla's SelectTransitions.\n\
+             {evented_stages}\\* AppendixD.tla's SelectTransitions.\n\
              \\* @type: ($event, $fmachine) => $fselection;\nSelectTransitions(e, m) ==\n{evented}\n\n"
         ));
         let slots = self.slots.len();
@@ -2363,17 +2572,17 @@ impl<'a> Flat<'a> {
                 fired.join(" \\o ")
             },
         ));
+        let (stages, microstep) = self.microstep(&picks);
         text.push_str(&format!(
-            "\\* AppendixD.tla's Microstep.\n\
-             \\* @type: ($fselection, $fmachine) => $fresult;\nMicrostep(sel, m) ==\n{}\n\n",
-            self.microstep(&picks)
+            "{stages}\\* AppendixD.tla's Microstep.\n\
+             \\* @type: ($fselection, $fmachine) => $fresult;\nMicrostep(sel, m) ==\n{microstep}\n\n"
         ));
         text.push_str(MACROSTEP);
         text.push_str(&init_text());
+        let (stages, start) = self.start();
         text.push_str(&format!(
-            "\\* AppendixD.tla's StartFrom.\n\
-             \\* @type: $fmachine => $fresult;\nStartFrom(m) ==\n{}\n\n",
-            self.start()
+            "{stages}\\* AppendixD.tla's StartFrom.\n\
+             \\* @type: $fmachine => $fresult;\nStartFrom(m) ==\n{start}\n\n"
         ));
         text.push_str(STEPS_BEFORE_STOP);
         let finals: Vec<usize> = self
@@ -2386,20 +2595,20 @@ impl<'a> Flat<'a> {
         for &s in finals.iter().rev() {
             outcome = format!("IF {} THEN {} ELSE {outcome}", flag(s), self.quoted(s));
         }
+        let (stages, stop) = self.stop();
         text.push_str(&format!(
-            "\\* AppendixD.tla's StopResult.\n\\* @type: $fresult;\nStopResult ==\n{}\n\n\
+            "{stages}\\* AppendixD.tla's StopResult.\n\\* @type: $fresult;\nStopResult ==\n{stop}\n\n\
              \\* AppendixD.tla's StopOutcome: the first top-level final state active.\n\
-             \\* @type: Str;\nStopOutcome == {outcome}\n\n",
-            self.stop()
+             \\* @type: Str;\nStopOutcome == {outcome}\n\n"
         ));
+        let (stages, answers) = self.invoke_answers();
         text.push_str(&format!(
             "\\* AppendixD.tla's CanInvoke.\n\\* @type: Bool;\n\
              CanInvoke == phase = \"loop\" /\\ invoking # {{}} /\\ MacrostepDone(Machine)\n\n\
-             \\* AppendixD.tla's InvokeAnswers.\n\\* @type: Set($fanswer);\n\
-             InvokeAnswers ==\n{}\n\n\
+             {stages}\\* AppendixD.tla's InvokeAnswers.\n\\* @type: Set($fanswer);\n\
+             InvokeAnswers ==\n{answers}\n\n\
              \\* A computation of the calls is Beyond.\n\\* @type: Bool;\n\
-             InvokeCut == \\E a \\in InvokeAnswers : a.cut\n\n",
-            self.invoke_answers()
+             InvokeCut == \\E a \\in InvokeAnswers : a.cut\n\n"
         ));
         text.push_str(STEPS);
 
@@ -3155,6 +3364,18 @@ mod tests {
         &rest[..rest.find("\n\n").unwrap_or(rest.len())]
     }
 
+    /// The definition `head` opens in `module`, then each operator a stage
+    /// of it is lifted into (`<owner>_..`, [`Lets::stage`]).
+    fn with_stages(module: &str, head: &str, owner: &str) -> String {
+        let mut text = definition(module, head).to_string();
+        for (at, _) in module.match_indices(&format!("\n{owner}_")) {
+            let rest = &module[at + 1..];
+            text.push('\n');
+            text.push_str(&rest[..rest.find("\n\n").unwrap_or(rest.len())]);
+        }
+        text
+    }
+
     const BARE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
             datamodel="null" initial="a">
         <state id="a"><transition event="go" target="pass"/></state>
@@ -3357,7 +3578,7 @@ mod tests {
     #[test]
     fn the_parts_stay_for_the_checker() {
         let flat = written(HISTORY).flat;
-        let microstep = definition(&flat, "Microstep(sel, m)");
+        let microstep = with_stages(&flat, "Microstep(sel, m)", "Microstep");
         for part in [
             "IF ExitOrder THEN",
             "IF EntryOrder THEN",
@@ -3377,11 +3598,157 @@ mod tests {
         assert!(definition(&flat, "StopResult").contains("IF ExitOrder THEN"));
         assert!(definition(&flat, "SelectTransitions(e, m)").contains("RemoveConflicts"));
         let parallel = written(PARALLEL).flat;
-        let microstep = definition(&parallel, "Microstep(sel, m)");
+        let microstep = with_stages(&parallel, "Microstep(sel, m)", "Microstep");
         for part in ["DoneCompound", "DoneParallel"] {
             assert!(microstep.contains(part), "{part} in\n{microstep}");
         }
         assert!(definition(&parallel, "StartFrom(m)").contains("FillParallel"));
+    }
+
+    /// A stage of a chain, a choice between the stage before it and what is
+    /// built from it, is an operator of what it reads, typed for Apalache,
+    /// and the `LET` applies it to the stage before it once (docs/adr/0179,
+    /// "What tlapm does with a chain of stages"). Turns red if a stage is
+    /// written into the `LET` again, its operator reads a name it is not
+    /// given, its parameters are out of the order the owner's and the
+    /// `LET`'s are, or its type is lost.
+    #[test]
+    fn a_stage_is_an_operator_of_what_it_reads() {
+        let mut lets = Lets::new(MICROSTEP, "ms_");
+        let exited = lets.cond(
+            "ex1",
+            Cond::all([Cond::atom("m.conf.s_a"), Cond::atom("sel.pick[1] = 1")]),
+        );
+        let base = lets.define("e0", FLAT_MACHINE, "[m EXCEPT !.hist = m.hist]".to_string());
+        let left = format!("[{base} EXCEPT !.conf.s_a = FALSE, !.m = @]");
+        let stage = lets.stage("x1", FLAT_MACHINE, choice(&exited, &left, &base));
+        assert_eq!(stage, "ms_x1");
+        let alias = lets.stage("x2", FLAT_MACHINE, stage.clone());
+        let (lifted, body) = lets.finish(&alias);
+        assert_eq!(
+            lifted,
+            "\\* The stage ms_x1 of Microstep.\n\
+             \\* @type: (Bool, $fmachine) => $fmachine;\n\
+             Microstep_x1(ms_ex1, ms_e0) ==\n    \
+             IF ms_ex1 THEN [ms_e0 EXCEPT !.conf.s_a = FALSE, !.m = @] ELSE ms_e0\n\n"
+        );
+        assert_eq!(
+            body,
+            "    LET ms_ex1 == (m.conf.s_a /\\ (sel.pick[1] = 1))\n        \
+             ms_e0 == [m EXCEPT !.hist = m.hist]\n        \
+             ms_x1 == Microstep_x1(ms_ex1, ms_e0)\n        \
+             ms_x2 == ms_x1\n    \
+             IN  ms_x2"
+        );
+    }
+
+    /// A stage that takes steps of its own keeps them in its operator, and
+    /// an operator of no name of the `LET` and no parameter is a constant.
+    /// Turns red if a step of a stage is written into the owner's `LET`, or
+    /// an operator of nothing is applied as one of something.
+    #[test]
+    fn the_steps_of_a_stage_stay_in_its_operator() {
+        let mut lets = Lets::new(INVOKE_ANSWERS, "ia_");
+        let first = lets.stage(
+            "1",
+            ANSWERS,
+            "IF \"a\" \\in invoking THEN {NoAnswer(services)} ELSE {}".to_string(),
+        );
+        let mut within = Lets::new(lets.owner, lets.prefix);
+        let step = within.define("2a", ANSWERS, format!("{first} \\cup {first}"));
+        let second = lets.stage_within(
+            "2",
+            ANSWERS,
+            within,
+            &format!("IF {step} = {{}} THEN {first} ELSE {step}"),
+        );
+        let (lifted, body) = lets.finish(&second);
+        assert_eq!(
+            lifted,
+            "\\* The stage ia_1 of InvokeAnswers.\n\
+             \\* @type: Set($fanswer);\n\
+             InvokeAnswers_1 ==\n    \
+             IF \"a\" \\in invoking THEN {NoAnswer(services)} ELSE {}\n\n\
+             \\* The stage ia_2 of InvokeAnswers.\n\
+             \\* @type: Set($fanswer) => Set($fanswer);\n\
+             InvokeAnswers_2(ia_1) ==\n    \
+             LET ia_2a == ia_1 \\cup ia_1\n    \
+             IN  IF ia_2a = {} THEN ia_1 ELSE ia_2a\n\n"
+        );
+        assert_eq!(
+            body,
+            "    LET ia_1 == InvokeAnswers_1\n        \
+             ia_2 == InvokeAnswers_2(ia_1)\n    \
+             IN  ia_2"
+        );
+    }
+
+    /// Every stage of every chain a document's operators build is written in
+    /// their `LET`s as an operator applied to names, each defined before the
+    /// operator that reads it, and no `EXCEPT` there has a name of the `LET`
+    /// as its base. Turns red if a chain of exits, of entries, of the rows'
+    /// content or of the calls writes a stage into a `LET` again, where tlapm
+    /// writes it out as often as it is read.
+    #[test]
+    fn every_stage_of_a_flat_module_is_an_operator() {
+        let path = format!(
+            "{}/tests/fixtures/formal_seam_call/door.scxml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut seam = SCXMLParser::new()
+            .parse_file(&path)
+            .expect("the fixture is valid as a file is");
+        crate::analyzer::analyze(&mut seam, &path);
+        let seam = document_model::write(&seam, "door.scxml", Options::default())
+            .expect("a model")
+            .flat;
+        let chained = |name: &str| {
+            let suffix = name.split_once('_').map_or("", |(_, suffix)| suffix);
+            let tag = suffix.trim_end_matches(|c: char| c.is_ascii_digit());
+            (suffix.len() > tag.len() && ["xr", "xo", "nd", "nr", "c", ""].contains(&tag))
+                || suffix == "left"
+        };
+        for flat in [written(HISTORY).flat, written(PARALLEL).flat, seam] {
+            let mut stages = 0;
+            for (head, owner) in [
+                ("Microstep(sel, m)", "Microstep"),
+                ("StartFrom(m)", "StartFrom"),
+                ("StopResult", "StopResult"),
+                ("InvokeAnswers", "InvokeAnswers"),
+            ] {
+                let text = definition(&flat, head);
+                let opens = flat.find(&format!("\n{head} ==")).expect(head);
+                for line in text.lines().skip(1) {
+                    let line = line.trim_start().trim_start_matches("LET ");
+                    let Some((name, def)) = line.split_once(" == ") else {
+                        continue;
+                    };
+                    assert!(
+                        !def.contains(" EXCEPT ")
+                            || def.starts_with("[m ")
+                            || def.starts_with("[m."),
+                        "{name} in {head} is an EXCEPT of a stage:\n{text}"
+                    );
+                    if !chained(name) {
+                        continue;
+                    }
+                    stages += 1;
+                    if is_name(def) {
+                        continue;
+                    }
+                    let operator = def.split('(').next().unwrap_or(def);
+                    assert!(
+                        operator.starts_with(&format!("{owner}_")) && is_name(operator),
+                        "{name} in {head} is no operator of a stage:\n{text}"
+                    );
+                    let defined = flat
+                        .find(&format!("\n{def} ==\n"))
+                        .unwrap_or_else(|| panic!("{def} is not defined:\n{flat}"));
+                    assert!(defined < opens, "{def} is defined after {head}");
+                }
+            }
+            assert!(stages > 0, "no stage is read:\n{flat}");
+        }
     }
 
     /// docs/adr/0170, the amendment in order step 8: a state that calls a seam
@@ -3405,7 +3772,7 @@ mod tests {
         let flat = document_model::write(&model, "door.scxml", Options::default())
             .expect("a model")
             .flat;
-        let answers = definition(&flat, "InvokeAnswers");
+        let answers = with_stages(&flat, "InvokeAnswers", "InvokeAnswers");
         for part in [
             "IF \"asking\" \\in invoking",
             "THEN DocInvokeAfter(\"asking\", {NoAnswer(services)}, datamodel, currentEvent, ",
@@ -3414,7 +3781,7 @@ mod tests {
         ] {
             assert!(answers.contains(part), "{part} in\n{answers}");
         }
-        let microstep = definition(&flat, "Microstep(sel, m)");
+        let microstep = with_stages(&flat, "Microstep(sel, m)", "Microstep");
         for part in ["!.inv = @ \\cup {\"again\"}", "!.inv = @ \\ ("] {
             assert!(microstep.contains(part), "{part} in\n{microstep}");
         }
