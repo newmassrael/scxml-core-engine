@@ -106,6 +106,7 @@
         "validation/union-tag-collision",
         "validation/map-key-type",
         "validation/map-in-wire-position",
+        "validation/map-order-comparison",
         "validation/deployment-value-assigned",
         "validation/input-assigned",
         "validation/input-initialized",
