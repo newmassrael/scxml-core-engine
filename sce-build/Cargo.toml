@@ -11,7 +11,10 @@
 name = "sce-build"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.87"
+# libxml 0.3.26, the first release whose schema parser context is made by a
+# constructor that returns its errors (the `xsd` feature below, on by
+# default), declares Rust 1.88, and a build needs what it compiles.
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
@@ -63,7 +66,11 @@ sce-rust-regexp = { path = "../backends/rust/regexp", features = ["build"] }
 # `default-features = false`. That does not silently drop validation:
 # `xsd_validator::validate_or_skip` returns `NotValidated(FeatureDisabled)` and
 # the parser reports it.
-libxml = { version = "0.3", optional = true }
+#
+# 0.3.26 at least: the first release with `SchemaParserContext::try_from_file`,
+# which returns the errors `from_file` panicked with, and which deprecated
+# `from_file` (`xsd_validator::with_compiled_schema`).
+libxml = { version = "0.3.26", optional = true }
 # Jinja2-compatible template engine (renders existing .jinja2 templates).
 # `loader` lets an environment read a template when a render first names it,
 # so a backend pays for the templates it renders rather than for the tree —

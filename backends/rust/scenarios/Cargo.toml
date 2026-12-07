@@ -5,9 +5,9 @@
 name = "sce-rust-scenarios"
 version.workspace = true
 edition.workspace = true
-# The generator its build script links (`sce-build`) declares 1.87, and a build
+# The generator its build script links (`sce-build`) declares 1.88, and a build
 # needs its build-dependencies (docs/adr/0097).
-rust-version = "1.87"
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

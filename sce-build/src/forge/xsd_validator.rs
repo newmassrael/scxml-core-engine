@@ -290,8 +290,13 @@ fn with_compiled_schema<R>(
     COMPILED.with(|compiled| {
         let mut compiled = compiled.borrow_mut();
         let entry = compiled.entry(schema_path.to_string()).or_insert_with(|| {
-            let mut schema_parser = SchemaParserContext::from_file(schema_path);
-            SchemaValidationContext::from_parser(&mut schema_parser)
+            // A path libxml2 cannot be handed (one with a NUL byte), or a
+            // parser context it does not make, is refused as the schema's own
+            // errors are: with the diagnostics libxml reports, not a panic.
+            SchemaParserContext::try_from_file(schema_path)
+                .and_then(|mut schema_parser| {
+                    SchemaValidationContext::from_parser(&mut schema_parser)
+                })
                 .map_err(|errs| errs.iter().map(format_error).collect())
         });
         match entry {
@@ -749,6 +754,24 @@ mod tests {
     #[test]
     fn valid_codec_passes() {
         validate(VALID_CODEC, "valid_codec.scxml", &schema()).expect("must pass");
+    }
+
+    /// A schema path no parser context can be made for is a refusal the
+    /// caller reads, as a schema that does not compile is, and never a
+    /// panic: a path with a NUL byte cannot be handed to libxml2.
+    #[test]
+    fn a_schema_path_libxml2_cannot_take_is_refused_not_a_panic() {
+        let err = validate(
+            VALID_CODEC,
+            "nul_schema.scxml",
+            Path::new("schemas/sce-forge\0.xsd"),
+        )
+        .unwrap_err();
+        assert_eq!(err.source_label, "nul_schema.scxml", "{err}");
+        assert_eq!(err.diagnostics.len(), 1, "{err}");
+        let d = &err.diagnostics[0];
+        assert!(d.message.contains("NUL"), "{err}");
+        assert_eq!((d.line, d.col), (None, None), "{err}");
     }
 
     #[test]

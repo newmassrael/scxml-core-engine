@@ -5,7 +5,8 @@
 name = "sce-rust-tests"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.87"
+# What `sce-build`, which it builds with, declares.
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
