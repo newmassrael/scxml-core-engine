@@ -46,7 +46,7 @@ use crate::forge::model::{
     GrammarCase, GrammarLiteral, GrammarModel, GrammarPart, GrammarRead, GrammarRule, GrammarToken,
     GrammarTokenValue, PeekByteSpec, PoolSharing, PresentIfPredicate, PresentIfScope,
     ProcedureAssign, ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction,
-    ProcedureState, ProcedureTransition, TestVector, TestVectorValue, TlvAdmission,
+    ProcedureState, ProcedureTransition, TestVector, TestVectorArg, TestVectorValue, TlvAdmission,
     TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat, TlvTerminateStrategy, VariantArm,
 };
 use crate::forge::model::{
@@ -1878,49 +1878,83 @@ fn parse_const(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmConst, Pa
     })
 }
 
-/// `test <hex> -> (bool|uint|int) <literal> @line <n>`
+/// `test <param>=<kind>:<literal> ... -> <kind>:<literal> @line <n>`
 fn parse_test_vector(line: &Line<'_>) -> Result<TestVector, ParseError> {
     let w: Vec<&str> = line.text.split_whitespace().collect();
-    let hex_text = w
-        .get(1)
-        .and_then(|h| h.strip_prefix("0x"))
-        .ok_or_else(|| ParseError {
-            line: line.number,
-            why: "a test vector needs `0x<hex>`".to_string(),
-        })?;
-    let hex = (0..hex_text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex_text[i..i + 2], 16))
-        .collect::<Result<Vec<u8>, _>>()
-        .map_err(|_| ParseError {
-            line: line.number,
-            why: "a test vector's hex is not hex".to_string(),
-        })?;
-    let literal = w.get(4).copied().unwrap_or("");
-    let bad = || ParseError {
+    let bad = |why: String| ParseError {
         line: line.number,
-        why: format!("`{literal}` is not a test-vector literal"),
+        why,
     };
-    // ⚠ Through `source_literal`: the renderer writes the author's
-    // spelling, so a hex expected value arrives here as `0x29B1`.
-    let value = match w.get(3).copied() {
-        Some("bool") => TestVectorValue::Bool(literal == "true"),
-        Some("uint") => {
-            TestVectorValue::Uint(crate::source_literal::read_unsigned(literal).ok_or_else(bad)?)
-        }
-        Some("int") => {
-            TestVectorValue::Int(crate::source_literal::read_signed(literal).ok_or_else(bad)?)
+    let arrow = w
+        .iter()
+        .position(|word| *word == "->")
+        .ok_or_else(|| bad("a test vector needs `->` before its expected value".to_string()))?;
+    let args = w
+        .get(1..arrow)
+        .unwrap_or_default()
+        .iter()
+        .map(|arg| {
+            let (param, literal) = arg
+                .split_once('=')
+                .ok_or_else(|| bad(format!("`{arg}` is not `<param>=<kind>:<literal>`")))?;
+            let (value, value_text) = read_vector_word(literal, line.number)?;
+            Ok(TestVectorArg {
+                param: undo(param, line.number)?,
+                value,
+                value_text,
+            })
+        })
+        .collect::<Result<Vec<_>, ParseError>>()?;
+    let expected = w
+        .get(arrow + 1)
+        .ok_or_else(|| bad("a test vector needs its expected value after `->`".to_string()))?;
+    let (value, value_text) = read_vector_word(expected, line.number)?;
+    Ok(TestVector {
+        args,
+        value,
+        value_text,
+        source_line: w.get(arrow + 3).and_then(|v| v.parse().ok()).unwrap_or(0),
+    })
+}
+
+/// One value of a test-vector row, as `pseudo` writes it, `<kind>:<literal>`,
+/// with the author's spelling of a number kept beside it.
+///
+/// ⚠ Through `source_literal`: the renderer writes the author's spelling, so
+/// a hex expected value arrives here as `0x29B1`.
+fn read_vector_word(word: &str, line: usize) -> Result<(TestVectorValue, String), ParseError> {
+    let bad = || ParseError {
+        line,
+        why: format!("`{word}` is not a test-vector literal"),
+    };
+    let (kind, literal) = word.split_once(':').ok_or_else(bad)?;
+    Ok(match kind {
+        "bool" => (TestVectorValue::Bool(literal == "true"), String::new()),
+        "uint" => (
+            TestVectorValue::Uint(crate::source_literal::read_unsigned(literal).ok_or_else(bad)?),
+            literal.to_string(),
+        ),
+        "int" => (
+            TestVectorValue::Int(crate::source_literal::read_signed(literal).ok_or_else(bad)?),
+            literal.to_string(),
+        ),
+        "text" => (
+            TestVectorValue::Text(undo_word(literal, line)?),
+            String::new(),
+        ),
+        "bytes" => {
+            let hex = literal.strip_prefix("0x").ok_or_else(bad)?;
+            if !hex.len().is_multiple_of(2) {
+                return Err(bad());
+            }
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+                .collect::<Result<Vec<u8>, _>>()
+                .map_err(|_| bad())?;
+            (TestVectorValue::Bytes(bytes), String::new())
         }
         _ => return Err(bad()),
-    };
-    Ok(TestVector {
-        hex,
-        value_text: match w.get(3).copied() {
-            Some("uint") | Some("int") => literal.to_string(),
-            _ => String::new(),
-        },
-        value,
-        source_line: w.get(6).and_then(|v| v.parse().ok()).unwrap_or(0),
     })
 }
 

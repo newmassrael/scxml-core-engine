@@ -31,4 +31,7 @@
     </sce:foreach>
     <sce:return expr="out"/>
   </sce:body>
+  <sce:test-vector hex="" value=""/>
+  <sce:test-vector hex="070707" value="07"/>
+  <sce:test-vector hex="01010201" value="010201"/>
 </scxml>

@@ -10,10 +10,19 @@
    shapes reject upstream in `render_codec_test_vector_sidecar` so
    authors get a precise gate error rather than a broken sidecar.
    Each row also holds the codec's computed size to the bytes its
-   encode wrote (docs/adr/0200). #}
+   encode wrote (docs/adr/0200).
+
+   The sidecar is a module of its own, a sibling of the codec's unit
+   (`#[cfg(test)] mod <unit>_test;` beside `pub mod <unit>;`), so it reads
+   the unit through `super` and names the runtime by absolute paths. It
+   encodes into a slice the row's own length, through the runtime's
+   `SliceSink`, so it allocates nothing and runs in a crate that turns on no
+   allocator. #}
 
 // SCE Forge: Auto-generated codec test-vector sidecar (RFC §synth-5-B)
 // Companion to {{ name }}.rs — do not edit; regenerate from the source SCXML.
+
+use super::{{ name }}::*;
 
 {% for tv in test_vectors %}
 #[test]
@@ -23,15 +32,15 @@ fn test_vector_{{ name }}_l{{ tv.source_line }}() {
         {{ f.name_snake }}: {{ f.value_build_rust }},
 {% endfor %}
     };
-{% if encode_may_fail %}
-    let encoded = actual.encode_to_vec()
-        .expect("<sce:test-vector> at SCXML L{{ tv.source_line }}: encode refused the value");
-{% else %}
-    let encoded = actual.encode_to_vec();
-{% endif %}
+    let mut encoded_bytes = [0u8; {{ tv.byte_count }}];
+    let mut sink = ::sce_forge_runtime::codec::SliceSink::new(&mut encoded_bytes);
+    actual.encode(&mut sink).expect(
+        "<sce:test-vector> at SCXML L{{ tv.source_line }}: encode refused the value or wrote past the {{ tv.byte_count }} bytes the row expects",
+    );
+    let encoded: &[u8] = sink.into_written();
     let expected: &[u8] = {{ tv.bytes_literal_rust }};
     assert_eq!(
-        encoded.as_slice(), expected,
+        encoded, expected,
         "<sce:test-vector> at SCXML L{{ tv.source_line }}: encode produced {:?}, expected {:?}",
         encoded, expected
     );
@@ -46,7 +55,7 @@ fn test_vector_{{ name }}_l{{ tv.source_line }}() {
         "<sce:test-vector> at SCXML L{{ tv.source_line }}: size_of said {} bytes, encode wrote {}",
         sized, encoded.len()
     );
-    let mut cursor = SceCursor::new(expected);
+    let mut cursor = ::sce_forge_runtime::codec::SceCursor::new(expected);
     let decoded = {{ name_pascal }}::decode(&mut cursor)
         .expect("<sce:test-vector> at SCXML L{{ tv.source_line }}: decode failed");
     assert_eq!(
@@ -68,7 +77,7 @@ fn test_vector_{{ name }}_l{{ tv.source_line }}() {
     // `&str` literal (docs/adr/0077 §3). `try_into_owned` is fallible (the bounded
     // copy re-checks the decode bound); the decode above already proved the
     // value fits, so the projection cannot fail here.
-    let owned = {{ name_pascal }}::decode(&mut SceCursor::new(expected))
+    let owned = {{ name_pascal }}::decode(&mut ::sce_forge_runtime::codec::SceCursor::new(expected))
         .expect("<sce:test-vector> at SCXML L{{ tv.source_line }}: decode for into_owned failed")
         .try_into_owned()
         .expect("<sce:test-vector> at SCXML L{{ tv.source_line }}: try_into_owned exceeded a bounded field");
@@ -84,14 +93,14 @@ fn test_vector_{{ name }}_l{{ tv.source_line }}() {
     // an owned value reaches the borrowed-only `encode`. Every sidecar-
     // eligible codec is scalar / bytes / string (no bounded list reaches
     // this gate), so the projection is infallible.
+    let mut reencoded_bytes = [0u8; {{ tv.byte_count }}];
+    let mut sink = ::sce_forge_runtime::codec::SliceSink::new(&mut reencoded_bytes);
+    owned.as_borrowed().encode(&mut sink).expect(
+        "<sce:test-vector> at SCXML L{{ tv.source_line }}: as_borrowed encode refused the value or wrote past the {{ tv.byte_count }} bytes the row expects",
+    );
+    let reencoded: &[u8] = sink.into_written();
     assert_eq!(
-{% if encode_may_fail %}
-        owned.as_borrowed().encode_to_vec()
-            .expect("<sce:test-vector> at SCXML L{{ tv.source_line }}: as_borrowed encode refused the value")
-            .as_slice(), expected,
-{% else %}
-        owned.as_borrowed().encode_to_vec().as_slice(), expected,
-{% endif %}
+        reencoded, expected,
         "<sce:test-vector> at SCXML L{{ tv.source_line }}: as_borrowed re-encode mismatch"
     );
 {% endif %}

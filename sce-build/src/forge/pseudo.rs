@@ -1746,19 +1746,23 @@ fn render_arm_import(import: &crate::forge::model::ForgeImport, out: &mut Out<'_
 }
 
 fn render_test_vector(tv: &TestVector, out: &mut Out<'_>) {
-    let hex: String = tv.hex.iter().map(|b| format!("{b:02x}")).collect();
-    let value = match &tv.value {
-        TestVectorValue::Bool(b) => format!("bool {b}"),
-        // The author's spelling: an expected result is written in hex.
-        TestVectorValue::Uint(v) => format!(
-            "uint {}",
-            text(&crate::source_literal::as_written(&tv.value_text, v))
-        ),
-        TestVectorValue::Int(v) => format!(
-            "int {}",
-            text(&crate::source_literal::as_written(&tv.value_text, v))
-        ),
-    };
+    // One word per argument, `<param>=<kind>:<literal>`, then the expected
+    // value as one word too: a text is the one value here that may hold a
+    // space, and [`word`] keeps it to one word, so the reader splits the line
+    // on whitespace and finds `->` as the one word it is.
+    let mut words: Vec<String> = tv
+        .args
+        .iter()
+        .map(|arg| {
+            format!(
+                "{}={}",
+                text(&arg.param),
+                vector_word(&arg.value, &arg.value_text)
+            )
+        })
+        .collect();
+    words.push("->".to_string());
+    words.push(vector_word(&tv.value, &tv.value_text));
     // ⚠ `source_line` is printed although it is a position, not
     // behaviour. Unlike every other position in the IR it is NOT named
     // `source_location`, so a round-trip comparison that strips that one
@@ -1768,8 +1772,30 @@ fn render_test_vector(tv: &TestVector, out: &mut Out<'_>) {
     // hand-kept exclusion list this design exists to avoid.
     out.line_of(vec![
         Part::Word(Word::Test),
-        Part::Text(format!("0x{hex} -> {value} @line {}", tv.source_line)),
+        Part::Text(format!("{} @line {}", words.join(" "), tv.source_line)),
     ]);
+}
+
+/// One value of a test-vector row as one word, `<kind>:<literal>`: a number
+/// as the author spelled it (`written`, an expected result being written in
+/// hex), a byte string in hex, a text through [`word`].
+fn vector_word(value: &TestVectorValue, written: &str) -> String {
+    match value {
+        TestVectorValue::Bool(b) => format!("bool:{b}"),
+        TestVectorValue::Uint(v) => format!(
+            "uint:{}",
+            word(&crate::source_literal::as_written(written, v))
+        ),
+        TestVectorValue::Int(v) => format!(
+            "int:{}",
+            word(&crate::source_literal::as_written(written, v))
+        ),
+        TestVectorValue::Text(s) => format!("text:{}", word(s)),
+        TestVectorValue::Bytes(bytes) => format!(
+            "bytes:0x{}",
+            bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        ),
+    }
 }
 
 // ── Procedure ──────────────────────────────────────────────────

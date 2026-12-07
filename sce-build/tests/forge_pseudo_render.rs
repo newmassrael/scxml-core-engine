@@ -25,9 +25,9 @@ use sce_build::forge::model::{
     OverflowPolicy, PeekByteSpec, PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureAssign,
     ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction, ProcedureState,
     ProcedureTransition, RangeRule, RateOfChangeRule, ReassemblyConfig, SceType, TestVector,
-    TestVectorValue, ThresholdMonitor, TimerModel, TlvAdmission, TlvEntryFlagBind, TlvEntryId,
-    TlvKnown, TlvRepeat, TlvReserved, TlvTerminateStrategy, TransformModel, ValidatorModel,
-    ValidatorRules, VariantArm, WorkerModel,
+    TestVectorArg, TestVectorValue, ThresholdMonitor, TimerModel, TlvAdmission, TlvEntryFlagBind,
+    TlvEntryId, TlvKnown, TlvRepeat, TlvReserved, TlvTerminateStrategy, TransformModel,
+    ValidatorModel, ValidatorRules, VariantArm, WorkerModel,
 };
 use sce_build::forge::pseudo::{render, Unsupported};
 use sce_build::forge::unpseudo;
@@ -201,7 +201,20 @@ fn an_algorithm_renders_every_form_it_can_carry() {
             },
         ],
         test_vectors: vec![TestVector {
-            hex: vec![0x01, 0xff],
+            // One argument per parameter: the byte string in hex, and the
+            // number as its author spelled it.
+            args: vec![
+                TestVectorArg {
+                    param: "data".to_string(),
+                    value: TestVectorValue::Bytes(vec![0x01, 0xff]),
+                    value_text: String::new(),
+                },
+                TestVectorArg {
+                    param: "seed".to_string(),
+                    value: TestVectorValue::Uint(0x1D0F),
+                    value_text: "0x1D0F".to_string(),
+                },
+            ],
             value: TestVectorValue::Uint(10673),
             // The author's spelling, hex as every fixture writes it.
             value_text: "0x29B1".to_string(),
@@ -230,7 +243,7 @@ algorithm crc(data: bytes, seed: uint16) -> bytes returns-max 64
   foreach b in data:
     crc = crc ^ b
   return out
-  test 0x01ff -> uint 0x29B1 @line 12
+  test data=bytes:0x01ff seed=uint:0x1D0F -> uint:0x29B1 @line 12
 ";
 
     assert_eq!(render(&ForgeDocument::Algorithm(m)).unwrap(), expected);
