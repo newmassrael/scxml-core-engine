@@ -44,6 +44,13 @@ What the model reads so far, and refuses by name past it:
   low group first, the high bit set on every byte but the last, and the ninth
   byte, where a value reaches it, all eight bits
   (docs/spec/synth/rfc-sce-protocol-synthesis.md, Appendix B);
+* an unsigned field written as a QUIC variable-length integer
+  (`sce:bit-size="quic-varint"`, RFC 9000 §16, docs/adr/0198): the two highest
+  bits of the first byte name a length of 1, 2, 4 or 8 bytes, the shortest
+  that holds the value, and the rest of those bytes hold it, most significant
+  first, so it holds at most 62 bits. A 64-bit one the value states past them
+  is refused (`vle-width-overflow`), and a number derived into one past them
+  is refused as a number past any field is;
 * a flag set (`<sce:flags>`), of a fixed width or a VLE, presented whole: its
   value is the carrier, with each flag the encoding derives set by the encoder;
 * bytes or text (`sce:type="bytes"`, `"string"`, the text as UTF-8) whose
@@ -296,7 +303,12 @@ class Refused(Exception):
 LENGTH_OUT_OF_RANGE = "length-out-of-range"
 PRESENT_IF_MISMATCH = "present-if-mismatch"
 INCONSISTENT_SOURCE = "inconsistent-source"
-REFUSALS = (LENGTH_OUT_OF_RANGE, PRESENT_IF_MISMATCH, INCONSISTENT_SOURCE)
+VLE_WIDTH_OVERFLOW = "vle-width-overflow"
+REFUSALS = (LENGTH_OUT_OF_RANGE, PRESENT_IF_MISMATCH, INCONSISTENT_SOURCE, VLE_WIDTH_OVERFLOW)
+
+#: The bits a QUIC variable-length integer holds (RFC 9000 §16): its first
+#: byte's two highest name its length, so eight bytes hold 62.
+QUIC_VARINT_BITS = 62
 
 
 class EncodeRefused(Exception):
@@ -480,10 +492,11 @@ class Field:
     #: The `sce:type` of a field, or the kind of element: `embed`, `repeat`,
     #: `tlv-chain`.
     sce_type: str
-    #: `fixed`, `vle`, `length-ref` or `tail` for a field; `body`, `list` for
-    #: the codec it holds.
+    #: `fixed`, `vle`, `quic`, `length-ref` or `tail` for a field; `body`,
+    #: `list` for the codec it holds.
     size: str
-    #: The bits of a fixed field, or the bits a VLE holds.
+    #: The bits of a fixed field, or of the type a VLE or a QUIC integer is
+    #: of.
     bits: int
     byte: int
     bit_offset: int | None
@@ -655,6 +668,11 @@ class Field:
         `O` to `O + N`, counted from the least significant."""
         word = int.from_bytes(data, self.order())
         return (word >> (self.bit_offset or 0)) & ((1 << self.bits) - 1)
+
+    def held_bits(self) -> int:
+        """The bits a value of this field takes on the wire: its own, or for a
+        QUIC integer of 64 bits the 62 its encoding holds."""
+        return min(self.bits, QUIC_VARINT_BITS) if self.size == "quic" else self.bits
 
     def measure(self) -> str:
         """How the element that measures this one measures it."""
@@ -1624,6 +1642,8 @@ def read_document(path: Path) -> Codec:
         elif written_as in WIDTH:
             if size_text == "vle":
                 size, bits = "vle", WIDTH[written_as]
+            elif size_text == "quic-varint":
+                size, bits = "quic", WIDTH[written_as]
             elif size_text is not None and size_text.isdigit():
                 size, bits = "fixed", int(size_text)
                 offset = attribute_int(node, "bit-offset") or 0
@@ -1678,6 +1698,26 @@ def vle(value: int) -> bytes:
         value >>= 7
     out.append(value & 0xFF)
     return bytes(out)
+
+
+def quic_varint(value: int) -> bytes:
+    """RFC 9000 §16: the shortest of one, two, four or eight bytes that holds
+    the value, most significant first, its length in the first byte's two
+    highest bits."""
+    for prefix, length in enumerate((1, 2, 4, 8)):
+        if value < 1 << (8 * length - 2):
+            encoded = bytearray(value.to_bytes(length, "big"))
+            encoded[0] |= prefix << 6
+            return bytes(encoded)
+    raise ValueError(f"{value} is past the 62 bits of a QUIC variable-length integer")
+
+
+def read_quic_varint(frame: bytes, at: int) -> tuple[int, int]:
+    length = 1 << (frame[at] >> 6)
+    if at + length > len(frame):
+        raise ValueError("the frame ends inside a QUIC variable-length integer")
+    value = int.from_bytes(frame[at : at + length], "big") & ((1 << (8 * length - 2)) - 1)
+    return value, at + length
 
 
 def read_vle(frame: bytes, at: int) -> tuple[int, int]:
@@ -2072,7 +2112,7 @@ def tag_width(codec: Codec, variant: Field) -> int:
     tag = codec.field(carrier)
     if tag.sce_type not in WIDTH:
         raise Unread(f"{codec.name}: the tag `{carrier}` is not an unsigned number")
-    return tag.bits
+    return tag.held_bits()
 
 
 def arm_held(codec: Codec, variant: Field, value) -> Arm:
@@ -2384,7 +2424,7 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
             else:
                 # A derived number past its field; a stated one is the value's
                 # own number, held to its field's bits below.
-                past_measure(codec, f.id, value, f.bits)
+                past_measure(codec, f.id, value, f.held_bits())
                 # A number the value states beside content that says it is
                 # said twice, and the two must agree (docs/adr/0065 §6 R4b).
                 if codec.stated(f) and source[f.id] not in (None, value):
@@ -2402,8 +2442,16 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
             value = source[f.id]
         if not isinstance(value, int) or value < 0 or value >= 1 << f.bits:
             raise ValueError(f"{codec.name}: `{f.id}` = {value!r} has more than {f.bits} bits")
+        if value >= 1 << f.held_bits():
+            # A value of the field's type its encoding does not hold: a 64-bit
+            # QUIC integer past 62 bits, which the encode refuses
+            # (docs/adr/0198 D4, D5).
+            raise EncodeRefused(VLE_WIDTH_OVERFLOW, f"{codec.name}: `{f.id}` = {value} is past "
+                                f"the {f.held_bits()} bits its encoding holds")
         if f.size == "vle":
             out += vle(value)
+        elif f.size == "quic":
+            out += quic_varint(value)
         elif fixed and f.size == "fixed":
             words[f.id] = value
             if f is fixed[-1]:
@@ -2575,6 +2623,11 @@ def decode_at(
         if f.size == "vle":
             within(1, f.id)
             value, at = read_vle(frame[:end], at)
+        elif f.size == "quic":
+            within(1, f.id)
+            value, at = read_quic_varint(frame[:end], at)
+            if value >= 1 << f.bits:
+                raise ValueError(f"{codec.name}: `{f.id}` = {value} is past its type")
         elif fixed and f.size == "fixed":
             # Each field is read from its word, and a byte no field holds is
             # not read (docs/adr/0095 §2).
@@ -2848,6 +2901,41 @@ FIXTURES = {
             ({"value": 1 << 63}, "bit 63 rides in the ninth byte's high bit"),
             ({"value": (1 << 64) - 1}, "the largest value: the ninth byte is all eight bits"),
         ]
+    ),
+    "codec_quic_varint_positions": Fixture(
+        [
+            ({"offset": 0, "payload": [], "items": [], "inner": {"seq": 0},
+              "body": {"arm": "codec_variant_session_open", "body": {"version": 0x0102}}},
+             "every integer in one byte; the open arm's tag is 1"),
+            ({"offset": 151288809941952652, "payload": [0x5A] * 64,
+              "items": [{"seq": 1}, {"seq": 2}, {"seq": 3}], "inner": {"seq": 0xBEEF},
+              "body": {"arm": "codec_variant_session_close", "body": {"reason": 9}}},
+             "RFC 9000 A.1's eight-byte offset, a length of 64 in two bytes, and the close "
+             "arm's tag 0x4000 in four"),
+            ({"offset": 494878333, "payload": [0x25] * 37, "items": [{"seq": 7}] * 4,
+              "inner": {"seq": 1}, "body": {"tag": 15293, "body": {"reason": 1}}},
+             "RFC 9000 A.1's four-byte offset, a list at its bound, and a tag no arm names in "
+             "two bytes"),
+            ({"offset": 15293, "payload": [1, 2, 3], "items": [{"seq": 0xFFFF}],
+              "inner": {"seq": 2}, "body": {"tag": 63, "body": {"reason": 0}}},
+             "RFC 9000 A.1's two-byte offset, and the largest tag of one byte"),
+            ({"offset": (1 << 62) - 1, "payload": [0xFF] * 100, "items": [], "inner": {"seq": 3},
+              "body": {"tag": 64, "body": {"reason": 2}}},
+             "the largest offset: eight bytes of ones; a payload at its bound; the smallest "
+             "tag of two bytes"),
+        ],
+        "a QUIC variable-length integer in each place a VLE may stand: a field the value "
+        "presents, a byte length, a list's count, a body's encoded length and a variant's tag, "
+        "each in the shortest of its four lengths. A 64-bit one holds 62 bits, so the encode "
+        "refuses an offset past them.",
+        [
+            ({"offset": 1 << 62, "payload": [], "items": [], "inner": {"seq": 0},
+              "body": {"arm": "codec_variant_session_open", "body": {"version": 1}}},
+             VLE_WIDTH_OVERFLOW, "2^62: the first offset past the 62 bits of the encoding"),
+            ({"offset": (1 << 64) - 1, "payload": [], "items": [], "inner": {"seq": 0},
+              "body": {"arm": "codec_variant_session_open", "body": {"version": 1}}},
+             VLE_WIDTH_OVERFLOW, "the largest value of the type"),
+        ],
     ),
     "codec_zenoh_close": Fixture(
         [
