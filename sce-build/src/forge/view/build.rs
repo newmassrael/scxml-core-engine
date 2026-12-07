@@ -429,7 +429,9 @@ impl Build<'_> {
         let (source, rows, size, passed) = match &table.source {
             ViewTableSource::Type(ty) => {
                 let (source, rows, max) = match ty {
-                    ValueType::Map { key, value, max } => (
+                    ValueType::Map {
+                        key, value, max, ..
+                    } => (
                         TableSource::Map {
                             key: key.to_string(),
                             value: value.to_string(),
@@ -443,7 +445,7 @@ impl Build<'_> {
                         },
                         max,
                     ),
-                    ValueType::Set { key, max } => (
+                    ValueType::Set { key, max, .. } => (
                         TableSource::Set {
                             key: key.to_string(),
                         },

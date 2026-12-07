@@ -686,6 +686,22 @@ pub(crate) fn read_arguments(
                         },
                     )
                 })?;
+                // docs/adr/0207, D6: a map or a set walked in the order of a
+                // comparison stands in a generic's slot by that record's step
+                // for algorithms, which reads the comparison the argument
+                // names; until it lands one is refused by name.
+                if let Some(ordered) = ty.ordered_map() {
+                    return Err(located(
+                        &node,
+                        doc_name,
+                        crate::forge::error::GenerateError::unsupported(format!(
+                            "{written}: `{ordered}` as a type argument is a map or a set walked \
+                             in the order of the comparison its type names, and no instance \
+                             holds one yet ({})",
+                            crate::forge::value_type::MAP_ORDER_SLOT_LANDING
+                        )),
+                    ));
+                }
                 arguments.types.push(TypeArgument { name, ty, line });
             }
             "bound-arg" => {

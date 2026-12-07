@@ -277,6 +277,16 @@ pub struct ComposedLowering {
     /// [`Self::maps`], the checker judges one before every lowering holds one,
     /// so the gate every route asks lets one through ([`Self::ANY_BACKEND`]).
     pub map_values: bool,
+    /// Whether it walks a map or a set whose type names the comparison its
+    /// keys are walked in, `order:<alias>` (docs/adr/0207, D1 and D5): the walk
+    /// kept in a sorted array of the entries' positions, a put of an absent
+    /// key inserting at its place, and the saved form and the snapshot in that
+    /// order. A lowering that holds a map but walks none in such an order
+    /// refuses one by name, naming that record (D8), at any depth of a map held
+    /// at a key. As with [`Self::maps`], the checker judges one before any
+    /// lowering walks one, so the gate every route asks lets one through
+    /// ([`Self::ANY_BACKEND`]).
+    pub map_orders: bool,
     /// Whether it holds a statechart's variable of `list<string[N]>[M]`
     /// (docs/adr/0086, section 7.3): a list of texts, each element held to the
     /// bound its element type states as a `string[N]` variable is, read by
@@ -302,8 +312,9 @@ impl ComposedLowering {
     /// and "Order of work", step 4), and a map of a nested value as the nested
     /// array, each write through a nested place copying the path to the root
     /// (D12), and a list of texts as an array of strings, each appended held to
-    /// its element's bound by the library's `bounded`. Pinned beside that
-    /// spelling (`composed_lowering/ecmascript.rs`).
+    /// its element's bound by the library's `bounded`. It walks no map in the
+    /// order of a comparison its type names yet (docs/adr/0207, D8). Pinned
+    /// beside that spelling (`composed_lowering/ecmascript.rs`).
     pub const ECMASCRIPT: Self = Self {
         name: "ecmascript",
         reads: true,
@@ -313,6 +324,7 @@ impl ComposedLowering {
         sends: true,
         maps: true,
         map_values: true,
+        map_orders: false,
         text_lists: true,
     };
 
@@ -333,6 +345,7 @@ impl ComposedLowering {
         sends: true,
         maps: true,
         map_values: true,
+        map_orders: true,
         text_lists: true,
     };
 
@@ -364,6 +377,7 @@ impl ComposedLowering {
             sends: false,
             maps: false,
             map_values: false,
+            map_orders: false,
             text_lists: false,
         };
         let walks = Self {
@@ -520,6 +534,7 @@ fn first_unlowered_composed_use(
         sends: lowers_sends,
         maps: lowers_maps,
         map_values: lowers_map_values,
+        map_orders: lowers_map_orders,
         text_lists: lowers_text_lists,
     } = lowering;
     // Each refusal names the construct and the lowering that has none of it,
@@ -616,6 +631,25 @@ fn first_unlowered_composed_use(
                          ({})",
                         var.id,
                         crate::forge::value_type::MAP_VALUE_LANDING
+                    ),
+                    at,
+                );
+            }
+        }
+        // A map or a set walked in the order of the comparison its type names,
+        // at any depth of a map held at a key, is held where the lowering keeps
+        // its walk in that order (docs/adr/0207, D5), and refused by name,
+        // naming that record, by a lowering that holds a map but walks none so
+        // yet (D8).
+        if lowers_maps && !lowers_map_orders {
+            if let Some(ordered) = ty.ordered_map() {
+                return not_lowered(
+                    format!(
+                        "<data id=\"{}\">: `{ordered}` in a statechart's variable is a map or a \
+                         set walked in the order of the comparison its type names, a type of the \
+                         language, and has no {lowering} lowering of one yet ({})",
+                        var.id,
+                        crate::forge::value_type::MAP_ORDER_LANDING
                     ),
                     at,
                 );
@@ -2964,7 +2998,9 @@ mod tests {
         // A map is the checker's before it is any lowering's (docs/adr/0108,
         // "Order of work", step 3): the gate lets a map variable through
         // whatever the rows say, which the gate's own walk is held to
-        // (`a_map_variable_passes_the_gate_and_is_refused_by_each_lowering_that_holds_none`).
+        // (`a_map_variable_passes_the_gate_and_is_refused_by_each_lowering_that_holds_none`),
+        // and so a map walked in the order its type names (docs/adr/0207, D8,
+        // `an_ordered_map_passes_the_gate_and_is_refused_by_each_lowering_that_walks_none`).
     }
 
     /// docs/adr/0108, D10: a statechart's map or set variable passes the gate
@@ -3021,6 +3057,61 @@ mod tests {
                 "{language:?} holds a map inside a list"
             );
         }
+    }
+
+    /// docs/adr/0207, D8: a map or a set walked in the order of the
+    /// comparison its type names, itself or held at a key of a map, passes
+    /// the gate every route asks, the checker's before any lowering's, and is
+    /// refused by name, naming that record, by every lowering that holds a map
+    /// and walks none in such an order: no lowering's row holds one yet.
+    #[test]
+    fn an_ordered_map_passes_the_gate_and_is_refused_by_each_lowering_that_walks_none() {
+        use crate::generator::Language;
+        let mut model = SCXMLModel {
+            datamodel: crate::model::Datamodel::SceStatic,
+            ..SCXMLModel::default()
+        };
+        for written in [
+            "set<uint16, order:ProtocolBefore>[16]",
+            "map<uint32, set<uint16, order:ProtocolBefore>[2]>[4]",
+        ] {
+            model.variables = vec![crate::model::Variable {
+                id: "offered".into(),
+                value_type: crate::forge::model::AlgorithmValueType::read(written).ok(),
+                ..crate::model::Variable::default()
+            }];
+            assert!(
+                first_unlowered_composed_use(&model, ComposedLowering::ANY_BACKEND).is_none(),
+                "{written}"
+            );
+            let lowerings = std::iter::once(ComposedLowering::ECMASCRIPT)
+                .chain(Language::ALL.iter().map(|l| ComposedLowering::of(*l)));
+            for lowering in lowerings.filter(|lowering| lowering.maps) {
+                assert!(
+                    !lowering.map_orders,
+                    "{} walks a map in an order before its step",
+                    lowering.name
+                );
+                let (refusal, _) = first_unlowered_composed_use(&model, lowering)
+                    .unwrap_or_else(|| panic!("{} walks {written} in its order", lowering.name));
+                assert!(
+                    refusal.contains("<data id=\"offered\">")
+                        && refusal.contains("order:ProtocolBefore")
+                        && refusal
+                            .contains(&format!("has no {} lowering of one yet", lowering.name))
+                        && refusal.contains("(docs/adr/0207, D8)"),
+                    "{}: {refusal}",
+                    lowering.name
+                );
+            }
+        }
+        // The same map in put order is held by each lowering that holds a map.
+        model.variables[0].value_type =
+            crate::forge::model::AlgorithmValueType::read("set<uint16>[16]").ok();
+        assert!(first_unlowered_composed_use(&model, ComposedLowering::ECMASCRIPT).is_none());
+        assert!(
+            first_unlowered_composed_use(&model, ComposedLowering::of(Language::Rust)).is_none()
+        );
     }
 
     /// docs/adr/0109, D12: a list of texts the deployment supplies is held and

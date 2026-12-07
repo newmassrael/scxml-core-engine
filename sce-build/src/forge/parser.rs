@@ -20064,6 +20064,22 @@ fn read_algorithm_slot_type(
     written.algorithm_view().map_err(|composition| {
         composition_refusal(node, doc_name, element, "an algorithm", &composition)
     })?;
+    // docs/adr/0207, D6: a map or a set walked in the order of a comparison is
+    // judged and lowered in an algorithm's slot by that record's step for
+    // algorithms. Until it lands one is refused by name, so no lowering walks
+    // it in the order each key was first put.
+    if let Some(ordered) = written.ordered_map() {
+        return Err(located(
+            node,
+            doc_name,
+            crate::forge::error::GenerateError::unsupported(format!(
+                "{element}: `{ordered}` in an algorithm is a map or a set walked in the order \
+                 of the comparison its type names, a type of the language, and no lowering \
+                 holds one there yet ({})",
+                crate::forge::value_type::MAP_ORDER_SLOT_LANDING
+            )),
+        ));
+    }
     // The bound stays in the type (docs/adr/0086, section 1.2); it is handed
     // back beside it for the position's own rules of where one stands.
     let bound = written.stated_outer_bound().cloned();

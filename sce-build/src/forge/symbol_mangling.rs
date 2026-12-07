@@ -35,7 +35,7 @@ use crate::forge::error::SourceLocation;
 use crate::forge::instance::CanonicalArgument;
 use crate::forge::model::{EnumRef, ForgeDocument, SceType};
 use crate::forge::provenance::forge_doc_source_location;
-use crate::forge::value_type::{Bound, DecimalType, MemberSort, TypeOf, WrittenType};
+use crate::forge::value_type::{Bound, DecimalType, MapOrder, MemberSort, TypeOf, WrittenType};
 use crate::model::{Action, SCXMLModel, State, Transition};
 use sha2::Digest as _;
 use std::collections::BTreeMap;
@@ -749,8 +749,14 @@ fn push_written_bound(out: &mut String, bound: Option<&Bound>) {
 }
 
 /// `ty`: the letter of its constructor, then its parts in the grammar's
-/// order.
+/// order. A map or a set walked in the order of a comparison (docs/adr/0207,
+/// D1) is `w` and the comparison's alias as a segment before it, so a map of
+/// the put order encodes as it always did.
 fn push_type(out: &mut String, ty: &WrittenType) {
+    if let Some(alias) = ty.map_order().and_then(MapOrder::comparison) {
+        out.push('w');
+        push_segment(out, alias);
+    }
     match ty {
         TypeOf::Scalar(SceType::Enum(reference)) => {
             out.push('e');
@@ -785,13 +791,15 @@ fn push_type(out: &mut String, ty: &WrittenType) {
             push_type(out, elem);
             push_written_bound(out, max.as_ref());
         }
-        TypeOf::Map { key, value, max } => {
+        TypeOf::Map {
+            key, value, max, ..
+        } => {
             out.push('m');
             push_type(out, key);
             push_type(out, value);
             push_written_bound(out, max.as_ref());
         }
-        TypeOf::Set { key, max } => {
+        TypeOf::Set { key, max, .. } => {
             out.push('s');
             push_type(out, key);
             push_written_bound(out, max.as_ref());
@@ -942,11 +950,38 @@ impl Reader<'_> {
                 key: Box::new(self.ty()?),
                 value: Box::new(self.ty()?),
                 max: self.written_bound()?,
+                order: MapOrder::Put,
             },
             b's' => TypeOf::Set {
                 key: Box::new(self.ty()?),
                 max: self.written_bound()?,
+                order: MapOrder::Put,
             },
+            // A map or a set walked in the order of the comparison the segment
+            // names (docs/adr/0207, D1): the map or the set that follows, of
+            // the put order, takes it.
+            b'w' => {
+                let order = MapOrder::By(self.segment()?);
+                match self.ty()? {
+                    TypeOf::Map {
+                        key,
+                        value,
+                        max,
+                        order: MapOrder::Put,
+                    } => TypeOf::Map {
+                        key,
+                        value,
+                        max,
+                        order,
+                    },
+                    TypeOf::Set {
+                        key,
+                        max,
+                        order: MapOrder::Put,
+                    } => TypeOf::Set { key, max, order },
+                    _ => return None,
+                }
+            }
             b'd' => {
                 let precision = u8::try_from(self.number()?).ok()?;
                 let scale = u8::try_from(self.number()?).ok()?;
@@ -1168,6 +1203,7 @@ mod tests {
                         }),
                     }),
                     max: Some(bound(0, 16)),
+                    order: MapOrder::By("colour_before".to_string()),
                 },
             }],
             vec![CanonicalArgument::Type {
@@ -1180,6 +1216,7 @@ mod tests {
                         min: 0,
                         expr: Some(BoundExpr::parameter("N")),
                     }),
+                    order: MapOrder::Put,
                 },
             }],
             vec![CanonicalArgument::Type {

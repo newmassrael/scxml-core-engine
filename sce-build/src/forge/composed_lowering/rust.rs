@@ -1119,6 +1119,7 @@ mod tests {
                 sends: true,
                 maps: true,
                 map_values: true,
+                map_orders: false,
                 text_lists: true,
             }
         );

@@ -63,7 +63,7 @@ pub(super) fn plan(
         .first()
         .expect("the parser holds a document of relations to one table");
     let (record, bound) = match &table.source {
-        ViewTableSource::Type(ValueType::Set { key, max }) => match key.as_ref() {
+        ViewTableSource::Type(ValueType::Set { key, max, .. }) => match key.as_ref() {
             ValueType::Record { alias } => (alias.clone(), max.clone()),
             _ => unreachable!("the parser holds the tuples to a set of records"),
         },
