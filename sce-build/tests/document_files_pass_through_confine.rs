@@ -313,11 +313,12 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // (`formal schedules`).
     ("src/formal/schedules.rs", Why::Operator, &[("check", 2)]),
     // The seams manifest the operator names (docs/adr/0170, D6), and what it declares in the
-    // operator's work tree: the statecharts and seam documents it names.
+    // operator's work tree: the statecharts and seam documents it names, the seam document read
+    // again where a mutant made in it is judged.
     (
         "src/formal/seams.rs",
         Why::Operator,
-        &[("read_manifest", 1), ("declared", 2)],
+        &[("read_manifest", 1), ("declared", 2), ("judge", 1)],
     ),
     // The work tree a seams manifest is read in: the seam documents among the files git tracks
     // (`--list`), the entries linked into the copy an implementation is judged in, the files
