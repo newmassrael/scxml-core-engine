@@ -119,6 +119,13 @@ chain's static rule is not stable either, since two identical rules may be one c
 them (ADR 0173), and a table route names its rule as an associated constant, which has no address of its own; a
 hash of the names is an identity only with a probability. `ChainSite` keeps its two `&'static str`.
 
+What a consumer does need is to name a site without spelling it: a hook that tells two chains apart writes the
+codec's document name and the field's id again, and nothing holds the copy to the document. So each chain's site is
+a public constant of its codec's module, `pub const {CODEC}_{FIELD}_SITE: ChainSite`, one per chain, its name the
+upper snake case of the codec's and the field's names as the chain's scan table is named; the scan table, the
+typed rule of a chain whose scan is no table, and a view's table all name it. A constant is no symbol of the image,
+so a codec whose consumer names none of them is the size it was.
+
 **D7. A chain's parts may be placed by identity.** `<sce:tlv-chain place="by-identity">`, on a chain that states its
 admission and where every `<sce:known>` names its `keep` field, makes the chain's value in the codec's parts a
 generated `{Codec}{Chain}Placed`: one `Maybe` of the entry per known identity, named by its `keep` and in the order
