@@ -1731,6 +1731,165 @@ fn a_forge_document_is_added_through_one_function() {
     );
 }
 
+/// One C runtime as the top-level CMakeLists.txt installs it.
+struct InstalledCRuntime {
+    /// The CMake file that defines its target.
+    file: &'static str,
+    target: &'static str,
+    /// The include root its target names on its install interface, below the
+    /// C runtimes' root.
+    root: &'static str,
+    /// The source directory of its headers, as the install rule names it.
+    headers: &'static str,
+    /// Where those headers are installed, below the C runtimes' root.
+    destination: &'static str,
+    /// The export set it is installed in.
+    set: &'static str,
+}
+
+/// The C runtimes (docs/adr/0111, the amendments of 2026-12-07).
+const INSTALLED_C_RUNTIMES: &[InstalledCRuntime] = &[
+    InstalledCRuntime {
+        file: "backends/c/forge-runtime/CMakeLists.txt",
+        target: "sce_forge_runtime_c",
+        root: "forge-runtime",
+        headers: "backends/c/forge-runtime/include/",
+        destination: "forge-runtime",
+        set: "SCE_ForgeRuntimeCTargets",
+    },
+    InstalledCRuntime {
+        file: "backends/c/runtime/CMakeLists.txt",
+        target: "sce_c_runtime",
+        root: "runtime",
+        headers: "backends/c/runtime/include/",
+        destination: "runtime",
+        set: "SCE_ForgeRuntimeCTargets",
+    },
+    InstalledCRuntime {
+        file: "backends/c/runtime/CMakeLists.txt",
+        target: "sce_seam_runtime_c",
+        root: "seam-runtime",
+        headers: "backends/c/runtime/seams/generated",
+        destination: "seam-runtime/seams",
+        set: "SCE_SeamRuntimeCTargets",
+    },
+];
+
+/// The argument after the first `keyword` of `args`.
+fn value_after<'a>(args: &'a [String], keyword: &str) -> Option<&'a str> {
+    let at = args.iter().position(|arg| arg == keyword)?;
+    args.get(at + 1).map(String::as_str)
+}
+
+/// The C runtimes are installed as exported targets of their own, each under
+/// an include root of its own below `include/sce-c`, apart from the C++
+/// runtime's `include/`, whose `sce/forge/*.h` have the names of the C forge
+/// runtime's (docs/adr/0111, the amendments of 2026-12-07): each target names
+/// its root on its install interface, its headers are installed to that root,
+/// it is installed in its export set, and that set is installed and exported
+/// for the build tree. No two runtimes share a root.
+/// Red if a C runtime's headers are installed outside the C root, under
+/// `include/` itself among them, if a target's install interface names a root
+/// its headers are not installed to, or if a target or its set is not exported.
+#[test]
+fn the_c_runtimes_are_installed_under_roots_of_their_own() {
+    let files = tracked_cmake_files();
+    let code_of = |path: &str| {
+        let (_, text) = files
+            .iter()
+            .find(|(tracked, _)| tracked == path)
+            .unwrap_or_else(|| panic!("{path} is not tracked"));
+        cmake_code(text)
+    };
+    let top = code_of("CMakeLists.txt");
+    assert!(
+        top.contains("set(SCE_C_INCLUDE_INSTALL_DIR \"${CMAKE_INSTALL_INCLUDEDIR}/sce-c\")"),
+        "the C runtimes' root is not include/sce-c, a directory of its own below the C++ \
+         runtime's include directory"
+    );
+    let installs = invocations(&top, "install");
+    let exports = invocations(&top, "export");
+
+    for runtime in INSTALLED_C_RUNTIMES {
+        let root = format!("${{SCE_C_INCLUDE_INSTALL_DIR}}/{}", runtime.root);
+        let interface = format!("$<INSTALL_INTERFACE:{root}>");
+        assert!(
+            invocations(&code_of(runtime.file), "target_include_directories")
+                .iter()
+                .any(
+                    |call| call.args.first().map(String::as_str) == Some(runtime.target)
+                        && call.args.contains(&interface)
+                ),
+            "{} does not name {root} on the install interface of {}",
+            runtime.file,
+            runtime.target
+        );
+
+        let destination = format!("${{SCE_C_INCLUDE_INSTALL_DIR}}/{}", runtime.destination);
+        assert!(
+            destination == root || destination.starts_with(&format!("{root}/")),
+            "the headers of {} are installed to {destination}, outside the root {root} its \
+             target names",
+            runtime.target
+        );
+        assert!(
+            installs.iter().any(|call| {
+                value_after(&call.args, "DIRECTORY") == Some(runtime.headers)
+                    && value_after(&call.args, "DESTINATION") == Some(destination.as_str())
+            }),
+            "CMakeLists.txt does not install {} to {destination}",
+            runtime.headers
+        );
+
+        assert!(
+            installs.iter().any(|call| {
+                call.args.first().map(String::as_str) == Some("TARGETS")
+                    && call.args.iter().any(|arg| arg == runtime.target)
+                    && value_after(&call.args, "EXPORT") == Some(runtime.set)
+            }),
+            "CMakeLists.txt does not install {} in the export set {}",
+            runtime.target,
+            runtime.set
+        );
+        for (command, calls) in [("install", &installs), ("export", &exports)] {
+            assert!(
+                calls.iter().any(|call| {
+                    call.args.first().map(String::as_str) == Some("EXPORT")
+                        && call.args.get(1).map(String::as_str) == Some(runtime.set)
+                }),
+                "CMakeLists.txt does not {command} the export set {}",
+                runtime.set
+            );
+        }
+    }
+
+    for call in &installs {
+        let Some(headers) = value_after(&call.args, "DIRECTORY") else {
+            continue;
+        };
+        if headers.starts_with("backends/c/") {
+            let destination = value_after(&call.args, "DESTINATION").unwrap_or_default();
+            assert!(
+                destination.starts_with("${SCE_C_INCLUDE_INSTALL_DIR}/"),
+                "CMakeLists.txt installs the C headers of {headers} to {destination}, outside \
+                 the C runtimes' root"
+            );
+        }
+    }
+
+    let mut roots: Vec<&str> = INSTALLED_C_RUNTIMES
+        .iter()
+        .map(|runtime| runtime.root)
+        .collect();
+    roots.sort_unstable();
+    roots.dedup();
+    assert_eq!(
+        roots.len(),
+        INSTALLED_C_RUNTIMES.len(),
+        "two C runtimes share an include root"
+    );
+}
+
 /// The C11 tests' former shape, an algorithm's header named and generated by
 /// a command of its own, is refused; so is one with a global option before the
 /// subcommand. The shape that replaced it, and the module's own command, pass.

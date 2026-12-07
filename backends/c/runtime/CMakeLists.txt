@@ -235,11 +235,43 @@ function(_sce_c_link_runtime_now ID)
 endfunction()
 
 # ── Tier 1: sce_c_runtime (INTERFACE — public headers) ──────────
+# Installed with the C forge runtime, whose headers include these, under a root
+# of its own (${SCE_C_INCLUDE_INSTALL_DIR}/runtime, include/sce-c/runtime) and
+# exported in SCE_ForgeRuntimeCTargets as SCE::sce_c_runtime, the alias below.
 add_library(sce_c_runtime INTERFACE)
+add_library(SCE::sce_c_runtime ALIAS sce_c_runtime)
 target_include_directories(sce_c_runtime
     INTERFACE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${SCE_C_INCLUDE_INSTALL_DIR}/runtime>
 )
+
+# ── The C seam runtime: sce_seam_runtime_c (INTERFACE — the standard seams) ──
+# The C11 headers of the standard seams the runtime's proved bodies implement,
+# generated into seams/generated (tools/codegen/trees/runtime-c.toml): the clock
+# `sce:std/clock/monotonic_clock`, the transmitting and the lending sides of a
+# link and the enumerations and records they import. Their root is this
+# directory, so a header is named `seams/generated/<seam>.h`, as the C forge
+# runtime's pump of a batching link names `link_lend.h` (`sce/forge/link_batch.h`).
+# A seam of a byte string includes the C forge runtime's `sce/forge/bytes.h`,
+# so the target links that runtime. The bodies beside the directory are not
+# part of it: a deployment links the body of a seam it runs.
+#
+# Installed under a root of its own (${SCE_C_INCLUDE_INSTALL_DIR}/seam-runtime,
+# include/sce-c/seam-runtime) and exported in SCE_SeamRuntimeCTargets as
+# SCE::seam_runtime_c, the alias below (docs/adr/0111, the amendments of
+# 2026-12-07). sce_forge_runtime_c is defined by backends/c/forge-runtime, which
+# the top-level CMakeLists.txt adds after this directory; a link names a target
+# that the build resolves when it is generated.
+add_library(sce_seam_runtime_c INTERFACE)
+add_library(SCE::seam_runtime_c ALIAS sce_seam_runtime_c)
+set_target_properties(sce_seam_runtime_c PROPERTIES EXPORT_NAME seam_runtime_c)
+target_include_directories(sce_seam_runtime_c
+    INTERFACE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+        $<INSTALL_INTERFACE:${SCE_C_INCLUDE_INSTALL_DIR}/seam-runtime>
+)
+target_link_libraries(sce_seam_runtime_c INTERFACE sce_forge_runtime_c)
 
 # ── Tier 2: sce_c_base (STATIC — freestanding helpers) ──────────
 # ⚠ The typed `_event.data` lift is NOT here. `sce/event_payload.h` is

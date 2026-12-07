@@ -9,23 +9,26 @@
 #
 # The include/ tree carries the codec / procedure / link / bytes /
 # limits runtime headers consumed by generated C11 forge code; pure
-# inline kinds (e.g. Transform) need no runtime header. Downstream
-# consumers (e.g. a bare-metal MCU consumer) import this stable
-# target.
+# inline kinds (e.g. Transform) need no runtime header.
+#
+# The one definition of the target. SCE's top-level CMakeLists.txt adds this
+# directory after backends/c/runtime, installs the headers under a root of their
+# own (${SCE_C_INCLUDE_INSTALL_DIR}/forge-runtime, include/sce-c/forge-runtime)
+# and exports the target in SCE_ForgeRuntimeCTargets as SCE::forge_runtime_c,
+# the name of the alias below, so a project that adds SCE as a subdirectory and
+# one that finds an installed SCE (`find_package(SCE COMPONENTS
+# forge_runtime_c)`) spell the target alike. Its headers have the names of the
+# C++ runtime's, which is why they are installed apart from include/sce/forge
+# (docs/adr/0111, the amendments of 2026-12-07).
 
 cmake_minimum_required(VERSION 3.16)
 
-add_library(sce_forge_runtime_c INTERFACE)
-add_library(SCE::forge_runtime_c ALIAS sce_forge_runtime_c)
-
-# The second entry is the C11 backend's Tier 1 header tree
-# (`backends/c/runtime/include`, the `sce_c_runtime` INTERFACE target).
-# Generated forge C headers reach into it for two things:
+# The header tier of the C11 runtime (`backends/c/runtime/include`, the
+# `sce_c_runtime` INTERFACE target), which generated forge C headers and these
+# reach into:
 #
 #   * `<sce/sample.h>` — the ownership contract `buffer_pool.h.jinja2`
-#     has always pulled through, so this dependency predates the entry
-#     below; it was simply carried implicitly by whichever consumer
-#     happened to have both trees on its include path.
+#     has always pulled through.
 #
 #   * `<sce/portability.h>` — `SCE_STATIC_ASSERT`, the one spelling of a
 #     compile-time assertion that is valid in both C and C++. Every
@@ -33,19 +36,47 @@ add_library(SCE::forge_runtime_c ALIAS sce_forge_runtime_c)
 #     by C++ consumers; a second copy of the macro in this tree would
 #     make the two definitions free to drift.
 #
+#   * `<sce/text.h>`, `<sce/log.h>`, `<sce/real_text.h>`, `<sce/slot_index.h>`
+#     — the text, log and index contracts the codecs, the map and the test
+#     vectors name.
+#
 # Tier 1 is header-only with no link dependency and no POSIX in its
-# public headers, so naming it here costs a bare-metal consumer an
-# include path and nothing else — the freestanding policy above holds.
-# The third is the C11 runtime's root, which `sce/forge/link_batch.h` reaches
-# the generated seam `seams/generated/link_lend.h` through: the operations of
-# the lending body its pump runs (docs/adr/0170, the amendment in order step
-# 5). A header-only consumer pays an include path and nothing else unless it
-# pumps a batching link, which links a body of the seam.
+# public headers, so linking it costs a bare-metal consumer an include
+# path and nothing else — the freestanding policy above holds. It is a
+# target of the main project, so this directory is that project's too.
+if(NOT TARGET sce_c_runtime)
+    message(FATAL_ERROR
+        "backends/c/forge-runtime is added by SCE's top-level CMakeLists.txt after "
+        "backends/c/runtime, whose target sce_c_runtime holds the headers this "
+        "runtime's include. Add SCE's top-level directory, or find an installed SCE "
+        "with find_package(SCE COMPONENTS forge_runtime_c).")
+endif()
+
+add_library(sce_forge_runtime_c INTERFACE)
+add_library(SCE::forge_runtime_c ALIAS sce_forge_runtime_c)
+set_target_properties(sce_forge_runtime_c PROPERTIES EXPORT_NAME forge_runtime_c)
+
 target_include_directories(sce_forge_runtime_c INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../runtime/include>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../runtime>
-    $<INSTALL_INTERFACE:include>
+    $<INSTALL_INTERFACE:${SCE_C_INCLUDE_INSTALL_DIR}/forge-runtime>
 )
+target_link_libraries(sce_forge_runtime_c INTERFACE sce_c_runtime)
 
 target_compile_features(sce_forge_runtime_c INTERFACE c_std_11)
+
+# Which forge runtime a target's `sce/forge/*.h` is: this one or the C++ one
+# (backends/cpp/forge-runtime), whose headers have the same names. Each sets
+# the property and declares it a compatible interface string, so CMake refuses
+# a target that links both when the build is generated, instead of letting the
+# order of its include paths choose a header.
+set_target_properties(sce_forge_runtime_c PROPERTIES
+    INTERFACE_SCE_FORGE_RUNTIME c11
+    COMPATIBLE_INTERFACE_STRING SCE_FORGE_RUNTIME
+)
+
+# A pump of a batching link (`sce/forge/link_batch.h`) reaches the generated
+# seam `seams/generated/link_lend.h`: the operations of the lending body it
+# runs (docs/adr/0170, the amendment in order step 5). That header is the C seam
+# runtime's (`sce_seam_runtime_c`, backends/c/runtime/CMakeLists.txt), which
+# links this one, so a consumer that pumps a batching link links that target
+# and a body of the seam, and one that does not pays nothing for it.

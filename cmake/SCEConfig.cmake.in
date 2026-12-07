@@ -19,6 +19,22 @@
 # (<sce/forge/*.h>) the generated C++ includes, through SCE::sce_core. A
 # consumer compiling generated code links its tier and nothing else.
 #
+# ─── The C runtimes ────────────────────────────────────────────────────────
+# What the C11 the generator writes includes of SCE's, each an exported target
+# of its own under an include root of its own below include/sce-c:
+#
+#   SCE::forge_runtime_c  The C forge runtime (<sce/forge/*.h>, include/sce-c/
+#                         forge-runtime), with SCE::sce_c_runtime, the C11
+#                         runtime's header tier (<sce/*.h>, include/sce-c/runtime).
+#   SCE::seam_runtime_c   The C seam runtime: the standard seams' headers
+#                         (<seams/generated/*.h>, include/sce-c/seam-runtime);
+#                         links SCE::forge_runtime_c.
+#
+# The C forge runtime's headers have the names of the C++ runtime's, so the two
+# are never on one include path: a target links one forge runtime, and CMake
+# refuses one that links both (the compatible interface SCE_FORGE_RUNTIME).
+# sce_add_forge(... LANGUAGE c11) links both C targets.
+#
 # Typical mappings:
 #   - Generated `sce_add_state_machine()` with needs_script_engine=false → sce_base
 #   - Generated `sce_add_state_machine()` with needs_script_engine=true  → sce_scripting
@@ -54,11 +70,14 @@
 #   base      → sce_core + sce_base + sce_forge_runtime
 #   scripting → base + sce_scripting (+ qjs / lua54)
 #   runtime   → scripting + sce_runtime (+ httplib when SCE_ENABLE_HTTP)
+#   forge_runtime_c → forge_runtime_c + sce_c_runtime (no C++ tier)
+#   seam_runtime_c  → forge_runtime_c + seam_runtime_c
 #
 # Examples:
 #   find_package(SCE REQUIRED COMPONENTS base)        # minimal pure-static
 #   find_package(SCE REQUIRED COMPONENTS scripting)   # hybrid AOT
 #   find_package(SCE REQUIRED COMPONENTS runtime)     # full interpreter
+#   find_package(SCE REQUIRED COMPONENTS seam_runtime_c)  # a C project's seams
 #   find_package(SCE REQUIRED)                        # all tiers (default)
 #
 # No COMPONENTS clause keeps the historical eager-load behaviour so existing
@@ -107,6 +126,8 @@ if(SCE_FIND_COMPONENTS)
     set(_sce_load_base     FALSE)
     set(_sce_load_scripting FALSE)
     set(_sce_load_runtime  FALSE)
+    set(_sce_load_forge_runtime_c FALSE)
+    set(_sce_load_seam_runtime_c  FALSE)
     foreach(_sce_comp IN LISTS SCE_FIND_COMPONENTS)
         if(_sce_comp STREQUAL "base")
             set(_sce_load_base TRUE)
@@ -117,6 +138,11 @@ if(SCE_FIND_COMPONENTS)
             set(_sce_load_base TRUE)
             set(_sce_load_scripting TRUE)
             set(_sce_load_runtime TRUE)
+        elseif(_sce_comp STREQUAL "forge_runtime_c")
+            set(_sce_load_forge_runtime_c TRUE)
+        elseif(_sce_comp STREQUAL "seam_runtime_c")
+            set(_sce_load_forge_runtime_c TRUE)
+            set(_sce_load_seam_runtime_c TRUE)
         endif()
     endforeach()
     unset(_sce_comp)
@@ -124,6 +150,8 @@ else()
     set(_sce_load_base     TRUE)
     set(_sce_load_scripting TRUE)
     set(_sce_load_runtime  TRUE)
+    set(_sce_load_forge_runtime_c TRUE)
+    set(_sce_load_seam_runtime_c  TRUE)
 endif()
 
 # Core tier (sce_core + sce_base + sce_forge_runtime) — required foundation for
@@ -195,6 +223,28 @@ if(_sce_load_runtime)
     endif()
     include("${CMAKE_CURRENT_LIST_DIR}/SCE_RuntimeTargets.cmake")
     set(SCE_runtime_FOUND TRUE)
+endif()
+
+# The C runtimes, which no C++ tier needs and which need none: a C project finds
+# them alone. Each is loaded if installed (`--component ForgeRuntimeC`,
+# `--component SeamRuntimeC`), and the seam runtime's file names
+# SCE::forge_runtime_c, so the forge runtime's is included first.
+if(_sce_load_forge_runtime_c)
+    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/SCE_ForgeRuntimeCTargets.cmake")
+        include("${CMAKE_CURRENT_LIST_DIR}/SCE_ForgeRuntimeCTargets.cmake")
+        set(SCE_forge_runtime_c_FOUND TRUE)
+    else()
+        set(SCE_forge_runtime_c_FOUND FALSE)
+    endif()
+endif()
+if(_sce_load_seam_runtime_c)
+    if(SCE_forge_runtime_c_FOUND
+       AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/SCE_SeamRuntimeCTargets.cmake")
+        include("${CMAKE_CURRENT_LIST_DIR}/SCE_SeamRuntimeCTargets.cmake")
+        set(SCE_seam_runtime_c_FOUND TRUE)
+    else()
+        set(SCE_seam_runtime_c_FOUND FALSE)
+    endif()
 endif()
 
 # Include code generation utilities when the Codegen component was

@@ -496,7 +496,13 @@ add_subdirectory(sce)                 # Unified SCE library with integrated pars
 # sce_mesh_https_curl and sce_mesh_https_winhttp. After `sce`, which declares
 # SCE_ENABLE_MESH, and after the warning options above, which they compile with.
 include(cmake/SCEMeshHttps.cmake)
+# The root the C runtimes' headers are installed under, each runtime in a
+# directory of its own below it ("Installation Configuration" below). The
+# targets of the two directories that follow name it on their install
+# interfaces, so it is set before them.
+set(SCE_C_INCLUDE_INSTALL_DIR "${CMAKE_INSTALL_INCLUDEDIR}/sce-c")
 add_subdirectory(backends/c/runtime)       # C11 heapless runtime (RFC §5.J.1)
+add_subdirectory(backends/c/forge-runtime) # sce_forge_runtime_c: headers generated C11 includes
 add_subdirectory(backends/c/sim)           # C11 simulation host (docs/adr/0178)
 
 # Tools - TXML conversion (code generation is handled by sce-codegen Rust binary)
@@ -711,6 +717,9 @@ endif()
 #                           + sce_forge_runtime        (headers generated C++ includes)
 #   SCE_ScriptingTargets  — sce_scripting + qjs/lua54  (static hybrid AOT)
 #   SCE_RuntimeTargets    — sce_runtime                (full interpreter)
+#   SCE_ForgeRuntimeCTargets — sce_forge_runtime_c     (headers generated C11 includes)
+#                           + sce_c_runtime            (the C11 runtime's header tier)
+#   SCE_SeamRuntimeCTargets  — sce_seam_runtime_c      (the standard seams' C11 headers)
 # Each set lands in its own SCE_XxxTargets.cmake. SCEConfig.cmake includes
 # them in dependency order; consumers link whichever tier they need, and the
 # unused tiers are simply not linked — "you don't pay for what you don't use".
@@ -728,6 +737,8 @@ set(SCE_INSTALL_CODEGENDIR "${CMAKE_INSTALL_DATADIR}/sce/codegen")
 #   Scripting   — sce_scripting + qjs + lua54 (+ lua headers)
 #   Runtime     — sce_runtime + txml-converter
 #   Codegen — SCECodegen/SCEClangFormat + sce-codegen binary + templates
+#   ForgeRuntimeC — sce_forge_runtime_c + sce_c_runtime + their headers
+#   SeamRuntimeC  — sce_seam_runtime_c + its headers
 # Codegen stays separate because it is independent of tier selection —
 # any consumer (base/scripting/runtime) that uses sce_add_state_machine()
 # relies on the same codegen binary + Jinja2 templates.
@@ -753,6 +764,49 @@ install(TARGETS sce_core sce_base sce_forge_runtime
 install(DIRECTORY backends/cpp/forge-runtime/include/sce
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     COMPONENT Core
+    FILES_MATCHING PATTERN "*.h"
+)
+
+# The C runtimes (docs/adr/0111, the amendments of 2026-12-07): the C forge
+# runtime, sce_forge_runtime_c, with the header tier of the C11 runtime its
+# headers include, sce_c_runtime; and the C seam runtime, sce_seam_runtime_c,
+# the headers of the standard seams, which links the forge runtime its byte
+# strings are held in. A C project's generated C11 includes them
+# (`sce/forge/bytes.h` for a seam of a byte string), and sce_add_forge links
+# them for LANGUAGE c11.
+#
+# The C forge runtime's headers have the names of the C++ runtime's
+# (`sce/forge/algorithm.h`, `codec.h`, `optional.h`, ...), so no C header is
+# installed under include/ itself: each runtime is installed under a root of its
+# own below ${SCE_C_INCLUDE_INSTALL_DIR} (include/sce-c), the one directory its
+# target puts on a consumer's include path. A C project links the target whose
+# headers it includes, a C++ project's <sce/forge/*.h> stays the C++ runtime's,
+# and which header a project reads never rests on the order of its include
+# paths; a target that links both forge runtimes is refused when the build is
+# generated (the compatible interface property SCE_FORGE_RUNTIME, which each
+# forge runtime sets). The roots mirror the source tree, one directory per
+# target, so a target given its headers in the build tree is given the same
+# ones from an install.
+install(TARGETS sce_c_runtime sce_forge_runtime_c
+    EXPORT SCE_ForgeRuntimeCTargets
+)
+install(DIRECTORY backends/c/runtime/include/
+    DESTINATION ${SCE_C_INCLUDE_INSTALL_DIR}/runtime
+    COMPONENT ForgeRuntimeC
+    FILES_MATCHING PATTERN "*.h"
+)
+install(DIRECTORY backends/c/forge-runtime/include/
+    DESTINATION ${SCE_C_INCLUDE_INSTALL_DIR}/forge-runtime
+    COMPONENT ForgeRuntimeC
+    FILES_MATCHING PATTERN "*.h" PATTERN "*.inc"
+)
+# A standard seam's header is named from its root as `seams/generated/<seam>.h`.
+install(TARGETS sce_seam_runtime_c
+    EXPORT SCE_SeamRuntimeCTargets
+)
+install(DIRECTORY backends/c/runtime/seams/generated
+    DESTINATION ${SCE_C_INCLUDE_INSTALL_DIR}/seam-runtime/seams
+    COMPONENT SeamRuntimeC
     FILES_MATCHING PATTERN "*.h"
 )
 
@@ -1065,6 +1119,14 @@ export(EXPORT SCE_RuntimeTargets
     FILE "${CMAKE_CURRENT_BINARY_DIR}/SCE_RuntimeTargets.cmake"
     NAMESPACE SCE::
 )
+export(EXPORT SCE_ForgeRuntimeCTargets
+    FILE "${CMAKE_CURRENT_BINARY_DIR}/SCE_ForgeRuntimeCTargets.cmake"
+    NAMESPACE SCE::
+)
+export(EXPORT SCE_SeamRuntimeCTargets
+    FILE "${CMAKE_CURRENT_BINARY_DIR}/SCE_SeamRuntimeCTargets.cmake"
+    NAMESPACE SCE::
+)
 if(SCE_ENABLE_HTTP AND NOT EMSCRIPTEN AND TARGET httplib)
     export(EXPORT httplibTargets
         FILE "${CMAKE_CURRENT_BINARY_DIR}/httplibTargets.cmake"
@@ -1135,6 +1197,18 @@ install(EXPORT SCE_RuntimeTargets
     NAMESPACE SCE::
     DESTINATION ${SCE_INSTALL_CMAKEDIR}
     COMPONENT Runtime
+)
+install(EXPORT SCE_ForgeRuntimeCTargets
+    FILE SCE_ForgeRuntimeCTargets.cmake
+    NAMESPACE SCE::
+    DESTINATION ${SCE_INSTALL_CMAKEDIR}
+    COMPONENT ForgeRuntimeC
+)
+install(EXPORT SCE_SeamRuntimeCTargets
+    FILE SCE_SeamRuntimeCTargets.cmake
+    NAMESPACE SCE::
+    DESTINATION ${SCE_INSTALL_CMAKEDIR}
+    COMPONENT SeamRuntimeC
 )
 
 # SCEConfig.cmake is the entry point for every tier (it parses COMPONENTS and

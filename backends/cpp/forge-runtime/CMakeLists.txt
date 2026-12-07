@@ -34,3 +34,14 @@ target_include_directories(sce_forge_runtime INTERFACE
 )
 
 target_compile_features(sce_forge_runtime INTERFACE cxx_std_17)
+
+# Which forge runtime a target's `sce/forge/*.h` is: this one or the C one
+# (backends/c/forge-runtime), whose headers have the same names and are
+# installed apart, under include/sce-c/forge-runtime. Each sets the property and
+# declares it a compatible interface string, so CMake refuses a target that
+# links both when the build is generated, instead of letting the order of its
+# include paths choose a header (docs/adr/0111, the amendments of 2026-12-07).
+set_target_properties(sce_forge_runtime PROPERTIES
+    INTERFACE_SCE_FORGE_RUNTIME cpp
+    COMPATIBLE_INTERFACE_STRING SCE_FORGE_RUNTIME
+)
