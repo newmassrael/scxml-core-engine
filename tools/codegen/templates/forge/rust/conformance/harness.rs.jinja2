@@ -28,16 +28,19 @@ mod fixtures {
 {% for f in fixtures %}
     pub mod {{ f.name }} {
         include!(concat!(env!("OUT_DIR"), "/{{ f.name | rust_unit_file }}"));
-        {# RFC §synth-5-B test-vector: pull the per-fixture sidecar
-           into the same module so cargo test discovers each
-           `<sce:test-vector>` row as a free `#[test]` reachable
-           from the conformance test crate. The sidecar emits
-           only when `<sce:test-vector>` rows are declared
-           (algorithm kind, Rust + C11 backends at trunk). #}
-        {% if f.has_test_vectors %}
-        include!(concat!(env!("OUT_DIR"), "/{{ f.name }}_test.rs"));
-        {% endif %}
     }
+    {# RFC §synth-5-B test-vector: the per-fixture sidecar is a module of
+       its own beside the unit's, as a consumer declares it
+       (`#[cfg(test)] mod <unit>_test;`), and reads the unit through
+       `super`, so cargo test discovers each `<sce:test-vector>` row as a
+       `#[test]` of the conformance test crate. The sidecar emits only
+       when `<sce:test-vector>` rows are declared. #}
+    {% if f.has_test_vectors %}
+    #[cfg(test)]
+    mod {{ f.name }}_test {
+        include!(concat!(env!("OUT_DIR"), "/{{ f.name }}_test.rs"));
+    }
+    {% endif %}
 {% endfor %}
 }
 

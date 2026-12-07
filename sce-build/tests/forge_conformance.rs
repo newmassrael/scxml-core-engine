@@ -11727,8 +11727,14 @@ fn forge_algorithm_test_vector_parses() {
     );
     let tv = &alg.test_vectors[0];
     assert_eq!(
-        tv.hex,
-        vec![0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39],
+        tv.args.len(),
+        1,
+        "`hex` hands the one byte-string parameter its argument"
+    );
+    assert_eq!(tv.args[0].param, "data");
+    assert_eq!(
+        tv.args[0].value,
+        TestVectorValue::Bytes(vec![0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39]),
         "hex='313233343536373839' decodes to ASCII '123456789' bytes"
     );
     assert_eq!(
@@ -11960,6 +11966,266 @@ fn forge_test_vector_invalid_value_rejects() {
         "non-numeric value must surface as AttributeRuleViolated on attr='value'; got: {:?}",
         err.error
     );
+}
+
+/// The algorithm document a test-vector refusal below is judged in: `params`
+/// and `ret` the signature's children, `body` its body, `rows` what follows
+/// it.
+fn vector_document(params: &str, ret: &str, body: &str, rows: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="vector_oracle" version="1.0">
+  <sce:signature>
+    {params}
+    {ret}
+  </sce:signature>
+  <sce:body>
+    {body}
+  </sce:body>
+  {rows}
+</scxml>"#
+    )
+}
+
+/// What `check` says of `document`: the validation error it refuses it with.
+fn vector_refusal(document: &str) -> sce_build::forge::error::ValidationError {
+    use sce_build::forge::error::ForgeError;
+    let err = sce_build::forge::parser::parse_forge(
+        document,
+        sce_build::DocumentLabel::symmetric("vector_oracle"),
+    )
+    .expect_err("the row must be refused where the document is read");
+    match err.error {
+        ForgeError::Validation(boxed) => *boxed,
+        other => panic!("expected a validation error, got {other:?}"),
+    }
+}
+
+/// The `attr` and `rule` of an `AttributeRuleViolated` on `element`.
+fn vector_rule(error: sce_build::forge::error::ValidationError, element: &str) -> (String, String) {
+    use sce_build::forge::error::ValidationError;
+    match error {
+        ValidationError::AttributeRuleViolated {
+            element: on,
+            attr,
+            rule,
+            ..
+        } if on == element => (attr, rule),
+        other => panic!("expected AttributeRuleViolated on {element}, got {other:?}"),
+    }
+}
+
+/// A row hands each parameter its argument by name, `<sce:given>`, in any
+/// order, and the row holds them in the signature's order, each read by its
+/// parameter's type; the expected value is read by the return's.
+#[test]
+fn forge_algorithm_test_vector_given_binds_each_parameter_by_name() {
+    use sce_build::forge::model::{ForgeDocument, TestVectorValue};
+    let document = vector_document(
+        r#"<sce:param name="now" type="uint32"/>
+    <sce:param name="data" type="bytes"/>
+    <sce:param name="label" type="string"/>
+    <sce:param name="armed" type="bool"/>"#,
+        r#"<sce:return type="bytes[4]"/>"#,
+        r#"<sce:var name="out" type="bytes[4]"/>
+    <sce:return expr="out"/>"#,
+        r#"<sce:test-vector value="0A0B">
+    <sce:given param="armed" value="true"/>
+    <sce:given param="label" value="K-A."/>
+    <sce:given param="data" value="0102"/>
+    <sce:given param="now" value="0x10"/>
+  </sce:test-vector>"#,
+    );
+    let doc = sce_build::forge::parser::parse_forge(
+        &document,
+        sce_build::DocumentLabel::symmetric("vector_oracle"),
+    )
+    .expect("a row that gives every parameter parses")
+    .expect("the document is an algorithm");
+    let ForgeDocument::Algorithm(alg) = doc else {
+        panic!("expected an algorithm");
+    };
+    let row = &alg.test_vectors[0];
+    let params: Vec<&str> = row.args.iter().map(|a| a.param.as_str()).collect();
+    assert_eq!(
+        params,
+        ["now", "data", "label", "armed"],
+        "the signature's order"
+    );
+    assert_eq!(row.args[0].value, TestVectorValue::Uint(0x10));
+    assert_eq!(
+        row.args[0].value_text, "0x10",
+        "a number keeps its spelling"
+    );
+    assert_eq!(row.args[1].value, TestVectorValue::Bytes(vec![0x01, 0x02]));
+    assert_eq!(row.args[2].value, TestVectorValue::Text("K-A.".into()));
+    assert_eq!(row.args[3].value, TestVectorValue::Bool(true));
+    assert_eq!(row.value, TestVectorValue::Bytes(vec![0x0A, 0x0B]));
+}
+
+/// A `<sce:given>` that names no parameter, or names one a second time, is
+/// refused on its `param`.
+#[test]
+fn forge_algorithm_test_vector_given_names_each_declared_parameter_once() {
+    let params = r#"<sce:param name="a" type="uint8"/>"#;
+    let ret = r#"<sce:return type="uint8"/>"#;
+    let body = r#"<sce:return expr="a"/>"#;
+    let unknown = vector_document(
+        params,
+        ret,
+        body,
+        r#"<sce:test-vector value="1"><sce:given param="b" value="1"/></sce:test-vector>"#,
+    );
+    let (attr, rule) = vector_rule(vector_refusal(&unknown), "sce:given");
+    assert_eq!(attr, "param");
+    assert!(rule.contains("declares no parameter `b`"), "{rule}");
+    let twice = vector_document(
+        params,
+        ret,
+        body,
+        r#"<sce:test-vector value="1">
+    <sce:given param="a" value="1"/>
+    <sce:given param="a" value="2"/>
+  </sce:test-vector>"#,
+    );
+    let (attr, rule) = vector_rule(vector_refusal(&twice), "sce:given");
+    assert_eq!(attr, "param");
+    assert!(rule.contains("its second"), "{rule}");
+}
+
+/// A row that gives a parameter no argument is refused naming the
+/// `<sce:given>` it lacks.
+#[test]
+fn forge_algorithm_test_vector_without_an_argument_is_refused() {
+    use sce_build::forge::error::ValidationError;
+    use sce_build::forge::model::ForgeKind;
+    let document = vector_document(
+        r#"<sce:param name="a" type="uint8"/>
+    <sce:param name="b" type="uint8"/>"#,
+        r#"<sce:return type="uint8"/>"#,
+        r#"<sce:return expr="a"/>"#,
+        r#"<sce:test-vector value="1"><sce:given param="a" value="1"/></sce:test-vector>"#,
+    );
+    match vector_refusal(&document) {
+        ValidationError::MissingElement {
+            kind: ForgeKind::Algorithm,
+            element,
+        } => assert_eq!(element, r#"<sce:given param="b">"#),
+        other => panic!("expected MissingElement, got {other:?}"),
+    }
+}
+
+/// `hex` and `<sce:given>` are two spellings of a row's arguments, and a row
+/// writes one of them.
+#[test]
+fn forge_algorithm_test_vector_hex_and_given_together_are_refused() {
+    let document = vector_document(
+        r#"<sce:param name="data" type="bytes"/>"#,
+        r#"<sce:return type="uint8"/>"#,
+        r#"<sce:return expr="0"/>"#,
+        r#"<sce:test-vector hex="01" value="1"><sce:given param="data" value="01"/></sce:test-vector>"#,
+    );
+    let (attr, rule) = vector_rule(vector_refusal(&document), "sce:given");
+    assert_eq!(attr, "param");
+    assert!(rule.contains("never both"), "{rule}");
+}
+
+/// A float, and a value no literal writes (a list), are refused with the
+/// reason, where `check` reads the document.
+#[test]
+fn forge_algorithm_test_vector_of_a_type_no_literal_writes_is_refused() {
+    let ret = r#"<sce:return type="bool"/>"#;
+    let body = r#"<sce:return expr="true"/>"#;
+    let float = vector_document(
+        r#"<sce:param name="x" type="float32"/>"#,
+        ret,
+        body,
+        r#"<sce:test-vector value="true"><sce:given param="x" value="1.5"/></sce:test-vector>"#,
+    );
+    let (attr, rule) = vector_rule(vector_refusal(&float), "sce:given");
+    assert_eq!(attr, "value");
+    assert!(
+        rule.contains("float32") && rule.contains("tolerance"),
+        "{rule}"
+    );
+    let list = vector_document(
+        r#"<sce:param name="xs" type="list&lt;int32&gt;"/>"#,
+        ret,
+        body,
+        r#"<sce:test-vector value="true"><sce:given param="xs" value="1"/></sce:test-vector>"#,
+    );
+    let (attr, rule) = vector_rule(vector_refusal(&list), "sce:given");
+    assert_eq!(attr, "value");
+    assert!(rule.contains("conformance harness"), "{rule}");
+}
+
+/// A text or a byte string longer than the bound of its slot is refused: no
+/// backend holds it.
+#[test]
+fn forge_algorithm_test_vector_past_its_bound_is_refused() {
+    let text = vector_document(
+        "",
+        r#"<sce:return type="string[4]"/>"#,
+        r#"<sce:var name="out" type="string[4]"/>
+    <sce:return expr="out"/>"#,
+        r#"<sce:test-vector value="K-A.B"/>"#,
+    );
+    let (attr, rule) = vector_rule(vector_refusal(&text), "sce:test-vector");
+    assert_eq!(attr, "value");
+    assert!(
+        rule.contains("5 bytes") && rule.contains("at most"),
+        "{rule}"
+    );
+    let bytes = vector_document(
+        "",
+        r#"<sce:return type="bytes[2]"/>"#,
+        r#"<sce:var name="out" type="bytes[2]"/>
+    <sce:return expr="out"/>"#,
+        r#"<sce:test-vector value="010203"/>"#,
+    );
+    let (attr, rule) = vector_rule(vector_refusal(&bytes), "sce:test-vector");
+    assert_eq!(attr, "value");
+    assert!(
+        rule.contains("3 bytes") && rule.contains("at most"),
+        "{rule}"
+    );
+    let argument = vector_document(
+        r#"<sce:param name="data" type="bytes[2]"/>"#,
+        r#"<sce:return type="uint8"/>"#,
+        r#"<sce:return expr="0"/>"#,
+        r#"<sce:test-vector value="0"><sce:given param="data" value="010203"/></sce:test-vector>"#,
+    );
+    let (attr, rule) = vector_rule(vector_refusal(&argument), "sce:given");
+    assert_eq!(attr, "value");
+    assert!(
+        rule.contains("3 bytes") && rule.contains("at most"),
+        "{rule}"
+    );
+}
+
+/// An algorithm that holds a map takes the seed and the storage of its maps
+/// after its declared parameters, which no row hands it: its rows are
+/// refused rather than emitted as nothing.
+#[test]
+fn forge_algorithm_test_vector_on_an_algorithm_holding_a_map_is_refused() {
+    let document = vector_document(
+        r#"<sce:param name="m" type="map&lt;uint32, uint64&gt;"/>
+    <sce:param name="least" type="uint64"/>"#,
+        r#"<sce:return type="bool"/>"#,
+        r#"<sce:var name="found" type="bool" init="false"/>
+    <sce:foreach in="m" item="v" key="k">
+      <sce:if cond="v &gt; least &amp;&amp; k &gt; 0">
+        <sce:assign target="found" expr="true"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="found"/>"#,
+        r#"<sce:test-vector value="false"><sce:given param="least" value="1"/></sce:test-vector>"#,
+    );
+    let (attr, rule) = vector_rule(vector_refusal(&document), "sce:test-vector");
+    assert_eq!(attr, "value");
+    assert!(rule.contains("holds a map or a set"), "{rule}");
 }
 
 // ── RFC §synth-5-B variant primitive (trunk) ──────────────────
@@ -13627,50 +13893,152 @@ fn forge_c11_algorithm_crc16_test_vector_sidecar() {
     );
 }
 
-/// RFC §synth-5-B B2-test-vector v1 enforces a single `bytes` parameter on
-/// the algorithm signature so the hex bytes lower unambiguously. A
-/// non-bytes parameter shape rejects with the typed
-/// `generate/unsupported-feature` until B5 widens the binding rules.
+/// The test-vector sidecar `language` writes beside the unit of the
+/// resource fixture `scxml_name`.
+fn vector_sidecar_of(scxml_name: &str, language: sce_build::generator::Language) -> String {
+    let path = resource_dir().join(format!("{scxml_name}.scxml"));
+    let content = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("Cannot read {}: {e}", path.display()));
+    let output = sce_build::compile_forge_with_imports(
+        &content,
+        sce_build::DocumentLabel::symmetric(scxml_name),
+        language,
+        &resource_dir(),
+        &golden_options(language),
+    )
+    .unwrap_or_else(|e| panic!("Forge codegen failed for {scxml_name} ({language:?}): {e}"));
+    // The unit is named by the document's `name` where it states one, and
+    // its sidecar after it.
+    output
+        .files
+        .into_iter()
+        .find(|(name, _)| name.contains("_test."))
+        .map(|(_, text)| text)
+        .unwrap_or_else(|| panic!("{scxml_name} ({language:?}) wrote no test-vector sidecar"))
+}
+
+/// A byte string an algorithm returns is a row's value: the Rust sidecar
+/// writes it into a destination of the runtime's `Inline` storage, as any
+/// caller does, and compares its bytes; the sidecar reads the unit through
+/// `super`, a module of its own beside it.
+#[test]
+fn forge_rust_algorithm_cobs_encode_test_vector_sidecar_writes_into_a_destination() {
+    let text = vector_sidecar_of(
+        "algorithm_cobs_encode",
+        sce_build::generator::Language::Rust,
+    );
+    for wanted in [
+        "use super::algorithm_cobs_encode::*;",
+        "<::sce_forge_runtime::portable::Inline as ::sce_forge_runtime::portable::ListStorage>::empty_list()",
+        "algorithm_cobs_encode(&[0x11u8, 0x22u8, 0x00u8, 0x33u8], &mut out).map(|()| out)",
+        "let expected: &[u8] = &[0x03u8, 0x11u8, 0x22u8, 0x02u8, 0x33u8];",
+        "actual.as_slice(), expected,",
+    ] {
+        assert!(text.contains(wanted), "missing `{wanted}`:\n{text}");
+    }
+    assert_eq!(
+        text.matches("#[test]").count(),
+        5,
+        "one test per row:\n{text}"
+    );
+}
+
+/// The C11 sidecar hands a byte string over as a view of an array the row
+/// declares, and reads the value from the `_bytes_t` destination the unit
+/// writes it into.
+#[test]
+fn forge_c11_algorithm_cobs_encode_test_vector_sidecar_writes_into_a_destination() {
+    let text = vector_sidecar_of("algorithm_cobs_encode", sce_build::generator::Language::C11);
+    for wanted in [
+        "algorithm_cobs_encode_bytes_t actual;",
+        "static const uint8_t arg0[] = { 0x11, 0x22, 0x00, 0x33 };",
+        "algorithm_cobs_encode((sce_forge_bytes_view_t){ arg0, sizeof arg0 }, &actual);",
+        "algorithm_cobs_encode((sce_forge_bytes_view_t){ (const uint8_t *)0, 0u }, &actual);",
+        "static const uint8_t expected[] = { 0x03, 0x11, 0x22, 0x02, 0x33 };",
+        "(size_t)actual.len == expected_len",
+        "actual.bytes[k] == expected[k]",
+    ] {
+        assert!(text.contains(wanted), "missing `{wanted}`:\n{text}");
+    }
+    assert!(!text.contains("memcpy"), "a row copies no bytes:\n{text}");
+}
+
+/// A text an algorithm builds in a text buffer is a row's value as written:
+/// Rust compares it with the `Inline` text it wrote, and C11 with the
+/// `_text_t` destination, a `may-fail` row failing on the failure the unit
+/// reports.
+#[test]
+fn forge_algorithm_text_buffer_test_vector_sidecar_compares_the_text() {
+    use sce_build::generator::Language;
+    let rust = vector_sidecar_of("algorithm_text_buffer", Language::Rust);
+    for wanted in [
+        "use super::algorithm_text_buffer::*;",
+        "ListStorage>::empty_text()",
+        "algorithm_text_buffer(0x41u32, &mut out).map(|()| out)",
+        r#"let expected: &str = "K-é.";"#,
+        "actual.as_str(), expected,",
+    ] {
+        assert!(rust.contains(wanted), "missing `{wanted}`:\n{rust}");
+    }
+    let c11 = vector_sidecar_of("algorithm_text_buffer", Language::C11);
+    for wanted in [
+        "algorithm_text_buffer_text_t actual;",
+        "sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };",
+        "algorithm_text_buffer((uint32_t)0x41u, &actual, &failure);",
+        r#"static const char expected[] = "K-\303\251.";"#,
+        "actual.text[k] == expected[k]",
+        "sce_forge_algorithm_error_name(failure.error)",
+    ] {
+        assert!(c11.contains(wanted), "missing `{wanted}`:\n{c11}");
+    }
+}
+
+/// Each parameter a row gives by `<sce:given>` is an argument in the
+/// signature's order, a byte string each on every backend.
+#[test]
+fn forge_algorithm_bytes_equal_test_vector_sidecar_passes_every_argument() {
+    use sce_build::generator::Language;
+    let rust = vector_sidecar_of("algorithm_bytes_equal", Language::Rust);
+    assert!(
+        rust.contains("bytes_equal(&[0x01u8, 0x02u8], &[0x01u8, 0x03u8])"),
+        "{rust}"
+    );
+    assert!(rust.contains("bytes_equal(&[], &[])"), "{rust}");
+    let go = vector_sidecar_of("algorithm_bytes_equal", Language::Go);
+    assert!(
+        go.contains("[]byte{0x01, 0x02}, []byte{0x01, 0x03}"),
+        "{go}"
+    );
+}
+
+/// `hex` writes the one argument of an algorithm whose one parameter is a
+/// byte string. Against any other parameter it is refused where the document
+/// is read, naming the `<sce:given>` that writes it instead, rather than
+/// when a backend renders the row.
 #[test]
 fn forge_test_vector_non_bytes_signature_rejects() {
-    use sce_build::forge::error::{ForgeError, GenerateError};
-    let scxml = r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml"
-       xmlns:sce="http://sce.dev/ext"
-       sce:kind="algorithm" version="1.0">
-  <sce:signature>
-    <sce:param name="value" type="uint32"/>
-    <sce:return type="uint16"/>
-  </sce:signature>
-  <sce:body>
-    <sce:return expr="0"/>
-  </sce:body>
-  <sce:test-vector hex="00" value="0x0000"/>
-</scxml>"#;
-    let result = sce_build::compile_forge_with_imports(
-        scxml,
-        sce_build::DocumentLabel::symmetric("non_bytes_tv"),
-        sce_build::generator::Language::Rust,
-        &resource_dir(),
-        &sce_build::ForgeCompileOptions::default(),
+    let document = vector_document(
+        r#"<sce:param name="value" type="uint32"/>"#,
+        r#"<sce:return type="uint16"/>"#,
+        r#"<sce:return expr="0"/>"#,
+        r#"<sce:test-vector hex="00" value="0x0000"/>"#,
     );
-    let err = match result {
-        Ok(_) => panic!("non-bytes signature with <sce:test-vector> must reject"),
-        Err(e) => e,
-    };
-    let inner = err.error;
+    let (attr, rule) = vector_rule(vector_refusal(&document), "sce:test-vector");
+    assert_eq!(attr, "hex");
     assert!(
-        matches!(
-            inner,
-            ForgeError::Generate(ref boxed)
-                if matches!(
-                    **boxed,
-                    GenerateError::UnsupportedFeature { detail: ref msg, .. }
-                        if msg.contains("non_bytes_tv") && msg.contains("bytes")
-                )
-        ),
-        "must surface as GenerateError::UnsupportedFeature explaining the signature constraint; got: {inner:?}"
+        rule.contains("the parameter `value` is uint32") && rule.contains(r#"param="value""#),
+        "{rule}"
     );
+    let two = vector_document(
+        r#"<sce:param name="a" type="bytes"/>
+    <sce:param name="b" type="bytes"/>"#,
+        r#"<sce:return type="uint16"/>"#,
+        r#"<sce:return expr="0"/>"#,
+        r#"<sce:test-vector hex="00" value="0"/>"#,
+    );
+    let (attr, rule) = vector_rule(vector_refusal(&two), "sce:test-vector");
+    assert_eq!(attr, "hex");
+    assert!(rule.contains("2 parameter(s)"), "{rule}");
 }
 
 // ── Transform (Rust) ─────────────────────────────────────────
@@ -14183,7 +14551,12 @@ fn a_rust_algorithm_is_clean_under_the_panic_free_lints() {
         .map(|entry| entry.expect("a directory entry").path())
         .filter_map(|path| {
             let stem = path.file_stem()?.to_str()?.to_string();
-            (stem.starts_with("algorithm_") && path.extension()? == "rs").then_some((stem, path))
+            // A test-vector sidecar (`<unit>_test.rs`) is test code, which
+            // asserts by panicking; the lints judge the algorithms.
+            (stem.starts_with("algorithm_")
+                && !stem.ends_with("_test")
+                && path.extension()? == "rs")
+                .then_some((stem, path))
         })
         .collect();
     modules.sort();
@@ -20179,15 +20552,11 @@ warnings = "deny"
             .file_stem()
             .and_then(|s| s.to_str())
             .ok_or_else(|| format!("invalid filename: {filename}"))?;
-        // Test-vector sidecar conventionally ends with `_test`. Per
-        // the codec_test.rs.jinja2 / algorithm_test.rs.jinja2
-        // convention, the sidecar body references the codec struct +
-        // SceCursor by bare name — it's authored to be `include!`d
-        // inside a wrapping module that provides those imports.
-        // Plain `mod <stem>;` would compile only under `cargo build`
-        // (which skips `#[cfg(test)]`); `cargo test` surfaces the
-        // unresolved names. Wrap with the expected import scope so
-        // both `cargo build` and `cargo test` succeed.
+        // A test-vector sidecar ends with `_test` and is a module of its
+        // own beside its unit's, declared as a consumer declares it
+        // (`#[cfg(test)] mod <unit>_test;`): it reads the unit through
+        // `super` and the runtime by absolute paths, so it needs no scope
+        // of imports from the crate that holds it.
         let is_test_sidecar = stem.ends_with("_test");
         if !seen.insert(stem.to_string()) {
             continue;
@@ -20195,16 +20564,7 @@ warnings = "deny"
         std::fs::write(proj_dir.join("src").join(format!("{stem}.rs")), content)
             .map_err(|e| format!("write {stem}.rs: {e}"))?;
         if is_test_sidecar {
-            let codec_stem = stem.trim_end_matches("_test");
-            lib_rs.push_str(&format!(
-                "#[cfg(test)]\nmod {stem} {{\n    \
-                    #[allow(unused_imports)]\n    \
-                    use crate::{codec_stem}::*;\n    \
-                    #[allow(unused_imports)]\n    \
-                    use ::sce_forge_runtime::codec::SceCursor;\n    \
-                    include!(\"{stem}.rs\");\n\
-                 }}\n"
-            ));
+            lib_rs.push_str(&format!("#[cfg(test)]\nmod {stem};\n"));
         } else {
             lib_rs.push_str(&format!("pub mod {stem};\n"));
         }
@@ -21619,6 +21979,9 @@ fn compile_generated_set_go(all_files: Vec<(String, String)>, test_id: &str) -> 
     // and sibling-codec imports under `<module_prefix>/<codec_id>`.
     // Lift each emitted .go file into its own subdirectory keyed on
     // the file's stem (matches the codec_id used in the import path).
+    // A unit's `<sce:test-vector>` sidecar, `<codec_id>_test.go`, is
+    // a test file of the unit's own package, so it goes into the unit's
+    // directory: `go build` leaves it out and `go vet` checks it there.
     let mut seen: HashSet<String> = HashSet::new();
     for (filename, content) in &all_files {
         let path = std::path::Path::new(filename);
@@ -21633,7 +21996,8 @@ fn compile_generated_set_go(all_files: Vec<(String, String)>, test_id: &str) -> 
         if !seen.insert(stem.to_string()) {
             continue;
         }
-        let pkg_dir = proj_dir.join(stem);
+        let package = stem.strip_suffix("_test").unwrap_or(stem);
+        let pkg_dir = proj_dir.join(package);
         std::fs::create_dir_all(&pkg_dir)
             .map_err(|e| format!("mkdir {}: {e}", pkg_dir.display()))?;
         let basename = path
@@ -25288,6 +25652,13 @@ fn compile_generated_set_kotlin(
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| format!("invalid filename: {filename}"))?;
+        // A `<sce:test-vector>` sidecar (`*TestVectors.kt`) is a test
+        // source: it needs the kotlin-test dependency of the `jvmTest`
+        // source set, which this gate's classpath (the runtime jar alone)
+        // does not hold. The Gradle conformance run compiles and runs it.
+        if basename.ends_with("TestVectors.kt") {
+            continue;
+        }
         if !seen.insert(basename.to_string()) {
             continue;
         }
@@ -29845,11 +30216,10 @@ fn algorithm_declared_test_vectors_execute() {
             continue;
         }
         // Strip XML comments before looking for the element. Fixtures
-        // discuss `<sce:test-vector>` in their header comments —
-        // `algorithm_cobs_encode` has a comment saying it deliberately
-        // does *not* use one — and matching that text picked up a
-        // fixture with no vector to run, inflating this gate's own
-        // lower bound past what the tree actually declares.
+        // discuss `<sce:test-vector>` in their header comments, and
+        // matching that text once picked up a fixture with no vector to
+        // run, inflating this gate's own lower bound past what the tree
+        // actually declares.
         let declarations = strip_xml_comments(&src);
         if !declarations.contains("<sce:test-vector") {
             continue;
@@ -29863,10 +30233,13 @@ fn algorithm_declared_test_vectors_execute() {
     }
     fixtures.sort();
 
-    // Measured on the tree that introduced this gate: algorithm_crc16 is
-    // the only algorithm fixture that declares a vector. Raise it when
-    // more land — never lower it to match a scan that came back short.
-    const DECLARED_VECTOR_FIXTURES: usize = 1;
+    // Counted on the tree that wrote rows of every argument and return
+    // form: algorithm_crc16, algorithm_cobs_encode, algorithm_bytes_squeeze
+    // (byte strings in and out), algorithm_text_buffer (a text built in a
+    // buffer), algorithm_bytes_equal (two `<sce:given>` byte strings) and
+    // algorithm_tick_elapsed (three numbers). Raise it when more land —
+    // never lower it to match a scan that came back short.
+    const DECLARED_VECTOR_FIXTURES: usize = 6;
     assert!(
         fixtures.len() >= DECLARED_VECTOR_FIXTURES,
         "found {} algorithm fixtures declaring <sce:test-vector>, expected at \

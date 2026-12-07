@@ -2662,10 +2662,17 @@
 
          <sce:test-vector hex="313233343536373839" value="0x29B1"/>
 
-       Both attributes are required; hex must be even-length hex-only;
-       value is parsed in v1 as a boolean / signed-integer / unsigned-
-       integer literal compatible with the algorithm's declared return
-       type. v1 supports `sce:kind="algorithm"` only — declaring this
+         <sce:test-vector value="K-A.">
+           <sce:given param="cp" value="65"/>
+         </sce:test-vector>
+
+       A row writes one <sce:given param value/> per parameter, or, for an
+       algorithm whose one parameter is a byte string, the `hex`
+       attribute alone. Each argument and `value`, the expected return,
+       are read by the declared type of their slot: a boolean, a signed or
+       unsigned integer, a text as written, or a byte string in hex, held
+       to the bound the type states. A slot of any other type is refused
+       with the reason it has no literal. v1 supports `sce:kind="algorithm"` only — declaring this
        element under any other kind rejects with
        `algorithm/test-vector-unsupported-kind`; codec multi-field
        test vectors defer to B5 alongside the Zenoh msg-set authoring.
@@ -2689,8 +2696,13 @@
     <xs:complexType>
       <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:element ref="sce:decoded"/>
+        <xs:element ref="sce:given"/>
       </xs:choice>
-      <xs:attribute name="hex" type="xs:string" use="required"/>
+      <!-- `hex` is the wire bytes of a codec row, and the one argument of an
+           algorithm whose one parameter is a byte string; an algorithm row
+           that writes its arguments as <sce:given> children has none. The
+           parser enforces the per-kind requirement. -->
+      <xs:attribute name="hex" type="xs:string" use="optional"/>
       <!-- `value` is required for algorithm form (B2); codec form
            sets it via nested <sce:decoded> rows instead. The
            parser enforces the per-kind requirement; making `value`
@@ -2715,6 +2727,17 @@
       <xs:attribute name="value" type="xs:string" use="optional"/>
       <xs:attribute name="hex" type="xs:string" use="optional"/>
       <xs:attribute name="string" type="xs:string" use="optional"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- One argument of an algorithm's test-vector row:
+       `<sce:given param="..." value="..."/>`, `param` naming a parameter
+       the signature declares and `value` the literal of its type. A row
+       gives each parameter exactly once. -->
+  <xs:element name="given">
+    <xs:complexType>
+      <xs:attribute name="param" type="xs:string" use="required"/>
+      <xs:attribute name="value" type="xs:string" use="required"/>
     </xs:complexType>
   </xs:element>
 

@@ -6805,10 +6805,14 @@ fn collect_buffers_and_returns<'a>(
     }
 }
 
-/// RFC §synth-5-B test-vector value literal. v1 covers the scalar types an
-/// algorithm signature can return; the child-element form for
-/// multi-field codec results lives on the codec kind (see
-/// [`DecodedValue`]).
+/// RFC §synth-5-B test-vector value literal: an argument a row hands the
+/// algorithm or the value it expects back. A number, a `bool`, a text or a
+/// byte string, each read against the type the signature declares for it; a
+/// type no single literal spells (a float, an enum, a list, a record, a
+/// union, an optional, a map, a set, a decimal) is refused where the row is
+/// read, and checked through the conformance harness instead. The
+/// child-element form for multi-field codec results lives on the codec kind
+/// (see [`DecodedValue`]).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", content = "value")]
@@ -6826,17 +6830,56 @@ pub enum TestVectorValue {
     /// type without inference.
     #[serde(rename = "int")]
     Int(i64),
+    /// A text, as written (`K-A.`), within the bound its type states.
+    #[serde(rename = "text")]
+    Text(String),
+    /// A byte string, written in hex (`027E00AA`), within the bound its
+    /// type states.
+    #[serde(rename = "bytes")]
+    Bytes(Vec<u8>),
 }
 
-/// Single `<sce:test-vector hex value/>` row (RFC §synth-5-B). Captures the
-/// declared input bytes and expected output literal; the emitter pairs
-/// these with the algorithm's signature to render an idiomatic
+impl TestVectorValue {
+    /// The author's spelling of the value to keep beside it: the literal of
+    /// a number, which is written in hex as often as not, and nothing for
+    /// any other value, which the value itself spells.
+    pub fn kept_spelling(&self, written: &str) -> String {
+        match self {
+            Self::Uint(_) | Self::Int(_) => written.trim().to_string(),
+            Self::Bool(_) | Self::Text(_) | Self::Bytes(_) => String::new(),
+        }
+    }
+}
+
+/// One argument of a test-vector row: the value the row hands the parameter
+/// `param` of the algorithm.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestVectorArg {
+    /// The parameter's declared name.
+    pub param: String,
+    /// The value handed to it.
+    pub value: TestVectorValue,
+    /// How the author spelled a NUMERIC [`Self::value`], as
+    /// [`TestVector::value_text`] keeps the expected one's.
+    #[serde(skip, default)]
+    pub value_text: String,
+}
+
+/// Single `<sce:test-vector>` row (RFC §synth-5-B). Captures the arguments
+/// the row hands the algorithm and the value it expects back; the emitter
+/// pairs these with the algorithm's signature to render an idiomatic
 /// per-backend test function.
+///
+/// A row writes its arguments as one `<sce:given param value/>` child per
+/// parameter, or, for an algorithm whose one parameter is a byte string, as
+/// the `hex` attribute alone. Either way the model holds one argument per
+/// parameter, in the signature's order.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TestVector {
-    /// Decoded input bytes (parsed from the `hex=` attribute).
-    pub hex: Vec<u8>,
+    /// The arguments, one per parameter, in the signature's order.
+    pub args: Vec<TestVectorArg>,
     /// Expected return value.
     pub value: TestVectorValue,
     /// How the author spelled a NUMERIC [`Self::value`], when a source
@@ -6844,8 +6887,7 @@ pub struct TestVector {
     ///
     /// An expected result is written in hex — `0x29B1` — and the number
     /// alone puts `10673` on the pseudocode review surface. See
-    /// [`crate::source_literal`]; empty for `Bool`, which is not a
-    /// number.
+    /// [`crate::source_literal`]; empty for a value that is not a number.
     #[serde(skip, default)]
     pub value_text: String,
     /// 1-based source line of the `<sce:test-vector>` element.
