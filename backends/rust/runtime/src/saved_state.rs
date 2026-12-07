@@ -4043,15 +4043,14 @@ pub fn enter_in_place<'s, P: StatePolicy>(
 ) -> Result<&'s mut Engine<P>, StateRefusal> {
     let judged = judge_session::<P>(saved)?;
     let engine = Engine::new_in_place_with(slot, |policy| {
-        init(policy).map(|policy| {
-            // The session carries on under the id it was saved with; a format-1
-            // state holds none, and the machine keeps the one it was created
-            // with.
-            if let Some(id) = saved.bound_session_id() {
-                policy.bind_session_id(id);
-            }
-            policy
-        })
+        let policy = init(policy)?;
+        // The session carries on under the id it was saved with; a format-1
+        // state holds none, and the machine keeps the one it was created
+        // with.
+        if let Some(id) = saved.bound_session_id() {
+            policy.bind_session_id(id);
+        }
+        Ok(policy)
     })?;
     match stand(engine, judged, saved, clock, wall_now_ms) {
         Ok(()) => Ok(engine),
