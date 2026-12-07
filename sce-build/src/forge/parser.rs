@@ -21386,8 +21386,9 @@ mod quic_varint_tests {
     use crate::forge::model::{BitSize, CodecModel, ForgeDocument};
 
     /// The codec whose data model is `body`, or the validation error it is
-    /// refused with.
-    fn codec(imports: &str, body: &str) -> Result<CodecModel, ValidationError> {
+    /// refused with, boxed as the parser hands it over (the error is past
+    /// `clippy::result_large_err`).
+    fn codec(imports: &str, body: &str) -> Result<CodecModel, Box<ValidationError>> {
         let xml = format!(
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                        sce:kind="codec" name="t">{imports}<datamodel>{body}</datamodel></scxml>"#
@@ -21400,7 +21401,7 @@ mod quic_varint_tests {
             Ok(Some(ForgeDocument::Codec(m))) => Ok(m),
             Ok(_) => panic!("the fixture is not a codec document"),
             Err(located) => match located.error {
-                ForgeError::Validation(v) => Err(*v),
+                ForgeError::Validation(v) => Err(v),
                 other => panic!("not a validation error: {other:?}"),
             },
         }
@@ -21440,7 +21441,7 @@ mod quic_varint_tests {
                 ),
             )
             .expect_err("a signed quic-varint is refused");
-            match refused {
+            match *refused {
                 ValidationError::AttributeRuleViolated { value, rule, .. } => {
                     assert_eq!(value, "quic-varint", "{ty}");
                     assert!(
@@ -21454,18 +21455,24 @@ mod quic_varint_tests {
     }
 
     /// A known arm of a tag a 64-bit `quic-varint` carries whole holds at most
-    /// 2^62 - 1 (docs/adr/0198 D5).
+    /// 2^62 - 1 (docs/adr/0198 D5). The variant has a catch-all
+    /// `<sce:default>`: no 64-bit tag's arms are every value it takes.
     #[test]
     fn an_arm_past_62_bits_of_a_quic_varint_tag_is_refused() {
         let imports = r#"<sce:import src="a.scxml" kind="codec" as="a"/>"#;
         let variant = |value: &str| {
             format!(
                 r#"<sce:field id="kind" sce:type="uint64" sce:byte="0" sce:bit-size="quic-varint"/>
-                   <sce:variant tag="kind"><sce:arm value="{value}" type="a"/></sce:variant>"#
+                   <sce:variant tag="kind">
+                     <sce:arm value="{value}" type="a" default="true"/>
+                     <sce:default type="a"/>
+                   </sce:variant>"#
             )
         };
-        assert!(codec(imports, &variant("0x3FFFFFFFFFFFFFFF")).is_ok());
-        match codec(imports, &variant("0x4000000000000000")) {
+        if let Err(refused) = codec(imports, &variant("0x3FFFFFFFFFFFFFFF")) {
+            panic!("2^62 - 1 is a tag a QUIC integer carries: {refused:?}");
+        }
+        match codec(imports, &variant("0x4000000000000000")).map_err(|refused| *refused) {
             Err(ValidationError::AttributeRuleViolated { attr, value, .. }) => {
                 assert_eq!(attr, "value");
                 assert_eq!(value, "0x4000000000000000");
