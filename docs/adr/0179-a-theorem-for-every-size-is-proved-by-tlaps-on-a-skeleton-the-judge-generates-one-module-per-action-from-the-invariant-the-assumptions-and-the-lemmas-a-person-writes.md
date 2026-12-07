@@ -603,7 +603,7 @@ and keeps the last lines tlapm printed, and reads that abort of OCaml's collecto
    not grow with the document.
 3. **A proof opens what it reaches, each stage by its lemma.** The skeleton's base states the definition of each stage
    as a lemma, `<stage>Def == \A params : <stage>(params) = (definition)`, proved `BY DEF <stage>` alone; a stage is
-   a definition `<O>_<s>` of the model's module that its definition `<O>` reads (`Stages`,
+   a definition `<O>_<s>` of the model's module that its definition `<O>` reads (`Definitions`,
    `sce-build/src/formal/tlaps_skeleton.rs`). Every proof of the skeleton that opens a definition (each cell of a step
    or of `InitInv`, a refinement step, a proof a hint gives) opens besides every definition of the model's module and
    of the modules it extends that the definitions it opens reach (the action or `Init`, the part, the type invariant,
@@ -640,6 +640,71 @@ offered upstream as a report: `let_normalize` and `except_normalize` (`src/expr/
 `Visit.map`, whose `hyp` (`src/expr/e_visit.ml`) maps hidden definitions too, so a hidden definition whose `LET`
 chains stages each read twice costs, in every obligation of every module that reads it, memory exponential in the
 depth of the chain; the chain of K stages above reproduces it.
+
+## Amended 2026-12-07: a proof opens small definitions and cites a table by its lemmas
+
+**What the fourth run showed.** With every definition a proof reaches opened (item 3 of the amendment above),
+`formal theorems --only DoorFlatProof` (main session, 2026-12-07, `--memory 16000`) judged nothing: the first tlapm
+reached its bound of 16,000 MB after 28 minutes 49 seconds, at a resident size of 16.4 GB. Each cell of the skeleton
+opened about 60 definitions, among them the document's tables and enumerated sets (`Machine`, `DocTransitions`,
+`DocExecute`, `DocDataOK`, `DocServices`, `FlatConfigurations`, `FlatHistoryValues`, `Transition`, `Effect`).
+tlapm writes out each definition a proof opens where it is read, each argument where its parameter stands and each
+name a `LET` defines where it is read ("What tlapm does with a chain of stages"): `Becomes(r)` reads `r` eleven
+times, so what it is applied to is written out eleven times, and a table opened is written out whole into every
+obligation that reaches it. That is the growth the stages' operators took out, back by another door.
+
+**The decision: the hierarchical proof (Lamport, "How to Write a 21st-Century Proof"; the TLAPS tutorial's lemmas of
+a definition).** A proof opens only small definitions. A definition whose text grows with the document is never opened
+by a step: lemmas state it, generated beside it in the base and proved there once, each by that definition alone, and a
+proof cites them in place of opening it. One routine decides it for every proof (`Definitions::opened`,
+`sce-build/src/formal/tlaps_skeleton.rs`), from the form of each definition, never from a list of names. It leaves
+closed:
+
+1. **A stage of an operator,** as before: cited by `<stage>Def`, its definition.
+2. **A table,** a definition that reads no variable (through no definition it reads either), is not a stage, and is
+   written out in the module as one of these forms (`Form`):
+   - a set `{e1, .., en}`, each member on one line: `<D>Shape` states `<D> \subseteq {e1, .., en}`, and
+     `<D>Row<k>` that `ek \in <D>`;
+   - a tuple `<<r1, .., rn>>`: `<D>Shape` states `<D> = <<<D>[1], .., <D>[n]>>`, and `<D>Row<k>` that
+     `<D>[k] = rk`;
+   - a record `[f1 |-> e1, ..]`: `<D>Shape` states `<D> = [f1 |-> <D>.f1, ..]`, and `<D>Row<k>` that
+     `<D>.fk = ek`;
+   - a set of records `[f1 : S1, ..]`, each set on one line: `<D>Shape` states `\A r : r \in <D> <=> (r = [f1 |->
+     r.f1, ..] /\ r.f1 \in S1 ..)`, the name `r` taken apart from every name the modules define;
+   - a function `[x \in S |-> CASE x = k1 -> e1 [] ..]` whose rows do not read `x`, or an operator `Op(.., x, ..) ==
+     CASE x = k1 -> e1 [] ..`, each key a string or a number: `<D>Shape` states the function's domain, `<D>Row<k>`
+     the value at the key `kk`, and `<D>Other` the value at every other key where there is an `OTHER`.
+3. **A definition too long written out:** one that, written out as tlapm writes it (each definition it reads that the
+   proof opens written out where it is read, each argument where its parameter stands, each name its `LET`s define
+   where it is read), has more than `WRITTEN_OUT` words, 1,000, which the generator states and the base's comment
+   records. It is weighed after what it reads, and while it is over the bound the definition it reads whose closing
+   shortens it most is closed; where closing none shortens it, it is closed itself. A closed definition counts as its
+   name and its arguments. Each is cited by `<D>Def`, its definition, which tlapm then writes out once, in its lemma.
+
+A lemma of a definition whose type its Apalache annotation gives as `Bool` states it by `<=>`. A lemma of a table is
+cited by a proof that reaches the table where its key is read: the shape always; a row of a tuple where the proof reads
+`<D>[k]`; a row of a record where it reads the field's name; a row of a set or of a table by `CASE` where it reads
+the words of the member or the key (a name, a number, or a string as written). What a proof reads is the words of the
+definitions it opens and of the rows it cites, so a row's words reach the rows they key, until no more lemma is cited.
+The base states the lemmas some proof of the skeleton cites, and only those, so it is printed after the proofs. Every
+proof that opens a definition (each cell of a step or of `InitInv`, a refinement step, a proof a hint gives) cites and
+opens by this one routine; item 3 of the amendment above reads as this one.
+
+**No case split by row.** Where an action ranges over the rows of a table, its step would be split by `CASE` per row,
+each case citing its row's lemma. No action of a flat module does: the flat writer writes the selection of each
+row as text of its own (`SelectTransitions`, `Fires`) and reads a table at a key it writes (`DocGuard("..", ..)`,
+`DocExecute` through `RunBlock("..", ..)`), and only `AppendixD.tla`, which no theorem is of, quantifies over
+rows. The split is not written until a theorem's action needs it.
+
+**One step alone.** `formal theorems --manifest docs/formal/models.json --only DoorFlatProof --emit-skeleton <dir>`
+writes the skeleton as the judge stages it, and `tlapm --toolbox 0 0 --nofp --threads <n> DoorFlatProofStepStart.tla`
+in `<dir>`, under a bound of memory, judges the one step and the base it extends, in place of the whole theorem.
+
+**What is tested** (`sce-build/src/formal/tlaps_skeleton.rs`): a model with one table of each form, whose step cells
+open no table and cite each shape it reaches and only the rows it reads, and whose base states each lemma as written
+above (`a_table_is_never_opened_and_a_proof_reads_the_rows_it_reads`); and a definition 1,279 words long written
+out, 127 with `Leaf` closed and 31 with `Twice` closed, so a proof cites `Twice` by its lemma and opens `Leaf`
+(`a_definition_written_out_past_the_bound_is_cited_by_its_lemma`).
 
 ## Sources
 
