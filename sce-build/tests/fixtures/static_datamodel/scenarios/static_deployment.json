@@ -1,0 +1,22 @@
+{
+  "machine": "static_deployment",
+  "about": "A machine built from the values its deployment supplies (docs/adr/0109, D12): a record, `limits`, and a list of texts, `hosts`, given in `deployment` as the configuration a host reads from a file, which the machine's own reader reads. It starts with `remaining` at the record's `max_rows`, `host_count` at the list's length, `label` at the record's text and `first_host` at the list's first element; each `row.taken` takes a row while one is left and counts a refusal once none is. A saved state holds none of the values, and a restore builds the machine from them again. A machine is built once, so a deployment of other values is a scenario of its own. Expected values are derived from the document and the configuration, not observed from a backend.",
+  "deployment": { "limits": { "max_rows": 2, "label": "main" }, "hosts": ["a.example", "b.example"] },
+  "steps": [
+    { "note": "started on the values the deployment supplies: the record's count and text, the list's length and first element",
+      "expect": { "state": "serving", "variables": { "remaining": 2, "host_count": 2, "label": "main", "first_host": "a.example", "refused": 0 } } },
+
+    { "note": "a row is taken from the two the record allows",
+      "event": "row.taken",
+      "expect": { "state": "serving", "variables": { "remaining": 1, "refused": 0 } } },
+
+    { "note": "restored into a machine built from the same values, which the saved state does not hold: the variables stand where they were saved, and the last row is taken",
+      "restore": true,
+      "event": "row.taken",
+      "expect": { "state": "serving", "variables": { "remaining": 0, "host_count": 2, "label": "main", "refused": 0 } } },
+
+    { "note": "no row is left: the guard reads the count, and the row is refused",
+      "event": "row.taken",
+      "expect": { "state": "serving", "variables": { "remaining": 0, "refused": 1 } } }
+  ]
+}

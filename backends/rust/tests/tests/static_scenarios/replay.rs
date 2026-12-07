@@ -28,6 +28,9 @@ use tree::static_composed_content_sm::{StaticComposedContentPersist, StaticCompo
 use tree::static_composed_payload_sm::{StaticComposedPayloadPersist, StaticComposedPayloadPolicy};
 use tree::static_composed_relay_sm::{StaticComposedRelayPersist, StaticComposedRelayPolicy};
 use tree::static_counter_sm::{StaticCounterPersist, StaticCounterPolicy};
+use tree::static_deployment_sm::{
+    StaticDeploymentDeployment, StaticDeploymentPersist, StaticDeploymentPolicy,
+};
 use tree::static_donedata_content_sm::{StaticDonedataContentPersist, StaticDonedataContentPolicy};
 use tree::static_donedata_record_sm::{StaticDonedataRecordPersist, StaticDonedataRecordPolicy};
 use tree::static_donedata_sm::{StaticDonedataPersist, StaticDonedataPolicy};
@@ -951,6 +954,36 @@ fn static_union_reads_writes_lifts_and_restores_a_union_by_its_tag() {
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_union.json"
             ),
+        );
+    });
+}
+
+// A machine built from the values its deployment supplies (docs/adr/0109, D12): the
+// scenario's `deployment`, read by the reader the machine's build wrote as a host reads
+// a configuration file, builds the machine and the one a restore builds, and the saved
+// state the restore reads holds none of the values.
+#[test]
+fn static_deployment_is_built_from_the_values_its_deployment_supplies() {
+    on_a_stack_the_machine_fits(|| {
+        let text = include_str!(
+            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_deployment.json"
+        );
+        let deployment = sce_rust_scenarios::deployment_of(text, StaticDeploymentDeployment::read);
+        replay_with_hosts(
+            Box::new(Engine::new(StaticDeploymentPolicy::new(deployment.clone()))),
+            |engine| engine.save().expect("saves"),
+            Hosts::none().restorer(|saved| {
+                Box::new(
+                    Engine::<StaticDeploymentPolicy>::restore_with(
+                        StaticDeploymentPolicy::new(deployment.clone()),
+                        saved,
+                        SceClock::default(),
+                        0,
+                    )
+                    .expect("the saved machine restores"),
+                )
+            }),
+            text,
         );
     });
 }

@@ -10709,7 +10709,9 @@ file is read, is `deployment-value-type` at its place, a scenario of such a mach
 gives no `deployment` is `no-deployment`, and a `deployment` given to a machine that
 reads none is `deployment-not-read`; a `deployment` that is no object is `wrong-type`.
 A machine is built once, so scenarios that differ only in the deployment are one file
-per deployment, each naming the machine, and no step changes it. A scenario of the
+per deployment, each naming the machine, and no step changes it
+(`scenarios/static_deployment.json`, replayed by the Rust and C++ drivers, the
+backends that lower the machine). A scenario of the
 standard host features (`tests/host_features/scenarios`, docs/SCE_HOST_FEATURES.md)
 is its own dialect, `host-features`: its steps give the reference host directives
 (`host`) and expect what the host was asked and holds (`host_invokes`, `host_state`),

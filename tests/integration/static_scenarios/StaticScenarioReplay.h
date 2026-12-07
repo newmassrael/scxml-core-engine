@@ -148,6 +148,14 @@ private:
 ///
 /// which writes what the host holds for the input `name` from the next turn on, with no
 /// call into the machine, and answers false for a name the machine declares no input of.
+/// The host of a machine built from the values its deployment supplies
+/// (`<data sce:from="deployment">`, docs/adr/0109, D12) has
+///
+///   void deploy(const json &deployment);
+///
+/// called before the first `make` with the scenario's `deployment`, the configuration a
+/// host reads from a file, which it reads with the machine's own reader and builds every
+/// machine it makes from.
 template <typename Machine> struct ScenarioHosts {
     std::unique_ptr<Machine> make() {
         return std::make_unique<Machine>();
@@ -195,6 +203,13 @@ template <typename H>
 struct TakesInputs<H, std::void_t<decltype(std::declval<H &>().setInput(
                           std::declval<const std::string &>(), std::declval<const json &>()))>> : std::true_type {};
 
+/// Whether a machine's host is given a deployment (`ScenarioHosts::deploy`).
+template <typename H, typename = void> struct TakesDeployment : std::false_type {};
+
+template <typename H>
+struct TakesDeployment<H, std::void_t<decltype(std::declval<H &>().deploy(std::declval<const json &>()))>>
+    : std::true_type {};
+
 /// Whether a generated machine can be saved. A machine a saved state cannot hold whole is
 /// generated without the save API (`saved_shape` in sce-build/src/forge/static_lowering.rs),
 /// and such a machine has no scenario: the replay reads every machine through its save.
@@ -223,12 +238,16 @@ public:
     /// `inputs` is what the host holds for each input before the machine starts, which
     /// its first turn samples (docs/adr/0172, D2).
     ///
+    /// `deployment` is the configuration the machine is built from, the scenario's own
+    /// (docs/adr/0109, D12), and null for a scenario that gives none; every machine the
+    /// replay builds, a restored one too, is built from it.
+    ///
     /// `port`, when set, is the machine's trace port, set before it starts so the start is
     /// told too, and each step of the run after it, each step's data with it
     /// (docs/adr/0156, D17). Only a machine built with its port on has one
     /// (`SCE_TRACE_PORT=1`), and a traced run is one machine's, so `restore` refuses it.
-    Replay(bool routed, const json &inputs, ::SCE::Core::TracePort port = {})
-        : machine_(hosts_.make()), routed_(routed), traced_(static_cast<bool>(port)) {
+    Replay(bool routed, const json &inputs, const json &deployment, ::SCE::Core::TracePort port = {})
+        : machine_(deployed(deployment)), routed_(routed), traced_(static_cast<bool>(port)) {
         prepare();
         give(inputs);
         if (traced_) {
@@ -344,6 +363,18 @@ public:
     }
 
 private:
+    /// The first machine, built after its host is given `deployment`. A machine whose host
+    /// is given none is built from nothing, and a scenario that gives one fails.
+    std::unique_ptr<Machine> deployed(const json &deployment) {
+        if constexpr (TakesDeployment<ScenarioHosts<Machine>>::value) {
+            hosts_.deploy(deployment);
+        } else {
+            EXPECT_TRUE(deployment.is_null())
+                << "this machine reads no value a deployment supplies, so no scenario can give one";
+        }
+        return hosts_.make();
+    }
+
     /// The clock, the root session's id — the shared fixtures give it explicitly, so a
     /// saved text of one is the text on every backend — and the host's links.
     void prepare() {
@@ -394,7 +425,9 @@ template <typename Machine> void replay(const std::string &name, ::SCE::Core::Tr
     const json scenario = readScenario(name);
     ASSERT_TRUE(scenario.contains("steps")) << name;
     ASSERT_FALSE(scenario["steps"].empty()) << name << ": a scenario with no steps judges nothing";
-    Replay<Machine> machine(scenario.value("router", true), scenario.value("inputs", json::object()), std::move(port));
+    const json deployment = scenario.contains("deployment") ? scenario.at("deployment") : json();
+    Replay<Machine> machine(scenario.value("router", true), scenario.value("inputs", json::object()), deployment,
+                            std::move(port));
     int index = 0;
     for (const auto &step : scenario["steps"]) {
         SCOPED_TRACE(name + " step " + std::to_string(index++) + ": " + step.value("note", std::string{}));

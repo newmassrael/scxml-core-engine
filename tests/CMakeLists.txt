@@ -697,10 +697,11 @@ sce_add_static_scenario_suite(
 # under shapes/ beside it when it is generated. The two versions of a machine whose
 # records grew at every depth a state holds one (docs/adr/0112, D5) are driven by
 # ARecordIsGrownAtAnyDepthItIsHeldTest. The machine built from the values its
-# deployment supplies (docs/adr/0109, D12) is constructed from them, which a scenario
-# has no word for.
+# deployment supplies (docs/adr/0109, D12) is a scenario's machine
+# (scenarios/static_deployment.json, whose `deployment` it is built from), which the
+# suite above generates, and AMachineReadsItsDeploymentsValuesTest drives the same machine.
 foreach(_STATIC_CPP_MACHINE static_send_http static_invoke_hybrid static_invoke_hybrid_saved static_schema_pending
-                            static_composed_send static_migration_1 static_migration_2 static_deployment
+                            static_composed_send static_migration_1 static_migration_2
                             static_grow_1 static_grow_2)
     sce_add_state_machine(
         TARGET static_datamodel_generated_cpp_test
