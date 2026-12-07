@@ -370,14 +370,15 @@ pub fn hex_bytes(value: &Value) -> Option<Vec<u8>> {
         return None;
     }
     let digits = value.get(HEX)?.as_str()?.as_bytes();
-    let pairs = digits.chunks_exact(2);
-    if !pairs.remainder().is_empty() {
+    let (pairs, rest) = digits.as_chunks::<2>();
+    if !rest.is_empty() {
         return None;
     }
     pairs
-        .map(|pair| {
-            let high = char::from(pair[0]).to_digit(16)?;
-            let low = char::from(pair[1]).to_digit(16)?;
+        .iter()
+        .map(|&[high, low]| {
+            let high = char::from(high).to_digit(16)?;
+            let low = char::from(low).to_digit(16)?;
             u8::try_from(high * 16 + low).ok()
         })
         .collect()
