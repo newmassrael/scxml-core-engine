@@ -9,8 +9,8 @@
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="codec" sce:default-endian="big" name="codec_admission_target">
-  <sce:import src="enum_admission_target.scxml" kind="enum" as="target"/>
+  <sce:import src="enum_admission_target.scxml" kind="enum" as="target_kind"/>
   <datamodel>
-    <sce:field id="target" sce:type="enum:target" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="target" sce:type="enum:target_kind" sce:byte="0" sce:bit-size="8"/>
   </datamodel>
 </scxml>
