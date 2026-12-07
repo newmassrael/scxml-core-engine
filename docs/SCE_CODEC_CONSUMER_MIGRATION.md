@@ -6128,3 +6128,27 @@ generated machine calls of the scheduler's clock changed its name with its unit.
 - **A Kotlin consumer of `:sce-kotlin-scenarios`** passes `advanceUs = { us -> sm.advanceTimeUs(us) }` where it
   passed `advance = { ms -> sm.advanceTimeMs(ms) }`: the replay hands a step's wait in microseconds, whichever of
   `advance_ms` and `advance_us` states it (`backends/kotlin/scenarios/README.md`).
+
+## A byte string an algorithm returns without `may-fail` answers no failure, and `may-fail` keeps what is proven
+
+Landing: the commits that add this section. The generated trees of `sce:std/hash/sha256`, the goldens of the
+algorithms that return a byte string, and the goldens and trees of every `may-fail` algorithm whose body holds an
+operation the interval analysis proves change. A consumer regenerates its forge code.
+
+- **A Rust algorithm that returns `bytes[N]` and declares no `may-fail` returns `()`**, where it returned
+  `Result<(), CapacityExceeded>`: the build proves every append of its body within the `N` bytes, and each append
+  is `sce_forge_runtime::algorithm::proven::appended(out.push(..))`, which stops only where the proof is broken.
+  `sce:std/hash/sha256` is one. A call that hands on or unwraps the old `Result` (`sha256(&data, &mut out)?`,
+  `.expect(..)`) no longer compiles; call it as a statement, `sha256(&data, &mut out);`.
+- **A C11 one returns `void`**, where it returned `bool`; a call tested in an `if` no longer compiles, so call it
+  as a statement. The branch past the capacity is `SCE_UNREACHED()`, and the file includes `sce/portability.h`.
+- **Such a document with an append the build cannot prove within its bound is refused**
+  (`algorithm/append-past-capacity`, naming the appended value, the buffer and the length it can reach): guard the
+  append by the buffer's length, or by a counter that moves with it, or declare `may-fail`, whose append answers
+  `capacity-exceeded`. A walk (`<sce:foreach>`) adds at most its source's length times what one round appends.
+  A Rust crate that matches on `DiagnosticCode` with no wildcard arm meets `AlgorithmAppendPastCapacity`.
+- **A `may-fail` algorithm checks only the operations the analysis cannot prove.** An integer operation, an index
+  read, a narrowing store or a shift's count it proves is written as it is in a body that declares no `may-fail`:
+  Rust through `sce_forge_runtime::algorithm::proven`, every other backend as its operator, its index or its
+  conversion. No signature changes and no value changes, since a proven operation never fails; the generated text
+  of a `may-fail` body does, and a crate that compiles it already depends on the forge runtime.
