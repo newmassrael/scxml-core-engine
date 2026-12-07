@@ -1474,10 +1474,12 @@ impl<'p> Generic<'p> {
         match ty {
             TypeOf::Text { max } | TypeOf::Bytes { max } => past(max),
             TypeOf::List { elem, max } => past(max).or_else(|| self.count_past_min(elem)),
-            TypeOf::Map { key, value, max } => past(max)
+            TypeOf::Map {
+                key, value, max, ..
+            } => past(max)
                 .or_else(|| self.count_past_min(key))
                 .or_else(|| self.count_past_min(value)),
-            TypeOf::Set { key, max } => past(max).or_else(|| self.count_past_min(key)),
+            TypeOf::Set { key, max, .. } => past(max).or_else(|| self.count_past_min(key)),
             TypeOf::Optional { elem } => self.count_past_min(elem),
             TypeOf::Scalar(_)
             | TypeOf::Record { .. }

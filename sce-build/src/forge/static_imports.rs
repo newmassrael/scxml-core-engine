@@ -629,14 +629,21 @@ impl LentNames<'_> {
                 elem: inner(elem)?,
                 max: max.clone(),
             },
-            AlgorithmValueType::Map { key, value, max } => AlgorithmValueType::Map {
+            AlgorithmValueType::Map {
+                key,
+                value,
+                max,
+                order,
+            } => AlgorithmValueType::Map {
                 key: inner(key)?,
                 value: inner(value)?,
                 max: max.clone(),
+                order: order.clone(),
             },
-            AlgorithmValueType::Set { key, max } => AlgorithmValueType::Set {
+            AlgorithmValueType::Set { key, max, order } => AlgorithmValueType::Set {
                 key: inner(key)?,
                 max: max.clone(),
+                order: order.clone(),
             },
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)

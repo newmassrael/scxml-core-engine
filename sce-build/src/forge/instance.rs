@@ -366,14 +366,24 @@ pub(crate) fn substituted(ty: &WrittenType, at: &Substitution<'_>) -> WrittenTyp
             elem: Box::new(substituted(elem, at)),
             max: bound(max),
         },
-        TypeOf::Map { key, value, max } => TypeOf::Map {
+        // docs/adr/0207, D1: the order is the comparison the generic names,
+        // kept as written; an ordered map stands in no algorithm's slot until
+        // that record's step for algorithms lands, so none reaches an instance.
+        TypeOf::Map {
+            key,
+            value,
+            max,
+            order,
+        } => TypeOf::Map {
             key: Box::new(substituted(key, at)),
             value: Box::new(substituted(value, at)),
             max: bound(max),
+            order: order.clone(),
         },
-        TypeOf::Set { key, max } => TypeOf::Set {
+        TypeOf::Set { key, max, order } => TypeOf::Set {
             key: Box::new(substituted(key, at)),
             max: bound(max),
+            order: order.clone(),
         },
         TypeOf::Decimal(decimal) => TypeOf::Decimal(*decimal),
         TypeOf::Param { name } => (at.param)(name).unwrap_or_else(|| ty.clone()),

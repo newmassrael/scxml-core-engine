@@ -329,13 +329,15 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
         ValueType::List { elem, max } => format!("list_{}_{}", max.max, c11_mangle(elem, names)),
         // By its bound, its key and its value, as a list is; [`unit_type`]
         // refuses a map before it names one (docs/adr/0108, D7).
-        ValueType::Map { key, value, max } => format!(
+        ValueType::Map {
+            key, value, max, ..
+        } => format!(
             "map_{}_{}_{}",
             max.max,
             c11_mangle(key, names),
             c11_mangle(value, names)
         ),
-        ValueType::Set { key, max } => format!("set_{}_{}", max.max, c11_mangle(key, names)),
+        ValueType::Set { key, max, .. } => format!("set_{}_{}", max.max, c11_mangle(key, names)),
         ValueType::Decimal(decimal) => {
             format!("decimal_{}_{}", decimal.precision(), decimal.scale())
         }

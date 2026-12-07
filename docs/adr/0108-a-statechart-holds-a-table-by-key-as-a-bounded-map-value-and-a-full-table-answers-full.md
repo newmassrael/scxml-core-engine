@@ -153,6 +153,11 @@ one generational index, `SlotIndex`, 16 bytes alike on every target with a 64-bi
 generation would wrap is retired, never taken again; a C11 host reads it as `sce_map_slot_t` (`sce_map_put_slot`,
 `sce_map_slot_of`, `sce_map_at_slot`).
 
+(Amended by ADR 0207, D1.) The order each key was first put is a map's order unless its type names another:
+`map<K, T, order:KeyBefore>[N]` and `set<K, order:KeyBefore>[N]` are walked in the order of the comparison of their
+key the document imports as `KeyBefore`, a strict total order judged where the type is declared. The order is part of
+the type, so two maps of different orders are two types, and every lane walks such a map in the same order.
+
 ### D3. What a statechart reads and writes
 
 Reads, in any expression:

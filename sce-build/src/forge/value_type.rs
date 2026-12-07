@@ -17,6 +17,7 @@
 //!     | record:<alias>[N, depth N] | union:<alias>[N, depth N]
 //!     | list<T>[B]
 //!     | map<K, T>[B] | set<K>[B]
+//!     | map<K, T, order:<alias>>[B] | set<K, order:<alias>>[B]
 //!     | $<name>                    -- a type parameter of the document (docs/adr/0166, D1)
 //! K ::= uint8 | uint16 | uint32 | uint64 | int8 | int16 | int32 | int64 | bool
 //!     | decimal(P, S)
@@ -52,6 +53,9 @@
 //!
 //! A map holds at most its bound of entries, each a key and a value, no two
 //! keys equal; a set is a map whose value carries nothing (docs/adr/0108, D1).
+//! Its entries are walked in the order each key was first put, or, where its
+//! type names `order:<alias>`, in the order of the comparison the alias names
+//! (docs/adr/0207, D1, [`MapOrder`]): part of the type, as a bound is.
 //! A key is a type whose equality is exact and whose every value is bounded:
 //! a float, an optional, a union, a list, a map and a set are not keys
 //! ([`TypeRefusal::NotAKey`]), and neither is a record one of whose fields is
@@ -488,18 +492,24 @@ pub enum TypeOf<B> {
     /// `list<T>[B]`: an ordered sequence of at most `max` values of `elem`.
     List { elem: Box<TypeOf<B>>, max: B },
     /// `map<K, T>[B]`: at most `max` entries, each a key of `key` and a value
-    /// of `value`, no two keys equal, in the order each key was first put
-    /// (docs/adr/0108, D1 and D2). `key` is a key type
-    /// ([`TypeRefusal::NotAKey`]); its bound states no lower count.
+    /// of `value`, no two keys equal, walked in `order`: the order each key
+    /// was first put (docs/adr/0108, D1 and D2), or the comparison
+    /// `map<K, T, order:<alias>>[B]` names (docs/adr/0207, D1). `key` is a key
+    /// type ([`TypeRefusal::NotAKey`]); its bound states no lower count.
     Map {
         key: Box<TypeOf<B>>,
         value: Box<TypeOf<B>>,
         max: B,
+        order: MapOrder,
     },
-    /// `set<K>[B]`: at most `max` keys of `key`, no two equal, in the order
-    /// each was first put: a map whose value carries nothing (docs/adr/0108,
-    /// D1).
-    Set { key: Box<TypeOf<B>>, max: B },
+    /// `set<K>[B]`: at most `max` keys of `key`, no two equal, walked in
+    /// `order`: a map whose value carries nothing (docs/adr/0108, D1;
+    /// docs/adr/0207, D1).
+    Set {
+        key: Box<TypeOf<B>>,
+        max: B,
+        order: MapOrder,
+    },
     /// `decimal(P, S)`: a number of at most `P` significant digits, `S` of them
     /// after the point, held exactly as its coefficient at that scale
     /// (docs/adr/0162, D1). Like a number it states no bound: its sizes are terms
@@ -551,6 +561,54 @@ impl MemberSort {
             Self::Union => "union",
         }
     }
+}
+
+/// The order a map or a set is walked in (docs/adr/0207, D1): the order each
+/// key was first put (docs/adr/0108, D2), where its type names none, or the
+/// order of the comparison `order:<alias>` names, an algorithm the document
+/// imports that answers whether one key is walked before another (D2). It is
+/// part of the type, as a bound is: two maps of two orders are two types, and
+/// a map is taken whole only into a place of its own order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum MapOrder {
+    /// No order is written: the order each key was first put.
+    #[default]
+    Put,
+    /// `order:<alias>`: the comparison the alias names.
+    By(String),
+}
+
+impl MapOrder {
+    /// The word a type writes its order after, before `:` and the alias.
+    pub const WORD: &'static str = "order";
+
+    /// The alias of the comparison the order names, or `None` for the order
+    /// each key was first put.
+    pub fn comparison(&self) -> Option<&str> {
+        match self {
+            Self::Put => None,
+            Self::By(alias) => Some(alias),
+        }
+    }
+
+    /// The order as the type writes it after its key, or after its value for
+    /// a map: `, order:<alias>`, or nothing for the put order.
+    fn written_after(&self) -> String {
+        match self {
+            Self::Put => String::new(),
+            Self::By(alias) => format!(", {}:{alias}", Self::WORD),
+        }
+    }
+}
+
+/// A map or a set a type holds whose type names a comparison it is walked in
+/// ([`TypeOf::ordered_maps`], docs/adr/0207, D1): the map, its key, and the
+/// alias of the comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrderedMap<'a, B> {
+    pub map: &'a TypeOf<B>,
+    pub key: &'a TypeOf<B>,
+    pub comparison: &'a str,
 }
 
 /// One use of a member of an inductive document a type holds
@@ -640,23 +698,39 @@ impl<B: BoundSlot> Serialize for TypeOf<B> {
             }
             // docs/adr/0108, D1: keyed by its constructor, as a list is, its
             // value and its bound beside it; no lower count, which neither
-            // states.
-            Self::Map { key, value, max } => {
+            // states. The comparison its type names, where it names one, is
+            // its `order` (docs/adr/0207, D1).
+            Self::Map {
+                key,
+                value,
+                max,
+                order,
+            } => {
                 let stated = max.stated();
-                let mut map = serializer.serialize_map(Some(2 + usize::from(stated.is_some())))?;
+                let comparison = order.comparison();
+                let entries = 2 + usize::from(stated.is_some()) + usize::from(comparison.is_some());
+                let mut map = serializer.serialize_map(Some(entries))?;
                 map.serialize_entry("map", &**key)?;
                 map.serialize_entry("value", &**value)?;
                 if let Some(bound) = stated {
                     map.serialize_entry("max", bound)?;
                 }
+                if let Some(alias) = comparison {
+                    map.serialize_entry(MapOrder::WORD, alias)?;
+                }
                 map.end()
             }
-            Self::Set { key, max } => {
+            Self::Set { key, max, order } => {
                 let stated = max.stated();
-                let mut map = serializer.serialize_map(Some(1 + usize::from(stated.is_some())))?;
+                let comparison = order.comparison();
+                let entries = 1 + usize::from(stated.is_some()) + usize::from(comparison.is_some());
+                let mut map = serializer.serialize_map(Some(entries))?;
                 map.serialize_entry("set", &**key)?;
                 if let Some(bound) = stated {
                     map.serialize_entry("max", bound)?;
+                }
+                if let Some(alias) = comparison {
+                    map.serialize_entry(MapOrder::WORD, alias)?;
                 }
                 map.end()
             }
@@ -750,12 +824,17 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                 {
                     "type": "object",
                     "required": map_required,
-                    "properties": {"map": this, "value": this, "max": upper}
+                    "properties": {
+                        "map": this,
+                        "value": this,
+                        "max": upper,
+                        "order": {"type": "string"}
+                    }
                 },
                 {
                     "type": "object",
                     "required": set_required,
-                    "properties": {"set": this, "max": upper}
+                    "properties": {"set": this, "max": upper, "order": {"type": "string"}}
                 },
                 {
                     "type": "object",
@@ -869,12 +948,17 @@ impl<B: BoundSlot> fmt::Display for TypeOf<B> {
                 write!(f, "list<{elem}>")?;
                 bracket(f, max)
             }
-            Self::Map { key, value, max } => {
-                write!(f, "map<{key}, {value}>")?;
+            Self::Map {
+                key,
+                value,
+                max,
+                order,
+            } => {
+                write!(f, "map<{key}, {value}{}>", order.written_after())?;
                 bracket(f, max)
             }
-            Self::Set { key, max } => {
-                write!(f, "set<{key}>")?;
+            Self::Set { key, max, order } => {
+                write!(f, "set<{key}{}>", order.written_after())?;
                 bracket(f, max)
             }
             Self::Decimal(decimal) => write!(f, "{decimal}"),
@@ -945,6 +1029,51 @@ impl<B> TypeOf<B> {
             | Self::Param { .. }
             | Self::Inductive { .. } => None,
         }
+    }
+
+    /// The order a map or a set is walked in (docs/adr/0207, D1), or `None`
+    /// for any other type.
+    pub fn map_order(&self) -> Option<&MapOrder> {
+        match self {
+            Self::Map { order, .. } | Self::Set { order, .. } => Some(order),
+            Self::Scalar(_)
+            | Self::Text { .. }
+            | Self::Bytes { .. }
+            | Self::Optional { .. }
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::List { .. }
+            | Self::Decimal(_)
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
+        }
+    }
+
+    /// The outermost map or set the type holds at any depth, itself included,
+    /// whose type names a comparison it is walked in (docs/adr/0207, D1), or
+    /// `None`: what a lowering that walks no map in such an order refuses by
+    /// name (D8).
+    pub fn ordered_map(&self) -> Option<&Self> {
+        self.ordered_maps().first().map(|ordered| ordered.map)
+    }
+
+    /// Every map or set the type holds at any depth, itself included, whose
+    /// type names a comparison it is walked in (docs/adr/0207, D1), outermost
+    /// first, each with its key and the alias of its comparison: what the
+    /// comparison is judged against where the type is declared (D2).
+    pub fn ordered_maps(&self) -> Vec<OrderedMap<'_, B>> {
+        let mut found = Vec::new();
+        self.walk(&mut |ty| {
+            let comparison = ty.map_order().and_then(MapOrder::comparison);
+            if let (Some(comparison), Some(key)) = (comparison, ty.map_key()) {
+                found.push(OrderedMap {
+                    map: ty,
+                    key,
+                    comparison,
+                });
+            }
+        });
+        found
     }
 
     /// The value of a map, or `None` for a set, whose entries carry none, and
@@ -1654,14 +1783,21 @@ impl WrittenType {
                 key,
                 value,
                 max: None,
+                order,
             } => Ok(Self::Map {
                 key,
                 value,
                 max: Some(bound),
+                order,
             }),
-            Self::Set { key, max: None } => Ok(Self::Set {
+            Self::Set {
+                key,
+                max: None,
+                order,
+            } => Ok(Self::Set {
                 key,
                 max: Some(bound),
+                order,
             }),
             Self::Text { max: Some(_) }
             | Self::Bytes { max: Some(_) }
@@ -1748,19 +1884,26 @@ impl WrittenType {
             }
             // A map's and a set's bracket states no lower count: the reader
             // refuses one (docs/adr/0108, D1).
-            Self::Map { key, value, max } => {
+            Self::Map {
+                key,
+                value,
+                max,
+                order,
+            } => {
                 let max = required(max)?;
                 ValueType::Map {
                     key: Box::new(key.bounded()?),
                     value: Box::new(value.bounded()?),
                     max,
+                    order,
                 }
             }
-            Self::Set { key, max } => {
+            Self::Set { key, max, order } => {
                 let max = required(max)?;
                 ValueType::Set {
                     key: Box::new(key.bounded()?),
                     max,
+                    order,
                 }
             }
         })
@@ -1859,19 +2002,26 @@ impl WrittenType {
                     max,
                 }
             }
-            Self::Map { key, value, max } => {
+            Self::Map {
+                key,
+                value,
+                max,
+                order,
+            } => {
                 let max = bound(max);
                 Self::Map {
                     key: Box::new(key.resolve_limits(resolve)),
                     value: Box::new(value.resolve_limits(resolve)),
                     max,
+                    order,
                 }
             }
-            Self::Set { key, max } => {
+            Self::Set { key, max, order } => {
                 let max = bound(max);
                 Self::Set {
                     key: Box::new(key.resolve_limits(resolve)),
                     max,
+                    order,
                 }
             }
         }
@@ -2033,14 +2183,21 @@ impl ValueType {
                 elem: Box::new(elem.written()),
                 max: Some(max.clone()),
             },
-            Self::Map { key, value, max } => WrittenType::Map {
+            Self::Map {
+                key,
+                value,
+                max,
+                order,
+            } => WrittenType::Map {
                 key: Box::new(key.written()),
                 value: Box::new(value.written()),
                 max: Some(max.clone()),
+                order: order.clone(),
             },
-            Self::Set { key, max } => WrittenType::Set {
+            Self::Set { key, max, order } => WrittenType::Set {
                 key: Box::new(key.written()),
                 max: Some(max.clone()),
+                order: order.clone(),
             },
             Self::Param { name } => WrittenType::Param { name: name.clone() },
             Self::Inductive {
@@ -2056,6 +2213,35 @@ impl ValueType {
             },
         }
     }
+}
+
+/// The order a map or a set writes after its key, and after its value for a
+/// map, from the cursor on (docs/adr/0207, D1): `, order:<alias>`, or the put
+/// order where no `,` follows. Which document the alias names, and whether it
+/// is a comparison of the key, is judged where the type's imports are read.
+fn read_map_order(cursor: &mut Cursor<'_>, start: usize) -> Result<MapOrder, TypeRefusal> {
+    const EXPECTED: &str = "after a map's value, or a set's key, a `,` is followed by the order \
+                            its keys are walked in, `order:<alias>`, naming the comparison the \
+                            document imports under that alias (docs/adr/0207, D1)";
+    if !cursor.eat(',') {
+        return Ok(MapOrder::Put);
+    }
+    cursor.skip_ws();
+    if cursor.take_while(is_word) != MapOrder::WORD || cursor.peek() != Some(':') {
+        return Err(TypeRefusal::Malformed {
+            place: cursor.since(start),
+            expected: EXPECTED,
+        });
+    }
+    cursor.pos += 1;
+    let alias = cursor.take_while(is_word);
+    if !is_alias(alias) {
+        return Err(TypeRefusal::Malformed {
+            place: cursor.since(start),
+            expected: EXPECTED,
+        });
+    }
+    Ok(MapOrder::By(alias.to_string()))
 }
 
 /// One type, from the cursor on.
@@ -2130,6 +2316,7 @@ fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
             } else {
                 None
             };
+            let order = read_map_order(cursor, start)?;
             if !cursor.eat('>') {
                 return Err(TypeRefusal::Malformed {
                     place: cursor.since(start),
@@ -2144,10 +2331,12 @@ fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
                     key: Box::new(key),
                     value: Box::new(value),
                     max,
+                    order,
                 },
                 None => WrittenType::Set {
                     key: Box::new(key),
                     max,
+                    order,
                 },
             };
             return match refused {
@@ -2666,6 +2855,16 @@ pub const MAP_VALUE_LANDING: &str = "docs/adr/0108, D12";
 /// it (docs/adr/0108, D6 items 1, 2 and 4).
 pub const MAP_CALL_LANDING: &str = "docs/adr/0108, Order of work, step 7";
 
+/// The record a refusal of a map or a set walked in the order of the
+/// comparison its type names cites: the decision that lands its walk on each
+/// lane, one step at a time (docs/adr/0207, D8).
+pub const MAP_ORDER_LANDING: &str = "docs/adr/0207, D8";
+
+/// The step that judges and lowers a map or a set walked in the order of a
+/// comparison in an algorithm's parameter, local or return (docs/adr/0207,
+/// D6), which a refusal of one there cites.
+pub const MAP_ORDER_SLOT_LANDING: &str = "docs/adr/0207, Order of work, step 7";
+
 /// The sentence of the refusal of a map or a set, spelled `place`, by a
 /// position or a walk that holds none yet: the type is the language's, and
 /// its lowering lands lane by lane (docs/adr/0108, D10). One wording for
@@ -3078,15 +3277,28 @@ impl WrittenType {
             Self::Text { max } => (Self::Text { max: None }, max),
             Self::Bytes { max } => (Self::Bytes { max: None }, max),
             Self::List { elem, max } => (Self::List { elem, max: None }, max),
-            Self::Map { key, value, max } => (
+            Self::Map {
+                key,
+                value,
+                max,
+                order,
+            } => (
                 Self::Map {
                     key,
                     value,
                     max: None,
+                    order,
                 },
                 max,
             ),
-            Self::Set { key, max } => (Self::Set { key, max: None }, max),
+            Self::Set { key, max, order } => (
+                Self::Set {
+                    key,
+                    max: None,
+                    order,
+                },
+                max,
+            ),
             Self::Optional { elem } => {
                 let (elem, max) = elem.split_outer_bound();
                 (
@@ -6257,6 +6469,9 @@ pub enum MisfitReason {
     /// The value's bound and the place's are of a generic's bound parameters,
     /// and their normal forms decide neither way (docs/adr/0192, D2).
     NotComparable,
+    /// Two maps or two sets walked in two orders (docs/adr/0207, D1): a map is
+    /// taken whole only into a place of its own order.
+    Order,
 }
 
 impl Misfit {
@@ -6288,6 +6503,11 @@ impl Misfit {
             MisfitReason::NotComparable => format!(
                 "'{place}' is a {}, and the check of a generic decides its bound against the {} \
                  expected there only where their normal forms decide it (docs/adr/0192, D2)",
+                self.from, self.to
+            ),
+            MisfitReason::Order => format!(
+                "'{place}' is a {}, walked in another order than the {} expected there, and a \
+                 map is taken whole only into a place of its own order (docs/adr/0207, D1)",
                 self.from, self.to
             ),
         }
@@ -6459,29 +6679,52 @@ fn fits_at(
         // docs/adr/0108, D1: as a list, its key and its value judged before
         // its bound. Two keys equal as values of the key's type are equal as
         // values of a type it fits, so a map that fits holds no key twice.
+        //
+        // docs/adr/0207, D1: the order is part of the type, and a map is taken
+        // whole only into a place of its own order. Both orders are named by
+        // the aliases of the one document whose places they are, since an
+        // ordered map crosses into no other document's slot (D6; the
+        // algorithm's step of that record's order of work).
         (
             ValueType::Map {
                 key: k,
                 value: s,
                 max: a,
+                order: o,
             },
             ValueType::Map {
                 key: l,
                 value: t,
                 max: b,
+                order: p,
             },
         ) => {
             fits_at(k, l, identity, &format!("{path}/*/key"))?;
             fits_at(s, t, identity, &format!("{path}/*/value"))?;
-            if !at_most(a, b) {
+            if o != p {
+                Err(misfit(MisfitReason::Order))
+            } else if !at_most(a, b) {
                 Err(misfit(bound_misfit(a, b)))
             } else {
                 Ok(())
             }
         }
-        (ValueType::Set { key: k, max: a }, ValueType::Set { key: l, max: b }) => {
+        (
+            ValueType::Set {
+                key: k,
+                max: a,
+                order: o,
+            },
+            ValueType::Set {
+                key: l,
+                max: b,
+                order: p,
+            },
+        ) => {
             fits_at(k, l, identity, &format!("{path}/*"))?;
-            if !at_most(a, b) {
+            if o != p {
+                Err(misfit(MisfitReason::Order))
+            } else if !at_most(a, b) {
                 Err(misfit(bound_misfit(a, b)))
             } else {
                 Ok(())
@@ -8300,11 +8543,13 @@ mod tests {
                 }
                 out
             }
-            ValueType::Map { key, value, max } => {
+            ValueType::Map {
+                key, value, max, ..
+            } => {
                 let values: Vec<String> = values_of(value).into_iter().collect();
                 keyed_values("map", &values_of(key), Some(values.as_slice()), max.max)
             }
-            ValueType::Set { key, max } => keyed_values("set", &values_of(key), None, max.max),
+            ValueType::Set { key, max, .. } => keyed_values("set", &values_of(key), None, max.max),
             ValueType::Inductive { .. } => {
                 unreachable!(
                     "the types \"fits\" is held to here hold no member of an inductive document"
@@ -10190,7 +10435,10 @@ mod tests {
             "map<uint32, bool>[4]"
         );
         let resolved = written.resolve_limits(&mut |name, n| if name == "faces" { 2 } else { n });
-        let ValueType::Map { key, value, max } = resolved.bounded().unwrap() else {
+        let ValueType::Map {
+            key, value, max, ..
+        } = resolved.bounded().unwrap()
+        else {
             panic!("a map");
         };
         assert_eq!(*key, ValueType::Scalar(SceType::Uint32));
@@ -10273,6 +10521,83 @@ mod tests {
             serde_json::json!({"map": "uint8", "value": "bool"})
         );
         assert_eq!(json("set<uint8>"), serde_json::json!({"set": "uint8"}));
+    }
+
+    /// A map's or a set's type may name the order its keys are walked in,
+    /// after its value or its key: the order is part of the type, printed,
+    /// kept through the bound and the AST, and a misfit between two types
+    /// that name different orders (docs/adr/0207, D1).
+    #[test]
+    fn a_map_names_the_order_its_keys_are_walked_in() {
+        let map = WrittenType::read("map<uint32, bool, order:Before>[4]").unwrap();
+        assert_eq!(map.to_string(), "map<uint32, bool, order:Before>[4]");
+        assert_eq!(map.map_order(), Some(&MapOrder::By("Before".into())));
+        assert_eq!(
+            map.map_order().and_then(MapOrder::comparison),
+            Some("Before")
+        );
+        let set = WrittenType::read("set<uint16, order:B>[n=8]").unwrap();
+        assert_eq!(set.to_string(), "set<uint16, order:B>[n=8]");
+        assert_eq!(
+            set.bounded().unwrap().to_string(),
+            "set<uint16, order:B>[n=8]"
+        );
+        // The put order is the default, and is not printed.
+        let put = WrittenType::read("set<uint16>[8]").unwrap();
+        assert_eq!(put.map_order(), Some(&MapOrder::Put));
+        assert_eq!(put.ordered_map(), None);
+        assert!(put.ordered_maps().is_empty());
+        // Every ordered map at any depth, the outermost first, with its key.
+        let nested = WrittenType::read("map<uint8, set<uint16, order:B>[2], order:A>[4]").unwrap();
+        let found: Vec<(&str, String)> = nested
+            .ordered_maps()
+            .iter()
+            .map(|ordered| (ordered.comparison, ordered.key.to_string()))
+            .collect();
+        assert_eq!(
+            found,
+            [("A", "uint8".to_string()), ("B", "uint16".to_string())]
+        );
+        assert_eq!(nested.ordered_map(), Some(&nested));
+        let inner = WrittenType::read("list<set<uint16, order:B>[2]>[3]").unwrap();
+        assert_eq!(
+            inner.ordered_map().map(ToString::to_string).as_deref(),
+            Some("set<uint16, order:B>[2]")
+        );
+        // The order crosses the AST beside the bound.
+        assert_eq!(
+            serde_json::to_value(&set).unwrap(),
+            serde_json::json!({"set": "uint16", "max": 8, "order": "B"})
+        );
+        // An order is `order:` and an alias, and nothing else after the value.
+        for text in [
+            "map<uint8, bool, order X>[2]",
+            "map<uint8, bool, order:>[2]",
+            "set<uint8, ordr:A>[2]",
+            "set<uint8, order:9x>[2]",
+            "map<uint8, bool, order:A, order:B>[2]",
+        ] {
+            assert!(
+                matches!(WrittenType::read(text), Err(TypeRefusal::Malformed { .. })),
+                "{text}: {:?}",
+                WrittenType::read(text)
+            );
+        }
+        // Two orders are two types: a map is taken whole only into a place of
+        // its own order.
+        let refused = |from: &str, to: &str| fits(&ty(from), &ty(to), &Documents).unwrap_err();
+        let at = refused("set<uint8, order:A>[2]", "set<uint8>[2]");
+        assert_eq!((at.path.as_str(), at.why), ("", MisfitReason::Order));
+        let at = refused("map<uint8, bool>[2]", "map<uint8, bool, order:A>[2]");
+        assert_eq!((at.path.as_str(), at.why), ("", MisfitReason::Order));
+        let at = refused("set<uint8, order:A>[2]", "set<uint8, order:B>[2]");
+        assert_eq!(at.why, MisfitReason::Order);
+        assert!(fits(
+            &ty("set<uint8, order:A>[2]"),
+            &ty("set<uint8, order:A>[4]"),
+            &Documents
+        )
+        .is_ok());
     }
 
     /// A key is a type whose equality is exact and whose every value is
@@ -10974,6 +11299,7 @@ mod tests {
         let set = ValueType::Set {
             key: Box::new(ty("uint8")),
             max: Bound::of(2),
+            order: MapOrder::Put,
         };
         assert_eq!(
             refusal(&set),

@@ -1570,18 +1570,34 @@ fn same_type(a: &AlgorithmValueType, b: &AlgorithmValueType) -> bool {
                 max: other,
             },
         ) => same_type(a, b) && bound(max) == bound(other),
+        // docs/adr/0207, D1: one order too, as a bound is part of the type.
         (
-            AlgorithmValueType::Map { key: a, value, max },
+            AlgorithmValueType::Map {
+                key: a,
+                value,
+                max,
+                order,
+            },
             AlgorithmValueType::Map {
                 key: b,
                 value: other_value,
                 max: other,
+                order: other_order,
             },
-        ) => same_type(a, b) && same_type(value, other_value) && bound(max) == bound(other),
+        ) => {
+            same_type(a, b)
+                && same_type(value, other_value)
+                && bound(max) == bound(other)
+                && order == other_order
+        }
         (
-            AlgorithmValueType::Set { key: a, max },
-            AlgorithmValueType::Set { key: b, max: other },
-        ) => same_type(a, b) && bound(max) == bound(other),
+            AlgorithmValueType::Set { key: a, max, order },
+            AlgorithmValueType::Set {
+                key: b,
+                max: other,
+                order: other_order,
+            },
+        ) => same_type(a, b) && bound(max) == bound(other) && order == other_order,
         // docs/adr/0162, D1: one type, of one precision and one scale.
         (AlgorithmValueType::Decimal(a), AlgorithmValueType::Decimal(b)) => a == b,
         _ => false,

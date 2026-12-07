@@ -11688,6 +11688,9 @@
                 }
               ]
             },
+            "order": {
+              "type": "string"
+            },
             "value": {
               "$ref": "#/definitions/ValueType"
             }
@@ -11713,6 +11716,9 @@
                   "type": "string"
                 }
               ]
+            },
+            "order": {
+              "type": "string"
             },
             "set": {
               "$ref": "#/definitions/ValueType"
@@ -12984,6 +12990,9 @@
                 }
               ]
             },
+            "order": {
+              "type": "string"
+            },
             "value": {
               "$ref": "#/definitions/WrittenType"
             }
@@ -13008,6 +13017,9 @@
                   "type": "string"
                 }
               ]
+            },
+            "order": {
+              "type": "string"
             },
             "set": {
               "$ref": "#/definitions/WrittenType"
