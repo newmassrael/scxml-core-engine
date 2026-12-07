@@ -3297,7 +3297,8 @@ mod tests {
     /// a field Appendix D adds to `Machine` leaves without it (`calls`, for
     /// ADR 0156 D17, left TLC unable to evaluate any observed judgement), if
     /// `Unstarted` lacks a field `Machine` has, or if `Init` gives a
-    /// variable a value `Unstarted` does not hold.
+    /// variable a value `Unstarted` does not hold, the datamodel one of those
+    /// `Sample` gives of `Unstarted`'s.
     #[test]
     fn an_observer_starts_from_the_record_appendix_d_starts_from() {
         let written = write(&documents(EVERY_FORM, true, EXPLORATION)).expect("a module");
@@ -3329,7 +3330,16 @@ mod tests {
             .iter()
             .filter(|(field, _)| !["calls", "cut", "armed", "made"].contains(&field.as_str()))
         {
-            let given = format!("    /\\ {variable} = Unstarted.{field}\n");
+            // The datamodel is the variable the environment gives values of
+            // as the session starts (docs/adr/0115, D15, its amendment of
+            // 2026-12-07): `Sample` chooses it among those it makes of the
+            // one `Unstarted` holds, which is that one alone where the
+            // document reads nothing the environment gives.
+            let given = if field == "data" {
+                format!("    /\\ {variable} \\in Sample(TRUE, Unstarted.{field})\n")
+            } else {
+                format!("    /\\ {variable} = Unstarted.{field}\n")
+            };
             assert!(semantics.contains(&given), "Init does not say {given:?}");
         }
     }
