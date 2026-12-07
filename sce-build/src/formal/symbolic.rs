@@ -46,6 +46,17 @@
 //! executions as it bounds its own. The configuration gives the run's constants, and checks
 //! only invariants the run checks, so Apalache is asked what TLC found
 //! holding.
+//!
+//! The solver holds the larger part of what a symbolic run uses: every step is
+//! one more copy of the step relation in the formula Z3 holds, in Apalache's
+//! process and outside its virtual machine's heap, and the heap holds the
+//! terms Apalache translates it from. So a symbolic run's memory is split for
+//! a virtual machine beside a solver ([`tlc::Memory::solver_first`]). The
+//! split TLC is given leaves the heap two thirds of what the overhead leaves,
+//! and a virtual machine frees no memory until its heap reaches its limit, as
+//! Apalache's launcher warns, so the solver is left the rest: given that heap,
+//! the W3CTest388 run on a hosted runner of 16 GB ended on a signal
+//! (docs/adr/0156, D17).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -361,9 +372,24 @@ pub fn check_run(
     length: u32,
 ) -> Result<Option<(String, String)>, FormalError> {
     let asked = asked(formal, model, symbolic, run);
-    let answer = apalache::run(&apalache::Run {
+    let answer = apalache::run(&apalache_run(tools, memory, formal, &asked, length))?;
+    Ok(judged(symbolic, answer.status).map(|why| (why, answer.output)))
+}
+
+/// The run of Apalache that asks `asked`, by `tools`, for `length` steps from
+/// the module's start by its step, the modules in `formal`: given the
+/// `memory` the judge was given split so that the solver holds the larger
+/// part ([`tlc::Memory::solver_first`]).
+fn apalache_run<'a>(
+    tools: apalache::Tools<'a>,
+    memory: tlc::Memory,
+    formal: &'a Path,
+    asked: &'a Asked,
+    length: u32,
+) -> apalache::Run<'a> {
+    apalache::Run {
         tools,
-        memory,
+        memory: memory.solver_first(),
         sources: formal,
         extra: &asked.extra,
         module: &asked.module,
@@ -373,8 +399,7 @@ pub fn check_run(
         invariants: &asked.invariants,
         length,
         disabled: apalache::Disabled::Kept,
-    })?;
-    Ok(judged(symbolic, answer.status).map(|why| (why, answer.output)))
+    }
 }
 
 #[cfg(test)]
@@ -608,6 +633,39 @@ mod tests {
             "NoOverflowed == TRUE\n\\* NoOverflow == TRUE\n",
             NO_OVERFLOW
         ));
+    }
+
+    /// A symbolic run is asked from the module's start by its step, for its
+    /// length, and gives the solver the larger part of the memory the judge
+    /// was given. Turns red if the heap is the judge's split for TLC, the
+    /// total moves, or the run asks another module, start, step, length or
+    /// invariant than it was asked.
+    #[test]
+    fn a_symbolic_run_leaves_the_solver_the_larger_part_of_its_memory() {
+        let asked = Asked {
+            module: "MFlat".to_string(),
+            extra: Vec::new(),
+            constants: "CONSTANTS\nPart = TRUE\n".to_string(),
+            invariants: vec!["Safe".to_string()],
+        };
+        let memory = tlc::Memory::of_total(24576);
+        let tools = apalache::Tools {
+            tool: Path::new("apalache-mc"),
+            java_home: Path::new("/opt/jre"),
+        };
+        let run = apalache_run(tools, memory, Path::new("."), &asked, 8);
+        assert_eq!(run.memory, memory.solver_first());
+        assert_eq!(
+            (run.memory.heap_mb(), run.memory.total_mb()),
+            (7373, 24576),
+            "a third of what the overhead of 2457 leaves of 24576"
+        );
+        assert_eq!(
+            (run.module, run.init, run.next, run.length),
+            ("MFlat", "Init", "Next", 8)
+        );
+        assert_eq!(run.constants, "CONSTANTS\nPart = TRUE\n");
+        assert_eq!(run.invariants, ["Safe"]);
     }
 
     /// Turns red if Apalache's finding a violation, or not judging, passes as

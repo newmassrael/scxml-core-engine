@@ -331,9 +331,11 @@ pub const UNREAD_MEMORY_MB: u64 = 4096;
 /// memory off the heap (`-XX:MaxDirectMemorySize`), both in megabytes, split
 /// from one total by [`Memory::of_total`]. TLC's is given both; Apalache's is
 /// given the heap, and the rest is left to the solver it runs in its process
-/// (`super::apalache`).
+/// (`super::apalache`), split for it where the solver holds the larger part
+/// ([`Memory::solver_first`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Memory {
+    total_mb: u64,
     heap_mb: NonZeroU64,
     direct_mb: NonZeroU64,
 }
@@ -354,9 +356,31 @@ impl Memory {
         let rest = total_mb.saturating_sub(overhead);
         let heap = rest * 2 / 3;
         Self {
+            total_mb,
             heap_mb: at_least_one(heap),
             direct_mb: at_least_one(rest - heap),
         }
+    }
+
+    /// The same total split for a virtual machine that shares its process
+    /// with a solver whose memory grows past the heap's: a third of what the
+    /// overhead leaves is the heap, and the two thirds left off it are the
+    /// solver's (`super::apalache`, `super::symbolic`). The overhead is
+    /// [`Memory::of_total`]'s, and no megabyte moves out of what the heap and
+    /// the memory off it share.
+    pub fn solver_first(self) -> Self {
+        let shared = self.heap_mb.get() + self.direct_mb.get();
+        let heap = shared / 3;
+        Self {
+            total_mb: self.total_mb,
+            heap_mb: at_least_one(heap),
+            direct_mb: at_least_one(shared - heap),
+        }
+    }
+
+    /// The total the split is of, in megabytes.
+    pub fn total_mb(self) -> u64 {
+        self.total_mb
     }
 
     /// The heap, in megabytes.
@@ -889,6 +913,26 @@ Finished in 00s at (2026-12-05 02:30:00)";
         // The overhead is its least, 256; the rest 256 is 170 and 86.
         assert_eq!((floor.heap_mb(), floor.direct_mb()), (170, 86));
         assert_eq!(floor.heap_mb() + floor.direct_mb() + 256, MEMORY_FLOOR_MB);
+        assert_eq!(
+            (memory.total_mb(), floor.total_mb()),
+            (4096, MEMORY_FLOOR_MB)
+        );
+    }
+
+    /// Turns red if a split for a virtual machine beside a solver does not
+    /// give the heap a third of what the overhead leaves and the solver the
+    /// rest, moves the overhead, or loses the total it is of.
+    #[test]
+    fn a_split_beside_a_solver_gives_the_solver_two_thirds_of_the_rest() {
+        let memory = Memory::of_total(24576);
+        // The overhead is 2457 and the rest 22119: 14746 and 7373 for TLC.
+        assert_eq!((memory.heap_mb(), memory.direct_mb()), (14746, 7373));
+        let beside = memory.solver_first();
+        assert_eq!((beside.heap_mb(), beside.direct_mb()), (7373, 14746));
+        assert_eq!(beside.heap_mb() + beside.direct_mb() + 2457, 24576);
+        assert_eq!(beside.total_mb(), 24576);
+        let floor = Memory::of_total(MEMORY_FLOOR_MB).solver_first();
+        assert_eq!((floor.heap_mb(), floor.direct_mb()), (85, 171));
     }
 
     const MEMINFO: &str = "MemTotal:       32768000 kB\n\

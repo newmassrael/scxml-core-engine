@@ -43,7 +43,9 @@
 //! whatever the judge was given, is what the symbolic runs of
 //! `docs/formal/traces.json` ran out of on a run given 24 GB. The rest of the
 //! total, which TLC keeps off its heap, is left to the solver: Z3 runs in
-//! Apalache's process, outside the heap. The launcher puts `JVM_ARGS` and
+//! Apalache's process, outside the heap. A level whose solver holds the larger
+//! part, as a symbolic run's does (`super::symbolic`), gives the run the same
+//! total split so ([`Memory::solver_first`]). The launcher puts `JVM_ARGS` and
 //! `JVM_GC_ARGS` on the virtual machine's command line, so neither is
 //! inherited: a heap named in either from outside would replace the judge's.
 
