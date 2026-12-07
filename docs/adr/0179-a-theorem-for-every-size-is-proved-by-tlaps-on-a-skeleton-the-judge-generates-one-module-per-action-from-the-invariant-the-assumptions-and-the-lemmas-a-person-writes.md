@@ -601,12 +601,17 @@ and keeps the last lines tlapm printed, and reads that abort of OCaml's collecto
    the flat module writes whatever the document (`RunBlock`, `TakeEvent`, `NextInMacrostep`, `MacrostepDone`,
    `Becomes`, `Init`) stay as they are: each reads a name of its own `LET` a fixed number of times, so its text does
    not grow with the document.
-3. **A proof opens one stage at a time.** The skeleton's base states the definition of each stage as a lemma,
-   `<stage>Def == \A params : <stage>(params) = (definition)`, proved `BY DEF <stage>` alone; a stage is a definition
-   `<O>_<s>` of the model's module that its definition `<O>` reads (`Stages`, `sce-build/src/formal/tlaps_skeleton.rs`).
-   Every proof of the skeleton that opens a definition, each cell of a step or of `InitInv` among them, cites the lemma
-   of every stage the definitions it opens reach (the action or `Init`, the part, the type invariant, the definitions
-   a hint names), so the cells of `Macrostep` and `External` reach `Microstep`'s stages each by its lemma.
+3. **A proof opens what it reaches, each stage by its lemma.** The skeleton's base states the definition of each stage
+   as a lemma, `<stage>Def == \A params : <stage>(params) = (definition)`, proved `BY DEF <stage>` alone; a stage is
+   a definition `<O>_<s>` of the model's module that its definition `<O>` reads (`Stages`,
+   `sce-build/src/formal/tlaps_skeleton.rs`). Every proof of the skeleton that opens a definition (each cell of a step
+   or of `InitInv`, a refinement step, a proof a hint gives) opens besides every definition of the model's module and
+   of the modules it extends that the definitions it opens reach (the action or `Init`, the part, the type invariant,
+   the definitions a hint names), by the names each one's text reads, and cites the lemma of each stage among them in
+   place of opening it: the cells of `Macrostep` and `External` open `Becomes`, `NextInMacrostep` and `Microstep`
+   and reach `Microstep`'s stages each by its lemma. What a module reaches by `INSTANCE` is not opened (a
+   `LOCAL INSTANCE` keeps its names from the model's), nor a function or an operator of operators, which the
+   skeleton does not read as definitions (`Door` reads none).
 4. **The definitions are equal, so every check judges as before.** The operators are the stages' definitions, and every
    checker reads them as it read the `LET`: `Door`'s runs and their counts of states, its Houdini record (25 of the
    28 candidates) and its run without `InactiveBeforeAndAfter`, the counter's record, the runs of level 3 of the other
@@ -615,6 +620,18 @@ and keeps the last lines tlapm printed, and reads that abort of OCaml's collecto
 5. **The flat modules are written again.** They are generated output (`bx --action regen-formal-models`, which runs
    `scripts/regen_all_committed_trees.sh formal-models`), committed apart from the writer, and judged then: the
    models, the symbolic runs, and `DoorFlatProof`.
+
+**What the first run of it showed.** With the flat modules written again, `formal theorems --only DoorFlatProof`
+(main session, 2026-12-07, `--jobs 2 --memory 16000`) ran in 8 minutes 41 seconds at a resident size of 0.5 GB, and
+no tlapm ended on a signal. The base's 28 lemmas were proved, and the 22 obligations of `Arrive`, which no step takes
+at `Door`'s constants (`Outside = {}`). Of the other steps and of `InitInv`, 37 cells were not: `InitInv`'s six
+"false", the steps' "timeout". The skeleton as first written opened the action, the part and the types and no other
+definition, so `Init`'s `Unstarted`, `Inactive`, `NoTold` and `DocServicesStart`, and the actions' `Becomes`,
+`StartResult`, `StartFrom` and `Machine`, stayed closed and the goal did not follow from what a cell was given: a
+back end given no quantified fact finds that at once (`InitInv`), and one given the stages' lemmas searches until its
+time ends. The cells that were proved (`OneChildOfCompound`, `EveryChildOfParallel`, `AncestorsClosed`,
+`NoPseudoState`) are `TRUE` at `Door`, which has no compound or parallel state. Item 3 is amended to what is written
+above: a proof opens what it reaches.
 
 **Open question: tlapm itself (A, not taken).** tlapm could prepare an obligation in memory linear in its text: the two
 passes could map only the definitions a proof opens (`map_visible_hyp`), or keep a name a `LET` defines shared in
