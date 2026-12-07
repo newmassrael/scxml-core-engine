@@ -255,13 +255,8 @@
     <sce:append target="digest" expr="h5"/>
     <sce:append target="digest" expr="h6"/>
     <sce:append target="digest" expr="h7"/>
-    <!-- Four bytes a word while one remains; the guard on the length holds
-         each append within the 32 bytes the return declares, so the
-         algorithm declares no may-fail (SCE_FORGE.md 4.12). -->
     <sce:var name="out" type="bytes[32]"/>
-    <sce:var name="w" type="uint32" init="0"/>
-    <sce:while cond="(w &lt; 8) &amp;&amp; (len(out) &lt;= 28)">
-      <sce:var name="v" type="uint64" init="digest[w]"/>
+    <sce:foreach item="v" in="digest">
       <sce:var name="b3" type="uint8" init="(v &gt;&gt; 24) &amp; 255"/>
       <sce:var name="b2" type="uint8" init="(v &gt;&gt; 16) &amp; 255"/>
       <sce:var name="b1" type="uint8" init="(v &gt;&gt; 8) &amp; 255"/>
@@ -270,8 +265,7 @@
       <sce:append target="out" expr="b2"/>
       <sce:append target="out" expr="b1"/>
       <sce:append target="out" expr="b0"/>
-      <sce:assign target="w" expr="w + 1"/>
-    </sce:while>
+    </sce:foreach>
     <sce:return expr="out"/>
   </sce:body>
 </scxml>

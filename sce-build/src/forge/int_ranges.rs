@@ -45,7 +45,13 @@
 // can be (one element of a list, one byte, a literal's bytes, a name's bytes
 // as the facts bound its length), so a guard on the length (`while len(out) <
 // 8`), or on a counter the appends move with (`taken < 7`, `len(out) - taken`
-// held by the zone), bounds what the buffer reaches. An algorithm that returns
+// held by the zone), bounds what the buffer reaches. A `<sce:foreach>` makes at
+// most as many rounds as its source holds elements, by the facts or its
+// declared bound, and each round adds at most its share, the most one round
+// can add over every path through the body: a counter of rounds that moves by
+// one share a round keeps the buffer's length below it, and is held to the
+// shares of the rounds before the current one (eight words of four bytes each
+// reach 32). An algorithm that returns
 // a byte string and does not declare `may-fail` answers its bytes and nothing
 // else, so each of its appends is proven within its buffer's capacity or the
 // algorithm is refused at it ([`appends_are_proven`]). A loop's `max-iter`
@@ -207,6 +213,7 @@ pub(crate) fn judge(
         proven: Facts::none(),
         capacities: BTreeMap::new(),
         appends: Vec::new(),
+        walks: 0,
     };
     let mut env = Env::default();
     for (name, ty) in params {
@@ -602,6 +609,10 @@ struct Analysis<'c, 'a> {
     /// Each append the reporting pass could not prove within its buffer's
     /// capacity, in the order the body makes them.
     appends: Vec<UnprovenAppend>,
+    /// How many `<sce:foreach>` the statement being judged stands in: what
+    /// keeps the rounds counted by one walk apart from those of a walk inside
+    /// it ([`Self::counted_rounds`]).
+    walks: usize,
 }
 
 /// Rounds a loop is iterated before its still-growing ranges are widened.
@@ -952,36 +963,154 @@ impl Analysis<'_, '_> {
             AlgorithmStmt::Foreach {
                 item, source, body, ..
             } => {
-                // The item holds any element of the source; how many there
-                // are is the caller's, so the body runs any number of times.
+                // The item holds any element of the source, and the body runs
+                // once for each element the source holds when the walk starts:
+                // any number of times, or at most the length the facts or the
+                // source's declared bound give it.
                 // The element is read to learn its range alone: one no index
                 // reads (a record's) holds none, and leaves the body judged.
                 let item_range = self
                     .typed_aside(&format!("{source}[0]"), None)
                     .and_then(|t| type_range(t.ty))
                     .or(Some(Interval { lo: 0, hi: 255 }));
+                let rounds = self.walked_length(source, env);
                 // A fact holds in the body only where nothing in it ends it.
                 let outer = self.proven.clone();
                 self.proven = loop_entry(&outer, body);
-                let head = self.fixed_point(env, |this, head| {
-                    let mut inner = head.clone();
-                    if let Some(r) = item_range {
-                        inner.vars.insert(item.clone(), r);
-                    }
-                    this.block(body, &mut inner);
-                    inner.vars.remove(item);
-                    inner
+                let mut entry = env.clone();
+                let counted = match rounds {
+                    Some(_) => self.counted_rounds(&mut entry, item, item_range, body),
+                    None => Vec::new(),
+                };
+                self.walks += 1;
+                let head = self.fixed_point(&entry, |this, head| {
+                    this.walk_round(head, item, item_range, body, &counted, rounds)
                 });
-                let mut inner = head.clone();
-                if let Some(r) = item_range {
-                    inner.vars.insert(item.clone(), r);
-                }
-                self.block(body, &mut inner);
-                inner.vars.remove(item);
+                let inner = self.walk_round(&head, item, item_range, body, &counted, rounds);
+                self.walks -= 1;
                 self.proven = outer;
-                *env = head.join(&inner);
+                let mut after = head.join(&inner);
+                // Every round the walk made added at most its share: no more
+                // than the rounds the source's length allows.
+                if let Some(n) = rounds {
+                    for (counter, per_round) in &counted {
+                        after.constrain(counter, &Term::Zero, per_round.saturating_mul(n));
+                    }
+                }
+                *env = after;
             }
         }
+    }
+
+    /// One round of a `<sce:foreach>` from `head`: the body, with `item` at
+    /// `item_range`. Where the walk makes at most `rounds` rounds, each
+    /// counter of `counted` ([`Self::counted_rounds`]) is held, as the round
+    /// starts, to what the rounds before it can have added (at most
+    /// `rounds - 1` of them, each its share), and moved by one share as it
+    /// ends: so a buffer that grows by at most its share a round stays as far
+    /// below its counter as it was when the walk began.
+    fn walk_round(
+        &mut self,
+        head: &Env,
+        item: &str,
+        item_range: Option<Interval>,
+        body: &[AlgorithmStmt],
+        counted: &[(Term, i128)],
+        rounds: Option<i128>,
+    ) -> Env {
+        let mut inner = head.clone();
+        if let Some(n) = rounds {
+            for (counter, per_round) in counted {
+                inner.constrain(
+                    counter,
+                    &Term::Zero,
+                    per_round.saturating_mul(n.saturating_sub(1)),
+                );
+            }
+        }
+        if let Some(r) = item_range {
+            inner.vars.insert(item.to_string(), r);
+        }
+        self.block(body, &mut inner);
+        inner.vars.remove(item);
+        for (counter, per_round) in counted {
+            inner.shift(counter, *per_round);
+        }
+        inner
+    }
+
+    /// The most rounds a walk of `source` makes from `env`: the elements the
+    /// source holds when the walk starts, at most the length the facts at
+    /// `env` prove or the bound the source's type declares, whichever is
+    /// less. `None` where neither is known.
+    fn walked_length(&self, source: &str, env: &Env) -> Option<i128> {
+        let name = self
+            .typed_aside(source, None)
+            .and_then(|tree| collection_name_of(&tree))?;
+        let proven = entailed(env, &Term::Len(name.clone()), &Term::Zero);
+        let declared = self
+            .capacities
+            .get(&name)
+            .copied()
+            .flatten()
+            .or_else(|| self.arrays.get(&name).copied());
+        match (proven, declared) {
+            (Some(proven), Some(declared)) => Some(proven.min(declared)),
+            (proven, declared) => proven.or(declared),
+        }
+    }
+
+    /// The rounds of a walk counted against each buffer its body appends to,
+    /// entered into `entry` at 0: for each buffer, a counter and the most one
+    /// round adds to the buffer's length, its share. A round's share is read
+    /// over every path through the body, from every state a round can start
+    /// in: the head the walk reaches with no counter, from which a round's
+    /// length less the one it started with is bounded by the zone. A buffer
+    /// that grows by no bound a round knows (an append of a byte string of
+    /// unbounded length, a loop whose growth was widened away) has no share
+    /// and is counted by nothing.
+    fn counted_rounds(
+        &mut self,
+        entry: &mut Env,
+        item: &str,
+        item_range: Option<Interval>,
+        body: &[AlgorithmStmt],
+    ) -> Vec<(Term, i128)> {
+        let buffers: Vec<String> = self.capacities.keys().cloned().collect();
+        if buffers.is_empty() {
+            return Vec::new();
+        }
+        let start_of = |buffer: &str| Term::Name(format!("#start#{buffer}"));
+        let head = self.fixed_point(entry, |this, head| {
+            this.walk_round(head, item, item_range, body, &[], None)
+        });
+        let mut start = head;
+        for buffer in &buffers {
+            let (mark, length) = (start_of(buffer), Term::Len(buffer.clone()));
+            start.forget_term(&mark);
+            start.constrain(&mark, &length, 0);
+            start.constrain(&length, &mark, 0);
+        }
+        let recording = std::mem::replace(&mut self.recording, false);
+        let end = self.walk_round(&start, item, item_range, body, &[], None);
+        self.recording = recording;
+        if end.unreachable {
+            return Vec::new();
+        }
+        let walks = self.walks;
+        buffers
+            .into_iter()
+            .filter_map(|buffer| {
+                let share = entailed(&end, &Term::Len(buffer.clone()), &start_of(&buffer))?;
+                (share > 0).then(|| {
+                    let counter = Term::Name(format!("#rounds{walks}#{buffer}"));
+                    entry.forget_term(&counter);
+                    entry.constrain(&counter, &Term::Zero, 0);
+                    entry.constrain(&Term::Zero, &counter, 0);
+                    (counter, share)
+                })
+            })
+            .collect()
     }
 
     /// The loop-head ranges a loop whose one round is `round` reaches from
@@ -2418,6 +2547,7 @@ fn statechart_analysis<'c, 'a>(tree: &TypedExpr, ctx: &'c TypeCtx<'a>) -> (Analy
         proven: Facts::none(),
         capacities: BTreeMap::new(),
         appends: Vec::new(),
+        walks: 0,
     };
     let mut env = Env::default();
     declared_ranges(tree, ctx, &mut env);
@@ -3401,6 +3531,7 @@ mod tests {
             proven: Facts::none(),
             capacities: BTreeMap::new(),
             appends: Vec::new(),
+            walks: 0,
         }
     }
 
@@ -3922,6 +4053,11 @@ mod tests {
         assert!(proven(&names, SceType::Int16, "x / 2"));
     }
 
+    /// An append the analysis could not prove within its buffer: what was
+    /// appended, to which buffer, the buffer's capacity and the length the
+    /// append can reach.
+    type Unproven = (String, String, Option<i128>, Option<i128>);
+
     /// `<sce:append target="{target}" expr="{expr}"/>`.
     fn append_to(target: &str, expr: &str) -> AlgorithmStmt {
         AlgorithmStmt::Append {
@@ -3954,7 +4090,7 @@ mod tests {
         params: &[(&str, &str)],
         locals: &[(&str, &str)],
         body: &[AlgorithmStmt],
-    ) -> Vec<(String, String, Option<i128>, Option<i128>)> {
+    ) -> Vec<Unproven> {
         let typed = |spelled: &str| {
             AlgorithmValueType::algorithm_from_attr(spelled)
                 .unwrap_or_else(|| panic!("`{spelled}` is an algorithm's type"))
@@ -4084,6 +4220,99 @@ mod tests {
         assert_eq!(
             unproven_appends(&[("pad", "uint8")], &[("go", "bool")], &body),
             vec![("pad".to_string(), "out".to_string(), Some(8), None)]
+        );
+    }
+
+    /// The body of a walk of the list `digest`, `body`, after eight words
+    /// are appended to it, and a byte buffer `out` of `bound` bytes declared
+    /// before it: the appends the analysis could not prove within `out`, as
+    /// [`unproven_appends`] reads them.
+    fn walked(bound: u32, body: Vec<AlgorithmStmt>) -> Vec<Unproven> {
+        let words =
+            crate::forge::types::ListElem::of(&SceType::Uint64).expect("uint64 is a list element");
+        let mut ctx = TypeCtx::new();
+        for name in ["h", "v"] {
+            ctx.insert_var(name, InferredType::from_sce_type(&SceType::Uint64));
+        }
+        for name in ["b0", "b3"] {
+            ctx.insert_var(name, InferredType::from_sce_type(&SceType::Uint8));
+        }
+        ctx.insert_var("digest", InferredType::ListBuffer(words));
+        ctx.insert_var("out", InferredType::BytesBuffer);
+        let params = vec![("h".to_string(), AlgorithmValueType::Scalar(SceType::Uint64))];
+        let mut stmts = vec![AlgorithmStmt::Var {
+            name: "digest".into(),
+            name_spelling: None,
+            sce_type: AlgorithmValueType::algorithm_from_attr("list<uint64>[8]")
+                .expect("a list of uint64 is an algorithm's local"),
+            init: None,
+            type_spelling: None,
+            init_spelling: None,
+            capacity_spelling: None,
+        }];
+        stmts.extend((0..8).map(|_| append_to("digest", "h")));
+        stmts.push(byte_buffer("out", bound));
+        stmts.push(AlgorithmStmt::Foreach {
+            item: "v".into(),
+            source: "digest".into(),
+            source_spelling: None,
+            key: None,
+            key_spelling: None,
+            body,
+        });
+        stmts.push(ret("out"));
+        judge(&params, None, &stmts, &ctx, &BTreeMap::new())
+            .expect("every expression of a unit-test body types")
+            .appends
+            .into_iter()
+            .map(|append| (append.expr, append.buffer, append.capacity, append.reached))
+            .collect()
+    }
+
+    /// The eight words of a digest written four bytes each by a walk of the
+    /// list that holds them (sce:std/hash/sha256.scxml): the walk makes at
+    /// most eight rounds, the list's length, and each round adds four bytes,
+    /// so 32 bytes hold every append, and in 31 the last append of the last
+    /// round is named with the 32 it can reach.
+    #[test]
+    fn a_walk_adds_at_most_its_rounds_shares() {
+        let four_bytes = || {
+            vec![
+                var("b3", u8t(), "(v >> 24) & 255"),
+                var("b0", u8t(), "v & 255"),
+                append_to("out", "b3"),
+                append_to("out", "b0"),
+                append_to("out", "b3"),
+                append_to("out", "b0"),
+            ]
+        };
+        let found = walked(32, four_bytes());
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(
+            walked(31, four_bytes()),
+            vec![("b0".to_string(), "out".to_string(), Some(31), Some(32))]
+        );
+    }
+
+    /// A round's share is the most any path through the body adds: two bytes
+    /// where a branch appends them, none where it does not, so eight rounds
+    /// reach 16.
+    #[test]
+    fn a_walks_share_is_the_most_a_path_through_its_round_adds() {
+        let two_bytes = || {
+            vec![
+                var("b0", u8t(), "v & 255"),
+                if_(
+                    "v > 3",
+                    vec![append_to("out", "b0"), append_to("out", "b0")],
+                ),
+            ]
+        };
+        let found = walked(16, two_bytes());
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(
+            walked(15, two_bytes()),
+            vec![("b0".to_string(), "out".to_string(), Some(15), Some(16))]
         );
     }
 
