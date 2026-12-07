@@ -1227,15 +1227,29 @@ and it is the next step.
 - **An oversize frame is read past, and the stream goes on.** A header that states a length past the slot leaves the
   boundary known: the reader reads that many bytes without storing them, the pump hands on a refusal of path the
   framer and reason `oversize`, and the frames after it are read as any other. The instance stays open. A slot that
-  cannot hold a header is oversize too, and loses the stream.
+  cannot hold a header holds no frame: the pump refuses it as `oversize`, at offset 0 and with no framer value,
+  before it takes any of the stream, so the stream keeps where its frames start and a slot that can hold one reads
+  it from there.
 - **Only a header refused loses the boundary.** A framer that is its header alone judges each header by its decode of
   the header's bytes, and a length that counts the frame and is shorter than the header is a header refused. Either
   loses where frames start: the refusal says it closes the instance, the pump reads nothing more of the stream, and
   `is_lost` answers true for the host to close it. A framer that reads past its header, as the consumer's does (its
   payload, bounded by the length field), holds no value until the whole frame is read, so it judges the frame then:
   its refusal consumes that frame alone and the instance stays open, and such a framer's header is never refused
-  alone. Its oversize refusal carries no framer value, since none exists without the payload; a header-only framer's
-  carries the value of its header.
+  alone; a framer that reads a variant's arm after its fields reads past its header too. Its oversize refusal carries
+  no framer value, since none exists without the payload; a header-only framer's carries the value of its header.
+- **What cannot lose the boundary generates no path for it.** Whether a header can be refused is a fact of the
+  document, judged once beside the length (`FrameLength::judge`, `forge::link_framing::HeaderJudge`) and read by
+  every lane: a header-only framer's decode refuses a header only where a field of it reads a value from some patterns
+  of its bits and not others, a closed enum's (`UndeclaredEnumValue`), or a field held to refuse (a bool, text,
+  bytes); a number and an open enum refuse none. A link whose framer refuses no header alone and whose length counts
+  what follows cannot lose where its frames start, so it writes no `closes`, no `is_lost` and no header judgment,
+  and reads in the reader's form that ends a frame whole or oversize alone (`Deframe::feed_whole`; a NULL
+  `header_ok` in C11); a header-only framer's value of a frame is then its total read, with no arm for a refusal
+  that cannot come. Where the framer can refuse a header and the length counts what follows, the framer's refusal is
+  the one lost header, and its refusal carries the decode's own reason (`Deframe::feed_judged`); a refusal of
+  `LengthOutOfRange` is written only where the length counts the frame. The consumer's case, an eight-byte header of
+  numbers under `following`, is `link_events_header.scxml`; a closed enum's, `link_events_judged.scxml`.
 - **A row decodes behind the header.** Under header framing a row's codec reads the frame from the end of the
   framer's header, not from where the framer's decode stopped: a framer that reads its payload has read it already.
   Under a prefix, or for a datagram, a row reads after the framer's value as step 4 decided.
@@ -1246,7 +1260,9 @@ and it is the next step.
   one value named after the alias of the framer and of each codec a row decodes by, and `NoRow` for a frame no
   row's `when` holds for (a link with a row of no `when` has none); `reason`, the codec's refusal, `oversize`, or
   `unmatched`; `offset`, the bytes of the frame read when it was refused; `header`, the framer's value where the
-  framer read it; and `closes`. A codec alias spelled as another's path, or as `NoRow`, is refused at generation.
+  framer read it; and `closes`, where a header can be refused: a link that cannot lose its boundary, a datagram's and
+  a prefix's among them, has no such field. A codec alias spelled as another's path, or as `NoRow`, is refused at
+  generation.
   D2's `dropped` is not carried: a row's codec decodes its list whole, so a refusal raises none of its entries and
   no count of the rest is read; it returns if a list is ever decoded entry by entry.
 - **A document's own judgments depend only on the document.** A link checked alone and through a machine that

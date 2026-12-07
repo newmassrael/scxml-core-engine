@@ -6152,3 +6152,23 @@ operation the interval analysis proves change. A consumer regenerates its forge 
   Rust through `sce_forge_runtime::algorithm::proven`, every other backend as its operator, its index or its
   conversion. No signature changes and no value changes, since a proven operation never fails; the generated text
   of a `may-fail` body does, and a crate that compiles it already depends on the forge runtime.
+
+## A link whose stream cannot lose its boundary writes no path for a lost one (ADR 0111, amendment of 2026-12-07)
+
+Landing: the commits that add this section. No byte any link reads or writes changes; what a link generates for a
+refusal that cannot happen is gone, and a slot too short for a header no longer loses the stream.
+
+- **`<Link>Refusal::closes` (C11 `<link>_refusal_t.closes`) is generated only where a header can be refused**: a
+  stream framed by its framer's header whose framer can refuse a header alone (a closed enum in it), or whose length
+  counts the whole frame (`length-counts="frame"`). A datagram link, a link framed by a prefix of its own, and a link
+  whose header nothing refuses under `length-counts="following"` have no such field; it was always false there, so a
+  consumer that read it drops the read.
+- **`is_lost` (C11 `<link>_link_is_lost`) is generated only where a header can be refused**, for the same links. A
+  consumer that asked it of any other link drops the call: such a stream never loses where its frames start.
+- **A pump handed a slot shorter than the framer's header refuses it as `oversize`**, at offset 0 and with no framer
+  value, and reads nothing of the stream, which keeps where its frames start for the next pump. It used to lose the
+  stream and refuse it as one that closes the instance.
+- **The stream reader gains a form for each framing.** `sce_link_runtime::stream::Deframe` keeps `feed` and adds
+  `feed_whole` (no header can be refused: whole and oversize frames alone), `feed_judged` (a framer's refusal of a
+  header is handed on with the header) and `feed_unjudged` (no framer judgment); C11's `sce_link_deframe_feed`
+  takes a NULL `header_ok` for no judgment. A consumer that calls `feed` itself changes nothing.

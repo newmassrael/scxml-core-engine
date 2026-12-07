@@ -13010,9 +13010,14 @@ as the field counts, the header among them (`length-counts="frame"`).
 - A frame is held to the length of the slot the instance receives into, which
   the deployment chooses, and not to a bound of the framer: a longer frame is
   read past without being stored and refused as `oversize`, and the instance
-  stays open. A frame whose header the framer refuses, or whose length under
-  `length-counts="frame"` is shorter than the header, leaves no boundary to
-  read on from, and the instance is closed.
+  stays open. A slot that cannot hold a header is refused as `oversize` before
+  any of the stream is read. A frame whose header the framer refuses, or whose
+  length under `length-counts="frame"` is shorter than the header, leaves no
+  boundary to read on from, and the instance is closed.
+- A header the framer's decode cannot refuse (every field of it a number or a
+  value of an open enum, or a framer that reads past its header), under
+  `length-counts="following"`, never loses the boundary: the link's refusal
+  then has no `closes` and the link no `is_lost`.
 - Under that framing an outbound row encodes by the framer, whose bytes are a
   frame, and the transmit pool keeps no headroom.
 - **Validation** where the link's imports resolve and at its generation: a
