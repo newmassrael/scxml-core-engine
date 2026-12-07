@@ -989,6 +989,17 @@ a bullet `- Spec: <why>` of its message, and the regenerated units come in a com
 a new implementation) is no change of a check, and a body, its abstraction and its invariant are no check at all: the
 judge of seams holds them (D6, "Isolation"; `sce-build/src/formal/isolation.rs`).
 
+### 6.6 A body held to its signatures downstream
+
+A repository downstream of this one judges its bodies with `sce-codegen formal seams` as this one does, and holds its
+whole checkout with `sce-codegen formal allowlist --manifest <allowlist.json>` at the revision of SCE it pins
+(docs/adr/0169, D13 and D14, and its amendment of 2026-12-07; `docs/formal/README.md`). The allowlist names the seams
+manifest, and each body it declares is read as a body of the generator's signatures alone: it uses the generated units
+and `core::mem`, declares its constants and the types it implements, implements the seam's operations and abstraction
+traits with no function they do not declare, names nothing the generator did not write, and holds no `static`, which
+every implementation in the process would share past its fields. A body that breaks one is `formal/allowlist`, by its
+file and why; a C11 body is refused whole, since the checker reads Rust alone.
+
 ## 7. The model of a machine that calls a seam
 
 A machine is proved alone against the promises of what it is connected to (ADR 0156 D8), and a seam's promise is its

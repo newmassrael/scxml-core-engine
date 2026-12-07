@@ -29,6 +29,8 @@
 - Amended 2026-12-07: a run of Apalache whose solver holds the larger part of its memory, a symbolic run's (ADR 0156,
   D17, item 18), is given the same total split for a virtual machine beside a solver: a third of what the overhead
   leaves is the heap, and the rest is left to Z3 (D4).
+- Amended by: ADR 0169 (2026-12-07, D5 and D14, as its amendment of that day builds them): D1 gains the subcommands
+  `formal obligations` and `formal allowlist`, and the stage `formal` the code `formal/allowlist`.
 - Date: 2026-11-26
 - Also amends `SCE_ERROR_CONTRACT.md` (the stage `formal`, its three codes, and the exit status 15) and
   `docs/SCE_ACCEPTED_SUBSET.md` (its appendix of codes).
@@ -100,6 +102,8 @@ subcommand is:
 | `formal traces` | a traces manifest: every recorded run accepted by the model it names, each altered run refused (built with D4 and D8) | 5 |
 | `formal toolchain` | nothing: prints the pins of D3 as JSON, for a cache key or an installer | — |
 | `formal install` | nothing: fetches each pinned tool, admits it by its digest and puts it where the judges look | — |
+| `formal obligations` | nothing: lists the obligations the generator derives of each document, the manifest of docs/adr/0169 D5 | — |
+| `formal allowlist` | a downstream repository: every file Git tracks that is code is generated, a declared seam's body or exempted with a reason (docs/adr/0169, D13 and D14) | — |
 
 A judge leaves through `sce-codegen`'s exit statuses (`SCE_ERROR_CONTRACT.md` §6), and every non-zero exit carries
 a diagnostic record, as every other subcommand's does. The Python judges' own statuses (1 for a verdict, 3 for
@@ -110,6 +114,7 @@ a diagnostic record, as every other subcommand's does. The Python judges' own st
 | `formal/declaration` | 1 | the manifest is not as the tree is: a module, configuration or contracted file it does not declare, a part no run takes out, a property no run shows can fail, an unknown key, a manifest that is not one |
 | `formal/verdict` | 1 | a run, a proof or a mutant answered otherwise than the manifest declares |
 | `formal/seam-harness-incomplete` | 1 | a body of a seam is refused before any harness runs, since a harness would be no complete proof of it (added by docs/adr/0170, D5) |
+| `formal/allowlist` | 1 | a file of a downstream repository the allowlist does not accept: a generated file that is not what the pinned generator writes, a seam's body that declares or names what the generator did not write or keeps a `static`, a file in a language the checker does not read, an exemption with no reason, that waives nothing or that the base's list does not have (added by docs/adr/0169, D14) |
 | `formal/tool-unavailable` | 15 | the judge could not run: a pinned tool or its runtime (Java, the Rust release Verus runs on) is missing, or is not the one pinned |
 
 Exit 1 is the class §6 already gives `check-trace`: the inputs were read and the answer is no. Exit 15 is a new
