@@ -24,16 +24,23 @@ import kotlin.time.TimeSource
  * outright, which is what a simulation, a replay, a discrete-event scheduler
  * and a deterministic test all want. Both are runtime types on the shipped
  * surface — a consumer can install either, or write a third.
+ *
+ * Every reading is microseconds, the unit a delay is read to
+ * ([SendHelper.parseDelayUs]), so a deadline is the delay itself added to the
+ * reading and a delay below a millisecond is waited to its microsecond. A clock
+ * whose own source is coarser answers its readings in microseconds all the
+ * same; a deadline between two of its steps is reached at the later one, never
+ * before it.
  */
 interface SceClock {
     /**
-     * Milliseconds elapsed since this clock's origin.
+     * Microseconds elapsed since this clock's origin.
      *
      * Must be non-decreasing: the scheduler compares readings taken at
      * different moments and a reading that went backwards would make an entry
      * that was due stop being due.
      */
-    fun elapsedMs(): Long
+    fun elapsedUs(): Long
 }
 
 /**
@@ -46,7 +53,7 @@ interface SceClock {
 class MonotonicClock : SceClock {
     private val origin = TimeSource.Monotonic.markNow()
 
-    override fun elapsedMs(): Long = origin.elapsedNow().inWholeMilliseconds
+    override fun elapsedUs(): Long = origin.elapsedNow().inWholeMicroseconds
 }
 
 /**
@@ -60,31 +67,32 @@ class MonotonicClock : SceClock {
  * about the load on the build machine.
  *
  * Install it before [StateMachineEngine.initialize], and drive the machine
- * with [StateMachineEngine.advanceTimeMs] rather than calling [advance]
+ * with [StateMachineEngine.advanceTimeUs] rather than calling [advance]
  * directly — the engine's entry point moves this clock and then runs whatever
  * that made due, which is the whole of the contract.
  *
  * One instance may be shared by several engines; an invoked child inherits its
  * parent's, so parent and child read the same absolute time (§scxml-6.4).
  */
-class ManualClock(startMs: Long = 0L) : SceClock {
-    private var nowMs: Long = startMs
+class ManualClock(startUs: Long = 0L) : SceClock {
+    private var nowUs: Long = startUs
 
     init {
-        require(startMs >= 0L) { "ManualClock origin must not be negative: $startMs" }
+        require(startUs >= 0L) { "ManualClock origin must not be negative: $startUs" }
     }
 
-    override fun elapsedMs(): Long = nowMs
+    override fun elapsedUs(): Long = nowUs
 
     /**
-     * Move this clock forward by [ms] milliseconds.
+     * Move this clock forward by [us] microseconds, held at [Long.MAX_VALUE]
+     * where the sum would pass it.
      *
-     * Rejects a negative delta rather than accepting it: [SceClock.elapsedMs]
+     * Rejects a negative delta rather than accepting it: [SceClock.elapsedUs]
      * is required to be non-decreasing, and a clock that went backwards would
      * un-due an entry the scheduler had already judged ready.
      */
-    fun advance(ms: Long) {
-        require(ms >= 0L) { "ManualClock.advance requires a non-negative delta: $ms" }
-        nowMs += ms
+    fun advance(us: Long) {
+        require(us >= 0L) { "ManualClock.advance requires a non-negative delta: $us" }
+        nowUs = if (us > Long.MAX_VALUE - nowUs) Long.MAX_VALUE else nowUs + us
     }
 }

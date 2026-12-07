@@ -275,8 +275,8 @@ data class EventMetadata(
  * This engine's owner is the thread that drives it in the synchronous mode
  * ([initialize], [enterAt] or a restore records it), and in the coroutine mode
  * ([start]) its own loop, which runs on [Dispatchers.Default] holding the
- * engine's macrostep lock. Its owner-thread operations are [tick] and
- * [advanceTimeMs], raising an external event ([send], [sendEventByName]),
+ * engine's macrostep lock. Its owner-thread operations are [tick],
+ * [advanceTimeUs] and [advanceTimeMs], raising an external event ([send], [sendEventByName]),
  * ending or cancelling a host-run invocation ([completeHostInvoke],
  * [failHostInvoke], [completeHostInvokeIn], [failHostInvokeIn],
  * [cancelHostInvoke]) and applying a Mesh delivery ([applyMeshCalls],
@@ -1362,10 +1362,10 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * replaces: its entries neither interleaved by deadline with the others nor
      * got a macrostep between them, and the asynchronous mode never drained it.
      *
-     * @param delayMs Delay in milliseconds before dispatching the HTTP POST
+     * @param delayUs Delay in microseconds before dispatching the HTTP POST
      */
     protected fun scheduleHttpSend(
-        delayMs: Long,
+        delayUs: Long,
         target: String,
         eventName: String,
         content: String,
@@ -1374,7 +1374,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
     ) {
         scheduleHostSend(
             sendId,
-            delayMs,
+            delayUs,
             HostSendRequest(
                 processorType = IoProcessors.BASIC_HTTP_PROCESSOR,
                 eventName = eventName,
@@ -1863,8 +1863,8 @@ abstract class StateMachineEngine<S : State, E : Event>(
         /** The invocation had none. */
         data object None : RestoredDeadline
 
-        /** It comes due at [atMs] of this engine's own clock. */
-        data class At(val atMs: Long) : RestoredDeadline
+        /** It comes due at [atUs], microseconds of this engine's own clock. */
+        data class At(val atUs: Long) : RestoredDeadline
 
         /** It came due while the machine was away. */
         data object Passed : RestoredDeadline
@@ -2016,14 +2016,14 @@ abstract class StateMachineEngine<S : State, E : Event>(
         }
         return startHostInvoke(
             request.copy(params = request.params - HOST_INVOKE_DEADLINE_PARAM),
-            deadlineMs?.let { saturatingAddMs(engineElapsedMs(), it) },
+            deadlineMs?.let { saturatingAdd(engineElapsedUs(), msToUs(it)) },
         )
     }
 
     /**
      * The start itself, which an invocation the document begins and one a
      * restore begins again both go through: record the request, hand it to the
-     * host, arm the deadline at [deadlineAtMs] (a moment of the engine's clock),
+     * host, arm the deadline at [deadlineAtUs] (a moment of the engine's clock),
      * and take a completion the host reported at once.
      *
      * `false` when no invoker is registered.
@@ -2033,7 +2033,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * count the restore carried on, since it repeats that start rather than
      * making another (docs/adr/0107, D4).
      */
-    private fun startHostInvoke(request: HostInvokeRequest, deadlineAtMs: Long?): Boolean {
+    private fun startHostInvoke(request: HostInvokeRequest, deadlineAtUs: Long?): Boolean {
         val handler = hostInvokerFor(request.processorType) ?: return false
         val token = nextHostInvokeToken++
         val start = if (request.restarted) {
@@ -2045,10 +2045,10 @@ abstract class StateMachineEngine<S : State, E : Event>(
         // type to part of the tree only can refuse the rest (docs/adr/0045).
         val started = request.copy(token = token, sessionId = sessionIdentity, start = start)
         startedHostInvokes[started.processorType to started.invokeId] = StartedHostInvoke(token, started)
-        if (deadlineAtMs != null) {
+        if (deadlineAtUs != null) {
             scheduledSends.add(
                 ScheduledSendEntry(
-                    fireTimeMs = deadlineAtMs,
+                    fireTimeUs = deadlineAtUs,
                     sequenceNum = schedulerSequence++,
                     sendId = "",
                     event = null,
@@ -2056,7 +2056,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
                     hostInvokeDeadline = HostInvokeDeadline(started.processorType, started.invokeId, token)
                 )
             )
-            scheduledSends.sortWith(compareBy<ScheduledSendEntry> { it.fireTimeMs }.thenBy { it.sequenceNum })
+            scheduledSends.sortWith(compareBy<ScheduledSendEntry> { it.fireTimeUs }.thenBy { it.sequenceNum })
         }
         val response = handler(HostInvokeEvent(start = started))
         val refusal = response?.refusal
@@ -2110,7 +2110,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
                 deadline == RestoredDeadline.Passed -> raiseHostInvokeFailure(request.invokeId, "deadline")
                 sentBySce -> raiseHostInvokeFailure(request.invokeId, "interrupted")
                 else -> {
-                    val at = (deadline as? RestoredDeadline.At)?.atMs
+                    val at = (deadline as? RestoredDeadline.At)?.atUs
                     if (!startHostInvoke(request, at)) {
                         resolveEventByName("error.execution")?.let {
                             raisePlatformError(
@@ -2459,15 +2459,15 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * `delay="0s"` is not a deferral and the document must not need a tick to
      * see it.
      */
-    protected fun scheduleHostSend(sendId: String, delayMs: Long, request: HostSendRequest) {
-        if (delayMs <= 0) {
+    protected fun scheduleHostSend(sendId: String, delayUs: Long, request: HostSendRequest) {
+        if (delayUs <= 0) {
             performDeferredHostSend(request)
             return
         }
         cancelSend(sendId)
         scheduledSends.add(
             ScheduledSendEntry(
-                fireTimeMs = engineElapsedMs() + delayMs,
+                fireTimeUs = saturatingAdd(engineElapsedUs(), delayUs),
                 sequenceNum = schedulerSequence++,
                 sendId = sendId,
                 event = null,
@@ -2475,7 +2475,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
                 hostSend = request
             )
         )
-        scheduledSends.sortWith(compareBy<ScheduledSendEntry> { it.fireTimeMs }.thenBy { it.sequenceNum })
+        scheduledSends.sortWith(compareBy<ScheduledSendEntry> { it.fireTimeUs }.thenBy { it.sequenceNum })
     }
 
     /**
@@ -2530,7 +2530,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * production host wants. Install a [ManualClock] instead to own time
      * outright — a simulation, a replay, a discrete-event scheduler and a
      * deterministic test all need the engine to advance only when they say so
-     * — and then drive the machine with [advanceTimeMs].
+     * — and then drive the machine with [advanceTimeUs] or [advanceTimeMs].
      *
      * Must be installed before [initialize]: the entry configuration's
      * `<onentry>` can arm delayed sends, and swapping the clock under deadlines
@@ -2548,10 +2548,10 @@ abstract class StateMachineEngine<S : State, E : Event>(
         }
 
     /**
-     * The reading [clock] gave when the current turn began, or `null` between
-     * turns. See [beginTurn].
+     * The reading [clock] gave when the current turn began, in microseconds, or
+     * `null` between turns. See [beginTurn].
      */
-    private var turnNowMs: Long? = null
+    private var turnNowUs: Long? = null
 
     /**
      * §scxml-3.13: what time it is, for everything this turn arms or judges.
@@ -2560,9 +2560,9 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * macrostep as a chain of those, so "now" is a property of the turn the
      * engine is in rather than of the statement asking. Between turns there is
      * no turn to be a property of, and the host's queries
-     * ([timeUntilNextScheduledMs], [nowMs]) read the clock live.
+     * ([timeUntilNextScheduledUs], [nowUs]) read the clock live.
      */
-    private fun engineElapsedMs(): Long = turnNowMs ?: clock.elapsedMs()
+    private fun engineElapsedUs(): Long = turnNowUs ?: clock.elapsedUs()
 
     /**
      * Open a turn: take the single [clock] reading everything inside it uses.
@@ -2595,36 +2595,37 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * two readings taken inside one turn.
      */
     private fun beginTurn(): Boolean {
-        if (turnNowMs != null) return false
-        startTurn(clock.elapsedMs())
+        if (turnNowUs != null) return false
+        startTurn(clock.elapsedUs())
         return true
     }
 
     /**
-     * Open a turn at [nowMs]: the one reading everything inside it uses, and the
-     * sample the machine takes of it ([openTurn]) from that same reading.
+     * Open a turn at [nowUs]: the one reading everything inside it uses, and the
+     * sample the machine takes of it ([openTurn]), in the whole milliseconds of
+     * that same reading.
      */
-    private fun startTurn(nowMs: Long) {
-        turnNowMs = nowMs
-        openTurn(nowMs)
+    private fun startTurn(nowUs: Long) {
+        turnNowUs = nowUs
+        openTurn(nowUs / 1000)
     }
 
     /** Close a turn opened by [beginTurn]. */
     private fun endTurn(opened: Boolean) {
-        if (opened) turnNowMs = null
+        if (opened) turnNowUs = null
     }
 
     /**
      * Take the sample a turn reads, as the engine opens it (docs/adr/0172, D2 and
-     * D3): [nowMs] is the clock reading every deadline of the turn is judged
-     * against, which `_x.now_ms` reads, and each input the machine declares is
+     * D3): [nowMs] is the whole milliseconds of the clock reading every deadline
+     * of the turn is judged against, which `_x.now_ms` reads, and each input the machine declares is
      * asked of its host once, here, and read from the sample by every guard and
      * expression of the turn. A machine that reads neither takes nothing.
      */
     protected open fun openTurn(nowMs: Long) {}
 
     private data class ScheduledSendEntry(
-        val fireTimeMs: Long,
+        val fireTimeUs: Long,
         val sequenceNum: Long,
         val sendId: String,
         val event: Any?,
@@ -2716,12 +2717,26 @@ abstract class StateMachineEngine<S : State, E : Event>(
     }
 
     /**
-     * Now plus a deadline, held at [Long.MAX_VALUE]: a deadline may be as large
-     * as that itself, and a wrapped sum would put it in the past and end the
-     * invocation at once.
+     * A reading plus a wait, both non-negative and in one unit, held at
+     * [Long.MAX_VALUE]: a deadline may be as large as that itself, and a wrapped
+     * sum would put it in the past and end the invocation at once.
      */
-    private fun saturatingAddMs(nowMs: Long, deadlineMs: Long): Long =
-        if (deadlineMs > Long.MAX_VALUE - nowMs) Long.MAX_VALUE else nowMs + deadlineMs
+    private fun saturatingAdd(now: Long, wait: Long): Long =
+        if (wait > Long.MAX_VALUE - now) Long.MAX_VALUE else now + wait
+
+    /**
+     * A non-negative count of milliseconds in the microseconds every reading of
+     * [clock] is, held at [Long.MAX_VALUE] where the product would pass it.
+     */
+    private fun msToUs(ms: Long): Long = if (ms > Long.MAX_VALUE / 1000) Long.MAX_VALUE else ms * 1000
+
+    /**
+     * A non-negative wait of [us] microseconds in whole milliseconds, rounded
+     * up: a saved due is a wall-clock millisecond, the finest two hosts agree
+     * on, and a wait rounded down would deliver a restored send before its
+     * delay.
+     */
+    private fun usToMsCeil(us: Long): Long = us / 1000 + (if (us % 1000 > 0) 1 else 0)
     private var schedulerSequence = 0L
 
     // --- Lifecycle ---
@@ -3733,17 +3748,17 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * every backend writes them in the same order.
      */
     private fun runningHostInvokes(wallNowMs: Long): List<SavedHostInvoke> {
-        val now = engineElapsedMs()
-        fun dueOf(atMs: Long): Long = saturatingAddMs(wallNowMs, (atMs - now).coerceAtLeast(0L))
+        val now = engineElapsedUs()
+        fun dueOf(atUs: Long): Long = saturatingAdd(wallNowMs, usToMsCeil((atUs - now).coerceAtLeast(0L)))
         val running = startedHostInvokes.values.map { started ->
             val deadlineAt = scheduledSends
                 .firstOrNull { it.hostInvokeDeadline?.token == started.token }
-                ?.fireTimeMs
+                ?.fireTimeUs
             started.request to deadlineAt
         } + restoredHostInvokes.map { restored ->
             restored.request to when (val deadline = restored.deadline) {
                 RestoredDeadline.None -> null
-                is RestoredDeadline.At -> deadline.atMs
+                is RestoredDeadline.At -> deadline.atUs
                 RestoredDeadline.Passed -> now
             }
         }
@@ -3766,8 +3781,9 @@ abstract class StateMachineEngine<S : State, E : Event>(
     /**
      * Every delayed send still waiting, as a saved state holds it: written as
      * the wall-clock moment it comes due — [wallNowMs] plus the time left on
-     * this machine's [clock], none for one already past — in the order the
-     * machine would deliver them ([scheduledSends] is kept in that order).
+     * this machine's [clock], rounded up to a whole millisecond, none for one
+     * already past — in the order the machine would deliver them
+     * ([scheduledSends] is kept in that order).
      *
      * A send the format cannot carry — one routed to a parent or a child
      * session, or an invocation's deadline — refuses the save. A document that
@@ -3777,9 +3793,9 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * nothing.
      */
     private fun pendingSends(wallNowMs: Long): List<SavedSend> {
-        val now = engineElapsedMs()
+        val now = engineElapsedUs()
         return scheduledSends.mapNotNull { entry ->
-            val due = saturatingAddMs(wallNowMs, (entry.fireTimeMs - now).coerceAtLeast(0L))
+            val due = saturatingAdd(wallNowMs, usToMsCeil((entry.fireTimeUs - now).coerceAtLeast(0L)))
             val hostSend = entry.hostSend
             val route = entry.route
             val deadline = entry.hostInvokeDeadline
@@ -4068,13 +4084,13 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * ends the invocation without a start.
      */
     private fun rearmHostInvokes(saved: SavedState, wallNowMs: Long) {
-        val now = engineElapsedMs()
+        val now = engineElapsedUs()
         for (host in saved.hostInvokes) {
             val due = host.due
             val deadline = when {
                 due == null -> RestoredDeadline.None
                 due <= wallNowMs -> RestoredDeadline.Passed
-                else -> RestoredDeadline.At(saturatingAddMs(now, due - wallNowMs))
+                else -> RestoredDeadline.At(saturatingAdd(now, msToUs(due - wallNowMs)))
             }
             restoredHostInvokes.add(
                 RestoredHostInvoke(
@@ -4204,16 +4220,16 @@ abstract class StateMachineEngine<S : State, E : Event>(
         // Armed in the order they were saved, which is the order they are
         // delivered in: entries due at the same moment keep it, since the
         // sequence number is the tie-break.
-        val now = engineElapsedMs()
+        val now = engineElapsedUs()
         for ((due, armed) in savedPending(saved)) {
             scheduledSends.add(
                 armed.copy(
-                    fireTimeMs = saturatingAddMs(now, (due - wallNowMs).coerceAtLeast(0L)),
+                    fireTimeUs = saturatingAdd(now, msToUs((due - wallNowMs).coerceAtLeast(0L))),
                     sequenceNum = schedulerSequence++,
                 )
             )
         }
-        scheduledSends.sortWith(compareBy<ScheduledSendEntry> { it.fireTimeMs }.thenBy { it.sequenceNum })
+        scheduledSends.sortWith(compareBy<ScheduledSendEntry> { it.fireTimeUs }.thenBy { it.sequenceNum })
         // Behind nothing, in the order they were saved: enterAt left the
         // machine in the host-driven mode, whose queue this is.
         externalEventQueue.addAll(savedExternal(saved))
@@ -4300,7 +4316,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
                 ?: throw StateRefusal("pending[$i] is a send to another session, and the document names no error.communication")
             val entry = when (val act = send.act) {
                 is SavedAct.Parent -> ScheduledSendEntry(
-                    fireTimeMs = 0L,
+                    fireTimeUs = 0L,
                     sequenceNum = 0L,
                     sendId = act.sendId,
                     event = null,
@@ -4312,7 +4328,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
                         throw StateRefusal("pending[$i] is a send to '${act.invokeId}', which the document does not invoke")
                     }
                     ScheduledSendEntry(
-                        fireTimeMs = 0L,
+                        fireTimeUs = 0L,
                         sequenceNum = 0L,
                         sendId = act.sendId,
                         event = null,
@@ -4326,14 +4342,14 @@ abstract class StateMachineEngine<S : State, E : Event>(
                 // none, since that text holds no session id, and is armed as this
                 // machine's own. An internal event carries neither.
                 is SavedAct.Raise -> ScheduledSendEntry(
-                    fireTimeMs = 0L,
+                    fireTimeUs = 0L,
                     sequenceNum = 0L,
                     sendId = act.sendId,
                     event = event(act.event),
                     metadata = EventMetadata.sentBy(act.sender ?: sessionIdentity, sendId = act.sendId, data = act.data),
                 )
                 is SavedAct.Internal -> ScheduledSendEntry(
-                    fireTimeMs = 0L,
+                    fireTimeUs = 0L,
                     sequenceNum = 0L,
                     sendId = act.sendId,
                     event = event(act.event),
@@ -4341,7 +4357,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
                     route = ScheduledRoute.InternalQueue,
                 )
                 is SavedAct.Host -> ScheduledSendEntry(
-                    fireTimeMs = 0L,
+                    fireTimeUs = 0L,
                     sequenceNum = 0L,
                     sendId = act.sendId,
                     event = null,
@@ -4480,7 +4496,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
     }
 
     /**
-     * How long until this machine next needs [tick], in milliseconds. `0` means
+     * How long until this machine next needs [tick], in microseconds. `0` means
      * a send is due now; `null` means nothing is owed.
      *
      * `needsEventScheduler` tells a host *which* entry point to drive the
@@ -4499,11 +4515,11 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * send is waiting and a host asleep on the answer would never drive the
      * machine at all. That is `0`, now.
      */
-    fun timeUntilNextScheduledMs(): Long? {
+    fun timeUntilNextScheduledUs(): Long? {
         if (!syncMode) return null
         if (restoredHostInvokes.isNotEmpty()) return 0L
-        val own = scheduledSends.firstOrNull()?.fireTimeMs
-            ?.let { maxOf(0L, it - engineElapsedMs()) }
+        val own = scheduledSends.firstOrNull()?.fireTimeUs
+            ?.let { maxOf(0L, it - engineElapsedUs()) }
 
         // §scxml-6.4: an invoked child's deadlines are this machine's answer
         // too. In the synchronous mode the parent is what ticks its children —
@@ -4519,15 +4535,23 @@ abstract class StateMachineEngine<S : State, E : Event>(
         // it never noticed it had been told the wrong number.
         var soonest = own
         for ((_, entry) in activeInvokes) {
-            val childNext = entry.child.timeUntilNextScheduledMs() ?: continue
+            val childNext = entry.child.timeUntilNextScheduledUs() ?: continue
             soonest = if (soonest == null) childNext else minOf(soonest, childNext)
         }
         return soonest
     }
 
     /**
-     * Move this engine's clock forward by [ms] and run whatever that made due
-     * (§scxml-6.2).
+     * [timeUntilNextScheduledUs] in whole milliseconds, for a host whose timer
+     * counts them: a wait that is no whole number of milliseconds is rounded
+     * up, so a host that sleeps this long wakes with the deadline passed, never
+     * before it.
+     */
+    fun timeUntilNextScheduledMs(): Long? = timeUntilNextScheduledUs()?.let(::usToMsCeil)
+
+    /**
+     * Move this engine's clock forward by [us] microseconds and run whatever
+     * that made due (§scxml-6.2).
      *
      * The host-owned twin of [tick]: `tick` asks a clock that moves on its own
      * what time it is, this one *sets* what time it is and then ticks. A
@@ -4545,31 +4569,47 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * parent and child together and both read the same absolute time
      * (§scxml-6.4).
      */
-    fun advanceTimeMs(ms: Long) {
+    fun advanceTimeUs(us: Long) {
         // Before the clock moves: a refused call must leave the engine's time as it was.
-        requireOwner("advanceTimeMs")
-        require(ms >= 0L) { "advanceTimeMs requires a non-negative delta: $ms" }
+        requireOwner("advanceTimeUs")
+        require(us >= 0L) { "advanceTimeUs requires a non-negative delta: $us" }
         val manual = clock as? ManualClock
             ?: error(
-                "advanceTimeMs needs a ManualClock in `clock`; this engine has a " +
+                "advanceTimeUs needs a ManualClock in `clock`; this engine has a " +
                     "${clock::class.simpleName}, whose time the host does not own. " +
                     "Install a ManualClock before initialize(), or drive this machine " +
-                    "with tick() and timeUntilNextScheduledMs()"
+                    "with tick() and timeUntilNextScheduledUs()"
             )
-        manual.advance(ms)
+        manual.advance(us)
         tick()
     }
 
     /**
-     * This engine's current reading of [clock], in milliseconds since the
+     * [advanceTimeUs] by [ms] whole milliseconds, for a host whose steps are
+     * counted in them.
+     */
+    fun advanceTimeMs(ms: Long) {
+        requireOwner("advanceTimeMs")
+        require(ms >= 0L) { "advanceTimeMs requires a non-negative delta: $ms" }
+        advanceTimeUs(msToUs(ms))
+    }
+
+    /**
+     * This engine's current reading of [clock], in microseconds since the
      * clock's origin.
      *
-     * The absolute counterpart of [timeUntilNextScheduledMs]'s relative answer.
+     * The absolute counterpart of [timeUntilNextScheduledUs]'s relative answer.
      * A host owning time through [ManualClock] uses it to say where in the run
      * it is; a host on the wall clock uses it to correlate an engine's
      * deadlines with its own log.
      */
-    fun nowMs(): Long = engineElapsedMs()
+    fun nowUs(): Long = engineElapsedUs()
+
+    /**
+     * [nowUs] in the whole milliseconds that have passed: the reading rounded
+     * down, as a clock's face shows the last mark it passed.
+     */
+    fun nowMs(): Long = engineElapsedUs() / 1000
 
     /**
      * §scxml-3.1.2: how many events this engine took off the external queue
@@ -4585,7 +4625,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * The C++ Interpreter has answered this all along (`processEvent`'s
      * `TransitionResult.success` and `getStatistics().failedTransitions`); this
      * is the generated engines' side of the same question. Unlike
-     * [timeUntilNextScheduledMs] it answers in both modes — the coroutine mode
+     * [timeUntilNextScheduledUs] it answers in both modes — the coroutine mode
      * owns the clock, but neither mode owns the host's choice of event.
      *
      * Counts external-queue events only: an internal `<raise>` that matches
@@ -4943,8 +4983,8 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * that has not been queued yet.
      */
     private fun promoteNextDueSend(): Boolean {
-        val now = engineElapsedMs()
-        if (scheduledSends.isEmpty() || scheduledSends.first().fireTimeMs > now) {
+        val now = engineElapsedUs()
+        if (scheduledSends.isEmpty() || scheduledSends.first().fireTimeUs > now) {
             return false
         }
         // A scheduler that can deliver an entry due at the instant it is popping
@@ -4964,7 +5004,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
         // only the first kind can be popped by this tick. A clock the host moved
         // is bounded by how far it moved and is not cut.
         val next = scheduledSends.first()
-        if (next.fireTimeMs == now) {
+        if (next.fireTimeUs == now) {
             if (poppedDueAtReadingMs != now) {
                 poppedDueAtReadingMs = now
                 poppedDueAtReading = 0
@@ -5046,7 +5086,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * A `targetexpr` is a target: whatever value it yields is routed as the
      * same value written in `target` is — [SendHelper.classifyTarget] reads it,
      * the table C++ `SendHelper::classifyTarget` holds — sent at once or, with
-     * a positive [delayMs], from the scheduler through [deliverRouted] when it
+     * a positive [delayUs], from the scheduler through [deliverRouted] when it
      * comes due. An invocation or a session the value names that is not running
      * now is reported now; one that ends while a delayed send waits is reported
      * when it comes due, as [communicationError].
@@ -5059,12 +5099,12 @@ abstract class StateMachineEngine<S : State, E : Event>(
         event: E?,
         eventName: String,
         eventData: String,
-        delayMs: Long,
+        delayUs: Long,
         sendId: String,
         communicationError: E,
     ): TargetSendOutcome {
         val own = sessionIdentity
-        val delayed = delayMs > 0
+        val delayed = delayUs > 0
         val route: ScheduledRoute = when (val resolved = SendHelper.classifyTarget(target, own)) {
             SendHelper.SendTarget.Unsupported, SendHelper.SendTarget.Mesh -> return TargetSendOutcome.UNSUPPORTED
             SendHelper.SendTarget.Unreachable -> return TargetSendOutcome.UNREACHABLE
@@ -5076,14 +5116,14 @@ abstract class StateMachineEngine<S : State, E : Event>(
                     // §scxml-C-1: the SCXML processor writes this session's pair.
                     val metadata = EventMetadata.sentBy(own, sendId = sendId, data = eventData)
                         .copy(name = arrivalNameOf(event, eventName))
-                    if (delayed) scheduleSend(sendId, delayMs, event, metadata) else send(event, metadata)
+                    if (delayed) scheduleSend(sendId, delayUs, event, metadata) else send(event, metadata)
                 }
                 return TargetSendOutcome.SENT
             }
             SendHelper.SendTarget.Internal -> {
                 if (event != null) {
                     val metadata = EventMetadata.internal(eventData).copy(name = arrivalNameOf(event, eventName))
-                    if (delayed) scheduleInternalSend(sendId, delayMs, event, metadata) else raiseInternal(event, metadata)
+                    if (delayed) scheduleInternalSend(sendId, delayUs, event, metadata) else raiseInternal(event, metadata)
                 }
                 return TargetSendOutcome.SENT
             }
@@ -5106,7 +5146,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
             }
         }
         if (delayed) {
-            queueScheduledSend(sendId, delayMs, null, EventMetadata.EMPTY, route)
+            queueScheduledSend(sendId, delayUs, null, EventMetadata.EMPTY, route)
             return TargetSendOutcome.SENT
         }
         val delivered = when (route) {
@@ -5160,7 +5200,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
      */
     private fun queueScheduledSend(
         sendId: String,
-        delayMs: Long,
+        delayUs: Long,
         event: E?,
         metadata: EventMetadata,
         route: ScheduledRoute?,
@@ -5169,14 +5209,14 @@ abstract class StateMachineEngine<S : State, E : Event>(
             cancelSend(sendId)
         }
         scheduledSends.add(ScheduledSendEntry(
-            fireTimeMs = engineElapsedMs() + delayMs,
+            fireTimeUs = saturatingAdd(engineElapsedUs(), delayUs),
             sequenceNum = schedulerSequence++,
             sendId = sendId,
             event = event,
             metadata = metadata,
             route = route
         ))
-        scheduledSends.sortWith(compareBy<ScheduledSendEntry> { it.fireTimeMs }.thenBy { it.sequenceNum })
+        scheduledSends.sortWith(compareBy<ScheduledSendEntry> { it.fireTimeUs }.thenBy { it.sequenceNum })
     }
 
     /**
@@ -5199,16 +5239,16 @@ abstract class StateMachineEngine<S : State, E : Event>(
         // SCE_MESH.md, Child Sessions in Mesh: what arrived for the child on the
         // router it was given, before its macrostep.
         child.applyMeshCalls()
-        child.runDelivered(engineElapsedMs())
+        child.runDelivered(engineElapsedUs())
         if (child.isInFinalState) {
             entry.onComplete?.invoke()
         }
     }
 
-    /** The child half of [settleDeliveredChild]: run the queue in [nowMs]'s turn. */
-    private fun runDelivered(nowMs: Long) {
-        val opened = turnNowMs == null
-        if (opened) startTurn(nowMs)
+    /** The child half of [settleDeliveredChild]: run the queue in [nowUs]'s turn. */
+    private fun runDelivered(nowUs: Long) {
+        val opened = turnNowUs == null
+        if (opened) startTurn(nowUs)
         try {
             runMainEventLoop()
             cleanupCompletedInvokes()
@@ -5587,11 +5627,11 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * §scxml-6.2: Schedule a delayed event send.
      *
      * @param sendId Identifier for cancellation via `<cancel>`
-     * @param delayMs Delay in milliseconds
+     * @param delayUs Delay in microseconds
      * @param event Event to send after delay
      */
-    protected fun scheduleSend(sendId: String, delayMs: Long, event: E) {
-        scheduleSend(sendId, delayMs, event, EventMetadata.EMPTY)
+    protected fun scheduleSend(sendId: String, delayUs: Long, event: E) {
+        scheduleSend(sendId, delayUs, event, EventMetadata.EMPTY)
     }
 
     /**
@@ -5607,8 +5647,8 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * arrived in was the order the pool woke those coroutines in, and the map
      * of jobs was written by the loop and by every woken coroutine at once.
      */
-    protected fun scheduleSend(sendId: String, delayMs: Long, event: E, metadata: EventMetadata) {
-        queueScheduledSend(sendId, delayMs, event, metadata, null)
+    protected fun scheduleSend(sendId: String, delayUs: Long, event: E, metadata: EventMetadata) {
+        queueScheduledSend(sendId, delayUs, event, metadata, null)
     }
 
     /**
@@ -5634,7 +5674,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
      */
     protected fun scheduleParentSend(
         sendId: String,
-        delayMs: Long,
+        delayUs: Long,
         eventName: String,
         eventData: String,
         unreachable: E
@@ -5644,12 +5684,12 @@ abstract class StateMachineEngine<S : State, E : Event>(
         // ([awaitNextExternalEvent]), so the parent is reached from the one
         // thread this machine's macrosteps run on.
         val route = ScheduledRoute.Parent(eventName, eventData, unreachable)
-        if (delayMs <= 0) {
+        if (delayUs <= 0) {
             cancelSend(sendId)
             deliverToParent(route, sendId)
             return
         }
-        queueScheduledSend(sendId, delayMs, null, EventMetadata.EMPTY, route)
+        queueScheduledSend(sendId, delayUs, null, EventMetadata.EMPTY, route)
     }
 
     /** Hand a due parent send over, or report that there is no parent to take it. */
@@ -5675,11 +5715,11 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * event joins this machine's internal queue, as the same send without a
      * delay would — the delay does not turn it into an external event.
      */
-    protected fun scheduleInternalSend(sendId: String, delayMs: Long, event: E, metadata: EventMetadata) {
+    protected fun scheduleInternalSend(sendId: String, delayUs: Long, event: E, metadata: EventMetadata) {
         // The event it delivers is an internal one, which has no origin and no
         // sender (docs/adr/0090, section 2), so the entry names none, and a saved
         // state writes none for it (section 7).
-        queueScheduledSend(sendId, delayMs, event, metadata, ScheduledRoute.InternalQueue)
+        queueScheduledSend(sendId, delayUs, event, metadata, ScheduledRoute.InternalQueue)
     }
 
     /**
@@ -5690,14 +5730,14 @@ abstract class StateMachineEngine<S : State, E : Event>(
      */
     protected fun scheduleChildSend(
         sendId: String,
-        delayMs: Long,
+        delayUs: Long,
         invokeId: String,
         eventName: String,
         eventData: String,
         unreachable: E
     ) {
         queueScheduledSend(
-            sendId, delayMs, null, EventMetadata.EMPTY,
+            sendId, delayUs, null, EventMetadata.EMPTY,
             ScheduledRoute.Invocation(invokeId, eventName, eventData, unreachable)
         )
     }
@@ -6592,20 +6632,22 @@ abstract class StateMachineEngine<S : State, E : Event>(
             // A loop that never suspends cannot be cancelled by [stop], and one
             // whose sends re-arm themselves at the same instant never suspends.
             yield()
-            val due = underMacrostepLock(running) { scheduledSends.firstOrNull()?.fireTimeMs }
+            val due = underMacrostepLock(running) { scheduledSends.firstOrNull()?.fireTimeUs }
             val inboxChannel = eventChannel
             val received: ChannelResult<InboxInput<E>>? = if (due == null) {
                 inboxChannel.receiveCatching()
             } else {
-                val waitMs = due - clock.elapsedMs()
+                val waitUs = due - clock.elapsedUs()
                 // A select rather than a receive under a timeout: a receive that
                 // the timeout cancels after it took an input loses that input,
                 // and an input here may be a host-run invocation's ending. A
-                // select takes the input or times out, never both.
-                if (waitMs > 0) {
+                // select takes the input or times out, never both. The timeout
+                // counts whole milliseconds, so the wait is rounded up to one:
+                // the loop wakes with the deadline passed, never before it.
+                if (waitUs > 0) {
                     select<ChannelResult<InboxInput<E>>?> {
                         inboxChannel.onReceiveCatching { it }
-                        onTimeout(waitMs) { null }
+                        onTimeout(usToMsCeil(waitUs)) { null }
                     }
                 } else {
                     null

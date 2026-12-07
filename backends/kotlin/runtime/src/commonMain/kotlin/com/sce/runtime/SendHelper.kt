@@ -170,13 +170,4 @@ object SendHelper {
         }
         return us
     }
-
-    /**
-     * The whole milliseconds of the scheduler's clock a delay of [us]
-     * microseconds ([parseDelayUs]) waits: rounded up to the next tick, never
-     * down, since §scxml-6.2 delivers a delayed event no earlier than its
-     * delay. The engine's clock ticks in milliseconds, coarser than a delay is
-     * read to, so a delay of `0.3ms` waits one tick rather than none.
-     */
-    fun delayTicksMs(us: Long): Long = us / 1000 + (if (us % 1000 > 0) 1 else 0)
 }

@@ -1947,11 +1947,6 @@
         },
         {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-          "symbol": "engineElapsedMs",
-          "kind": "references"
-        },
-        {
-          "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
           "symbol": "initialize",
           "kind": "references"
         },
@@ -2210,6 +2205,11 @@
         {
           "file": "backends/go/runtime/engine.go",
           "symbol": "schedNowUs",
+          "kind": "references"
+        },
+        {
+          "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
+          "symbol": "engineElapsedUs",
           "kind": "references"
         }
       ],
@@ -9331,11 +9331,6 @@
           "kind": "implements"
         },
         {
-          "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/SendHelper.kt",
-          "symbol": "delayTicksMs",
-          "kind": "implements"
-        },
-        {
           "file": "backends/c/runtime/include/sce/types.h",
           "symbol": "sce_parse_delay_us",
           "kind": "implements"
@@ -9378,6 +9373,11 @@
         {
           "file": "backends/python/runtime/sce_runtime/engine.py",
           "symbol": "advance_time_us",
+          "kind": "references"
+        },
+        {
+          "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
+          "symbol": "advanceTimeUs",
           "kind": "references"
         }
       ],
@@ -12058,6 +12058,16 @@
         {
           "file": "backends/python/runtime/sce_runtime/engine.py",
           "symbol": "advance_time_us",
+          "kind": "references"
+        },
+        {
+          "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
+          "symbol": "advanceTimeUs",
+          "kind": "references"
+        },
+        {
+          "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
+          "symbol": "timeUntilNextScheduledUs",
           "kind": "references"
         }
       ],
@@ -23003,6 +23013,18 @@
       "target_kind": "section",
       "target_id": "scxml-6.2",
       "reason": "Renamed to delayTicksUs: a delay waits its microseconds"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "Removed: the scheduler clock reads microseconds, so a delay is its own ticks"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "Renamed to engineElapsedUs: the scheduler clock reads microseconds"
     }
   ],
   "frames": {},

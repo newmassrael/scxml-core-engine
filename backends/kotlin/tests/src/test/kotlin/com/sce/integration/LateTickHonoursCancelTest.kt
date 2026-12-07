@@ -67,14 +67,15 @@ class LateTickHonoursCancelTest {
      * which per-statement readings reorder them.
      */
     private class SteppingClock(private val stepMs: Long) : SceClock {
-        private var nowMs = 0L
+        private var nowUs = 0L
         var readings = 0
             private set
 
-        override fun elapsedMs(): Long {
+        /** Steps [stepMs] milliseconds, in the microseconds a reading is. */
+        override fun elapsedUs(): Long {
             readings++
-            nowMs += stepMs
-            return nowMs
+            nowUs += stepMs * 1000
+            return nowUs
         }
     }
 

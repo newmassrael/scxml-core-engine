@@ -29,15 +29,12 @@ class DurationTest {
         }
     }
 
-    // A delay below a millisecond is held as its microseconds, and the
-    // engine's clock, which ticks in milliseconds, waits the next whole tick
-    // for it and never none (ARCHITECTURE.md, "Durations").
+    // A delay below a millisecond is held as its microseconds, which the
+    // engine's clock counts, so it waits exactly that long (ARCHITECTURE.md,
+    // "Durations").
     @Test
-    fun `a delay below a tick waits a whole tick`() {
+    fun `a delay below a millisecond is held as its microseconds`() {
         assertEquals(300L, SendHelper.parseDelayUs("0.3ms"))
-        assertEquals(1L, SendHelper.delayTicksMs(300L))
-        assertEquals(2L, SendHelper.delayTicksMs(1_500L))
-        assertEquals(2L, SendHelper.delayTicksMs(2_000L))
-        assertEquals(0L, SendHelper.delayTicksMs(0L))
+        assertEquals(1_500L, SendHelper.parseDelayUs("1.5ms"))
     }
 }

@@ -98,16 +98,19 @@ private class WaitingMachine : StateMachineEngine<WaitingState, WaitEvent>() {
 
     // What a generated machine's send sites call, reached from the test.
     fun armExternal(sendId: String, delayMs: Long, data: String, sender: String) =
-        scheduleSend(sendId, delayMs, WaitEvent.Probe, EventMetadata.sentBy(sender, sendId = sendId, data = data))
+        scheduleSend(sendId, delayMs * 1000, WaitEvent.Probe, EventMetadata.sentBy(sender, sendId = sendId, data = data))
+
+    fun armExternalUs(sendId: String, delayUs: Long, sender: String) =
+        scheduleSend(sendId, delayUs, WaitEvent.Probe, EventMetadata.sentBy(sender, sendId = sendId, data = ""))
 
     fun armInternal(sendId: String, delayMs: Long, data: String) =
-        scheduleInternalSend(sendId, delayMs, WaitEvent.Beat, EventMetadata.internal(data))
+        scheduleInternalSend(sendId, delayMs * 1000, WaitEvent.Beat, EventMetadata.internal(data))
 
     fun armHost(delayMs: Long, request: StateMachineEngine.HostSendRequest) =
-        scheduleHostSend(request.sendId, delayMs, request)
+        scheduleHostSend(request.sendId, delayMs * 1000, request)
 
     fun armParent(sendId: String, delayMs: Long) =
-        scheduleParentSend(sendId, delayMs, "report", "", WaitEvent.Probe)
+        scheduleParentSend(sendId, delayMs * 1000, "report", "", WaitEvent.Probe)
 
     // What a generated machine's `save` and `restore` call.
     fun saveAt(wallNowMs: Long): SavedState = savedState(SHAPE, linkedMapOf(), wallNowMs)
@@ -180,7 +183,7 @@ class ASavedDelayedSendIsDeliveredAfterARestoreTest {
             val calls = Calls()
             sm.clock = clock
             sm.registerEventProcessor("x-sce-host") { request ->
-                calls.asked.add(clock.elapsedMs() to request)
+                calls.asked.add(clock.elapsedUs() / 1000 to request)
                 emptyList()
             }
             sm.restoreAt(saved, savedAtMs + elapsedMs)
@@ -218,6 +221,25 @@ class ASavedDelayedSendIsDeliveredAfterARestoreTest {
                 ),
                 savedThroughJson(sm).pending,
             )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    /**
+     * A saved due is a wall-clock millisecond while the engine's clock counts
+     * microseconds (docs/adr/0134, "Amended 2026-12-08"): a wait of 1.5 ms is
+     * saved as due 2 ms after the save, never 1, so a restored machine delivers
+     * no send before its delay.
+     */
+    @Test
+    fun aWaitBelowAWholeMillisecondIsSavedAsTheNextWholeOne() {
+        val sm = WaitingMachine()
+        sm.clock = ManualClock(0)
+        try {
+            sm.initialize()
+            sm.armExternalUs("q", 1_500, sm.sessionId)
+            assertEquals(listOf(savedAtMs + 2), savedThroughJson(sm).pending.map { it.due })
         } finally {
             sm.cleanup()
         }

@@ -51,7 +51,9 @@ fun <S : State, E : Event> StateMachineEngine<S, E>.driveOnVirtualTime(
     budgetMs: Long = VirtualDrive.DEFAULT_BUDGET_MS,
     done: () -> Boolean = { isInFinalState },
 ): Boolean {
-    var remaining = budgetMs
+    // Counted in the microseconds the clock reads, so a deadline that is no
+    // whole millisecond is reached at it rather than stepped past.
+    var remaining = budgetMs * 1000
     var steps = 0
     while (!done()) {
         tick()
@@ -60,11 +62,11 @@ fun <S : State, E : Event> StateMachineEngine<S, E>.driveOnVirtualTime(
         }
         // `null` is "nothing is owed", by this machine or any child it ticks.
         // The tick above is already done, so no further time can change that.
-        val due = timeUntilNextScheduledMs() ?: break
+        val due = timeUntilNextScheduledUs() ?: break
         if (due > remaining) {
             break
         }
-        advanceTimeMs(due)
+        advanceTimeUs(due)
         remaining -= due
         if (++steps > VirtualDrive.MAX_STEPS) {
             throw AssertionError(

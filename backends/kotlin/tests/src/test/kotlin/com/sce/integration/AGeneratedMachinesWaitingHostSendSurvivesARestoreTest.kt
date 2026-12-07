@@ -63,7 +63,7 @@ class AGeneratedMachinesWaitingHostSendSurvivesARestoreTest {
 
         fun registerOn(sm: StatechartStaticDelayedHostSendStateMachine) {
             sm.registerEventProcessor("x-sce-host") { request ->
-                asked.add(sm.clock.elapsedMs() to request)
+                asked.add(sm.clock.elapsedUs() / 1000 to request)
                 emptyList()
             }
         }

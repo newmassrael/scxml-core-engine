@@ -530,12 +530,12 @@
             // is the whole name when the member is not called that.
             val sendEvent = resolveArrivingEvent(sendEventName)
 {% endif %}
-{# The delay in the engine's ticks: its microseconds rounded up to the next
-   whole millisecond, never down (ARCHITECTURE.md, "Durations"). #}
+{# The delay in the engine's ticks, which are its microseconds
+   (ARCHITECTURE.md, "Durations"). #}
 {% if dyn_delay %}
-{% set delay_kt = 'com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs)' %}
+{% set delay_kt = 'sendDelayUs' %}
 {% else %}
-{% set delay_kt = 'com.sce.runtime.SendHelper.delayTicksMs(' ~ (action.delay_us | default(0, true)) ~ 'L)' %}
+{% set delay_kt = (action.delay_us | default(0, true)) ~ 'L' %}
 {% endif %}
 {# ── The delivery ──
    W3C SCXML C.1 + docs/adr/0090: an event this session puts on its own

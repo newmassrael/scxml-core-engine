@@ -70,7 +70,7 @@ private class ActCeilingMachine(
         }
 
     override fun onEntry(state: ActCeilingState, isDefaultEntry: Boolean) {
-        scheduleHostSend("act", actDelayMs, HostSendRequest(processorType = ACT_TYPE, sendId = "act"))
+        scheduleHostSend("act", actDelayMs * 1000, HostSendRequest(processorType = ACT_TYPE, sendId = "act"))
     }
 
     override fun onExit(state: ActCeilingState) {}

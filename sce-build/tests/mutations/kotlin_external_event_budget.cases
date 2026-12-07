@@ -106,8 +106,8 @@ PY
 
 mutation_case "the same-instant bound counts entries that came due earlier" <<'PY'
 edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-     "        if (next.fireTimeMs == now) {",
-     "        if (next.fireTimeMs <= now) {")
+     "        if (next.fireTimeUs == now) {",
+     "        if (next.fireTimeUs <= now) {")
 PY
 
 # ── What a host may set ─────────────────────────────────────────────

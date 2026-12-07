@@ -83,15 +83,15 @@ private class OrderedSendMachine : StateMachineEngine<OrderedSendState, OrderedS
 
     override fun executeTransitionContent(source: OrderedSendState, transitionIndex: Int) {
         when (transitionIndex) {
-            KICK -> for (n in 0 until SENDS) scheduleSend("s$n", DELAY_MS, OrderedSendEvent.Tick(n))
+            KICK -> for (n in 0 until SENDS) scheduleSend("s$n", DELAY_MS * 1000, OrderedSendEvent.Tick(n))
             CANCEL_ALL -> for (n in 0 until SENDS step 2) cancelSend("s$n")
             REPLACE -> {
-                scheduleSend("r", DELAY_MS, OrderedSendEvent.Tick(FIRST_OF_PAIR))
-                scheduleSend("r", DELAY_MS, OrderedSendEvent.Tick(SECOND_OF_PAIR))
+                scheduleSend("r", DELAY_MS * 1000, OrderedSendEvent.Tick(FIRST_OF_PAIR))
+                scheduleSend("r", DELAY_MS * 1000, OrderedSendEvent.Tick(SECOND_OF_PAIR))
             }
             CHAIN -> {
-                scheduleSend("c0", DELAY_MS, OrderedSendEvent.Tick(EARLIER_OF_CHAIN))
-                scheduleSend("c1", DELAY_MS, OrderedSendEvent.Tick(LATER_OF_CHAIN))
+                scheduleSend("c0", DELAY_MS * 1000, OrderedSendEvent.Tick(EARLIER_OF_CHAIN))
+                scheduleSend("c1", DELAY_MS * 1000, OrderedSendEvent.Tick(LATER_OF_CHAIN))
             }
             CANCEL_NEXT -> cancelSend("c1")
         }

@@ -71,7 +71,7 @@ class DelayedHostSendTest {
             sm.clock = clock
             if (withHandler) {
                 sm.registerEventProcessor(declaredType) {
-                    calls.add(clock.elapsedMs())
+                    calls.add(clock.elapsedUs() / 1000)
                     listOf(StateMachineEngine.HostSendResponse("turn.done"))
                 }
             }

@@ -217,7 +217,7 @@ class StepServer(
         sends.clear()
         val machine = create()
         val engine = machine.engine
-        engine.clock = ManualClock(atMs)
+        engine.clock = ManualClock(atMs * 1000)
         engine.registerMeshRouter { request ->
             sends += request
             emptyList()

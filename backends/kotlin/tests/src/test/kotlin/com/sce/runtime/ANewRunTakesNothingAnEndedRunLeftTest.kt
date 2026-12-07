@@ -97,7 +97,7 @@ private class NewRunMachine(
 
     override fun onEntry(state: NewRunState, isDefaultEntry: Boolean) {
         when (state) {
-            NewRunState.Waiting -> scheduleSend("late", 1000L, NewRunEvent.Leftover)
+            NewRunState.Waiting -> scheduleSend("late", 1_000_000L, NewRunEvent.Leftover)
             // The entry of a top-level final ends the run, as the entry a
             // generated machine writes for one does; the engine does not end a
             // run on [isFinalState] alone.
@@ -113,6 +113,9 @@ private class NewRunMachine(
     override fun executeTransitionContent(source: NewRunState, transitionIndex: Int) {
         if (source == NewRunState.Idle && transitionIndex == FINISH_RAISES) raiseInternal(NewRunEvent.Leftover)
     }
+
+    /** Arm leftover [delayUs] microseconds ahead, as a `<send delay>` does. */
+    fun armLeftover(delayUs: Long) = scheduleSend("soon", delayUs, NewRunEvent.Leftover)
 
     companion object {
         /** The one transition whose content runs: idle's finish, which raises leftover. */
@@ -264,6 +267,38 @@ class ANewRunTakesNothingAnEndedRunLeftTest {
                 sm.currentState.value,
                 "a start after a run dropped the event its own datamodel raised",
             )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    /**
+     * A delay is held to its microsecond from the send to the deadline
+     * (docs/adr/0134, "Amended 2026-12-08"): a send 300 microseconds ahead is
+     * not delivered a microsecond before then and is delivered at it, not at
+     * the next whole millisecond.
+     */
+    @Test
+    fun aDelayBelowAMillisecondIsDueAtItsMicrosecond() {
+        val sm = started()
+        try {
+            sm.armLeftover(300L)
+            assertEquals(300L, sm.timeUntilNextScheduledUs())
+            assertEquals(
+                1L,
+                sm.timeUntilNextScheduledMs(),
+                "a wait of 0.3ms is a whole millisecond to a host that counts them",
+            )
+            sm.advanceTimeUs(299L)
+            assertEquals(
+                NewRunState.Idle,
+                sm.currentState.value,
+                "leftover was delivered a microsecond before its delay",
+            )
+            sm.advanceTimeUs(1L)
+            assertEquals(NewRunState.Moved, sm.currentState.value, "leftover was not delivered at its delay")
+            assertEquals(300L, sm.nowUs())
+            assertEquals(0L, sm.nowMs())
         } finally {
             sm.cleanup()
         }
