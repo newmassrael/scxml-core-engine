@@ -5567,8 +5567,9 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_issue_session_identity({
 {% endfor %}
 {% endfor %}
 {% set takes_simulated_host = has_native_duties or host_duty_children.any %}
-{# The argument every entry but `_init_with_simulated_actions` gives the shared
-   body for the opt-in: none. Empty for a machine that takes no opt-in. #}
+{# The argument every entry but `_init_with_simulated_actions` and
+   `_init_with_clock_and_simulated_actions` gives the shared body for the opt-in:
+   none. Empty for a machine that takes no opt-in. #}
 {% set simulated_refused = ', false' if takes_simulated_host else '' %}
 {# docs/adr/0108, D8: a machine that holds a map or a set, in a variable or in a record
    variable that holds one (D13 item 2), calls an algorithm that

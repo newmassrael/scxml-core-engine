@@ -100,6 +100,11 @@ SCE_WARN_UNUSED
 SCE_WARN_UNUSED
 {{ init_rc }} {{ _t }}_compiled_init_with_clock({{ _t }}_compiled_t *sm, sce_clock_t clock{% if has_native_actions %},
                                   const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }});
+{% if has_native_actions and takes_simulated_host %}
+SCE_WARN_UNUSED
+{{ init_rc }} {{ _t }}_compiled_init_with_clock_and_simulated_actions({{ _t }}_compiled_t *sm, sce_clock_t clock,
+                                  const {{ native_actions_interface }} *actions{{ map_seed_param }}{{ deployment_param }});
+{% endif %}
 void {{ _t }}_compiled_tick({{ _t }}_compiled_t *sm);
 void {{ _t }}_compiled_advance_time_us({{ _t }}_compiled_t *sm, uint64_t us);
 void {{ _t }}_compiled_advance_time_ms({{ _t }}_compiled_t *sm, uint64_t ms);
