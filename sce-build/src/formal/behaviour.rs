@@ -37,10 +37,12 @@ use serde_json::{Map, Value as Json};
 
 use super::document_flat::ACTIVE;
 use super::document_model::{
-    call_of_tag, case_of_tag, event_of_tag, state_of_field, Held, ModelTables,
+    call_of_tag, case_of_tag, event_of_tag, state_of_field, Chosen, Held, ModelTables,
 };
 use super::tla_value::UNIT;
-use crate::run_trace::{Called, Fired, Input, InputKind, Microstep, RunTrace, Said, Step};
+use crate::run_trace::{
+    Called, Fired, Given, Input, InputKind, Microstep, RunTrace, Said, Sampled, Step,
+};
 
 /// The lane a scenario names: the model made the run, and no lane did.
 pub const MODEL_LANE: &str = "model";
@@ -239,6 +241,23 @@ pub fn scenario(
     let mut steps: Vec<Step> = Vec::new();
     let mut said: Vec<Said> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
+    // docs/adr/0115, D15: what the environment gave the data as the session
+    // started, and each set of the inputs it gave as a turn opened.
+    let mut given = Given::default();
+    if let Some(first) = behaviour.states.first() {
+        let start = Reading {
+            state: first,
+            place: 1,
+        };
+        given.deployed = start.given(tables, Chosen::Deployed)?;
+        let inputs_held = start.given(tables, Chosen::Sampled)?;
+        if !inputs_held.is_empty() {
+            given.sampled.push(Sampled {
+                after: 0,
+                inputs: inputs_held,
+            });
+        }
+    }
     let mut cycle = (behaviour.back_to == Some(0)).then_some(0);
     for (at, state) in behaviour.states.iter().enumerate().skip(1) {
         let place = at + 1;
@@ -309,6 +328,18 @@ pub fn scenario(
                     event,
                     data,
                 });
+                // A turn the input opened read the inputs the host holds
+                // from here on (docs/adr/0172, D2 and D6).
+                let held = read.given(tables, Chosen::Sampled)?;
+                match given.sampled.last_mut() {
+                    Some(last) if last.inputs == held => {}
+                    Some(last) if last.after == steps.len() => last.inputs = held,
+                    _ if held.is_empty() => {}
+                    _ => given.sampled.push(Sampled {
+                        after: steps.len(),
+                        inputs: held,
+                    }),
+                }
             }
         }
         if behaviour.back_to == Some(at) {
@@ -331,6 +362,7 @@ pub fn scenario(
         said,
         handles: Vec::new(),
         inputs,
+        given,
         cycle,
     })
 }
@@ -354,6 +386,34 @@ impl Reading<'_> {
 
     fn refuse(&self, what: &str, value: &Value) -> String {
         format!("state {}: {what}, and TLC printed {value:?}", self.place)
+    }
+
+    /// The values the datamodel holds of each `<data>` the environment gives
+    /// `when` (docs/adr/0115, D15), in the saved form, by their ids; none
+    /// where the machine reads no such value.
+    fn given(&self, tables: &ModelTables, when: Chosen) -> Result<Map<String, Json>, String> {
+        let mut given = Map::new();
+        let (Some(typed), true) = (
+            &tables.typed,
+            tables.chosen.iter().any(|(_, chosen)| *chosen == when),
+        ) else {
+            return Ok(given);
+        };
+        let datamodel = self.value("datamodel")?;
+        for (id, _) in tables.chosen.iter().filter(|(_, chosen)| *chosen == when) {
+            let value = typed
+                .iter()
+                .find(|(field, _)| field == id)
+                .and_then(|(_, held)| saved(held, field_of(&datamodel, id)?))
+                .ok_or_else(|| {
+                    self.refuse(
+                        &format!("`datamodel.{id}` is no value of the kind of its <data>"),
+                        &datamodel,
+                    )
+                })?;
+            given.insert(id.clone(), value);
+        }
+        Ok(given)
     }
 
     /// A field of `told`, a sequence of states.
@@ -493,7 +553,23 @@ impl Reading<'_> {
             (None, _) | (Some(_), false) => None,
             (Some(typed), true) => {
                 let value = self.value("datamodel")?;
-                let saved = saved_fields(typed, &value).ok_or_else(|| {
+                // A `<data>` the environment gives is no variable a step
+                // writes, and no saved state holds it.
+                let written: Vec<(String, Held)> = typed
+                    .iter()
+                    .filter(|(id, _)| !tables.chosen.iter().any(|(chosen, _)| chosen == id))
+                    .cloned()
+                    .collect();
+                let value = match value {
+                    Value::Record(fields) => Value::Record(
+                        fields
+                            .into_iter()
+                            .filter(|(id, _)| !tables.chosen.iter().any(|(chosen, _)| chosen == id))
+                            .collect(),
+                    ),
+                    other => other,
+                };
+                let saved = saved_fields(&written, &value).ok_or_else(|| {
                     self.refuse(
                         "`datamodel` is no value of the kinds of its `<data>`",
                         &value,
@@ -1457,6 +1533,72 @@ mod tests {
         ));
         text.push_str("5 states generated, 4 distinct states found, 0 states left on queue.\n");
         text
+    }
+
+    /// docs/adr/0115, D15: a scenario says what its environment gave the data
+    /// apart from what each step says of it: the value the deployment
+    /// supplied, chosen as the session started, and each set of the inputs
+    /// the host held from a moment on, the start's and the one a turn opened
+    /// with where it changed; a step's datamodel says neither. Turns red if a
+    /// value given the data is said as a variable a step writes, dropped, or
+    /// said again where it did not change.
+    #[test]
+    fn a_scenario_says_what_its_environment_gave_the_data() {
+        let logged = "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>, \
+                      called |-> <<[Call_log |-> [line |-> <<104, 105>>]]>>]";
+        let report = typed_report(logged)
+            .replacen(
+                "name |-> <<104, 105>>]",
+                "name |-> <<104, 105>>, limit |-> 3, ready |-> FALSE]",
+                2,
+            )
+            .replace(
+                "name |-> <<104, 105>>]",
+                "name |-> <<104, 105>>, limit |-> 3, ready |-> TRUE]",
+            );
+        let mut tables = typed_tables();
+        if let Some(typed) = tables.typed.as_mut() {
+            typed.push((
+                "limit".to_string(),
+                Held::Integer(Width {
+                    signed: false,
+                    bits: 8,
+                }),
+            ));
+            typed.push(("ready".to_string(), Held::Boolean));
+        }
+        tables.chosen = vec![
+            ("limit".to_string(), Chosen::Deployed),
+            ("ready".to_string(), Chosen::Sampled),
+        ];
+        let run =
+            scenario(&read(&report).expect("a behaviour"), &rows(), &tables).expect("a scenario");
+        let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
+        assert_eq!(run.given.deployed, object(serde_json::json!({"limit": 3})));
+        assert_eq!(
+            run.given.sampled,
+            [
+                Sampled {
+                    after: 0,
+                    inputs: object(serde_json::json!({"ready": false})),
+                },
+                Sampled {
+                    after: 1,
+                    inputs: object(serde_json::json!({"ready": true})),
+                },
+            ]
+        );
+        assert_eq!(
+            run.said[0].datamodel,
+            Some(object(
+                serde_json::json!({"count": 0, "total": "0", "name": "hi"})
+            ))
+        );
+        assert_eq!(
+            RunTrace::from_json(&run.to_json()).expect("the scenario reads"),
+            run,
+            "a scenario with what its environment gave is a run trace"
+        );
     }
 
     /// docs/adr/0156, D17: a scenario says each step's data in the saved form

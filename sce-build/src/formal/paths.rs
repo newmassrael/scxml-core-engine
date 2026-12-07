@@ -979,6 +979,7 @@ mod tests {
                 said: scenario.said.clone(),
                 handles: Vec::new(),
                 inputs: Vec::new(),
+                given: crate::run_trace::Given::default(),
                 cycle: None,
             };
             std::fs::write(dir.join(format!("{name}.{lane}.json")), run.to_json())

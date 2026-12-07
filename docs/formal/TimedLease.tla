@@ -225,6 +225,10 @@ DocInvokers == {}
 \* @type: Set($services);
 DocServicesStart == {[v \in {} |-> 0]}
 
+\* The document reads no value the deployment supplies and no input.
+\* @type: (Bool, $data) => Set($data);
+DocSample(start, d) == {d}
+
 \* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
 DocInvoke(state, data, event, conf, sv) == {}
 
@@ -248,7 +252,8 @@ Lease == INSTANCE AppendixDTimed WITH
     ServicesStart <- DocServicesStart,
     Guard <- DocGuard,
     Execute <- DocExecute,
-    Invoke <- DocInvoke
+    Invoke <- DocInvoke,
+    Sample <- DocSample
 
 ASSUME Lease!TablesHold
 

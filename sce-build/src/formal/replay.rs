@@ -233,9 +233,16 @@ pub fn judge_files(dir: &Path, files: &BTreeMap<String, String>, lanes: &[&str])
                     "{name} is a run of the lane {}, and its name says {lane}",
                     run.lane
                 )),
-                Some(run) if !run.inputs.is_empty() || run.cycle.is_some() => problems.push(
-                    format!("{name} says inputs or a cycle, which a lane's run does not"),
-                ),
+                Some(run)
+                    if !run.inputs.is_empty()
+                        || run.cycle.is_some()
+                        || run.given != crate::run_trace::Given::default() =>
+                {
+                    problems.push(format!(
+                        "{name} says inputs, values given its data or a cycle, which a lane's \
+                         run does not"
+                    ))
+                }
                 Some(run) => {
                     if let Some(parted) = parting(scenario, run) {
                         problems.push(format!("{name} is not the run of {stem}: {parted}"));
@@ -286,6 +293,7 @@ mod tests {
             said: scenario.said.clone(),
             handles: Vec::new(),
             inputs: Vec::new(),
+            given: crate::run_trace::Given::default(),
             cycle: None,
         }
     }
@@ -340,6 +348,33 @@ mod tests {
         assert_eq!(
             parting(&scenario, &short).as_deref(),
             Some("the model took 2 steps, and the lane c11 took 1")
+        );
+    }
+
+    /// docs/adr/0115, D15: the values the environment gave the data are a
+    /// scenario's to say, and a lane's run that says them is refused as one
+    /// that says inputs. Turns red if a lane's run that says values given
+    /// its data passes.
+    #[test]
+    fn a_lanes_run_says_no_values_given_its_data() {
+        let scenario = scenario();
+        let mut given = lane(&scenario, "rust");
+        given
+            .given
+            .deployed
+            .insert("limit".to_string(), serde_json::Value::from(4));
+        let files: BTreeMap<String, String> = [
+            ("R1.scenario.json".to_string(), scenario.to_json()),
+            ("R1.rust.json".to_string(), given.to_json()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            judge_files(Path::new("scenarios"), &files, &["rust"]),
+            [
+                "R1.rust.json says inputs, values given its data or a cycle, which a lane's run \
+              does not"
+            ]
         );
     }
 
