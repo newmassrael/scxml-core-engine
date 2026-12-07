@@ -410,6 +410,11 @@ pub fn check(
         if var.is_input() {
             continue;
         }
+        // Nor has an open value (docs/adr/0206, D1): its opener gives it, and
+        // its type and range were held to its rules where it was parsed.
+        if var.from_open {
+            continue;
+        }
         // A variable's initial value is computed while the machine is being
         // built, before any turn opens, so it reads neither an input nor the
         // turn's instant (docs/adr/0172, D2 and D3).
@@ -2454,8 +2459,13 @@ impl<'a> Judge<'a> {
     /// machine is built with no error to raise (§scxml-4.9: there is no block
     /// to end yet), so a value that could fail to fit is refused where it is
     /// written, not carried over from another variable at run time.
+    ///
+    /// A variable whose bound is an open value starts at a literal the least
+    /// that value admits holds (docs/adr/0206, D5 item 6): no guard runs before
+    /// a variable starts, and an open must not fail on the document's own
+    /// literal.
     fn string_start(&self, var: &Variable) -> Result<(), Located<ForgeError>> {
-        let Some(capacity) = var.capacity() else {
+        let Some(capacity) = var.proved_capacity() else {
             return Ok(());
         };
         let Some(value_type) = var.value_type.as_ref() else {
@@ -2473,6 +2483,19 @@ impl<'a> Judge<'a> {
             // A byte string starts the same way, at a literal that fits.
             Some(crate::forge::model::SceType::Bytes) => StringHolder::BYTES_VARIABLE,
             _ => return Ok(()),
+        };
+        let declarer = var
+            .open_bound()
+            .map(|open| format!("the sce:range-min of `{}`", open.name));
+        let holder = match &declarer {
+            Some(declarer) => StringHolder {
+                holder: holder.holder,
+                bound: "least",
+                declarer,
+                unit: holder.unit,
+                printable_ascii: holder.printable_ascii,
+            },
+            None => holder,
         };
         self.string_literal_fits(
             format!("<data id=\"{}\" expr=\"{}\">", var.id, var.expr),
@@ -2644,6 +2667,16 @@ impl<'a> Judge<'a> {
         };
         match list_fits(&returned_ty, list, &StatechartNames) {
             Ok(()) => {}
+            Err(misfit) if misfit.why == crate::forge::value_type::MisfitReason::OpenUnproved => {
+                let written = action.expr.trim();
+                return Err(self.open_bound_unproved(
+                    format!("<assign location=\"{}\">", list.id),
+                    "expr",
+                    written,
+                    misfit.sentence(written),
+                    action.spellings.get("expr"),
+                ));
+            }
             Err(misfit) if misfit.why == crate::forge::value_type::MisfitReason::Bound => {
                 return Err(place(format!(
                     "`{}` may return at most {} of {}, and `{}` holds at most {} (its \
@@ -2829,7 +2862,17 @@ impl<'a> Judge<'a> {
                 elem: Box::new(elem),
                 max: crate::forge::value_type::Bound::of(max),
             };
-            if list_fits(&returned, target, &StatechartNames).is_err() {
+            if let Err(misfit) = list_fits(&returned, target, &StatechartNames) {
+                if misfit.why == crate::forge::value_type::MisfitReason::OpenUnproved {
+                    let written = action.expr.trim();
+                    return Err(self.open_bound_unproved(
+                        format!("<assign location=\"{}\">", target.id),
+                        "expr",
+                        written,
+                        misfit.sentence(written),
+                        action.spellings.get("expr"),
+                    ));
+                }
                 return Err(place(format!(
                     "`{}` may return at most {max}, and `{}` holds at most {} (its \
                      sce:capacity)",
@@ -2843,6 +2886,24 @@ impl<'a> Judge<'a> {
         // returned may hold, so a bound it could pass is refused here
         // (docs/adr/0108, D5).
         if let Some(StaticSlot::Map(returned)) = &value.ret {
+            // docs/adr/0206, D5 item 1: a variable whose bound is an open value
+            // holds on every open only as many as the least that value admits.
+            if let Some(open) = target.open_bound() {
+                if let Some(max) = returned.bound().filter(|max| *max > open.least) {
+                    let written = action.expr.trim();
+                    return Err(self.open_bound_unproved(
+                        format!("<assign location=\"{}\">", target.id),
+                        "expr",
+                        written,
+                        format!(
+                            "`{}` may return a map of {max} entries, and `{}` holds at most \
+                             `@{}`, which an open may give as few as {}",
+                            callee.alias, target.id, open.name, open.least
+                        ),
+                        action.spellings.get("expr"),
+                    ));
+                }
+            }
             let holds = target.capacity().unwrap_or(0);
             if let Some(max) = returned.bound().filter(|max| *max > holds) {
                 return Err(place(format!(
@@ -3205,8 +3266,19 @@ impl<'a> Judge<'a> {
             );
         };
         Some(
-            list_fits(&held.ty, map, &StatechartNames)
-                .map_err(|misfit| whole(format!(": {}", misfit.sentence(written)))),
+            list_fits(&held.ty, map, &StatechartNames).map_err(|misfit| {
+                if misfit.why == crate::forge::value_type::MisfitReason::OpenUnproved {
+                    self.open_bound_unproved(
+                        format!("<assign location=\"{location}\">"),
+                        "expr",
+                        written,
+                        misfit.sentence(written),
+                        action.spellings.get("expr"),
+                    )
+                } else {
+                    whole(format!(": {}", misfit.sentence(written)))
+                }
+            }),
         )
     }
 
@@ -3296,6 +3368,35 @@ impl<'a> Judge<'a> {
                                 argument,
                             ));
                         };
+                        // docs/adr/0206, D5 item 5: the algorithm's writes into the
+                        // map were proved at the bounds of its own instance, which a
+                        // bound inside the map that is an open value is none of; the
+                        // map's own count, at which its puts answer `full`, is lent
+                        // as any map's is.
+                        if let Some((variable, ty)) = self.scope.map_variable(name) {
+                            let own = usize::from(variable.open_bound().is_some());
+                            let inner = ty.open_values_named().get(own).map(|n| n.to_string());
+                            if let Some(inner) = inner {
+                                let spelling = action.spellings.get("expr");
+                                return Err(Located::new(
+                                    crate::forge::error::ValidationError::OpenBoundMisplaced {
+                                        element: format!("<sce:call expr=\"{written}\">"),
+                                        attr: "expr".to_string(),
+                                        value: name.to_string(),
+                                        rule: format!(
+                                            "`{name}` holds values bounded by the open value \
+                                             `@{inner}`, and `{alias}` writes the map in place \
+                                             at the bounds its own instance proves, which an \
+                                             open value is none of (docs/adr/0206, D5)"
+                                        ),
+                                    }
+                                    .into(),
+                                    self.diag_label,
+                                    spelling.map(|s| s.row()),
+                                    spelling.map(|s| s.col()),
+                                ));
+                            }
+                        }
                         self.scope.map_argument(map, name).map_err(|why| {
                             refused(
                                 "expr",
@@ -4815,7 +4916,9 @@ impl<'a> Judge<'a> {
     /// names a value the deployment supplies or a place inside one, which the
     /// machine reads and never writes; and docs/adr/0172, D1: where it names an
     /// input or a place inside one, which the machine reads as the turn opened
-    /// it and never writes either; and where it names a place under `_x`, the
+    /// it and never writes either; and docs/adr/0206, D1: where it names an open
+    /// value, which the machine reads as its opener gave it and never writes;
+    /// and where it names a place under `_x`, the
     /// platform's, which no statement writes. `None` for a location rooted at any
     /// other name.
     fn deployment_value_written(
@@ -4842,12 +4945,18 @@ impl<'a> Judge<'a> {
                 location,
             ));
         }
-        let value =
-            self.scope.variables.iter().find(|v| {
-                (v.from_deployment || v.is_input()) && !root.is_empty() && v.id == root
-            })?;
+        let value = self.scope.variables.iter().find(|v| {
+            (v.from_deployment || v.from_open || v.is_input()) && !root.is_empty() && v.id == root
+        })?;
         let refusal = if value.from_deployment {
             crate::forge::error::ValidationError::DeploymentValueAssigned {
+                element: element.to_string(),
+                attr: attr.to_string(),
+                location: location.to_string(),
+                value: value.id.clone(),
+            }
+        } else if value.from_open {
+            crate::forge::error::ValidationError::OpenValueAssigned {
                 element: element.to_string(),
                 attr: attr.to_string(),
                 location: location.to_string(),
@@ -5639,6 +5748,32 @@ impl<'a> Judge<'a> {
             };
         }
         ty.describe()
+    }
+
+    /// docs/adr/0206, D5 item 1: the refusal of a whole list, map or set,
+    /// `written` in the attribute `attr` of `element`, into a place whose bound
+    /// is an open value the build does not prove it fits on every open; `rule`
+    /// says why, and the refusal is placed on `spelling`.
+    fn open_bound_unproved(
+        &self,
+        element: String,
+        attr: &str,
+        written: &str,
+        rule: String,
+        spelling: Option<&crate::attribute_spelling::AttributeSpelling>,
+    ) -> Located<ForgeError> {
+        Located::new(
+            crate::forge::error::ValidationError::OpenBoundUnproved {
+                element,
+                attr: attr.to_string(),
+                value: written.to_string(),
+                rule,
+            }
+            .into(),
+            self.diag_label,
+            spelling.map(|s| s.row()),
+            spelling.map(|s| s.col()),
+        )
     }
 
     /// A refusal under the rule `rule`, placed at `line`/`col`: the one shape
@@ -8079,6 +8214,15 @@ impl<'a> Judge<'a> {
         };
         list_fits(&held.ty, list, &names).map_err(|misfit| {
             let written = action.expr.trim();
+            if misfit.why == crate::forge::value_type::MisfitReason::OpenUnproved {
+                return self.open_bound_unproved(
+                    format!("<assign location=\"{}\">", list.id),
+                    "expr",
+                    written,
+                    misfit.sentence(written),
+                    spelling,
+                );
+            }
             self.rule_at(
                 format!("<assign location=\"{}\" expr=\"{written}\">", list.id),
                 &format!(
@@ -8556,6 +8700,28 @@ impl<'a> Judge<'a> {
                 col,
                 state,
                 &input.id,
+            ));
+        }
+        // docs/adr/0206, D1: nor has a parent storage to lend a child that
+        // declares an open value: the host opens such a machine.
+        if let Some(value) = children
+            .iter()
+            .flat_map(|variables| variables.iter())
+            .find(|variable| variable.from_open)
+        {
+            return Err(self.rule_at(
+                format!("<invoke id=\"{}\">", base.invoke_id),
+                &format!(
+                    "the child declares `{}`, a value whoever opens the machine gives, and a \
+                     child session is started by its parent, which opens it with no such value \
+                     and no storage to lend it: hand the value as a <param> to a variable of \
+                     the child's own, or open the machine from the host (docs/adr/0206, D1)",
+                    value.id
+                ),
+                line,
+                col,
+                state,
+                &value.id,
             ));
         }
         if let Some(value) = children

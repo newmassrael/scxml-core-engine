@@ -967,23 +967,178 @@ fn input_range(
     Option<crate::model::InputRange>,
     crate::forge::error::Located<crate::forge::error::ForgeError>,
 > {
+    declared_range(data, value_type, "an input").map_err(|refusal| {
+        crate::forge::parser::located(
+            data,
+            source_name,
+            crate::forge::error::ValidationError::InputRange {
+                input: id.to_string(),
+                attr: format!("sce:{}", refusal.attr),
+                written: refusal.written,
+                rule: refusal.rule,
+            },
+        )
+    })
+}
+
+/// docs/adr/0206, D1: the range the open value `data` declares, read as an
+/// input's is ([`declared_range`]), each end left out at its type's own, which
+/// [`enforce_static_datamodel`] has held to `uint8`, `uint16` or `uint32`. Its
+/// most is the build maximum of every bound naming it, and its least the value
+/// at which the build proves what such a bound's place holds. A range that is no
+/// range of the value is a rule of its declaration, `scxml/static-datamodel-rule`,
+/// placed on the bound as written.
+fn open_value_range(
+    data: &roxmltree::Node,
+    value_type: Option<&crate::forge::model::AlgorithmValueType>,
+    datamodel: Datamodel,
+    source_name: &str,
+) -> Result<crate::model::InputRange, crate::forge::error::Located<crate::forge::error::ForgeError>>
+{
+    let whole = || {
+        value_type
+            .and_then(|ty| ty.scalar())
+            .and_then(crate::forge::model::SceType::int_value_range)
+            .map(|(min, max)| crate::model::InputRange { min, max })
+    };
+    match declared_range(data, value_type, "an open value") {
+        Ok(range) => Ok(range.or_else(whole).unwrap_or(crate::model::InputRange {
+            min: 0,
+            max: i128::from(u32::MAX),
+        })),
+        Err(refusal) => Err(crate::forge::parser::located(
+            data,
+            source_name,
+            ScxmlSemanticError::StaticDatamodelRule {
+                construct: format!("sce:{}=\"{}\"", refusal.attr, refusal.written),
+                datamodel: datamodel.as_str().to_string(),
+                rule: refusal.rule,
+                state: owning_state(data),
+                observed: Some(refusal.written),
+            },
+        )),
+    }
+}
+
+/// docs/adr/0206, D1: each open value among `variables`, as `(id, least, most)`
+/// of its range: what a bound naming it is bound to ([`bind_open_bounds`]).
+fn open_values<'v>(variables: impl IntoIterator<Item = &'v Variable>) -> Vec<(String, u32, u32)> {
+    variables
+        .into_iter()
+        .filter(|variable| variable.from_open)
+        .filter_map(|variable| {
+            let range = variable.open_range?;
+            Some((
+                variable.id.clone(),
+                u32::try_from(range.min).ok()?,
+                u32::try_from(range.max).ok()?,
+            ))
+        })
+        .collect()
+}
+
+/// docs/adr/0206, D2: `variable`'s type with each open bound (`[@room]`) given
+/// the least and the most of the open value it names among `opens`
+/// ([`open_values`]), the place every judgement of the type reads it at. A
+/// value the machine is handed (a value the deployment supplies, an input, an
+/// open value itself) is read at a bound the build fixes, so an open bound in
+/// its type stands where none does; and one naming no open value of the
+/// document names nothing. Each is `validation/open-bound-misplaced`, placed on
+/// the type as written in `data`.
+fn bind_open_bounds(
+    data: &roxmltree::Node,
+    variable: &mut Variable,
+    opens: &[(String, u32, u32)],
+    source_name: &str,
+) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
+    let Some(ty) = variable.value_type.take() else {
+        return Ok(());
+    };
+    let first = ty.open_values_named().first().map(|name| name.to_string());
+    let Some(first) = first else {
+        variable.value_type = Some(ty);
+        return Ok(());
+    };
+    let refused = |rule: String| {
+        crate::forge::parser::located(
+            data,
+            source_name,
+            crate::forge::error::ValidationError::OpenBoundMisplaced {
+                element: format!("<data id=\"{}\">", variable.id),
+                attr: "sce:type".to_string(),
+                value: crate::sce_attr::read(data, "type")
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                rule,
+            },
+        )
+    };
+    let handed = if variable.from_deployment {
+        Some("a value the deployment supplies")
+    } else if variable.is_input() {
+        Some("an input")
+    } else if variable.from_open {
+        Some("an open value")
+    } else {
+        None
+    };
+    if let Some(handed) = handed {
+        return Err(refused(format!(
+            "`{}` is {handed}, which the machine is handed at a bound the build fixes, \
+             since its reader's largest encoding is fixed at build: `[@{first}]` bounds a \
+             variable of the machine's own (docs/adr/0206, D2)",
+            variable.id
+        )));
+    }
+    let bound = ty.bind_open_values(&|name| {
+        opens
+            .iter()
+            .find(|(id, _, _)| id == name)
+            .map(|(_, least, most)| (*least, *most))
+    });
+    match bound {
+        Ok(ty) => {
+            variable.value_type = Some(ty);
+            Ok(())
+        }
+        Err(name) => Err(refused(format!(
+            "`@{name}` names no open value of the document: an open bound names the id of a \
+             <data sce:from=\"open\"> of the document's own <datamodel> (docs/adr/0206, D2)"
+        ))),
+    }
+}
+
+/// Why a range a `<data>` declares is no range of it ([`declared_range`]):
+/// `attr` is the attribute refused, without its prefix, `written` its value as
+/// written and `rule` what it breaks.
+struct RangeRefusal {
+    attr: &'static str,
+    written: String,
+    rule: String,
+}
+
+/// The range `data` declares with `sce:range-min` and `sce:range-max`, an end
+/// left out at its type's own; `None` where neither is written. A bound is an
+/// integer of the type, the most value is at least the least, and only a value
+/// of a fixed-width integer has a range. `what` names the value in a refusal's
+/// rule (`an input`, `an open value`): one reading for each declaration that
+/// takes a range (docs/adr/0172, D1a; docs/adr/0206, D1).
+fn declared_range(
+    data: &roxmltree::Node,
+    value_type: Option<&crate::forge::model::AlgorithmValueType>,
+    what: &str,
+) -> Result<Option<crate::model::InputRange>, RangeRefusal> {
     let written = |attr: &'static str| crate::sce_attr::read(data, attr).map(|text| (attr, text));
     let min = written("range-min");
     let max = written("range-max");
     let Some((first_attr, first_text)) = min.or(max) else {
         return Ok(None);
     };
-    let refused = |attr: &str, text: &str, rule: String| {
-        crate::forge::parser::located(
-            data,
-            source_name,
-            crate::forge::error::ValidationError::InputRange {
-                input: id.to_string(),
-                attr: format!("sce:{attr}"),
-                written: text.to_string(),
-                rule,
-            },
-        )
+    let refused = |attr: &'static str, text: &str, rule: String| RangeRefusal {
+        attr,
+        written: text.to_string(),
+        rule,
     };
     let held = value_type.and_then(|ty| ty.scalar());
     let Some((ty, (least, most))) =
@@ -994,8 +1149,8 @@ fn input_range(
             first_attr,
             first_text,
             format!(
-                "a range bounds an input of a fixed-width integer, and sce:type \
-                 '{declared}' is none"
+                "a range bounds {what} of a fixed-width integer, and sce:type '{declared}' is \
+                 none"
             ),
         ));
     };
@@ -1007,7 +1162,7 @@ fn input_range(
                     attr,
                     text,
                     format!(
-                        "a bound of an input's range is an integer in {least}..={most} ({})",
+                        "a bound of {what}'s range is an integer in {least}..={most} ({})",
                         ty.as_attr()
                     ),
                 )
@@ -1280,21 +1435,25 @@ fn enforce_static_datamodel(
             // of the entries the session said or took in. It takes its initial
             // value as any variable does; what writes it after is judged with
             // the transitions (`crate::forge::journal`).
-            let (from_deployment, from_journal) =
+            let (from_deployment, from_journal, from_open) =
                 match attribute_as_written_ns(&node, Some(SCE_NAMESPACE), "from") {
-                    None => (false, false),
+                    None => (false, false, false),
                     Some(written) if written.trim() == crate::model::DEPLOYMENT_SOURCE => {
-                        (true, false)
+                        (true, false, false)
                     }
                     Some(written) if written.trim() == crate::model::JOURNAL_SOURCE => {
-                        (false, true)
+                        (false, true, false)
+                    }
+                    Some(written) if written.trim() == crate::model::OPEN_SOURCE => {
+                        (false, false, true)
                     }
                     Some(written) => {
                         return Err(refused(
                             format!("sce:from=\"{written}\""),
                             "sce:from names where a variable's value comes from: `deployment`, \
-                             the value the machine's deployment supplies, or `journal`, a fold \
-                             of the facts of the session's journal",
+                             the value the machine's deployment supplies, `journal`, a fold of \
+                             the facts of the session's journal, or `open`, a value whoever \
+                             opens the machine gives once",
                             &node,
                             Some(written.to_string()),
                         ))
@@ -1358,6 +1517,89 @@ fn enforce_static_datamodel(
                          and no in-line content",
                         &node,
                         Some(name.to_string()),
+                    ));
+                }
+            }
+            // docs/adr/0206, D1: an open value, given once by whoever opens the
+            // machine and held for its life. The document gives it no value, so
+            // it takes no expr, no `<sce:set>` and no in-line content; it is
+            // neither published nor sampled at a turn, so it takes no
+            // sce:direction; a machine is opened once, so it is declared in the
+            // document's own datamodel and not a state's; and a bound it sets
+            // is a 32-bit count, so it is an unsigned integer of at most 32
+            // bits. Its range is read with the variable (`open_value_range`).
+            if from_open {
+                const OPENED: &str = "an open value is given once by whoever opens the machine \
+                                      and held for its life: it takes no expr, no \
+                                      sce:direction, no <sce:set> and no in-line content, is \
+                                      declared in the document's own <datamodel>, and is a \
+                                      uint8, a uint16 or a uint32 (docs/adr/0206, D1)";
+                if test_component {
+                    return Err(refused(
+                        format!("<data id=\"{id}\" sce:from=\"open\">"),
+                        "a test component is started by the test system, which gives it the \
+                         suite's module parameters and opens it with no values of its own: \
+                         declare the value a module parameter",
+                        &node,
+                        Some(name.to_string()),
+                    ));
+                }
+                if let Some(written) = attribute_as_written(&node, "expr") {
+                    return Err(refused(
+                        format!("expr=\"{written}\""),
+                        OPENED,
+                        &node,
+                        (!written.is_empty()).then(|| written.to_string()),
+                    ));
+                }
+                if let Some(written) =
+                    attribute_as_written_ns(&node, Some(SCE_NAMESPACE), "direction")
+                {
+                    return Err(refused(
+                        format!("sce:direction=\"{written}\""),
+                        OPENED,
+                        &node,
+                        (!written.is_empty()).then(|| written.to_string()),
+                    ));
+                }
+                let builds = node.children().any(|n| {
+                    n.is_element()
+                        && n.tag_name().namespace() == Some(SCE_NAMESPACE)
+                        && n.tag_name().name() == "set"
+                });
+                if builds || !character_data(&node).trim().is_empty() {
+                    return Err(refused(
+                        format!("<data id=\"{id}\" sce:from=\"open\"> with content"),
+                        OPENED,
+                        &node,
+                        Some(name.to_string()),
+                    ));
+                }
+                let top_level = node
+                    .parent()
+                    .is_some_and(|datamodel| datamodel.parent() == Some(*root));
+                if !top_level {
+                    return Err(refused(
+                        format!("<data id=\"{id}\" sce:from=\"open\">"),
+                        OPENED,
+                        &node,
+                        Some(name.to_string()),
+                    ));
+                }
+                let written = crate::sce_attr::read(&node, "type").unwrap_or("").trim();
+                if !matches!(
+                    crate::forge::model::SceType::from_attr(written),
+                    Some(
+                        crate::forge::model::SceType::Uint8
+                            | crate::forge::model::SceType::Uint16
+                            | crate::forge::model::SceType::Uint32
+                    )
+                ) {
+                    return Err(refused(
+                        format!("sce:type=\"{written}\""),
+                        OPENED,
+                        &node,
+                        Some(written.to_string()),
                     ));
                 }
             }
@@ -1442,9 +1684,10 @@ fn enforce_static_datamodel(
             }
             // The type as the one type grammar reads it (docs/adr/0086). A text
             // that is no type is the variable's reader's to refuse, by name; the
-            // rules below are of the shapes it can be.
+            // rules below are of the shapes it can be. A bound may name an open
+            // value here (docs/adr/0206, D2), which the reader binds or refuses.
             let read = crate::sce_attr::read(&node, "type")
-                .map(crate::forge::value_type::WrittenType::read);
+                .map(crate::forge::value_type::WrittenType::read_admitting_open);
             // A type whose key is no key holds a map or a set (docs/adr/0108,
             // D1): its shape is a map's, and its refusal the reader's, which
             // names the key.
@@ -1687,9 +1930,11 @@ fn enforce_static_datamodel(
                     .is_some_and(|flag| matches!(flag.trim(), "true" | "1"));
             // A value the deployment supplies is the other: its value is the
             // deployment's (docs/adr/0109, D12).
-            // An input's is its host's (docs/adr/0172, D1).
+            // An input's is its host's (docs/adr/0172, D1), and an open value's
+            // its opener's (docs/adr/0206, D1).
             if !module_parameter
                 && !from_deployment
+                && !from_open
                 && !input
                 && node.attribute("expr").is_none_or(|e| e.trim().is_empty())
             {
@@ -4510,12 +4755,20 @@ impl SCXMLParser {
         model: &mut SCXMLModel,
         source_name: &str,
     ) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
+        let mut read = Vec::new();
         for datamodel in scxml_children(root, "datamodel") {
             for data in scxml_children(&datamodel, "data") {
                 if let Some(variable) = Self::read_data(&data, model, source_name)? {
-                    model.variables.push(variable);
+                    read.push((data, variable));
                 }
             }
+        }
+        // docs/adr/0206, D2: a bound names an open value of this datamodel,
+        // which may be declared after the variable whose type names it.
+        let opens = open_values(read.iter().map(|(_, variable)| variable));
+        for (data, mut variable) in read {
+            bind_open_bounds(&data, &mut variable, &opens, source_name)?;
+            model.variables.push(variable);
         }
         Ok(())
     }
@@ -4745,6 +4998,12 @@ impl SCXMLParser {
         let from_journal = model.datamodel == Datamodel::SceStatic
             && crate::sce_attr::read(data, "from")
                 .is_some_and(|text| text.trim() == crate::model::JOURNAL_SOURCE);
+        // docs/adr/0206, D1: given once by whoever opens the machine, which
+        // `enforce_static_datamodel` has held to its rules; its range is the
+        // build maximum and the least of every bound that names it.
+        let from_open = model.datamodel == Datamodel::SceStatic
+            && crate::sce_attr::read(data, "from")
+                .is_some_and(|text| text.trim() == crate::model::OPEN_SOURCE);
         // A value the deployment supplies is not built here: the deployment
         // gives it whole.
         let built_whole = !from_deployment
@@ -4813,6 +5072,17 @@ impl SCXMLParser {
         } else {
             None
         };
+        // docs/adr/0206, D1: the range an open value declares, read the same way.
+        let open_range = if from_open {
+            Some(open_value_range(
+                data,
+                value_type.as_ref(),
+                model.datamodel,
+                source_name,
+            )?)
+        } else {
+            None
+        };
         // §2.10 annotations, read by the reader every other annotatable
         // node uses. A variable's initial value is where a guessed
         // threshold lives, and a marker written there used to be dropped.
@@ -4841,6 +5111,8 @@ impl SCXMLParser {
             input_range,
             from_deployment,
             from_journal,
+            from_open,
+            open_range,
             host_handle: host_handle.map(|(_, kind)| kind.to_string()),
             link: link.map(|(_, alias)| alias.to_string()),
             // The analyzer names readers, once it knows which variables
@@ -5283,7 +5555,11 @@ impl SCXMLParser {
             // Parse state-level datamodel, read as the document's is.
             for dm_elem in scxml_children(&child, "datamodel") {
                 for data in scxml_children(&dm_elem, "data") {
-                    if let Some(variable) = Self::read_data(&data, model, source_name)? {
+                    if let Some(mut variable) = Self::read_data(&data, model, source_name)? {
+                        // docs/adr/0206, D2: the document's own datamodel,
+                        // read before any state's, declares every open value.
+                        let opens = open_values(&model.variables);
+                        bind_open_bounds(&data, &mut variable, &opens, source_name)?;
                         state.datamodel.push(variable);
                     }
                 }

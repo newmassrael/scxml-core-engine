@@ -2813,6 +2813,7 @@ fn bound_at(bound: &Bound, arguments: &[BoundArgument]) -> Bound {
         limit: None,
         min: bound.min,
         expr: None,
+        open: None,
     })
 }
 

@@ -1765,6 +1765,12 @@ pub const DEPLOYMENT_SOURCE: &str = "deployment";
 /// variable is a fold ([`Variable::from_journal`]).
 pub const JOURNAL_SOURCE: &str = "journal";
 
+/// The third source a `<data sce:from>` names under `datamodel="sce-static"`
+/// (docs/adr/0206, D1): whoever opens the machine, which gives the value once,
+/// before any variable is declared, for the machine's life
+/// ([`Variable::from_open`]).
+pub const OPEN_SOURCE: &str = "open";
+
 /// The range an input declares with `sce:range-min` and `sce:range-max`
 /// (docs/adr/0172, D1a), each end at the bound written or, where none is, at its
 /// type's own: the values its host can hand, which the analyses read the input
@@ -1861,6 +1867,24 @@ pub struct Variable {
     /// not part of the IR.
     #[serde(skip)]
     pub from_journal: bool,
+    /// `sce:from="open"` under `datamodel="sce-static"` (docs/adr/0206, D1):
+    /// an open value, given by whoever opens the machine and held unchanged
+    /// for its life; a bound of a variable's type may name it (`[@room]`,
+    /// D2). It is an unsigned integer of at most 32 bits, declared in the
+    /// document's own datamodel, takes no value of the document's, and no
+    /// statement writes it. `false` for every other variable. Not part of the
+    /// IR: no lane renders a machine that declares one yet
+    /// ([`crate::forge::codegen_matrix::OPEN_VALUE_BACKENDS`]).
+    #[serde(skip)]
+    pub from_open: bool,
+    /// The range an open value declares with `sce:range-min` and
+    /// `sce:range-max` (docs/adr/0206, D1), each end at the bound written or at
+    /// its type's own: its most is the build maximum every open bound naming
+    /// it is sized at, and its least the value at which the build proves what
+    /// a place of that bound holds. `None` for every other variable. Not part
+    /// of the IR, as [`Self::from_open`] is not.
+    #[serde(skip)]
+    pub open_range: Option<InputRange>,
     /// `sce:type="handle:<kind>"` under `datamodel="sce-static"`
     /// (docs/adr/0111, D3): the kind of host handle whose index the variable
     /// holds. Its [`Self::value_type`] is the record
@@ -1984,6 +2008,21 @@ impl Variable {
     /// (`[name=N]`, [`crate::limits`]), if it names one.
     pub fn limit(&self) -> Option<&str> {
         self.bound()?.limit.as_deref()
+    }
+
+    /// The open value the variable's outermost bound names (`[@room]`,
+    /// docs/adr/0206, D2), if it names one: its [`Self::capacity`] is then the
+    /// open value's build maximum, the most any open gives it.
+    pub fn open_bound(&self) -> Option<&crate::forge::value_type::OpenBound> {
+        self.bound()?.open.as_ref()
+    }
+
+    /// The most the build proves the variable holds on every machine
+    /// (docs/adr/0206, D5): its [`Self::capacity`], or, where its bound is an
+    /// open value, the least that open value admits, which an open may give.
+    pub fn proved_capacity(&self) -> Option<u32> {
+        let bound = self.bound()?;
+        Some(bound.open.as_ref().map_or(bound.max, |open| open.least))
     }
 
     fn bound(&self) -> Option<&crate::forge::value_type::Bound> {

@@ -1407,6 +1407,13 @@ const INSTANT: &str = "the turn's instant, which a model chooses as each turn op
 const DEPLOYED: &str = "a value the deployment supplies (docs/adr/0109, D12), which a model \
      would choose when the session starts, a choice no translation writes yet";
 
+/// Why an open value (`sce:from="open"`, docs/adr/0206, D1) is refused: it
+/// holds a value of its range for the machine's life that no document writes,
+/// which a model reads as a constant over that range (D6), a reading no
+/// translation writes yet.
+const OPENED: &str = "a value whoever opens the machine gives (docs/adr/0206, D1), which a \
+     model would read as a constant over its range, a reading no translation writes yet";
+
 /// The name of the block that binds every `<data>` of a `sce-static`
 /// document when the session starts (`DocBindData`): no state's id, and no
 /// name a handler's or a transition's block is written by.
@@ -3617,6 +3624,8 @@ impl<'m> Writer<'m> {
                 Some(Construct::Data(INPUT))
             } else if variable.from_deployment {
                 Some(Construct::Data(DEPLOYED))
+            } else if variable.from_open {
+                Some(Construct::Data(OPENED))
             } else if model.views.iter().any(|view| view.id == variable.id) {
                 // docs/adr/0151, D9: the value of a view is the query of the
                 // tables it binds, which the translation of a view writes.

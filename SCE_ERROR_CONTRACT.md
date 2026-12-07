@@ -1160,6 +1160,9 @@ references against a real document and drift silently.
 | `validation/native-action-release` | `validation` | no |  |
 | `validation/native-action-signature-conflict` | `validation` | no |  |
 | `validation/numeric-parse` | `validation` | no |  |
+| `validation/open-bound-misplaced` | `validation` | no | ADR 0206 D2 |
+| `validation/open-bound-unproved` | `validation` | no | ADR 0206 D5 |
+| `validation/open-value-assigned` | `validation` | no | ADR 0206 D1 |
 | `validation/payload-record-schema` | `validation` | no | ADR 0109 D9 |
 | `validation/principal-record` | `validation` | no | ADR 0116 D3 |
 | `validation/print-location` | `validation` | no | ADR 0185 D6 |

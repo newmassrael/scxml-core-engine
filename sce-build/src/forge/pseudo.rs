@@ -3149,6 +3149,12 @@ fn statechart_gap(m: &crate::model::SCXMLModel) -> Option<&'static str> {
     if m.invokes.len() != owned {
         return Some("an <invoke> no state owns");
     }
+    // An open value (docs/adr/0206, D1) and the bounds that name it have no
+    // clause: a `capacity` line holds a number, and the value's range has no
+    // line at all, so the page would show a machine of fixed bounds.
+    if m.variables.iter().any(|v| v.from_open) {
+        return Some("an open value (sce:from=\"open\") and the bounds that name it");
+    }
     // The two shapes no line can carry back. A list is written as its
     // entries separated by spaces, so an entry with whitespace inside
     // it cannot be told from two entries; and `history <h> default <d>`

@@ -115,12 +115,29 @@ mod node_bound;
 /// the greatest a bound ranges over, 2^32 - 1: what a value of the type may
 /// hold at most in every instance. A place of such a type is admitted a value
 /// only where the two bounds' normal forms decide it ([`bound_order`]).
+///
+/// `open` is the open value the bound names (`[@room]`, docs/adr/0206, D2): a
+/// value a statechart's machine reads when it is opened and holds for its life.
+/// `max` is then the value's build maximum, the most any open gives it, once
+/// the statechart's open values are bound
+/// ([`WrittenType::bind_open_values`]), and 2^32 - 1 before; the most a value
+/// of the type holds on the open that made it is the open value itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub max: u32,
     pub limit: Option<String>,
     pub min: u32,
     pub expr: Option<BoundExpr>,
+    pub open: Option<OpenBound>,
+}
+
+/// The open value a bound names (docs/adr/0206, D2): `name` is the id of the
+/// statechart's `<data sce:from="open">`, and `least` the least value its range
+/// admits, at which the build proves what a place of the bound holds (D5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenBound {
+    pub name: String,
+    pub least: u32,
 }
 
 impl Bound {
@@ -131,6 +148,23 @@ impl Bound {
             limit: None,
             min: 0,
             expr: None,
+            open: None,
+        }
+    }
+
+    /// The bound the open value `name` sets (`[@name]`, docs/adr/0206, D2),
+    /// before the statechart's open values are bound: the greatest a bound
+    /// ranges over, at least 0.
+    pub fn open_value(name: &str) -> Self {
+        Self {
+            max: u32::MAX,
+            limit: None,
+            min: 0,
+            expr: None,
+            open: Some(OpenBound {
+                name: name.to_string(),
+                least: 0,
+            }),
         }
     }
 
@@ -148,6 +182,7 @@ impl Bound {
             limit: None,
             min: 0,
             expr: Some(expr),
+            open: None,
         }
     }
 
@@ -158,6 +193,7 @@ impl Bound {
             limit: Some(limit.to_string()),
             min: 0,
             expr: None,
+            open: None,
         }
     }
 
@@ -183,6 +219,7 @@ impl Bound {
         let mut cursor = Cursor {
             text: &bracket,
             pos: 0,
+            open: false,
         };
         match read_bracket(&mut cursor, 0, Counted::Bytes)? {
             Some(bound) if cursor.pos == bracket.len() => Ok(bound),
@@ -216,8 +253,11 @@ impl Bound {
     }
 
     /// The upper part of the bracket as the grammar spells it, the lower count
-    /// left out: `8`, `name=8`, `$N` or an expression's normal form.
+    /// left out: `8`, `name=8`, `$N`, an expression's normal form or `@room`.
     pub fn upper(&self) -> String {
+        if let Some(open) = &self.open {
+            return format!("@{}", open.name);
+        }
         match (&self.expr, &self.limit) {
             (Some(expr), _) => expr.to_string(),
             (None, Some(name)) => format!("{name}={}", self.max),
@@ -269,6 +309,7 @@ impl Bound {
                 limit: None,
                 min: self.min,
                 expr: None,
+                open: None,
             }),
             None => Err(Some(value)),
         }
@@ -294,7 +335,9 @@ impl fmt::Display for Bound {
 /// the document wrote it in (docs/adr/0086, section 13). A bound of bound
 /// parameters has no number before its instance, and crosses as the spelling
 /// of its normal form, `"$N"` (docs/adr/0166, D6) or `"(4 * $N + 2) / 3"`
-/// (docs/adr/0192, D1).
+/// (docs/adr/0192, D1). An open bound crosses as its build maximum, the most
+/// any open gives it (docs/adr/0206, D2): the open value is the document's, as
+/// a limit's name is.
 impl Serialize for Bound {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match &self.expr {
@@ -1221,6 +1264,35 @@ impl<B> TypeOf<B> {
         out
     }
 
+    /// The open value each open bound of the type names (`[@room]`,
+    /// docs/adr/0206, D2), outermost first, each as often as a bound names it.
+    pub fn open_values_named(&self) -> Vec<&str>
+    where
+        B: BoundSlot,
+    {
+        let mut out = Vec::new();
+        self.walk(&mut |ty| {
+            let stated = match ty {
+                Self::Text { max }
+                | Self::Bytes { max }
+                | Self::List { max, .. }
+                | Self::Map { max, .. }
+                | Self::Set { max, .. } => max.stated(),
+                Self::Scalar(_)
+                | Self::Optional { .. }
+                | Self::Record { .. }
+                | Self::Union { .. }
+                | Self::Decimal(_)
+                | Self::Param { .. }
+                | Self::Inductive { .. } => None,
+            };
+            if let Some(open) = stated.and_then(|bound| bound.open.as_ref()) {
+                out.push(open.name.as_str());
+            }
+        });
+        out
+    }
+
     /// Every type the type is made of, itself first, outermost to innermost;
     /// a map's key before its value.
     fn walk<'a>(&'a self, visit: &mut dyn FnMut(&'a Self)) {
@@ -1400,6 +1472,10 @@ pub enum TypeRefusal {
     },
     /// A bracket that is not a positive 32-bit integer or `name=N`.
     BadBound { place: String, written: String },
+    /// A bound naming an open value (`[@room]`, docs/adr/0206, D2) in a type
+    /// that is no statechart variable's: `place` is the part of the type,
+    /// `written` the bracket's text.
+    OpenBoundMisplaced { place: String, written: String },
     /// A bound expression whose `/` divides by what is no positive natural
     /// written in digits (docs/adr/0192, D1): `place` is the part of the
     /// type, `written` the right operand.
@@ -1538,6 +1614,12 @@ impl TypeRefusal {
                  fits 32 bits, or `name=N` with such a number; a list's may follow its lower \
                  count, a whole number of zero or more, as `M..N`"
             ),
+            Self::OpenBoundMisplaced { place, written } => format!(
+                "the bound `[{written}]` of `{place}` names an open value, which bounds a \
+                 statechart's own variable alone: an event's field, a codec's entry, an \
+                 algorithm's slot and every other interface states a bound the build fixes, \
+                 since its largest encoding is fixed at build (docs/adr/0206, D2)"
+            ),
             Self::BadDivisor { place, written } => format!(
                 "the bound of `{place}` divides by `{written}`: a bound expression divides by a \
                  positive whole number written in digits, never by a parameter or an \
@@ -1628,10 +1710,13 @@ impl TypeRefusal {
     }
 }
 
-/// A reader over the text of one type.
+/// A reader over the text of one type. `open` says whether a bound may name
+/// an open value (`[@room]`, docs/adr/0206, D2): only where a statechart's own
+/// variable is read.
 struct Cursor<'a> {
     text: &'a str,
     pos: usize,
+    open: bool,
 }
 
 impl<'a> Cursor<'a> {
@@ -1703,7 +1788,21 @@ impl WrittenType {
     /// Read the text of a type, every bound as written. The text is the
     /// attribute's decoded value (`list<int64>[16]`, not `list&lt;…`).
     pub fn read(text: &str) -> Result<Self, TypeRefusal> {
-        let mut cursor = Cursor { text, pos: 0 };
+        Self::read_in(text, false)
+    }
+
+    /// Read the type of a statechart's own variable, where a bound may name an
+    /// open value of the statechart (`bytes[@room]`, docs/adr/0206, D2), which
+    /// [`Self::read`] refuses everywhere else as
+    /// [`TypeRefusal::OpenBoundMisplaced`]. Each open bound reads at the
+    /// greatest a bound ranges over until [`Self::bind_open_values`] gives it
+    /// its open value's range.
+    pub fn read_admitting_open(text: &str) -> Result<Self, TypeRefusal> {
+        Self::read_in(text, true)
+    }
+
+    fn read_in(text: &str, open: bool) -> Result<Self, TypeRefusal> {
+        let mut cursor = Cursor { text, pos: 0, open };
         let ty = read_type(&mut cursor)?;
         cursor.skip_ws();
         if cursor.pos < text.len() {
@@ -1956,6 +2055,64 @@ impl WrittenType {
         }
     }
 
+    /// The same type with every open bound (`[@room]`, docs/adr/0206, D2)
+    /// given the least and the build maximum `bind` answers for its open
+    /// value, `(least, max)`: what the statechart's judge and every lane read.
+    /// `Err` is the name of the first open value, outermost first, `bind`
+    /// knows none of.
+    pub fn bind_open_values(
+        self,
+        bind: &dyn Fn(&str) -> Option<(u32, u32)>,
+    ) -> Result<Self, String> {
+        let bound = |max: Option<Bound>| max.map(|b| bind_open(b, bind)).transpose();
+        Ok(match self {
+            Self::Scalar(t) => Self::Scalar(t),
+            Self::Decimal(decimal) => Self::Decimal(decimal),
+            Self::Record { alias } => Self::Record { alias },
+            Self::Union { alias } => Self::Union { alias },
+            Self::Param { name } => Self::Param { name },
+            // A member's bounds are read where no open bound stands.
+            Self::Inductive {
+                sort,
+                alias,
+                nodes,
+                depth,
+            } => Self::Inductive {
+                sort,
+                alias,
+                nodes,
+                depth,
+            },
+            Self::Text { max } => Self::Text { max: bound(max)? },
+            Self::Bytes { max } => Self::Bytes { max: bound(max)? },
+            Self::Optional { elem } => Self::Optional {
+                elem: Box::new(elem.bind_open_values(bind)?),
+            },
+            Self::List { elem, max } => {
+                let max = bound(max)?;
+                Self::List {
+                    elem: Box::new(elem.bind_open_values(bind)?),
+                    max,
+                }
+            }
+            Self::Map { key, value, max } => {
+                let max = bound(max)?;
+                Self::Map {
+                    key: Box::new(key.bind_open_values(bind)?),
+                    value: Box::new(value.bind_open_values(bind)?),
+                    max,
+                }
+            }
+            Self::Set { key, max } => {
+                let max = bound(max)?;
+                Self::Set {
+                    key: Box::new(key.bind_open_values(bind)?),
+                    max,
+                }
+            }
+        })
+    }
+
     /// The same type with the number of every named bound replaced by the one
     /// `resolve` gives its name: what a build that moves a limit holds
     /// (`crate::limits::resolve`). A bound no name carries is kept.
@@ -2026,6 +2183,22 @@ impl WrittenType {
             }
         }
     }
+}
+
+/// `bound` with the least and the build maximum `bind` answers for the open
+/// value it names (docs/adr/0206, D2), or the open value's name where `bind`
+/// knows none. A bound that names no open value is kept.
+fn bind_open(bound: Bound, bind: &dyn Fn(&str) -> Option<(u32, u32)>) -> Result<Bound, String> {
+    let name = match &bound.open {
+        Some(open) => open.name.clone(),
+        None => return Ok(bound),
+    };
+    let (least, max) = bind(&name).ok_or_else(|| name.clone())?;
+    Ok(Bound {
+        max,
+        open: Some(OpenBound { name, least }),
+        ..bound
+    })
 }
 
 /// The scalar a leaf of a value type is read as, with the bound of a text or a
@@ -2672,8 +2845,24 @@ fn read_bracket(
     // expression of them, read into its normal form. A lower count stands
     // beside a number, a limit or one parameter alone.
     let expression = upper.contains(['$', '+', '*', '/', '(', ')']);
-    let bound = match upper.split_once('=') {
-        _ if expression => {
+    // docs/adr/0206, D2: a bound written as the open value it is, `[@room]`,
+    // read only where a statechart's own variable is read; anywhere else it
+    // names a value no interface's largest encoding can be fixed at.
+    let open = upper.trim().strip_prefix('@');
+    let bound = match (open, upper.split_once('=')) {
+        (Some(name), _) => {
+            if !cursor.open {
+                return Err(TypeRefusal::OpenBoundMisplaced {
+                    place: place.clone(),
+                    written: inside.to_string(),
+                });
+            }
+            if !is_parameter_name(name) {
+                return Err(refused());
+            }
+            Bound::open_value(name)
+        }
+        (None, _) if expression => {
             let expr = BoundExpr::read(upper).map_err(|why| match why {
                 ExprRefusal::Malformed => refused(),
                 ExprRefusal::Divisor { written } => TypeRefusal::BadDivisor {
@@ -2688,7 +2877,7 @@ fn read_bracket(
             }
             Bound::expression(expr)
         }
-        Some((name, value)) => {
+        (None, Some((name, value))) => {
             let name = name.trim();
             let starts_well = name
                 .chars()
@@ -2700,7 +2889,7 @@ fn read_bracket(
             let max = number(value).ok_or_else(refused)?;
             Bound::named(name, max)
         }
-        None => Bound::of(number(upper).ok_or_else(refused)?),
+        (None, None) => Bound::of(number(upper).ok_or_else(refused)?),
     };
     let Some(least) = least else {
         return Ok(Some(bound));
@@ -6472,6 +6661,10 @@ pub enum MisfitReason {
     /// Two maps or two sets walked in two orders (docs/adr/0207, D1): a map is
     /// taken whole only into a place of its own order.
     Order,
+    /// The place's bound is an open value (docs/adr/0206, D2), and the value's
+    /// is neither that open value nor at most the least the open value's range
+    /// admits, so the build does not prove the value fits on every open (D5).
+    OpenUnproved,
 }
 
 impl Misfit {
@@ -6508,6 +6701,11 @@ impl Misfit {
             MisfitReason::Order => format!(
                 "'{place}' is a {}, walked in another order than the {} expected there, and a \
                  map is taken whole only into a place of its own order (docs/adr/0207, D1)",
+                self.from, self.to
+            ),
+            MisfitReason::OpenUnproved => format!(
+                "'{place}' is a {}, which the build does not prove holds at most the least the \
+                 open value of the {} expected there admits",
                 self.from, self.to
             ),
         }
@@ -6805,6 +7003,7 @@ fn at_most(a: &Bound, b: &Bound) -> bool {
 fn bound_misfit(a: &Bound, b: &Bound) -> MisfitReason {
     match bound_order(a, b, &|_| 1) {
         BoundOrder::NotComparable => MisfitReason::NotComparable,
+        BoundOrder::OpenUnproved => MisfitReason::OpenUnproved,
         BoundOrder::Fits | BoundOrder::Past => MisfitReason::Bound,
     }
 }
@@ -6820,6 +7019,9 @@ pub enum BoundOrder {
     Past,
     /// The normal forms decide neither: `bound-expr/not-comparable`.
     NotComparable,
+    /// The place's bound is an open value and the value's is not proved at
+    /// most the least it admits (docs/adr/0206, D5).
+    OpenUnproved,
 }
 
 /// Whether a value of at most `value` fits a place of at most `place`, each
@@ -6829,7 +7031,21 @@ pub enum BoundOrder {
 /// is a number at most the place's least value, its value with every parameter
 /// at its least, since a bound expression is non-decreasing in each parameter.
 /// Two numbers are compared as numbers. Nothing else is decided.
+///
+/// A place whose bound is an open value (docs/adr/0206, D5 item 1) holds a
+/// value of that same open value, and one whose most, a number or another open
+/// value's build maximum, is at most the least the place's open value admits;
+/// any other is not proved. A value whose bound is an open value stands in a
+/// place of a number as its build maximum does, which its `max` holds.
 pub fn bound_order(value: &Bound, place: &Bound, least: &dyn Fn(&str) -> u64) -> BoundOrder {
+    if let Some(open) = &place.open {
+        let same = value.open.as_ref().is_some_and(|own| own.name == open.name);
+        return if same || (value.expr.is_none() && value.max <= open.least) {
+            BoundOrder::Fits
+        } else {
+            BoundOrder::OpenUnproved
+        };
+    }
     match (&value.expr, &place.expr) {
         (None, None) if value.max <= place.max => BoundOrder::Fits,
         (None, None) => BoundOrder::Past,
@@ -11404,5 +11620,118 @@ mod tests {
         assert_eq!(bound("134217728 * $N").at(&given), Err(Some(4_294_967_296)));
         assert_eq!(bound("$N * 18446744073709551615").at(&given), Err(None));
         assert_eq!(bound("7").at(&given), Ok(Bound::of(7)));
+    }
+
+    /// docs/adr/0206, D2: a bound names an open value only where a
+    /// statechart's own variable is read; every other reader refuses it by
+    /// name, and a name that is no name is no bound.
+    #[test]
+    fn an_open_bound_is_read_only_where_a_statechart_variable_is() {
+        assert!(matches!(
+            WrittenType::read("bytes[@room]"),
+            Err(TypeRefusal::OpenBoundMisplaced { .. })
+        ));
+        assert!(matches!(
+            Bound::read("@room"),
+            Err(TypeRefusal::OpenBoundMisplaced { .. })
+        ));
+        let table = WrittenType::read_admitting_open("map<uint32, bytes[@room]>[@instances]")
+            .expect("a statechart variable's type names its open values");
+        assert_eq!(table.to_string(), "map<uint32, bytes[@room]>[@instances]");
+        assert_eq!(table.open_values_named(), vec!["instances", "room"]);
+        assert!(WrittenType::read_admitting_open("list<uint8>[8]")
+            .unwrap()
+            .open_values_named()
+            .is_empty());
+        assert!(matches!(
+            WrittenType::read_admitting_open("bytes[@9]"),
+            Err(TypeRefusal::BadBound { .. })
+        ));
+    }
+
+    /// docs/adr/0206, D2: binding gives each open bound its open value's
+    /// least and build maximum; a name the statechart declares no open value
+    /// of is answered by that name.
+    #[test]
+    fn binding_gives_an_open_bound_its_least_and_its_build_maximum() {
+        let ranges = |name: &str| match name {
+            "room" => Some((4, 64)),
+            "instances" => Some((0, 256)),
+            _ => None,
+        };
+        let table = WrittenType::read_admitting_open("map<uint32, bytes[@room]>[@instances]")
+            .unwrap()
+            .bind_open_values(&ranges)
+            .expect("both are declared");
+        let WrittenType::Map {
+            value,
+            max: Some(outer),
+            ..
+        } = &table
+        else {
+            panic!("a map: {table}");
+        };
+        assert_eq!(outer.max, 256);
+        assert_eq!(
+            outer.open,
+            Some(OpenBound {
+                name: "instances".to_string(),
+                least: 0
+            })
+        );
+        let WrittenType::Bytes { max: Some(room) } = value.as_ref() else {
+            panic!("bytes: {value}");
+        };
+        assert_eq!(
+            (room.max, room.open.as_ref().map(|o| o.least)),
+            (64, Some(4))
+        );
+        assert_eq!(table.to_string(), "map<uint32, bytes[@room]>[@instances]");
+        assert_eq!(
+            WrittenType::read_admitting_open("list<bytes[@cell]>[8]")
+                .unwrap()
+                .bind_open_values(&ranges),
+            Err("cell".to_string())
+        );
+    }
+
+    /// docs/adr/0206, D5 items 1 and 4: a place of open bound holds a value of
+    /// that open value or of a bound at most its least, and nothing else is
+    /// proved; a value of an open bound stands in a place of a number at its
+    /// build maximum.
+    #[test]
+    fn a_place_of_an_open_bound_is_proved_at_its_least() {
+        let open = |name: &str, least: u32, max: u32| Bound {
+            open: Some(OpenBound {
+                name: name.to_string(),
+                least,
+            }),
+            ..Bound::of(max)
+        };
+        let room = open("room", 4, 64);
+        let order = |value: &Bound, place: &Bound| bound_order(value, place, &|_| 1);
+        assert_eq!(order(&Bound::of(4), &room), BoundOrder::Fits);
+        assert_eq!(order(&Bound::of(5), &room), BoundOrder::OpenUnproved);
+        assert_eq!(order(&open("room", 4, 64), &room), BoundOrder::Fits);
+        assert_eq!(order(&open("cell", 0, 3), &room), BoundOrder::Fits);
+        assert_eq!(order(&open("cell", 0, 5), &room), BoundOrder::OpenUnproved);
+        assert_eq!(order(&room, &Bound::of(64)), BoundOrder::Fits);
+        assert_eq!(order(&room, &Bound::of(63)), BoundOrder::Past);
+        let list = |max: Bound| ValueType::List {
+            elem: Box::new(ValueType::Scalar(SceType::Uint8)),
+            max,
+        };
+        assert_eq!(
+            fits(&list(Bound::of(8)), &list(room.clone()), &Documents).map_err(|at| at.why),
+            Err(MisfitReason::OpenUnproved)
+        );
+        assert_eq!(
+            fits(&list(Bound::of(4)), &list(room.clone()), &Documents),
+            Ok(())
+        );
+        assert_eq!(
+            fits(&list(room.clone()), &list(Bound::of(8)), &Documents).map_err(|at| at.why),
+            Err(MisfitReason::Bound)
+        );
     }
 }

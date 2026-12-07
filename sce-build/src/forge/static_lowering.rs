@@ -11687,6 +11687,23 @@ pub fn lower(
     };
     refuse_event_origin(model, target)?;
     refuse_principal(model, target)?;
+    // docs/adr/0206, D7: a machine with an open value is opened by a
+    // constructor that takes the value and, with no heap, the storage the
+    // bounds that name it hold, which no target lowers yet: each refuses it by
+    // name before it reads a variable, the Interpreter's ecmascript among them.
+    if let Some(value) = crate::forge::open_value_lanes::first_in_statechart(model) {
+        return Err(GenerateError::unsupported_at(
+            format!(
+                "<data id=\"{}\" sce:from=\"open\">: {}",
+                value.id,
+                crate::forge::open_value_lanes::unserved(&format!(
+                    "the {} lowering",
+                    target.name()
+                ))
+            ),
+            value.source_location.clone(),
+        ));
+    }
     // docs/adr/0172, D3: read off the document as written, before the walk
     // rewrites any of it.
     let reads_instant = crate::forge::turn_sample::reads_instant(model);

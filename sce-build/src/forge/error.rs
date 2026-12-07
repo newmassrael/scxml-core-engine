@@ -2228,6 +2228,68 @@ pub enum ValidationError {
     )]
     InputUnread { input: String },
 
+    /// docs/adr/0206, D1: a statement that writes an open value
+    /// (`<data sce:from="open">`), or a place inside one, with every statement
+    /// [`Self::DeploymentValueAssigned`] names. Whoever opens the machine gives
+    /// the value once and the machine holds it for its life, so nothing of the
+    /// document writes it. `element` and `attr` name the statement and the
+    /// attribute that names the place, `location` the place as written (the
+    /// record's `actual`), `value` the open value it is in. No fix: whether the
+    /// machine keeps a variable of its own for what changes is the author's.
+    ///
+    /// Wire code: `validation/open-value-assigned`.
+    #[error(
+        "{element} {attr}=\"{location}\": writes '{value}', a value read when the machine is \
+         opened, which the machine reads and never writes (docs/adr/0206, D1): keep what \
+         changes in a variable of the machine's own"
+    )]
+    OpenValueAssigned {
+        element: String,
+        attr: String,
+        location: String,
+        value: String,
+    },
+
+    /// docs/adr/0206, D2 and D5 item 5: a bound naming an open value where
+    /// none stands (`[@room]` in an event's field, a codec's entry, an
+    /// algorithm's slot, a deployment value's type), one naming no open value
+    /// of the statechart, or a place of an open bound lent to an algorithm that
+    /// writes it. `value` is the type or the place as the document spells it,
+    /// the record's `actual`; `rule` says which. No fix: which bound the place
+    /// takes is the author's.
+    ///
+    /// Wire code: `validation/open-bound-misplaced`.
+    #[error("{element}: {attr} '{value}' names an open value where none stands: {rule}")]
+    OpenBoundMisplaced {
+        element: String,
+        attr: String,
+        value: String,
+        rule: String,
+    },
+
+    /// docs/adr/0206, D5 items 1 and 6: a whole list, map or set written into a
+    /// place of open bound, or an initial value of a text or byte string of
+    /// open bound, that the build does not prove fits on every open: its bound
+    /// is neither the place's open value nor at most the least that value's
+    /// range admits. `element` and `attr` name the statement and the
+    /// attribute, `value` what is written as the document spells it (the
+    /// record's `actual`) and `rule` the place, the value's bound and the
+    /// open value's least. No fix: raising the least and writing another value
+    /// are both the author's.
+    ///
+    /// Wire code: `validation/open-bound-unproved`.
+    #[error(
+        "{element} {attr}=\"{value}\": {rule}: the build proves a value fits an open bound \
+         where its bound is that open value or at most the least its sce:range-min admits \
+         (docs/adr/0206, D5)"
+    )]
+    OpenBoundUnproved {
+        element: String,
+        attr: String,
+        value: String,
+        rule: String,
+    },
+
     /// docs/adr/0114, D1: a statement that writes a value held to the
     /// journal's facts (`<data sce:from="journal">`), or a place inside one,
     /// where no fact is applied: in an `<onentry>`, an `<onexit>`, an initial
