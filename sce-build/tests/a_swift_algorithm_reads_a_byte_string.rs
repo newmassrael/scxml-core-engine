@@ -113,7 +113,9 @@ fn a_standard_algorithm_builds_its_bytes_a_byte_at_a_time() {
     }
 }
 
-/// A byte string appended whole extends the buffer by its bytes.
+/// A byte string appended whole extends the buffer by its bytes. The
+/// parameter's bound holds the append within the buffer, so the algorithm
+/// declares no may-fail (SCE_FORGE.md §4.12).
 #[test]
 fn a_byte_string_appended_whole_extends_the_buffer() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -124,7 +126,7 @@ fn a_byte_string_appended_whole_extends_the_buffer() {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="algorithm_bytes_copy" version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[16]"/>
     <sce:return type="bytes" returns-max-size="16"/>
   </sce:signature>
   <sce:body>

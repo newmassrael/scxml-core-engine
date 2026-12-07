@@ -897,7 +897,8 @@ fn forge_c11_algorithm_bytes_equal() {
 // `algorithm_cobs_encode` exercises the byte-buffer-build primitives on all
 // six backends — a bounded `<sce:var type="bytes" capacity>` output buffer,
 // `<sce:append>` of single bytes (the code byte + each data byte), and a
-// fallible `bytes` return. These goldens pin the emitted source per backend;
+// `bytes` return that declares may-fail, the output's length following the
+// input's. These goldens pin the emitted source per backend;
 // `forge_rust_algorithm_cobs_encode_runtime` runs the Rust emit against the
 // COBS vectors, which is what decides the encoder is correct.
 
@@ -947,7 +948,8 @@ fn forge_c11_algorithm_cobs_encode() {
 /// COBS encode fixture. Builds the generated `bytes`-returning algorithm in a
 /// standalone Cargo project — proving the `sce-portable-bytes` dependency and
 /// the signature that writes into the caller's `SceBytes<N>` and answers
-/// `Result<(), CapacityExceeded>` (docs/adr/0082) link — and
+/// `Result<(), AlgorithmError>`, as an algorithm that declares may-fail
+/// does (docs/adr/0082), link — and
 /// asserts the canonical COBS reference vectors at runtime. Byte goldens alone
 /// would not catch a miscompiled buffer-build body
 /// (`feedback_byte_goldens_not_compile`).
@@ -25897,7 +25899,7 @@ fn run_cobs_vectors_cpp(dir: &std::path::Path, test_id: &str) -> Result<(), Stri
          \x20   }};\n\
          \x20   for (std::size_t i = 0; i < cases.size(); ++i) {{\n\
          \x20       const auto got = SCE::Generated::AlgorithmCobsEncode::algorithm_cobs_encode(cases[i].in);\n\
-         \x20       if (got != cases[i].want) {{\n\
+         \x20       if (!got.ok() || got.value() != cases[i].want) {{\n\
          \x20           std::printf(\"vector %zu: COBS output mismatch\\n\", i);\n\
          \x20           return 1;\n\
          \x20       }}\n\
@@ -25935,8 +25937,9 @@ fn run_cobs_vectors_cpp(dir: &std::path::Path, test_id: &str) -> Result<(), Stri
 
 /// C11 COBS run gate. Also the only place the overflow path is observed: the
 /// last case feeds more than the 32-byte `returns-max-size` and asserts the
-/// result struct comes back with `ok == false`, which is the C11 half of
-/// §4.12's "overflow is fallible, never silent truncation".
+/// call answers `false` with `capacity-exceeded` in the caller's failure
+/// record, which is the C11 half of §4.12's "overflow is a declared failure,
+/// never silent truncation".
 fn run_cobs_vectors_c11(dir: &std::path::Path, test_id: &str) -> Result<(), String> {
     if !toolchain_present("gcc") {
         return require_all_or_warn(test_id, "gcc");
@@ -25981,7 +25984,8 @@ fn run_cobs_vectors_c11(dir: &std::path::Path, test_id: &str) -> Result<(), Stri
          \x20                 const uint8_t *want, size_t want_len) {{\n\
          \x20   sce_forge_bytes_view_t view = {{ .data = in, .len = in_len }};\n\
          \x20   algorithm_cobs_encode_bytes_t got;\n\
-         \x20   if (!algorithm_cobs_encode(view, &got)) {{ printf(\"vector %d: not written\\n\", idx); return false; }}\n\
+         \x20   sce_forge_algorithm_failure_t failure = {{ false, SCE_FORGE_ALGORITHM_OVERFLOW }};\n\
+         \x20   if (!algorithm_cobs_encode(view, &got, &failure)) {{ printf(\"vector %d: not written\\n\", idx); return false; }}\n\
          \x20   if (got.len != want_len || memcmp(got.bytes, want, want_len) != 0) {{\n\
          \x20       printf(\"vector %d: COBS output mismatch\\n\", idx);\n\
          \x20       return false;\n\
@@ -25998,7 +26002,9 @@ fn run_cobs_vectors_c11(dir: &std::path::Path, test_id: &str) -> Result<(), Stri
          \x20     for (size_t i = 0; i < sizeof(big); ++i) big[i] = (uint8_t)(i + 1);\n\
          \x20     sce_forge_bytes_view_t view = {{ .data = big, .len = sizeof(big) }};\n\
          \x20     algorithm_cobs_encode_bytes_t got;\n\
-         \x20     if (algorithm_cobs_encode(view, &got)) {{ printf(\"overflow: reported written\\n\"); return 1; }}\n\
+         \x20     sce_forge_algorithm_failure_t failure = {{ false, SCE_FORGE_ALGORITHM_OVERFLOW }};\n\
+         \x20     if (algorithm_cobs_encode(view, &got, &failure)) {{ printf(\"overflow: reported written\\n\"); return 1; }}\n\
+         \x20     if (!failure.failed || failure.error != SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED) {{ printf(\"overflow: not recorded as capacity-exceeded\\n\"); return 1; }}\n\
          \x20     if (got.len > 32u) {{ printf(\"overflow: wrote past the cap\\n\"); return 1; }} }}\n\
          \x20   return 0;\n\
          }}\n"
@@ -26080,8 +26086,8 @@ fn run_cobs_vectors_go(dir: &std::path::Path, test_id: &str) -> Result<(), Strin
          {cases}\n\
          \t}}\n\
          \tfor i, c := range cases {{\n\
-         \t\tif got := cobs.AlgorithmCobsEncode(c.in); !bytes.Equal(got, c.want) {{\n\
-         \t\t\tfmt.Printf(\"vector %d: COBS output mismatch (got %x want %x)\\n\", i, got, c.want)\n\
+         \t\tif got, err := cobs.AlgorithmCobsEncode(c.in); err != nil || !bytes.Equal(got, c.want) {{\n\
+         \t\t\tfmt.Printf(\"vector %d: COBS output mismatch (got %x want %x, err %v)\\n\", i, got, c.want, err)\n\
          \t\t\tos.Exit(1)\n\
          \t\t}}\n\
          \t}}\n\
@@ -26169,6 +26175,7 @@ fn run_cobs_vectors_kotlin(dir: &std::path::Path, test_id: &str) -> Result<(), S
     let driver = format!(
         "// Driver for {test_id}: the emitted COBS encoder against the §4.12\n\
          // reference vectors. Exits non-zero on the first mismatch.\n\
+         import com.sce.forge.runtime.AlgorithmResult\n\
          import com.sce.generated.algorithm_cobs_encode.algorithmCobsEncode\n\
          \n\
          fun main() {{\n\
@@ -26176,8 +26183,11 @@ fn run_cobs_vectors_kotlin(dir: &std::path::Path, test_id: &str) -> Result<(), S
          {cases}\n\
          \x20   )\n\
          \x20   for ((i, case) in cases.withIndex()) {{\n\
-         \x20       val got = algorithmCobsEncode(case.first)\n\
-         \x20       if (!got.contentEquals(case.second)) {{\n\
+         \x20       val got = when (val r = algorithmCobsEncode(case.first)) {{\n\
+         \x20           is AlgorithmResult.Ok -> r.value\n\
+         \x20           is AlgorithmResult.Failed -> null\n\
+         \x20       }}\n\
+         \x20       if (got == null || !got.contentEquals(case.second)) {{\n\
          \x20           println(\"vector $i: COBS output mismatch\")\n\
          \x20           kotlin.system.exitProcess(1)\n\
          \x20       }}\n\

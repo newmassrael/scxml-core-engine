@@ -6,7 +6,11 @@
   zero bytes fall, so it cannot be a fixed-shape codec. It is expressible
   with the byte-buffer-build primitives alone — a bounded output buffer
   (`<sce:var type="bytes" capacity="N">`), forward-only `<sce:append>`, and
-  a fallible `bytes` return — with no index writes and no scratch buffer.
+  a `bytes` return that declares may-fail — with no index writes and no
+  scratch buffer. The output's length follows the input's, which the caller
+  chooses, so no guard holds an append within the 32 bytes: the encoder
+  declares may-fail and answers capacity-exceeded for an input whose encoding
+  is longer (SCE_FORGE.md §4.12).
 
   Encoding (two forward scan pointers over the read-only input, single
   append-only output buffer):
@@ -30,7 +34,7 @@
   analysis cannot see, and the integer arithmetic contract (SCE_FORGE.md
   §3.4.1) refuses an operation it cannot prove safe unless the algorithm
   declares may-fail. Counted, every operation here is bounded by a
-  condition that guards it, so the encoder keeps an API that cannot fail.
+  condition that guards it, so no integer operation is among its failures.
   The positions are uint32 because `len(data)` is (the length contract,
   SCE_FORGE.md §3.4.1): held in a uint16 they wrapped past 65535 bytes of
   input, and the contract refuses a value stored where it does not fit.
@@ -47,7 +51,7 @@
        version="1.0">
   <sce:signature>
     <sce:param name="data" type="bytes"/>
-    <sce:return type="bytes[32]"/>
+    <sce:return type="bytes[32]" may-fail="true"/>
   </sce:signature>
   <sce:body>
     <sce:var name="n" type="uint32" init="len(data)"/>
