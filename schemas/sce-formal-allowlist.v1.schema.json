@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-allowlist.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE formal allowlist manifest (wire schema v1)",
+  "description": "What a downstream repository declares beside its documents for `sce-codegen formal allowlist --manifest` (docs/adr/0169, D13 and D14, and its amendment of 2026-12-07): the seams manifest whose implementations it holds, and the files it exempts, each with its reason. Every file Git tracks in the work tree that holds the manifest, and that is code, must be generated (a file of a tree of `tools/codegen/trees` whose bytes are what the pinned generator writes), the body of an implementation the seams manifest declares, or matched by an exemption; anything else is refused as `formal/allowlist`. An exemption with no reason, one that waives no file, and one the list at the base does not have are refused: the list only shrinks. Written by hand by the repository, never by SCE; read by sce-build/src/formal/allowlist.rs, which refuses a key it does not know. Paths are from the root of the work tree, components between `/`; in an exemption's `files`, `*` matches any run of characters within a component and `**` any number of components. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "v"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "seams": {
+      "description": "The seams manifest (`schemas/sce-formal-seams.v1.schema.json`) whose implementations the repository holds, from the work tree's root; absent where it holds none, and then no file is a seam's body.",
+      "type": "string",
+      "pattern": "^(?:[^/\\s\\\\.][^/\\s\\\\]*|\\.[^/\\s\\\\.][^/\\s\\\\]*|\\.\\.[^/\\s\\\\]+)(?:/(?:[^/\\s\\\\.][^/\\s\\\\]*|\\.[^/\\s\\\\.][^/\\s\\\\]*|\\.\\.[^/\\s\\\\]+))*$"
+    },
+    "exemptions": {
+      "description": "The files the checker does not judge as generated or as a seam's body and the repository holds anyway, each pattern with its reason.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "files",
+          "reason"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "description": "The files exempted, by a pattern from the work tree's root.",
+            "type": "string",
+            "pattern": "^(?:[^/\\s\\\\.][^/\\s\\\\]*|\\.[^/\\s\\\\.][^/\\s\\\\]*|\\.\\.[^/\\s\\\\]+)(?:/(?:[^/\\s\\\\.][^/\\s\\\\]*|\\.[^/\\s\\\\.][^/\\s\\\\]*|\\.\\.[^/\\s\\\\]+))*$"
+          },
+          "reason": {
+            "description": "Why the files are held though no checker reads them: a reason a reviewer can hold the exemption to. An empty one is refused.",
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      }
+    }
+  }
+}

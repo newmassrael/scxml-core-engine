@@ -3,7 +3,7 @@
 //
 //! The formal judges of ADR 0115, as one command of the code generator
 //! (docs/adr/0146): `sce-codegen formal models`, `theorems`, `proofs`,
-//! `traces`, `properties`, `paths`, `schedules`, `obligations`,
+//! `traces`, `properties`, `paths`, `schedules`, `obligations`, `allowlist`,
 //! `toolchain` and `install`, run by any
 //! repository on a manifest or the documents it is given, this one included.
 //!
@@ -96,10 +96,15 @@
 //! - [`obligations`]: the obligations the generator derives of a set of
 //!   documents, each by its name, its statement, its dischargers, its inputs
 //!   and its key: `sce-codegen formal obligations` (ADR 0169, D5).
+//! - [`allowlist`]: what a downstream repository may hold beside its
+//!   documents, generated, a seam's body or exempted with its reason, judged
+//!   at the revision of SCE it pins: `sce-codegen formal allowlist`
+//!   (ADR 0169, D13 and D14).
 //! - [`error`]: the `formal/*` diagnostics a judge leaves through
 //!   (`SCE_ERROR_CONTRACT.md` §6).
 
 mod algorithm_terms;
+pub mod allowlist;
 pub mod apalache;
 pub mod behaviour;
 pub mod cbmc;

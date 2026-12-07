@@ -72,6 +72,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-formal-paths.v1.schema.json",
     "schemas/sce-discharge-record.v1.schema.json",
     "schemas/sce-obligations.v1.schema.json",
+    "schemas/sce-formal-allowlist.v1.schema.json",
 ];
 
 const XSD_SURFACES: &[&str] = &["schemas/sce-forge.xsd", "schemas/sce-forge-ext.xsd"];
@@ -388,6 +389,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "a_manifest_validates_against_the_wire_schema",
         "sce-build/src/formal/obligations.rs",
     ),
+    (
+        "schemas/sce-formal-allowlist.v1.schema.json",
+        "an_allowlist_validates_against_the_wire_schema",
+        "sce-build/src/formal/allowlist.rs",
+    ),
 ];
 
 /// Negative-case coverage: `(surface, test fn, file declaring it)`.
@@ -572,6 +578,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-obligations.v1.schema.json",
         "the_obligations_schema_rejects_what_the_generator_does_not_write",
         "sce-build/src/formal/obligations.rs",
+    ),
+    (
+        "schemas/sce-formal-allowlist.v1.schema.json",
+        "the_allowlist_schema_rejects_what_the_judge_refuses",
+        "sce-build/src/formal/allowlist.rs",
     ),
 ];
 
@@ -815,6 +826,13 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          choose other paths is found by choosing them again and holding the \
          suite to the one kept.",
         "formal paths suite deliberately does",
+    ),
+    (
+        "schemas/sce-formal-allowlist.v1.schema.json",
+        "written by hand by the repository whose files it allows, never by a \
+         run of SCE, so there is no SCE run to stamp; the judge that reads it \
+         is named by the revision the repository pins.",
+        "formal allowlist manifest deliberately does",
     ),
 ];
 
