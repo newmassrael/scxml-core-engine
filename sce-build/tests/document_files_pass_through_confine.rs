@@ -88,7 +88,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/action/build_script.rs",
         Why::Repository,
-        &[("checkout_of", 1), ("watched_paths", 1)],
+        &[("checkout_of", 1)],
     ),
     (
         "src/action/generation.rs",
