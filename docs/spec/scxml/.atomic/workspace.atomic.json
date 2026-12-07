@@ -8968,11 +8968,6 @@
         },
         {
           "file": "backends/go/runtime/send.go",
-          "symbol": "ParseDelayToMs",
-          "kind": "references"
-        },
-        {
-          "file": "backends/go/runtime/send.go",
           "symbol": "ValidateTarget",
           "kind": "references"
         },
@@ -9338,6 +9333,16 @@
         {
           "file": "backends/rust/runtime/src/helpers/send.rs",
           "symbol": "delay_ticks_ms",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/go/runtime/send.go",
+          "symbol": "ParseDelayToUs",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/go/runtime/send.go",
+          "symbol": "delayTicksMs",
           "kind": "implements"
         }
       ],
@@ -22894,6 +22899,12 @@
       "target_kind": "section",
       "target_id": "scxml-6.2",
       "reason": "renamed parse_delay_to_us: a delay is read to its microsecond"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "renamed ParseDelayToUs: a delay is read to its microsecond"
     }
   ],
   "frames": {},

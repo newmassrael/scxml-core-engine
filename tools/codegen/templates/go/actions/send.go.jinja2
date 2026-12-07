@@ -48,12 +48,12 @@
 			Value: {{ action.native_message }},
 {% endif %}
 		}
-{% set host_delay_ms = action.delay_ms if (action.delay_ms is defined and action.delay_ms is not none and action.delay_ms > 0) else 0 %}
-{% if action.delayexpr or host_delay_ms > 0 %}
+{% set host_delay_us = action.delay_us if (action.delay_us is defined and action.delay_us is not none and action.delay_us > 0) else 0 %}
+{% if action.delayexpr or host_delay_us > 0 %}
 {% if (action.delayexpr and model.needs_script_engine) or action.native_delay %}
-		hostDelayMs := int64(sendDelayMs)
+		hostDelayUs := sendDelayUs
 {% else %}
-		hostDelayMs := int64({{ host_delay_ms }})
+		hostDelayUs := uint64({{ host_delay_us }})
 {% endif %}
 		// W3C SCXML 6.2.4: arm it. The engine performs the act when the
 		// deadline arrives and reports it there if nobody does, so the
@@ -61,7 +61,7 @@
 		// this site has returned long before the deadline. W3C SCXML 6.3: it
 		// lands in the delayed-send queue under SendID, so a <cancel> reaches
 		// it and the host never sees the act.
-		engine.ScheduleHostSend(hostRequest, time.Duration(hostDelayMs)*time.Millisecond, {{ send_id_go }})
+		engine.ScheduleHostSend(hostRequest, sce.DelayOfUs(hostDelayUs), {{ send_id_go }})
 {% else %}
 		_, hostServed := engine.PerformHostSend(hostRequest)
 {% if 'error.execution' in model.events %}
@@ -302,7 +302,7 @@
 	}
 {% endif %}
 {% if action.native_delay %}
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The delay is a string computed from the machine's fields now, and
 		// read as the CSS2 time it must be (ARCHITECTURE.md, "Durations"): an
@@ -315,31 +315,31 @@
 {% if action.native_delay_fails %}
 		if sceFailure.Failed() {
 			sendArgError, sendArgReason = "<send> delayexpr could not be evaluated", sceerrorreason.ErrorReasonExpressionFailed
-		} else if ms, ok := sce.ParseDelayToMs(sceDelay); ok {
+		} else if us, ok := sce.ParseDelayToUs(sceDelay); ok {
 {% else %}
-		if ms, ok := sce.ParseDelayToMs(sceDelay); ok {
+		if us, ok := sce.ParseDelayToUs(sceDelay); ok {
 {% endif %}
-			sendDelayMs = ms
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 {% elif action.delayexpr %}
-	sendDelayMs := uint64(0)
+	sendDelayUs := uint64(0)
 	if sendArgError == "" {
 		// The expression failing is the argument error, and so is a value that
 		// is not the CSS2 time the clause names (ARCHITECTURE.md, "Durations"):
 		// the message is not scheduled under some default wait.
 		if v, err := p.ScriptEngine.EvaluateExpression(p.SessionID, `{{ action.delayexpr | to_lua_expr }}`); err != nil {
 			sendArgError, sendArgReason = "<send> delayexpr could not be evaluated", sceerrorreason.ErrorReasonExpressionFailed
-		} else if ms, ok := sce.ParseDelayToMs(sce.ToWireString(v)); ok {
-			sendDelayMs = ms
+		} else if us, ok := sce.ParseDelayToUs(sce.ToWireString(v)); ok {
+			sendDelayUs = us
 		} else {
 			sendArgError, sendArgReason = "<send> delayexpr is not a CSS2 time", sceerrorreason.ErrorReasonSendDelayInvalid
 		}
 	}
-	_ = sendDelayMs
+	_ = sendDelayUs
 {% endif %}
 {% if has_namelist %}
 	// W3C SCXML 6.2 + B.2: a namelist names locations, and one that is not
@@ -688,9 +688,9 @@
    The build read a static delay once, by the grammar every engine shares
    (ARCHITECTURE.md, "Durations"). #}
 {% if (action.delayexpr and model.needs_script_engine) or action.native_delay %}
-{% set delay_go = 'time.Duration(sendDelayMs) * time.Millisecond' %}
+{% set delay_go = 'sce.DelayOfUs(sendDelayUs)' %}
 {% elif action.delay %}
-{% set delay_go = 'time.Duration(' ~ action.delay_ms ~ ') * time.Millisecond' %}
+{% set delay_go = 'sce.DelayOfUs(' ~ action.delay_us ~ ')' %}
 {% else %}
 {% set delay_go = none %}
 {% endif %}

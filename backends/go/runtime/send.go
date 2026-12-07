@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 )
 
 // §scxml-6.2: Send action helpers (target validation, routing classification,
@@ -212,32 +213,35 @@ func ValidateBasicHTTPSend(sendType, target, targetExpr string) error {
 	return nil
 }
 
-// MaxDelayMs is the largest delay any engine can hold, in milliseconds: the
+// MaxDelayUs is the largest delay any engine can hold, in microseconds: the
 // positive range of a signed 64-bit count, because Kotlin's Long is signed and
 // every engine answers the same text the same way.
-const MaxDelayMs uint64 = math.MaxInt64
+const MaxDelayUs uint64 = math.MaxInt64
 
-// ParseDelayToMs reads a <send> delay as the CSS2 time §scxml-6.2 names.
+// ParseDelayToUs reads a <send> delay as the CSS2 time §scxml-6.2 names, in
+// microseconds.
 //
 // The grammar is ARCHITECTURE.md's "Durations (Single Source of Truth)":
 // surrounding ASCII whitespace aside, a non-negative number (digits with an
 // optional fraction of at least one digit, or a leading "." and digits; no
 // sign, no exponent) followed directly by "ms" or "s", either case. The
-// milliseconds are computed in exact decimal and truncated, never through a
-// float. tests/durations/css2_time.json holds the cases every engine is
-// measured against.
+// microseconds are computed in exact decimal, never through a float: a delay is
+// held at the precision its text states, and a digit past the microsecond that
+// is not zero rounds it up to the next one, since a delayed event is delivered
+// no earlier than its delay. tests/durations/css2_time.json holds the cases
+// every engine is measured against.
 //
 // Returns (0, false) when the text is not a time — a bare number included —
 // so the caller raises the argument error rather than choosing a wait.
-func ParseDelayToMs(s string) (uint64, bool) {
+func ParseDelayToUs(s string) (uint64, bool) {
 	s = strings.Trim(s, " \t\n\r\f\v")
 	var number string
 	var scale uint64
 	switch {
 	case len(s) >= 2 && strings.EqualFold(s[len(s)-2:], "ms"):
-		number, scale = s[:len(s)-2], 1
+		number, scale = s[:len(s)-2], 1000
 	case len(s) >= 1 && strings.EqualFold(s[len(s)-1:], "s"):
-		number, scale = s[:len(s)-1], 1000
+		number, scale = s[:len(s)-1], 1000000
 	default:
 		return 0, false
 	}
@@ -258,28 +262,66 @@ func ParseDelayToMs(s string) (uint64, bool) {
 	if whole == "" && !hasPoint {
 		return 0, false
 	}
-	var ms uint64
+	var us uint64
 	for i := 0; i < len(whole); i++ {
 		digit := uint64(whole[i] - '0')
-		if ms > (MaxDelayMs-digit)/10 {
+		if us > (MaxDelayUs-digit)/10 {
 			return 0, false
 		}
-		ms = ms*10 + digit
+		us = us*10 + digit
 	}
-	if ms > MaxDelayMs/scale {
+	if us > MaxDelayUs/scale {
 		return 0, false
 	}
-	ms *= scale
-	// Only the fraction digits that name whole milliseconds count; the rest
-	// truncate.
+	us *= scale
+	// The fraction digits that name whole microseconds count; any other that
+	// is not zero leaves a part of one, which rounds the delay up.
 	place := scale / 10
-	for i := 0; i < len(fraction) && place > 0; i++ {
+	part := false
+	for i := 0; i < len(fraction); i++ {
+		if place == 0 {
+			part = part || fraction[i] != '0'
+			continue
+		}
 		add := uint64(fraction[i]-'0') * place
-		if ms > MaxDelayMs-add {
+		if us > MaxDelayUs-add {
 			return 0, false
 		}
-		ms += add
+		us += add
 		place /= 10
 	}
-	return ms, true
+	if part {
+		if us == MaxDelayUs {
+			return 0, false
+		}
+		us++
+	}
+	return us, true
+}
+
+// DelayOfUs is the wait of a delay of us microseconds (ParseDelayToUs): the
+// delay itself, or the longest time.Duration where it holds no more, which no
+// run outlives.
+func DelayOfUs(us uint64) time.Duration {
+	const most = uint64(math.MaxInt64 / int64(time.Microsecond))
+	if us > most {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(us) * time.Microsecond
+}
+
+// delayTicksMs is the whole milliseconds of the scheduler's clock a delay
+// waits: the delay rounded up to the next tick, never down, since §scxml-6.2
+// delivers a delayed event no earlier than its delay. The clock ticks in
+// milliseconds (SceClock), coarser than the microseconds a delay is read to,
+// so a delay of 0.3ms waits one tick rather than none.
+func delayTicksMs(delay time.Duration) int64 {
+	if delay <= 0 {
+		return 0
+	}
+	ticks := delay / time.Millisecond
+	if delay%time.Millisecond != 0 {
+		ticks++
+	}
+	return int64(ticks)
 }

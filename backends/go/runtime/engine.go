@@ -1267,6 +1267,17 @@ func (e *Engine[S, E]) DonedataAtFinal() string {
 // Scheduler passthrough
 // ================================================================
 
+// readyAtMs is the deadline of a send delayed by delay: this turn's instant
+// plus the delay's ticks, rounded up to the next whole tick (delayTicksMs), and
+// the latest instant the clock holds where the sum would pass it.
+func (e *Engine[S, E]) readyAtMs(delay time.Duration) int64 {
+	now, ticks := e.schedNowMs(), delayTicksMs(delay)
+	if ticks > math.MaxInt64-now {
+		return math.MaxInt64
+	}
+	return now + ticks
+}
+
 // ScheduleEvent schedules an event for delayed delivery. Returns the send ID.
 //
 // The deadline is this turn's instant plus the delay — see beginTurn for why
@@ -1275,7 +1286,7 @@ func (e *Engine[S, E]) DonedataAtFinal() string {
 // sender is the id of the sending session — this one for a `<send>` — whose
 // published location is the event's origin when it arrives (docs/adr/0090).
 func (e *Engine[S, E]) ScheduleEvent(event E, delay time.Duration, sendID, eventData, sender string) string {
-	readyAtMs := e.schedNowMs() + int64(delay/time.Millisecond)
+	readyAtMs := e.readyAtMs(delay)
 	return e.scheduler.ScheduleEventAt(event, readyAtMs, sendID, eventData, sender)
 }
 
@@ -1295,7 +1306,7 @@ func (e *Engine[S, E]) SendNamedExternal(name string, delay time.Duration, sendI
 	}
 	arrival := e.arrivalNameOf(event, name)
 	if delay > 0 {
-		readyAtMs := e.schedNowMs() + int64(delay/time.Millisecond)
+		readyAtMs := e.readyAtMs(delay)
 		e.scheduler.ScheduleEventNamedAt(event, readyAtMs, sendID, eventData, sender, arrival)
 		return
 	}
@@ -1448,7 +1459,7 @@ func (e *Engine[S, E]) SendToTarget(event E, hasEvent bool, eventName, target, o
 			// was sent under when the member is not called that.
 			arrival := e.arrivalNameOf(event, eventName)
 			if delayed {
-				readyAtMs := e.schedNowMs() + int64(delay/time.Millisecond)
+				readyAtMs := e.readyAtMs(delay)
 				e.scheduler.ScheduleEventNamedAt(event, readyAtMs, sendID, eventData, sender, arrival)
 			} else {
 				meta := NewEventWithMetadata(event)
@@ -1550,7 +1561,7 @@ func (e *Engine[S, E]) deliverRoutedNow(event E, route ScheduledRoute, eventData
 // (§scxml-6.3) reach it. event is this machine's own spelling of the event,
 // used for the internal queue; a child or a parent resolves route.EventName.
 func (e *Engine[S, E]) ScheduleRoutedEvent(event E, delay time.Duration, sendID, eventData, sender string, route ScheduledRoute) string {
-	readyAtMs := e.schedNowMs() + int64(delay/time.Millisecond)
+	readyAtMs := e.readyAtMs(delay)
 	return e.scheduler.ScheduleRoutedAt(event, readyAtMs, sendID, eventData, sender, route)
 }
 
@@ -1585,7 +1596,7 @@ func (e *Engine[S, E]) deliverRouted(act ReadyAct[E]) {
 // The act lands in the same queue as ScheduleEvent, so CancelEvent drops it
 // (§scxml-6.3) and TimeUntilNextScheduled counts it.
 func (e *Engine[S, E]) ScheduleHostSend(request HostSendRequest, delay time.Duration, sendID string) string {
-	readyAtMs := e.schedNowMs() + int64(delay/time.Millisecond)
+	readyAtMs := e.readyAtMs(delay)
 	return e.scheduler.ScheduleHostSendAt(request, readyAtMs, sendID)
 }
 

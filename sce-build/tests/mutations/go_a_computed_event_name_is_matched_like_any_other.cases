@@ -53,8 +53,8 @@ PY
 
 mutation_case "a delayed external send waits without the name it was sent under" <<'PY'
 edit("backends/go/runtime/engine.go",
-     "\t\treadyAtMs := e.schedNowMs() + int64(delay/time.Millisecond)\n\t\te.scheduler.ScheduleEventNamedAt(event, readyAtMs, sendID, eventData, sender, arrival)\n\t\treturn\n",
-     "\t\treadyAtMs := e.schedNowMs() + int64(delay/time.Millisecond)\n\t\te.scheduler.ScheduleEventNamedAt(event, readyAtMs, sendID, eventData, sender, \"\")\n\t\treturn\n")
+     "\t\treadyAtMs := e.readyAtMs(delay)\n\t\te.scheduler.ScheduleEventNamedAt(event, readyAtMs, sendID, eventData, sender, arrival)\n\t\treturn\n",
+     "\t\treadyAtMs := e.readyAtMs(delay)\n\t\te.scheduler.ScheduleEventNamedAt(event, readyAtMs, sendID, eventData, sender, \"\")\n\t\treturn\n")
 PY
 
 mutation_case "a delayed internal send waits without the name it was sent under" <<'PY'
