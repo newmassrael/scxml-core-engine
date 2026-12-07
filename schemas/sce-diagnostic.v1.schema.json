@@ -182,6 +182,7 @@
         "algorithm/append-type-mismatch",
         "algorithm/undeclared-integer-failure",
         "algorithm/require-without-may-fail",
+        "algorithm/codec-call-without-may-fail",
         "algorithm/inout-on-may-fail",
         "algorithm/statement-after-else",
         "codec/undeclared-encode-refusal",

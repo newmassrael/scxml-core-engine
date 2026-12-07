@@ -1395,6 +1395,10 @@ pub enum DiagnosticCode {
     // `may-fail`, which has no failure to hand its caller.
     #[serde(rename = "algorithm/require-without-may-fail")]
     AlgorithmRequireWithoutMayFail,
+    // A call of an imported codec that can fail, in an algorithm that does
+    // not declare `may-fail` (docs/adr/0205, D3).
+    #[serde(rename = "algorithm/codec-call-without-may-fail")]
+    AlgorithmCodecCallWithoutMayFail,
     // An `inout` map or set parameter on an algorithm that declares
     // `may-fail` (docs/adr/0108, D6), whose failure would leave the map half
     // written.
@@ -4855,6 +4859,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // Integer arithmetic contract (SCE_FORGE.md §3.4.1)
         AlgorithmUndeclaredIntegerFailure,
         AlgorithmRequireWithoutMayFail,
+        // A codec call only where a failure has a caller (docs/adr/0205, D3)
+        AlgorithmCodecCallWithoutMayFail,
         // An inout slot only where nothing can fail (docs/adr/0108, D6)
         AlgorithmInoutOnMayFail,
         // The shape of an algorithm's `<sce:if>` (SCE_FORGE.md §4.12)
@@ -6045,6 +6051,9 @@ impl DiagnosticCode {
             | AlgorithmConstIntegerFailure
             | AlgorithmRequireWithoutMayFail => Some("SCE Forge §3.4.1"),
 
+            // ── A call of a codec from an algorithm (docs/adr/0205, D3) ──
+            AlgorithmCodecCallWithoutMayFail => Some("ADR 0205 D3"),
+
             // ── An inout slot of an algorithm (docs/adr/0108, D6) ──
             AlgorithmInoutOnMayFail => Some("ADR 0108 D6"),
 
@@ -6954,6 +6963,7 @@ impl DiagnosticCode {
             | AlgorithmAppendTypeMismatch
             | AlgorithmUndeclaredIntegerFailure
             | AlgorithmRequireWithoutMayFail
+            | AlgorithmCodecCallWithoutMayFail
             | AlgorithmInoutOnMayFail
             | AlgorithmStatementAfterElse
             | CodecUndeclaredEncodeRefusal
@@ -7642,6 +7652,7 @@ impl DiagnosticCode {
             AlgorithmAppendTypeMismatch => "algorithm/append-type-mismatch",
             AlgorithmUndeclaredIntegerFailure => "algorithm/undeclared-integer-failure",
             AlgorithmRequireWithoutMayFail => "algorithm/require-without-may-fail",
+            AlgorithmCodecCallWithoutMayFail => "algorithm/codec-call-without-may-fail",
             AlgorithmInoutOnMayFail => "algorithm/inout-on-may-fail",
             AlgorithmStatementAfterElse => "algorithm/statement-after-else",
             CodecUndeclaredEncodeRefusal => "codec/undeclared-encode-refusal",
@@ -11385,6 +11396,21 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![algorithm.clone(), cond.clone()],
         },
+        ValidationError::AlgorithmCodecCallWithoutMayFail { algorithm, call } => {
+            DiagnosticPayload {
+                code: DiagnosticCode::AlgorithmCodecCallWithoutMayFail,
+                stage: Stage::Validation,
+                expected: None,
+                // The call as `<alias>.<method>`: what the author keeps or
+                // takes out.
+                actual: Some(call.clone()),
+                // Two repairs are right — declare `may-fail` so the failure
+                // reaches the caller, or take the call out — so the record
+                // names neither.
+                fix: None,
+                key_fragments: vec![algorithm.clone(), call.clone()],
+            }
+        }
         ValidationError::AlgorithmInoutOnMayFail {
             algorithm,
             param,
@@ -21235,6 +21261,16 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:fcf5d2957a0327ef","code":"algorithm/require-without-may-fail","stage":"validation","spec":"SCE Forge §3.4.1","message":"algorithm 'days_in_month': <sce:require cond=\"month >= 1\"> fails to the caller, and the algorithm does not declare <sce:return may-fail=\"true\"> — declare it, or drop the precondition","actual":"month >= 1"}"#,
             ),
+            // ── A call of a codec from an algorithm (docs/adr/0205, D3) ─
+            (
+                "forge/algorithm-codec-call-without-may-fail",
+                ValidationError::AlgorithmCodecCallWithoutMayFail {
+                    algorithm: "parse_hello".into(),
+                    call: "Frame.decode".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:f75ae87c047e8466","code":"algorithm/codec-call-without-may-fail","stage":"validation","spec":"ADR 0205 D3","message":"algorithm 'parse_hello': `Frame.decode` can fail, and the algorithm does not declare <sce:return may-fail=\"true\"> — declare it, or take the call out of the body","actual":"Frame.decode"}"#,
+            ),
             // ── An inout slot of an algorithm (docs/adr/0108, D6) ─
             (
                 "forge/algorithm-inout-on-may-fail",
@@ -25573,6 +25609,7 @@ mod tests {
             | ValidationLinkRowTypedTwice
             | AlgorithmUndeclaredIntegerFailure
             | AlgorithmRequireWithoutMayFail
+            | AlgorithmCodecCallWithoutMayFail
             | AlgorithmInoutOnMayFail
             | AlgorithmStatementAfterElse
             | CodecUndeclaredEncodeRefusal
@@ -26903,6 +26940,7 @@ mod tests {
                 | AlgorithmAppendTypeMismatch
                 | AlgorithmUndeclaredIntegerFailure
                 | AlgorithmRequireWithoutMayFail
+                | AlgorithmCodecCallWithoutMayFail
                 | AlgorithmInoutOnMayFail
                 | AlgorithmStatementAfterElse
                 | CodecUndeclaredEncodeRefusal
@@ -27406,9 +27444,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            685,
+            686,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 685 distinct variants to match the DiagnosticCode \
+             expected 686 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -28141,6 +28179,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | AlgorithmAppendTypeMismatch
             | AlgorithmUndeclaredIntegerFailure
             | AlgorithmRequireWithoutMayFail
+            | AlgorithmCodecCallWithoutMayFail
             | AlgorithmInoutOnMayFail
             | AlgorithmStatementAfterElse
             | CodecUndeclaredEncodeRefusal
