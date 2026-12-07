@@ -2073,6 +2073,27 @@ pub enum ValidationError {
         rule: String,
     },
 
+    /// docs/adr/0207, D2: a map or a set whose type names the order its keys
+    /// are walked in, `order:<alias>`, where the alias names no comparison of
+    /// its key: no algorithm the document imports goes by it, or the one that
+    /// does takes other than two keys of the key's type, answers other than
+    /// `bool`, declares `may-fail` or writes a slot in place. `value` is the
+    /// type as the document spells it, the record's `actual`; `rule` names the
+    /// map, the alias and what does not fit. No fix: which comparison the author
+    /// meant is theirs.
+    ///
+    /// Wire code: `validation/map-order-comparison`.
+    #[error(
+        "{element}: {attr} '{value}' has a map or a set whose order is no comparison of its \
+         key: {rule}"
+    )]
+    MapOrderComparison {
+        element: String,
+        attr: String,
+        value: String,
+        rule: String,
+    },
+
     /// docs/adr/0108, D7: a map or a set, spelled `place`, in a type that
     /// crosses the wire — an event schema's field, and so a payload and a
     /// lift's answer, a codec's entry, a union's or a text template's place,

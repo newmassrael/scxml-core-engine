@@ -7165,7 +7165,8 @@ and an `outcome` that names no variable of the statement's standard enum are
 statement under any other data model.
 
 **Iterating a map.** `<foreach array="faces" item="v" sce:key="k" index="i">`
-walks a map variable in the order its keys were first put: `item` is each
+walks a map variable in the order its keys were first put, or the order its
+type names (below): `item` is each
 value, `sce:key` (which may be left out) its key and `index`, which may be left
 out, its position from 0, a `uint32` (docs/adr/0108, D5). Over a set `item` is
 each key, and `sce:key` is refused, as it is over a list. The key is held to the
@@ -7179,6 +7180,29 @@ body that writes the map writes the machine's map and not the walk.
 `sce-build/tests/fixtures/map/map_faces.scxml` writes every read, statement
 and loop above, and
 `sce-build/tests/a_map_variable_is_judged_by_the_checker_and_generated_by_the_lanes_that_lower_it.rs`
+holds what is accepted and each refusal.
+
+**A map walked in the order of its keys** (docs/adr/0207). A map's or a set's
+type may name, after its value or its key, the order its keys are walked in:
+`map<K, T, order:KeyBefore>[N]`, `set<K, order:KeyBefore>[N]`, at any depth a
+map stands at. `KeyBefore` is the alias of an algorithm the document imports
+that takes exactly two keys of `K` (a text's or a byte string's parameter
+holding at least the key's bound, a record of the schema the key's record is),
+returns `bool`, `true` exactly when its first key is walked before its second,
+and declares no `may-fail` (D2); naming it is the document's use of the import.
+Any other order is `validation/map-order-comparison`, judged where the type is
+declared and naming the type, the alias and what does not fit. The comparison is
+a strict total order whose ties are the key's equality (D3), and the order is
+part of the type: a map is taken whole only into a place of its own order. Every
+read and statement of a map is the same; a `<foreach>` over it walks its
+entries in its order, and `index` is the position in that order (D4). **No
+lane runs an ordered map yet** (D8): `check` judges one, and the Interpreter's
+lowering and every backend's `generate` refuse it as
+`generate/unsupported-feature`, naming the type and that record, as do an
+algorithm's slot and a generic's type argument that hold one. The order is
+written `order:` and an alias and nothing else; any other text after a map's
+value or a set's key is refused where the type is read, as text of no type.
+`sce-build/tests/a_map_order_names_a_comparison_judged_where_the_type_is_declared.rs`
 holds what is accepted and each refusal.
 
 **A map of a map, a list or a record that holds a list** (docs/adr/0108, D12).
@@ -12701,7 +12725,7 @@ as the field counts, the header among them (`length-counts="frame"`).
   `validation/attribute-rule-violated`; an outbound row of another codec, or a
   headroom, is `generate/invalid-config`.
 
-## Appendix — `DiagnosticCode` index (681 codes)
+## Appendix — `DiagnosticCode` index (682 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12801,6 +12825,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/union-cases` | Validation |
 | `validation/union-tag-collision` | Validation |
 | `validation/map-key-type` | Validation |
+| `validation/map-order-comparison` | Validation |
 | `validation/map-in-wire-position` | Validation |
 | `validation/deployment-value-assigned` | Validation |
 | `validation/input-assigned` | Validation |

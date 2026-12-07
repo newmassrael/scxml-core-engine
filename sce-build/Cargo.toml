@@ -2303,6 +2303,14 @@ name = "a_map_variable_is_judged_by_the_checker_and_generated_by_the_lanes_that_
 path = "tests/a_map_variable_is_judged_by_the_checker_and_generated_by_the_lanes_that_lower_it.rs"
 required-features = ["cli"]
 
+# A map's or a set's type names the comparison its keys are walked in, judged where the type is
+# declared and refused by name by every lane and slot that walks none in it yet (docs/adr/0207). It
+# runs `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "a_map_order_names_a_comparison_judged_where_the_type_is_declared"
+path = "tests/a_map_order_names_a_comparison_judged_where_the_type_is_declared.rs"
+required-features = ["cli"]
+
 # A statechart's append that declares what it does when its list is full is judged by the
 # checker, lowered for the Interpreter, and refused by name on every generated lane until the
 # ring an evict-oldest append holds its list in lands on it (docs/adr/0157, D4). It runs

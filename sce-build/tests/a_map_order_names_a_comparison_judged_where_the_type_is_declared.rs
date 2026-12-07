@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The order a map's or a set's type names, `order:<alias>` (docs/adr/0207):
+//! the comparison of its key the document imports under that alias, judged by
+//! the `sce-static` checker where the type is declared
+//! (`validation/map-order-comparison`, D2), and the document's use of that
+//! import; refused by name in an algorithm's slot until the step for
+//! algorithms lands it, and by every lane until its own step does
+//! (`generate/unsupported-feature`, D8).
+//!
+//! Each refusal is the accepted statechart with its comparison changed, so the
+//! refusal is the comparison's and nothing else's.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use sce_build::forge::diagnostic::ToDiagnostics;
+use sce_build::forge::error::{ForgeError, Located};
+use sce_build::forge::event_schema_check::ComposedLowering;
+use sce_build::forge::parser::parse_forge;
+use sce_build::generator::Language;
+use sce_build::DocumentLabel;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// `ty` as an attribute spells it, `<` and `>` escaped.
+fn escaped(ty: &str) -> String {
+    ty.replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// An algorithm named `name` that imports the event schemas `imports` (an
+/// alias and a file beside it), takes one parameter of each type of
+/// `params`, named `a`, `b`, `c` in turn, returns `ret`, declaring
+/// `may-fail` where `may_fail` holds, and whose body is `body`.
+fn algorithm(
+    name: &str,
+    imports: &[(&str, &str)],
+    params: &[&str],
+    ret: &str,
+    may_fail: bool,
+    body: &str,
+) -> String {
+    let imports: String = imports
+        .iter()
+        .map(|(alias, src)| {
+            format!("\n  <sce:import kind=\"event-schema\" src=\"{src}\" as=\"{alias}\"/>")
+        })
+        .collect();
+    let params: String = params
+        .iter()
+        .zip(["a", "b", "c"])
+        .map(|(ty, name)| {
+            format!(
+                "\n    <sce:param name=\"{name}\" type=\"{}\"/>",
+                escaped(ty)
+            )
+        })
+        .collect();
+    let may_fail = if may_fail { r#" may-fail="true""# } else { "" };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="{name}" version="1.0">{imports}
+  <sce:signature>{params}
+    <sce:return type="{}"{may_fail}/>
+  </sce:signature>
+  <sce:body>
+    {body}
+  </sce:body>
+</scxml>
+"#,
+        escaped(ret)
+    )
+}
+
+/// The comparison of two `uint16` keys, the smaller first.
+fn protocol_before() -> String {
+    algorithm(
+        "protocol_before",
+        &[],
+        &["uint16", "uint16"],
+        "bool",
+        false,
+        r#"<sce:return expr="a &lt; b"/>"#,
+    )
+}
+
+/// An event schema named `name` of two `uint32` fields, `low` and `high`.
+fn peer(name: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="{name}" sce:event-name="{name}.sent">
+  <datamodel>
+    <data id="low" sce:type="uint32" sce:direction="in"/>
+    <data id="high" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#
+    )
+}
+
+/// A `sce-static` statechart that imports `imports` (a kind, a file beside it
+/// and an alias) and declares the variable `offered` of `ty`.
+fn statechart(imports: &[(&str, &str, &str)], ty: &str) -> String {
+    let imports: String = imports
+        .iter()
+        .map(|(kind, src, alias)| {
+            format!("\n  <sce:import kind=\"{kind}\" src=\"{src}\" as=\"{alias}\"/>")
+        })
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" initial="s" datamodel="sce-static" name="probe">{imports}
+  <datamodel>
+    <data id="offered" sce:type="{}"/>
+  </datamodel>
+  <state id="s"/>
+</scxml>
+"#,
+        escaped(ty)
+    )
+}
+
+/// The statechart that imports `protocol_before.scxml` as `ProtocolBefore` and
+/// declares `offered` of `ty`.
+fn ordered(ty: &str) -> String {
+    statechart(
+        &[("algorithm", "protocol_before.scxml", "ProtocolBefore")],
+        ty,
+    )
+}
+
+/// The ordered set the accepted statechart declares.
+const OFFERED: &str = "set<uint16, order:ProtocolBefore>[16]";
+
+/// `document` written as `probe.scxml` in a scratch directory beside each of
+/// `siblings` (a file name and its text); the directory is kept while the
+/// returned guard lives.
+fn written(document: &str, siblings: &[(&str, String)]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    for (name, text) in siblings {
+        std::fs::write(dir.path().join(name), text).expect("write a sibling");
+    }
+    let path = dir.path().join("probe.scxml");
+    std::fs::write(&path, document).expect("write the statechart");
+    (dir, path)
+}
+
+/// `sce-codegen --error-format=json <args> <path>`: whether it passed, and
+/// what it printed.
+fn run(args: &[&str], path: &Path) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .arg("--error-format=json")
+        .args(args)
+        .arg(path)
+        .output()
+        .expect("invoke sce-codegen");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout),
+    )
+}
+
+/// `check` of `document` beside `siblings`.
+fn check(document: &str, siblings: &[(&str, String)]) -> (bool, String) {
+    let (_dir, path) = written(document, siblings);
+    run(&["check"], &path)
+}
+
+/// docs/adr/0207, D1 and D2: an order that names an algorithm of two keys
+/// of the key's type answering `bool` is accepted, of a number, a text whose
+/// parameters hold the key's longest, and a record of the schema the key's
+/// is, and on a set held at a key of a map; and naming it is the document's
+/// use of its import, which a map in put order leaves unused.
+#[test]
+fn an_order_names_a_comparison_of_the_key_and_uses_its_import() {
+    let comparison = || vec![("protocol_before.scxml", protocol_before())];
+    for ty in [
+        OFFERED,
+        "map<uint16, bool, order:ProtocolBefore>[4]",
+        "map<uint8, set<uint16, order:ProtocolBefore>[2]>[4]",
+    ] {
+        let (ok, out) = check(&ordered(ty), &comparison());
+        assert!(ok, "{ty} is accepted:\n{out}");
+    }
+    // A text key, compared by parameters that hold its longest text. That the
+    // comparison orders the keys totally is its proof's to say (D3), not the
+    // checker's.
+    let text_before = algorithm(
+        "text_before",
+        &[],
+        &["string[8]", "string[8]"],
+        "bool",
+        false,
+        r#"<sce:return expr="true"/>"#,
+    );
+    let (ok, out) = check(
+        &statechart(
+            &[("algorithm", "text_before.scxml", "TextBefore")],
+            "set<string[8], order:TextBefore>[4]",
+        ),
+        &[("text_before.scxml", text_before)],
+    );
+    assert!(ok, "a text key is accepted:\n{out}");
+    // A record key, compared by an algorithm that imports the same schema.
+    let peer_before = algorithm(
+        "peer_before",
+        &[("Peer", "peer.scxml")],
+        &["record:Peer", "record:Peer"],
+        "bool",
+        false,
+        r#"<sce:return expr="a.low &lt; b.low"/>"#,
+    );
+    let (ok, out) = check(
+        &statechart(
+            &[
+                ("event-schema", "peer.scxml", "Peer"),
+                ("algorithm", "peer_before.scxml", "PeerBefore"),
+            ],
+            "set<record:Peer, order:PeerBefore>[4]",
+        ),
+        &[
+            ("peer.scxml", peer("peer")),
+            ("peer_before.scxml", peer_before),
+        ],
+    );
+    assert!(ok, "a record key is accepted:\n{out}");
+    // The order is the import's one use: in put order nothing calls it.
+    let (ok, out) = check(&ordered("set<uint16>[16]"), &comparison());
+    assert!(
+        !ok && out.contains("nothing calls `ProtocolBefore`"),
+        "an import no order names is unused:\n{out}"
+    );
+}
+
+/// docs/adr/0207, D2 and D7: each order that names no comparison of its key
+/// is refused where the type is declared, as `validation/map-order-comparison`,
+/// naming the type, the alias and what does not fit.
+#[test]
+fn an_order_that_names_no_comparison_of_its_key_is_refused_where_it_is_declared() {
+    let refused = |document: &str, siblings: &[(&str, String)], part: &str| {
+        let (ok, out) = check(document, siblings);
+        assert!(!ok, "expected a refusal holding `{part}`:\n{out}");
+        assert!(
+            out.contains("\"code\":\"validation/map-order-comparison\"")
+                && out.contains("is no comparison of its key")
+                && out.contains(part),
+            "expected validation/map-order-comparison holding `{part}`:\n{out}"
+        );
+    };
+    // No import goes by the alias.
+    refused(
+        &statechart(&[], OFFERED),
+        &[],
+        "no algorithm the document imports goes by that alias",
+    );
+    // An import of another kind.
+    let condition = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="condition" name="protocol_before" version="1.0">
+  <datamodel>
+    <data id="a" sce:type="uint16" sce:direction="in"/>
+    <data id="b" sce:type="uint16" sce:direction="in"/>
+    <data id="before" sce:type="bool" sce:direction="out" expr="a &lt; b"/>
+  </datamodel>
+</scxml>
+"#;
+    refused(
+        &statechart(
+            &[("condition", "protocol_before.scxml", "ProtocolBefore")],
+            OFFERED,
+        ),
+        &[("protocol_before.scxml", condition.to_string())],
+        "it is imported as a condition, not an algorithm",
+    );
+    // Each algorithm of another shape, by what does not fit.
+    let ret_true = r#"<sce:return expr="true"/>"#;
+    let shapes: [(&[&str], &str, bool, String, &str); 6] = [
+        (
+            &["uint16", "uint16"],
+            "bool",
+            true,
+            ret_true.to_string(),
+            "it declares may-fail",
+        ),
+        (
+            &["uint16", "uint16", "uint16"],
+            "bool",
+            false,
+            ret_true.to_string(),
+            "it takes 3 parameters, and a comparison takes two keys",
+        ),
+        (
+            &["uint16", "uint16"],
+            "uint8",
+            false,
+            r#"<sce:return expr="1"/>"#.to_string(),
+            "it answers no bool",
+        ),
+        (
+            &["uint32", "uint16"],
+            "bool",
+            false,
+            ret_true.to_string(),
+            "its parameter 1 takes no `uint16`",
+        ),
+        // A list a statechart lends: a slot of its value signature that is no key.
+        (
+            &["list<uint16>", "uint16"],
+            "bool",
+            false,
+            r#"<sce:var name="before" type="bool" init="false"/>
+    <sce:foreach item="x" in="a">
+      <sce:if cond="x &lt; b">
+        <sce:assign target="before" expr="true"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="before"/>"#
+                .to_string(),
+            "its parameter 1 takes no `uint16`",
+        ),
+        // A list returned without may-fail: no statechart calls it.
+        (
+            &["uint16", "uint16"],
+            "list<uint8>[4]",
+            false,
+            r#"<sce:var name="out" type="list&lt;uint8&gt;[4]"/>
+    <sce:return expr="out"/>"#
+                .to_string(),
+            "no statechart calls it",
+        ),
+    ];
+    for (params, ret, may_fail, body, part) in shapes {
+        let comparison = algorithm("protocol_before", &[], params, ret, may_fail, &body);
+        refused(
+            &ordered(OFFERED),
+            &[("protocol_before.scxml", comparison)],
+            part,
+        );
+    }
+    // A text key whose comparison's parameters hold fewer bytes than it.
+    let text_before = algorithm(
+        "text_before",
+        &[],
+        &["string[4]", "string[4]"],
+        "bool",
+        false,
+        ret_true,
+    );
+    refused(
+        &statechart(
+            &[("algorithm", "text_before.scxml", "TextBefore")],
+            "set<string[8], order:TextBefore>[4]",
+        ),
+        &[("text_before.scxml", text_before)],
+        "its parameter 1 holds at most 4 bytes",
+    );
+    // The order of a set held at a key of a map is judged too, by its type.
+    refused(
+        &statechart(&[], "map<uint8, set<uint16, order:ProtocolBefore>[2]>[4]"),
+        &[],
+        "the order of `set<uint16, order:ProtocolBefore>[2]`",
+    );
+}
+
+fn label() -> DocumentLabel<'static> {
+    DocumentLabel {
+        identifier: "probe",
+        diagnostic_label: "probe.scxml",
+    }
+}
+
+/// The wire code of the first record `refusal` reports.
+fn code_of(refusal: &Located<ForgeError>) -> String {
+    serde_json::to_value(refusal.error.to_diagnostics()[0].code)
+        .expect("a code serialises")
+        .as_str()
+        .expect("a code is a string")
+        .to_string()
+}
+
+/// docs/adr/0207, D6 and "Order of work", step 7: an ordered map in an
+/// algorithm's parameter or local is refused by name, naming the step that
+/// lands it, so no lowering walks it in the order each key was first put.
+#[test]
+fn an_ordered_map_in_an_algorithm_is_refused_by_name() {
+    for (param, body) in [
+        ("set<uint16, order:Before>", r#"<sce:return expr="true"/>"#),
+        (
+            "uint16",
+            r#"<sce:var name="held" type="map&lt;uint16, bool, order:Before&gt;[4]"/>
+    <sce:return expr="true"/>"#,
+        ),
+    ] {
+        let document = algorithm("probe", &[], &[param], "bool", false, body);
+        let refused = parse_forge(&document, label()).expect_err(param);
+        assert_eq!(code_of(&refused), "generate/unsupported-feature", "{param}");
+        let sentence = refused.to_string();
+        assert!(
+            sentence.contains("order:Before")
+                && sentence.contains("walked in the order of the comparison its type names")
+                && sentence.contains("(docs/adr/0207, Order of work, step 7)"),
+            "{param}: {sentence}"
+        );
+    }
+}
+
+/// docs/adr/0207, D8: the accepted statechart is refused by every lane that
+/// generates one, by name: a lane that holds a map refuses its order, naming
+/// this record, and one that holds none refuses the map (docs/adr/0108,
+/// D10); and the Interpreter's lowering refuses its order too.
+#[test]
+fn every_lane_refuses_an_ordered_map_by_name() {
+    let siblings = [("protocol_before.scxml", protocol_before())];
+    let (_dir, path) = written(&ordered(OFFERED), &siblings);
+    for &language in Language::ALL {
+        let lowering = ComposedLowering::of(language);
+        assert!(
+            !lowering.map_orders,
+            "{} walks a map in its order before its step",
+            lowering.name
+        );
+        let lane = language.canonical_name();
+        let out_dir = tempfile::tempdir().expect("an output directory");
+        let out_dir = out_dir.path().to_str().expect("a utf-8 path").to_string();
+        let mut args = vec!["generate", "-l", lane, "-o", out_dir.as_str()];
+        if language == Language::Go {
+            args.extend(["--go-module-prefix", "example.test/generated"]);
+        }
+        let (ok, out) = run(&args, &path);
+        assert!(!ok, "{lane} generates no ordered map yet:\n{out}");
+        assert!(
+            out.contains("\"code\":\"generate/unsupported-feature\"")
+                && out.contains("order:ProtocolBefore"),
+            "{lane}:\n{out}"
+        );
+        let record = if lowering.maps {
+            "(docs/adr/0207, D8)"
+        } else {
+            "(docs/adr/0108, D10)"
+        };
+        assert!(out.contains(record), "{lane} names {record}:\n{out}");
+    }
+    let refusal =
+        sce_build::forge::static_js::lower_file(path.to_str().expect("a utf-8 path"), Vec::new())
+            .expect_err("the Interpreter walks no map in its order yet");
+    assert_eq!(code_of(&refusal), "generate/unsupported-feature");
+    let sentence = refusal.to_string();
+    assert!(
+        sentence.contains("has no ecmascript lowering of one yet (docs/adr/0207, D8)"),
+        "{sentence}"
+    );
+}
