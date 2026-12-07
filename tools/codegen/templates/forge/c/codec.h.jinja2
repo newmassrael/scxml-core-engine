@@ -462,6 +462,85 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
 {% endif %}
 }
 
+{# docs/adr/0202: a codec whose frame is the body of one arm and nothing else
+   (`variant.dispatch`) is read as its dispatch as well: the body of the arm
+   the tag names is decoded and handed to the function of that arm a consumer
+   sets. An arm under a build feature is in the dispatch where its macro is
+   non-zero, and where it is 0 its tag is handed to `unbuilt`
+   (docs/adr/0072). #}
+{% if has_variant and variant.dispatch %}
+{% set cdispatch = namespace(gated=false) %}
+{% for arm in variant.arms %}{% if arm.c_feature_macro %}{% set cdispatch.gated = true %}{% endif %}{% endfor %}
+/* What {{ c_struct_snake }}_dispatch hands the arm a frame's tag names to
+ * (docs/adr/0202): one function per arm, handed the context the dispatch is
+ * given and the body its decode read whole, whose status is the dispatch's.
+ * Every arm's function is set.{% if variant.default_arm %} `other` is handed a tag no arm names and
+ * the body of the catch-all.{% endif %}{% if cdispatch.gated %} `unbuilt` is handed the first byte of a
+ * frame whose tag names an arm this build leaves out (docs/adr/0072), nothing
+ * of it read; where it is NULL such a frame is refused with
+ * SCE_FORGE_CODEC_VARIANT_ARM_NOT_BUILT, as the decode refuses it.{% endif %} */
+typedef struct {
+{% for arm in variant.arms %}
+{% if arm.c_feature_macro %}
+#if {{ arm.c_feature_macro }}
+{% endif %}
+    sce_forge_codec_status_t (*{{ arm.visit_method }})(void *ctx, const {{ arm.body_type }} *body);
+{% if arm.c_feature_macro %}
+#endif
+{% endif %}
+{% endfor %}
+{% if variant.default_arm %}
+    sce_forge_codec_status_t (*other)(void *ctx, {{ variant.tag_native_type }} tag, const {{ variant.default_arm.body_type }} *body);
+{% endif %}
+{% if cdispatch.gated %}
+    sce_forge_codec_status_t (*unbuilt)(void *ctx, uint8_t head);
+{% endif %}
+} {{ c_struct_snake }}_visitor_t;
+
+/* Read the frame at `cursor` as the arm its tag names and hand that arm's
+ * body to the arm's function of `visitor`, with `ctx` (docs/adr/0202): its
+ * status is the answer. `cursor` advances past the frame where the arm's
+ * body was decoded whole; a frame the arm's decode refuses answers the
+ * decode's status, no function is handed it, and `cursor` stays where the
+ * frame starts. The body lives in this call's frame: a function that keeps
+ * any of it copies it. */
+static inline sce_forge_codec_status_t {{ c_struct_snake }}_dispatch(sce_forge_cursor_t *cursor, const {{ c_struct_snake }}_visitor_t *visitor, void *ctx) {
+    {{ variant.peek_byte_decode_stmt }}
+    switch ({{ variant.tag_match_expr }}) {
+{% for arm in variant.arms %}
+{% if arm.c_feature_macro %}
+#if {{ arm.c_feature_macro }}
+{% endif %}
+        case {{ arm.value_literal }}: {
+            {{ arm.body_type }} _arm;
+            const sce_forge_codec_status_t _arm_st = {{ arm.body_decoder }}(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->{{ arm.visit_method }}(ctx, &_arm);
+        }
+{% if arm.c_feature_macro %}
+#else
+        case {{ arm.value_literal }}:
+            if (visitor->unbuilt == NULL) return SCE_FORGE_CODEC_VARIANT_ARM_NOT_BUILT;
+            return visitor->unbuilt(ctx, _peek);
+#endif
+{% endif %}
+{% endfor %}
+        default: {
+{% if variant.default_arm %}
+            {{ variant.default_arm.body_type }} _arm;
+            const sce_forge_codec_status_t _arm_st = {{ variant.default_arm.body_decoder }}(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->other(ctx, {{ variant.tag_store_expr }}, &_arm);
+{% else %}
+            /* codec/variant-arm-unreachable proves every tag names an arm, so
+             * no frame reaches here. */
+            return SCE_FORGE_CODEC_UNDECLARED_ENUM_VALUE;
+{% endif %}
+        }
+    }
+}
+
+{% endif %}
 {# docs/adr/0081 step 4: a codec printed from its plan names the table of a
    source, the value's table and the encode over any source before the value's
    encode, which is the encode over the value's table. #}

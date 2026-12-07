@@ -912,6 +912,9 @@ struct VariantParts {
     arms_enum: serde_json::Value,
     /// The fewest bytes of any arm: what the variant adds to the codec's own `frameLength`.
     fewest_bytes: String,
+    /// The visitor a frame is read into by its arm (docs/adr/0202), for a codec whose frame is the
+    /// body of one arm and nothing else; `None` for any other.
+    dispatch: Option<serde_json::Value>,
 }
 
 /// The type the catch-all arm of the codec `codec`'s variant holds its tag in (docs/adr/0065 §6
@@ -1064,6 +1067,34 @@ fn variant_context(
             "off": serde_json::Value::Null,
         }));
     }
+    // docs/adr/0202: a codec whose frame is the body of one arm and nothing else is read as its
+    // dispatch as well: the arm the tag names is decoded and handed to the visitor's method of it,
+    // under the labels the decode's cases have, and an arm a build leaves out hands the visitor the
+    // frame's first byte instead (docs/adr/0072).
+    let dispatch = super::arm_dispatch::reads_by_dispatch(m, imports).then(|| {
+        serde_json::json!({
+            "protocol": format!("{}Visitor", filters::to_pascal_case(m.name.clone())),
+            "tag": tag,
+            "local": local,
+            "gated": arms.iter().any(|(arm, ..)| arm.feature.is_some()),
+            "cases": arms
+                .iter()
+                .zip(&cases)
+                .map(|((arm, case, ty), decoded)| serde_json::json!({
+                    "label": decoded["label"],
+                    "case": case,
+                    "method": super::arm_dispatch::visit_method(&arm.body_alias, Language::Swift),
+                    "type": ty,
+                    "off": decoded["off"],
+                }))
+                .collect::<Vec<_>>(),
+            "other": default.as_ref().map(|ty| serde_json::json!({
+                "tag": admitted(&narrowed),
+                "tag_type": unknown_name,
+                "type": ty,
+            })),
+        })
+    });
     // What a value that has read no frame yet holds: the arm the document marks as its default,
     // which is never under a feature, else the first arm every build holds, else the catch-all, which
     // every build holds too. A variant whose every arm is under a feature and that has no catch-all
@@ -1151,6 +1182,7 @@ fn variant_context(
             })),
         }),
         fewest_bytes,
+        dispatch,
     })
 }
 
@@ -1817,6 +1849,9 @@ pub(super) fn render(
         fields.push(parts.field);
         embedded_lengths.push(parts.fewest_bytes);
         ctx.insert("variant_enum".into(), parts.arms_enum);
+        if let Some(dispatch) = parts.dispatch {
+            ctx.insert("dispatch".into(), dispatch);
+        }
     }
     ctx.insert("fields".into(), fields.into());
     // The statements that write a frame laid out by byte; a frame read field by field writes each

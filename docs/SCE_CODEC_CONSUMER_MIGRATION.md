@@ -5711,3 +5711,21 @@ generated Rust is as it was.
 - **Every other backend refuses such a codec by name** (`... names the build feature '<name>' ... has no <Language>
   lowering yet`). A consumer that also generates C, C++, Go, Kotlin, Python or Swift from the same document keeps a
   copy of the document without the attribute for those backends until each follows.
+
+## A peeked variant is read by its dispatch (ADR 0202)
+
+Landing: the commit that adds this section. Nothing a consumer compiles against is renamed or removed, and no byte
+any codec reads or writes changes: the decode of every codec is as it was.
+
+- **A codec that is one variant dispatching on a peeked byte, with no field of its own and no input, gains a
+  visitor and a dispatch on every backend**: `{Codec}Visitor` and `{Codec}View::dispatch` /
+  `dispatch_with` in Rust (views only), `dispatch` of the struct in C++, Kotlin, Python and Swift,
+  `Dispatch{Codec}` in Go, and `{codec}_visitor_t` with `{codec}_dispatch` in C11. A consumer that declares a
+  name of its own beside the generated module under one of these names renames it.
+- **A hand-written dispatch of such a codec goes**: peek the byte, read the arm's body, hand it to the code of that
+  arm. Implement the visitor instead, one method per arm (`visit_<arm>`, `Visit<Arm>`, `visit<Arm>`) and
+  `other` for the catch-all, and call the dispatch. In Rust, `dispatch_with` takes the chain hook (and the
+  admission set it carries) that `read_with` takes.
+- **A frame of an arm the build leaves out is handed to `unbuilt(head)`** where the codec has an arm under a build
+  feature (Rust, C, C++, Swift). It refuses with `VariantArmNotBuilt`, as the decode does; a consumer that skips
+  such a frame answers for it there.

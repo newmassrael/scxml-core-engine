@@ -23,6 +23,7 @@ use crate::forge::model::*;
 use crate::generator::{self, GeneratedOutput};
 use std::path::Path;
 
+mod arm_dispatch;
 mod c11_scenario_table;
 mod c11_source;
 mod c11_test_tables;
@@ -18557,6 +18558,12 @@ fn render_codec(
                 obj.insert("value_literal".into(), value_literal.into());
                 obj.insert("tag_literal".into(), tag_literal.into());
                 obj.insert("variant_name".into(), variant_name.into());
+                // docs/adr/0202: the method of a dispatch this arm's body is
+                // handed to, in the spelling of the language.
+                obj.insert(
+                    "visit_method".into(),
+                    arm_dispatch::visit_method(&arm.body_alias, lang).into(),
+                );
                 // Owned-projection mirror (Rust): the arm body's owned
                 // type + the match-arm deep-copy expr. A borrowed arm body
                 // reaches its `{Body}Owned<S>` mirror at the parent's
@@ -18952,6 +18959,13 @@ fn render_codec(
         // `dispatch_tag_param_decl` ctx) and the dispatch reads the
         // parameter directly without shift/mask.
         variant_obj.insert("caller_tag".into(), caller_tag.into());
+        // docs/adr/0202: whether the codec's read is its dispatch, which each
+        // backend prints beside its decode: one method per arm, handed the
+        // arm's body as the read made it.
+        variant_obj.insert(
+            "dispatch".into(),
+            arm_dispatch::reads_by_dispatch(m, imports).into(),
+        );
         // RFC §synth-5-B multi-bit-flag dispatch: `tag_match_expr` / `tag_store_expr` factor the
         // dispatch and default-arm-tag-storage expressions out of the
         // 6 templates so the same template body emits both whole-field

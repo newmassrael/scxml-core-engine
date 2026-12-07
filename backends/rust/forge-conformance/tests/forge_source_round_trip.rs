@@ -1505,3 +1505,212 @@ mod records {
         assert_eq!(refusing.entries, vec![(OAM_EXTENSIONS, vec![0x81])]);
     }
 }
+
+/// A network message read as its dispatch (docs/adr/0202): the arm its MID
+/// names is read as that arm's view and handed to the visitor's method of it,
+/// the view of no other arm made, and a MID no arm names is handed to `other`
+/// with the catch-all's view. A frame an arm's read refuses is handed to no
+/// method and leaves the cursor where the frame starts.
+mod dispatch {
+    use super::codecs::codec_zenoh_declare::CodecZenohDeclareView;
+    use super::codecs::codec_zenoh_interest::CodecZenohInterestView;
+    use super::codecs::codec_zenoh_network_envelope::{
+        CodecZenohNetworkEnvelopeUnknownTag as UnknownTag,
+        CodecZenohNetworkEnvelopeView as Envelope, CodecZenohNetworkEnvelopeVisitor as Visitor,
+    };
+    use super::codecs::codec_zenoh_oam::CodecZenohOamView;
+    use super::codecs::codec_zenoh_push::CodecZenohPushView;
+    use super::codecs::codec_zenoh_request::CodecZenohRequestView;
+    use super::codecs::codec_zenoh_response::CodecZenohResponseView;
+    use super::codecs::codec_zenoh_response_final::CodecZenohResponseFinalView;
+    use sce_forge_runtime::codec::{ChainHook, ChainSite, CodecError, EntryRefused, SceCursor};
+
+    /// What the visitor was handed: an OAM frame's id, the tag and id of a
+    /// frame no arm names, or the arm of any other frame.
+    #[derive(Debug, PartialEq)]
+    enum Handed {
+        Oam(u16),
+        Other { tag: u8, id: u16 },
+        Arm(&'static str),
+    }
+
+    /// A visitor that names what it was handed and counts the frames it was
+    /// handed.
+    #[derive(Default)]
+    struct Named {
+        handed: usize,
+    }
+
+    impl Named {
+        fn arm(&mut self, arm: &'static str) -> Handed {
+            self.handed += 1;
+            Handed::Arm(arm)
+        }
+    }
+
+    impl<'f, H> Visitor<'f, H> for Named {
+        type Out = Handed;
+
+        fn visit_codec_zenoh_interest(
+            &mut self,
+            _view: CodecZenohInterestView<'f>,
+            _hook: &mut H,
+        ) -> Handed {
+            self.arm("interest")
+        }
+
+        fn visit_codec_zenoh_response_final(
+            &mut self,
+            _view: CodecZenohResponseFinalView<'f>,
+            _hook: &mut H,
+        ) -> Handed {
+            self.arm("response final")
+        }
+
+        fn visit_codec_zenoh_response(
+            &mut self,
+            _view: CodecZenohResponseView<'f>,
+            _hook: &mut H,
+        ) -> Handed {
+            self.arm("response")
+        }
+
+        fn visit_codec_zenoh_request(
+            &mut self,
+            _view: CodecZenohRequestView<'f>,
+            _hook: &mut H,
+        ) -> Handed {
+            self.arm("request")
+        }
+
+        fn visit_codec_zenoh_push(&mut self, _view: CodecZenohPushView, _hook: &mut H) -> Handed {
+            self.arm("push")
+        }
+
+        fn visit_codec_zenoh_declare(
+            &mut self,
+            _view: CodecZenohDeclareView<'f>,
+            _hook: &mut H,
+        ) -> Handed {
+            self.arm("declare")
+        }
+
+        fn visit_codec_zenoh_oam(&mut self, view: CodecZenohOamView<'f>, _hook: &mut H) -> Handed {
+            self.handed += 1;
+            Handed::Oam(view.id)
+        }
+
+        fn other(&mut self, tag: UnknownTag, view: CodecZenohOamView<'f>, _hook: &mut H) -> Handed {
+            self.handed += 1;
+            Handed::Other {
+                tag: tag.get(),
+                id: view.id,
+            }
+        }
+    }
+
+    /// A hook shown every entry of every chain a network message's read
+    /// reaches, which counts them and refuses the entry whose first byte is
+    /// `refuse`.
+    struct Counted {
+        shown: usize,
+        refuse: Option<u8>,
+    }
+
+    impl<'f, E: ?Sized> ChainHook<'f, E> for Counted {
+        fn entry(
+            &mut self,
+            _site: ChainSite,
+            _entry: &E,
+            bytes: &'f [u8],
+        ) -> Result<(), EntryRefused> {
+            self.shown += 1;
+            match (self.refuse, bytes.first()) {
+                (Some(refused), Some(&first)) if refused == first => Err(EntryRefused),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    #[test]
+    fn each_frame_is_handed_to_the_method_of_the_arm_its_mid_names() {
+        // Two OAM frames: the header (MID 0x1f, no extension) and the id.
+        let bytes = [0x1f, 0x05, 0x1f, 0x07];
+        let mut cursor = SceCursor::new(&bytes);
+        let mut visitor = Named::default();
+        assert_eq!(
+            Envelope::dispatch(&mut cursor, &mut visitor),
+            Ok(Handed::Oam(5))
+        );
+        assert_eq!(cursor.remaining(), 2);
+        assert_eq!(
+            Envelope::dispatch(&mut cursor, &mut visitor),
+            Ok(Handed::Oam(7))
+        );
+        assert_eq!((cursor.remaining(), visitor.handed), (0, 2));
+    }
+
+    #[test]
+    fn a_mid_no_arm_names_is_handed_to_other_with_the_catch_alls_view() {
+        // MID 1 is no network message's: the catch-all reads the frame as an
+        // OAM body, id 5, and is handed the MID it was read for.
+        let bytes = [0x01, 0x05];
+        let mut cursor = SceCursor::new(&bytes);
+        assert_eq!(
+            Envelope::dispatch(&mut cursor, &mut Named::default()),
+            Ok(Handed::Other { tag: 0x01, id: 5 })
+        );
+        assert_eq!(cursor.remaining(), 0);
+    }
+
+    #[test]
+    fn a_refused_frame_is_handed_to_no_method_and_the_cursor_does_not_move() {
+        let mut visitor = Named::default();
+        let mut cursor = SceCursor::new(&[0x1f]);
+        assert_eq!(
+            Envelope::dispatch(&mut cursor, &mut visitor),
+            Err(CodecError::NeedMoreBytes)
+        );
+        assert_eq!(cursor.remaining(), 1);
+        let mut empty = SceCursor::new(&[]);
+        assert_eq!(
+            Envelope::dispatch(&mut empty, &mut visitor),
+            Err(CodecError::NeedMoreBytes)
+        );
+        assert_eq!(visitor.handed, 0);
+    }
+
+    #[test]
+    fn each_chain_entry_of_the_arm_is_shown_to_the_hook_it_is_read_with() {
+        // `Z` set, id 5, and two unit extensions: 1 with `Z` (another
+        // follows), then 2.
+        let bytes = [0x9f, 0x05, 0x81, 0x02];
+        let mut hook = Counted {
+            shown: 0,
+            refuse: None,
+        };
+        let mut cursor = SceCursor::new(&bytes);
+        assert_eq!(
+            Envelope::dispatch_with(&mut cursor, &mut hook, &mut Named::default()),
+            Ok(Handed::Oam(5))
+        );
+        assert_eq!((hook.shown, cursor.remaining()), (2, 0));
+
+        // Refused at the first entry: the frame is refused there, no method is
+        // handed it, and the cursor does not move.
+        let mut refusing = Counted {
+            shown: 0,
+            refuse: Some(0x81),
+        };
+        let mut visitor = Named::default();
+        let mut cursor = SceCursor::new(&bytes);
+        assert_eq!(
+            Envelope::dispatch_with(&mut cursor, &mut refusing, &mut visitor),
+            Err(CodecError::ChainEntryRefused)
+        );
+        assert_eq!(
+            (refusing.shown, cursor.remaining(), visitor.handed),
+            (1, 4, 0)
+        );
+    }
+}

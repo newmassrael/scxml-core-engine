@@ -222,3 +222,204 @@ fn without_a_catch_all_the_ungated_arm_decodes_in_every_build() {
         )
     );
 }
+
+/// The read of a frame as its dispatch (docs/adr/0202): the frame is handed to
+/// the visitor's method of the arm its tag names, in each build. A frame of the
+/// arm a build leaves out is handed to `unbuilt` with its first byte, nothing
+/// of it read: refused with `VariantArmNotBuilt` as the decode refuses it,
+/// unless the visitor answers for it.
+mod dispatch {
+    use super::gated_arm_codecs::codec_default_marker_arm_a::CodecDefaultMarkerArmAView;
+    #[cfg(feature = "gated-arm")]
+    use super::gated_arm_codecs::codec_default_marker_arm_b::CodecDefaultMarkerArmBView;
+    use super::gated_arm_codecs::codec_feature_gated_arm::{
+        CodecFeatureGatedArmUnknownTag, CodecFeatureGatedArmView, CodecFeatureGatedArmVisitor,
+    };
+    use super::ARM_B_FRAME;
+    use sce_forge_runtime::codec::{CodecError, SceCursor};
+
+    /// What a visitor was handed: the arm, and what its view read.
+    #[derive(Debug, PartialEq)]
+    enum Handed {
+        A {
+            header: u8,
+            payload: u8,
+        },
+        #[cfg(feature = "gated-arm")]
+        B {
+            header: u8,
+            payload: u16,
+        },
+        Other {
+            tag: u8,
+            payload: u8,
+        },
+        Unbuilt {
+            head: u8,
+        },
+    }
+
+    /// A visitor that names the arm it is handed, and leaves a frame of an arm
+    /// the build leaves out to `unbuilt` as the codec gives it.
+    struct Named;
+
+    impl<'f, H> CodecFeatureGatedArmVisitor<'f, H> for Named {
+        type Out = Handed;
+
+        fn visit_codec_default_marker_arm_a(
+            &mut self,
+            view: CodecDefaultMarkerArmAView,
+            _hook: &mut H,
+        ) -> Handed {
+            Handed::A {
+                header: view.header,
+                payload: view.payload,
+            }
+        }
+
+        #[cfg(feature = "gated-arm")]
+        fn visit_codec_default_marker_arm_b(
+            &mut self,
+            view: CodecDefaultMarkerArmBView,
+            _hook: &mut H,
+        ) -> Handed {
+            Handed::B {
+                header: view.header,
+                payload: view.payload,
+            }
+        }
+
+        fn other(
+            &mut self,
+            tag: CodecFeatureGatedArmUnknownTag,
+            view: CodecDefaultMarkerArmAView,
+            _hook: &mut H,
+        ) -> Handed {
+            Handed::Other {
+                tag: tag.get(),
+                payload: view.payload,
+            }
+        }
+    }
+
+    /// A visitor that answers for a frame of an arm the build leaves out with
+    /// the byte it starts with, as a consumer that skips such a frame does,
+    /// and is otherwise [`Named`].
+    struct Skipping(Named);
+
+    impl<'f, H> CodecFeatureGatedArmVisitor<'f, H> for Skipping {
+        type Out = Handed;
+
+        fn visit_codec_default_marker_arm_a(
+            &mut self,
+            view: CodecDefaultMarkerArmAView,
+            hook: &mut H,
+        ) -> Handed {
+            self.0.visit_codec_default_marker_arm_a(view, hook)
+        }
+
+        #[cfg(feature = "gated-arm")]
+        fn visit_codec_default_marker_arm_b(
+            &mut self,
+            view: CodecDefaultMarkerArmBView,
+            hook: &mut H,
+        ) -> Handed {
+            self.0.visit_codec_default_marker_arm_b(view, hook)
+        }
+
+        fn other(
+            &mut self,
+            tag: CodecFeatureGatedArmUnknownTag,
+            view: CodecDefaultMarkerArmAView,
+            hook: &mut H,
+        ) -> Handed {
+            self.0.other(tag, view, hook)
+        }
+
+        fn unbuilt(&mut self, head: u8) -> Result<Handed, CodecError> {
+            Ok(Handed::Unbuilt { head })
+        }
+    }
+
+    /// The arm every build holds, and the catch-all, are handed over in every
+    /// build, each frame read whole.
+    #[test]
+    fn the_arm_every_build_holds_and_the_catch_all_are_handed_over() {
+        let frames = [0x01, 0x05, 0x03, 0x07];
+        let mut cursor = SceCursor::new(&frames);
+        assert_eq!(
+            CodecFeatureGatedArmView::dispatch(&mut cursor, &mut Named),
+            Ok(Handed::A {
+                header: 0x01,
+                payload: 0x05
+            })
+        );
+        assert_eq!(cursor.remaining(), 2);
+        assert_eq!(
+            CodecFeatureGatedArmView::dispatch(&mut cursor, &mut Named),
+            Ok(Handed::Other {
+                tag: 0x03,
+                payload: 0x07
+            })
+        );
+        assert_eq!(cursor.remaining(), 0);
+    }
+
+    /// A frame cut short is refused as the arm's read refuses it, no method is
+    /// handed it, and the cursor stays where the frame starts.
+    #[test]
+    fn a_short_frame_is_refused_and_the_cursor_does_not_move() {
+        let mut cursor = SceCursor::new(&[0x01]);
+        assert_eq!(
+            CodecFeatureGatedArmView::dispatch(&mut cursor, &mut Named),
+            Err(CodecError::NeedMoreBytes)
+        );
+        assert_eq!(cursor.remaining(), 1);
+        let mut empty = SceCursor::new(&[]);
+        assert_eq!(
+            CodecFeatureGatedArmView::dispatch(&mut empty, &mut Named),
+            Err(CodecError::NeedMoreBytes)
+        );
+    }
+
+    /// With the feature on, a frame of arm B is handed to arm B's method, and
+    /// `unbuilt` is never asked, whatever the visitor answers there.
+    #[cfg(feature = "gated-arm")]
+    #[test]
+    fn where_the_feature_is_on_its_frame_is_handed_to_its_arm() {
+        let expected = Ok(Handed::B {
+            header: 0x02,
+            payload: 0x1234,
+        });
+        let mut cursor = SceCursor::new(&ARM_B_FRAME);
+        assert_eq!(
+            CodecFeatureGatedArmView::dispatch(&mut cursor, &mut Named),
+            expected
+        );
+        assert_eq!(cursor.remaining(), 0);
+        let mut cursor = SceCursor::new(&ARM_B_FRAME);
+        assert_eq!(
+            CodecFeatureGatedArmView::dispatch(&mut cursor, &mut Skipping(Named)),
+            expected
+        );
+    }
+
+    /// With the feature off, a frame of arm B is refused by the `unbuilt` the
+    /// codec gives and is the frame's first byte to a visitor that answers for
+    /// it; either way nothing of it is read.
+    #[cfg(not(feature = "gated-arm"))]
+    #[test]
+    fn where_the_feature_is_off_its_frame_is_handed_to_unbuilt() {
+        let mut cursor = SceCursor::new(&ARM_B_FRAME);
+        assert_eq!(
+            CodecFeatureGatedArmView::dispatch(&mut cursor, &mut Named),
+            Err(CodecError::VariantArmNotBuilt)
+        );
+        assert_eq!(cursor.remaining(), ARM_B_FRAME.len());
+        assert_eq!(
+            CodecFeatureGatedArmView::dispatch(&mut cursor, &mut Skipping(Named)),
+            Ok(Handed::Unbuilt { head: 0x02 })
+        );
+        assert_eq!(cursor.remaining(), ARM_B_FRAME.len());
+    }
+}

@@ -197,6 +197,50 @@ public protocol {{ printed.protocol }} {
 }
 
 {% endif %}
+{# docs/adr/0202: a codec whose frame is the body of one arm and nothing else is read as its
+   dispatch as well: the body of the arm the tag names is decoded and handed to the method of that
+   arm a consumer writes. An arm under a build feature is a requirement of the build that has it
+   (docs/adr/0072), and where the build leaves it out its tag is handed to `unbuilt`, which
+   refuses it as the decode does unless the consumer answers for it. #}
+{% if dispatch %}
+/// What `{{ struct_name }}.dispatch(_:_:)` hands the arm a frame's tag names to (docs/adr/0202):
+/// one method per arm, handed the body its decode read whole. What the method answers is what the
+/// dispatch answers.
+public protocol {{ dispatch.protocol }} {
+    /// What each method answers.
+    associatedtype Out
+{% for c in dispatch.cases %}
+{% if c.off %}
+#if !{{ c.off }}
+{% endif %}
+    /// The body of the arm `{{ c.case }}`.
+    mutating func {{ c.method }}(_ body: {{ c.type }}) -> Out
+{% if c.off %}
+#endif
+{% endif %}
+{% endfor %}
+{% if dispatch.other %}
+    /// A tag no arm names, and the body of the catch-all.
+    mutating func other(tag: {{ dispatch.other.tag_type }}, body: {{ dispatch.other.type }}) -> Out
+{% endif %}
+{% if dispatch.gated %}
+    /// The frame's tag names an arm this build leaves out (docs/adr/0072), and `head` is its first
+    /// byte: nothing of the frame is read, and the cursor stays where it starts.
+    mutating func unbuilt(head: UInt8) throws(CodecError) -> Out
+{% endif %}
+}
+
+{% if dispatch.gated %}
+extension {{ dispatch.protocol }} {
+    /// Refuses the frame with `variantArmNotBuilt`, as the decode refuses it.
+    public mutating func unbuilt(head: UInt8) throws(CodecError) -> Out {
+        _ = head
+        throw CodecError.variantArmNotBuilt
+    }
+}
+
+{% endif %}
+{% endif %}
 /// The frame this codec lays on the wire: {{ fields | length }} field(s) of integers, each at its
 /// byte offset and in its byte order. A value, so a host that reads one holds a copy.
 public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed.protocol }}{% endif %} {
@@ -551,6 +595,37 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
         return frame
 {% endif %}
     }
+{% if dispatch %}
+
+    /// Reads the frame at the cursor as the arm its tag names and hands that arm's body to the
+    /// arm's method of `visitor` (docs/adr/0202): what it answers is the answer. The cursor moves
+    /// past the frame where the arm's body was decoded whole; a frame the arm's decode refuses
+    /// throws the `CodecError` that refused it, no method is handed it, and the cursor stays where
+    /// the frame starts.
+    public static func dispatch<V: {{ dispatch.protocol }}>(_ cursor: inout SceCursor, _ visitor: inout V) throws(CodecError) -> V.Out {
+        let reader = cursor
+        let {{ dispatch.local }} = {{ dispatch.tag }}
+        switch {{ dispatch.local }} {
+{% for c in dispatch.cases %}
+{% if c.off %}
+        #if !{{ c.off }}
+{% endif %}
+        {{ c.label }}
+            return visitor.{{ c.method }}(try {{ c.type }}.decode(&cursor))
+{% if c.off %}
+        #else
+        {{ c.label }}
+            return try visitor.unbuilt(head: try reader.peekInteger(UInt8.self, at: 0, .big))
+        #endif
+{% endif %}
+{% endfor %}
+{% if dispatch.other %}
+        default:
+            return visitor.other(tag: {{ dispatch.other.tag }}, body: try {{ dispatch.other.type }}.decode(&cursor))
+{% endif %}
+        }
+    }
+{% endif %}
 
 {% if printed %}
 {% if printed.overrides %}

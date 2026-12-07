@@ -307,6 +307,60 @@ struct {{ struct_name }} {
 {% endif %}
     }
 
+{# docs/adr/0202: a codec whose frame is the body of one arm and nothing else
+   (`variant.dispatch`) is read as its dispatch as well: the body of the arm
+   the tag names is decoded and handed to the method of that arm a consumer
+   writes. An arm under a build feature is in the dispatch where its macro is
+   non-zero, and where it is 0 its tag is handed to `unbuilt` (docs/adr/0072),
+   which only a build that leaves an arm out asks the consumer for. #}
+{% if has_variant and variant.dispatch %}
+    /// Read the frame at `cursor` as the arm its tag names and hand that arm's
+    /// body to the arm's method of `visitor` (docs/adr/0202): its answer, of the
+    /// type `Visitor::Out`, is the value. `visitor` has one method per arm,
+    /// `visit_<arm>(Body&&)`{% if variant.default_arm %}, and `other(tag, Body&&)` for a tag no arm
+    /// names, handed the body of the catch-all{% endif %}. The cursor advances past
+    /// the frame where the arm's body was decoded whole; a frame the arm's
+    /// decode refuses answers the `CodecError` that refused it, no method is
+    /// handed it, and the cursor stays where the frame starts.{% if variant.has_feature_gated_arm %} In a build
+    /// that leaves an arm out (docs/adr/0072), its tag is handed to
+    /// `visitor.unbuilt(head)`, the frame's first byte, which answers a
+    /// `Decoded<Visitor::Out>`: nothing of the frame is read.{% endif %}
+
+    template <class Visitor>
+    static ::SCE::Forge::Decoded<typename Visitor::Out> dispatch(::SCE::Forge::SceCursor& cursor, Visitor& visitor) {
+        {{ variant.peek_byte_decode_stmt }}
+        switch ({{ variant.tag_match_expr }}) {
+{% for arm in variant.arms %}
+{% if arm.c_feature_macro %}
+#if {{ arm.c_feature_macro }}
+{% endif %}
+            case {{ arm.value_literal }}: {
+                auto _arm = {{ arm.body_type }}::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.{{ arm.visit_method }}(std::move(*_arm));
+            }
+{% if arm.c_feature_macro %}
+#else
+            case {{ arm.value_literal }}:
+                return visitor.unbuilt(_peek);
+#endif
+{% endif %}
+{% endfor %}
+            default: {
+{% if variant.default_arm %}
+                auto _arm = {{ variant.default_arm.body_type }}::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.other({{ variant.tag_store_expr }}, std::move(*_arm));
+{% else %}
+                // codec/variant-arm-unreachable proves every tag names an arm,
+                // so no frame reaches here.
+                return ::SCE::Forge::CodecError::UndeclaredEnumValue;
+{% endif %}
+            }
+        }
+    }
+
+{% endif %}
 {% if has_quantity %}
     // NL→IR Mapping Roadmap Item 4 — physical-quantity raw↔physical
     // accessor pair. Each `sce:quantity=…`-annotated field emits a

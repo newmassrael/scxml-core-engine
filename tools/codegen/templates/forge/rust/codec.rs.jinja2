@@ -1401,6 +1401,109 @@ impl<'f> {{ struct_name }}Records<'f> {
     }
 }
 {% endif %}
+{# docs/adr/0202: a codec whose frame is the body of one arm and nothing else
+   (`variant.dispatch`) is read as its dispatch as well: the view of the arm the
+   tag names is read and handed to the method of that arm a consumer writes,
+   and no view of every arm is made. An arm a build leaves out is handed to
+   `unbuilt`, which refuses its tag as the decode does unless the consumer
+   answers for it (docs/adr/0072). -#}
+{% if has_variant and variant.dispatch %}
+{% set dispatch_ns = namespace(gated=false, every_gated=true) %}
+{% for arm in variant.arms %}{% if arm.rust_cfg %}{% set dispatch_ns.gated = true %}{% else %}{% set dispatch_ns.every_gated = false %}{% endif %}{% endfor %}
+
+// ── Dispatch (ADR 0202) ──────────────────────────────────────────────
+// A frame of `{{ struct_name }}` read as the arm its tag names: that arm's view
+// is read from where the frame starts and handed to the arm's method, so the
+// stack under the read holds that arm's view and no other.
+
+/// What a read of a frame of `{{ struct_name }}` hands the arm its tag names to
+/// (docs/adr/0202): one method per arm, handed the arm's view, read whole, and
+/// the hook each chain entry of it was shown to. What the method answers is
+/// what [`{{ struct_name }}View::dispatch_with`] answers.
+#[allow(dead_code)]
+pub trait {{ struct_name }}Visitor<'f, H = ()> {
+    /// What each method answers.
+    type Out;
+{% for arm in variant.arms %}
+
+    /// The frame is the arm `{{ arm.variant_name }}`: its view, read whole.
+{% if arm.rust_cfg %}
+    {{ arm.rust_cfg }}
+{% endif %}
+    fn {{ arm.visit_method }}(&mut self, view: {{ arm.view_body_type }}{{ arm.view_body_lifetime | replace("'a", "'f") }}, hook: &mut H) -> Self::Out;
+{% endfor %}
+{% if variant.default_arm %}
+
+    /// The frame's tag, `tag`, is one no arm names: the view of the catch-all,
+    /// read whole.
+    fn other(&mut self, tag: {{ variant.unknown_tag.type_name }}, view: {{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime | replace("'a", "'f") }}, hook: &mut H) -> Self::Out;
+{% endif %}
+{% if dispatch_ns.gated %}
+
+    /// The frame's tag names an arm this build leaves out (docs/adr/0072), and
+    /// `head` is its first byte: nothing of the frame is read, and the cursor
+    /// stays where it starts. Refused with `VariantArmNotBuilt`, as the decode
+    /// refuses it, unless the implementation answers for it.
+    fn unbuilt(&mut self, head: u8) -> Result<Self::Out, CodecError> {
+        let _ = head;
+        Err(CodecError::VariantArmNotBuilt)
+    }
+{% endif %}
+}
+
+#[allow(dead_code)]
+impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
+    /// Read the frame at `cursor` as the arm its tag names and hand that arm's
+    /// view to the arm's method of `visitor` (docs/adr/0202), every chain entry
+    /// admitted: [`Self::dispatch_with`] with `()` as the hook.
+    pub fn dispatch<'f, V: {{ struct_name }}Visitor<'f>>(cursor: &mut SceCursor<'f>, visitor: &mut V) -> Result<V::Out, CodecError> {
+        Self::dispatch_with(cursor, &mut (), visitor)
+    }
+
+    /// Read the frame at `cursor` as the arm its tag names, each chain entry
+    /// shown to `hook` as it is read, and hand that arm's view and `hook` to
+    /// the arm's method of `visitor` (docs/adr/0202): its answer is the answer.
+    /// The cursor moves past the frame where the arm's view was read whole,
+    /// as a decode moves it; a frame the arm's read refuses is answered with
+    /// its refusal, no method is handed it, and the cursor stays where the
+    /// frame starts.
+    pub fn dispatch_with<'f, H: {{ struct_name }}Hook<'f>, V: {{ struct_name }}Visitor<'f, H>>(cursor: &mut SceCursor<'f>, hook: &mut H, visitor: &mut V) -> Result<V::Out, CodecError> {
+{% if dispatch_ns.every_gated and not variant.default_arm %}
+        // A build that leaves out every arm reads no view and shows `hook`
+        // nothing.
+        let _ = &hook;
+{% endif %}
+        let _peek = cursor.peek_u8()?;
+        match {{ variant.tag_match_expr }} {
+{% for arm in variant.arms %}
+{% if arm.rust_cfg %}
+            {{ arm.rust_cfg }}
+{% endif %}
+            {{ arm.value_literal }} => {
+                let view = cursor.read_frame(|reader| {{ arm.view_body_type }}::read_with(reader, hook))?;
+                Ok(visitor.{{ arm.visit_method }}(view, hook))
+            }
+{% if arm.rust_cfg_off %}
+            {{ arm.rust_cfg_off }}
+            {{ arm.value_literal }} => visitor.unbuilt(_peek),
+{% endif %}
+{% endfor %}
+{% if variant.default_arm %}
+            other => {
+                let view = cursor.read_frame(|reader| {{ variant.default_arm.view_body_type }}::read_with(reader, hook))?;
+                Ok(visitor.other({{ variant.unknown_tag.type_name }}(other), view, hook))
+            }
+{% else %}
+            // Build-time `codec/variant-arm-unreachable` proves the arm set
+            // covers the tag domain without a default, so no tag read from its
+            // bits reaches here; a tag outside the arms is a value the tag's
+            // set does not hold, refused as the decode refuses it.
+            _ => Err(CodecError::UndeclaredEnumValue),
+{% endif %}
+        }
+    }
+}
+{% endif %}
 {% endif %}
 {% endif %}
 {% if emit_owned %}

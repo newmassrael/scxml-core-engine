@@ -378,6 +378,63 @@ func Decode{{ struct_name }}(cursor *codec.SceCursor{{ params_after_first_arg }}
 {% endif %}
 }
 
+{# docs/adr/0202: a codec whose frame is the body of one arm and nothing else
+   (`variant.dispatch`) is read as its dispatch as well: the body of the arm
+   the tag names is decoded and handed to the method of that arm a consumer
+   writes. Go keeps every arm in every build (docs/adr/0072), so no arm is
+   left out of a dispatch either. #}
+{% if has_variant and variant.dispatch %}
+// {{ struct_name }}Visitor is what Dispatch{{ struct_name }} hands the arm a frame's
+// tag names to (docs/adr/0202): one method per arm, handed the body its decode
+// read whole. What the method answers is what Dispatch{{ struct_name }} answers.
+type {{ struct_name }}Visitor[R any] interface {
+{% for arm in variant.arms %}
+	// {{ arm.visit_method }} is handed the body of the arm {{ arm.variant_name }}.
+	{{ arm.visit_method }}(body *{{ arm.body_type }}) R
+{% endfor %}
+{% if variant.default_arm %}
+	// Other is handed a tag no arm names and the body of the catch-all.
+	Other(tag {{ variant.tag_native_type }}, body *{{ variant.default_arm.body_type }}) R
+{% endif %}
+}
+
+// Dispatch{{ struct_name }} reads the frame at cursor as the arm its tag names and
+// hands that arm's body to the arm's method of visitor (docs/adr/0202): its answer
+// is the answer. The cursor moves past the frame where the arm's body was
+// decoded whole; a frame the arm's decode refuses returns its error, no method
+// is handed it, and the cursor stays where the frame starts.
+func Dispatch{{ struct_name }}[R any](cursor *codec.SceCursor, visitor {{ struct_name }}Visitor[R]) (R, error) {
+	var none R
+	_peekSlice, err := cursor.PeekSlice(1)
+	if err != nil {
+		return none, err
+	}
+	_peek := _peekSlice[0]
+	switch {{ variant.tag_match_expr }} {
+{% for arm in variant.arms %}
+	case {{ arm.value_literal }}:
+		body, err := {{ arm.body_decoder }}(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.{{ arm.visit_method }}(body), nil
+{% endfor %}
+	default:
+{% if variant.default_arm %}
+		body, err := {{ variant.default_arm.body_decoder }}(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.Other({{ variant.tag_store_expr }}, body), nil
+{% else %}
+		// codec/variant-arm-unreachable proves the arms cover every tag the
+		// bits hold, so no frame reaches here.
+		return none, codec.ErrUndeclaredEnumValue
+{% endif %}
+	}
+}
+
+{% endif %}
 {% if has_quantity %}
 // NL→IR Mapping Roadmap Item 4 — physical-quantity raw↔physical
 // accessor pair. Each `sce:quantity=…`-annotated field emits a
