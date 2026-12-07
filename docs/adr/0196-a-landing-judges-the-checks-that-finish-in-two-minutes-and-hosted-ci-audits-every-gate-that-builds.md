@@ -1,0 +1,64 @@
+# ADR 0196 — A landing judges the checks that finish in two minutes, and hosted CI audits every gate that builds
+
+- Status: Accepted (2026-12-07), on the owner's instruction "pre-push 가 너무 무거운거 아니야? 무거운건 전부 ci로
+  옮겨", under the standing rule: the most long-term correct, textbook structure, recommended and decided.
+- Amends: ADR 0160 D1 and D2 (which gates a landing judges, and the ceiling that says so). D3 to D7 stand.
+- Related: ADR 0120 (a landing is judged by every gate its change reaches), bx RFC 0024 (the landing queue),
+  bx RFC 0084 (a verdict reused by what it read).
+
+## Context
+
+ADR 0160 priced a landing's judgment as a makespan, `judgment_seconds`, held it to `PUSH_BUDGET_S` = 300, and on
+that model brought `clippy`, `ecma262-lowered-kotlin` and `w3c-go` back into the landing beside
+`nl-ir-closure`: 815s of gates, 295s judged.
+
+The queue's own record (`bx --land-queue --stats`, 2026-12-07, 143 landings) reads otherwise: a round takes a
+median 987s, an item waits a median 2,094s to land and 15,776s at the 90th percentile. Four units carry the
+judgment, and each is a build the landing seat pays and a developer's tree does not:
+
+| gate | where the queue judges it | warm |
+|---|---|---|
+| `clippy` | 260s (1,621s once) | 82s |
+| `ecma262-lowered-kotlin` | 187s | 11s |
+| `w3c-go` | 143s | 10s |
+| `nl-ir-closure` | 117s | 1.3s |
+
+Every other gate a landing judged costs 32s or less there. D4 and D5 of ADR 0160, the warm seat and the reuse of
+a verdict by what it read, are what would bring the four down, and both are bx's work still open (bx-94).
+Meanwhile every item pays for them, and a round of sessions waits on each.
+
+## Decision
+
+**D1. A landing judges the checks that finish in two minutes.** `PUSH_BUDGET_S` is 120. The rule that derives
+the set is unchanged: take the most expensive gate still judged until the judgment fits. Against 120 that moves
+exactly the four gates above to `ci_only` and leaves a judgment of 67s (104s of gates; `nostd-mcu` 32s the
+longest unit).
+
+**D2. A gate that builds is audited after landing.** Each of the four runs on hosted CI's run of every push of
+main its workflow selects (`clippy-check.yml`, `ecma262-lowered-kotlin.yml`, `w3c-tests.yml`,
+`nl-ir-closure.yml`), and `--ci-owed` names it for the change at hand. A red there is repaid by a follow-up
+commit, the trade of 2026-11-25 ("before landing, only fast, deterministic tests that finish in a few minutes; no
+automatic revert"). A session that wants a verdict before landing runs `scripts/gate <slug>` through bx.
+
+**D3. What stays is what a follow-up cannot repay.** `formal-isolation` stays, and with it the generator build
+it runs: it judges how the commits of a change are cut (ADR 0115, D11), and a landed history is not edited by a
+later commit. The rest are checks of the tree that build nothing.
+
+**D4. The way back is ADR 0160's.** A gate returns to the landing when its cost where the queue judges it fits
+the ceiling: when bx's warm seat and verdict reuse (ADR 0160 D4, D5) bring it down, re-read `timings.tsv`
+(ADR 0160 D3) and the greedy rule decides. The ceiling is the owner's number and is not raised to let one in.
+
+## Consequences
+
+- A lint error or a Go, Kotlin or closure-ledger failure can reach main and stay red until the follow-up lands,
+  as on 2026-11-20 (item 290, red until 298). The next round's first act is to read hosted CI's run of main.
+- The self-test's budget cases follow the ceiling: `budget_is_not_exceeded` holds 67s to 120s, and the recorded
+  fast run that guards the pace clamp is judged against the table it was refused under (`55620099a7`), since
+  today's table no longer holds enough of its gates to estimate a pace.
+
+## Alternatives considered
+
+- **Keep the four and wait for bx's warm seat.** Correct once it lands; until then every item pays 987s a round
+  for checks whose red a follow-up repays.
+- **Judge nothing before landing.** ADR 0160 refused it for the reason that still holds: a broken tree, an
+  unregenerated file or a mis-cut commit lands and every session builds on it. The checks that stay are those.

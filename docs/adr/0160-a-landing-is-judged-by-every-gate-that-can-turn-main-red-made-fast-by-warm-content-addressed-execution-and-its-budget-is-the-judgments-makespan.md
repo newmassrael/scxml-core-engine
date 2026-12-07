@@ -4,6 +4,8 @@
   cost not a criterion, recommended and decided.
 - Amends: ADR 0120 D1 as amended 2026-11-25 (a landing judges the set that fits `PUSH_BUDGET_S`), by saying what
   "fits" means and which way a gate that does not fit is to be brought back.
+- Amended by: ADR 0196 (2026-12-07): D1 and D2's set is the checks that finish in two minutes (`PUSH_BUDGET_S` = 120);
+  `clippy`, `ecma262-lowered-kotlin`, `w3c-go` and `nl-ir-closure` are audited after landing.
 - Related: ADR 0145 (gates in images), bx RFC 0024 (the landing queue), RFC 0035 (the run's view of the
   machine), RFC 0084 (a verdict kept by the trace of what it read), RFC 0088 (the batch's transfer).
 
