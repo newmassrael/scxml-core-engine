@@ -8750,6 +8750,33 @@ fn parse_codec_variant(
         ));
     }
 
+    // docs/adr/0198: a tag a 64-bit `quic-varint` field carries whole holds
+    // at most 62 bits, so an arm of a tag past them names a frame no encode
+    // writes and no decode reads.
+    if let (Some(tag_field_name), None) = (&tag_field, &tag_flag) {
+        let narrow = fields
+            .iter()
+            .any(|f| &f.id == tag_field_name && f.varint_narrower_than_type());
+        if let Some(arm) = arms
+            .iter()
+            .find(|a| narrow && a.value > crate::forge::model::QUIC_VARINT_MAX)
+        {
+            return Err(located(
+                &variant_node,
+                label.diagnostic_label,
+                ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:arm value=\"{}\">", arm.value_text),
+                    attr: "value".into(),
+                    value: arm.value_text.clone(),
+                    rule: format!(
+                        "the tag field '{tag_field_name}' is a 64-bit quic-varint, which \
+                         carries at most 2^62 - 1"
+                    ),
+                },
+            ));
+        }
+    }
+
     // docs/adr/0100 §1.1: the partition of a tag that leaves flags out. The
     // excepted bits are resolved by the function that resolves a chain's
     // `entry-id-except`, and refused as it refuses them; an arm's tag, the
@@ -9056,6 +9083,32 @@ pub fn parse_codec_field_from_node(
                 };
                 BitSize::Vle { width_bits }
             }
+            "quic-varint" => {
+                // A QUIC variable-length integer (RFC 9000 §16) is held in an
+                // unsigned type, whose width bounds the value a decode accepts
+                // (docs/adr/0198); a type of another kind is refused as `vle`
+                // refuses one.
+                let width_bits = match sce_type {
+                    SceType::Uint8 => 8,
+                    SceType::Uint16 => 16,
+                    SceType::Uint32 => 32,
+                    SceType::Uint64 => 64,
+                    _ => {
+                        return Err(located(
+                            node,
+                            doc_name,
+                            ValidationError::AttributeRuleViolated {
+                                element: format!("field '{id}'"),
+                                attr: "sce:bit-size".into(),
+                                value: "quic-varint".into(),
+                                rule: "quic-varint requires sce:type ∈ {uint8, uint16, uint32, uint64}"
+                                    .into(),
+                            },
+                        ));
+                    }
+                };
+                BitSize::QuicVarint { width_bits }
+            }
             _ => {
                 let n = parse_int(&bs).ok_or_else(|| {
                     located(
@@ -9065,7 +9118,9 @@ pub fn parse_codec_field_from_node(
                             element: format!("field '{id}'"),
                             attr: "sce:bit-size".into(),
                             value: bs.clone(),
-                            detail: "expected integer, 'tail', 'length-ref', or 'vle'".into(),
+                            detail:
+                                "expected integer, 'tail', 'length-ref', 'vle', or 'quic-varint'"
+                                    .into(),
                         },
                     )
                 })?;
@@ -10920,9 +10975,10 @@ fn validate_codec_length_field_refs(
                         // OK — byte-aligned width that decode_multibyte_unified
                         // folds natively across all 6 backends.
                     }
-                    BitSize::Vle { .. } => {
+                    BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
                         // OK — streaming-path compute_n_* reads the typed
-                        // local that the VLE decode bound earlier.
+                        // local that the VLE or QUIC varint decode bound
+                        // earlier (docs/adr/0198).
                     }
                     BitSize::Fixed { bits } => {
                         return Err(invalid(format!(
@@ -10943,15 +10999,17 @@ fn validate_codec_length_field_refs(
                             BitSize::Repeat { .. } => "repeat",
                             BitSize::TlvChain { .. } => "tlv-chain",
                             BitSize::Embed => "embed",
-                            BitSize::Fixed { .. } | BitSize::Vle { .. } => {
+                            BitSize::Fixed { .. }
+                            | BitSize::Vle { .. }
+                            | BitSize::QuicVarint { .. } => {
                                 unreachable!("matched by prior arms")
                             }
                         };
                         return Err(invalid(format!(
                             "sibling '{sibling_id}' has bit-size '{kind}' \
                              which cannot supply a length value; only Fixed \
-                             (bits ∈ {{8, 16, 24, 32}}) and Vle integer \
-                             fields are valid length-sources"
+                             (bits ∈ {{8, 16, 24, 32}}), Vle and quic-varint \
+                             integer fields are valid length-sources"
                         )));
                     }
                 }
@@ -11344,6 +11402,7 @@ fn validate_codec_dma_alignment(
                     BitSize::Tail => "tail",
                     BitSize::LengthRef => "length-ref",
                     BitSize::Vle { .. } => "vle",
+                    BitSize::QuicVarint { .. } => "quic-varint",
                     BitSize::Repeat { .. } => "repeat",
                     BitSize::TlvChain { .. } => "tlv-chain",
                     BitSize::Embed => "embed",
@@ -21318,5 +21377,100 @@ mod unsigned_attr_tests {
             Some(None),
             "an absent attribute is absent, not refused"
         );
+    }
+}
+
+#[cfg(test)]
+mod quic_varint_tests {
+    use crate::forge::error::{ForgeError, ValidationError};
+    use crate::forge::model::{BitSize, CodecModel, ForgeDocument};
+
+    /// The codec whose data model is `body`, or the validation error it is
+    /// refused with.
+    fn codec(imports: &str, body: &str) -> Result<CodecModel, ValidationError> {
+        let xml = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                       sce:kind="codec" name="t">{imports}<datamodel>{body}</datamodel></scxml>"#
+        );
+        let label = crate::DocumentLabel {
+            identifier: "t",
+            diagnostic_label: ".scxml-fixture",
+        };
+        match super::parse_forge(&xml, label) {
+            Ok(Some(ForgeDocument::Codec(m))) => Ok(m),
+            Ok(_) => panic!("the fixture is not a codec document"),
+            Err(located) => match located.error {
+                ForgeError::Validation(v) => Err(*v),
+                other => panic!("not a validation error: {other:?}"),
+            },
+        }
+    }
+
+    /// Every unsigned type is a `quic-varint` of its width (docs/adr/0198 D1).
+    #[test]
+    fn a_quic_varint_of_each_unsigned_type_holds_its_width() {
+        for (ty, width) in [("uint8", 8), ("uint16", 16), ("uint32", 32), ("uint64", 64)] {
+            let m = codec(
+                "",
+                &format!(
+                    r#"<sce:field id="n" sce:type="{ty}" sce:byte="0" sce:bit-size="quic-varint"/>"#
+                ),
+            )
+            .unwrap_or_else(|e| panic!("{ty}: {e:?}"));
+            assert!(
+                matches!(m.fields[0].bit_size, BitSize::QuicVarint { width_bits } if width_bits == width),
+                "{ty}"
+            );
+            assert!(
+                m.fields[0].is_quic_varint() && m.fields[0].is_varint(),
+                "{ty}"
+            );
+        }
+    }
+
+    /// A signed type is refused as `vle` refuses one, with the rule written
+    /// out (docs/adr/0198 D2).
+    #[test]
+    fn a_signed_quic_varint_is_refused_as_a_signed_vle_is() {
+        for ty in ["int8", "int16", "int32", "int64"] {
+            let refused = codec(
+                "",
+                &format!(
+                    r#"<sce:field id="n" sce:type="{ty}" sce:byte="0" sce:bit-size="quic-varint"/>"#
+                ),
+            )
+            .expect_err("a signed quic-varint is refused");
+            match refused {
+                ValidationError::AttributeRuleViolated { value, rule, .. } => {
+                    assert_eq!(value, "quic-varint", "{ty}");
+                    assert!(
+                        rule.contains("uint8, uint16, uint32, uint64"),
+                        "{ty}: {rule}"
+                    );
+                }
+                other => panic!("{ty}: {other:?}"),
+            }
+        }
+    }
+
+    /// A known arm of a tag a 64-bit `quic-varint` carries whole holds at most
+    /// 2^62 - 1 (docs/adr/0198 D5).
+    #[test]
+    fn an_arm_past_62_bits_of_a_quic_varint_tag_is_refused() {
+        let imports = r#"<sce:import src="a.scxml" kind="codec" as="a"/>"#;
+        let variant = |value: &str| {
+            format!(
+                r#"<sce:field id="kind" sce:type="uint64" sce:byte="0" sce:bit-size="quic-varint"/>
+                   <sce:variant tag="kind"><sce:arm value="{value}" type="a"/></sce:variant>"#
+            )
+        };
+        assert!(codec(imports, &variant("0x3FFFFFFFFFFFFFFF")).is_ok());
+        match codec(imports, &variant("0x4000000000000000")) {
+            Err(ValidationError::AttributeRuleViolated { attr, value, .. }) => {
+                assert_eq!(attr, "value");
+                assert_eq!(value, "0x4000000000000000");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

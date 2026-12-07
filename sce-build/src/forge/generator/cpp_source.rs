@@ -18,7 +18,7 @@ use super::*;
 use crate::forge::bit_layout::BitSpan;
 use crate::forge::codec_constraints::{DispatchBits, UseSite};
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource, InputValue};
-use crate::forge::codec_totality::RefusalKind;
+use crate::forge::codec_totality::{largest_held, RefusalKind};
 use crate::forge::encode_plan::{
     list_law, Absent, Against, ArmDispatch, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive,
     Derived, EncodePlan, EntryId, Guard, HandedFrom, Measure, Measured, Narrow, Number, NumberInto,
@@ -276,10 +276,11 @@ const FIXED_LAYOUT_UNGATED: &str =
     "a fixed layout has no gated field and no group (model::fields_lay_out_by_byte)";
 
 /// Why every field has a width the printer writes: the bit sizes are fixed,
-/// tail, length-ref, embed, repeat, chain or VLE, and the parser makes a VLE
-/// only of `uint16`, `uint32` or `uint64`, which the sink writes whole.
-const EVERY_WIDTH_WRITTEN: &str =
-    "the parser makes a VLE only of uint16, uint32 or uint64, which the sink writes whole";
+/// tail, length-ref, embed, repeat, chain, VLE or QUIC integer, and the parser
+/// makes a VLE only of `uint16`, `uint32` or `uint64` and a QUIC integer only
+/// of an unsigned type (docs/adr/0198), which the sink writes whole.
+const EVERY_WIDTH_WRITTEN: &str = "the parser makes a VLE only of uint16, uint32 or uint64, and a \
+     QUIC integer only of an unsigned type, which the sink writes whole";
 
 /// Why a field written where the value holds it is an element the value
 /// presents as an optional value or a member of a group: the plan guards a
@@ -4845,6 +4846,38 @@ pub(super) fn render(
             unreachable!("{}", ENCODED_INTO_FIELD);
         }
     }
+    // Each 64-bit `quic-varint` whose value the source says, held to the
+    // sixty-two bits its encoding carries, under the guard it is written
+    // under, before the first byte (docs/adr/0198 D5).
+    for write in &plan.program {
+        let Write::Streamed { field, guard, .. } = write else {
+            continue;
+        };
+        if !plan
+            .totality
+            .refuses(RefusalKind::VarintOutOfRange, &field.id)
+        {
+            continue;
+        }
+        let past = format!(
+            "static_cast<std::uint64_t>({}) > 0x{QUIC_VARINT_MAX:X}ull",
+            read(field)
+        );
+        let test = match guard {
+            Guard::Always => past,
+            Guard::Present => format!(
+                "{}.has_value() && {past}",
+                element(field)
+                    .unwrap_or_else(|| unreachable!("`{}`: {}", field.id, PRESENT_IS_HELD))
+                    .local()
+            ),
+            Guard::Gate => format!("({}) && {past}", gate_test(field)),
+        };
+        before.push_str(&format!(
+            "        if ({test}) {}\n",
+            refuse(RefusalKind::VarintOutOfRange, &field.id)
+        ));
+    }
     // The statements of a guarded write, inside the test that guards it.
     let guarded = |test: String, body: String| {
         let mut out = format!("        if ({test}) {{\n");
@@ -4918,8 +4951,8 @@ pub(super) fn render(
                     // One a gate decides is written where it is present, as the
                     // source it holds then.
                     BitSize::Embed => {
-                        let embedded = element(field)
-                            .expect("an embedded field is a body the value presents");
+                        let embedded =
+                            element(field).expect("an embedded field is a body the value presents");
                         let held = embedded
                             .body
                             .as_ref()
@@ -5045,7 +5078,7 @@ pub(super) fn render(
                                     update("                    ", &identifier(&format!("(*_n_{name})")))
                             )
                         } else {
-                        match ends {
+                            match ends {
                             // A chain sets on each entry but the last the flag
                             // its entries end on, in place of the one the entry
                             // presents.
@@ -5092,13 +5125,19 @@ pub(super) fn render(
                     }
                     BitSize::Fixed { .. } => fixed_write(plan, field, &read(field)),
                     BitSize::Tail | BitSize::LengthRef => bytes_write(field),
-                    BitSize::Vle {
-                        width_bits: width_bits @ (16 | 32 | 64),
-                    } => format!(
-                        "        if (auto _e = w.write_vle_u{width_bits}(static_cast<std::uint{width_bits}_t>({})); _e) return _e;\n",
-                        read(field)
-                    ),
-                    BitSize::Vle { .. } => unreachable!("`{}`: {}", field.id, EVERY_WIDTH_WRITTEN),
+                    BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
+                        let varint = Varint::of(&field.bit_size)
+                            .filter(|varint| varint.supported())
+                            .unwrap_or_else(|| {
+                                unreachable!("`{}`: {}", field.id, EVERY_WIDTH_WRITTEN)
+                            });
+                        format!(
+                            "        if (auto _e = w.write_{}(static_cast<std::uint{}_t>({})); _e) return _e;\n",
+                            varint.snake(),
+                            varint.width_bits,
+                            read(field)
+                        )
+                    }
                 };
                 before.push_str(&match guard {
                     Guard::Always => body,
@@ -5748,17 +5787,6 @@ fn refusal(plan: &EncodePlan<'_>, kind: RefusalKind, at: &str) -> String {
     format!("return ::SCE::Forge::{};", plan.totality.require(kind, at))
 }
 
-/// The largest value the integer type `ty` holds, or `None` for another type.
-fn largest_of(ty: &SceType) -> Option<u64> {
-    let bits = ty.int_bit_width()?;
-    let bits = if ty.is_signed() { bits - 1 } else { bits };
-    Some(if bits >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << bits) - 1
-    })
-}
-
 /// The name the encode's locals of the derived `element` are named by.
 fn derived_local(l: &LangCtx, element: &ElementId) -> String {
     match element {
@@ -5879,7 +5907,7 @@ fn derive_number(
             let name = l.codec_field_id(&field.id);
             // A number past what the field holds is no frame (docs/adr/0065 §5).
             if *narrow == Narrow::Checked {
-                let most = largest_of(&field.sce_type)
+                let most = largest_held(field)
                     .expect("a length that may not fit its field is held in an integer field");
                 let past = format!("static_cast<std::uint64_t>({size}) > 0x{most:X}ull");
                 let test = match &present {

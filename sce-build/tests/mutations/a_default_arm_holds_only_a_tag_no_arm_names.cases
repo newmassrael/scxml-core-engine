@@ -30,7 +30,7 @@ PY
 mutation_case "a default arm's tag is bounded by its type, not by its bits" <<'PY'
 edit("sce-build/src/forge/codec_totality.rs",
      r'''        Some(def) => def.width.max(1),
-        None => unsigned_bits(&ty).unwrap_or(64),''',
+        // A tag read whole''',
      r'''        Some(_) => unsigned_bits(&ty).unwrap_or(64),
-        None => unsigned_bits(&ty).unwrap_or(64),''')
+        // A tag read whole''')
 PY

@@ -43,7 +43,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::forge::model::{
-    vle_cap_bytes, BitSize, CodecEncoding, CodecField, CodecModel, ForgeKind, SceType,
+    quic_varint_cap_bytes, vle_cap_bytes, BitSize, CodecEncoding, CodecField, CodecModel,
+    ForgeKind, SceType,
 };
 
 /// A codec document together with what each of its imports resolved to, so that
@@ -295,6 +296,7 @@ fn streamed_fields(codec: &SizedCodec) -> Result<u64, Unbounded> {
             BitSize::Fixed { bits } => u64::from(bits.div_ceil(8)),
             BitSize::Tail | BitSize::LengthRef => payload_bytes(field, &codec.model.fields)?,
             BitSize::Vle { width_bits } => u64::from(vle_cap_bytes(*width_bits)),
+            BitSize::QuicVarint { width_bits } => u64::from(quic_varint_cap_bytes(*width_bits)),
             BitSize::Repeat { .. } => {
                 let count = field
                     .bound(&codec.model.fields)
@@ -400,7 +402,7 @@ fn always_writes(codec: &SizedCodec, field: &CodecField) -> bool {
     field.present_if.is_none()
         && match &field.bit_size {
             BitSize::Fixed { bits } => *bits > 0,
-            BitSize::Vle { .. } => true,
+            BitSize::Vle { .. } | BitSize::QuicVarint { .. } => true,
             BitSize::Tail
             | BitSize::LengthRef
             | BitSize::Repeat { .. }
@@ -712,6 +714,20 @@ mod tests {
         // A u64 VLE is at most 9 bytes; the string is at most 128: 9 + 128 = 137.
         let xml = locator_xml(r#"sce:max-size="128""#);
         assert_eq!(largest_encoded_bytes(&sized(&xml, Vec::new())), Ok(137));
+    }
+
+    #[test]
+    fn a_quic_varint_counts_at_the_longest_length_its_width_takes() {
+        // RFC 9000 §16: a uint8 past 63 takes 2 bytes, a uint16 past 16383
+        // takes 4, a uint32 past 2^30 - 1 and any uint64 take 8: 2 + 4 + 8 + 8 = 22.
+        let xml = positional_xml(
+            "",
+            r#"<sce:field id="a" sce:type="uint8" sce:byte="0" sce:bit-size="quic-varint"/>
+    <sce:field id="b" sce:type="uint16" sce:byte="1" sce:bit-size="quic-varint"/>
+    <sce:field id="c" sce:type="uint32" sce:byte="2" sce:bit-size="quic-varint"/>
+    <sce:field id="d" sce:type="uint64" sce:byte="3" sce:bit-size="quic-varint"/>"#,
+        );
+        assert_eq!(largest_encoded_bytes(&sized(&xml, Vec::new())), Ok(22));
     }
 
     #[test]

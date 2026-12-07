@@ -36,7 +36,7 @@ use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, ContentLineEntry, ContentLineModel, FlagBind,
-    LengthBound, SceType,
+    LengthBound, SceType, QUIC_VARINT_MAX,
 };
 use crate::forge::value_type::TypeScope;
 
@@ -53,6 +53,11 @@ pub enum RefusalKind {
     PresentIfMismatch,
     /// Two things a value says of one number disagree.
     InconsistentSource,
+    /// A 64-bit `quic-varint` field the source presents, whose value may be
+    /// past the sixty-two bits its encoding carries (docs/adr/0198 D5). The
+    /// encode answers it with the failure a decode answers a variable-length
+    /// integer past its width with.
+    VarintOutOfRange,
     /// A CBOR text or byte string past its `sce:max-size`, an enum value no
     /// unsigned integer carries, or a list of fewer records than its lower
     /// count.
@@ -83,6 +88,7 @@ impl RefusalKind {
             RefusalKind::LengthOutOfRange => "LengthOutOfRange",
             RefusalKind::PresentIfMismatch => "PresentIfMismatch",
             RefusalKind::InconsistentSource => "InconsistentSource",
+            RefusalKind::VarintOutOfRange => "VleWidthOverflow",
             RefusalKind::CborOutOfRange => "CborOutOfRange",
             RefusalKind::CborWrongLength => "CborWrongLength",
             RefusalKind::LineBadValue => "LineBadValue",
@@ -447,6 +453,20 @@ fn unsigned_bits(ty: &SceType) -> Option<u32> {
     })
 }
 
+/// The largest value the field `field` carries: what its integer type holds,
+/// met with what its encoding holds, 2^62 - 1 for a `quic-varint`
+/// (docs/adr/0198 D5); `None` for a field of another type. The one statement
+/// of the bound a derived number is checked against before it is written into
+/// the field, which every backend's encode reads (docs/adr/0065 §5).
+pub fn largest_held(field: &CodecField) -> Option<u64> {
+    let largest = largest_of(&field.sce_type)?;
+    Some(if field.is_quic_varint() {
+        largest.min(QUIC_VARINT_MAX)
+    } else {
+        largest
+    })
+}
+
 /// The largest value an integer type holds, or `None` for another type.
 fn largest_of(ty: &SceType) -> Option<u64> {
     Some(match ty {
@@ -581,7 +601,17 @@ pub fn unknown_tag(m: &CodecModel) -> Option<UnknownTag> {
     let ty = tag_type(m);
     let bits = match tag_flag(m) {
         Some(def) => def.width.max(1),
-        None => unsigned_bits(&ty).unwrap_or(64),
+        // A tag read whole from a 64-bit `quic-varint` holds the sixty-two
+        // bits its encoding carries (docs/adr/0198 D5).
+        None => variant
+            .tag_field
+            .as_ref()
+            .and_then(|id| m.fields.iter().find(|f| &f.id == id))
+            .filter(|carrier| carrier.varint_narrower_than_type())
+            .map_or_else(
+                || unsigned_bits(&ty).unwrap_or(64),
+                |_| QUIC_VARINT_MAX.count_ones(),
+            ),
     };
     Some(UnknownTag {
         ty,
@@ -690,6 +720,24 @@ fn positional(m: &CodecModel, imports: &mut dyn Imports, out: &mut Vec<Refusal>)
                     "the field may be given where `{}` says it is absent, or left out where it \
                      says it is there",
                     check.gate
+                ),
+            );
+        }
+    }
+
+    // A 64-bit QUIC variable-length integer the source presents, or states
+    // where what it measures is absent, may hold a value its encoding has no
+    // room for (docs/adr/0198 D5). A number the encode derives is held to the
+    // same bound in `derived`.
+    for field in m.fields.iter().filter(|f| f.varint_narrower_than_type()) {
+        if presented(&roles, field) || stated(m, &roles, field) {
+            push(
+                out,
+                RefusalKind::VarintOutOfRange,
+                &field.id,
+                format!(
+                    "the value may be past {QUIC_VARINT_MAX}, the largest a QUIC \
+                     variable-length integer carries"
                 ),
             );
         }
@@ -871,9 +919,10 @@ fn derived(
             let Some(field) = field_of(name) else {
                 return;
             };
-            // A 64-bit unsigned field holds every length and count; any other
-            // holds the number only where the number's bound is no larger.
-            let largest = largest_of(&field.sce_type);
+            // A 64-bit unsigned field holds every length and count; any other,
+            // a 64-bit `quic-varint` among them, holds the number only where
+            // the number's bound is no larger.
+            let largest = largest_held(field);
             if !number_fits(largest, bound) {
                 push(
                     out,
@@ -1478,6 +1527,91 @@ mod tests {
                </datamodel></scxml>"#,
         );
         assert!(analyse(&wide, &mut NoImports).is_total());
+    }
+
+    /// A 64-bit `quic-varint` carries sixty-two bits (docs/adr/0198 D5): one the
+    /// source presents is refused past them, and a narrower one, whose type
+    /// the encoding holds whole, is not.
+    #[test]
+    fn a_64_bit_quic_varint_the_source_presents_is_refused_past_62_bits() {
+        let m = model(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                       sce:kind="codec" name="t"><datamodel>
+                 <sce:field id="narrow" sce:type="uint32" sce:byte="0" sce:bit-size="quic-varint"/>
+                 <sce:field id="wide" sce:type="uint64" sce:byte="1" sce:bit-size="quic-varint"/>
+                 <sce:field id="zint" sce:type="uint64" sce:byte="2" sce:bit-size="vle"/>
+               </datamodel></scxml>"#,
+        );
+        assert_eq!(
+            kinds(&m),
+            vec![(RefusalKind::VarintOutOfRange, "wide".to_string())]
+        );
+        assert_eq!(
+            RefusalKind::VarintOutOfRange.error_variant(),
+            Some("VleWidthOverflow")
+        );
+        let held: Vec<Option<u64>> = m.fields.iter().map(largest_held).collect();
+        assert_eq!(
+            held,
+            vec![
+                Some(u64::from(u32::MAX)),
+                Some(QUIC_VARINT_MAX),
+                Some(u64::MAX)
+            ]
+        );
+    }
+
+    /// A length a 64-bit `quic-varint` carries is held to 2^62 - 1 as a length
+    /// is held to its field's width: refused where its content states no bound
+    /// within that, total where it does, where a 64-bit VLE is total either way.
+    #[test]
+    fn a_length_in_a_64_bit_quic_varint_is_held_to_62_bits() {
+        let codec = |len: &str, max: &str| {
+            model(&format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                           sce:kind="codec" name="t"><datamodel>
+                     <sce:field id="len" sce:type="uint64" sce:byte="0" sce:bit-size="{len}"/>
+                     <sce:field id="data" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+                                sce:length-field="len" {max}/>
+                   </datamodel></scxml>"#
+            ))
+        };
+        assert_eq!(
+            kinds(&codec("quic-varint", "")),
+            vec![(RefusalKind::LengthOutOfRange, "len".to_string())]
+        );
+        assert!(analyse(
+            &codec("quic-varint", r#"sce:max-size="255""#),
+            &mut NoImports
+        )
+        .is_total());
+        assert!(analyse(&codec("vle", ""), &mut NoImports).is_total());
+    }
+
+    /// A default arm of a tag read whole from a 64-bit `quic-varint` holds the
+    /// sixty-two bits the encoding carries, so its encode has nothing to refuse.
+    #[test]
+    fn a_default_arm_of_a_quic_varint_tag_holds_62_bits() {
+        let m = model(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                       sce:kind="codec" name="t">
+                 <sce:import src="a.scxml" kind="codec" as="a"/>
+                 <sce:import src="b.scxml" kind="codec" as="b"/>
+                 <datamodel>
+                 <sce:field id="kind" sce:type="uint64" sce:byte="0" sce:bit-size="quic-varint"/>
+                 <sce:variant tag="kind">
+                   <sce:arm value="0x06" type="a"/>
+                   <sce:arm value="0x08" type="b"/>
+                   <sce:default type="a"/>
+                 </sce:variant>
+               </datamodel></scxml>"#,
+        );
+        let unknown = unknown_tag(&m).expect("the variant has a default arm");
+        assert_eq!(unknown.bits, 62);
+        assert_eq!(unknown.max_below_type(), Some(QUIC_VARINT_MAX));
+        assert!(unknown.admits(QUIC_VARINT_MAX));
+        assert!(!unknown.admits(QUIC_VARINT_MAX + 1));
+        assert!(analyse(&m, &mut NoImports).is_total(), "{:?}", kinds(&m));
     }
 
     #[test]

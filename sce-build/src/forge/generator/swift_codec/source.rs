@@ -72,7 +72,7 @@
 
 use super::*;
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource, InputValue};
-use crate::forge::codec_totality::RefusalKind;
+use crate::forge::codec_totality::{largest_held, RefusalKind};
 use crate::forge::encode_plan::{
     Absent, Against, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive, Derived, Element,
     EncodePlan, EntryId, Guard, HandedFrom, InputCheck, Law, ListWrite, Measured, Narrow, Number,
@@ -1129,6 +1129,7 @@ pub(crate) fn unlowered_positional(
             field.bit_size,
             BitSize::Fixed { .. }
                 | BitSize::Vle { .. }
+                | BitSize::QuicVarint { .. }
                 | BitSize::Tail
                 | BitSize::LengthRef
                 | BitSize::Embed
@@ -1265,6 +1266,13 @@ fn writes_refusal(plan: &EncodePlan<'_>, kind: RefusalKind, element: &str) -> bo
             });
             past_its_field || below_its_arithmetic
         }),
+        // A 64-bit QUIC integer the value says, held to the bits its encoding carries
+        // (docs/adr/0198 D5).
+        RefusalKind::VarintOutOfRange => plan
+            .model
+            .fields
+            .iter()
+            .any(|f| f.id == element && f.varint_narrower_than_type()),
         // A body or a list the value presents, as an element or in the arm of a gate group.
         RefusalKind::Child => {
             plan.model.fields.iter().any(|f| {
@@ -1887,17 +1895,6 @@ fn body_bytes(field: &str) -> String {
     format!("{field}_bytes")
 }
 
-/// The largest value the integer type `ty` holds, or `None` for another type.
-fn largest_of(ty: &SceType) -> Option<u64> {
-    let bits = ty.int_bit_width()?;
-    let bits = if ty.is_signed() { bits - 1 } else { bits };
-    Some(if bits >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << bits) - 1
-    })
-}
-
 /// The number the derived `named` holds, made from what it measures as the Rust encode's `combine`
 /// makes it (docs/adr/0081 §1), and, where every measure may be absent, the test that one is there;
 /// the statements it needs are pushed onto `body`. The first measure always there fixes it, and every
@@ -1993,7 +1990,7 @@ fn field_number(
     };
     let ty = l.type_name(&field.sce_type).into_owned();
     if *narrow == Narrow::Checked {
-        let most = largest_of(&field.sce_type)
+        let most = largest_held(field)
             .expect("a length that may not fit its field is held in an integer field");
         let past = format!("{size} > 0x{most:X}");
         let test = match present {
@@ -2773,6 +2770,30 @@ pub(super) fn context(
             presented_read(plan, &f.id),
             refusal(plan, RefusalKind::PresentIfMismatch, &f.id)
         ));
+    }
+    // A 64-bit QUIC integer the value says is held to the sixty-two bits its encoding carries,
+    // under the guard it is written under, before the first byte (docs/adr/0198 D5).
+    for write in &plan.program {
+        let Write::Streamed {
+            field: f, guard, ..
+        } = write
+        else {
+            continue;
+        };
+        if !plan.totality.refuses(RefusalKind::VarintOutOfRange, &f.id) {
+            continue;
+        }
+        let refused = refusal(plan, RefusalKind::VarintOutOfRange, &f.id);
+        let past = |value: &str| format!("{value} > 0x{QUIC_VARINT_MAX:X}");
+        body.push(match guard {
+            Guard::Always => format!("if {} {{ {refused} }}", past(&read(f))),
+            Guard::Present => format!(
+                "if let {HELD} = {}, {} {{ {refused} }}",
+                presented_read(plan, &f.id),
+                past(HELD)
+            ),
+            Guard::Gate => format!("if {} && {} {{ {refused} }}", gate_test(f), past(&read(f))),
+        });
     }
     // A frame laid out by byte is written into zeros as long as its fixed part, and the bytes or
     // text after it appended, the arm of a variant among them; one written in turn grows as each

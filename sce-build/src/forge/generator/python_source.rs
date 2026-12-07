@@ -25,7 +25,7 @@
 use super::*;
 use crate::forge::codec_constraints::{flag_bits, DispatchBits, UseSite};
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource, InputValue};
-use crate::forge::codec_totality::RefusalKind;
+use crate::forge::codec_totality::{largest_held, RefusalKind};
 use crate::forge::encode_plan::{
     Absent, Against, ArmDispatch, Automaton, CheckSite, Clause, CodecPlan, Derive, Element,
     EncodePlan, EntryId, Guard, HandedFrom, InputCheck, Law, Measure, Measured, Narrow, Number,
@@ -37,11 +37,12 @@ pub(super) mod cbor;
 pub(super) mod content_line;
 pub(super) mod source_case;
 
-/// Why a VLE the printer writes is of a width the runtime's writer takes: the
-/// parser makes a VLE only of `uint16`, `uint32` or `uint64` ("vle requires
-/// sce:type in {uint16, uint32, uint64}").
-const EVERY_VLE_WRITTEN: &str =
-    "the parser makes a VLE only of uint16, uint32 or uint64, which the runtime writes";
+/// Why a VLE or a QUIC integer the printer writes is of a width the runtime's
+/// writer takes: the parser makes a VLE only of `uint16`, `uint32` or `uint64`
+/// ("vle requires sce:type in {uint16, uint32, uint64}"), and a QUIC one only of
+/// an unsigned type (docs/adr/0198).
+const EVERY_VLE_WRITTEN: &str = "the parser makes a VLE only of uint16, uint32 or uint64, and a \
+     QUIC integer only of an unsigned type, which the runtime writes";
 
 /// Why a fixed field of a frame written field by field is of whole bytes: the
 /// parser refuses one of part of its bytes there, which leaves bits no other
@@ -2754,6 +2755,31 @@ fn encode_source(
             unreachable!("{}", ENCODED_INTO_FIELD);
         }
     }
+    // Each 64-bit `quic-varint` whose value the source says, held to the
+    // sixty-two bits its encoding carries, under the guard it is written
+    // under, before the first byte (docs/adr/0198 D5).
+    for write in &plan.program {
+        let Write::Streamed { field, guard, .. } = write else {
+            continue;
+        };
+        if !plan
+            .totality
+            .refuses(RefusalKind::VarintOutOfRange, &field.id)
+        {
+            continue;
+        }
+        let value = read(field);
+        let past = format!("{value} > 0x{QUIC_VARINT_MAX:X}");
+        let test = match guard {
+            Guard::Always => past,
+            Guard::Present => format!("{value} is not None and {past}"),
+            Guard::Gate => format!("({}) and {past}", gate_test(field)),
+        };
+        out.push_str(&format!(
+            "    if {test}:\n        {}\n",
+            raise(plan, RefusalKind::VarintOutOfRange, &field.id)
+        ));
+    }
     // A codec it holds can refuse the value as it is written, so the frame is
     // written whole first and handed to the caller's sink only once it is, as
     // a count over a sink that keeps nothing precedes the write in the other
@@ -2812,17 +2838,17 @@ fn encode_source(
                     }
                     // The runtime's writer, as the template's encode calls it,
                     // at the body's indentation of a function of the module.
-                    BitSize::Vle {
-                        width_bits: width_bits @ (16 | 32 | 64),
-                    } => {
+                    BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
+                        let varint = Varint::of(&field.bit_size)
+                            .filter(|varint| varint.supported())
+                            .unwrap_or_else(|| {
+                                unreachable!("`{}`: {}", field.id, EVERY_VLE_WRITTEN)
+                            });
                         let value = l.codec_carrier_expr(&field.sce_type, &read(field));
                         format!(
                             "    {}\n",
-                            vle_encode_block(&value, *width_bits, l.lang).trim()
+                            varint_encode_block(&value, varint, l.lang).trim()
                         )
-                    }
-                    BitSize::Vle { .. } => {
-                        unreachable!("`{}`: {}", field.id, EVERY_VLE_WRITTEN)
                     }
                     BitSize::Tail | BitSize::LengthRef => {
                         format!("    w.write_bytes({})\n", wire_bytes(field, &read(field)))
@@ -3364,17 +3390,6 @@ fn raise(plan: &EncodePlan<'_>, kind: RefusalKind, at: &str) -> String {
     format!("raise {class}(\"{at}\")")
 }
 
-/// The largest value the integer type `ty` holds, or `None` for another type.
-fn largest_of(ty: &SceType) -> Option<u64> {
-    let bits = ty.int_bit_width()?;
-    let bits = if ty.is_signed() { bits - 1 } else { bits };
-    Some(if bits >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << bits) - 1
-    })
-}
-
 /// The identifier of `entry`, a source of the entry codec of the chain
 /// `chain`, as an `int`: the flag or field the chain's `entry-id` names, read
 /// off the entry, less the flags it leaves out.
@@ -3574,7 +3589,7 @@ fn derive_number(
     let name = l.codec_field_id(&field.id);
     // A number past what the field holds is no frame (docs/adr/0065 §5).
     if *narrow == Narrow::Checked {
-        let most = largest_of(&field.sce_type)
+        let most = largest_held(field)
             .expect("a length that may not fit its field is held in an integer field");
         let past = format!("{size} > 0x{most:X}");
         let test = match &present {

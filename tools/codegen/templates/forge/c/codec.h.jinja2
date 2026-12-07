@@ -178,7 +178,7 @@ typedef struct {
 {% if field.c_emit_len_member %}
     size_t  {{ field.id }}_len;
 {% endif %}
-{% elif field.is_variable and not field.is_vle %}
+{% elif field.is_variable and not field.is_varint %}
     /* variable-length payload (sce:bit-size="{{ field.bit_size_kind }}", sce:max-size="{{ field.max_size }}") */
     uint8_t {{ field.id }}[{{ field.max_size }}];
 {% if field.c_emit_len_member %}

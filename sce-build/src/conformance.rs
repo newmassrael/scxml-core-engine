@@ -48,7 +48,8 @@ pub enum CanonicalType {
     U16,
     U32,
     /// Used by codec fields declared `sce:type="uint64" sce:bit-size="vle"`
-    /// (RFC §synth-5-B App. B canonical Zenoh ZInt). Round-trip oracle vectors
+    /// (RFC §synth-5-B App. B canonical Zenoh ZInt) or `"quic-varint"`
+    /// (docs/adr/0198). Round-trip oracle vectors
     /// store the decoded value as a JSON integer literal up to u64::MAX.
     U64,
     F32,

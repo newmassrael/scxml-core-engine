@@ -9641,7 +9641,7 @@ fn validate_and_enrich_imports(
                 ));
                 // The same frame as a decode accepts it, which a receive
                 // slot holds: each VLE at the nine bytes of its longest
-                // ZInt. A fresh walk, so the cycle guard starts as the
+                // ZInt, each QUIC integer at eight (docs/adr/0198). A fresh walk, so the cycle guard starts as the
                 // written walk's did.
                 let mut received_visited: HashSet<PathBuf> = HashSet::new();
                 received_visited.insert(source.path.clone());
@@ -10463,8 +10463,8 @@ fn validate_link_pool_framer_resolution(
     // link without zero-copy pools is a valid v1 shape, the framer-
     // only path). A transmit slot holds the frame the encode writes; a
     // receive slot holds the frame a peer sends, which the decode accepts
-    // with each VLE padded to its longest ZInt, so it is held to that
-    // larger frame.
+    // with each VLE padded to its longest ZInt and each QUIC integer to
+    // eight bytes, so it is held to that larger frame.
     for (side, pool_ref, framer_bytes) in [
         ("rx", &link.rx_pool, framer.codec_max_received_bytes),
         ("tx", &link.tx_pool, framer.codec_max_bytes),

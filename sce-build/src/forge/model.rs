@@ -2781,6 +2781,15 @@ pub enum BitSize {
     /// 8 data bits so a u64 tops out at 9 bytes (not 10). Canonical
     /// Zenoh ZInt is `Vle { width_bits: 64 }`.
     Vle { width_bits: u32 },
+    /// QUIC variable-length integer (RFC 9000 §16, docs/adr/0198): the two
+    /// highest bits of the first byte name a length of 1, 2, 4 or 8 bytes,
+    /// and the rest of them hold the value, most significant first, so a
+    /// value holds at most 62 bits ([`QUIC_VARINT_MAX`]). `width_bits`
+    /// (8/16/32/64) is the width of the field's unsigned type, which bounds
+    /// the value a decode accepts; an encode writes the shortest length that
+    /// holds the value ([`quic_varint_cap_bytes`] at most), and a decode
+    /// reads every length.
+    QuicVarint { width_bits: u32 },
     /// RFC §synth-5-B B2 repeat primitive — list of imported-codec elements.
     /// The decoded host type is `Vec<T>` / `std::vector<T>` / ... where
     /// T is resolved via the field's [`CodecField::repeat_body_alias`].
@@ -2861,6 +2870,7 @@ impl BitSize {
             Self::Tail => "tail".into(),
             Self::LengthRef => "length-ref".into(),
             Self::Vle { .. } => "vle".into(),
+            Self::QuicVarint { .. } => "quic-varint".into(),
             Self::Repeat { .. } => "<sce:repeat>".into(),
             Self::TlvChain { .. } => "<sce:tlv-chain>".into(),
             Self::Embed => "<sce:embed>".into(),
@@ -2895,6 +2905,38 @@ pub(crate) fn vle_cap_bytes(width_bits: u32) -> u32 {
 /// accepts it.
 pub(crate) const ZINT_MAX_BYTES: u32 = 9;
 
+/// The largest value a QUIC variable-length integer holds: 62 bits, the two
+/// highest bits of its first byte naming its length (RFC 9000 §16). A value
+/// of a 64-bit `quic-varint` field past it has no encoding (docs/adr/0198).
+pub const QUIC_VARINT_MAX: u64 = (1 << 62) - 1;
+
+/// The most bytes one QUIC variable-length integer takes on the wire, at
+/// every width: eight. A decode reads every length the prefix names, so a peer
+/// may pad a narrow field's value to this many bytes and the decode accepts it.
+pub(crate) const QUIC_VARINT_MAX_BYTES: u32 = 8;
+
+/// The bytes of the shortest QUIC variable-length integer of the largest
+/// value a `width_bits`-wide field holds: what an encode of the field writes at
+/// most. One byte holds 6 bits, two 14, four 30 and eight 62 (RFC 9000 §16),
+/// so a `u8` is at most 2, a `u16` 4, a `u32` and a `u64` 8. An encode bound
+/// only, as [`vle_cap_bytes`] is: a decode reads up to
+/// [`QUIC_VARINT_MAX_BYTES`] at every width.
+pub(crate) fn quic_varint_cap_bytes(width_bits: u32) -> u32 {
+    match width_bits {
+        0..=6 => 1,
+        7..=14 => 2,
+        15..=30 => 4,
+        _ => QUIC_VARINT_MAX_BYTES,
+    }
+}
+
+/// The bits of the value a `quic-varint` field of `width_bits` carries: its
+/// type's width, and 62 for a 64-bit one, the most the encoding holds
+/// (docs/adr/0198).
+pub(crate) fn quic_varint_value_bits(width_bits: u32) -> u32 {
+    width_bits.min(62)
+}
+
 /// Which side of the wire a codec's largest frame is counted for. The two
 /// differ in one place, a VLE field: an encode writes the minimal ZInt of its
 /// value ([`vle_cap_bytes`] at most), and a decode accepts any encoding of a
@@ -2917,6 +2959,16 @@ impl FrameBound {
         match self {
             FrameBound::Written => vle_cap_bytes(width_bits),
             FrameBound::Received => ZINT_MAX_BYTES,
+        }
+    }
+
+    /// The most bytes a `quic-varint` field of `width_bits` takes on this
+    /// side: the shortest encoding of its largest value written, any of the
+    /// four lengths received (docs/adr/0198).
+    pub fn quic_varint_bytes(self, width_bits: u32) -> u32 {
+        match self {
+            FrameBound::Written => quic_varint_cap_bytes(width_bits),
+            FrameBound::Received => QUIC_VARINT_MAX_BYTES,
         }
     }
 }
@@ -3339,6 +3391,7 @@ impl CodecField {
             BitSize::Tail
                 | BitSize::LengthRef
                 | BitSize::Vle { .. }
+                | BitSize::QuicVarint { .. }
                 | BitSize::Repeat { .. }
                 | BitSize::TlvChain { .. }
                 | BitSize::Embed
@@ -3349,6 +3402,26 @@ impl CodecField {
     /// 1..=ceil(N/7) bytes from the cursor instead of a fixed window).
     pub fn is_vle(&self) -> bool {
         matches!(self.bit_size, BitSize::Vle { .. })
+    }
+
+    /// Whether this field is a QUIC variable-length integer (RFC 9000 §16,
+    /// docs/adr/0198): one to eight bytes read from the cursor, the length
+    /// named by the first byte's two highest bits.
+    pub fn is_quic_varint(&self) -> bool {
+        matches!(self.bit_size, BitSize::QuicVarint { .. })
+    }
+
+    /// Whether this field is a variable-length integer of either wire, a ZInt
+    /// or a QUIC one: a number streamed from the cursor, not a fixed window.
+    pub fn is_varint(&self) -> bool {
+        self.is_vle() || self.is_quic_varint()
+    }
+
+    /// Whether the encode of this field can be handed a value it has no
+    /// encoding for: a 64-bit `quic-varint`, whose encoding holds 62 bits
+    /// (docs/adr/0198).
+    pub fn varint_narrower_than_type(&self) -> bool {
+        matches!(self.bit_size, BitSize::QuicVarint { width_bits: 64 })
     }
 
     /// Whether this field is a repeat-of-imported-codec list (RFC §synth-5-B
@@ -3411,7 +3484,10 @@ impl CodecField {
             BitSize::Tail | BitSize::LengthRef => self.max_size.map(u64::from),
             BitSize::Repeat { .. } => self.max_count.map(u64::from),
             BitSize::TlvChain { max_depth, .. } => max_depth.map(u64::from),
-            BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::Embed => None,
+            BitSize::Fixed { .. }
+            | BitSize::Vle { .. }
+            | BitSize::QuicVarint { .. }
+            | BitSize::Embed => None,
         }
     }
 
@@ -3500,7 +3576,10 @@ impl CodecField {
                 count_ref: CountRef::UntilEof,
             }
             | BitSize::TlvChain { .. } => Some(LengthBound::of(None, 0, self.declared_bound())),
-            BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::Embed => None,
+            BitSize::Fixed { .. }
+            | BitSize::Vle { .. }
+            | BitSize::QuicVarint { .. }
+            | BitSize::Embed => None,
         }
     }
 }
@@ -3533,6 +3612,9 @@ impl LengthCarrier {
             None => match fields.iter().find(|f| f.id == name)?.bit_size {
                 BitSize::Fixed { bits } => bits,
                 BitSize::Vle { width_bits } => width_bits,
+                // A 64-bit one carries 62 bits, the most its encoding holds
+                // (docs/adr/0198).
+                BitSize::QuicVarint { width_bits } => quic_varint_value_bits(width_bits),
                 _ => return None,
             },
         };
@@ -4446,6 +4528,7 @@ pub fn fields_lay_out_by_byte(fields: &[CodecField]) -> bool {
         // VLE / repeat / TLV-chain / embed have no positional form at
         // all — they always stream.
         BitSize::Vle { .. }
+        | BitSize::QuicVarint { .. }
         | BitSize::Repeat { .. }
         | BitSize::TlvChain { .. }
         | BitSize::Embed => false,
@@ -4590,6 +4673,9 @@ impl CodecModel {
     ///   - `vle { width_bits }`: [`vle_cap_bytes`] (3 / 5 / 9 for
     ///     u16 / u32 / u64) — canonical Zenoh ZInt cap from RFC
     ///     §synth-5-B App. B (the u64 final byte carries 8 data bits).
+    ///   - `quic-varint { width_bits }`: [`quic_varint_cap_bytes`] (2 / 4 / 8
+    ///     / 8 for u8 / u16 / u32 / u64), the shortest encoding of the
+    ///     type's largest value (docs/adr/0198).
     ///   - `repeat { count_ref }` (RFC §synth-5-B B2): contributes 0 here —
     ///     the per-element body size lives on the imported codec and
     ///     is only available after import enrichment, so the generator
@@ -4618,6 +4704,9 @@ impl CodecModel {
             .filter(|f| f.is_variable_length())
             .map(|f| match &f.bit_size {
                 BitSize::Vle { width_bits } => u64::from(bound.vle_bytes(*width_bits)),
+                BitSize::QuicVarint { width_bits } => {
+                    u64::from(bound.quic_varint_bytes(*width_bits))
+                }
                 BitSize::Repeat { .. } | BitSize::TlvChain { .. } | BitSize::Embed => 0,
                 // A byte string held by no number of bytes has no largest frame.
                 BitSize::Tail | BitSize::LengthRef => {

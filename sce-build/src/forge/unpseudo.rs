@@ -2578,6 +2578,9 @@ fn parse_bit_size(w: &[&str], line: usize) -> Result<BitSize, ParseError> {
         Some("vle") => BitSize::Vle {
             width_bits: w.get(1).and_then(|v| v.parse().ok()).unwrap_or(0),
         },
+        Some("quic-varint") => BitSize::QuicVarint {
+            width_bits: w.get(1).and_then(|v| v.parse().ok()).unwrap_or(0),
+        },
         Some("repeat") => BitSize::Repeat {
             count_ref: match w.get(1).copied() {
                 Some("until-eof") => CountRef::UntilEof,

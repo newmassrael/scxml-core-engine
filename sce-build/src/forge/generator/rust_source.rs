@@ -3462,6 +3462,54 @@ impl<'a> Plan<'a> {
         }
     }
 
+    /// Each 64-bit `quic-varint` of `program` whose value the source says,
+    /// held to the sixty-two bits its encoding carries (docs/adr/0198 D5), where
+    /// the write of it is made: the value it writes, under the guard it is
+    /// written under. Made in the prologue, so nothing is written first.
+    fn varint_checks(&self, program: &[Write<'_>], derived: &Derived, lines: &mut Vec<String>) {
+        for write in program {
+            let Write::Streamed { field, guard, .. } = write else {
+                continue;
+            };
+            if !self
+                .encode
+                .totality
+                .refuses(RefusalKind::VarintOutOfRange, &field.id)
+            {
+                continue;
+            }
+            let refuse = self.refuse(RefusalKind::VarintOutOfRange, &field.id);
+            let past = |value: &str| format!("{value} > {RUNTIME_CODEC}::QUIC_VARINT_MAX");
+            lines.push(match guard {
+                Guard::Present => format!(
+                    "if let Some(_v) = {} {{
+    if {} {{
+        return Err({refuse});
+    }}
+}}",
+                    self.read_src(field),
+                    past("_v")
+                ),
+                Guard::Gate => {
+                    let gate = field.present_if.as_ref().expect("a gated field has a gate");
+                    format!(
+                        "if {} && {} {{
+    return Err({refuse});
+}}",
+                        self.gate_test(gate, derived),
+                        past(&self.carrier_read(field, derived))
+                    )
+                }
+                Guard::Always => format!(
+                    "if {} {{
+    return Err({refuse});
+}}",
+                    past(&self.carrier_read(field, derived))
+                ),
+            });
+        }
+    }
+
     fn m(&self) -> &CodecModel {
         self.input.m
     }
@@ -6090,6 +6138,7 @@ impl<'a> Plan<'a> {
         }
         let derived = self.derivations(lines);
         self.gate_checks(&derived, lines);
+        self.varint_checks(program, &derived, lines);
         for input in self.given_inputs() {
             // A codec that does not test its input still takes it.
             lines.push(format!("let _ = {};", Self::input_name(input)));
@@ -7107,11 +7156,17 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// The derived number `n`, a `usize`, as the type `ty` of the field
-    /// `element` it is written into, as the plan says (docs/adr/0065 §5).
-    fn narrow_number(&self, element: &str, ty: &SceType, narrow: Narrow, n: &str) -> String {
-        let rust = self.l().type_name(ty);
+    /// The derived number `n`, a `usize`, as the type of the field `field`
+    /// (the element `element`) it is written into, as the plan says
+    /// (docs/adr/0065 §5). A 64-bit `quic-varint` holds it within the sixty-two
+    /// bits its encoding carries (`codec_totality::largest_held`).
+    fn narrow_number(&self, element: &str, field: &CodecField, narrow: Narrow, n: &str) -> String {
+        let rust = self.l().type_name(&field.sce_type);
         match narrow {
+            Narrow::Checked if field.varint_narrower_than_type() => format!(
+                "{RUNTIME_CODEC}::quic_varint_of({RUNTIME_CODEC}::widen_usize({n})).ok_or({})?",
+                self.refuse(RefusalKind::LengthOutOfRange, element)
+            ),
             Narrow::Checked => format!(
                 "{rust}::try_from({n}).map_err(|_| {})?",
                 self.refuse(RefusalKind::LengthOutOfRange, element)
@@ -7252,7 +7307,7 @@ impl<'a> Plan<'a> {
                 _,
             ) => {
                 let ty = self.l().type_name(&field.sce_type);
-                let narrow = |n: &str| self.narrow_number(&element, &field.sce_type, *narrow, n);
+                let narrow = |n: &str| self.narrow_number(&element, field, *narrow, n);
                 match (&free, absent) {
                     (None, _) => lines.push(format!("let {local}: {ty} = {};", narrow(&number))),
                     (Some(_), Absent::Never) => {
@@ -7495,6 +7550,9 @@ impl<'a> Plan<'a> {
             BitSize::Vle { width_bits } => {
                 body.push(self.put_vle(&value, *width_bits));
             }
+            BitSize::QuicVarint { width_bits } => {
+                body.push(self.put_quic_varint(&value, *width_bits));
+            }
             BitSize::Repeat { .. } | BitSize::TlvChain { .. } => {
                 let list = list.expect("the plan walks a list it writes");
                 let child = self
@@ -7709,6 +7767,25 @@ impl<'a> Plan<'a> {
                 format!("{RUNTIME_COLD}::put_vle(w, u64::from({value}), {width_bits})?;")
             }
             ReadSite::Entry | ReadSite::Hot => format!("w.write_vle_u{width_bits}({value})?;"),
+        }
+    }
+
+    /// The statement that writes `value`, a `quic-varint` field of
+    /// `width_bits`, into the sink `w` (docs/adr/0198): through the runtime's
+    /// write out of line in a cold body, and by the sink's own write of that
+    /// width at every other. A 64-bit value is held to the sixty-two bits the
+    /// encoding carries before the first byte ([`Self::varint_checks`]).
+    fn put_quic_varint(&self, value: &str, width_bits: u32) -> String {
+        match self.input.site {
+            ReadSite::Cold if width_bits == 64 => {
+                format!("{RUNTIME_COLD}::put_quic_varint(w, {value})?;")
+            }
+            ReadSite::Cold => {
+                format!("{RUNTIME_COLD}::put_quic_varint(w, u64::from({value}))?;")
+            }
+            ReadSite::Entry | ReadSite::Hot => {
+                format!("w.write_quic_varint_u{width_bits}({value})?;")
+            }
         }
     }
 }

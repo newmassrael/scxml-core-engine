@@ -102,6 +102,9 @@ enum RowRead {
     },
     /// A ZInt of `bits`, held as a value of `scalar`.
     ZInt { bits: u32, scalar: String },
+    /// A QUIC variable-length integer of `bits`, held as a value of `scalar`
+    /// (docs/adr/0198).
+    QuicVarint { bits: u32, scalar: String },
     /// A byte string or a text, `held` as the profile states it.
     String {
         text: bool,
@@ -273,7 +276,11 @@ fn lower_with(
             Some(declared) => declared.clone(),
             None => String::new(),
         };
-        if declared.is_none() && !matches!(f.bit_size, BitSize::Fixed { .. } | BitSize::Vle { .. })
+        if declared.is_none()
+            && !matches!(
+                f.bit_size,
+                BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::QuicVarint { .. }
+            )
         {
             return no(format!(
                 "the parts hold no field `{}`, which is no number the encode derives",
@@ -412,6 +419,10 @@ fn lower_with(
             ),
             RowRead::ZInt { bits, scalar } => format!(
                 "{RUNTIME_TABLE}::Form::ZInt {{ bits: {bits}, into: {} }}",
+                stated_scalar(scalar)
+            ),
+            RowRead::QuicVarint { bits, scalar } => format!(
+                "{RUNTIME_TABLE}::Form::QuicVarint {{ bits: {bits}, into: {} }}",
                 stated_scalar(scalar)
             ),
             RowRead::String { text, bound, held } => {
@@ -594,6 +605,10 @@ fn row_refusals(
                         .is_some_and(|at| m.fields[at].length_arith.is_some_and(|plus| plus != 0))
             }
             RefusalKind::InconsistentSource => derivations_into(element) > 1,
+            // A value past what a 64-bit QUIC integer carries, which its row
+            // refuses as it writes it (docs/adr/0198 D5).
+            RefusalKind::VarintOutOfRange => row_of(element)
+                .is_some_and(|at| matches!(reads.get(at), Some(RowRead::QuicVarint { .. }))),
             RefusalKind::Child => {
                 row_of(element).is_some_and(|at| {
                     matches!(
@@ -867,6 +882,29 @@ fn read_of(
                 None,
             ))
         }
+        BitSize::QuicVarint { width_bits } => {
+            let unsigned = matches!(
+                (&f.sce_type, width_bits),
+                (SceType::Uint8, 8)
+                    | (SceType::Uint16, 16)
+                    | (SceType::Uint32, 32)
+                    | (SceType::Uint64, 64)
+            );
+            if !unsigned {
+                return no(format!(
+                    "the field `{}` is a QUIC integer of {width_bits} bits held in a {}, which no table states",
+                    f.id,
+                    l.type_name(&f.sce_type)
+                ));
+            }
+            Ok((
+                RowRead::QuicVarint {
+                    bits: *width_bits,
+                    scalar: inner.to_string(),
+                },
+                None,
+            ))
+        }
         BitSize::LengthRef | BitSize::Tail => {
             let text = match f.sce_type {
                 SceType::String => true,
@@ -998,7 +1036,10 @@ fn read_of(
             let carrier = entry_fields.get(usize::from(scan.carrier()));
             let numbered = carrier.is_some_and(|c| {
                 c.present_if.is_none()
-                    && matches!(c.bit_size, BitSize::Fixed { .. } | BitSize::Vle { .. })
+                    && matches!(
+                        c.bit_size,
+                        BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::QuicVarint { .. }
+                    )
             });
             if !numbered {
                 return no(format!(
@@ -1228,7 +1269,11 @@ fn variant_of(
                     m.fields[*at].present_if.is_none()
                         && matches!(
                             reads.get(*at),
-                            Some(RowRead::Fixed { .. } | RowRead::ZInt { .. })
+                            Some(
+                                RowRead::Fixed { .. }
+                                    | RowRead::ZInt { .. }
+                                    | RowRead::QuicVarint { .. }
+                            )
                         )
                 })
                 .ok_or_else(|| {
@@ -1678,11 +1723,14 @@ fn derivations(
 }
 
 /// How many bits the number the field `f` holds is on the wire: its fixed
-/// width, or a ZInt's; `None` for a field that holds no number.
+/// width, a ZInt's, or what a QUIC integer carries, sixty-two bits of a 64-bit
+/// one (docs/adr/0198), so a number the encode derives into it is held to them
+/// where it is derived; `None` for a field that holds no number.
 fn field_width(f: &CodecField) -> Option<u32> {
     match f.bit_size {
         BitSize::Fixed { bits } => Some(bits),
         BitSize::Vle { width_bits } => Some(width_bits),
+        BitSize::QuicVarint { width_bits } => Some(quic_varint_value_bits(width_bits)),
         _ => None,
     }
 }

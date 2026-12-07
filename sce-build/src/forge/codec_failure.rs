@@ -39,7 +39,10 @@ impl BoundKind {
         Some(match field.bit_size {
             BitSize::Tail | BitSize::LengthRef => BoundKind::Length,
             BitSize::Repeat { .. } | BitSize::TlvChain { .. } => BoundKind::Count,
-            BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::Embed => return None,
+            BitSize::Fixed { .. }
+            | BitSize::Vle { .. }
+            | BitSize::QuicVarint { .. }
+            | BitSize::Embed => return None,
         })
     }
 }
@@ -60,11 +63,12 @@ pub enum CodecFailure {
     /// list read to the end of the frame (docs/adr/0077 §2), or a chain's
     /// entry past its declared `max-depth`.
     TooManyElements,
-    /// A `sce:bit-size="vle"` field's ZInt holds a value past the field's
-    /// width (`codec/vle-width-overflow`). The wire of every width is a
-    /// ZInt64, so a longer encoding of a value the type holds is no such
-    /// failure: only the value is. Raised by the runtime's VLE reader, not by
-    /// a generated statement.
+    /// A `sce:bit-size="vle"` field's ZInt, or a `sce:bit-size="quic-varint"`
+    /// field's RFC 9000 integer, holds a value past the field's width
+    /// (`codec/vle-width-overflow`). The wire of every width is the same
+    /// encoding, so a longer encoding of a value the type holds is no such
+    /// failure: only the value is. Raised by the runtime's variable-length
+    /// reader, not by a generated statement (docs/adr/0198).
     VleWidthOverflow,
     /// A text field's bytes are not well-formed UTF-8 (RFC 3629): the frame
     /// is refused and never waited on.

@@ -305,6 +305,9 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
 {% elif f.vle %}
     /// A variable-length integer: base-128, the least significant group first, at most as many
     /// bytes as its type needs.
+{% elif f.quic %}
+    /// A QUIC variable-length integer (RFC 9000 §16): one, two, four or eight bytes, the length in
+    /// the two highest bits of the first byte, written in the shortest that holds the value.
 {% elif f.bits and f.bits.bytes > 1 %}
     /// The {{ f.bits.size }} bits from bit {{ f.bits.shift }} of the {{ f.bits.bytes }} bytes from byte {{ f.offset }}, read as one
     /// {{ f.order }}-endian word. A value wider than that is cut to it when written.
