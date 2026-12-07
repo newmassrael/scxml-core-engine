@@ -254,6 +254,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("declared", 2),
             ("files_with", 2),
             ("check", 1),
+            // The configuration of each run that holds, for the invariants it checks: what the
+            // inductive and the Houdini entries of the manifest are held to.
+            ("checked_by_holding_runs", 1),
         ],
     ),
     (
@@ -372,7 +375,13 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         &[("apalache_modules", 1)],
     ),
     // The configurations the inductive runs of the operator's manifest name, beside it.
-    ("src/formal/inductive.rs", Why::Operator, &[("declared", 2)]),
+    ("src/formal/inductive.rs", Why::Operator, &[("declared", 1)]),
+    // The configuration each Houdini entry of the operator's manifest names, beside it.
+    (
+        "src/formal/houdini.rs",
+        Why::Operator,
+        &[("declared_one", 1)],
+    ),
     // The tools the judge pins (docs/adr/0146, D3), and the Java runtime TLC and Apalache run on,
     // found and admitted by their digest, and the process's own descriptors a jobserver is named
     // by.
