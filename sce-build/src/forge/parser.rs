@@ -9170,7 +9170,7 @@ fn validate_codec_group_feature(
         // What the field reads of its siblings: the length or count it is
         // measured by, the carrier of its gate, and the chain a gate looks in.
         let mut reads: Vec<&str> = Vec::new();
-        if let Some(length) = field.length_field.as_deref() {
+        if let Some(length) = field.length_field() {
             reads.push(length.split('.').next().unwrap_or(length));
         }
         if let BitSize::Repeat {
@@ -9207,7 +9207,7 @@ fn validate_codec_group_feature(
         // measure nothing in a build without it.
         let measures_arm = fields.iter().any(|f| {
             f.feature.is_some()
-                && (f.length_field.as_deref().map(|l| l.split('.').next().unwrap_or(l))
+                && (f.length_field().map(|l| l.split('.').next().unwrap_or(l))
                     == Some(field.id.as_str())
                     || matches!(&f.bit_size, BitSize::Repeat { count_ref: CountRef::LengthField(c) } if *c == field.id)
                     || f.embed_length_from.as_deref() == Some(field.id.as_str()))
