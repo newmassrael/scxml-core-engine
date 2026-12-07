@@ -19173,6 +19173,21 @@ fn import_aliases_of(node: &roxmltree::Node, kind: ForgeKind) -> Vec<String> {
         .collect()
 }
 
+/// The aliases a `record:<alias>` of a type spelling may name on the document
+/// `node` belongs to: every event schema it imports, and, in an algorithm,
+/// every codec it imports, whose value is the codec's fields read as a record
+/// (docs/adr/0205, D1). Whether a backend holds the value of a codec in an
+/// algorithm is asked where the backend renders it
+/// ([`crate::forge::codec_call::record_unheld`]).
+fn record_import_aliases(node: &roxmltree::Node) -> Vec<String> {
+    let mut records = import_aliases_of(node, ForgeKind::EventSchema);
+    let root = node.document().root_element();
+    if root.attribute((SCE_NAMESPACE, "kind")) == Some(ForgeKind::Algorithm.as_attr()) {
+        records.extend(import_aliases_of(node, ForgeKind::Codec));
+    }
+    records
+}
+
 /// Which of the schema's two type grammars a position declares its type
 /// in — `sce-forge-ext.xsd` names them `sceType` and `sceTypeOrEnumRef`.
 ///
@@ -19340,7 +19355,7 @@ fn optional_elem_refusal(
     );
     if admitted == OptionalElems::OrRecord {
         inside.extend(
-            import_aliases_of(node, ForgeKind::EventSchema)
+            record_import_aliases(node)
                 .iter()
                 .map(|alias| format!("{}{alias}", AlgorithmValueType::RECORD_PREFIX)),
         );
@@ -19574,7 +19589,7 @@ fn read_written_type_by(
     let enums = enum_import_aliases(node);
     // docs/adr/0164, D1: inside an inductive document a record member or a
     // union member is named with no import.
-    let mut records = import_aliases_of(node, ForgeKind::EventSchema);
+    let mut records = record_import_aliases(node);
     records.extend(member_names(node, "record"));
     let unknown_enum = written
         .enum_aliases()

@@ -40,7 +40,9 @@ What a call of a codec has to keep is already decided elsewhere:
 **D1. Import and value.** An algorithm, or a statechart under `datamodel="sce-static"`, imports a codec as it imports
 any document: `<sce:import kind="codec" src="frame.scxml" as="Frame"/>`. The value of the codec is `record:Frame`,
 the codec's fields read as a record (ADR 0102, section 1.1), held on every backend in the type the codec's own unit
-declares. No second type of it is printed.
+declares. No second type of it is printed. The type is read in the algorithm's scope wherever a type is written, a
+parameter's and a local's alike, whether or not the body calls the codec; a backend that does not hold the value in
+an algorithm yet refuses the algorithm by name where it renders the record (`generate/unsupported-feature`).
 
 **D2. Two calls.** `Frame.decode(b)` takes a byte string the caller holds and answers a `record:Frame`; it reads
 the whole of `b`, and octets it leaves unread are a failure of the codec (ADR 0102, section 2.3).
@@ -88,8 +90,11 @@ that type the body. A statechart's call is refused by name where its expression 
 
 **D7. Landing order.**
 
-1. The judgment of D2 to D4, the code of D3, and the refusal by name on every route (this record).
-   `CODEC_CALL_BACKENDS` is empty.
+1. The type `record:<alias>` of a codec an algorithm imports, read in the algorithm's scope (D1), which the judgment
+   presupposes: a call stands as the `init` of a local of that type, and an encode takes a parameter or a local of
+   it. The judgment of D2 to D4, the code of D3, and the refusal by name on every route (this record): of a call at
+   the first call, and of the record where a backend renders it. `CODEC_CALL_BACKENDS` is empty, and no backend
+   holds the record.
 2. Rust algorithms: the runtime's `AlgorithmError::Codec`, carrying the `CodecError` (both are `Copy`, so the
    algorithm's failure stays one); a sink that writes into the algorithm's byte buffer, its bound the buffer's; a
    decode of the whole byte string, octets left unread a failure of the codec; the record held in the codec's own

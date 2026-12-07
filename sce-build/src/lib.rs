@@ -10058,6 +10058,12 @@ fn validate_and_enrich_imports(
                 // docs/adr/0111, amendment of 2026-12-07: the codec itself, whose
                 // header a link that frames a stream by it reads its length from.
                 ctx.codec_model = Some(std::sync::Arc::new(cm.clone()));
+                // docs/adr/0205, D1: in an algorithm that imports the codec, its
+                // value is `record:<alias>`, held in the type the codec's own
+                // unit declares. No backend holds it in an algorithm yet, so an
+                // algorithm that names it is refused by name where its record is
+                // rendered, as one that names a schema no algorithm holds is.
+                ctx.record_composed = Some(forge::codec_call::record_unheld(&cm.name, &ctx.alias));
                 // Variant-default uniformity (Go): the
                 // imported codec emits a `NewT()` constructor iff its
                 // own constructor gate fires — either any field declares a
