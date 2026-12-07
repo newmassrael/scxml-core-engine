@@ -229,6 +229,14 @@ const THE_SCRIPT_IS_THE_SUBJECT: &[(&str, &str)] = &[
          sentence, which an escape would hide and a paraphrase would replace \
          with the writer's reading",
     ),
+    (
+        "docs/adr/0197-a-shared-seam-is-linearizable-to-its-contract-a-monitor-the-generator-writes-proves-it-by-construction-and-a-body-with-its-own-atomics-is-proved-as-adr-0147-proves-the-door.md",
+        "quotes word for word the owner's standing rule the record was \
+         accepted under, beside an English reading: an acceptance is evidenced \
+         by the owner's own words, and a reader who checks the reading against \
+         them needs the sentence, which an escape would hide and a paraphrase \
+         would replace with the writer's reading",
+    ),
 ];
 
 // ⚠ This gate is NOT in the list above, and that is deliberate. Its own

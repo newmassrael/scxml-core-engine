@@ -25,6 +25,9 @@
   5").
 - Amended 2026-12-07: the frame is stated by `<sce:modifies>`, which settles the record's one open question (section
   "Amended 2026-12-07: the frame is stated").
+- Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
+  linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
+  door.
 - Guide: docs/SCE_SEAMS.md, how a repository writes a seam's document, calls the seam from a statechart, writes and
   proves its body, models a machine that calls it and tests it under the simulation host.
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
@@ -268,7 +271,7 @@ complete proof of the body against its contract. A body is refused, with the pla
    context (an interrupt among them), is refused here. Its contract module is its sequential specification, and a
    shared seam is judged by linearizability against it (Herlihy and Wing, TOPLAS 1990), ADR 0147 D3's method
    generalised beyond the inbox, in a record of its own. Until that record, the judge lists a shared seam as an
-   unjudged premise of the theorem.
+   unjudged premise of the theorem. ADR 0197 is that record.
 
 The rule reads the Rust body **after macro expansion** (the pinned Kani toolchain's `-Zunpretty=expanded`), so no
 macro hides a loop, a `static` or a branch, and `?` is read as the `match` it is; and the C11 body as the goto program
