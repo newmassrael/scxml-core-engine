@@ -244,9 +244,10 @@ machine's name is the plan's too: `job-tester.scxml` adds `job_tester_sm.h`, who
 through (`<target>_<name>_kt`, `<target>_<name>_<language>`) keeps the file's name as written, since it is
 named when the call is made, before the plan is read. The
 installed generator is run with the installed templates (`SCE_TEMPLATE_DIR`), a plan and a generation alike.
-`sce_add_forge(TARGET <t> DOCUMENTS <files> LANGUAGE c11|cpp [WITH_IMPORTS])` adds forge documents of every kind
-(docs/adr/0111, D6): one generation of each document, or, `WITH_IMPORTS`, one `generate --with-imports` run of the set
-and every document it imports. `sce_add_algorithm` is a call of it for one document in C++, and no longer takes
+`sce_add_forge(TARGET <t> DOCUMENTS <files> LANGUAGE c11|cpp [WITH_IMPORTS] [LIMITS <name>=<N>...])` adds forge
+documents of every kind (docs/adr/0111, D6): one generation of each document, or, `WITH_IMPORTS`, one
+`generate --with-imports` run of the set and every document it imports, each run with the `--limit` of every `LIMITS`
+entry. `sce_add_algorithm` is a call of it for one document in C++, and no longer takes
 `HEADER`: the header is the generator's to name, and a call that gives it is refused. A Rust crate of another
 repository generates through the `sce-codegen` command line from its build script with `sce-codegen-build`, the
 crate whose steps this repository's own build scripts take (`tests/codegen_build_consumer/`).

@@ -386,10 +386,11 @@ function(sce_add_state_machine)
 endfunction()
 
 #[=============================================================================[
-sce_add_forge(TARGET target DOCUMENTS file.scxml... LANGUAGE c11|cpp [OUTPUT_DIR dir] [WITH_IMPORTS])
+sce_add_forge(TARGET target DOCUMENTS file.scxml... LANGUAGE c11|cpp [OUTPUT_DIR dir] [WITH_IMPORTS]
+              [LIMITS name=N...])
 
 Generates the code of forge documents (an algorithm, an event schema, an enum,
-a codec, a template ...) and adds it to target.
+a codec, a template, a seam ...) and adds it to target.
 
 A forge document is one of its own kind, which a statechart or another forge
 document imports and does not generate: it is generated once however many
@@ -409,6 +410,12 @@ Arguments:
                 is generated alone, in one run (`sce-codegen generate
                 --with-imports`). Without it, each document is a generation of
                 its own and what it imports is left to another call.
+  LIMITS      - The number a deployment gives each bound a type names, one
+                `name=N` per name (`sce-codegen --limit name=N`): every
+                generation of the call is run with all of them, so a seam's
+                `string[label_max=8]` and what imports it move together, and
+                the numbers are part of each file's `source-hash` (optional;
+                without it each bound is the number its document wrote)
 
 The files are the generator's to name, and its plan names them when the build
 is configured: the call names documents, never files.
@@ -416,9 +423,10 @@ is configured: the call names documents, never files.
 Example:
   sce_add_state_machine(TARGET my_app SCXML_FILE thermostat.scxml)
   sce_add_forge(TARGET my_app DOCUMENTS clamp.scxml reading.scxml LANGUAGE cpp)
+  sce_add_forge(TARGET my_kiosk DOCUMENTS dispenser.scxml LANGUAGE c11 LIMITS label_max=16)
 #]=============================================================================]
 function(sce_add_forge)
-    cmake_parse_arguments(SCE "WITH_IMPORTS" "TARGET;LANGUAGE;OUTPUT_DIR" "DOCUMENTS" ${ARGN})
+    cmake_parse_arguments(SCE "WITH_IMPORTS" "TARGET;LANGUAGE;OUTPUT_DIR" "DOCUMENTS;LIMITS" ${ARGN})
 
     if(SCE_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR
@@ -447,6 +455,14 @@ function(sce_add_forge)
         list(APPEND _SCE_FORGE_DOCUMENTS "${_SCE_FORGE_ONE}")
     endforeach()
 
+    # The limits are the generator's to read and refuse (`--limit`), and each
+    # generation of the call is given all of them, as one run of the program
+    # is: a name no document of a generation carries moves nothing there.
+    set(_SCE_FORGE_LIMITS "")
+    foreach(_sce_limit IN LISTS SCE_LIMITS)
+        list(APPEND _SCE_FORGE_LIMITS --limit "${_sce_limit}")
+    endforeach()
+
     file(MAKE_DIRECTORY "${SCE_OUTPUT_DIR}")
     _sce_codegen_consumer_claim(_SCE_CLAIM "${SCE_OUTPUT_DIR}")
     if(SCE_WITH_IMPORTS)
@@ -461,6 +477,7 @@ function(sce_add_forge)
             OUTPUT_DIR "${SCE_OUTPUT_DIR}"
             LANGUAGE "${SCE_LANGUAGE}"
             CLAIM "${_SCE_CLAIM}"
+            ARGS ${_SCE_FORGE_LIMITS}
             COMMENT "SCE: Generating ${_SCE_NAMED} and what they import (${SCE_LANGUAGE})")
         _sce_codegen_add_generation(${SCE_TARGET} _SCE_FORGE "${SCE_LANGUAGE}"
             "${SCE_OUTPUT_DIR}" "${_SCE_FORGE_NAME}")
@@ -476,6 +493,7 @@ function(sce_add_forge)
             OUTPUT_DIR "${SCE_OUTPUT_DIR}"
             LANGUAGE "${SCE_LANGUAGE}"
             CLAIM "${_SCE_CLAIM}"
+            ARGS ${_SCE_FORGE_LIMITS}
             COMMENT "SCE: Generating ${_SCE_FORGE_NAME} (${SCE_LANGUAGE}) from ${_SCE_FORGE_DOCUMENT}")
         _sce_codegen_add_generation(${SCE_TARGET} _SCE_FORGE "${SCE_LANGUAGE}"
             "${SCE_OUTPUT_DIR}" "${_SCE_FORGE_NAME}")

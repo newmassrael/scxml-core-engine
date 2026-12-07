@@ -1626,6 +1626,52 @@ fn their_generations_are_declared_through_the_module() {
     }
 }
 
+/// `sce_add_forge`'s `LIMITS` (docs/adr/0111, the amendment of 2026-12-07)
+/// reach every generation it declares, one document's and a set's alike, as
+/// the `--limit` arguments of the run: a seam whose bound the deployment names
+/// is generated at the deployment's number, and whatever imports it with it.
+/// Red if a generation of the function is declared without the limits, or if
+/// the function stops reading `LIMITS` or passing each as `--limit`.
+#[test]
+fn every_forge_generation_is_run_with_the_limits_of_its_call() {
+    let files = tracked_cmake_files();
+    let (_, text) = files
+        .iter()
+        .find(|(path, _)| path == "cmake/SCECodegen.cmake")
+        .expect("cmake/SCECodegen.cmake is not tracked");
+    let code = cmake_code(text);
+    let forge = function_body(&code, "sce_add_forge");
+
+    let parsed = invocations(forge, "cmake_parse_arguments");
+    assert!(
+        parsed.iter().any(|call| call
+            .args
+            .iter()
+            .any(|arg| unquoted(arg).split(';').any(|keyword| keyword == "LIMITS"))),
+        "sce_add_forge does not read LIMITS"
+    );
+    in_order(forge, &["SCE_LIMITS", "--limit", "_SCE_FORGE_LIMITS"]).unwrap_or_else(|missing| {
+        panic!("sce_add_forge does not pass each of LIMITS to the generator as --limit: {missing}")
+    });
+
+    let generations = invocations(forge, "sce_codegen_generation");
+    assert_eq!(
+        generations.len(),
+        2,
+        "sce_add_forge declares one generation of a document and one of a set"
+    );
+    let limits = ["${_SCE_FORGE_LIMITS}".to_string()];
+    for generation in &generations {
+        assert_eq!(
+            keyword_values(&generation.args, "ARGS"),
+            Some(&limits[..]),
+            "the generation sce_add_forge declares at line {} is not run with the \
+             limits of its call",
+            generation.line
+        );
+    }
+}
+
 /// `sce_add_forge` (docs/adr/0111, D6) declares the forge documents a
 /// consumer names through the module: one generation of each document, or,
 /// WITH_IMPORTS, one generation of the set, which the module runs as
