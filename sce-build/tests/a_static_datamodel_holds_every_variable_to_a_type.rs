@@ -3212,7 +3212,7 @@ fn a_send_delayexpr_is_lowered_to_the_string_it_computes_and_needs_no_engine() {
     assert_eq!(generated.len(), 1, "one machine: {generated:?}");
     let source = std::fs::read_to_string(&generated[0]).expect("a generated machine");
     assert!(
-        source.contains("sce.ParseDelayToMs(sceDelay)"),
+        source.contains("sce.ParseDelayToUs(sceDelay)"),
         "the computed string is read as a CSS2 time"
     );
     assert!(
@@ -3223,7 +3223,7 @@ fn a_send_delayexpr_is_lowered_to_the_string_it_computes_and_needs_no_engine() {
 
 #[test]
 fn a_c_send_delay_is_computed_from_its_count_and_any_other_from_its_text() {
-    // docs/adr/0134: C11 computes the milliseconds where the send runs, a
+    // docs/adr/0134: C11 computes the microseconds where the send runs, a
     // `uint32` count joined to its unit from the count by its sign, with no
     // text to join, and a delay that is only written read as its text.
     let out_dir = tempdir().expect("tempdir");
@@ -3242,7 +3242,7 @@ fn a_c_send_delay_is_computed_from_its_count_and_any_other_from_its_text() {
     for spelled in [
         "sce_delay_of_unsigned_count(",
         ", SCE_DELAY_UNIT_MS)",
-        "const sce_delay_ms_t _send_delay = ",
+        "const sce_delay_t _send_delay = ",
     ] {
         assert!(
             source.contains(spelled),
@@ -3293,7 +3293,7 @@ fn a_rust_delay_is_computed_with_no_heap_on_either_profile() {
         ),
         (
             r#"delayexpr="'1' + count + 's'""#,
-            "::sce_rust_runtime::helpers::send::parse_delay_to_ms(&::sce_rust_runtime::sce_delay_text!(12, ",
+            "::sce_rust_runtime::helpers::send::parse_delay_to_us(&::sce_rust_runtime::sce_delay_text!(12, ",
         ),
     ] {
         for profile in [&[][..], &["--no-std"][..]] {

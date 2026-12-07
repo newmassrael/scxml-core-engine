@@ -128,7 +128,7 @@ fn break_action(action: &mut Action, how: Break) -> bool {
     match how {
         Break::ActionDelay if !action.delay.is_empty() => {
             action.delay = format!("{}0", action.delay);
-            action.delay_ms = action.delay_ms.saturating_mul(10).max(1);
+            action.delay_us = action.delay_us.saturating_mul(10).max(1);
             true
         }
         Break::ActionEvent if !action.event.is_empty() => {

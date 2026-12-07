@@ -31,14 +31,23 @@ Cases == <<
     [name |-> "a fraction of a second", text |-> <<48, 46, 53, 115>>, time |-> TRUE],
     [name |-> "a leading point", text |-> <<46, 53, 115>>, time |-> TRUE],
     [name |-> "exact decimal, not a float", text |-> <<49, 46, 48, 48, 53, 115>>, time |-> TRUE],
-    [name |-> "a fraction of a millisecond truncates", text |-> <<49, 46, 53, 109, 115>>, time |-> TRUE],
-    [name |-> "below a millisecond truncates to zero", text |-> <<48, 46, 48, 48, 48, 53, 115>>, time |-> TRUE],
+    [name |-> "a fraction of a millisecond is kept", text |-> <<49, 46, 53, 109, 115>>, time |-> TRUE],
+    [name |-> "below a millisecond is kept", text |-> <<48, 46, 48, 48, 48, 53, 115>>, time |-> TRUE],
+    [name |-> "a delay below a millisecond", text |-> <<48, 46, 51, 109, 115>>, time |-> TRUE],
+    [name |-> "one microsecond", text |-> <<48, 46, 48, 48, 49, 109, 115>>, time |-> TRUE],
+    [name |-> "a fraction of a microsecond rounds up", text |-> <<49, 46, 48, 48, 48, 53, 109, 115>>, time |-> TRUE],
+    [name |-> "below a microsecond rounds up to one", text |-> <<48, 46, 48, 48, 48, 48, 48, 48, 49, 115>>, time |-> TRUE],
+    [name |-> "zeros past a microsecond are exact", text |-> <<50, 46, 48, 48, 48, 48, 48, 48, 48, 48, 48, 115>>, time |-> TRUE],
     [name |-> "zero seconds", text |-> <<48, 115>>, time |-> TRUE],
     [name |-> "zero milliseconds", text |-> <<48, 109, 115>>, time |-> TRUE],
+    [name |-> "zero past a microsecond is zero", text |-> <<48, 46, 48, 48, 48, 48, 48, 48, 48, 109, 115>>, time |-> TRUE],
     [name |-> "units are case-insensitive", text |-> <<49, 83>>, time |-> TRUE],
     [name |-> "units are case-insensitive, two letters", text |-> <<49, 48, 77, 115>>, time |-> TRUE],
     [name |-> "surrounding spaces", text |-> <<32, 50, 115, 32>>, time |-> TRUE],
     [name |-> "surrounding tab and newline", text |-> <<9, 50, 115, 10>>, time |-> TRUE],
+    [name |-> "the largest delay", text |-> <<57, 50, 50, 51, 51, 55, 50, 48, 51, 54, 56, 53, 52, 46, 55, 55, 53, 56, 48, 55, 115>>, time |-> TRUE],
+    [name |-> "a microsecond past the largest delay", text |-> <<57, 50, 50, 51, 51, 55, 50, 48, 51, 54, 56, 53, 52, 46, 55, 55, 53, 56, 48, 56, 115>>, time |-> FALSE],
+    [name |-> "rounding up past the largest delay", text |-> <<57, 50, 50, 51, 51, 55, 50, 48, 51, 54, 56, 53, 52, 46, 55, 55, 53, 56, 48, 55, 49, 115>>, time |-> FALSE],
     [name |-> "a bare number has no unit", text |-> <<53>>, time |-> FALSE],
     [name |-> "a bare fraction has no unit", text |-> <<46, 53>>, time |-> FALSE],
     [name |-> "a space before the unit", text |-> <<50, 32, 115>>, time |-> FALSE],
@@ -56,7 +65,7 @@ Cases == <<
     [name |-> "a doubled unit", text |-> <<49, 115, 115>>, time |-> FALSE],
     [name |-> "not a number", text |-> <<97, 98, 99>>, time |-> FALSE],
     [name |-> "infinity is not a number", text |-> <<73, 110, 102, 105, 110, 105, 116, 121, 115>>, time |-> FALSE],
-    [name |-> "too large for a millisecond count", text |-> <<57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 115>>, time |-> FALSE]
+    [name |-> "too large for a microsecond count", text |-> <<57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 115>>, time |-> FALSE]
 >>
 
 Init == c \in DOMAIN Cases

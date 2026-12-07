@@ -1197,7 +1197,7 @@ mod tests {
             id: "t".to_string(),
             auto_send_id: "t".to_string(),
             delay: "1s".to_string(),
-            delay_ms: 1000,
+            delay_us: 1_000_000,
             ..Action::default()
         };
         let foreach = Action {

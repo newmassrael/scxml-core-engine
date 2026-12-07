@@ -1056,7 +1056,7 @@ SCE reads exactly that:
 | surroundings | ASCII whitespace before and after is ignored |
 | number | digits with an optional fraction of at least one digit (`2`, `2.5`), or a leading `.` and digits (`.5`); no sign, no exponent |
 | unit | `ms` or `s`, either case, directly after the number |
-| value | exact decimal, truncated to whole milliseconds, at most 2^63−1 |
+| value | exact decimal microseconds, held at the precision the text states; a digit past the microsecond that is not zero rounds up to the next one; at most 2^63−1 microseconds |
 
 Anything else is not a time: a bare number (`5`), a space before the unit
 (`2 s`), `min`/`h`, a negative. A static `delay` that is not one, and a
@@ -1069,19 +1069,40 @@ channels disagreed on eleven of fifteen inputs: a bare `5` was 5000 ms on
 three and 5 ms on four, `1min` was a minute on two and 0 elsewhere, `-1s` went
 negative on three, and only the C++ reader had a test.
 
+A delay is a minimum (§scxml-6.2: the processor delivers the event no earlier
+than the delay), so no reading of one rounds it down. Every reader answers in
+microseconds: `0.3ms` is 300, not 0, and `1.0005ms` is 1001. Every
+scheduler's clock ticks in milliseconds, coarser than that, so the scheduler
+waits the delay rounded UP to its next whole tick — `0.3ms` waits one tick,
+never none — at the one place each runtime turns a delay into a deadline:
+
+| Engine | Where a delay becomes ticks |
+|--------|-----------------------------|
+| C++ (Interpreter and AOT) | `SendSchedulingHelper::schedulerTicks` (`std::chrono::ceil`) |
+| Rust | `helpers::send::delay_ticks_ms` (`Engine::sched_now_plus`, the compiled body's `schedule_event_as`) |
+| Go | `delayTicksMs` (`Engine.readyAtMs`) |
+| Python | `sce_runtime.delay_ticks_ms` |
+| C11 | `sce_delay_ticks_ms` |
+| Kotlin | `SendHelper.delayTicksMs` |
+| Swift | `delayTicksMs` |
+
+A platform whose timer is coarser still rounds up to its own tick for the
+same reason; none rounds down or truncates.
+
 `tests/durations/css2_time.json` holds the cases, and every reader is held to
 it:
 
 | Engine | Reader | Reader of the table |
 |--------|--------|---------------------|
 | C++ (Interpreter and AOT) | `SendSchedulingHelper::parseDelayString` | `tests/common/DurationTest.cpp` |
-| Rust | `helpers::send::parse_delay_to_ms` | `backends/rust/runtime/src/helpers/send.rs` |
+| Rust | `helpers::send::parse_delay_to_us` | `backends/rust/runtime/src/helpers/send.rs` |
 | Rust, a count joined to its unit | `helpers::send::delay_of_count` | `backends/rust/runtime/src/helpers/send.rs` (equal to the reader's answer over `tests/durations/count_unit.json`) |
-| Go | `ParseDelayToMs` | `backends/go/runtime/duration_test.go` |
-| Python | `sce_runtime.parse_delay_ms` | `backends/python/tests/durations/test_css2_time.py` |
-| C11 | `sce_parse_delay_ms` | `backends/c/tests/unit/duration_test.c` |
-| Kotlin | `SendHelper.parseDelayMs` | `backends/kotlin/tests/.../runtime/DurationTest.kt` |
-| codegen (static `delay`) | `parser::parse_delay_to_ms` | `sce-build/src/parser.rs` |
+| Go | `ParseDelayToUs` | `backends/go/runtime/duration_test.go` |
+| Python | `sce_runtime.parse_delay_us` | `backends/python/tests/durations/test_css2_time.py` |
+| C11 | `sce_parse_delay_us` | `backends/c/tests/unit/duration_test.c` |
+| Kotlin | `SendHelper.parseDelayUs` | `backends/kotlin/tests/.../runtime/DurationTest.kt` |
+| Swift | `parseDelayToUs` | `backends/swift/runtime/Tests/SceRuntimeTests/SendTests.swift` |
+| codegen (static `delay`) | `parser::parse_delay_to_us` | `sce-build/src/parser.rs` |
 | codegen (a unit joined to a count) | `forge::delay_count::DelayUnit::after_count` | `sce-build/src/forge/delay_count.rs` (`tests/durations/count_unit.json`) |
 
 Do NOT write a new delay parser; call the engine's reader above. A Rust

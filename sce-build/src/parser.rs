@@ -6023,8 +6023,8 @@ impl SCXMLParser {
         // backend raises the argument error at the send — where the
         // Interpreter, which has no build step, raises it too.
         if elem.attribute("delay").is_some() {
-            match parse_delay_to_ms(&action.delay) {
-                Some(ms) => action.delay_ms = ms,
+            match parse_delay_to_us(&action.delay) {
+                Some(us) => action.delay_us = us,
                 None => action.delay_invalid = true,
             }
         }
@@ -10519,16 +10519,19 @@ pub(crate) fn check_expression_needs(cond: &str) -> (bool, bool) {
 }
 
 /// §scxml-6.2: a static `delay`, read as the CSS2 time the clause names, in
-/// milliseconds — or `None` when it is not a time, a bare number included.
+/// microseconds — or `None` when it is not a time, a bare number included.
 ///
 /// The grammar is ARCHITECTURE.md's "Durations (Single Source of Truth)",
 /// the one every engine's run-time reader shares: surrounding ASCII
 /// whitespace aside, a non-negative number (digits with an optional fraction
 /// of at least one digit, or a leading `.` and digits; no sign, no exponent)
-/// followed directly by `ms` or `s`, either case, computed in exact decimal
-/// and truncated. This crate links no runtime, so the reader is its own; it
-/// is held to `tests/durations/css2_time.json` like every other.
-pub(crate) fn parse_delay_to_ms(delay: &str) -> Option<i64> {
+/// followed directly by `ms` or `s`, either case, computed in exact decimal.
+/// A delay is held at the precision its text states, down to the
+/// microsecond, and a digit past the microsecond that is not zero rounds it
+/// up to the next one, since a delayed event is delivered no earlier than its
+/// delay. This crate links no runtime, so the reader is its own; it is held
+/// to `tests/durations/css2_time.json` like every other.
+pub(crate) fn parse_delay_to_us(delay: &str) -> Option<i64> {
     let s = delay
         .trim_matches(|c: char| c.is_ascii_whitespace())
         .as_bytes();
@@ -10541,7 +10544,7 @@ pub(crate) fn parse_delay_to_ms(delay: &str) -> Option<i64> {
         (None, Some(n)) => (n, DelayUnit::Seconds),
         (None, None) => return None,
     };
-    let scale = unit.milliseconds();
+    let scale = unit.microseconds();
     let (whole, fraction) = match number.iter().position(|&b| b == b'.') {
         Some(dot) => (&number[..dot], Some(&number[dot + 1..])),
         None => (number, None),
@@ -10553,20 +10556,27 @@ pub(crate) fn parse_delay_to_ms(delay: &str) -> Option<i64> {
     if whole.is_empty() && fraction.is_none() {
         return None;
     }
-    let mut ms: i64 = 0;
+    let mut us: i64 = 0;
     for &digit in whole {
-        ms = ms.checked_mul(10)?.checked_add(i64::from(digit - b'0'))?;
+        us = us.checked_mul(10)?.checked_add(i64::from(digit - b'0'))?;
     }
-    ms = ms.checked_mul(scale)?;
+    us = us.checked_mul(scale)?;
+    // The fraction digits that name whole microseconds count; any other that
+    // is not zero leaves a part of one, which rounds the delay up.
     let mut place = scale / 10;
+    let mut part = false;
     for &digit in fraction.unwrap_or(&[]) {
         if place == 0 {
-            break;
+            part |= digit != b'0';
+        } else {
+            us = us.checked_add(i64::from(digit - b'0') * place)?;
+            place /= 10;
         }
-        ms = ms.checked_add(i64::from(digit - b'0') * place)?;
-        place /= 10;
     }
-    Some(ms)
+    if part {
+        us = us.checked_add(1)?;
+    }
+    Some(us)
 }
 
 /// The text `expr` denotes when the whole expression is one ECMAScript string
@@ -11389,11 +11399,11 @@ mod tests {
         }
     }
 
-    // ── parse_delay_to_ms ────────────────────────────────────
+    // ── parse_delay_to_us ────────────────────────────────────
 
     /// tests/durations/css2_time.json: the cases every engine's delay reader
     /// is measured against. The build reads a static `delay` once for the
-    /// channels that schedule from `delay_ms`, so it is held to them too.
+    /// channels that schedule from `delay_us`, so it is held to them too.
     #[test]
     fn a_static_delay_is_read_as_the_one_css2_time() {
         let path = concat!(
@@ -11409,8 +11419,8 @@ mod tests {
         for case in cases {
             let name = case["name"].as_str().expect("a case's name is a string");
             let text = case["text"].as_str().expect("a case's text is a string");
-            let want = case["ms"].as_i64();
-            assert_eq!(parse_delay_to_ms(text), want, "{name}: {text:?}");
+            let want = case["us"].as_i64();
+            assert_eq!(parse_delay_to_us(text), want, "{name}: {text:?}");
         }
     }
 
@@ -12447,7 +12457,7 @@ mod tests {
         let model = parser.parse_string(scxml, "test").unwrap();
         let entry = &model.states["s1"].on_entry_blocks[0];
         assert_eq!(entry[0].event, "timer");
-        assert_eq!(entry[0].delay_ms, 500);
+        assert_eq!(entry[0].delay_us, 500_000);
     }
 
     #[test]

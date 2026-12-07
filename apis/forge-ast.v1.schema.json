@@ -65,10 +65,11 @@
           "type": "string"
         },
         "delay_invalid": {
-          "description": "`true` when the document wrote a `delay` that is not the CSS2 time §scxml-6.2 names (ARCHITECTURE.md, \"Durations\"). [`Self::delay_ms`] is then 0 and means nothing: every backend's send raises the argument error instead of scheduling, as the Interpreter does at run time.",
+          "description": "`true` when the document wrote a `delay` that is not the CSS2 time §scxml-6.2 names (ARCHITECTURE.md, \"Durations\"). [`Self::delay_us`] is then 0 and means nothing: every backend's send raises the argument error instead of scheduling, as the Interpreter does at run time.",
           "type": "boolean"
         },
-        "delay_ms": {
+        "delay_us": {
+          "description": "The delay a written `delay` is, in microseconds: held at the precision its text states, a digit past the microsecond that is not zero rounding it up to the next one (ARCHITECTURE.md, \"Durations\"). 0 where the send writes no delay, or one that is no time ([`Self::delay_invalid`]).",
           "format": "int64",
           "type": "integer"
         },
@@ -381,7 +382,7 @@
         "content",
         "contentexpr",
         "delay",
-        "delay_ms",
+        "delay_us",
         "delayexpr",
         "event",
         "eventexpr",

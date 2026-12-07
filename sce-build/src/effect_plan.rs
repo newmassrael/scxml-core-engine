@@ -912,12 +912,12 @@ fn donedata_admitted(done: &DoneData, datamodel: Datamodel) -> bool {
 /// its delayed-send queue, as the engine arms it, and what cannot fail.
 fn delayed_to_itself(action: &Action) -> bool {
     // A written delay, or a `delayexpr` the lowering proved a time wherever the
-    // send runs (`Action::native_delay_ms_total`): any other computed delay can
+    // send runs (`Action::native_delay_us_total`): any other computed delay can
     // be no time, which raises `error.execution` on the internal queue.
     let delay_cannot_fail = if action.delayexpr.is_empty() {
         !action.delay_is_native()
     } else {
-        action.native_delay_ms_total && action.native_delay.is_empty()
+        action.native_delay_us_total && action.native_delay.is_empty()
     };
     action.delays()
         && delay_cannot_fail
@@ -1370,16 +1370,16 @@ mod tests {
         // joined to its unit, which can be no time unless it is proven one.
         let send = &mut model.states.get_mut("idle").expect("idle").on_entry_blocks[0][0];
         send.delay.clear();
-        send.delay_ms = 0;
+        send.delay_us = 0;
         send.delayexpr = "wait + 'ms'".to_string();
-        send.native_delay_ms = "delay_of_count(self.wait, DelayUnit::Milliseconds)".to_string();
+        send.native_delay_us = "delay_of_count(self.wait, DelayUnit::Milliseconds)".to_string();
         assert_eq!(
             plan_of(&model).expect_err("a delay that can be no time"),
             OutsideClass::Content {
                 state: "idle".to_string()
             }
         );
-        model.states.get_mut("idle").expect("idle").on_entry_blocks[0][0].native_delay_ms_total =
+        model.states.get_mut("idle").expect("idle").on_entry_blocks[0][0].native_delay_us_total =
             true;
         let plan = plan_of(&model).expect("a delay proven a time is of the class");
         assert!(plan.keeps_time);

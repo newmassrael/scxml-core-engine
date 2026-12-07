@@ -6,16 +6,16 @@
 //!
 //! The text such a join spells is the integer's decimal digits followed by the
 //! unit, and the one CSS2 time reader (ARCHITECTURE.md, "Durations (Single
-//! Source of Truth)") reads it as the count times the unit's milliseconds when
+//! Source of Truth)") reads it as the count times the unit's microseconds when
 //! the count is not negative and the product fits the largest delay, and as no
-//! time otherwise. A backend whose machine computes the milliseconds itself
-//! ([`crate::forge::static_lowering::StaticTarget::computes_delay_ms`]) has
+//! time otherwise. A backend whose machine computes the microseconds itself
+//! ([`crate::forge::static_lowering::StaticTarget::computes_delay_us`]) has
 //! the same answers from the integer with checked arithmetic and no text in
 //! between, which the Rust runtime holds equal to the text's over every value of
 //! every integer type (`helpers::send::delay_of_count`).
 //!
 //! [`DelayUnit`] is also the unit table the build's own reader of a written
-//! `delay` scales by ([`crate::parser::parse_delay_to_ms`]), so the build has
+//! `delay` scales by ([`crate::parser::parse_delay_to_us`]), so the build has
 //! one.
 
 use crate::forge::expr::{self, BinOp, ExprKind};
@@ -31,11 +31,11 @@ pub enum DelayUnit {
 }
 
 impl DelayUnit {
-    /// The milliseconds one of this unit is.
-    pub const fn milliseconds(self) -> i64 {
+    /// The microseconds one of this unit is.
+    pub const fn microseconds(self) -> i64 {
         match self {
-            Self::Milliseconds => 1,
-            Self::Seconds => 1000,
+            Self::Milliseconds => 1_000,
+            Self::Seconds => 1_000_000,
         }
     }
 
@@ -58,11 +58,11 @@ impl DelayUnit {
     }
 }
 
-/// The most milliseconds a delay is: the largest signed 64-bit count, past
-/// which the one duration reader reads a time as none (`MAX_DELAY_MS` of the
+/// The most microseconds a delay is: the largest signed 64-bit count, past
+/// which the one duration reader reads a time as none (`MAX_DELAY_US` of the
 /// Rust runtime's `helpers::send`, whose `delay_of_count` answers `None` past
 /// it).
-pub const MAX_DELAY_MS: i128 = i64::MAX as i128;
+pub const MAX_DELAY_US: i128 = i64::MAX as i128;
 
 /// A `delayexpr` read as an integer and the unit it counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,15 +82,15 @@ pub struct DelayCount {
 
 impl DelayCount {
     /// Whether every value the integer can take is a time: not negative, and
-    /// its milliseconds no more than [`MAX_DELAY_MS`]. With a count computed by
+    /// its microseconds no more than [`MAX_DELAY_US`]. With a count computed by
     /// no operation that can fail, such a delay has no argument error, and the
     /// send raises nothing for it (docs/adr/0168, stage 2).
     pub fn always_a_time(&self) -> bool {
         self.range.is_some_and(|(lo, hi)| {
             lo >= 0
                 && hi
-                    .checked_mul(i128::from(self.unit.milliseconds()))
-                    .is_some_and(|ms| ms <= MAX_DELAY_MS)
+                    .checked_mul(i128::from(self.unit.microseconds()))
+                    .is_some_and(|us| us <= MAX_DELAY_US)
         })
     }
 
@@ -208,7 +208,7 @@ mod tests {
 
     /// docs/adr/0168, stage 2: a count is always a time where every value its
     /// type holds is one, at its unit; a count that can be negative, or whose
-    /// milliseconds can pass the largest delay, is not.
+    /// microseconds can pass the largest delay, is not.
     #[test]
     fn a_count_is_always_a_time_only_where_its_every_value_is_one() {
         let ctx = ctx();
@@ -251,10 +251,20 @@ mod tests {
             "a uint64 lease can pass the largest delay"
         );
 
-        ctx.insert_input_range("lease", (1, i128::from(i64::MAX)));
+        // The largest delay in whole milliseconds: 2^63 - 1 microseconds.
+        let most_ms = i128::from(i64::MAX / 1000);
+        ctx.insert_input_range("lease", (1, most_ms));
         let ranged = delay_count(rearm, &ctx).expect("a count joined to its unit");
-        assert_eq!(ranged.range, Some((0, i128::from(i64::MAX))));
+        assert_eq!(ranged.range, Some((0, most_ms)));
         assert!(ranged.always_a_time(), "the declared lease is a time");
+        ctx.insert_input_range("lease", (1, most_ms + 1));
+        assert!(
+            !delay_count(rearm, &ctx)
+                .expect("a count joined to its unit")
+                .always_a_time(),
+            "a millisecond past the largest delay is no time"
+        );
+        ctx.insert_input_range("lease", (1, most_ms));
         assert!(
             !delay_count(
                 "saturatingSub(lease, saturatingSub(now, heard)) + 's'",

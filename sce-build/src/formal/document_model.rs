@@ -9154,7 +9154,7 @@ mod tests {
                 .map(|c| u32::from(c).to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            let time = if case["ms"].as_i64().is_some() {
+            let time = if case["us"].as_i64().is_some() {
                 "TRUE"
             } else {
                 "FALSE"

@@ -366,10 +366,14 @@ pub struct Action {
     pub delay: String,
 
     pub delayexpr: String,
-    pub delay_ms: i64,
+    /// The delay a written `delay` is, in microseconds: held at the precision
+    /// its text states, a digit past the microsecond that is not zero rounding
+    /// it up to the next one (ARCHITECTURE.md, "Durations"). 0 where the send
+    /// writes no delay, or one that is no time ([`Self::delay_invalid`]).
+    pub delay_us: i64,
 
     /// `true` when the document wrote a `delay` that is not the CSS2 time
-    /// §scxml-6.2 names (ARCHITECTURE.md, "Durations"). [`Self::delay_ms`] is
+    /// §scxml-6.2 names (ARCHITECTURE.md, "Durations"). [`Self::delay_us`] is
     /// then 0 and means nothing: every backend's send raises the argument
     /// error instead of scheduling, as the Interpreter does at run time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -707,8 +711,8 @@ pub struct Action {
     /// written in, which the backend reads as the CSS2 time it is (as it reads
     /// a `delay` written out). Empty for a `<send>` with no `delayexpr`, for
     /// one of a document under another data model, which a script engine
-    /// evaluates, and on a target that computes the milliseconds itself
-    /// ([`Self::native_delay_ms`]). Transient and outside the AST contract, as
+    /// evaluates, and on a target that computes the microseconds itself
+    /// ([`Self::native_delay_us`]). Transient and outside the AST contract, as
     /// [`Self::native_code`] is.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[cfg_attr(test, schemars(skip))]
@@ -720,9 +724,9 @@ pub struct Action {
     #[cfg_attr(test, schemars(skip))]
     pub native_delay_fails: bool,
     /// Codegen-internal: the `delayexpr` of a `<send>` in a `sce-static`
-    /// document, on a target whose machine computes the delay in milliseconds
+    /// document, on a target whose machine computes the delay in microseconds
     /// where the send runs (docs/adr/0134): an expression in the backend's own
-    /// language of its optional count of milliseconds, absent where the delay is
+    /// language of its optional count of microseconds, absent where the delay is
     /// no time, the argument error. An integer joined to the unit it counts is
     /// computed from the integer, and any other delay is its text read by the
     /// one duration reader. Set in place of [`Self::native_delay`], never beside
@@ -730,14 +734,14 @@ pub struct Action {
     /// as [`Self::native_code`] is.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[cfg_attr(test, schemars(skip))]
-    pub native_delay_ms: String,
-    /// Codegen-internal: whether [`Self::native_delay_ms`] can fail — a checked
+    pub native_delay_us: String,
+    /// Codegen-internal: whether [`Self::native_delay_us`] can fail — a checked
     /// integer operation in the expression. A failure is an argument that cannot
     /// be evaluated: the message is not sent and the block ends.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, schemars(skip))]
-    pub native_delay_ms_fails: bool,
-    /// Codegen-internal: whether [`Self::native_delay_ms`] is proven a time
+    pub native_delay_us_fails: bool,
+    /// Codegen-internal: whether [`Self::native_delay_us`] is proven a time
     /// wherever the send runs: an integer joined to the unit it counts, computed
     /// with no operation that can fail, whose every value the interval analysis
     /// proves not negative and within the largest delay
@@ -747,7 +751,7 @@ pub struct Action {
     /// outside the AST contract, as [`Self::native_code`] is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, schemars(skip))]
-    pub native_delay_ms_total: bool,
+    pub native_delay_us_total: bool,
     /// Codegen-internal: the `eventexpr` of a `<send>` in a `sce-static`
     /// document, as an owned string expression in the backend's own language,
     /// read from the machine's fields when the send runs — the name of the event
@@ -1172,11 +1176,11 @@ impl Action {
 
     /// Whether this `<send>`'s delay is computed from the machine's fields when
     /// the send runs, under `datamodel="sce-static"`: the text
-    /// [`native_delay`](Self::native_delay) holds, or the milliseconds
-    /// [`native_delay_ms`](Self::native_delay_ms) computes (docs/adr/0134). Either
+    /// [`native_delay`](Self::native_delay) holds, or the microseconds
+    /// [`native_delay_us`](Self::native_delay_us) computes (docs/adr/0134). Either
     /// can be no time, which is the argument error.
     pub fn delay_is_native(&self) -> bool {
-        !self.native_delay.is_empty() || !self.native_delay_ms.is_empty()
+        !self.native_delay.is_empty() || !self.native_delay_us.is_empty()
     }
 
     /// §scxml-6.2.4: the pairs a `<send>` carries, the one list every reader of
@@ -1288,7 +1292,7 @@ impl Action {
     ///
     /// [`Self::authored_fields`] is what an author writes.
     /// [`Self::derived_fields`] is what the parser and analyzer compute
-    /// onto the same struct — `delay_ms` from `delay`, `auto_send_id`
+    /// onto the same struct — `delay_us` from `delay`, `auto_send_id`
     /// for a `<send>` with no id, the per-backend `cond_cpp` /
     /// `cond_kt` lowerings. A surface that shows a reviewer the derived
     /// half is showing them SCE's arithmetic, not their document.
@@ -1378,7 +1382,7 @@ impl Action {
             "sce_append" | "sce_clear" => &["content_kt"],
             "send" => &[
                 "auto_send_id",
-                "delay_ms",
+                "delay_us",
                 "delay_invalid",
                 "send_type_host_served",
                 "send_type_unsupported",
@@ -1509,7 +1513,7 @@ impl Action {
     pub fn delays(&self) -> bool {
         self.delay_is_native()
             || !self.delayexpr.is_empty()
-            || self.delay_ms > 0
+            || self.delay_us > 0
             || (!self.delay.is_empty() && self.delay != "0s" && self.delay != "0ms")
     }
 

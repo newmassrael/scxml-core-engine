@@ -848,8 +848,8 @@ impl<'m> Analysis<'m> {
             || computed_event
             || computed_target
             // A delay proven a time wherever the send runs is no argument
-            // error (`Action::native_delay_ms_total`).
-            || (action.delay_is_native() && !action.native_delay_ms_total);
+            // error (`Action::native_delay_us_total`).
+            || (action.delay_is_native() && !action.native_delay_us_total);
         let error = if can_fail { self.send_error() } else { 0 };
 
         let delivered = if refused {
@@ -2779,7 +2779,7 @@ mod tests {
             event: "note".to_string(),
             target: "#_internal".to_string(),
             delay: "1s".to_string(),
-            delay_ms: 1000,
+            delay_us: 1_000_000,
             ..Action::default()
         };
         let doc = Doc::new().state("a", None).entry("a", vec![send]);
@@ -2788,15 +2788,15 @@ mod tests {
 
     /// A delay computed when a send to this session's own queue runs can be no
     /// time, which raises `error.execution`, unless the lowering proved it a
-    /// time wherever the send runs (`Action::native_delay_ms_total`).
+    /// time wherever the send runs (`Action::native_delay_us_total`).
     #[test]
     fn a_computed_delay_counts_its_error_unless_it_is_proven_a_time() {
         let send = |total: bool| Action {
             action_type: "send".to_string(),
             event: "tick".to_string(),
             delayexpr: "wait + 'ms'".to_string(),
-            native_delay_ms: "delay_of_count(self.wait, DelayUnit::Milliseconds)".to_string(),
-            native_delay_ms_total: total,
+            native_delay_us: "delay_of_count(self.wait, DelayUnit::Milliseconds)".to_string(),
+            native_delay_us_total: total,
             ..Action::default()
         };
         let unproven = Doc::new()

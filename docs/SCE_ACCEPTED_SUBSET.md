@@ -4854,7 +4854,7 @@ with nothing before it and only whitespace after it
 (`tests/durations/count_unit.json`), is computed from the integer by checked
 arithmetic with no text at all (`helpers::send::delay_of_count`), and answers
 as the text it spells read by the one reader does, for every value of the
-integer's type: a negative value, milliseconds past the largest delay and an
+integer's type: a negative value, microseconds past the largest delay and an
 operation that fails are the same argument error. Any other `delayexpr` is
 written into a buffer on the stack sized as C11 sizes its join below
 (`helpers::send::DelayText`, `sce_delay_text!`), a conditional one of whose

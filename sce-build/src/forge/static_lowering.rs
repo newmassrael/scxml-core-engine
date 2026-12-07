@@ -2681,10 +2681,10 @@ pub enum ReceivedMessage<'a> {
     Composed(Vec<(String, String)>),
 }
 
-/// A `<send>`'s delay as a target that computes its milliseconds is handed it
-/// ([`StaticTarget::delay_ms`], docs/adr/0134), each part already lowered.
+/// A `<send>`'s delay as a target that computes its microseconds is handed it
+/// ([`StaticTarget::delay_us`], docs/adr/0134), each part already lowered.
 #[derive(Debug, Clone, Copy)]
-pub enum DelayMs<'a> {
+pub enum DelayUs<'a> {
     /// An integer joined to the unit it counts (`wait + 'ms'`): the integer's
     /// expression, and the unit ([`crate::forge::delay_count`]).
     Count {
@@ -3150,20 +3150,20 @@ pub trait StaticTarget {
     fn lowers_delay_expr(&self) -> bool {
         false
     }
-    /// Whether the machine computes a `<send>`'s delay in milliseconds where the
-    /// send runs ([`Action::native_delay_ms`], spelled by [`Self::delay_ms`]),
+    /// Whether the machine computes a `<send>`'s delay in microseconds where the
+    /// send runs ([`Action::native_delay_us`], spelled by [`Self::delay_us`]),
     /// rather than reading the text [`Action::native_delay`] holds
     /// (docs/adr/0134). A target that does takes a count joined to its unit as
     /// the count, with no text, and lends every other delay's text to the reader
     /// ([`crate::forge::expr::transpile_into_lent`]).
-    fn computes_delay_ms(&self) -> bool {
+    fn computes_delay_us(&self) -> bool {
         false
     }
-    /// The expression of the milliseconds of a `<send>`'s delay, of the
+    /// The expression of the microseconds of a `<send>`'s delay, of the
     /// target's optional count of them, which is absent where the delay is no
     /// time: the argument error. Asked only of a target that
-    /// [`Self::computes_delay_ms`], which is refused by name if it spells none.
-    fn delay_ms(&self, _delay: DelayMs<'_>) -> Option<String> {
+    /// [`Self::computes_delay_us`], which is refused by name if it spells none.
+    fn delay_us(&self, _delay: DelayUs<'_>) -> Option<String> {
         None
     }
     /// Whether a `<send>`'s `eventexpr` is lowered to the string it computes
@@ -5820,7 +5820,7 @@ impl StaticTarget for KotlinTarget {
         true
     }
     // The send template reads the string it computes as a CSS2 time
-    // (`SendHelper.parseDelayMs`).
+    // (`SendHelper.parseDelayUs`).
     fn lowers_delay_expr(&self) -> bool {
         true
     }
@@ -7519,28 +7519,28 @@ impl StaticTarget for RustTarget {
     fn payload_enum_fields(&self) -> bool {
         true
     }
-    // The send template reads the milliseconds the machine computes
-    // (`Self::delay_ms`).
+    // The send template reads the microseconds the machine computes
+    // (`Self::delay_us`).
     fn lowers_delay_expr(&self) -> bool {
         true
     }
     // docs/adr/0134: the delay is computed where the send runs with no heap, a
     // count joined to its unit by checked arithmetic and any other delay's text
     // from a buffer on the stack, each read as the one reader reads its text.
-    fn computes_delay_ms(&self) -> bool {
+    fn computes_delay_us(&self) -> bool {
         true
     }
-    fn delay_ms(&self, delay: DelayMs<'_>) -> Option<String> {
+    fn delay_us(&self, delay: DelayUs<'_>) -> Option<String> {
         let send = "::sce_rust_runtime::helpers::send";
         Some(match delay {
-            DelayMs::Count { count, unit, .. } => {
+            DelayUs::Count { count, unit, .. } => {
                 let unit = match unit {
                     DelayUnit::Milliseconds => "Milliseconds",
                     DelayUnit::Seconds => "Seconds",
                 };
                 format!("{send}::delay_of_count({count}, {send}::DelayUnit::{unit})")
             }
-            DelayMs::Text(text) => format!("{send}::parse_delay_to_ms({text})"),
+            DelayUs::Text(text) => format!("{send}::parse_delay_to_us({text})"),
         })
     }
     // The send template names the event it delivers by the string it computes
@@ -16779,7 +16779,7 @@ impl Rewrites<'_> {
 
     /// [`transpile_into_lent`] of `text`, with its state calls rewritten
     /// ([`Self::with_state_calls`]): a text lent to a reader that keeps none of
-    /// it, a `<send>`'s delay on a target that computes its milliseconds.
+    /// it, a `<send>`'s delay on a target that computes its microseconds.
     fn lent_text(
         &self,
         text: &str,
@@ -20113,7 +20113,7 @@ impl StaticTarget for GoTarget<'_> {
         true
     }
     // The send template reads the string it computes as a CSS2 time
-    // (`sce.ParseDelayToMs`).
+    // (`sce.ParseDelayToUs`).
     fn lowers_delay_expr(&self) -> bool {
         true
     }
@@ -21517,7 +21517,7 @@ impl StaticTarget for PythonTarget {
         true
     }
     // The send template reads the string it computes as a CSS2 time
-    // (`parse_delay_ms`).
+    // (`parse_delay_us`).
     fn lowers_delay_expr(&self) -> bool {
         true
     }
@@ -25679,7 +25679,7 @@ impl StaticTarget for CTarget {
     fn payload_enum_fields(&self) -> bool {
         true
     }
-    // docs/adr/0134: the send template takes the milliseconds the delay
+    // docs/adr/0134: the send template takes the microseconds the delay
     // computes where the send runs, an integer joined to its unit from the
     // integer by its sign (`sce_delay_of_signed_count`,
     // `sce_delay_of_unsigned_count`), any other delay its text read by the one
@@ -25688,12 +25688,12 @@ impl StaticTarget for CTarget {
     fn lowers_delay_expr(&self) -> bool {
         true
     }
-    fn computes_delay_ms(&self) -> bool {
+    fn computes_delay_us(&self) -> bool {
         true
     }
-    fn delay_ms(&self, delay: DelayMs<'_>) -> Option<String> {
+    fn delay_us(&self, delay: DelayUs<'_>) -> Option<String> {
         Some(match delay {
-            DelayMs::Count {
+            DelayUs::Count {
                 count,
                 unit,
                 signed,
@@ -25705,7 +25705,7 @@ impl StaticTarget for CTarget {
                 let sign = if signed { "signed" } else { "unsigned" };
                 format!("sce_delay_of_{sign}_count({count}, {unit})")
             }
-            DelayMs::Text(text) => format!("sce_delay_of_text({text})"),
+            DelayUs::Text(text) => format!("sce_delay_of_text({text})"),
         })
     }
     // The send template names the event it delivers by the string it computes,
@@ -26950,7 +26950,7 @@ impl StaticTarget for SwiftTarget {
     }
     // The send template reads the string a `delayexpr`, an `eventexpr` and a
     // `sendidexpr` compute as a CSS2 time, an event name and a send id
-    // (`parseDelayToMs`, `Engine.sendNamedExternal`, `Engine.cancelEvent`).
+    // (`parseDelayToUs`, `Engine.sendNamedExternal`, `Engine.cancelEvent`).
     fn lowers_delay_expr(&self) -> bool {
         true
     }
@@ -29211,15 +29211,15 @@ fn lower_actions(
     Ok(reads_payload)
 }
 
-/// A `<send>`'s `delayexpr` as the milliseconds a target that computes them
-/// spells ([`StaticTarget::computes_delay_ms`], docs/adr/0134): an integer joined
+/// A `<send>`'s `delayexpr` as the microseconds a target that computes them
+/// spells ([`StaticTarget::computes_delay_us`], docs/adr/0134): an integer joined
 /// to the unit it counts as that integer, lowered at its own type with checked
 /// arithmetic ([`crate::forge::delay_count`]), and any other delay as its text
 /// lent to the one reader. Whether it can fail is the lowered part's; beside
 /// it, whether the delay is proven a time wherever the send runs: an integer
 /// joined to its unit, lowered with no operation that can fail, every value of
 /// which is a time ([`crate::forge::delay_count::DelayCount::always_a_time`]).
-fn lower_delay_ms(
+fn lower_delay_us(
     written: &str,
     ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
@@ -29236,7 +29236,7 @@ fn lower_delay_ms(
             let value = rewrites
                 .receiving(&delay.count, ctx, renames, slot)
                 .map_err(refused)?;
-            let spelled = target.delay_ms(DelayMs::Count {
+            let spelled = target.delay_us(DelayUs::Count {
                 count: &value.text,
                 unit: delay.unit,
                 signed: matches!(slot, InferredType::Int { signed: true, .. }),
@@ -29247,13 +29247,13 @@ fn lower_delay_ms(
         None => {
             // A text is read as a time where the send runs, and can be none.
             let value = rewrites.lent_text(written, ctx, renames).map_err(refused)?;
-            let spelled = target.delay_ms(DelayMs::Text(&value.text));
+            let spelled = target.delay_us(DelayUs::Text(&value.text));
             (value, spelled, false)
         }
     };
     let text = spelled.ok_or_else(|| {
         GenerateError::unsupported(format!(
-            "a <send> with a delayexpr has no {lang} spelling of its milliseconds"
+            "a <send> with a delayexpr has no {lang} spelling of its microseconds"
         ))
     })?;
     Ok((
@@ -31281,19 +31281,19 @@ fn lower_action(
                     )));
                 }
                 reads_payload |= reads(&action.delayexpr);
-                // docs/adr/0134: a target that computes the milliseconds takes a
+                // docs/adr/0134: a target that computes the microseconds takes a
                 // count joined to its unit as the count and lends any other
                 // delay's text to the reader, so neither needs a heap.
-                if target.computes_delay_ms() {
-                    let (value, total) = lower_delay_ms(&action.delayexpr, ctx, renames, rewrites)?;
+                if target.computes_delay_us() {
+                    let (value, total) = lower_delay_us(&action.delayexpr, ctx, renames, rewrites)?;
                     rewrites.note(
                         &action.delayexpr,
                         action.spellings.get("delayexpr"),
                         &value.text,
                     );
-                    action.native_delay_ms = value.text;
-                    action.native_delay_ms_fails = value.can_fail;
-                    action.native_delay_ms_total = total;
+                    action.native_delay_us = value.text;
+                    action.native_delay_us_fails = value.can_fail;
+                    action.native_delay_us_total = total;
                 } else {
                     let value = lower(&action.delayexpr, InferredType::Str)?;
                     rewrites.note(

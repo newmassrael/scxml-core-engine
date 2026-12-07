@@ -647,7 +647,7 @@ fn is_basic_http_send(action: &Action) -> bool {
 /// performing (§scxml-6.2.4).
 ///
 /// The delay forms are read the way the templates read them: a literal
-/// `delay`, its parsed `delay_ms`, or a `delayexpr` whose value is not
+/// `delay`, its parsed `delay_us`, or a `delayexpr` whose value is not
 /// known until the send runs. A `delayexpr` counts even though it may
 /// evaluate to zero — the storage has to exist before the answer does.
 ///
@@ -664,7 +664,7 @@ fn is_delayed_host_send(action: &Action, dynamic_mesh: bool) -> bool {
         || is_basic_http_send(action)
         || (dynamic_mesh && may_name_a_mesh_peer(action)))
         && (!action.delayexpr.is_empty()
-            || action.delay_ms > 0
+            || action.delay_us > 0
             || (!action.delay.is_empty() && action.delay != "0s" && action.delay != "0ms"))
 }
 

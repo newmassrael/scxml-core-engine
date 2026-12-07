@@ -155,15 +155,17 @@ IsText(t, n) == (\A i \in DOMAIN t : IsScalar(t[i])) /\ TextSize(t) <= n
 \* every reader is held to, and DurationLaws holds this one to them): ASCII
 \* whitespace aside, a number of digits with an optional fraction of at
 \* least one digit, or a point and digits, with no sign and no exponent,
-\* then the unit ms or s in either case; its milliseconds, the fraction
-\* digits that name no whole millisecond dropped, at most 2^63 - 1. A text is
-\* read a code point at a time, so no count of milliseconds past TLC's
-\* integers is formed: each count is held as how many significant digits it
-\* has and how they compare with those of the largest delay.
+\* then the unit ms or s in either case; its microseconds, rounded up to the
+\* next one where a fraction digit past the microsecond is not zero, at most
+\* 2^63 - 1. A text is read a code point at a time, so no count of
+\* microseconds past TLC's integers is formed: each count is held as how
+\* many significant digits it has and how they compare with those of the
+\* largest delay.
 (*
-  @typeAlias: timeReading = {at: Str, unit: Int, msLen: Int, msOrder: Int,
-                             sLen: Int, sOrder: Int, frac: Int};
-  @typeAlias: millisReading = {at: Str, unit: Int, whole: Int, frac: Int, digits: Int};
+  @typeAlias: timeReading = {at: Str, unit: Int, mLen: Int, mOrder: Int, mUp: Bool,
+                             sLen: Int, sOrder: Int, sUp: Bool, frac: Int};
+  @typeAlias: microsReading = {at: Str, unit: Int, whole: Int, frac: Int, digits: Int,
+                               up: Bool};
 *)
 ValuesTypes == TRUE
 
@@ -175,7 +177,7 @@ IsTimeSpace(c) == c \in {32, 9, 10, 12, 13}
 \* @type: Int => Bool;
 IsDigit(c) == 48 <= c /\ c <= 57
 
-\* The decimal digits of the most milliseconds a delay is, 2^63 - 1, the
+\* The decimal digits of the most microseconds a delay is, 2^63 - 1, the
 \* most a signed 64-bit integer holds.
 \* @type: Seq(Int);
 LargestDelayDigits == <<9, 2, 2, 3, 3, 7, 2, 0, 3, 6, 8, 5, 4, 7, 7, 5, 8, 0, 7>>
@@ -191,30 +193,38 @@ DigitFed(len, order, d) ==
          IN [len |-> len + 1, order |-> IF d < largest THEN -1 ELSE IF d > largest THEN 1 ELSE 0]
 
 \* Whether a count of len significant digits that compares with
-\* LargestDelayDigits as order is at most the largest delay.
-\* @type: (Int, Int) => Bool;
-WithinLargestDelay(len, order) ==
+\* LargestDelayDigits as order, one more where up holds (a delay rounded up
+\* to its next microsecond), is at most the largest delay.
+\* @type: (Int, Int, Bool) => Bool;
+WithinLargestDelay(len, order, up) ==
     \/ len < Len(LargestDelayDigits)
-    \/ len = Len(LargestDelayDigits) /\ order <= 0
+    \/ len = Len(LargestDelayDigits) /\ (order < 0 \/ order = 0 /\ ~up)
 
 \* The reading r of a text, the code point c after it: where the reading is
 \* (spaces before the number, its whole digits, a point after them or with
 \* none before it, its fraction, the m of ms, the unit, spaces after it, or
-\* no time), the milliseconds of the unit it read, the count read as
-\* milliseconds (the whole digits) and as seconds (the whole digits and the
-\* first three of the fraction), and how many fraction digits the seconds
-\* took.
+\* no time), the milliseconds of the unit it read, the count of
+\* microseconds read in milliseconds (the whole digits and the first three
+\* of the fraction) and in seconds (the whole digits and the first six of
+\* the fraction), whether a digit past what each count takes is not zero,
+\* which rounds that count up, and how many fraction digits the counts took.
 \* @type: ($timeReading, Int) => $timeReading;
 TimeRead(r, c) ==
     LET digit == c - 48
-        ms == DigitFed(r.msLen, r.msOrder, digit)
+        m == DigitFed(r.mLen, r.mOrder, digit)
         s == DigitFed(r.sLen, r.sOrder, digit)
-        whole == [r EXCEPT !.at = "whole", !.msLen = ms.len, !.msOrder = ms.order,
+        whole == [r EXCEPT !.at = "whole", !.mLen = m.len, !.mOrder = m.order,
                            !.sLen = s.len, !.sOrder = s.order]
         fraction ==
-            IF r.frac < 3
-            THEN [r EXCEPT !.at = "fraction", !.sLen = s.len, !.sOrder = s.order, !.frac = r.frac + 1]
-            ELSE [r EXCEPT !.at = "fraction"]
+            CASE r.frac < 3 ->
+                     [r EXCEPT !.at = "fraction", !.mLen = m.len, !.mOrder = m.order,
+                               !.sLen = s.len, !.sOrder = s.order, !.frac = r.frac + 1]
+              [] r.frac < 6 ->
+                     [r EXCEPT !.at = "fraction", !.mUp = r.mUp \/ digit # 0,
+                               !.sLen = s.len, !.sOrder = s.order, !.frac = r.frac + 1]
+              [] OTHER ->
+                     [r EXCEPT !.at = "fraction", !.mUp = r.mUp \/ digit # 0,
+                               !.sUp = r.sUp \/ digit # 0]
         isM == c \in {77, 109}
         isS == c \in {83, 115}
     IN CASE r.at = "lead" /\ IsTimeSpace(c) -> r
@@ -232,17 +242,18 @@ TimeRead(r, c) ==
 \* @type: Seq(Int) => $timeReading;
 TimeReading(t) ==
     ApaFoldSeqLeft(TimeRead,
-                   [at |-> "lead", unit |-> 0, msLen |-> 0, msOrder |-> 0,
-                    sLen |-> 0, sOrder |-> 0, frac |-> 0],
+                   [at |-> "lead", unit |-> 0, mLen |-> 0, mOrder |-> 0, mUp |-> FALSE,
+                    sLen |-> 0, sOrder |-> 0, sUp |-> FALSE, frac |-> 0],
                    t)
 
-\* The count of milliseconds a reading in seconds is: its seconds' digits
-\* with the fraction digits it lacks of three read as 0.
-\* @type: $timeReading => {len: Int, order: Int};
-SecondsCount(r) ==
+\* The count of microseconds of len significant digits that compare with
+\* LargestDelayDigits as order, read with frac fraction digits where the
+\* unit takes width of them: the fraction digits it lacks of width read as 0.
+\* @type: (Int, Int, Int, Int) => {len: Int, order: Int};
+MicrosCount(len, order, frac, width) ==
     LET \* @type: ({len: Int, order: Int}, Int) => {len: Int, order: Int};
-        PadOnce(acc, i) == IF i <= 3 - r.frac THEN DigitFed(acc.len, acc.order, 0) ELSE acc
-    IN Repeat(PadOnce, 3, [len |-> r.sLen, order |-> r.sOrder])
+        PadOnce(acc, i) == IF i <= width - frac THEN DigitFed(acc.len, acc.order, 0) ELSE acc
+    IN Repeat(PadOnce, width, [len |-> len, order |-> order])
 
 \* Whether the text t is a time. With unitNamed FALSE a bare number is read
 \* too, as milliseconds, as some lanes read one before the table held them
@@ -250,11 +261,15 @@ SecondsCount(r) ==
 \* @type: (Seq(Int), Bool) => Bool;
 IsDurationRead(t, unitNamed) ==
     LET r == TimeReading(t)
-    IN \/ r.at \in {"unit", "trail"} /\ r.unit = 1 /\ WithinLargestDelay(r.msLen, r.msOrder)
+        millis == MicrosCount(r.mLen, r.mOrder, r.frac, 3)
+        seconds == MicrosCount(r.sLen, r.sOrder, r.frac, 6)
+    IN \/ /\ r.at \in {"unit", "trail"}
+          /\ r.unit = 1
+          /\ WithinLargestDelay(millis.len, millis.order, r.mUp)
        \/ /\ r.at \in {"unit", "trail"}
           /\ r.unit = 1000
-          /\ LET seconds == SecondsCount(r) IN WithinLargestDelay(seconds.len, seconds.order)
-       \/ ~unitNamed /\ r.at \in {"whole", "fraction"} /\ WithinLargestDelay(r.msLen, r.msOrder)
+          /\ WithinLargestDelay(seconds.len, seconds.order, r.sUp)
+       \/ ~unitNamed /\ r.at \in {"whole", "fraction"} /\ WithinLargestDelay(millis.len, millis.order, r.mUp)
 
 \* @type: Seq(Int) => Bool;
 IsDuration(t) == IsDurationRead(t, TRUE)
@@ -278,48 +293,60 @@ DecimalText(n) ==
 \* @type: (Int, Seq(Int)) => Bool;
 CountIsTime(n, unit) == n >= 0 /\ IsDuration(DecimalText(n) \o unit)
 
-\* The milliseconds of the time t (IsDuration) as every lane counts them
-\* (tests/durations/css2_time.json): its whole digits, and of seconds the
-\* first three digits of its fraction, the rest of a fraction dropped. It is
-\* read a code point at a time, as TimeRead reads it, and a count past cap
-\* is read as cap + 1, so no count past TLC's integers is formed where cap
-\* is below a tenth of them.
+\* The microseconds of the time t (IsDuration) as every lane counts them
+\* (tests/durations/css2_time.json): its whole digits and the first six
+\* digits of its fraction, read in the unit's microseconds, one more where a
+\* digit the count does not take is not zero. It is read a code point at a
+\* time, as TimeRead reads it, and a count past cap is read as cap + 1, so
+\* no count past TLC's integers is formed where cap is below a tenth of them.
 \* @type: (Seq(Int), Int) => Int;
-MillisUpTo(t, cap) ==
+MicrosUpTo(t, cap) ==
     LET \* @type: Int => Int;
         CappedAt(n) == IF n > cap THEN cap + 1 ELSE n
-        \* @type: ($millisReading, Int) => $millisReading;
-        MillisRead(r, c) ==
+        \* @type: ($microsReading, Int) => $microsReading;
+        MicrosRead(r, c) ==
             CASE IsDigit(c) /\ r.at \in {"lead", "whole"} ->
                      [r EXCEPT !.at = "whole", !.whole = CappedAt(r.whole * 10 + (c - 48))]
               [] IsDigit(c) /\ r.at = "fraction" ->
-                     IF r.digits < 3
+                     IF r.digits < 6
                      THEN [r EXCEPT !.frac = r.frac * 10 + (c - 48), !.digits = r.digits + 1]
-                     ELSE r
+                     ELSE [r EXCEPT !.up = r.up \/ c # 48]
               [] c = 46 -> [r EXCEPT !.at = "fraction"]
               [] c \in {77, 109} -> [r EXCEPT !.at = "m"]
               [] c \in {83, 115} -> [r EXCEPT !.at = "unit", !.unit = IF r.at = "m" THEN 1 ELSE 1000]
               [] OTHER -> r
-        millisRead ==
-            ApaFoldSeqLeft(MillisRead,
-                           [at |-> "lead", unit |-> 0, whole |-> 0, frac |-> 0, digits |-> 0],
+        microsRead ==
+            ApaFoldSeqLeft(MicrosRead,
+                           [at |-> "lead", unit |-> 0, whole |-> 0, frac |-> 0, digits |-> 0,
+                            up |-> FALSE],
                            t)
-        thousandths ==
-            millisRead.frac * (IF millisRead.digits = 1 THEN 100
-                               ELSE IF millisRead.digits = 2 THEN 10 ELSE 1)
-    IN IF millisRead.unit = 1 THEN millisRead.whole
-       ELSE IF millisRead.whole > cap \div 1000 THEN cap + 1
-       ELSE CappedAt(millisRead.whole * 1000 + thousandths)
+        \* The first six digits of the fraction, as millionths.
+        millionths ==
+            microsRead.frac * (CASE microsRead.digits = 0 -> 0
+                                 [] microsRead.digits = 1 -> 100000
+                                 [] microsRead.digits = 2 -> 10000
+                                 [] microsRead.digits = 3 -> 1000
+                                 [] microsRead.digits = 4 -> 100
+                                 [] microsRead.digits = 5 -> 10
+                                 [] OTHER -> 1)
+        \* The microseconds of one of the unit, and those its fraction names
+        \* whole, with whether a part of one is left.
+        perUnit == IF microsRead.unit = 1 THEN 1000 ELSE 1000000
+        fractionMicros == IF microsRead.unit = 1 THEN millionths \div 1000 ELSE millionths
+        partial == microsRead.up \/ (microsRead.unit = 1 /\ millionths % 1000 # 0)
+    IN IF microsRead.whole > cap \div perUnit THEN cap + 1
+       ELSE CappedAt(microsRead.whole * perUnit + fractionMicros + (IF partial THEN 1 ELSE 0))
 
 \* The time t (IsDuration) as a count of units of unit milliseconds, of at
 \* most horizon units (docs/adr/0115, D15, the timed module): -1 where it is
-\* no whole number of units, or more than horizon of them, which the timed
-\* module cannot hold.
+\* no whole number of units, a delay below a millisecond included, or more
+\* than horizon of them, which the timed module cannot hold.
 \* @type: (Seq(Int), Int, Int) => Int;
 DelayIn(t, unit, horizon) ==
-    LET delayMillis == MillisUpTo(t, horizon * unit)
-    IN IF delayMillis <= horizon * unit /\ delayMillis % unit = 0
-       THEN delayMillis \div unit
+    LET tick == unit * 1000
+        delayMicros == MicrosUpTo(t, horizon * tick)
+    IN IF delayMicros <= horizon * tick /\ delayMicros % tick = 0
+       THEN delayMicros \div tick
        ELSE -1
 
 \* The predicate of a byte string bytes[n].

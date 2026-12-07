@@ -6,7 +6,7 @@
   both the instant the peer was last heard, `heard_ms`, and the lease,
   `lease_ms`, and the machine reads both as inputs. The lease declares its
   range, `sce:range-min="1"` and `sce:range-max` the largest delay in
-  milliseconds, so its host answers it in the runtime's ranged integer and
+  whole milliseconds (the largest delay is 2^63 - 1 microseconds), so its host answers it in the runtime's ranged integer and
   cannot hand a lease outside it. The check is armed for the lease less the
   saturating time since the receipt, measured from the turn's instant; read
   over the declared range, that count takes no value outside 0 to the largest
@@ -32,7 +32,7 @@
        datamodel="sce-static">
   <datamodel>
     <data id="heard_ms" sce:type="uint64" sce:direction="in"/>
-    <data id="lease_ms" sce:type="uint64" sce:direction="in" sce:range-min="1" sce:range-max="9223372036854775807"/>
+    <data id="lease_ms" sce:type="uint64" sce:direction="in" sce:range-min="1" sce:range-max="9223372036854775"/>
   </datamodel>
   <state id="open">
     <onentry>

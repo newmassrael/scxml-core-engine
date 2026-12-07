@@ -374,17 +374,24 @@ pub fn transition_table(model: &SCXMLModel) -> Vec<TransitionRow> {
 /// The delay an action carries, in the author's own spelling.
 ///
 /// `delay` verbatim before `delayexpr` before the resolved
-/// `delay_ms`: the table is read beside a specification that says
-/// "3 s", and printing `3000` would make the reader do arithmetic to
-/// check a sentence. `delay_ms` is the fallback precisely because it
-/// is the one form the author did not write.
+/// `delay_us`: the table is read beside a specification that says
+/// "3 s", and printing `3000000` would make the reader do arithmetic to
+/// check a sentence. `delay_us` is the fallback precisely because it
+/// is the one form the author did not write, and it is printed as the
+/// CSS2 time in milliseconds it is, a fraction of one exact.
 fn delay_of(action: &crate::model::Action) -> String {
     if !action.delay.is_empty() {
         action.delay.clone()
     } else if !action.delayexpr.is_empty() {
         action.delayexpr.clone()
-    } else if action.delay_ms > 0 {
-        format!("{}ms", action.delay_ms)
+    } else if action.delay_us > 0 {
+        let (whole, part) = (action.delay_us / 1000, action.delay_us % 1000);
+        if part == 0 {
+            format!("{whole}ms")
+        } else {
+            let fraction = format!("{part:03}");
+            format!("{whole}.{}ms", fraction.trim_end_matches('0'))
+        }
     } else {
         EMPTY_CELL.to_string()
     }
