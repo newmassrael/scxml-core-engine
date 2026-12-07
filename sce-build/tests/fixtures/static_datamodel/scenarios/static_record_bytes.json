@@ -1,9 +1,9 @@
 {
   "machine": "static_record_bytes",
-  "about": "A record with a bytes field bounded by the sce:max-size its schema declares, eight bytes: built whole from its <sce:set>s, written a field at a time from a literal and from a bytes variable, compared with === and !==, measured by len, copied into a list of records and read back by a loop. A bytes value is its byte-exact Latin-1 text wherever it is written, so the printable ASCII of these steps reads as itself. A value past the bound fails as any assignment does: nothing is written, error.execution is raised (`errors` counts it) and the block ends, so the record is left as it was. Expected values are derived from the byte counts, not observed from a backend.",
+  "about": "A record with a bytes field bounded by the sce:max-size its schema declares, eight bytes: built whole from its <sce:set>s, written a field at a time from a literal and from a bytes variable, compared with === and !==, measured by len, copied into a list of records and read back by a loop. A scenario writes a byte string as its bytes in hexadecimal, two digits a byte. A value past the bound fails as any assignment does: nothing is written, error.execution is raised (`errors` counts it) and the block ends, so the record is left as it was. Expected values are derived from the byte counts, not observed from a backend.",
   "steps": [
     { "note": "built whole from its <sce:set>s",
-      "expect": { "state": "idle", "variables": { "last": { "sensor": 1, "frame": "ab" }, "spare": "hello", "frames": [], "size": 0, "matches": 0, "misses": 0, "errors": 0 } } },
+      "expect": { "state": "idle", "variables": { "last": { "sensor": 1, "frame": {"hex": "6162"} }, "spare": {"hex": "68656c6c6f"}, "frames": [], "size": 0, "matches": 0, "misses": 0, "errors": 0 } } },
 
     { "note": "the bytes of the field are the literal's: a match",
       "event": "check", "expect": { "variables": { "matches": 1, "misses": 0 } } },
@@ -12,7 +12,7 @@
       "event": "measure", "expect": { "variables": { "size": 2 } } },
 
     { "note": "eight bytes fit a bound of eight",
-      "event": "fill", "expect": { "variables": { "last": { "sensor": 1, "frame": "abcdefgh" }, "errors": 0 } } },
+      "event": "fill", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "6162636465666768"} }, "errors": 0 } } },
 
     { "note": "eight bytes are not `ab`: a miss, and !== is true",
       "event": "check", "expect": { "variables": { "matches": 1, "misses": 1 } } },
@@ -21,52 +21,52 @@
       "event": "measure", "expect": { "variables": { "size": 8 } } },
 
     { "note": "nine bytes do not fit: the record is left as it was and error.execution is raised",
-      "event": "toowide", "expect": { "variables": { "last": { "sensor": 1, "frame": "abcdefgh" }, "errors": 1 } } },
+      "event": "toowide", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "6162636465666768"} }, "errors": 1 } } },
 
     { "note": "back to two bytes",
-      "event": "reset", "expect": { "variables": { "last": { "sensor": 1, "frame": "ab" }, "errors": 1 } } },
+      "event": "reset", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "6162"} }, "errors": 1 } } },
 
     { "note": "two bytes of the same length as `ab`, and not its bytes",
-      "event": "other", "expect": { "variables": { "last": { "sensor": 1, "frame": "ba" }, "errors": 1 } } },
+      "event": "other", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "6261"} }, "errors": 1 } } },
 
     { "note": "the same length is not the same bytes: a miss, and === is false",
       "event": "check", "expect": { "variables": { "matches": 1, "misses": 2 } } },
 
     { "note": "back to `ab`",
-      "event": "reset", "expect": { "variables": { "last": { "sensor": 1, "frame": "ab" }, "errors": 1 } } },
+      "event": "reset", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "6162"} }, "errors": 1 } } },
 
     { "note": "a bytes variable of five bytes fits the field",
-      "event": "from_spare", "expect": { "variables": { "last": { "sensor": 1, "frame": "hello" }, "spare": "hello", "errors": 1 } } },
+      "event": "from_spare", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "68656c6c6f"} }, "spare": {"hex": "68656c6c6f"}, "errors": 1 } } },
 
     { "note": "the variable holds sixteen bytes, which its own bound admits",
-      "event": "long_spare", "expect": { "variables": { "last": { "sensor": 1, "frame": "hello" }, "spare": "abcdefghijklmnop", "errors": 1 } } },
+      "event": "long_spare", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "68656c6c6f"} }, "spare": {"hex": "6162636465666768696a6b6c6d6e6f70"}, "errors": 1 } } },
 
     { "note": "sixteen bytes do not fit a field of eight: the field is left as it was",
-      "event": "from_spare", "expect": { "variables": { "last": { "sensor": 1, "frame": "hello" }, "spare": "abcdefghijklmnop", "errors": 2 } } },
+      "event": "from_spare", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "68656c6c6f"} }, "spare": {"hex": "6162636465666768696a6b6c6d6e6f70"}, "errors": 2 } } },
 
     { "note": "a field of five bytes into a variable of sixteen",
-      "event": "to_spare", "expect": { "variables": { "last": { "sensor": 1, "frame": "hello" }, "spare": "hello", "errors": 2 } } },
+      "event": "to_spare", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "68656c6c6f"} }, "spare": {"hex": "68656c6c6f"}, "errors": 2 } } },
 
     { "note": "a list of records holds a copy of the record as it stands, with its bytes",
-      "event": "keep", "expect": { "variables": { "frames": [ { "sensor": 1, "frame": "hello" } ] } } },
+      "event": "keep", "expect": { "variables": { "frames": [ { "sensor": 1, "frame": {"hex": "68656c6c6f"} } ] } } },
 
     { "note": "the record changes and the copy in the list does not",
-      "event": "reset", "expect": { "variables": { "last": { "sensor": 1, "frame": "ab" }, "frames": [ { "sensor": 1, "frame": "hello" } ] } } },
+      "event": "reset", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "6162"} }, "frames": [ { "sensor": 1, "frame": {"hex": "68656c6c6f"} } ] } } },
 
     { "note": "a second copy",
-      "event": "keep", "expect": { "variables": { "frames": [ { "sensor": 1, "frame": "hello" }, { "sensor": 1, "frame": "ab" } ] } } },
+      "event": "keep", "expect": { "variables": { "frames": [ { "sensor": 1, "frame": {"hex": "68656c6c6f"} }, { "sensor": 1, "frame": {"hex": "6162"} } ] } } },
 
     { "note": "the loop reads the byte field of each record it walks: the variable is the last one's",
-      "event": "tally", "expect": { "variables": { "spare": "ab", "errors": 2 } } },
+      "event": "tally", "expect": { "variables": { "spare": {"hex": "6162"}, "errors": 2 } } },
 
     { "note": "the third copy fills the list",
-      "event": "keep", "expect": { "variables": { "frames": [ { "sensor": 1, "frame": "hello" }, { "sensor": 1, "frame": "ab" }, { "sensor": 1, "frame": "ab" } ] } } },
+      "event": "keep", "expect": { "variables": { "frames": [ { "sensor": 1, "frame": {"hex": "68656c6c6f"} }, { "sensor": 1, "frame": {"hex": "6162"} }, { "sensor": 1, "frame": {"hex": "6162"} } ] } } },
 
     { "note": "a full list takes no more: the list is left as it was and error.execution is raised",
-      "event": "keep", "expect": { "variables": { "frames": [ { "sensor": 1, "frame": "hello" }, { "sensor": 1, "frame": "ab" }, { "sensor": 1, "frame": "ab" } ], "errors": 3 } } },
+      "event": "keep", "expect": { "variables": { "frames": [ { "sensor": 1, "frame": {"hex": "68656c6c6f"} }, { "sensor": 1, "frame": {"hex": "6162"} }, { "sensor": 1, "frame": {"hex": "6162"} } ], "errors": 3 } } },
 
     { "note": "the byte field of the record at an index is read as a loop's is: the first, five bytes, into a variable of sixteen",
-      "event": "peek", "expect": { "variables": { "spare": "hello", "errors": 3 } } },
+      "event": "peek", "expect": { "variables": { "spare": {"hex": "68656c6c6f"}, "errors": 3 } } },
 
     { "note": "a guard comparing the first with `ab` is false for `hello`, and raises nothing",
       "event": "lead", "expect": { "variables": { "leads": 0, "errors": 3 } } },
@@ -75,28 +75,28 @@
       "event": "width", "expect": { "variables": { "size": 2, "errors": 3 } } },
 
     { "note": "the first record whole into `last`: its number and its five bytes, which the field of eight holds",
-      "event": "take", "expect": { "variables": { "last": { "sensor": 1, "frame": "hello" }, "errors": 3 } } },
+      "event": "take", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "68656c6c6f"} }, "errors": 3 } } },
 
     { "note": "the last record whole, by an index computed from the length: two bytes again",
-      "event": "takelast", "expect": { "variables": { "last": { "sensor": 1, "frame": "ab" }, "errors": 3 } } },
+      "event": "takelast", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "6162"} }, "errors": 3 } } },
 
     { "note": "emptied",
       "event": "forget", "expect": { "variables": { "frames": [], "errors": 3 } } },
 
     { "note": "one record again, whose bytes are `ab`",
-      "event": "keep", "expect": { "variables": { "frames": [ { "sensor": 1, "frame": "ab" } ] } } },
+      "event": "keep", "expect": { "variables": { "frames": [ { "sensor": 1, "frame": {"hex": "6162"} } ] } } },
 
     { "note": "the guard holds for the first now",
       "event": "lead", "expect": { "variables": { "leads": 1, "errors": 3 } } },
 
     { "note": "the first, two bytes, into the variable",
-      "event": "peek", "expect": { "variables": { "spare": "ab", "errors": 3 } } },
+      "event": "peek", "expect": { "variables": { "spare": {"hex": "6162"}, "errors": 3 } } },
 
     { "note": "emptied again",
       "event": "forget", "expect": { "variables": { "frames": [], "errors": 3 } } },
 
     { "note": "the list has no record at index 0: nothing is read, the variable is left as it was and error.execution is raised",
-      "event": "peek", "expect": { "variables": { "spare": "ab", "errors": 4 } } },
+      "event": "peek", "expect": { "variables": { "spare": {"hex": "6162"}, "errors": 4 } } },
 
     { "note": "the guard cannot be evaluated: it is false, and error.execution says so",
       "event": "lead", "expect": { "variables": { "leads": 1, "errors": 5 } } },
@@ -105,9 +105,9 @@
       "event": "width", "expect": { "variables": { "size": 2, "errors": 6 } } },
 
     { "note": "no record at index 0 to take whole: `last` is left as it was, number and bytes, and error.execution is raised",
-      "event": "take", "expect": { "variables": { "last": { "sensor": 1, "frame": "ab" }, "errors": 7 } } },
+      "event": "take", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "6162"} }, "errors": 7 } } },
 
     { "note": "nor a last one: len(frames) - 1 is an unsigned underflow",
-      "event": "takelast", "expect": { "variables": { "last": { "sensor": 1, "frame": "ab" }, "errors": 8 } } }
+      "event": "takelast", "expect": { "variables": { "last": { "sensor": 1, "frame": {"hex": "6162"} }, "errors": 8 } } }
   ]
 }

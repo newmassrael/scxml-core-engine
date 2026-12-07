@@ -55,6 +55,8 @@ from sce_host_features import (  # noqa: E402 -- paths inserted above
 )
 from sce_runtime import AnswerSchema, EventMetadata, saved_state_from_json  # noqa: E402
 
+from integration.scenario_bytes import read_scenario  # noqa: E402 -- paths inserted above
+
 _SCENARIOS = _HERE.parents[4] / "tests" / "host_features" / "scenarios"
 _CLASSES = _HERE.parents[4] / "tests" / "host_features" / "model_outcome_classes.json"
 
@@ -244,7 +246,7 @@ def replay(machine: str, stem: Optional[str] = None, saved: bool = False) -> Non
     scenario a run (the reference harness's cases). With ``saved``, each variable
     is read from the machine's saved state, the text every backend saves alike."""
     stem = stem or machine
-    scenario = json.loads((_SCENARIOS / f"{stem}.json").read_text(encoding="utf-8"))
+    scenario = read_scenario(_SCENARIOS / f"{stem}.json")
     assert scenario["machine"] == machine, f"the scenario {stem} names its machine"
     steps = scenario["steps"]
     assert steps, f"scenario {stem} has no steps, which judges nothing"

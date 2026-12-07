@@ -52,7 +52,8 @@ namespace SCE::Tests::StaticScenario {
 
 using json = nlohmann::json;
 
-/// The scenario of that name, read from its file.
+/// The scenario of that name, read from its file, every byte string it states outside its
+/// `deployment` written as the machine's wire writes one (integration/ScenarioBytes.h).
 json readScenario(const std::string &scenario);
 
 /// Whether a saved value is the scenario's. A saved state writes a 64-bit integer as its

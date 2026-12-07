@@ -800,9 +800,13 @@ func asJSON(t *testing.T, value any) any {
 // drop (`"dropped": true`), which is then what is held.
 func replay(t *testing.T, name string, m machine) {
 	t.Helper()
-	text, err := os.ReadFile(filepath.Join(scenarioDir, name+".json"))
+	file, err := os.ReadFile(filepath.Join(scenarioDir, name+".json"))
 	if err != nil {
 		t.Fatalf("scenario %s is not readable: %v", name, err)
+	}
+	text, err := readScenarioText(file)
+	if err != nil {
+		t.Fatalf("scenario %s is not a scenario: %v", name, err)
 	}
 	var scenario struct {
 		// Router is false for the scenario of a machine whose host attached no link
@@ -1446,7 +1450,8 @@ func TestARecordHoldsASingleFieldAsTheSingleNearestThePayload(t *testing.T) {
 // A record's bytes field is held to the bytes its schema declares: an assignment
 // past the bound — from a literal or a bytes variable — writes nothing, raises
 // error.execution and ends its block, and a list of such records holds copies with
-// their bytes. A scenario states a byte string as its byte-exact Latin-1 text.
+// their bytes. A scenario writes a byte string in hexadecimal, read into the
+// byte-exact Latin-1 text the wire spells it as (scenario_bytes_test.go).
 func TestARecordHoldsABytesFieldWithinTheBoundItsSchemaDeclares(t *testing.T) {
 	policy := static_record_bytes.NewStaticRecordBytesPolicy()
 	policy.SessionID = sce.GenerateSessionID()
@@ -1478,7 +1483,7 @@ func TestAHostThatWritesIntoARecordsBytesItWasHandedChangesNothingOfTheMachine(t
 // The bytes an event's payload carries are read into a bytes variable, into a
 // record's field and into a whole record, each held to its own bound: a value past it
 // writes nothing, raises error.execution and ends its block. The wire spells a byte
-// string as its byte-exact Latin-1 text, which a scenario states it as.
+// string as its byte-exact Latin-1 text, which a scenario's hexadecimal is read into.
 func TestThePayloadOfAnEventCarriesBytesHeldWithinTheirBounds(t *testing.T) {
 	policy := static_payload_bytes.NewStaticPayloadBytesPolicy()
 	policy.SessionID = sce.GenerateSessionID()
@@ -2693,8 +2698,8 @@ func TestAStringLiteralHoldsTheTextItsEscapesDenote(t *testing.T) {
 
 // A bytes variable is held to the bytes it declares, as a string is to its UTF-8
 // bytes: an assignment past the bound writes nothing, raises error.execution and
-// ends its block. A scenario states a byte string as its byte-exact Latin-1 text,
-// which is what the host's reader answers once it is spelled so.
+// ends its block. A scenario writes a byte string in hexadecimal, read into the
+// byte-exact Latin-1 text the host's reader answers once it is spelled so.
 func TestAByteStringIsHeldToItsBound(t *testing.T) {
 	policy := static_bytes.NewStaticBytesPolicy()
 	policy.SessionID = sce.GenerateSessionID()

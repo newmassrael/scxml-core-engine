@@ -8,26 +8,26 @@
     { "note": "a payload that holds three items of four tags and two levels is forwarded whole, and what comes back is what was sent",
       "event": "batch.sent",
       "data": { "items": [
-          { "id": 1, "amount": "9007199254740991", "label": "abcdefgh", "level": "high", "due": null, "blob": "wxyz", "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] },
-          { "id": 2, "amount": "9007199254740991", "label": "abcdefgh", "level": "low", "due": null, "blob": "wxyz", "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] },
-          { "id": 3, "amount": "9007199254740991", "label": "abcdefgh", "level": "critical", "due": "12", "blob": "wxyz", "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] } ],
+          { "id": 1, "amount": "9007199254740991", "label": "abcdefgh", "level": "high", "due": null, "blob": {"hex": "7778797a"}, "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] },
+          { "id": 2, "amount": "9007199254740991", "label": "abcdefgh", "level": "low", "due": null, "blob": {"hex": "7778797a"}, "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] },
+          { "id": 3, "amount": "9007199254740991", "label": "abcdefgh", "level": "critical", "due": "12", "blob": {"hex": "7778797a"}, "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] } ],
         "grid": [[1, 2], [3, 4]], "levels": ["low", "critical"], "maybe": [7, null], "spare": [1, 2], "note": "abcd", "late": [5, 6] },
       "expect": { "state": "idle", "variables": { "deliveries": 2, "item_count": 3, "tag_count": 12, "id_sum": 6, "level_count": 2, "refusals": 0 } } },
 
     { "note": "`items` holds four, one past its three: refused whole where it is read, and nothing is forwarded or measured",
       "event": "batch.sent",
       "data": { "items": [
-          { "id": 1, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
-          { "id": 2, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
-          { "id": 3, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
-          { "id": 4, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] } ],
+          { "id": 1, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] },
+          { "id": 2, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] },
+          { "id": 3, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] },
+          { "id": 4, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] } ],
         "grid": [], "levels": [], "maybe": [], "spare": null, "note": "", "late": [9] },
       "expect": { "variables": { "deliveries": 2, "item_count": 3, "tag_count": 12, "id_sum": 6, "level_count": 2, "refusals": 1 } } },
 
     { "note": "a later delivery is measured as it arrives: one item of one tag and one level",
       "event": "batch.sent",
       "data": { "items": [
-          { "id": 4, "amount": "0", "label": "solo", "level": "low", "due": null, "blob": "", "tags": ["one"] } ],
+          { "id": 4, "amount": "0", "label": "solo", "level": "low", "due": null, "blob": {"hex": ""}, "tags": ["one"] } ],
         "grid": [[9]], "levels": ["high"], "maybe": [], "spare": null, "note": "", "late": [3] },
       "expect": { "state": "idle", "variables": { "deliveries": 3, "item_count": 1, "tag_count": 13, "id_sum": 10, "level_count": 1, "refusals": 1 } } }
   ]

@@ -1,80 +1,76 @@
 {
   "machine": "static_payload_bytes",
-  "about": "The bytes a typed event payload carries, read into a bytes variable of four bytes, into a record's field and into a whole record whose field is bounded at eight, and read by a guard. The wire spells a byte string as its byte-exact Latin-1 text, each byte the character of that code point, so a byte above 0x7F is written as that character. A value past its bound fails as any assignment does: nothing is written, error.execution is raised (`errors` counts it) and the block ends, so what the block would have written after it is not written either. A character past U+00FF is no byte, so a payload that carries one does not read as its schema: error.execution is raised and nothing is written. A frame longer than the eight bytes its schema declares is refused whole where the payload is read, on every engine (docs/adr/0086, section 4.4), even on the route that only measures it and writes none of it. Expected values are derived from the byte counts, not observed from a backend.",
+  "about": "The bytes a typed event payload carries, read into a bytes variable of four bytes, into a record's field and into a whole record whose field is bounded at eight, and read by a guard. A scenario writes a byte string as its bytes in hexadecimal, two digits a byte, and a byte above 0x7F is one byte like any other. A value past its bound fails as any assignment does: nothing is written, error.execution is raised (`errors` counts it) and the block ends, so what the block would have written after it is not written either. A frame longer than the eight bytes its schema declares is refused whole where the payload is read, on every engine (docs/adr/0086, section 4.4), even on the route that only measures it and writes none of it. Expected values are derived from the byte counts, not observed from a backend.",
   "steps": [
     { "note": "starting values",
-      "expect": { "state": "idle", "variables": { "last": { "sensor": 1, "frame": "ab" }, "held": "z", "frames": [], "size": 0, "matches": 0, "misses": 0, "errors": 0 } } },
+      "expect": { "state": "idle", "variables": { "last": { "sensor": 1, "frame": {"hex": "6162"} }, "held": {"hex": "7a"}, "frames": [], "size": 0, "matches": 0, "misses": 0, "errors": 0 } } },
 
     { "note": "a guard reads the payload's bytes: `ab` is a match",
-      "event": "framed.taken", "data": { "sensor": 0, "frame": "ab" },
+      "event": "framed.taken", "data": { "sensor": 0, "frame": {"hex": "6162"} },
       "expect": { "variables": { "matches": 1, "misses": 0 } } },
 
     { "note": "the same length and other bytes is a miss, and === is false",
-      "event": "framed.taken", "data": { "sensor": 0, "frame": "ba" },
+      "event": "framed.taken", "data": { "sensor": 0, "frame": {"hex": "6261"} },
       "expect": { "variables": { "matches": 1, "misses": 1 } } },
 
     { "note": "another length is a miss",
-      "event": "framed.taken", "data": { "sensor": 0, "frame": "abc" },
+      "event": "framed.taken", "data": { "sensor": 0, "frame": {"hex": "616263"} },
       "expect": { "variables": { "matches": 1, "misses": 2 } } },
 
     { "note": "the payload replaces the record field by field",
-      "event": "framed.taken", "data": { "sensor": 7, "frame": "xyz" },
-      "expect": { "variables": { "last": { "sensor": 7, "frame": "xyz" }, "errors": 0 } } },
+      "event": "framed.taken", "data": { "sensor": 7, "frame": {"hex": "78797a"} },
+      "expect": { "variables": { "last": { "sensor": 7, "frame": {"hex": "78797a"} }, "errors": 0 } } },
 
     { "note": "nine bytes do not fit a field of eight: the frame is read first, so the sensor stays 7 as well",
-      "event": "framed.taken", "data": { "sensor": 9, "frame": "123456789" },
-      "expect": { "variables": { "last": { "sensor": 7, "frame": "xyz" }, "errors": 1 } } },
+      "event": "framed.taken", "data": { "sensor": 9, "frame": {"hex": "313233343536373839"} },
+      "expect": { "variables": { "last": { "sensor": 7, "frame": {"hex": "78797a"} }, "errors": 1 } } },
 
     { "note": "eight bytes fit",
-      "event": "framed.taken", "data": { "sensor": 9, "frame": "12345678" },
-      "expect": { "variables": { "last": { "sensor": 9, "frame": "12345678" }, "errors": 1 } } },
+      "event": "framed.taken", "data": { "sensor": 9, "frame": {"hex": "3132333435363738"} },
+      "expect": { "variables": { "last": { "sensor": 9, "frame": {"hex": "3132333435363738"} }, "errors": 1 } } },
 
     { "note": "four bytes fit a variable of four, and are measured",
-      "event": "framed.taken", "data": { "sensor": 100, "frame": "wxyz" },
-      "expect": { "variables": { "held": "wxyz", "size": 4, "errors": 1 } } },
+      "event": "framed.taken", "data": { "sensor": 100, "frame": {"hex": "7778797a"} },
+      "expect": { "variables": { "held": {"hex": "7778797a"}, "size": 4, "errors": 1 } } },
 
     { "note": "five bytes do not: the variable is left as it was and the block ends before the size is taken",
-      "event": "framed.taken", "data": { "sensor": 100, "frame": "vwxyz" },
-      "expect": { "variables": { "held": "wxyz", "size": 4, "errors": 2 } } },
+      "event": "framed.taken", "data": { "sensor": 100, "frame": {"hex": "767778797a"} },
+      "expect": { "variables": { "held": {"hex": "7778797a"}, "size": 4, "errors": 2 } } },
 
     { "note": "no bytes at all is a byte string of length zero",
-      "event": "framed.taken", "data": { "sensor": 101, "frame": "" },
-      "expect": { "variables": { "held": "", "size": 0, "errors": 2 } } },
+      "event": "framed.taken", "data": { "sensor": 101, "frame": {"hex": ""} },
+      "expect": { "variables": { "held": {"hex": ""}, "size": 0, "errors": 2 } } },
 
     { "note": "a sensor of 200 or more takes the payload whole: the record and the list both hold it",
-      "event": "framed.taken", "data": { "sensor": 200, "frame": "whole" },
-      "expect": { "variables": { "last": { "sensor": 200, "frame": "whole" }, "frames": [ { "sensor": 200, "frame": "whole" } ] } } },
+      "event": "framed.taken", "data": { "sensor": 200, "frame": {"hex": "77686f6c65"} },
+      "expect": { "variables": { "last": { "sensor": 200, "frame": {"hex": "77686f6c65"} }, "frames": [ { "sensor": 200, "frame": {"hex": "77686f6c65"} } ] } } },
 
     { "note": "nine bytes do not fit a record taken whole: both are left as they were and error.execution is raised",
-      "event": "framed.taken", "data": { "sensor": 201, "frame": "123456789" },
-      "expect": { "variables": { "last": { "sensor": 200, "frame": "whole" }, "frames": [ { "sensor": 200, "frame": "whole" } ], "errors": 3 } } },
+      "event": "framed.taken", "data": { "sensor": 201, "frame": {"hex": "313233343536373839"} },
+      "expect": { "variables": { "last": { "sensor": 200, "frame": {"hex": "77686f6c65"} }, "frames": [ { "sensor": 200, "frame": {"hex": "77686f6c65"} } ], "errors": 3 } } },
 
-    { "note": "bytes above 0x7F are read as the bytes their characters spell, in the record and in the list",
-      "event": "framed.taken", "data": { "sensor": 202, "frame": "ÿ\u0080" },
-      "expect": { "variables": { "last": { "sensor": 202, "frame": "ÿ\u0080" }, "frames": [ { "sensor": 200, "frame": "whole" }, { "sensor": 202, "frame": "ÿ\u0080" } ] } } },
+    { "note": "bytes above 0x7F are read as themselves, in the record and in the list",
+      "event": "framed.taken", "data": { "sensor": 202, "frame": {"hex": "ff80"} },
+      "expect": { "variables": { "last": { "sensor": 202, "frame": {"hex": "ff80"} }, "frames": [ { "sensor": 200, "frame": {"hex": "77686f6c65"} }, { "sensor": 202, "frame": {"hex": "ff80"} } ] } } },
 
     { "note": "two bytes above 0x7F are two bytes, not the four of their UTF-8 spelling",
-      "event": "framed.taken", "data": { "sensor": 100, "frame": "éÿ" },
-      "expect": { "variables": { "held": "éÿ", "size": 2, "errors": 3 } } },
-
-    { "note": "a character past U+00FF is no byte: the payload does not read as its schema, error.execution is raised and nothing is written",
-      "event": "framed.taken", "data": { "sensor": 9, "frame": "Ā" },
-      "expect": { "variables": { "last": { "sensor": 202, "frame": "ÿ\u0080" }, "errors": 4 } } },
+      "event": "framed.taken", "data": { "sensor": 100, "frame": {"hex": "e9ff"} },
+      "expect": { "variables": { "held": {"hex": "e9ff"}, "size": 2, "errors": 3 } } },
 
     { "note": "a sensor of 50 to 99 only measures the frame: eight bytes",
-      "event": "framed.taken", "data": { "sensor": 50, "frame": "12345678" },
-      "expect": { "variables": { "size": 8, "held": "éÿ", "errors": 4 } } },
+      "event": "framed.taken", "data": { "sensor": 50, "frame": {"hex": "3132333435363738"} },
+      "expect": { "variables": { "size": 8, "held": {"hex": "e9ff"}, "errors": 3 } } },
 
     { "note": "nine bytes are past the eight the schema declares: the payload is refused whole where it is read, so the size is left as it was and error.execution is raised once, though the route writes none of the frame",
-      "event": "framed.taken", "data": { "sensor": 50, "frame": "123456789" },
-      "expect": { "variables": { "size": 8, "held": "éÿ", "matches": 1, "misses": 2, "errors": 5 } } },
+      "event": "framed.taken", "data": { "sensor": 50, "frame": {"hex": "313233343536373839"} },
+      "expect": { "variables": { "size": 8, "held": {"hex": "e9ff"}, "matches": 1, "misses": 2, "errors": 4 } } },
 
     { "note": "a sensor of 40 to 49 counts a miss and reads nothing of the frame",
-      "event": "framed.taken", "data": { "sensor": 40, "frame": "abc" },
-      "expect": { "variables": { "matches": 1, "misses": 3, "errors": 5 } } },
+      "event": "framed.taken", "data": { "sensor": 40, "frame": {"hex": "616263"} },
+      "expect": { "variables": { "matches": 1, "misses": 3, "errors": 4 } } },
 
     { "note": "nine bytes on the route that reads none of the frame: the payload is refused whole where it is read, before any transition is selected, so no miss is counted and error.execution is raised once",
-      "event": "framed.taken", "data": { "sensor": 40, "frame": "123456789" },
-      "expect": { "variables": { "size": 8, "matches": 1, "misses": 3, "errors": 6 } } }
+      "event": "framed.taken", "data": { "sensor": 40, "frame": {"hex": "313233343536373839"} },
+      "expect": { "variables": { "size": 8, "matches": 1, "misses": 3, "errors": 5 } } }
   ]
 }

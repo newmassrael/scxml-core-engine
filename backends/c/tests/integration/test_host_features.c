@@ -29,6 +29,7 @@
 
 #include "../require_started.h"
 #include "sce/standard_host.h"
+#include "scenario_bytes.h"
 #include "static_host_clock_sm.h"
 #include "static_host_http_sm.h"
 #include "static_host_kv_saved.h"
@@ -1169,9 +1170,20 @@ static int fail(const char *machine, int step, const char *note, const char *wha
 static int replay(const machine_t *machine, const char *stem) {
     char path[512];
     (void)snprintf(path, sizeof(path), "%s/%s.json", SCE_HOST_FEATURES_SCENARIO_DIR, stem);
-    char *text = read_file(path);
-    if (text == NULL) {
+    char *written = read_file(path);
+    if (written == NULL) {
         (void)fprintf(stderr, "host_features: the scenario %s is not readable\n", path);
+        return 1;
+    }
+    // Each byte string as the machine's wire writes one (scenario_bytes.h): two digits of the
+    // file are six of the text at most, and nothing else grows.
+    const size_t cap = 3u * strlen(written) + 1u;
+    char *text = (char *)must(malloc(cap));
+    const char *unread = sce_scenario_bytes_as_wire(written, text, cap);
+    free(written);
+    if (unread != NULL) {
+        (void)fprintf(stderr, "host_features: the scenario %s is not read: %s\n", path, unread);
+        free(text);
         return 1;
     }
     parser_t ps = {text, text + strlen(text), true};

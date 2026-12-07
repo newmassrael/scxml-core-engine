@@ -13,27 +13,27 @@
     { "note": "every list full at every depth and every text at its bound: three items of four tags of eight bytes, a full grid, a full late",
       "event": "batch.sent",
       "data": { "items": [
-          { "id": 1, "amount": "9007199254740991", "label": "abcdefgh", "level": "high", "due": null, "blob": "wxyz", "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] },
-          { "id": 2, "amount": "9007199254740991", "label": "abcdefgh", "level": "low", "due": null, "blob": "wxyz", "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] },
-          { "id": 3, "amount": "9007199254740991", "label": "abcdefgh", "level": "critical", "due": null, "blob": "wxyz", "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] } ],
+          { "id": 1, "amount": "9007199254740991", "label": "abcdefgh", "level": "high", "due": null, "blob": {"hex": "7778797a"}, "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] },
+          { "id": 2, "amount": "9007199254740991", "label": "abcdefgh", "level": "low", "due": null, "blob": {"hex": "7778797a"}, "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] },
+          { "id": 3, "amount": "9007199254740991", "label": "abcdefgh", "level": "critical", "due": null, "blob": {"hex": "7778797a"}, "tags": ["tagword0", "tagword1", "tagword2", "tagword3"] } ],
         "grid": [[1, 2], [3, 4]], "levels": ["low", "critical"], "maybe": [7, null], "spare": [1, 2], "note": "abcd", "late": [5, 6] },
       "expect": { "variables": { "item_count": 3, "tag_count": 12, "word_count": 12, "id_sum": 6, "cell_sum": 10, "cell": 3, "first_tags": 4, "first_maybe": 7, "late": [5, 6], "refusals": 0 } } },
 
     { "note": "the second item's `tags` holds five, one past its four at depth 2: refused whole",
       "event": "batch.sent",
       "data": { "items": [
-          { "id": 1, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
-          { "id": 2, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": ["a", "b", "c", "d", "e"] } ],
+          { "id": 1, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] },
+          { "id": 2, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": ["a", "b", "c", "d", "e"] } ],
         "grid": [], "levels": [], "maybe": [], "spare": null, "note": "", "late": [9] },
       "expect": { "variables": { "item_count": 3, "tag_count": 12, "word_count": 12, "id_sum": 6, "cell_sum": 10, "cell": 3, "first_tags": 4, "first_maybe": 7, "late": [5, 6], "refusals": 1 } } },
 
     { "note": "`items` holds four, one past its three at depth 1: refused whole",
       "event": "batch.sent",
       "data": { "items": [
-          { "id": 1, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
-          { "id": 2, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
-          { "id": 3, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
-          { "id": 4, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] } ],
+          { "id": 1, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] },
+          { "id": 2, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] },
+          { "id": 3, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] },
+          { "id": 4, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] } ],
         "grid": [], "levels": [], "maybe": [], "spare": null, "note": "", "late": [9] },
       "expect": { "variables": { "item_count": 3, "late": [5, 6], "refusals": 2 } } },
 
@@ -45,16 +45,16 @@
     { "note": "`items/2/tags/0` is nine bytes, one past its eight at depth 3: refused whole",
       "event": "batch.sent",
       "data": { "items": [
-          { "id": 1, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
-          { "id": 2, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": [] },
-          { "id": 3, "amount": "1", "label": "a", "level": "high", "due": null, "blob": "", "tags": ["tagword09"] } ],
+          { "id": 1, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] },
+          { "id": 2, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] },
+          { "id": 3, "amount": "1", "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": ["tagword09"] } ],
         "grid": [], "levels": [], "maybe": [], "spare": null, "note": "", "late": [9] },
       "expect": { "variables": { "item_count": 3, "id_sum": 6, "late": [5, 6], "refusals": 4 } } },
 
     { "note": "an element lacks `amount`, a field of the item's first revision: refused whole",
       "event": "batch.sent",
       "data": { "items": [
-          { "id": 1, "label": "a", "level": "high", "due": null, "blob": "", "tags": [] } ],
+          { "id": 1, "label": "a", "level": "high", "due": null, "blob": {"hex": ""}, "tags": [] } ],
         "grid": [], "levels": [], "maybe": [], "spare": null, "note": "", "late": [9] },
       "expect": { "variables": { "item_count": 3, "id_sum": 6, "late": [5, 6], "refusals": 5 } } },
 
@@ -65,7 +65,7 @@
 
     { "note": "`items` given as an object, not a list: refused whole",
       "event": "batch.sent",
-      "data": { "items": { "id": 1, "amount": "1", "label": "a", "level": "high", "due": "1", "blob": "", "tags": [] },
+      "data": { "items": { "id": 1, "amount": "1", "label": "a", "level": "high", "due": "1", "blob": {"hex": ""}, "tags": [] },
         "grid": [], "levels": [], "maybe": [], "spare": null, "note": "", "late": [9] },
       "expect": { "variables": { "item_count": 3, "late": [5, 6], "refusals": 7 } } },
 
@@ -82,14 +82,14 @@
     { "note": "an absent first element of `maybe` is read as absent, and an item's `due` present: one item of one tag, a grid of one list, `late` emptied",
       "event": "batch.sent",
       "data": { "items": [
-          { "id": 4, "amount": "9007199254740991", "label": "solo", "level": "low", "due": "12", "blob": "", "tags": ["one"] } ],
+          { "id": 4, "amount": "9007199254740991", "label": "solo", "level": "low", "due": "12", "blob": {"hex": ""}, "tags": ["one"] } ],
         "grid": [[9]], "levels": ["high"], "maybe": [null, 3], "spare": null, "note": "ab", "late": [] },
       "expect": { "variables": { "item_count": 1, "tag_count": 13, "word_count": 13, "id_sum": 10, "cell_sum": 19, "cell": 3, "first_tags": 1, "first_maybe": null, "late": [], "refusals": 9 } } },
 
     { "note": "a key the item's record does not declare is stepped over; `grid[1][0]` is read again",
       "event": "batch.sent",
       "data": { "items": [
-          { "id": 5, "amount": "0", "label": "", "level": "high", "due": null, "blob": "ab", "tags": [], "colour": "red" } ],
+          { "id": 5, "amount": "0", "label": "", "level": "high", "due": null, "blob": {"hex": "6162"}, "tags": [], "colour": "red" } ],
         "grid": [[1, 1], [2]], "levels": [], "maybe": [], "spare": [1], "note": "", "late": [7] },
       "expect": { "variables": { "item_count": 1, "tag_count": 13, "word_count": 13, "id_sum": 15, "cell_sum": 23, "cell": 2, "first_tags": 0, "first_maybe": null, "late": [7], "refusals": 9 } } },
 

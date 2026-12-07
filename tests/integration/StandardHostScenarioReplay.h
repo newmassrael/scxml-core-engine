@@ -24,6 +24,7 @@
 #pragma once
 
 #include "host/StandardHost.h"
+#include "integration/ScenarioBytes.h"
 
 #if defined(SCE_HOST_COSE)
 #include "host/AuditHost.h"
@@ -60,12 +61,13 @@ inline std::filesystem::path scenarioDirectory() {
     return std::filesystem::path(SCE_PROJECT_ROOT) / "tests" / "host_features" / "scenarios";
 }
 
-/// The scenario of @p machine, `<machine>.json`.
+/// The scenario of @p machine, `<machine>.json`, every byte string it states written as the
+/// machine's wire writes one (integration/ScenarioBytes.h).
 inline json readScenario(const std::string &machine) {
     const auto path = scenarioDirectory() / (machine + ".json");
     std::ifstream in(path);
     EXPECT_TRUE(in.good()) << "the scenario is not readable: " << path;
-    return json::parse(in);
+    return ::SCE::Tests::Scenario::asReplayed(json::parse(in));
 }
 
 /// The stem of every scenario of the directory, sorted.

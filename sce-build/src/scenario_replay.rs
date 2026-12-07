@@ -38,6 +38,30 @@
 //! and variables it expects ([`machine_problems`]), and every `null` it states,
 //! which is an absent value and stands only where the machine declares an
 //! optional one ([`Holds`], docs/adr/0055, section 4).
+//!
+//! # One spelling a type
+//!
+//! A byte string is written `{"hex": "<digits>"}`, two hexadecimal digits a byte,
+//! either case read and lower case written ([`hex_bytes`], [`bytes_value`]); a text
+//! stays a JSON string. A value is read by how it is written, not by a type its
+//! reader would have to know, so a driver turns every byte string the scenario states
+//! outside its `deployment` into its machine's wire spelling, the text of its bytes
+//! ([`bytes_as_wire`]), as it reads the scenario, with no type in hand, and holds the
+//! machine to that. With the machine's document in hand,
+//! a byte string written as a text, and `{"hex": ...}` where the machine declares no
+//! byte string, are found at their place. A record whose one field is named `hex`
+//! could not be told from a byte string, so a scenario states none.
+//!
+//! # The deployment
+//!
+//! A machine built from the values its deployment supplies
+//! (`<data sce:from="deployment">`, docs/adr/0109, D12) is given them in
+//! `deployment`: the JSON object a configuration file holds, which every driver
+//! hands as its text to the machine's own `<Machine>Deployment::read`, so a scenario
+//! is refused where a configuration would be. With the document in hand, its members
+//! are held to the values the document declares ([`MachineFacts::deployment`]). A
+//! machine is built once, so scenarios that differ only in the deployment are one
+//! file for each.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,7 +73,16 @@ use serde_json::{Map, Value};
 /// no link (docs/adr/0046, section 4). Absent or `true` is the router that records.
 /// `inputs` is what the machine's host holds for each of its inputs as the machine
 /// starts, by the input's name (docs/adr/0172, D4), which the start's turn reads.
-pub const TOP: &[&str] = &["machine", "about", "router", "inputs", "steps"];
+/// `deployment` is the configuration the machine is built from, the values its
+/// deployment supplies by their ids (docs/adr/0109, D12).
+pub const TOP: &[&str] = &[
+    "machine",
+    "about",
+    "router",
+    "inputs",
+    "deployment",
+    "steps",
+];
 
 /// The members of a step. `invoke` sends the step's `event` to the running
 /// child session of that invoke, through the Mesh router the child was given,
@@ -223,6 +256,7 @@ pub const PROBLEM_CODES: &[&str] = &[
     "candidate-stem",
     "child-twice",
     "no-router",
+    "bytes-hex",
     "machine-mismatch",
     "event-unmatched",
     "dropped-event-matches",
@@ -230,6 +264,13 @@ pub const PROBLEM_CODES: &[&str] = &[
     "unknown-variable",
     "unknown-input",
     "null-not-optional",
+    "bytes-not-hex",
+    "hex-not-bytes",
+    "no-deployment",
+    "deployment-not-read",
+    "unknown-deployment-value",
+    "missing-deployment-value",
+    "deployment-value-type",
 ];
 
 /// One thing wrong with a scenario: where it is (a JSON pointer into the
@@ -309,6 +350,102 @@ fn pointer_token(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
+/// The member a byte string is written under: `{"hex": "<digits>"}`.
+pub const HEX: &str = "hex";
+
+/// Whether `value` is written as a byte string: an object whose one member is
+/// [`HEX`]. What its digits hold is [`hex_bytes`]'s to read.
+pub fn is_written_as_bytes(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|members| members.len() == 1 && members.contains_key(HEX))
+}
+
+/// The bytes of `value`, a byte string as a scenario writes one:
+/// `{"hex": "<digits>"}`, two hexadecimal digits a byte, either case read.
+/// `None` for any other value, and for digits that are not an even number of
+/// hexadecimal digits.
+pub fn hex_bytes(value: &Value) -> Option<Vec<u8>> {
+    if !is_written_as_bytes(value) {
+        return None;
+    }
+    let digits = value.get(HEX)?.as_str()?.as_bytes();
+    let pairs = digits.chunks_exact(2);
+    if !pairs.remainder().is_empty() {
+        return None;
+    }
+    pairs
+        .map(|pair| {
+            let high = char::from(pair[0]).to_digit(16)?;
+            let low = char::from(pair[1]).to_digit(16)?;
+            u8::try_from(high * 16 + low).ok()
+        })
+        .collect()
+}
+
+/// `bytes` as a scenario writes a byte string: `{"hex": "<digits>"}`, two
+/// lower-case hexadecimal digits a byte.
+pub fn bytes_value(bytes: &[u8]) -> Value {
+    use std::fmt::Write as _;
+    let mut digits = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(digits, "{byte:02x}");
+    }
+    let mut members = Map::new();
+    members.insert(HEX.to_string(), Value::String(digits));
+    Value::Object(members)
+}
+
+/// `value` with every byte string it states ([`hex_bytes`]) written as a machine's
+/// wire writes one: the text of its bytes, each byte the character of that code
+/// point (docs/adr/0005, decision 2). What a driver hands a machine as an event's
+/// data, and what it holds the values it reads back to. A value written as a byte
+/// string whose digits do not read is left as it is, for the vocabulary to refuse.
+pub fn bytes_as_wire(value: &Value) -> Value {
+    if let Some(bytes) = hex_bytes(value) {
+        return Value::String(bytes.iter().copied().map(char::from).collect());
+    }
+    match value {
+        Value::Object(members) => Value::Object(
+            members
+                .iter()
+                .map(|(key, member)| (key.clone(), bytes_as_wire(member)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(bytes_as_wire).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Each value under `value`, at `path`, written as a byte string
+/// ([`is_written_as_bytes`]) whose digits are not two hexadecimal digits a byte.
+fn hex_spellings(found: &mut Found, value: &Value, path: &str) {
+    if is_written_as_bytes(value) {
+        if hex_bytes(value).is_none() {
+            found.push(
+                &format!("{path}/hex"),
+                "bytes-hex",
+                "a byte string is written `{\"hex\": \"<digits>\"}`: an even number of hexadecimal \
+                 digits, two a byte",
+            );
+        }
+        return;
+    }
+    match value {
+        Value::Object(members) => {
+            for (key, member) in members {
+                hex_spellings(found, member, &format!("{path}/{}", pointer_token(key)));
+            }
+        }
+        Value::Array(items) => {
+            for (n, item) in items.iter().enumerate() {
+                hex_spellings(found, item, &format!("{path}/{n}"));
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Every reason `scenario` is not one every driver of its [`Dialect`] replays the
 /// same way, in document order; empty when it is.
 pub fn problems(scenario: &Value) -> Vec<Problem> {
@@ -341,6 +478,20 @@ pub fn problems(scenario: &Value) -> Vec<Problem> {
         Value::is_boolean,
     );
     input_values(&mut found, top, "");
+    if let Some(inputs) = top.get("inputs") {
+        hex_spellings(&mut found, inputs, "/inputs");
+    }
+    // A scenario of the standard host features carries no `deployment`, which is
+    // found above as a member its drivers do not read.
+    if dialect == Dialect::Machine {
+        found.typed(
+            top,
+            "deployment",
+            "",
+            "an object of each value the machine's deployment supplies, by the value's id",
+            Value::is_object,
+        );
+    }
     // A scenario of the standard host features carries no `router` (found above as
     // a member its drivers do not read), so only the machine's dialect runs without one.
     let routed =
@@ -435,6 +586,11 @@ fn step_problems(found: &mut Found, step: &Value, path: &str, dialect: Dialect) 
     }
     found.typed(step, "note", path, "text", Value::is_string);
     input_values(found, step, path);
+    for key in ["data", "expect", "inputs"] {
+        if let Some(value) = step.get(key) {
+            hex_spellings(found, value, &format!("{path}/{key}"));
+        }
+    }
     // A step that does not restore leaves the member out: `false` would read as a
     // choice a driver has to make, and a driver that skipped the member would
     // make it by accident.
@@ -760,6 +916,9 @@ pub enum Holds {
     /// A value that is never absent: a number, a bool, a text, a value of an
     /// enum, a list of those.
     Present,
+    /// A byte string, never absent: written `{"hex": "<digits>"}`, never as a
+    /// text ([`hex_bytes`]).
+    Bytes,
     /// `optional<T>`: `null`, or a value of what `T` holds.
     Optional(Box<Holds>),
     /// A record: an object, each field held as its schema declares it.
@@ -854,10 +1013,8 @@ impl Holds {
     ) -> Result<Self, UnreadType> {
         use crate::forge::value_type::ValueType;
         Ok(match ty {
-            ValueType::Scalar(_)
-            | ValueType::Text { .. }
-            | ValueType::Bytes { .. }
-            | ValueType::Decimal(_) => Self::Present,
+            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Decimal(_) => Self::Present,
+            ValueType::Bytes { .. } => Self::Bytes,
             ValueType::Optional { elem } => Self::Optional(Box::new(Self::of_type(elem, scope)?)),
             ValueType::List { elem, .. } => Self::List(Box::new(Self::of_type(elem, scope)?)),
             ValueType::Record { alias } => {
@@ -969,11 +1126,14 @@ impl Holds {
             | Some(
                 AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Text { .. }
-                | AlgorithmValueType::Bytes { .. }
                 | AlgorithmValueType::Decimal(_),
             ) => Self::Present,
+            Some(AlgorithmValueType::Bytes { .. }) => Self::Bytes,
             Some(AlgorithmValueType::List { elem, .. }) => match elem.record_alias() {
                 Some(alias) => Self::List(Box::new(record(alias)?)),
+                None if matches!(**elem, AlgorithmValueType::Bytes { .. }) => {
+                    Self::List(Box::new(Self::Bytes))
+                }
                 None => Self::Present,
             },
             Some(AlgorithmValueType::Record { alias }) => record(alias)?,
@@ -990,9 +1150,9 @@ impl Holds {
             Some(AlgorithmValueType::Optional { elem }) => {
                 Self::Optional(Box::new(match &**elem {
                     AlgorithmValueType::Union { alias } => union(alias)?,
+                    AlgorithmValueType::Bytes { .. } => Self::Bytes,
                     other @ (AlgorithmValueType::Scalar(_)
                     | AlgorithmValueType::Text { .. }
-                    | AlgorithmValueType::Bytes { .. }
                     | AlgorithmValueType::Optional { .. }
                     | AlgorithmValueType::Record { .. }
                     | AlgorithmValueType::List { .. }
@@ -1012,23 +1172,52 @@ impl Holds {
         })
     }
 
-    /// The record `schema` declares: a field of `optional<T>` holds `null`, and
-    /// every other field a value that is never absent.
+    /// The record `schema` declares: a field of `optional<T>` holds `null`, a
+    /// field of `bytes` a byte string, and every other field a value that is never
+    /// absent.
     pub fn of_schema(schema: &crate::forge::model::EntrySchema) -> Self {
+        use crate::forge::model::{EntryType, SceType};
         Self::Record(
             schema
                 .fields
                 .iter()
                 .map(|field| {
-                    let holds = if field.sce_type.optional_elem().is_some() {
-                        Self::optional()
-                    } else {
-                        Self::Present
+                    let holds = match &field.sce_type {
+                        EntryType::Scalar(SceType::Bytes) => Self::Bytes,
+                        EntryType::Optional {
+                            elem: SceType::Bytes,
+                        } => Self::Optional(Box::new(Self::Bytes)),
+                        EntryType::Optional { .. } => Self::optional(),
+                        EntryType::Scalar(_) => Self::Present,
                     };
                     (field.id.clone(), holds)
                 })
                 .collect(),
         )
+    }
+
+    /// What an argument of a host operation holds, by its type as
+    /// [`crate::forge::native_action::argument_types`] writes it: `optional<T>`
+    /// holds `null`, `bytes` a byte string, and every other a value that is never
+    /// absent.
+    fn of_argument(ty: &str) -> Self {
+        let (optional, present) = match ty
+            .strip_prefix("optional<")
+            .and_then(|inner| inner.strip_suffix('>'))
+        {
+            Some(inner) => (true, inner),
+            None => (false, ty),
+        };
+        let held = if present == "bytes" {
+            Self::Bytes
+        } else {
+            Self::Present
+        };
+        if optional {
+            Self::Optional(Box::new(held))
+        } else {
+            held
+        }
     }
 
     /// Whether `null` stands here.
@@ -1139,9 +1328,16 @@ pub struct MachineFacts {
     /// What each argument of each host operation the document declares holds, by
     /// the action's name and in the document's order: `optional<T>` for an
     /// argument that may be absent, which a call of the host records as `null`
-    /// when it is (docs/adr/0055, step 10), and a value that is never absent for
-    /// every other.
+    /// when it is (docs/adr/0055, step 10), a byte string for an argument of
+    /// `bytes`, and a value that is never absent for every other.
     pub host_arguments: BTreeMap<String, Vec<Holds>>,
+    /// The values the machine's deployment supplies (`<data sce:from="deployment">`,
+    /// docs/adr/0109, D12), in declaration order, each by its id with its type as
+    /// the build bounds it, or why no value of it can be checked: what a
+    /// scenario's `deployment` gives ([`crate::mesh::deploy_config::declared_values`]).
+    pub deployment: Vec<(String, Result<crate::forge::value_type::ValueType, String>)>,
+    /// The scope the values of [`Self::deployment`] are read in: the statechart's.
+    pub deployment_scope: crate::forge::value_type::TypeScope,
 }
 
 impl MachineFacts {
@@ -1210,22 +1406,19 @@ impl MachineFacts {
                 .collect(),
             payloads,
             donedata,
-            host_arguments: crate::forge::native_action::arguments_that_may_be_absent(model)
+            host_arguments: crate::forge::native_action::argument_types(model)
                 .into_iter()
-                .map(|(action, absent)| {
-                    let held = absent
-                        .into_iter()
-                        .map(|may_be_absent| {
-                            if may_be_absent {
-                                Holds::optional()
-                            } else {
-                                Holds::Present
-                            }
-                        })
+                .map(|(action, types)| {
+                    let held = types
+                        .iter()
+                        .map(String::as_str)
+                        .map(Holds::of_argument)
                         .collect();
                     (action, held)
                 })
                 .collect(),
+            deployment: crate::mesh::deploy_config::declared_values(model),
+            deployment_scope: scope,
         })
     }
 
@@ -1253,8 +1446,10 @@ impl MachineFacts {
 /// Every name `scenario` uses that `machine` does not have: a `machine` that names
 /// another document, an event sent to the machine itself that no transition of it
 /// matches (unless the step expects it `dropped`, or one it matches that the step
-/// expects dropped), a state or a variable the document does not declare, and a
-/// `null` where the document declares no optional value (`absent_values`).
+/// expects dropped), a state or a variable the document does not declare, a
+/// `null` where the document declares no optional value, a value written in a
+/// spelling its type does not have (`stated_values`), and a `deployment` that is
+/// not the values the machine's deployment supplies (`deployment_problems`).
 /// The shape of the scenario is [`problems`]'s, and a member of the wrong kind is
 /// passed over here.
 pub fn machine_problems(scenario: &Value, machine: &MachineFacts) -> Vec<Problem> {
@@ -1278,6 +1473,7 @@ pub fn machine_problems(scenario: &Value, machine: &MachineFacts) -> Vec<Problem
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
+    deployment_problems(&mut found, scenario, machine);
     unknown_inputs(&mut found, scenario, "", machine);
     for (n, step) in steps.iter().enumerate() {
         let path = format!("/steps/{n}");
@@ -1309,7 +1505,7 @@ pub fn machine_problems(scenario: &Value, machine: &MachineFacts) -> Vec<Problem
                 }
             }
         }
-        absent_values(&mut found, step, &path, machine);
+        stated_values(&mut found, step, &path, machine);
         let Some(expect) = step.get("expect").and_then(Value::as_object) else {
             continue;
         };
@@ -1369,9 +1565,108 @@ fn unknown_inputs(found: &mut Found, holder: &Value, path: &str, machine: &Machi
     }
 }
 
-/// Every `null` a step states where `machine` declares no optional value
-/// (docs/adr/0055, section 4): `null` is an absent value, and a place holds one
-/// only when its type is `optional<T>`. The places a scenario states a value of
+/// What `scenario`'s `deployment` gives `machine` held to the values its
+/// document declares its deployment supplies (docs/adr/0109, D12): a scenario of a
+/// machine that declares some gives each of them (`no-deployment`,
+/// `missing-deployment-value`), as a value of its type by the type's payload
+/// schema, as the build holds a deployment's `config:` to it
+/// (`deployment-value-type`), and no other (`unknown-deployment-value`); a scenario
+/// of one that declares none gives none (`deployment-not-read`). A `deployment`
+/// that is no object is [`problems`]'s.
+fn deployment_problems(found: &mut Found, scenario: &Value, machine: &MachineFacts) {
+    let given = scenario.get("deployment");
+    let declared: Vec<&str> = machine
+        .deployment
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect();
+    if declared.is_empty() {
+        if given.is_some() {
+            found.push(
+                "/deployment",
+                "deployment-not-read",
+                format!(
+                    "`{}` declares no value its deployment supplies \
+                     (<data sce:from=\"deployment\">), so no driver builds it from a \
+                     `deployment`",
+                    machine.name
+                ),
+            );
+        }
+        return;
+    }
+    let Some(given) = given else {
+        found.push(
+            "",
+            "no-deployment",
+            format!(
+                "`{}` is built from the values its deployment supplies ({}), and the \
+                 scenario gives no `deployment` to build it from",
+                machine.name,
+                declared.join(", ")
+            ),
+        );
+        return;
+    };
+    let Some(given) = given.as_object() else {
+        return;
+    };
+    for key in given.keys().filter(|key| !declared.contains(&key.as_str())) {
+        found.push(
+            &format!("/deployment/{}", pointer_token(key)),
+            "unknown-deployment-value",
+            format!(
+                "`{}` declares no value `{key}` its deployment supplies (the values are: {})",
+                machine.name,
+                declared.join(", ")
+            ),
+        );
+    }
+    for (id, ty) in &machine.deployment {
+        let at = format!("/deployment/{}", pointer_token(id));
+        let Some(value) = given.get(id) else {
+            found.push(
+                "/deployment",
+                "missing-deployment-value",
+                format!(
+                    "`{}` is built from the value `{id}` its deployment supplies, and the \
+                     `deployment` gives none",
+                    machine.name
+                ),
+            );
+            continue;
+        };
+        let checked = match ty {
+            Ok(ty) => crate::mesh::deploy_config::check_json_value(
+                value,
+                ty,
+                &machine.deployment_scope,
+                &at,
+            ),
+            Err(reason) => Err(crate::mesh::deploy_config::Fault {
+                pointer: at.clone(),
+                reason: reason.clone(),
+            }),
+        };
+        if let Err(fault) = checked {
+            found.push(
+                &fault.pointer,
+                "deployment-value-type",
+                format!(
+                    "the value `{id}` the deployment supplies, at `{}`, {}",
+                    fault.pointer, fault.reason
+                ),
+            );
+        }
+    }
+}
+
+/// Every value a step states that is not one of what `machine` declares at its
+/// place: a `null` where the machine declares no optional value
+/// (docs/adr/0055, section 4), which is an absent value, and a place holds one
+/// only when its type is `optional<T>`; and a byte string written as a text, or
+/// `{"hex": ...}` where the machine declares no byte string (one spelling a type,
+/// [`hex_bytes`]). The places a scenario states a value of
 /// the machine's at are each held to what the machine declares there — the
 /// event's `data` to the schema the machine imports for the event, a variable to
 /// its `sce:type` (a record's field and a list's record's field to the schema of
@@ -1381,8 +1676,9 @@ fn unknown_inputs(found: &mut Found, holder: &Value, path: &str, machine: &Machi
 /// ([`MachineFacts::host_arguments`]). Anywhere else a step states a value — what a
 /// child asked of its host, the data of an event handed to a child, whose schema is
 /// not this machine's to read — nothing is optional. A variable the machine does
-/// not declare is `unknown-variable` already, and is not judged twice.
-fn absent_values(found: &mut Found, step: &Value, path: &str, machine: &MachineFacts) {
+/// not declare is `unknown-variable` already, and is not judged twice. A place
+/// whose declaration is not this machine's to read is not judged on its spelling.
+fn stated_values(found: &mut Found, step: &Value, path: &str, machine: &MachineFacts) {
     let unread = |event: &str| {
         format!(
             "the payload of `{event}` (an event `{}` imports no schema for)",
@@ -1393,7 +1689,7 @@ fn absent_values(found: &mut Found, step: &Value, path: &str, machine: &MachineF
     {
         let at = format!("{path}/data");
         match (step.get("invoke"), machine.payloads.get(event)) {
-            (Some(_), _) => hold_nulls(
+            (Some(_), _) => hold_values(
                 found,
                 data,
                 &[],
@@ -1404,7 +1700,7 @@ fn absent_values(found: &mut Found, step: &Value, path: &str, machine: &MachineF
                 ),
                 machine,
             ),
-            (None, Some(payload)) => hold_nulls(
+            (None, Some(payload)) => hold_values(
                 found,
                 data,
                 &[payload],
@@ -1412,7 +1708,7 @@ fn absent_values(found: &mut Found, step: &Value, path: &str, machine: &MachineF
                 &format!("the payload of `{event}`"),
                 machine,
             ),
-            (None, None) => hold_nulls(found, data, &[], &at, &unread(event), machine),
+            (None, None) => hold_values(found, data, &[], &at, &unread(event), machine),
         }
     }
     let Some(expect) = step.get("expect").and_then(Value::as_object) else {
@@ -1421,7 +1717,7 @@ fn absent_values(found: &mut Found, step: &Value, path: &str, machine: &MachineF
     if let Some(variables) = expect.get("variables").and_then(Value::as_object) {
         for (name, value) in variables {
             if let Some(holds) = machine.variables.get(name) {
-                hold_nulls(
+                hold_values(
                     found,
                     value,
                     &[holds],
@@ -1434,7 +1730,7 @@ fn absent_values(found: &mut Found, step: &Value, path: &str, machine: &MachineF
     }
     if let Some(donedata) = expect.get("donedata") {
         let finals: Vec<&Holds> = machine.donedata.iter().collect();
-        hold_nulls(
+        hold_values(
             found,
             donedata,
             &finals,
@@ -1452,7 +1748,7 @@ fn absent_values(found: &mut Found, step: &Value, path: &str, machine: &MachineF
             };
             let at = format!("{path}/expect/sent/{n}/data");
             match machine.payloads.get(event) {
-                Some(payload) => hold_nulls(
+                Some(payload) => hold_values(
                     found,
                     data,
                     &[payload],
@@ -1460,7 +1756,7 @@ fn absent_values(found: &mut Found, step: &Value, path: &str, machine: &MachineF
                     &format!("the data of the `{event}` it sent"),
                     machine,
                 ),
-                None => hold_nulls(found, data, &[], &at, &unread(event), machine),
+                None => hold_values(found, data, &[], &at, &unread(event), machine),
             }
         }
     }
@@ -1468,7 +1764,7 @@ fn absent_values(found: &mut Found, step: &Value, path: &str, machine: &MachineF
         host_call_nulls(found, calls, &format!("{path}/expect/host_calls"), machine);
     }
     if let Some(value) = expect.get("child_hosts") {
-        hold_nulls(
+        hold_values(
             found,
             value,
             &[],
@@ -1499,7 +1795,7 @@ fn host_call_nulls(found: &mut Found, calls: &Value, at: &str, machine: &Machine
             .and_then(|action| machine.host_arguments.get(action));
         for (i, arg) in args.iter().enumerate() {
             let held: Vec<&Holds> = declared.and_then(|held| held.get(i)).into_iter().collect();
-            hold_nulls(
+            hold_values(
                 found,
                 arg,
                 &held,
@@ -1511,10 +1807,11 @@ fn host_call_nulls(found: &mut Found, calls: &Value, at: &str, machine: &Machine
     }
 }
 
-/// A problem for each `null` under `value`, at `at`, that none of `holds` admits:
-/// `place` names what `value` is in words, and the pointer below it, when the
-/// `null` is nested, says where in it.
-fn hold_nulls(
+/// A problem for each `null` under `value`, at `at`, that none of `holds` admits,
+/// and for each value under it written in a spelling its type does not have
+/// ([`misspelt_bytes`]): `place` names what `value` is in words, and the pointer
+/// below it, when the value is nested, says where in it.
+fn hold_values(
     found: &mut Found,
     value: &Value,
     holds: &[&Holds],
@@ -1539,6 +1836,84 @@ fn hold_nulls(
                 machine.name
             ),
         );
+    }
+    let mut misspelt = Vec::new();
+    misspelt_bytes(value, holds, String::new(), &mut misspelt);
+    for (below, code) in misspelt {
+        let within = if below.is_empty() {
+            String::new()
+        } else {
+            format!(" at `{below}`")
+        };
+        let detail = if code == "bytes-not-hex" {
+            format!(
+                "`{}` declares a byte string for {place}{within}, which is written \
+                 `{{\"hex\": \"<digits>\"}}`, two hexadecimal digits a byte, and not as a text",
+                machine.name
+            )
+        } else {
+            format!(
+                "`{{\"hex\": ...}}` is a byte string, and `{}` declares none for \
+                 {place}{within}",
+                machine.name
+            )
+        };
+        found.push(&format!("{at}{below}"), code, detail);
+    }
+}
+
+/// The pointer below `value` (from `below`) of each value in it written in a
+/// spelling its type does not have, with the code that says which: a text where
+/// every one of `holds` declares a byte string (`bytes-not-hex`), and a byte
+/// string (`{"hex": ...}`) where `holds` declares a place and none of them a byte
+/// string (`hex-not-bytes`), in document order. A place `holds` declares nothing
+/// of is not judged: what stands there is no value of the machine's to spell.
+fn misspelt_bytes(
+    value: &Value,
+    holds: &[&Holds],
+    below: String,
+    out: &mut Vec<(String, &'static str)>,
+) {
+    if holds.is_empty() {
+        return;
+    }
+    let bytes = |held: &&Holds| matches!(held.present(), Holds::Bytes);
+    if is_written_as_bytes(value) {
+        if !holds.iter().any(bytes) {
+            out.push((below, "hex-not-bytes"));
+        }
+        return;
+    }
+    match value {
+        Value::String(_) => {
+            if holds.iter().all(bytes) {
+                out.push((below, "bytes-not-hex"));
+            }
+        }
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                if holds.iter().any(|h| h.steps_over(name, fields)) {
+                    continue;
+                }
+                let inner: Vec<&Holds> = holds
+                    .iter()
+                    .filter_map(|h| h.member(name, fields))
+                    .collect();
+                misspelt_bytes(
+                    field,
+                    &inner,
+                    format!("{below}/{}", pointer_token(name)),
+                    out,
+                );
+            }
+        }
+        Value::Array(elements) => {
+            let inner: Vec<&Holds> = holds.iter().filter_map(|h| h.element()).collect();
+            for (n, element) in elements.iter().enumerate() {
+                misspelt_bytes(element, &inner, format!("{below}/{n}"), out);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1805,6 +2180,19 @@ mod tests {
                 json!({"machine": "m", "router": false, "steps": [{"event": "e", "invoke": "list", "expect": {}}]}),
                 "gives no child one",
             ),
+            (
+                json!({"machine": "m", "deployment": [], "steps": [{"expect": {}}]}),
+                "`deployment` is an object",
+            ),
+            (
+                json!({"machine": "static_host_kv", "deployment": {},
+                       "steps": [{"host": {}, "expect": {"host_invokes": []}}]}),
+                "the scenario carries `deployment`",
+            ),
+            (
+                step(json!({"event": "go", "data": {"frame": {"hex": "abc"}}})),
+                "two a byte",
+            ),
         ];
         for (scenario, reason) in cases {
             match check(&scenario) {
@@ -1934,10 +2322,22 @@ mod tests {
         let machine = MachineFacts {
             name: "m".to_string(),
             states: ["idle".to_string()].into(),
-            variables: [("count".to_string(), Holds::Present)].into(),
+            variables: [
+                ("count".to_string(), Holds::Present),
+                ("frame".to_string(), Holds::Bytes),
+            ]
+            .into(),
             names: ["go".to_string()].into(),
             events: vec!["go".to_string()],
             ..MachineFacts::default()
+        };
+        let uint32 = crate::forge::value_type::WrittenType::read("uint32")
+            .unwrap()
+            .bounded()
+            .unwrap();
+        let deployed = MachineFacts {
+            deployment: vec![("limit".to_string(), Ok(uint32))],
+            ..machine.clone()
         };
         let inputs = [
             json!(1),
@@ -1959,6 +2359,7 @@ mod tests {
                 {"invoke": "w", "start": 1, "host_calls": []},
                 {"invoke": "w", "start": 1, "host_calls": []}]}}]}),
             json!({"machine": "m", "router": false, "steps": [{"expect": {"sent": []}}]}),
+            json!({"machine": "m", "steps": [{"event": "go", "data": {"hex": "0g"}, "expect": {}}]}),
         ];
         let against_machine = [
             json!({"machine": "other", "steps": [{"expect": {}}]}),
@@ -1968,6 +2369,15 @@ mod tests {
             json!({"machine": "m", "steps": [{"expect": {"variables": {"total": 1}}}]}),
             json!({"machine": "m", "steps": [{"expect": {"variables": {"count": null}}}]}),
             json!({"machine": "m", "inputs": {"heard": 1}, "steps": [{"expect": {}}]}),
+            json!({"machine": "m", "steps": [{"expect": {"variables": {"frame": "ab"}}}]}),
+            json!({"machine": "m", "steps": [{"expect": {"variables": {"count": {"hex": "01"}}}}]}),
+            json!({"machine": "m", "deployment": {}, "steps": [{"expect": {}}]}),
+        ];
+        let against_deployed = [
+            json!({"machine": "m", "steps": [{"expect": {}}]}),
+            json!({"machine": "m", "deployment": {"limit": 1, "port": 2}, "steps": [{"expect": {}}]}),
+            json!({"machine": "m", "deployment": {}, "steps": [{"expect": {}}]}),
+            json!({"machine": "m", "deployment": {"limit": "many"}, "steps": [{"expect": {}}]}),
         ];
         let made: BTreeSet<&str> = inputs
             .iter()
@@ -1976,6 +2386,11 @@ mod tests {
                 against_machine
                     .iter()
                     .flat_map(|s| machine_problems(s, &machine)),
+            )
+            .chain(
+                against_deployed
+                    .iter()
+                    .flat_map(|s| machine_problems(s, &deployed)),
             )
             .map(|p| p.code)
             .collect();
@@ -2433,7 +2848,7 @@ mod tests {
             .is_some_and(|amount| !amount.admits_null()));
         let an_item = |due: Value| {
             json!({"id": 1, "amount": "1", "label": "a", "level": "high", "due": due,
-                   "blob": "", "tags": []})
+                   "blob": {"hex": ""}, "tags": []})
         };
         let batch = |items: Value| {
             json!({"items": items, "grid": [], "levels": [], "maybe": [null],
@@ -2453,6 +2868,213 @@ mod tests {
         assert_eq!(
             found,
             vec![("null-not-optional", "/steps/1/data/items/due".to_string())]
+        );
+    }
+
+    /// A byte string is written `{"hex": "<digits>"}`, read in either case and
+    /// written in lower case, and a driver hands it to a machine as the text of its
+    /// bytes; a value written so whose digits do not read is refused at its place.
+    #[test]
+    fn a_byte_string_is_written_in_hex_and_handed_to_a_machine_as_its_bytes() {
+        assert_eq!(
+            hex_bytes(&json!({"hex": "023E80aaFF"})),
+            Some(vec![0x02, 0x3e, 0x80, 0xaa, 0xff])
+        );
+        assert_eq!(
+            bytes_value(&[0x02, 0x3e, 0x80, 0xaa, 0xff]),
+            json!({"hex": "023e80aaff"})
+        );
+        let every: Vec<u8> = (0..=255).collect();
+        for bytes in [Vec::new(), vec![0], every] {
+            assert_eq!(hex_bytes(&bytes_value(&bytes)), Some(bytes));
+        }
+        for unread in [
+            json!({"hex": "abc"}),
+            json!({"hex": "0g"}),
+            json!({"hex": "éé"}),
+            json!({"hex": 12}),
+            json!({"hex": "00", "more": 1}),
+            json!("00"),
+        ] {
+            assert_eq!(hex_bytes(&unread), None, "{unread}");
+        }
+        let data = json!({"frame": {"hex": "00ff41"}, "label": "hex",
+                          "items": [{"blob": {"hex": ""}}], "odd": {"hex": "0"}});
+        assert_eq!(
+            bytes_as_wire(&data),
+            json!({"frame": "\u{0}\u{ff}A", "label": "hex",
+                   "items": [{"blob": ""}], "odd": {"hex": "0"}})
+        );
+        let scenario = json!({"machine": "m", "steps": [
+            {"event": "go", "data": {"frame": {"hex": "0g"}, "fine": {"hex": "AB"}},
+             "expect": {"variables": {"tail": {"hex": "abc"}}}}
+        ]});
+        let found: Vec<(&str, String)> = problems(&scenario)
+            .into_iter()
+            .map(|p| (p.code, p.path))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("bytes-hex", "/steps/0/data/frame/hex".to_string()),
+                (
+                    "bytes-hex",
+                    "/steps/0/expect/variables/tail/hex".to_string()
+                ),
+            ]
+        );
+    }
+
+    /// With the machine's document in hand, a byte string is `{"hex": ...}` where
+    /// the machine declares one, a variable, an element of a list, a field of a
+    /// payload and an argument of a host operation alike, and a text written for one
+    /// is refused at its place, as `{"hex": ...}` is where the machine declares a
+    /// value of another type.
+    #[test]
+    fn a_byte_string_is_hex_where_the_machine_declares_one_and_nowhere_else() {
+        let machine = MachineFacts {
+            name: "m".to_string(),
+            variables: [
+                ("frame".to_string(), Holds::Bytes),
+                ("held".to_string(), Holds::Optional(Box::new(Holds::Bytes))),
+                ("frames".to_string(), Holds::List(Box::new(Holds::Bytes))),
+                ("label".to_string(), Holds::Present),
+            ]
+            .into(),
+            names: ["sent".to_string()].into(),
+            events: vec!["sent".to_string()],
+            payloads: [(
+                "sent".to_string(),
+                Holds::Record(
+                    [
+                        ("frame".to_string(), Holds::Bytes),
+                        ("note".to_string(), Holds::Present),
+                    ]
+                    .into(),
+                ),
+            )]
+            .into(),
+            host_arguments: [("write".to_string(), vec![Holds::Bytes, Holds::Present])].into(),
+            ..MachineFacts::default()
+        };
+        let fits = json!({"machine": "m", "steps": [
+            {"event": "sent", "data": {"frame": {"hex": "00ff"}, "note": "text"},
+             "expect": {"variables": {"frame": {"hex": "00FF"}, "held": null,
+                                      "frames": [{"hex": ""}, {"hex": "41"}], "label": "hex"},
+                        "host_calls": [{"action": "write", "args": [{"hex": "00"}, "text"]}]}}
+        ]});
+        assert_eq!(machine_problems(&fits, &machine), Vec::new());
+        let refused = json!({"machine": "m", "steps": [
+            {"event": "sent", "data": {"frame": "A", "note": {"hex": "00"}},
+             "expect": {"variables": {"frame": "AB", "held": "", "frames": [{"hex": "00"}, "A"],
+                                      "label": {"hex": "41"}},
+                        "host_calls": [{"action": "write", "args": ["A", {"hex": "00"}]}]}}
+        ]});
+        let found = machine_problems(&refused, &machine);
+        let mut at: Vec<(&str, &str)> = found.iter().map(|p| (p.path.as_str(), p.code)).collect();
+        at.sort_unstable();
+        assert_eq!(
+            at,
+            vec![
+                ("/steps/0/data/frame", "bytes-not-hex"),
+                ("/steps/0/data/note", "hex-not-bytes"),
+                ("/steps/0/expect/host_calls/0/args/0", "bytes-not-hex"),
+                ("/steps/0/expect/host_calls/0/args/1", "hex-not-bytes"),
+                ("/steps/0/expect/variables/frame", "bytes-not-hex"),
+                ("/steps/0/expect/variables/frames/1", "bytes-not-hex"),
+                ("/steps/0/expect/variables/held", "bytes-not-hex"),
+                ("/steps/0/expect/variables/label", "hex-not-bytes"),
+            ]
+        );
+        let nested = found
+            .iter()
+            .find(|p| p.path == "/steps/0/expect/variables/frames/1")
+            .expect("the element is refused");
+        assert!(
+            nested.detail.contains("the variable `frames` at `/1`")
+                && nested.detail.contains("{\"hex\""),
+            "{}",
+            nested.detail
+        );
+    }
+
+    /// A machine built from the values its deployment supplies is given them in
+    /// `deployment`, held to the values its document declares: each by its id, of
+    /// its type, and no other; a scenario that gives none is refused, as a
+    /// `deployment` given a machine that declares no value is.
+    #[test]
+    fn a_deployment_gives_each_value_the_machine_declares_and_no_other() {
+        let document = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/static_datamodel/static_deployment.scxml");
+        let model = crate::parser::SCXMLParser::new()
+            .parse_file(document.to_str().expect("a UTF-8 path"))
+            .unwrap_or_else(|e| panic!("the fixture parses: {e}"));
+        let machine = MachineFacts::of(&model, "static_deployment")
+            .unwrap_or_else(|e| panic!("every type of the fixture is read: {e}"));
+        let ids: Vec<&str> = machine
+            .deployment
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["limits", "hosts"]);
+        let scenario = |deployment: Option<Value>| {
+            let mut scenario = json!({"machine": "static_deployment", "steps": [
+                {"expect": {"state": "serving", "variables": {"remaining": 2, "host_count": 2}}}
+            ]});
+            if let Some(deployment) = deployment {
+                scenario["deployment"] = deployment;
+            }
+            scenario
+        };
+        let found = |deployment: Option<Value>| -> Vec<(&'static str, String)> {
+            machine_problems(&scenario(deployment), &machine)
+                .into_iter()
+                .map(|p| (p.code, p.path))
+                .collect()
+        };
+        let given = json!({"limits": {"max_rows": 2, "label": "main"},
+                           "hosts": ["a.example", "b.example"]});
+        assert_eq!(problems(&scenario(Some(given.clone()))), Vec::new());
+        assert_eq!(found(Some(given)), Vec::new());
+        assert_eq!(found(None), vec![("no-deployment", String::new())]);
+        assert_eq!(
+            found(Some(
+                json!({"limits": {"max_rows": 2, "label": "main"}, "port": 8080})
+            )),
+            vec![
+                ("unknown-deployment-value", "/deployment/port".to_string()),
+                ("missing-deployment-value", "/deployment".to_string()),
+            ]
+        );
+        assert_eq!(
+            found(Some(json!({"limits": {"max_rows": "two", "label": "main"},
+                              "hosts": ["a", "b", "c", "d", "e"]}))),
+            vec![
+                (
+                    "deployment-value-type",
+                    "/deployment/limits/max_rows".to_string()
+                ),
+                ("deployment-value-type", "/deployment/hosts".to_string()),
+            ]
+        );
+        assert_eq!(
+            problems(&scenario(Some(json!(["a.example"]))))
+                .into_iter()
+                .map(|p| (p.code, p.path))
+                .collect::<Vec<_>>(),
+            vec![("wrong-type", "/deployment".to_string())]
+        );
+        let unread = MachineFacts {
+            deployment: Vec::new(),
+            ..machine.clone()
+        };
+        let refused: Vec<(&str, String)> = machine_problems(&scenario(Some(json!({}))), &unread)
+            .into_iter()
+            .map(|p| (p.code, p.path))
+            .collect();
+        assert_eq!(
+            refused,
+            vec![("deployment-not-read", "/deployment".to_string())]
         );
     }
 }

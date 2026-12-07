@@ -6395,7 +6395,10 @@ it is written to (`scenarios/static_payload_bytes.json`), and compares it in a g
 its byte-exact Latin-1 text: a byte above 0x7F is one byte, and the two bytes of its
 character in the UTF-8 text; a character past U+00FF is no byte, so the payload that
 carries one does not read as its schema and is refused (`error.execution`, nothing
-written), whichever way the text spells it, an escape included. **Kotlin**, **Rust**,
+written), whichever way the text spells it, an escape included. A replay scenario writes
+a byte string in hexadecimal (§2.18, "A replay scenario"), so it states no such
+character; the refusal is held on every runtime by `tests/json_text/payload_refusal.json`
+("a byte string holding a character past U+00FF"). **Kotlin**, **Rust**,
 **Go**, **Python**, **C++**, **C11** and the **Interpreter** hold it: the Interpreter's data
 model holds a payload's byte string as the text its wire spells, one character to a byte,
 and reads it through the library's `field` as it reads every field of a payload, which
@@ -10679,11 +10682,39 @@ the names are held to the document too: the machine's stem, each event the scena
 sends the machine itself (one no event the document writes, and no transition's
 descriptor, matches is dropped by every engine, so it is refused unless the step
 says `"dropped": true`), each state and variable it expects, and each input it gives
-the machine's host a value of (`unknown-input`). A scenario of the
+the machine's host a value of (`unknown-input`).
+
+A byte string is written `{"hex": "<digits>"}`: an even number of hexadecimal digits,
+two a byte, either case read and lower case written; a text stays a JSON string, so a
+reader tells the two apart with no machine in hand. Every driver reads a scenario into
+the spelling the machine's wire writes, the text whose characters are the bytes' code
+points, as it reads the file, and then hands a step's data to the machine and compares
+what it holds with no type in hand. Digits that are not two a byte are `bytes-hex`, at
+the `hex` member; with the machine in hand, a text where every type the place may hold
+is a byte string is `bytes-not-hex`, naming the hex form, and hex where none of them is
+`hex-not-bytes`. Until 2026-12 a scenario wrote a byte string as that Latin-1 text,
+which no reader could tell from a text, and a character past U+00FF in it stated a
+value no type holds; that spelling is the one `bytes-not-hex` refuses.
+
+A scenario of a machine built from the values its deployment supplies
+(`<data sce:from="deployment">`, §2.15, "A value the deployment supplies") gives them in
+a top-level `deployment`: exactly the JSON a host's configuration file holds, which
+every driver hands to the machine's own reader (`<Machine>Deployment::read`) and builds
+the machine from, a restored one too, with that reader's refusals. It is the
+configuration's own text, so a byte string in it is spelled as the configuration spells
+one and not in hexadecimal. With the machine in hand, a value it declares no deployment
+value of is `unknown-deployment-value`, one it declares and the scenario leaves out is
+`missing-deployment-value`, one that is no value of its type, read as the configuration
+file is read, is `deployment-value-type` at its place, a scenario of such a machine that
+gives no `deployment` is `no-deployment`, and a `deployment` given to a machine that
+reads none is `deployment-not-read`; a `deployment` that is no object is `wrong-type`.
+A machine is built once, so scenarios that differ only in the deployment are one file
+per deployment, each naming the machine, and no step changes it. A scenario of the
 standard host features (`tests/host_features/scenarios`, docs/SCE_HOST_FEATURES.md)
 is its own dialect, `host-features`: its steps give the reference host directives
 (`host`) and expect what the host was asked and holds (`host_invokes`, `host_state`),
-and they read nothing else a machine's drivers read beyond `state` and `variables`.
+and they read nothing else a machine's drivers read beyond `state` and `variables`,
+`deployment` among them; a byte string in one is written in hexadecimal as in the other.
 `--specification` is refused for a replay scenario and `--machine` for a set
 (`cli/closure-input-unusable`). Measured 2026-10-21, before the command read one:
 `sce-codegen scenarios` refused every replay scenario as "not a scenario set", SCE's

@@ -100,6 +100,49 @@ function whyNot(scenario, document) {
     return null;
 }
 
+/**
+ * The wire's text of the bytes `digits` writes, two hexadecimal digits a byte, either
+ * case: each byte the character of that code point, as a machine's wire writes a byte
+ * string (docs/SCE_ACCEPTED_SUBSET.md §2.18, "A replay scenario"). Digits that are not
+ * two a byte are refused: the vocabulary refuses the scenario (`bytes-hex`), and a
+ * replay that went on would hold the machine to a value nobody meant.
+ */
+function wireText(digits) {
+    if (!/^(?:[0-9a-fA-F]{2})*$/.test(digits)) {
+        throw new Error(JSON.stringify(digits) + ' is no byte string written two hexadecimal digits a byte');
+    }
+    let text = '';
+    for (let at = 0; at < digits.length; at += 2) {
+        text += String.fromCharCode(parseInt(digits.slice(at, at + 2), 16));
+    }
+    return text;
+}
+
+/**
+ * `value` with every byte string in it, an object whose one member is `hex` (written
+ * `{"hex": "<digits>"}`), written as the machine's wire writes one (`wireText`).
+ */
+function bytesAsWire(value) {
+    if (Array.isArray(value)) return value.map(bytesAsWire);
+    if (value === null || typeof value !== 'object') return value;
+    const keys = Object.keys(value);
+    if (keys.length === 1 && keys[0] === 'hex') {
+        if (typeof value.hex !== 'string') throw new Error("a byte string's hex is a text of hexadecimal digits");
+        return wireText(value.hex);
+    }
+    return Object.fromEntries(keys.map((key) => [key, bytesAsWire(value[key])]));
+}
+
+/**
+ * `scenario` as a replay reads it: every byte string it states outside its
+ * `deployment`, the text of a configuration file the machine's own reader reads,
+ * written as the machine's wire writes one.
+ */
+function asReplayed(scenario) {
+    return Object.fromEntries(Object.entries(scenario).map(
+        ([key, member]) => [key, key === 'deployment' ? member : bytesAsWire(member)]));
+}
+
 /** A list the engine returns, whether it is an array or an embind vector. */
 function listOf(value) {
     if (Array.isArray(value)) return value;
@@ -244,7 +287,7 @@ async function main(files) {
     const skipped = [];
     const carried = [];
     for (const file of files) {
-        const scenario = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const scenario = asReplayed(JSON.parse(fs.readFileSync(file, 'utf8')));
         const document = documentOf(scenario);
         const why = whyNot(scenario, document);
         if (why) {

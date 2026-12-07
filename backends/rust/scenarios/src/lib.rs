@@ -15,6 +15,12 @@
 //! turn it opens on. What the machine holds is read from its saved state, the text
 //! every backend saves byte for byte, so one scenario judges every backend by the
 //! same answer and needs no per-type glue.
+//!
+//! A byte string is written `{"hex": "<digits>"}`, two hexadecimal digits a byte,
+//! and the machine's wire writes one as the text of its bytes, each byte the
+//! character of that code point: a scenario is read into that spelling as it is
+//! read ([`scenario_value`]), every value but its `deployment`, so a step's data
+//! is handed to the machine and what it holds is compared as the wire writes them.
 
 pub mod child_mesh;
 pub mod hosts;
@@ -249,7 +255,7 @@ fn replay_recording<P: StatePolicy>(
     mut hosts: Hosts<'_, P>,
     scenario: &str,
 ) {
-    let scenario: Value = serde_json::from_str(scenario).expect("a scenario is JSON");
+    let scenario = scenario_value(scenario);
     let steps = scenario["steps"].as_array().expect("steps");
     assert!(!steps.is_empty(), "a scenario with no steps judges nothing");
     // A scenario that says `"router": false` is of a machine whose host attached no
@@ -429,6 +435,73 @@ fn replay_recording<P: StatePolicy>(
     }
 }
 
+/// The scenario `text` as a driver replays it: every byte string it states outside
+/// its `deployment` ([`bytes_as_wire`]) written as the machine's wire writes one.
+/// The `deployment` is the text of a configuration, which spells a byte string as
+/// a configuration file does, and is handed to the machine's reader as it is.
+pub fn scenario_value(text: &str) -> Value {
+    match serde_json::from_str(text).expect("a scenario is JSON") {
+        Value::Object(members) => Value::Object(
+            members
+                .into_iter()
+                .map(|(key, member)| {
+                    let member = if key == "deployment" {
+                        member
+                    } else {
+                        bytes_as_wire(member)
+                    };
+                    (key, member)
+                })
+                .collect(),
+        ),
+        other => bytes_as_wire(other),
+    }
+}
+
+/// `value` with every byte string in it, an object whose one member is `hex` and
+/// holds two hexadecimal digits a byte, either case, written as the machine's wire
+/// writes one: the text of its bytes, each byte the character of that code point.
+/// Digits that are not two a byte fail the replay: `sce-codegen scenarios` refuses
+/// the scenario (`bytes-hex`), and a replay that passed the object on would hold
+/// the machine to a value nobody meant.
+pub fn bytes_as_wire(value: Value) -> Value {
+    match value {
+        Value::Object(members) if members.len() == 1 && members.contains_key("hex") => {
+            let digits = members["hex"]
+                .as_str()
+                .expect("a byte string's `hex` is a text of hexadecimal digits");
+            Value::String(wire_text(digits))
+        }
+        Value::Object(members) => Value::Object(
+            members
+                .into_iter()
+                .map(|(key, member)| (key, bytes_as_wire(member)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(bytes_as_wire).collect()),
+        other => other,
+    }
+}
+
+/// The wire's text of the bytes `digits` writes, two hexadecimal digits a byte.
+fn wire_text(digits: &str) -> String {
+    let pairs = digits.as_bytes().chunks_exact(2);
+    assert!(
+        pairs.remainder().is_empty(),
+        "a byte string's `hex` is two digits a byte, and `{digits}` is an odd number of digits"
+    );
+    pairs
+        .map(|pair| {
+            let digit = |byte: u8| char::from(byte).to_digit(16);
+            let code = digit(pair[0])
+                .zip(digit(pair[1]))
+                .map(|(high, low)| high * 16 + low)
+                .unwrap_or_else(|| panic!("`{digits}` holds a pair that is no hexadecimal byte"));
+            char::from_u32(code).expect("a byte is a code point")
+        })
+        .collect()
+}
+
 /// The state ids of a JSON array, as a set.
 fn id_set(ids: &Value) -> std::collections::BTreeSet<&str> {
     ids.as_array()
@@ -448,5 +521,44 @@ fn holds(got: &Value, want: &Value) -> bool {
             (n.is_i64() || n.is_u64()) && *text == n.to_string()
         }
         _ => got == want,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A byte string is handed to the machine as the wire's text of its bytes, read
+    /// in either case, wherever the scenario states one; a text, and a record of more
+    /// than one member, stay as they are; and the `deployment` is a configuration's
+    /// text, left as the file would hold it.
+    #[test]
+    fn a_byte_string_is_read_as_the_wire_writes_it_and_the_deployment_is_not() {
+        let text = r#"{"machine": "m", "inputs": {"seed": {"hex": "0A"}},
+            "deployment": {"key": {"hex": "00"}},
+            "steps": [{"event": "e", "data": {"frame": {"hex": "00ff41"}, "label": "hex",
+                       "pair": {"hex": "00", "more": 1}},
+                       "expect": {"variables": {"frames": [{"hex": ""}, {"hex": "E9"}]}}}]}"#;
+        assert_eq!(
+            scenario_value(text),
+            json!({"machine": "m", "inputs": {"seed": "\n"},
+                   "deployment": {"key": {"hex": "00"}},
+                   "steps": [{"event": "e", "data": {"frame": "\u{0}\u{ff}A", "label": "hex",
+                              "pair": {"hex": "00", "more": 1}},
+                              "expect": {"variables": {"frames": ["", "\u{e9}"]}}}]})
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "an odd number of digits")]
+    fn an_odd_number_of_digits_fails_the_replay() {
+        bytes_as_wire(json!({"hex": "abc"}));
+    }
+
+    #[test]
+    #[should_panic(expected = "no hexadecimal byte")]
+    fn a_pair_that_is_no_hexadecimal_byte_fails_the_replay() {
+        bytes_as_wire(json!({"hex": "0g"}));
     }
 }
