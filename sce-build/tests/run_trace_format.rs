@@ -9,9 +9,9 @@
 use std::path::{Path, PathBuf};
 
 use sce_build::run_trace::{
-    Called, DialEnded, DoorStep, EndEvent, EndHow, Fired, HandleEnd, HandleIndex, HandleOp,
-    HandleStep, HostCloseCause, Input, InputKind, LinkOp, Microstep, RunTrace, Said, Step, KINDS,
-    TRACE_FORMAT_VERSION,
+    Called, DialEnded, DoorStep, EndEvent, EndHow, Fired, Given, HandleEnd, HandleIndex, HandleOp,
+    HandleStep, HostCloseCause, Input, InputKind, LinkOp, Microstep, RunTrace, Said, Sampled, Step,
+    KINDS, TRACE_FORMAT_VERSION,
 };
 
 fn repo_root() -> PathBuf {
@@ -629,6 +629,19 @@ fn a_written_run_reads_back_the_same() {
                 data: None,
             },
         ],
+        given: Given {
+            deployed: object(r#"{"limit": 4, "frame": [2, 62, 128]}"#),
+            sampled: vec![
+                Sampled {
+                    after: 0,
+                    inputs: object(r#"{"ready": false}"#),
+                },
+                Sampled {
+                    after: 1,
+                    inputs: object(r#"{"ready": true}"#),
+                },
+            ],
+        },
         cycle: Some(2),
     };
     let written = run.to_json();

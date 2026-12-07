@@ -43,7 +43,7 @@
 //! the promise under a map of each of its names, and judges `Refines` as one
 //! more guarantee (its child module `refinement`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::ecmascript::parser::parse_expression;
@@ -584,13 +584,21 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
 pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesModule, FormalError> {
     let machine_label = documents.machine.path.display().to_string();
     let exploration = &documents.exploration.model;
+    let exploration_label = documents.exploration.path.display().to_string();
     // The events the exploration lets come from outside are events of the
-    // machine's table of names, which `NameMatch` reads them by.
+    // machine's table of names, which `NameMatch` reads them by; the values
+    // it names are those the environment gives (docs/adr/0115, D15).
     let (machine, facts) = document_model::write_with_facts(
         &documents.machine.model,
         &machine_label,
         document_model::Options {
             events: &exploration.outside,
+            given: document_model::Given {
+                manifest: &exploration_label,
+                payloads: &exploration.payloads,
+                deployed: &exploration.deployed,
+                sampled: &exploration.sampled,
+            },
             ..document_model::Options::default()
         },
     )?;
@@ -899,6 +907,7 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
         observers: &observer_text,
         count: observers.len(),
         outside: &exploration.outside,
+        outside_data: &machine.tables.outside,
         most: exploration.most.unwrap_or(0),
         settled: properties.arrives_settled,
         capacities: &capacities,
@@ -1000,6 +1009,9 @@ struct ModuleParts<'a> {
     observers: &'a str,
     count: usize,
     outside: &'a [String],
+    /// The values of each event from outside that carries data, by its
+    /// name, which come in place of the event of its name alone.
+    outside_data: &'a BTreeMap<String, Vec<String>>,
     most: u32,
     /// Whether the environment waits for the machine to settle
     /// (`<sce:arrival when="settled"/>`).
@@ -1119,7 +1131,17 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         .iter()
         .map(|n| format!("Obs{n}Take(os[{n}], e)"))
         .collect();
-    let outside: Vec<String> = parts.outside.iter().map(|name| event_value(name)).collect();
+    let outside: Vec<String> = parts
+        .outside
+        .iter()
+        .flat_map(|name| {
+            parts
+                .outside_data
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| vec![event_value(name)])
+        })
+        .collect();
     if parts.settled {
         text.push_str(&format!(
             "\\* The events that may come from outside. The environment waits for the\n\

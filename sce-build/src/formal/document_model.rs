@@ -44,7 +44,7 @@ use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::delay_count::{DelayCount, DelayUnit};
 use crate::forge::error::{ForgeError, Located, SourceLocation};
-use crate::forge::model::{RecordFieldInit, SceType};
+use crate::forge::model::{ExploredValues, RecordFieldInit, SceType};
 use crate::forge::narrowing::{self, Writes};
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
@@ -248,6 +248,28 @@ pub struct Options<'a> {
     /// document's capacity of it: the cutoff its runs are judged at
     /// (docs/adr/0156, D17).
     pub slots: Slots,
+    /// The values the environment gives that an exploration names: the
+    /// data of its events from outside, the values the deployment supplies
+    /// and the inputs of the host's (docs/adr/0115, D15).
+    pub given: Given<'a>,
+}
+
+/// The values an exploration names for what the environment gives
+/// (docs/adr/0115, D15), each set by the name it is given under, its values
+/// written as JSON in the saved form: the data of an event from outside
+/// (`payloads`), a value the deployment supplies, chosen once as the session
+/// starts (`deployed`, docs/adr/0109, D12), and an input of the host's,
+/// chosen again as each turn opens (`sampled`, docs/adr/0172, D6). A value
+/// that is no value of the kind it is given for is a problem of the
+/// exploration (`manifest`), and a set that names what the document does
+/// not hold is one too.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Given<'a> {
+    /// The exploration's path, as a problem of it names it.
+    pub manifest: &'a str,
+    pub payloads: &'a [ExploredValues],
+    pub deployed: &'a [ExploredValues],
+    pub sampled: &'a [ExploredValues],
 }
 
 /// The slots a document's flat module holds its queues in, each where it is
@@ -385,9 +407,12 @@ pub enum Construct {
     /// pair of the field (docs/adr/0156, D17).
     UnsetField(String),
     /// An event the environment gives that carries the data its schema
-    /// declares, by its name: the exploration names the values of its fields
-    /// (docs/adr/0115, D15), which no translation reads yet.
+    /// declares, by its name, whose values the exploration does not name
+    /// (docs/adr/0115, D15): no run could give it.
     OutsideData(String),
+    /// An event the environment gives whose schema declares a field of a
+    /// kind the model holds no value of, by its name.
+    OutsideUnheld(String),
     /// A state id holding a `.`: Appendix D names a done event by the id as
     /// one token, and a descriptor of it would be split into several.
     DottedStateId(String),
@@ -504,8 +529,13 @@ impl fmt::Display for Construct {
             Construct::OutsideData(event) => write!(
                 f,
                 "the event `{event}` comes from outside carrying the data its schema declares, \
-                 whose values the exploration names (docs/adr/0115, D15) and no translation \
-                 reads yet"
+                 and the exploration names no value of it (<sce:value> under its <sce:event>, \
+                 docs/adr/0115, D15)"
+            ),
+            Construct::OutsideUnheld(event) => write!(
+                f,
+                "the event `{event}` comes from outside carrying a field of a kind the model \
+                 holds no value of (docs/adr/0156, D17)"
             ),
             Construct::DottedStateId(id) => write!(
                 f,
@@ -660,22 +690,31 @@ pub(super) fn write_with_facts(
         }])
     })?;
     let mut writer = Writer::new(model, &tables, Role::Machine, DOCUMENT_PREFIX);
+    writer.given = options.given;
     let module = options.module.unwrap_or(&model.name);
     writer.module_name(module);
     for name in options.events {
         writer.named_event("the events the environment gives", name);
-        if writer
-            .statics
-            .as_ref()
-            .is_some_and(|statics| statics.payloads.contains_key(name.as_str()))
-        {
-            writer.refuse(
-                "the events the environment gives",
-                Construct::OutsideData(name.to_string()),
-            );
+        writer.outside_data(name);
+    }
+    for given in options.given.payloads {
+        if !options.events.contains(&given.name) {
+            writer.problems.push(format!(
+                "values are named for the data of the event `{}`{}, which comes from outside \
+                 in no run of the exploration",
+                given.name,
+                given_at(given)
+            ));
         }
     }
     let (text, flat) = writer.module(module, document, options.w3c_verdict, options.slots);
+    writer.unclaimed();
+    if !writer.problems.is_empty() {
+        return Err(FormalError::Declaration {
+            manifest: options.given.manifest.to_string(),
+            problems: std::mem::take(&mut writer.problems),
+        });
+    }
     if writer.refusals.is_empty() {
         let facts = Facts::of(&writer);
         Ok((
@@ -830,6 +869,16 @@ impl Width {
         InferredType::Int {
             signed: self.signed,
             bits: self.bits,
+        }
+    }
+
+    /// The least and the most integer of the width.
+    pub fn range(self) -> (i128, i128) {
+        let bits = u32::from(self.bits);
+        if self.signed {
+            (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+        } else {
+            (0, (1i128 << bits) - 1)
         }
     }
 }
@@ -1398,9 +1447,12 @@ const HOST_ARGUMENT: &str = "an argument of a host call, which only a document o
 
 /// Why an input (`sce:direction="in"`, docs/adr/0172, D1) is refused, at its
 /// `<data>` and at every read of it: a model chooses its value anew as each
-/// turn opens (D6), a choice no translation writes yet.
+/// turn opens (D6), from the values the exploration names, or from every
+/// value of a `bool`, an enum or a declared range; of any other kind no run
+/// explores every value.
 const INPUT: &str = "a value of the host's, which a model chooses anew as each turn opens \
-     (docs/adr/0172, D6), a choice no translation writes yet";
+     (docs/adr/0172, D6), of a kind and range no run explores whole, and the exploration \
+     names no value of it (<sce:sampled data>)";
 
 /// Why a read of the turn's instant, `_x.now_ms` (docs/adr/0172, D3), is
 /// refused in a `sce-static` document, the one data model that declares it:
@@ -1411,10 +1463,19 @@ const INSTANT: &str = "the turn's instant, which a model chooses as each turn op
 
 /// Why a `<data>` the deployment supplies (`sce:from="deployment"`,
 /// docs/adr/0109, D12) is refused: it holds a value of its type from the
-/// start that no document writes, which a model would choose, a choice no
-/// translation writes yet.
+/// start that no document writes, which a model chooses when the session
+/// starts, from the values the exploration names, or from every value of a
+/// `bool` or an enum; of any other kind no run explores every value.
 const DEPLOYED: &str = "a value the deployment supplies (docs/adr/0109, D12), which a model \
-     would choose when the session starts, a choice no translation writes yet";
+     chooses when the session starts, of a kind no run explores whole, and the exploration \
+     names no value of it (<sce:deployed data>)";
+
+/// Why an observer's `<data>` the environment would give, a value the
+/// deployment supplies or an input, is refused: an observer reads the
+/// machine's observations alone (docs/adr/0115, D15), and no environment
+/// gives it a value.
+const OBSERVER_GIVEN: &str = "a value the environment gives, which no environment gives an \
+     observer: it reads the machine's observations alone (docs/adr/0115, D15)";
 
 /// The name of the block that binds every `<data>` of a `sce-static`
 /// document when the session starts (`DocBindData`): no state's id, and no
@@ -1553,6 +1614,30 @@ pub struct ModelTables {
     /// A seam the document calls explores integers: its calls read the
     /// constant `IntValues`, which the assumptions module declares.
     pub seam_integers: bool,
+    /// Each `<data>` of a `sce-static` document whose value the environment
+    /// gives (`DocSample`, docs/adr/0115, D15), by its id, in document
+    /// order: a scenario says it apart from the data a step writes.
+    pub chosen: Vec<(String, Chosen)>,
+    /// The values of each event from outside that carries data, by its
+    /// name, as values of the module's events: one for each record of its
+    /// fields the exploration names (docs/adr/0115, D15).
+    pub outside: BTreeMap<String, Vec<String>>,
+    /// Each set of values the exploration names that is not every value of
+    /// its kind, in the words a verdict names the bound by: every run
+    /// chooses from it, so a verdict that holds holds within it
+    /// (docs/adr/0115, D15, "A bound is not an assumption").
+    pub bounds: Vec<String>,
+}
+
+/// When the environment gives a `<data>` its value (docs/adr/0115, D15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chosen {
+    /// Once, as the session starts: a value the deployment supplies
+    /// (`sce:from="deployment"`, docs/adr/0109, D12).
+    Deployed,
+    /// Again as each turn opens: an input of the host's
+    /// (`sce:direction="in"`, docs/adr/0172, D2 and D6).
+    Sampled,
 }
 
 /// The most events a queue of a document holds (docs/adr/0156, D17),
@@ -1787,6 +1872,80 @@ fn payload_record(name: &str, fields: &[(String, Held)]) -> String {
         tla_string(&event_tag(name)),
         otherwise.join(", ")
     )
+}
+
+/// Every value of the kind `held`, or of the range `range` an input of an
+/// integer kind declares (docs/adr/0172, D1a), as a TLA+ set, with how many
+/// values it holds: a `bool`'s, an enum's and a range's. None for any other
+/// kind, whose every value no run explores.
+fn every_value(held: &Held, range: Option<(i128, i128)>) -> Option<(String, usize)> {
+    match (held, range) {
+        (Held::Boolean, _) => Some(("BOOLEAN".to_string(), 2)),
+        (Held::Enum { variants, .. }, _) => {
+            let names: Vec<String> = variants.iter().map(|(name, _)| tla_string(name)).collect();
+            Some((format!("{{{}}}", names.join(", ")), names.len()))
+        }
+        (Held::Integer(_), Some((min, max))) => {
+            let end = |n: i128| {
+                if n < 0 {
+                    format!("({n})")
+                } else {
+                    n.to_string()
+                }
+            };
+            let count =
+                usize::try_from(max.saturating_sub(min).saturating_add(1)).unwrap_or(usize::MAX);
+            Some((format!("{}..{}", end(min), end(max)), count))
+        }
+        _ => None,
+    }
+}
+
+/// The integer a value an exploration names is, as the saved form writes
+/// one: a JSON number, or the text of its digits for a 64-bit integer.
+fn explored_integer_value(value: &serde_json::Value) -> Option<i128> {
+    match value {
+        serde_json::Value::Number(number) => number
+            .as_i64()
+            .map(i128::from)
+            .or_else(|| number.as_u64().map(i128::from)),
+        serde_json::Value::String(digits) => digits.parse::<i128>().ok(),
+        _ => None,
+    }
+}
+
+/// [`explored_integer_value`] of a value written as JSON text.
+fn explored_integer(written: &str) -> Option<i128> {
+    serde_json::from_str::<serde_json::Value>(written)
+        .ok()
+        .as_ref()
+        .and_then(explored_integer_value)
+}
+
+/// The bytes `hex` writes, two hexadecimal digits a byte; none where it
+/// holds an odd count of digits or a character that is no digit.
+fn hex_bytes(hex: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| {
+        char::from(c)
+            .to_digit(16)
+            .and_then(|digit| u8::try_from(digit).ok())
+    };
+    hex.as_bytes()
+        .chunks(2)
+        .map(|pair| match pair {
+            [high, low] => Some((digit(*high)? << 4) | digit(*low)?),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Where the exploration names `given`, as a problem of it says so: its
+/// line, where it is known.
+fn given_at(given: &ExploredValues) -> String {
+    given
+        .line
+        .map(|line| format!(" (line {line})"))
+        .unwrap_or_default()
 }
 
 /// What an expression of a `sce-static` document computes
@@ -2200,6 +2359,17 @@ struct Writer<'m> {
     /// The type of the state of the seams the document calls, `$services`
     /// ([`seam_calls::NO_SERVICES`] where none holds one).
     services: String,
+    /// The values the exploration names for what the environment gives
+    /// ([`Options::given`]).
+    given: Given<'m>,
+    /// Each `<data>` whose value the environment gives, in document order:
+    /// its id, when it is given, and the set of TLA+ values it is chosen
+    /// from (`DocSample`).
+    choices: Vec<(String, Chosen, String)>,
+    /// What of the exploration's values is not as the document is: a value
+    /// that is no value of the kind it is given for, or a set given for what
+    /// the document does not hold.
+    problems: Vec<String>,
 }
 
 impl<'m> Writer<'m> {
@@ -2230,6 +2400,9 @@ impl<'m> Writer<'m> {
             texts: BTreeSet::new(),
             generates_ids: false,
             services: seam_calls::NO_SERVICES.to_string(),
+            given: Given::default(),
+            choices: Vec::new(),
+            problems: Vec::new(),
         }
     }
 
@@ -3192,6 +3365,16 @@ impl<'m> Writer<'m> {
             .as_deref()
             .map_or_else(|| "NoContent".to_string(), tla_string);
         define(&mut text, "BindData", "Str", &bind);
+        // docs/adr/0115, D15: the datamodels the environment may give as a
+        // turn opens, each value the deployment supplies chosen at the start
+        // alone and each input at every turn (AppendixD.tla's Sample).
+        let sample = self.sample();
+        define(
+            &mut text,
+            "Sample(start, d)",
+            "(Bool, $data) => Set($data)",
+            &sample,
+        );
         if let Some(statics) = &self.statics {
             // The kind of each <data>, as a predicate of the datamodel: the
             // document's part of the type invariant (docs/adr/0156, D17).
@@ -3631,18 +3814,31 @@ impl<'m> Writer<'m> {
     fn static_data(&mut self) -> String {
         let model = self.model;
         self.integers = true;
+        // Each <data> the model holds, in document order, and those of them
+        // the block that binds the data computes: a value the deployment
+        // supplies and an input are the environment's (`DocSample`).
+        let mut held_data: Vec<(&'m Variable, Held)> = Vec::new();
         let mut bindings: Vec<(&'m Variable, Held)> = Vec::new();
         for variable in self.bound() {
             let place = format!("the <data> `{}`", variable.id);
             if !is_tla_identifier(&variable.id) {
                 self.refuse(place.clone(), Construct::Name(variable.id.clone()));
             }
-            let refused = if variable.is_input() {
-                // docs/adr/0172, D1: an input has no value of the document's.
-                self.inputs.push(variable.id.clone());
-                Some(Construct::Data(INPUT))
-            } else if variable.from_deployment {
-                Some(Construct::Data(DEPLOYED))
+            let refused = if variable.is_input() || variable.from_deployment {
+                // docs/adr/0109, D12 and docs/adr/0172, D1: no value of the
+                // document's; the environment gives it (docs/adr/0115, D15).
+                match self.chosen_kind(variable) {
+                    Ok(held) => {
+                        held_data.push((variable, held));
+                        None
+                    }
+                    Err(construct) => {
+                        if variable.is_input() {
+                            self.inputs.push(variable.id.clone());
+                        }
+                        Some(construct)
+                    }
+                }
             } else if model.views.iter().any(|view| view.id == variable.id) {
                 // docs/adr/0151, D9: the value of a view is the query of the
                 // tables it binds, which the translation of a view writes.
@@ -3664,6 +3860,7 @@ impl<'m> Writer<'m> {
                         "no sce:type, which a sce-static document declares on every <data>",
                     )),
                     Some(Ok(held)) => {
+                        held_data.push((variable, held.clone()));
                         bindings.push((variable, held));
                         None
                     }
@@ -3681,12 +3878,12 @@ impl<'m> Writer<'m> {
             }
         }
         if let Some(statics) = self.statics.as_mut() {
-            for (variable, held) in &bindings {
+            for (variable, held) in &held_data {
                 statics.held.insert(variable.id.clone(), held.clone());
                 statics.order.push(variable.id.clone());
             }
         }
-        for (variable, held) in &bindings {
+        for (variable, held) in &held_data {
             // What a property reads of the data (`Facts`): its integers and
             // its booleans.
             match held {
@@ -3701,7 +3898,7 @@ impl<'m> Writer<'m> {
             }
         }
         self.values.typed = Some(
-            bindings
+            held_data
                 .iter()
                 .map(|(variable, held)| (variable.id.clone(), held.clone()))
                 .collect(),
@@ -3719,7 +3916,7 @@ impl<'m> Writer<'m> {
             self.blocks.push((BIND_BLOCK.to_string(), effect));
             self.values.bind = Some(BIND_BLOCK.to_string());
         }
-        let fields: Vec<String> = bindings
+        let fields: Vec<String> = held_data
             .iter()
             .map(|(variable, held)| format!("{} |-> {}", variable.id, held.start()))
             .collect();
@@ -3727,6 +3924,378 @@ impl<'m> Writer<'m> {
             "[v \\in {} |-> 0]".to_string()
         } else {
             format!("[{}]", fields.join(", "))
+        }
+    }
+
+    /// The kind of the `<data>` `variable` whose value the environment gives
+    /// (docs/adr/0115, D15): a value the deployment supplies, chosen once as
+    /// the session starts (docs/adr/0109, D12), or an input of the host's,
+    /// chosen again as each turn opens (docs/adr/0172, D2 and D6). The set
+    /// it is chosen from is recorded ([`Self::choices`]): the values the
+    /// exploration names for it, or, where it names none, every value of a
+    /// `bool`, of an enum or of the range an input declares (D1a). Any other
+    /// kind it names nothing for is refused by name, since no run explores
+    /// every value of it.
+    fn chosen_kind(&mut self, variable: &Variable) -> Result<Held, Construct> {
+        let (when, unnamed, given) = if variable.is_input() {
+            (Chosen::Sampled, INPUT, self.given.sampled)
+        } else {
+            (Chosen::Deployed, DEPLOYED, self.given.deployed)
+        };
+        if self.role == Role::Observer {
+            return Err(Construct::Data(OBSERVER_GIVEN));
+        }
+        if variable
+            .value_type
+            .as_ref()
+            .is_some_and(|ty| !ty.member_uses().is_empty())
+        {
+            return Err(Construct::Inductive(variable.id.clone()));
+        }
+        let held = match variable
+            .value_type
+            .as_ref()
+            .map(|ty| static_terms::held(ty, &self.model.imported_type_scope))
+        {
+            None => {
+                return Err(Construct::Data(
+                    "no sce:type, which a sce-static document declares on every <data>",
+                ))
+            }
+            Some(Ok(held)) => held,
+            Some(Err(Unheld::Real)) => return Err(Construct::Real),
+            Some(Err(Unheld::Decimal)) => return Err(Construct::Decimal),
+            Some(Err(Unheld::Inductive)) => return Err(Construct::Inductive(variable.id.clone())),
+            Some(Err(Unheld::Kind(why))) => return Err(Construct::Data(why)),
+        };
+        let range = variable
+            .input_range
+            .as_ref()
+            .map(|range| (range.min, range.max));
+        let every = every_value(&held, range);
+        let values = match given.iter().find(|given| given.name == variable.id) {
+            Some(given) => {
+                let mut terms: Vec<String> = Vec::with_capacity(given.values.len());
+                for written in &given.values {
+                    let term = self.explored_value(&held, written).and_then(|term| {
+                        match (range, explored_integer(written)) {
+                            (Some((min, max)), Some(number)) if number < min || number > max => {
+                                Err(format!(
+                                    "{number} is outside the range {min}..{max} `{}` declares",
+                                    variable.id
+                                ))
+                            }
+                            _ => Ok(term),
+                        }
+                    });
+                    match term {
+                        Ok(term) => terms.push(term),
+                        Err(why) => self.problems.push(format!(
+                            "the values of `{}`{}: {why}",
+                            variable.id,
+                            given_at(given)
+                        )),
+                    }
+                }
+                terms.sort();
+                terms.dedup();
+                if every
+                    .as_ref()
+                    .is_none_or(|(_, count)| *count != terms.len())
+                {
+                    self.values.bounds.push(format!(
+                        "the values of `{}` the exploration names ({})",
+                        variable.id,
+                        terms.len()
+                    ));
+                }
+                format!("{{{}}}", terms.join(", "))
+            }
+            None => match every {
+                Some((set, _)) => {
+                    if let Some((min, max)) = range {
+                        self.integers |= min < 0;
+                        for end in [min, max] {
+                            if i32::try_from(end).is_err() {
+                                self.values.past_tlc.push(end);
+                            }
+                        }
+                    }
+                    set
+                }
+                None => return Err(Construct::Data(unnamed)),
+            },
+        };
+        self.choices.push((variable.id.clone(), when, values));
+        self.values.chosen.push((variable.id.clone(), when));
+        Ok(held)
+    }
+
+    /// A value the exploration names, `written` as JSON in the saved form,
+    /// as the TLA+ value of the kind `held`, or why it is no value of the
+    /// kind. A byte string is written `{"hex": "..."}`, two hexadecimal
+    /// digits a byte. An integer TLC cannot hold is recorded as one the
+    /// module writes ([`ModelTables::past_tlc`]), and a text as one the
+    /// document writes, which no id the machine generates begins as.
+    fn explored_value(&mut self, held: &Held, written: &str) -> Result<String, String> {
+        let value: serde_json::Value = serde_json::from_str(written)
+            .map_err(|error| format!("`{written}` is no JSON value: {error}"))?;
+        self.explored_term(held, &value)
+    }
+
+    /// `value` as the TLA+ value of the kind `held` ([`Self::explored_value`]).
+    fn explored_term(&mut self, held: &Held, value: &serde_json::Value) -> Result<String, String> {
+        use serde_json::Value as Json;
+        match held {
+            Held::Integer(width) => {
+                let number = explored_integer_value(value)
+                    .ok_or_else(|| format!("{value} is no integer"))?;
+                let (least, most) = width.range();
+                if number < least || number > most {
+                    return Err(format!("{number} is no {}", width.name()));
+                }
+                if i32::try_from(number).is_err() {
+                    self.values.past_tlc.push(number);
+                }
+                if number < 0 {
+                    self.integers = true;
+                    Ok(format!("({number})"))
+                } else {
+                    Ok(number.to_string())
+                }
+            }
+            Held::Boolean => match value {
+                Json::Bool(true) => Ok("TRUE".to_string()),
+                Json::Bool(false) => Ok("FALSE".to_string()),
+                _ => Err(format!("{value} is no bool")),
+            },
+            Held::Enum { alias, variants } => match value {
+                Json::String(name) if variants.iter().any(|(variant, _)| variant == name) => {
+                    Ok(tla_string(name))
+                }
+                _ => Err(format!("{value} names no variant of the enum `{alias}`")),
+            },
+            Held::Record { alias, fields } => {
+                let object = value
+                    .as_object()
+                    .ok_or_else(|| format!("{value} is no record `{alias}`"))?;
+                self.explored_fields(alias, fields, object)
+            }
+            Held::Union {
+                alias, tag, cases, ..
+            } => {
+                let object = value
+                    .as_object()
+                    .ok_or_else(|| format!("{value} is no value of the union `{alias}`"))?;
+                let variant = object.get(tag).and_then(Json::as_str).ok_or_else(|| {
+                    format!("{value} names no case of the union `{alias}` by its `{tag}`")
+                })?;
+                let case = cases
+                    .iter()
+                    .find(|case| case.variant == variant)
+                    .ok_or_else(|| format!("`{variant}` is no case of the union `{alias}`"))?;
+                let mut rest = object.clone();
+                rest.remove(tag);
+                let carried = match &case.fields {
+                    Some(fields) => self.explored_fields(alias, fields, &rest)?,
+                    None if rest.is_empty() => "UNIT".to_string(),
+                    None => {
+                        return Err(format!(
+                            "the case `{variant}` of the union `{alias}` holds no field"
+                        ))
+                    }
+                };
+                Ok(format!(
+                    "Variant({}, {carried})",
+                    tla_string(&case_tag(variant))
+                ))
+            }
+            Held::Optional(inner) => match value {
+                Json::Null => Ok("Absent".to_string()),
+                _ => Ok(format!("Present({})", self.explored_term(inner, value)?)),
+            },
+            Held::Text { bound } => {
+                let Json::String(text) = value else {
+                    return Err(format!("{value} is no text"));
+                };
+                if text.len() > usize::try_from(*bound).unwrap_or(usize::MAX) {
+                    return Err(format!(
+                        "{value} is {} bytes long, past the {bound} of string[{bound}]",
+                        text.len()
+                    ));
+                }
+                self.texts.insert(text.clone());
+                Ok(static_terms::code_points(text))
+            }
+            Held::Bytes { bound } => {
+                let bytes = value
+                    .as_object()
+                    .filter(|object| object.len() == 1)
+                    .and_then(|object| object.get("hex"))
+                    .and_then(Json::as_str)
+                    .ok_or_else(|| {
+                        format!("{value} is no byte string, written {{\"hex\": \"...\"}}")
+                    })
+                    .and_then(|hex| {
+                        hex_bytes(hex).ok_or_else(|| {
+                            format!("`{hex}` is no byte string: two hexadecimal digits a byte")
+                        })
+                    })?;
+                if bytes.len() > usize::try_from(*bound).unwrap_or(usize::MAX) {
+                    return Err(format!(
+                        "{value} is {} bytes long, past the {bound} of bytes[{bound}]",
+                        bytes.len()
+                    ));
+                }
+                Ok(static_terms::byte_sequence(&bytes))
+            }
+        }
+    }
+
+    /// The object `object` as the TLA+ record of `fields`, the fields of the
+    /// record or the case `alias` names, each a value of its kind; or why it
+    /// is not exactly such a record.
+    fn explored_fields(
+        &mut self,
+        alias: &str,
+        fields: &[(String, Held)],
+        object: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<String, String> {
+        if let Some(extra) = object
+            .keys()
+            .find(|key| !fields.iter().any(|(field, _)| field == *key))
+        {
+            return Err(format!("`{alias}` declares no field `{extra}`"));
+        }
+        let mut written = Vec::with_capacity(fields.len());
+        for (field, held) in fields {
+            let value = object
+                .get(field)
+                .ok_or_else(|| format!("the field `{field}` of `{alias}` is given no value"))?;
+            let term = self
+                .explored_term(held, value)
+                .map_err(|why| format!("the field `{field}` of `{alias}`: {why}"))?;
+            written.push(format!("{field} |-> {term}"));
+        }
+        Ok(format!("[{}]", written.join(", ")))
+    }
+
+    /// `DocSample(start, d)`'s value (AppendixD.tla's `Sample`): `d` with
+    /// each `<data>` the environment gives chosen from its set
+    /// ([`Self::choices`]), a value the deployment supplies only where
+    /// `start` holds and kept otherwise; `{d}` where the document reads
+    /// none.
+    fn sample(&mut self) -> String {
+        if self.choices.is_empty() {
+            return "{d}".to_string();
+        }
+        let choices = self.choices.clone();
+        let mut excepts = Vec::with_capacity(choices.len());
+        let mut binds = Vec::with_capacity(choices.len());
+        for (id, when, values) in &choices {
+            let name = self.fresh_name("Sampled");
+            excepts.push(format!("!.{id} = {name}"));
+            let set = match when {
+                Chosen::Deployed => format!("(IF start THEN {values} ELSE {{d.{id}}})"),
+                Chosen::Sampled => values.clone(),
+            };
+            binds.push(format!("{name} \\in {set}"));
+        }
+        format!(
+            "\n    {{[d EXCEPT {}] :\n        {}}}",
+            excepts.join(", "),
+            binds.join(",\n        ")
+        )
+    }
+
+    /// The values of the event `name` from outside where it carries the data
+    /// its schema declares (docs/adr/0115, D15): each record of its fields
+    /// the exploration names, as a value of the module's events, its set a
+    /// bound every run chooses from. Refused where the exploration names
+    /// none, or a field is of a kind the model holds no value of.
+    fn outside_data(&mut self, name: &str) {
+        const PLACE: &str = "the events the environment gives";
+        let payloads = self.given.payloads;
+        let given = payloads.iter().find(|given| given.name == name);
+        let fields = self
+            .statics
+            .as_ref()
+            .and_then(|statics| statics.payloads.get(name).cloned());
+        let Some(fields) = fields else {
+            if let Some(given) = given {
+                self.problems.push(format!(
+                    "values are named for the data of the event `{name}`{}, which carries none",
+                    given_at(given)
+                ));
+            }
+            return;
+        };
+        let Some(fields) = fields else {
+            self.refuse(PLACE, Construct::OutsideUnheld(name.to_string()));
+            return;
+        };
+        let Some(given) = given else {
+            self.refuse(PLACE, Construct::OutsideData(name.to_string()));
+            return;
+        };
+        let record = Held::Record {
+            alias: name.to_string(),
+            fields,
+        };
+        let tag = tla_string(&event_tag(name));
+        let mut values = Vec::with_capacity(given.values.len());
+        for written in &given.values {
+            match self.explored_value(&record, written) {
+                Ok(term) => values.push(format!("Variant({tag}, {term})")),
+                Err(why) => self.problems.push(format!(
+                    "the data of the event `{name}`{}: {why}",
+                    given_at(given)
+                )),
+            }
+        }
+        values.sort();
+        values.dedup();
+        self.values.bounds.push(format!(
+            "the data of the event `{name}` the exploration names ({})",
+            values.len()
+        ));
+        self.values.outside.insert(name.to_string(), values);
+    }
+
+    /// A problem for each set of values the exploration names for a value
+    /// the deployment supplies or an input that the document does not
+    /// declare so.
+    fn unclaimed(&mut self) {
+        let declared = |chosen: Chosen| -> BTreeSet<String> {
+            self.declared()
+                .into_iter()
+                .filter(|variable| match chosen {
+                    Chosen::Deployed => variable.from_deployment,
+                    Chosen::Sampled => variable.is_input(),
+                })
+                .map(|variable| variable.id.clone())
+                .collect()
+        };
+        let (deployed, inputs) = (declared(Chosen::Deployed), declared(Chosen::Sampled));
+        for given in self.given.deployed {
+            if !deployed.contains(&given.name) {
+                self.problems.push(format!(
+                    "values are named for `{}`{}, which is no <data> the deployment supplies \
+                     (sce:from=\"deployment\")",
+                    given.name,
+                    given_at(given)
+                ));
+            }
+        }
+        for given in self.given.sampled {
+            if !inputs.contains(&given.name) {
+                self.problems.push(format!(
+                    "values are named for `{}`{}, which is no input of the document \
+                     (sce:direction=\"in\")",
+                    given.name,
+                    given_at(given)
+                ));
+            }
         }
     }
 
@@ -5552,10 +6121,11 @@ pub(super) const TABLES: [(&str, &str, &str); 16] = [
 /// with the name of the definition that gives it, after the prefix: an
 /// operator is no constant a configuration gives, so each instance
 /// substitutes it.
-pub(super) const OPERATORS: [(&str, &str); 3] = [
+pub(super) const OPERATORS: [(&str, &str); 4] = [
     ("Guard", "Guard"),
     ("Execute", "Execute"),
     ("Invoke", "Invoke"),
+    ("Sample", "Sample"),
 ];
 
 /// Each operator of Appendix D, as a substitution of an instance of it:
@@ -5619,9 +6189,11 @@ fn reference_substitutions() -> Vec<String> {
 }
 
 /// Appendix D's `Guard`, `Execute` and `Invoke` over the document's, which
-/// read the configuration as the flat module holds it.
+/// read the configuration as the flat module holds it, and its `Sample`,
+/// the document's, which reads none.
 const REFERENCE_OPERATORS: &str = "\\* Appendix D's Guard, Execute and Invoke, which read the configuration as a set,
-\\* over the document's, which read it as the record the flat module holds.
+\\* over the document's, which read it as the record the flat module holds, and
+\\* its Sample, the document's, which reads none.
 \\* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
 RefGuard(cond, data, event, conf) ==
     DocGuard(cond, data, event, ConfRecord(conf))
@@ -5633,6 +6205,10 @@ RefExecute(block, data, event, conf, pending) ==
 \\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
 RefInvoke(state, data, event, conf, sv) ==
     DocInvoke(state, data, event, ConfRecord(conf), sv)
+
+\\* @type: (Bool, $data) => Set($data);
+RefSample(start, data) ==
+    DocSample(start, data)
 
 ";
 
@@ -6346,8 +6922,14 @@ mod tests {
             ),
             (
                 Construct::OutsideData("e".to_string()),
-                "the event `e` comes from outside carrying the data its schema declares, whose \
-                 values the exploration names (docs/adr/0115, D15) and no translation reads yet",
+                "the event `e` comes from outside carrying the data its schema declares, and the \
+                 exploration names no value of it (<sce:value> under its <sce:event>, \
+                 docs/adr/0115, D15)",
+            ),
+            (
+                Construct::OutsideUnheld("e".to_string()),
+                "the event `e` comes from outside carrying a field of a kind the model holds no \
+                 value of (docs/adr/0156, D17)",
             ),
         ] {
             assert_eq!(construct.to_string(), expected);
@@ -7184,9 +7766,11 @@ mod tests {
 
     /// An input (docs/adr/0172, D1) and the turn's instant (D3) are declared
     /// only in a `sce-static` document, and each is what a model chooses as
-    /// each turn opens (D6), a choice no translation writes yet: each is named
-    /// at the input's `<data>` and at every read of either, the reads of the
-    /// lease's `delayexpr` among them. The document is valid as a file is.
+    /// each turn opens (D6): an input of an integer kind with no declared
+    /// range, of which the exploration names no value, and the instant, which
+    /// no translation writes yet, are each named at the input's `<data>` and
+    /// at every read of either, the reads of the lease's `delayexpr` among
+    /// them. The document is valid as a file is.
     /// Turns red if an input is refused as a `<data>` with no value, its read
     /// as a name the document does not declare, or `_x.now_ms` as a member of
     /// an object, and if `_x.now_ms` is read as the turn's instant in a
@@ -8258,9 +8842,9 @@ mod tests {
         assert_eq!(found.len(), 4, "{found:#?}");
     }
 
-    /// An event the environment gives that carries data is refused until the
-    /// exploration's values of its fields are read (docs/adr/0115, D15).
-    /// Turns red if it is let in as an event that carries none.
+    /// An event the environment gives that carries data is refused where the
+    /// exploration names no value of its fields (docs/adr/0115, D15). Turns
+    /// red if it is let in as an event that carries none.
     #[test]
     fn an_event_from_outside_with_data_is_refused_by_name() {
         let outside = ["calendar.member".to_string()];
@@ -8279,6 +8863,202 @@ mod tests {
             )]
         );
     }
+
+    /// The values the environment gives a document that reads them
+    /// (docs/adr/0115, D15): a value the deployment supplies, chosen at the
+    /// start alone from the records the exploration names; a `bool` input and
+    /// an input of a declared range, named nothing, chosen at every turn from
+    /// every value; and an event from outside with a byte string in its data,
+    /// one value of the module's events for each record the exploration
+    /// names, the byte string written in hexadecimal. The flat module chooses
+    /// them at Init and as a turn opens. Turns red if a value the deployment
+    /// supplies is chosen again at a later turn, an input is held at one
+    /// value, a record or a byte string is written otherwise than its fields
+    /// and its bytes, a named set is not a bound, or a whole one is.
+    #[test]
+    fn the_environment_gives_the_values_the_exploration_names() {
+        let document = static_fixture(GIVEN);
+        let outside = ["framed.taken".to_string()];
+        let payloads = [ExploredValues {
+            name: "framed.taken".to_string(),
+            values: vec![
+                r#"{"sensor": 2, "frame": {"hex": ""}}"#.to_string(),
+                r#"{"sensor": 1, "frame": {"hex": "023E80"}}"#.to_string(),
+            ],
+            line: None,
+        }];
+        let deployed = [ExploredValues {
+            name: "limits".to_string(),
+            values: vec![r#"{"max_rows": 2, "label": "a"}"#.to_string()],
+            line: None,
+        }];
+        let model = write(
+            &document,
+            "doc.scxml",
+            Options {
+                events: &outside,
+                given: Given {
+                    manifest: "exploration.scxml",
+                    payloads: &payloads,
+                    deployed: &deployed,
+                    sampled: &[],
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        let text = format!("{}{}", model.text, model.flat);
+        for expected in [
+            "DocSample(start, d) ==\n    {[d EXCEPT !.limits = ",
+            " \\in (IF start THEN {[max_rows |-> 2, label |-> <<97>>]} ELSE {d.limits}),",
+            " \\in BOOLEAN,",
+            " \\in 0..3}",
+            "    /\\ datamodel \\in DocSample(TRUE, Unstarted.data)\n",
+            "TurnOpened == IF Settled THEN DocSample(FALSE, datamodel) ELSE {datamodel}",
+            "    /\\ datamodel' \\in TurnOpened\n",
+            "RefSample(start, data) ==\n    DocSample(start, data)",
+            "    Sample <- RefSample",
+            "limits |-> [max_rows |-> 0, label |-> <<>>]",
+            "ready |-> FALSE",
+            "level |-> 0",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert_eq!(
+            model.tables.outside.get("framed.taken"),
+            Some(&vec![
+                "Variant(\"Ev_framed_2etaken\", [sensor |-> 1, frame |-> <<2, 62, 128>>])"
+                    .to_string(),
+                "Variant(\"Ev_framed_2etaken\", [sensor |-> 2, frame |-> <<>>])".to_string(),
+            ])
+        );
+        assert_eq!(
+            model.tables.chosen,
+            [
+                ("limits".to_string(), Chosen::Deployed),
+                ("ready".to_string(), Chosen::Sampled),
+                ("level".to_string(), Chosen::Sampled),
+            ]
+        );
+        assert_eq!(
+            model.tables.bounds,
+            [
+                "the data of the event `framed.taken` the exploration names (2)",
+                "the values of `limits` the exploration names (1)",
+            ]
+        );
+        assert!(!text.contains("d.ready}"), "{text}");
+        assert!(!text.contains("d.level}"), "{text}");
+    }
+
+    /// What of the values an exploration names is not as the document is
+    /// (docs/adr/0115, D15) is a problem of the exploration, each by the set
+    /// it is named in: a value outside the range an input declares, a byte
+    /// string past its bound, a set for a value the document does not
+    /// declare the deployment supplies, and one for an event that comes from
+    /// outside in no run. A value the deployment supplies of a kind no run
+    /// explores whole, named nothing, is refused by name. Turns red if any is
+    /// let through, or read as a refusal of the document.
+    #[test]
+    fn a_value_the_exploration_names_outside_its_kind_is_refused() {
+        let document = static_fixture(GIVEN);
+        let outside = ["framed.taken".to_string()];
+        let payloads = [
+            ExploredValues {
+                name: "framed.taken".to_string(),
+                values: vec![r#"{"sensor": 1, "frame": {"hex": "000102030405060708"}}"#.to_string()],
+                line: Some(7),
+            },
+            ExploredValues {
+                name: "elsewhere".to_string(),
+                values: vec!["{}".to_string()],
+                line: None,
+            },
+        ];
+        let deployed = [
+            ExploredValues {
+                name: "limits".to_string(),
+                values: vec![r#"{"max_rows": 2, "label": "a"}"#.to_string()],
+                line: None,
+            },
+            ExploredValues {
+                name: "taken".to_string(),
+                values: vec!["1".to_string()],
+                line: None,
+            },
+        ];
+        let sampled = [ExploredValues {
+            name: "level".to_string(),
+            values: vec!["7".to_string()],
+            line: Some(9),
+        }];
+        let found = write(
+            &document,
+            "doc.scxml",
+            Options {
+                events: &outside,
+                given: Given {
+                    manifest: "exploration.scxml",
+                    payloads: &payloads,
+                    deployed: &deployed,
+                    sampled: &sampled,
+                },
+                ..Options::default()
+            },
+        );
+        match found {
+            Err(FormalError::Declaration { manifest, problems }) => {
+                assert_eq!(manifest, "exploration.scxml");
+                assert_eq!(
+                    problems,
+                    [
+                        "the data of the event `framed.taken` (line 7): the field `frame` of \
+                         `framed.taken`: {\"hex\":\"000102030405060708\"} is 9 bytes long, past \
+                         the 8 of bytes[8]",
+                        "values are named for the data of the event `elsewhere`, which comes \
+                         from outside in no run of the exploration",
+                        "the values of `level` (line 9): 7 is outside the range 0..3 `level` \
+                         declares",
+                        "values are named for `taken`, which is no <data> the deployment \
+                         supplies (sce:from=\"deployment\")",
+                    ]
+                );
+            }
+            other => panic!("expected problems of the exploration, got {other:?}"),
+        }
+        let unnamed = refused(&static_fixture(GIVEN), Options::default());
+        assert!(
+            unnamed.contains(&format!("the <data> `limits`: a <data> with {DEPLOYED}")),
+            "{unnamed:#?}"
+        );
+        assert!(
+            !unnamed
+                .iter()
+                .any(|refusal| refusal.contains("`ready`") || refusal.contains("`level`")),
+            "{unnamed:#?}"
+        );
+    }
+
+    /// A document that reads a value the deployment supplies, two inputs and
+    /// an event from outside whose data holds a byte string.
+    const GIVEN: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="a">
+        <sce:import kind="event-schema" src="schema_framed.scxml" as="Framed"/>
+        <sce:import kind="event-schema" src="schema_server_limits.scxml" as="ServerLimits"/>
+        <datamodel>
+            <data id="limits" sce:type="record:ServerLimits" sce:from="deployment"/>
+            <data id="ready" sce:type="bool" sce:direction="in"/>
+            <data id="level" sce:type="int32" sce:direction="in" sce:range-min="0" sce:range-max="3"/>
+            <data id="taken" sce:type="uint32" expr="0"/>
+            <data id="last" sce:type="bytes[8]" expr="''"/>
+        </datamodel>
+        <state id="a">
+            <transition event="framed.taken" cond="ready &amp;&amp; level &lt; 2 &amp;&amp; taken &lt; limits.max_rows" type="internal">
+                <assign location="taken" expr="taken + 1"/>
+                <assign location="last" expr="_event.data.frame"/>
+            </transition>
+        </state>
+    </scxml>"#;
 
     /// docs/adr/0156, D17: a value of an enum is its variant's name, compared
     /// by equality alone, and the enum's variants in their declared order are

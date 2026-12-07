@@ -228,6 +228,10 @@ DocInvokers == {}
 \* @type: Set($services);
 DocServicesStart == {[v \in {} |-> 0]}
 
+\* The document reads no value the deployment supplies and no input.
+\* @type: (Bool, $data) => Set($data);
+DocSample(start, d) == {d}
+
 \* @type: (Str, $data, $event, Str -> Bool, $services) => Set($fanswer);
 DocInvoke(state, data, event, conf, sv) == {}
 
@@ -355,6 +359,10 @@ MacrostepDone(m) ==
 \* @type: Bool;
 Settled == phase = "loop" /\ MacrostepDone(Machine) /\ invoking = {} /\ externalQueue = <<>>
 
+\* AppendixD.tla's TurnOpened.
+\* @type: Set($data);
+TurnOpened == IF Settled THEN DocSample(FALSE, datamodel) ELSE {datamodel}
+
 \* @type: $fresult => Bool;
 Becomes(r) ==
     /\ active' = r.m.conf
@@ -374,7 +382,7 @@ Becomes(r) ==
 Init ==
     /\ active = Unstarted.conf
     /\ recorded = Unstarted.hist
-    /\ datamodel = Unstarted.data
+    /\ datamodel \in DocSample(TRUE, Unstarted.data)
     /\ internalQueue = Unstarted.intq
     /\ externalQueue = Unstarted.extq
     /\ delayed = Unstarted.delayed
@@ -549,9 +557,10 @@ Due(i) ==
     /\ externalQueue' = IF delayed[i].internal THEN externalQueue
                         ELSE Append(externalQueue, delayed[i].event)
     /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
+    /\ datamodel' \in TurnOpened
     /\ told' = NoTold
-    /\ UNCHANGED <<active, recorded, datamodel, currentEvent, phase, arrived, outcome,
-                   invoking, services>>
+    /\ UNCHANGED <<active, recorded, currentEvent, phase, arrived, outcome, invoking,
+                   services>>
 
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;
@@ -560,8 +569,9 @@ Arrive(e) ==
     /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
     /\ externalQueue' = Append(externalQueue, e)
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
+    /\ datamodel' \in TurnOpened
     /\ told' = NoTold
-    /\ UNCHANGED <<active, recorded, datamodel, internalQueue, delayed,
+    /\ UNCHANGED <<active, recorded, internalQueue, delayed,
                    currentEvent, phase, outcome, invoking, services>>
 
 \* @type: Bool;

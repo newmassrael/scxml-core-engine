@@ -43,17 +43,27 @@
 (* (NoEvent), the done event of each state (Done), and the structure       *)
 (* StructureOf derives from them (Structure); the states that invoke a     *)
 (* seam (Invokers) and the states its seams may start in (ServicesStart);  *)
-(* and three operators, its conditions (Guard), its blocks (Execute) and   *)
-(* its calls (Invoke). A module of one document extends DocumentTables.tla *)
-(* and Effects.tla, writes its tables and its operators, declares each     *)
-(* table as a constant of its own, which its configuration gives by the    *)
-(* definition the module writes (Kind <- DocKind), and instantiates this   *)
-(* module with its operators alone: INSTANCE AppendixD WITH Guard <-       *)
-(* DocGuard, Execute <- DocExecute, Invoke <- DocInvoke. A definition      *)
+(* and four operators, its conditions (Guard), its blocks (Execute), its   *)
+(* calls (Invoke) and the values the environment gives its data (Sample).  *)
+(* A module of one document extends DocumentTables.tla and Effects.tla,    *)
+(* writes its tables and its operators, declares each table as a constant  *)
+(* of its own, which its configuration gives by the definition the module  *)
+(* writes (Kind <- DocKind), and instantiates this module with its         *)
+(* operators alone: INSTANCE AppendixD WITH Guard <- DocGuard, Execute <-  *)
+(* DocExecute, Invoke <- DocInvoke, Sample <- DocSample. A definition      *)
 (* substituted here would be written out wherever this module reads it, as *)
 (* Apalache inlines it, and a constant is read by its name. Its types are  *)
 (* the document's: the aliases $data, $event, $call and $services, which   *)
 (* the document's module defines.                                          *)
+(*                                                                         *)
+(* Sample(start, d) is the set of datamodels the environment may give a    *)
+(* session whose datamodel is d as a turn opens: at the start (start       *)
+(* TRUE), each value the deployment supplies and each input the host       *)
+(* holds; at a later turn each input again, the deployment's values kept   *)
+(* (docs/adr/0109, D12; docs/adr/0172, D2 and D6). A turn opens at the     *)
+(* start, and where an event arrives or a delayed send comes due to a      *)
+(* Settled machine (TurnOpened); an arrival to a machine not settled joins *)
+(* the turn under way. A document that reads neither has Sample give {d}.  *)
 (*                                                                         *)
 (* An event is a variant of Variants.tla, its tag the event's name as the  *)
 (* document's table of names gives it and its value its data, UNIT where   *)
@@ -209,6 +219,10 @@ CONSTANTS
     \* state the seams are in, as their contracts allow
     \* @type: (Str, $data, $event, Set(Str), $services) => Set($answer);
     Invoke(_, _, _, _, _),
+    \* Sample(start, datamodel): every datamodel the environment may give as
+    \* a turn opens, the session's first where start holds
+    \* @type: (Bool, $data) => Set($data);
+    Sample(_, _),
     \* [the tag of each event -> the sequence of its name's tokens]
     \* @type: Str -> Seq(Str);
     EventName,
@@ -827,6 +841,13 @@ MacrostepDone(m) ==
 \* @type: Bool;
 Settled == phase = "loop" /\ MacrostepDone(Machine) /\ invoking = {} /\ externalQueue = <<>>
 
+\* The datamodels an event from outside or a delayed send coming due leaves:
+\* to a Settled machine it opens a turn, and the environment gives the
+\* inputs again (Sample); else it joins the turn under way (docs/adr/0172,
+\* D6).
+\* @type: Set($data);
+TurnOpened == IF Settled THEN Sample(FALSE, datamodel) ELSE {datamodel}
+
 \* @type: $result => Bool;
 Becomes(r) ==
     /\ configuration' = r.m.conf
@@ -846,7 +867,7 @@ Becomes(r) ==
 Init ==
     /\ configuration = Unstarted.conf
     /\ historyValue = Unstarted.hist
-    /\ datamodel = Unstarted.data
+    /\ datamodel \in Sample(TRUE, Unstarted.data)
     /\ internalQueue = Unstarted.intq
     /\ externalQueue = Unstarted.extq
     /\ delayed = Unstarted.delayed
@@ -1009,7 +1030,7 @@ DueReady(i) ==
 
 \* The environment: the i-th delayed send comes due, its event onto the
 \* internal queue where the send was made to it, else onto the external
-\* queue.
+\* queue; to a settled machine it opens a turn (TurnOpened).
 \* @type: Int => Bool;
 Due(i) ==
     /\ DueReady(i)
@@ -1018,21 +1039,23 @@ Due(i) ==
     /\ externalQueue' = IF delayed[i].internal THEN externalQueue
                         ELSE Append(externalQueue, delayed[i].event)
     /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
+    /\ datamodel' \in TurnOpened
     /\ told' = NoTold
-    /\ UNCHANGED <<configuration, historyValue, datamodel, currentEvent,
+    /\ UNCHANGED <<configuration, historyValue, currentEvent,
                    phase, arrived, outcome, invoking, services>>
 
 \* The environment: the event e comes from outside, while fewer than
 \* MaxOutside have; where ArriveSettled holds, to a settled machine, and
-\* uncounted.
+\* uncounted. To a settled machine it opens a turn (TurnOpened).
 \* @type: $event => Bool;
 Arrive(e) ==
     /\ phase = "loop"
     /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
     /\ externalQueue' = Append(externalQueue, e)
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
+    /\ datamodel' \in TurnOpened
     /\ told' = NoTold
-    /\ UNCHANGED <<configuration, historyValue, datamodel, internalQueue, delayed,
+    /\ UNCHANGED <<configuration, historyValue, internalQueue, delayed,
                    currentEvent, phase, outcome, invoking, services>>
 
 \* What the interpreter does, as against its environment.
