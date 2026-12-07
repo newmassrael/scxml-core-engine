@@ -103,6 +103,10 @@ pub struct ImportedSeam {
     /// under, each with the document it is and the statechart's import of that
     /// document ([`CallEnum`]).
     pub enums: BTreeMap<String, CallEnum>,
+    /// The records the operations of the seam answer, by the alias of their
+    /// import (docs/adr/0170, the amendment in order step 5): what a call of
+    /// one carries field by field (the amendment of 2026-12-07).
+    pub(crate) records: BTreeMap<String, crate::forge::seam::ResultRecord>,
 }
 
 /// An enumeration a seam imports, as a call of the seam carries a value of it
@@ -194,8 +198,15 @@ pub struct SeamCallInvoke {
     /// the order the seam declares them; empty until resolved.
     pub params: Vec<(String, ValueType)>,
     /// The operation's result, in the type a call carries it in; `None` until
-    /// resolved.
+    /// resolved, and for an operation that answers a record, which a call
+    /// carries field by field ([`Self::result_fields`]).
     pub result_type: Option<ValueType>,
+    /// The fields of the call's completion, each in the type a call carries it
+    /// in: `result` alone for an operation that answers a value, and each field
+    /// of the record for one that answers a record, in the order its event
+    /// schema declares them (the amendment of 2026-12-07); empty until
+    /// resolved.
+    pub result_fields: Vec<(String, ValueType)>,
     /// The operation's `<sce:returns within>`, in microseconds.
     pub within_us: Option<u64>,
     /// The alias of the request record the build derives; empty for an
@@ -461,6 +472,7 @@ fn read_imports(
         // own check reports it.
         let read = crate::forge::seam::read_import(import, base_dir, diag_label)?;
         let enums = seam_enums(&read.parsed, &read.base_dir, &callers);
+        let records = crate::forge::seam::result_records(&read.parsed, &read.base_dir);
         let ForgeDocument::Seam(seam) = read.parsed.document else {
             unreachable!("read_import reads a seam alone");
         };
@@ -471,6 +483,7 @@ fn read_imports(
                 seam,
                 line: import.line,
                 enums,
+                records,
             },
         );
     }
@@ -594,8 +607,9 @@ fn written_type(ty: &SeamType) -> String {
 /// Why a call does not carry a value of a type it does not, as each refusal of
 /// one ends.
 const CARRIED: &str = "a call carries bool, the fixed-width integers, an enumeration, a byte \
-                       string and a text: a handle is the world's alone, and a fixed array \
-                       joins with the records the first seam that needs one brings";
+                       string and a text, and a record of them an operation answers, field by \
+                       field: a handle is the world's alone, and a fixed array joins with the \
+                       first seam that needs one";
 
 /// An operation of a seam a statechart imports, as a call of it names it
 /// (`<alias>.<operation>`), found: the import, the operation, and its
@@ -764,17 +778,57 @@ fn judge(
             ),
         ));
     };
-    let result_type = carried(result, found.imported).map_err(|why| {
-        refuse(
-            at_operation,
-            &written,
-            format!(
-                "the result of '{}' is `{}`, and {why}",
-                operation.name,
-                written_type(result)
-            ),
-        )
-    })?;
+    // A record the operation answers is carried field by field, each field a
+    // field of the completion (the amendment of 2026-12-07); a value is carried
+    // as the completion's one field, `result`.
+    let (result_type, result_fields) = match result.record_alias() {
+        Some(alias) => {
+            let Some(answered) = found.imported.records.get(alias) else {
+                return Err(refuse(
+                    at_operation,
+                    &written,
+                    format!(
+                        "the record '{alias}' the operation '{}' answers could not be read",
+                        operation.name
+                    ),
+                ));
+            };
+            let fields = answered
+                .fields
+                .iter()
+                .map(|(field, ty)| {
+                    carried(&SeamType::Value(ty.clone()), found.imported)
+                        .map(|held| (field.clone(), held))
+                        .map_err(|why| {
+                            refuse(
+                                at_operation,
+                                &written,
+                                format!(
+                                    "the field '{field}' of the record '{alias}' '{}' answers \
+                                     is `{ty}`, and {why}",
+                                    operation.name
+                                ),
+                            )
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            (None, fields)
+        }
+        None => {
+            let held = carried(result, found.imported).map_err(|why| {
+                refuse(
+                    at_operation,
+                    &written,
+                    format!(
+                        "the result of '{}' is `{}`, and {why}",
+                        operation.name,
+                        written_type(result)
+                    ),
+                )
+            })?;
+            (Some(held.clone()), vec![(RESULT_FIELD.to_string(), held)])
+        }
+    };
     let params = found.params;
     hold_arguments(
         &params,
@@ -825,8 +879,8 @@ fn judge(
         format!("seam_result_{snake}"),
         format!("done.invoke.{invoke_id}"),
         format!("sce:seam-result#{invoke_id}"),
-        vec![(RESULT_FIELD.to_string(), result_type.clone())],
-        record_scope(found.imported, [&result_type]),
+        result_fields.clone(),
+        record_scope(found.imported, result_fields.iter().map(|(_, ty)| ty)),
     ));
     Ok(Derived {
         invoke_id: invoke_id.clone(),
@@ -836,7 +890,8 @@ fn judge(
             at: call.at.clone(),
             seam: found.imported.seam.name.clone(),
             params,
-            result_type: Some(result_type),
+            result_type,
+            result_fields,
             within_us: operation.returns_within_us,
             request,
             result: completion,
@@ -1025,7 +1080,7 @@ pub(crate) fn carried_enums(model: &SCXMLModel) -> BTreeSet<String> {
         for (_, ty) in &call.params {
             note(&mut carried, ty);
         }
-        if let Some(ty) = &call.result_type {
+        for (_, ty) in &call.result_fields {
             note(&mut carried, ty);
         }
     }
@@ -1106,10 +1161,13 @@ pub(crate) fn is_quoted_literal(written: &str) -> bool {
 /// the start site held to the derived request record, a value of an
 /// enumeration crossed into the seam's type and a byte string or a text lent
 /// from its binding; `result_type`, the completion record, whose `wire` the
-/// result is delivered as, and `result_field`, its one field as the record is
-/// built of `result`, the answer the start site binds, crossed back into the
-/// machine's type, and a byte string or a text copied into the record's own;
-/// and `breach`, the breach a fault named `fault` raises ([`rust_breach`]).
+/// result is delivered as, and `result_fields`, its fields as the record is
+/// built of `result`, the answer the start site binds: `result` itself for
+/// an operation that answers a value, and each field of the record it answers
+/// for one that answers a record (the amendment of 2026-12-07), each crossed
+/// back into the machine's type, and a byte string or a text copied into the
+/// record's own; and `breach`, the breach a fault named `fault` raises
+/// ([`rust_breach`]).
 pub(crate) fn rust_call_sites(
     model: &SCXMLModel,
     machine_name: &str,
@@ -1139,20 +1197,41 @@ pub(crate) fn rust_call_sites(
                     None => read,
                 });
             }
-            let result_field = match call.result_type.as_ref() {
-                // The record holds a byte string in the storage the machine's
-                // records choose, at the same bound, and a text as the engine's
-                // event text.
-                Some(ValueType::Bytes { .. }) => format!("{RESULT_FIELD}: result.into_storage()"),
-                Some(ValueType::Text { .. }) => {
-                    format!("{RESULT_FIELD}: ::sce_rust_runtime::SceString::from(result.as_str())")
+            // An answered value is `result`; a field of an answered record is
+            // `result.<field>`, as the record's unit names it.
+            let answered = |name: &str| {
+                if call.result_type.is_some() {
+                    RESULT_FIELD.to_string()
+                } else {
+                    format!(
+                        "{RESULT_FIELD}.{}",
+                        crate::forge::generator::event_schema_field_ident(name, Language::Rust)
+                    )
                 }
-                Some(ty) => match rust_enum_crossing(machine_name, ty) {
-                    Some((_, from_seam)) => format!("{RESULT_FIELD}: {from_seam}(result)"),
-                    None => RESULT_FIELD.to_string(),
-                },
-                None => RESULT_FIELD.to_string(),
             };
+            let result_fields: Vec<String> = call
+                .result_fields
+                .iter()
+                .map(|(name, ty)| {
+                    let value = answered(name);
+                    // The machine's record names a field by its id, as written
+                    // (`crate::forge::host_invoker_interface`).
+                    match ty {
+                        // The record holds a byte string in the storage the
+                        // machine's records choose, at the same bound, and a
+                        // text as the engine's event text.
+                        ValueType::Bytes { .. } => format!("{name}: {value}.into_storage()"),
+                        ValueType::Text { .. } => {
+                            format!("{name}: ::sce_rust_runtime::SceString::from({value}.as_str())")
+                        }
+                        _ => match rust_enum_crossing(machine_name, ty) {
+                            Some((_, from_seam)) => format!("{name}: {from_seam}({value})"),
+                            None if *name == value => value,
+                            None => format!("{name}: {value}"),
+                        },
+                    }
+                })
+                .collect();
             let args = args.join(", ");
             Some((
                 info.base.invoke_id.clone(),
@@ -1167,7 +1246,7 @@ pub(crate) fn rust_call_sites(
                         &info.base.field_suffix,
                         "Result",
                     ),
-                    "result_field": result_field,
+                    "result_fields": result_fields.join(", "),
                     "breach": rust_breach(&imported.seam, "fault"),
                 }),
             ))
@@ -1388,6 +1467,7 @@ mod tests {
                         .map(|(alias, source)| (alias.to_string(), source.to_string())),
                 },
             )]),
+            records: BTreeMap::new(),
         }
     }
 

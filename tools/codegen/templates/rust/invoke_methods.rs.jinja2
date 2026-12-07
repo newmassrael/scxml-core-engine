@@ -773,7 +773,7 @@
                 match answer {
                     Ok(result) => engine.complete_seam_call(
                         "{{ invoke_info.invoke_id | escape_rust }}",
-                        &{{ seam_call.result_type }} { {{ seam_call.result_field }} }.wire(),
+                        &{{ seam_call.result_type }} { {{ seam_call.result_fields }} }.wire(),
                     ),
                     Err(fault) => engine.fail_seam_call(
                         "{{ invoke_info.invoke_id | escape_rust }}",

@@ -42,6 +42,10 @@
 //!   seam in the seam's own type of it, and an action's argument is proved
 //!   within its parameter's bound where it is written (the amendment for a
 //!   call that carries a byte string and a text).
+//! - A call carries the record an operation answers field by field, each
+//!   field of the completion of the field's own type, and the Rust machine
+//!   builds the completion from the record the seam answers (the amendment of
+//!   2026-12-07).
 //!
 //! Each document is written beside the seam it imports, since an import resolves
 //! through sibling files, the path the CLI takes. The accepted case comes first:
@@ -524,7 +528,8 @@ fn what_a_call_cannot_be_is_refused_on_the_call() {
             r#" type="sce:seam" id="reserve" sce:operation="stock.marks""#,
             "",
             "a call carries bool, the fixed-width integers, an enumeration, a byte string \
-             and a text: a handle is the world's alone, and a fixed array joins",
+             and a text, and a record of them an operation answers, field by field: a \
+             handle is the world's alone, and a fixed array joins",
         ),
         (
             RESERVE,
@@ -1071,4 +1076,80 @@ fn an_argument_past_its_parameters_bound_is_refused_on_the_action() {
             && out.contains("holds up to 32 bytes, past the 8 of the parameter 'name'"),
         "a string[32] was lent to a string[8] parameter:\n{out}"
     );
+}
+
+/// A `sce-static` statechart that calls the operation `tag` of the standard
+/// seam `sce:std/crypto/mac.scxml`, which answers a record, and imports the
+/// enumeration of its outcome as `outcome`: on `tagged` it keeps the tag the
+/// completion carries in `_event.data.tag`, and on any other outcome it leaves
+/// for `refused`.
+const MAC_CALLER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="signing" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="sce:std/crypto/mac.scxml" as="mac"/>
+  <sce:import kind="enum" src="sce:std/crypto/mac_outcome.scxml" as="outcome"/>
+  <datamodel>
+    <data id="key" sce:type="string[64]" expr="'licence'"/>
+    <data id="message" sce:type="bytes[4096]" expr="'ab'"/>
+    <data id="code" sce:type="bytes[32]" expr="''"/>
+  </datamodel>
+  <state id="signing">
+    <invoke type="sce:seam" id="sign" sce:operation="mac.tag">
+      <param name="key_id" expr="key"/>
+      <param name="message" expr="message"/>
+    </invoke>
+    <transition event="done.invoke.sign" cond="_event.data.outcome === outcome.tagged" target="signed">
+      <assign location="code" expr="_event.data.tag"/>
+    </transition>
+    <transition event="done.invoke.sign" cond="_event.data.outcome !== outcome.tagged" target="refused"/>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="signed"/>
+  <final id="refused"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#;
+
+/// The amendment of 2026-12-07: a call of an operation that answers a record
+/// carries the record field by field, its completion's `_event.data.<field>`
+/// each of the field's type, an enumeration's in the statechart's own and a
+/// byte string's at its bound. Red if `seam_call::judge` refuses a record
+/// result, or types the completion by a `result` field in place of the
+/// record's.
+#[test]
+fn a_call_carries_a_record_an_operation_answers_field_by_field() {
+    let (ok, out) = run_beside(&[], &["check", "-l", "rust"], MAC_CALLER);
+    assert!(ok, "the call of mac.tag is read:\n{out}");
+    let (ok, out) = run_beside(
+        &[],
+        &["check", "-l", "rust"],
+        &MAC_CALLER.replace("_event.data.tag", "_event.data.result"),
+    );
+    assert!(
+        !ok,
+        "a completion of a record was read as one of a value:\n{out}"
+    );
+}
+
+/// The amendment of 2026-12-07: the Rust start site builds the completion of a
+/// record from the record the seam answers, field by field: the enumeration
+/// crossed back into the machine's type and the byte string copied into the
+/// record's storage. Red if `seam_call::rust_call_sites` writes a `result`
+/// field for a record, or reads a field of it by another name.
+#[test]
+fn the_rust_machine_builds_a_records_completion_field_by_field() {
+    let code = generated_rust_beside(&[], &[], MAC_CALLER).expect("the Rust machine is written");
+    for needle in [
+        "self.actions.mac().tag(&seam_arg_key_id, &seam_arg_message)",
+        "&CallerSignResult { outcome: CallerOutcomeEnumFromDocument(result.outcome), \
+         tag: result.tag.into_storage() }.wire()",
+        "fn CallerOutcomeEnumFromDocument(v: mac_outcome::MacOutcome) -> CallerOutcomeEnum {",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
 }
