@@ -4,6 +4,8 @@
 #ifndef SCE_FORGE_ALGORITHM_CRC16_TEST_H
 #define SCE_FORGE_ALGORITHM_CRC16_TEST_H
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "sce/text.h"
 #include "sce/forge/test_vector.h"
@@ -14,11 +16,8 @@ static inline int test_vector_algorithm_crc16(void) {
     /* The one line every failed row's report is built in, in turn. */
     char _line[SCE_FORGE_TEST_VECTOR_LINE_CAP];
     {
-        sce_forge_bytes_t input = {0};
-        static const uint8_t row_bytes[] = { 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39 };
-        memcpy(input.data, row_bytes, sizeof row_bytes);
-        input.len = sizeof row_bytes;
-        uint16_t actual = algorithm_crc16((sce_forge_bytes_view_t){ input.data, input.len });
+        static const uint8_t arg0[] = { 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39 };
+        uint16_t actual = algorithm_crc16((sce_forge_bytes_view_t){ arg0, sizeof arg0 });
         const uint16_t expected = (uint16_t)0x29b1u;
         if (actual != expected) {
             sce_text_writer_t _report = sce_forge_test_vector_line(_line, sizeof _line, 47u);

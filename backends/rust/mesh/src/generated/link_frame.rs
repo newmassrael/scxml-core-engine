@@ -10,14 +10,15 @@
 
 use sce_forge_runtime::cbor;
 use sce_forge_runtime::codec::{CodecError, SceCursor, SceSink};
-// `VecSink` and the heap-backed `encode_to_vec` facade are gated on the
-// runtime's `alloc` feature, as they are for a positional codec.
-#[cfg(feature = "alloc")]
-extern crate alloc;
-#[cfg(feature = "alloc")]
-use alloc::vec::Vec;
-#[cfg(feature = "alloc")]
-use sce_forge_runtime::codec::VecSink;
+// `VecSink` and the heap-backed `encode_to_vec` facade exist where the
+// runtime is built with its `alloc` feature, as they do for a positional
+// codec: the runtime's `with_alloc!` reads that choice, so this unit names no
+// feature of the crate that includes it (docs/adr/0053, amendment of
+// 2026-12-07).
+sce_forge_runtime::with_alloc! {
+    use sce_forge_runtime::__private::Vec;
+    use sce_forge_runtime::codec::VecSink;
+}
 
 use super::link_version;
 
@@ -133,12 +134,13 @@ impl<'a> LinkFrame<'a> {
         Self::encode_form(self, w)
     }
 
-    /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.
-    #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
-        let mut out: Vec<u8> = Vec::new();
-        let Ok(()) = self.encode(&mut VecSink::new(&mut out));
-        out
+    sce_forge_runtime::with_alloc! {
+        /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.
+        pub fn encode_to_vec(&self) -> Vec<u8> {
+            let mut out: Vec<u8> = Vec::new();
+            let Ok(()) = self.encode(&mut VecSink::new(&mut out));
+            out
+        }
     }
 }
 
@@ -352,12 +354,13 @@ impl<S: LinkFrameStorage> LinkFrameOwned<S> {
         LinkFrame::encode_form(self, w)
     }
 
-    /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.
-    #[cfg(feature = "alloc")]
-    pub fn encode_to_vec(&self) -> Vec<u8> {
-        let mut out: Vec<u8> = Vec::new();
-        let Ok(()) = self.encode(&mut VecSink::new(&mut out));
-        out
+    sce_forge_runtime::with_alloc! {
+        /// [`encode`](Self::encode) into a new `Vec`, which refuses no value.
+        pub fn encode_to_vec(&self) -> Vec<u8> {
+            let mut out: Vec<u8> = Vec::new();
+            let Ok(()) = self.encode(&mut VecSink::new(&mut out));
+            out
+        }
     }
 }
 

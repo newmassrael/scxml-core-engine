@@ -42,14 +42,14 @@ pub struct DialFailedPayload {
 
 /// docs/adr/0108, D1: a payload is a key of a map by its fields' atoms, in the
 /// order its schema declares the fields.
-impl ::sce_portable_bytes::MapKey for DialFailedPayload {
-    const ATOMS: usize = ::sce_portable_bytes::RecordAtoms::<Self>::new()
+impl ::sce_forge_runtime::portable::MapKey for DialFailedPayload {
+    const ATOMS: usize = ::sce_forge_runtime::portable::RecordAtoms::<Self>::new()
         .field(|key| &key.cause)
         .field(|key| &key.retriable)
         .atoms();
     #[inline]
-    fn atom(&self, at: usize) -> ::sce_portable_bytes::KeyAtom<'_> {
-        ::sce_portable_bytes::FieldAtoms::at(at)
+    fn atom(&self, at: usize) -> ::sce_forge_runtime::portable::KeyAtom<'_> {
+        ::sce_forge_runtime::portable::FieldAtoms::at(at)
             .field(&self.cause)
             .field(&self.retriable)
             .atom()
