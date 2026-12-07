@@ -166,7 +166,8 @@ reserved value is `codec/chain-known-id-outside-identity`, its reason written ou
   chain), keeping only its answer for a message id the build has no codec for, and states its rules as two sets.
 - On the written side it deletes the slots it stages each chain's entries in, and the copy of them into a list.
 - The XSD gains `<sce:admission-set>`, three attributes on `<sce:tlv-chain>` and two on `<sce:known>`; the AST
-  gains the matching optional fields. Both surfaces are pre-release and the change is additive.
+  gains the matching optional fields. Both surfaces are pre-release and the change is additive. The chain's
+  `reserved-flag` and `reserved-value` come with steps 1 to 4 of the order below, and its `place` with step 5.
 - `ChainHook` and `TableHook` gain provided methods; `ChainAdmit` gains `ruled`. Recorded in
   `docs/SCE_CODEC_CONSUMER_MIGRATION.md`.
 
