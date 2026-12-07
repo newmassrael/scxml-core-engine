@@ -46,9 +46,9 @@ const (
 // sessions it starts run on that goroutine too, so a tree has one owner. The
 // owner-goroutine operations are entering a run (Initialize, InitializeAsRoot,
 // EnterAt), driving it (Step, Tick, ProcessEvent, ProcessEventWithMeta,
-// AdvanceTimeMs, RunUntilCompletion), raising an external event (RaiseExternal,
-// RaiseExternalByName, RaiseExternalWithMeta), ending or cancelling a host-run
-// invocation (CompleteHostInvoke, CompleteHostInvokeFrom, FailHostInvoke,
+// AdvanceTimeUs, AdvanceTimeMs, RunUntilCompletion), raising an external
+// event (RaiseExternal, RaiseExternalByName, RaiseExternalWithMeta), ending
+// or cancelling a host-run invocation (CompleteHostInvoke, CompleteHostInvokeFrom, FailHostInvoke,
 // EndHostInvokeIn, CompleteHostInvokeIn, FailHostInvokeIn, CancelHostInvoke),
 // applying a Mesh delivery (ApplyMeshCall, ApplyMeshCalls) and Stop; every other
 // method is the owner's too. Another goroutine uses Inbox instead, the one
@@ -202,9 +202,9 @@ type Engine[S comparable, E comparable] struct {
 	// gets the MonotonicClock default.
 	clock SceClock
 
-	// turnNowMs is the reading clock gave when the current turn began, valid
-	// only while inTurn — see beginTurn.
-	turnNowMs int64
+	// turnNowUs is the reading clock gave when the current turn began, in
+	// microseconds, valid only while inTurn — see beginTurn.
+	turnNowUs int64
 	inTurn    bool
 
 	// discardedExternalEvents counts events taken off the external queue that
@@ -718,14 +718,14 @@ func (e *Engine[S, E]) Tick() {
 	// entries the host had not yet reached, in a loop the host cannot get
 	// between (see beginTurn).
 	for {
-		if dueMs, head, hasHead, ready := e.scheduler.NextReadyAt(e.turnNowMs); ready && dueMs == e.turnNowMs {
+		if dueUs, head, hasHead, ready := e.scheduler.NextReadyAt(e.turnNowUs); ready && dueUs == e.turnNowUs {
 			if poppedDueAtReading >= e.MaxExternalEventsPerCall() {
 				e.recordTruncatedEventChain(head, hasHead)
 				break
 			}
 			poppedDueAtReading++
 		}
-		act, ok := e.scheduler.PopReadyActAt(e.turnNowMs)
+		act, ok := e.scheduler.PopReadyActAt(e.turnNowUs)
 		if !ok {
 			break
 		}
@@ -1267,11 +1267,11 @@ func (e *Engine[S, E]) DonedataAtFinal() string {
 // Scheduler passthrough
 // ================================================================
 
-// readyAtMs is the deadline of a send delayed by delay: this turn's instant
-// plus the delay's ticks, rounded up to the next whole tick (delayTicksMs), and
-// the latest instant the clock holds where the sum would pass it.
-func (e *Engine[S, E]) readyAtMs(delay time.Duration) int64 {
-	now, ticks := e.schedNowMs(), delayTicksMs(delay)
+// readyAtUs is the deadline of a send delayed by delay: this turn's instant
+// plus the delay's microseconds (delayTicksUs), and the latest instant the
+// clock holds where the sum would pass it.
+func (e *Engine[S, E]) readyAtUs(delay time.Duration) int64 {
+	now, ticks := e.schedNowUs(), delayTicksUs(delay)
 	if ticks > math.MaxInt64-now {
 		return math.MaxInt64
 	}
@@ -1286,8 +1286,8 @@ func (e *Engine[S, E]) readyAtMs(delay time.Duration) int64 {
 // sender is the id of the sending session — this one for a `<send>` — whose
 // published location is the event's origin when it arrives (docs/adr/0090).
 func (e *Engine[S, E]) ScheduleEvent(event E, delay time.Duration, sendID, eventData, sender string) string {
-	readyAtMs := e.readyAtMs(delay)
-	return e.scheduler.ScheduleEventAt(event, readyAtMs, sendID, eventData, sender)
+	readyAtUs := e.readyAtUs(delay)
+	return e.scheduler.ScheduleEventAt(event, readyAtUs, sendID, eventData, sender)
 }
 
 // SendNamedExternal is a `<send eventexpr>` this session addresses to its own
@@ -1306,8 +1306,8 @@ func (e *Engine[S, E]) SendNamedExternal(name string, delay time.Duration, sendI
 	}
 	arrival := e.arrivalNameOf(event, name)
 	if delay > 0 {
-		readyAtMs := e.readyAtMs(delay)
-		e.scheduler.ScheduleEventNamedAt(event, readyAtMs, sendID, eventData, sender, arrival)
+		readyAtUs := e.readyAtUs(delay)
+		e.scheduler.ScheduleEventNamedAt(event, readyAtUs, sendID, eventData, sender, arrival)
 		return
 	}
 	meta := NewEventWithMetadata(event)
@@ -1459,8 +1459,8 @@ func (e *Engine[S, E]) SendToTarget(event E, hasEvent bool, eventName, target, o
 			// was sent under when the member is not called that.
 			arrival := e.arrivalNameOf(event, eventName)
 			if delayed {
-				readyAtMs := e.readyAtMs(delay)
-				e.scheduler.ScheduleEventNamedAt(event, readyAtMs, sendID, eventData, sender, arrival)
+				readyAtUs := e.readyAtUs(delay)
+				e.scheduler.ScheduleEventNamedAt(event, readyAtUs, sendID, eventData, sender, arrival)
 			} else {
 				meta := NewEventWithMetadata(event)
 				meta.Metadata = SentBySession(sendID, sender)
@@ -1561,8 +1561,8 @@ func (e *Engine[S, E]) deliverRoutedNow(event E, route ScheduledRoute, eventData
 // (§scxml-6.3) reach it. event is this machine's own spelling of the event,
 // used for the internal queue; a child or a parent resolves route.EventName.
 func (e *Engine[S, E]) ScheduleRoutedEvent(event E, delay time.Duration, sendID, eventData, sender string, route ScheduledRoute) string {
-	readyAtMs := e.readyAtMs(delay)
-	return e.scheduler.ScheduleRoutedAt(event, readyAtMs, sendID, eventData, sender, route)
+	readyAtUs := e.readyAtUs(delay)
+	return e.scheduler.ScheduleRoutedAt(event, readyAtUs, sendID, eventData, sender, route)
 }
 
 // deliverRouted delivers a delayed send whose wait is over to the target it
@@ -1596,8 +1596,8 @@ func (e *Engine[S, E]) deliverRouted(act ReadyAct[E]) {
 // The act lands in the same queue as ScheduleEvent, so CancelEvent drops it
 // (§scxml-6.3) and TimeUntilNextScheduled counts it.
 func (e *Engine[S, E]) ScheduleHostSend(request HostSendRequest, delay time.Duration, sendID string) string {
-	readyAtMs := e.readyAtMs(delay)
-	return e.scheduler.ScheduleHostSendAt(request, readyAtMs, sendID)
+	readyAtUs := e.readyAtUs(delay)
+	return e.scheduler.ScheduleHostSendAt(request, readyAtUs, sendID)
 }
 
 // NextAutoSendID is the id for a `<send idlocation>`, which the document keeps
@@ -1617,7 +1617,7 @@ func (e *Engine[S, E]) CancelEvent(sendID string) bool {
 
 // HasReadyEvents returns whether the scheduler has events ready to fire.
 func (e *Engine[S, E]) HasReadyEvents() bool {
-	return e.scheduler.HasReadyEventsAt(e.schedNowMs())
+	return e.scheduler.HasReadyEventsAt(e.schedNowUs())
 }
 
 // TimeUntilNextScheduled reports how long until this machine next needs Tick.
@@ -1652,12 +1652,12 @@ func (e *Engine[S, E]) TimeUntilNextScheduled() (time.Duration, bool) {
 	}
 	var soonest time.Duration
 	found := false
-	if nextMs, ok := e.scheduler.NextReadyAtMs(); ok {
-		remaining := nextMs - e.schedNowMs()
+	if nextUs, ok := e.scheduler.NextReadyAtUs(); ok {
+		remaining := nextUs - e.schedNowUs()
 		if remaining < 0 {
 			remaining = 0
 		}
-		soonest, found = time.Duration(remaining)*time.Millisecond, true
+		soonest, found = DelayOfUs(uint64(remaining)), true
 	}
 	if children, ok := any(e.policy).(ChildDeadline); ok {
 		if due, ok := children.NextChildDeadline(); ok && (!found || due < soonest) {
@@ -1701,8 +1701,8 @@ func (e *Engine[S, E]) SetClock(clock SceClock) {
 	e.clock = clock
 }
 
-// AdvanceTimeMs moves this engine's clock forward by ms and runs whatever that
-// made due (§scxml-6.2).
+// AdvanceTimeUs moves this engine's clock forward by us microseconds and runs
+// whatever that made due (§scxml-6.2).
 //
 // The host-owned twin of Tick: Tick asks a clock that moves on its own what
 // time it is, this one *sets* what time it is and then ticks. A machine driven
@@ -1714,41 +1714,53 @@ func (e *Engine[S, E]) SetClock(clock SceClock) {
 // error, not a no-op: it means the caller believes it owns time and it does
 // not, and the events it is waiting for will arrive on a schedule it did not
 // choose.
-func (e *Engine[S, E]) AdvanceTimeMs(ms int64) {
+func (e *Engine[S, E]) AdvanceTimeUs(us int64) {
 	manual, ok := e.Clock().(*ManualClock)
 	if !ok {
-		panic("sce: Engine.AdvanceTimeMs needs a *ManualClock in Clock(); this engine's " +
+		panic("sce: Engine.AdvanceTimeUs needs a *ManualClock in Clock(); this engine's " +
 			"time is not the host's to move. Call SetClock(NewManualClock(0)) before " +
 			"Initialize(), or drive this machine with Tick() and TimeUntilNextScheduled()")
 	}
-	manual.Advance(ms)
+	manual.Advance(us)
 	e.Tick()
 }
 
-// NowMs reports this engine's current reading of Clock, in milliseconds since
+// AdvanceTimeMs is AdvanceTimeUs by ms whole milliseconds, for a host whose
+// steps are counted in them.
+func (e *Engine[S, E]) AdvanceTimeMs(ms int64) {
+	e.AdvanceTimeUs(msToUs(ms))
+}
+
+// NowUs reports this engine's current reading of Clock, in microseconds since
 // that clock's origin.
 //
 // The absolute counterpart of TimeUntilNextScheduled's relative answer. A host
 // owning time through a ManualClock uses it to say where in the run it is; a
 // host on the wall clock uses it to correlate an engine's deadlines with its
 // own log.
-func (e *Engine[S, E]) NowMs() int64 {
-	return e.schedNowMs()
+func (e *Engine[S, E]) NowUs() int64 {
+	return e.schedNowUs()
 }
 
-// schedNowMs answers §scxml-3.13's question — what time it is, for everything
+// NowMs is NowUs in the whole milliseconds that have passed: the reading
+// rounded down, as a clock's face shows the last mark it passed.
+func (e *Engine[S, E]) NowMs() int64 {
+	return e.schedNowUs() / 1000
+}
+
+// schedNowUs answers §scxml-3.13's question — what time it is, for everything
 // this turn arms or judges.
 //
 // The clause executes a microstep's executable content as one unit and a
 // macrostep as a chain of those, so "now" is a property of the turn the engine
 // is in rather than of the statement asking for it. Between turns there is no
 // turn for it to be a property of, and the host's queries
-// (TimeUntilNextScheduled, NowMs) read the clock live.
-func (e *Engine[S, E]) schedNowMs() int64 {
+// (TimeUntilNextScheduled, NowUs) read the clock live.
+func (e *Engine[S, E]) schedNowUs() int64 {
 	if e.inTurn {
-		return e.turnNowMs
+		return e.turnNowUs
 	}
-	return e.Clock().ElapsedMs()
+	return e.Clock().ElapsedUs()
 }
 
 // beginTurn opens a turn: it takes the single clock reading that everything
@@ -1780,13 +1792,13 @@ func (e *Engine[S, E]) beginTurn() bool {
 	if e.inTurn {
 		return false
 	}
-	e.turnNowMs = e.Clock().ElapsedMs()
+	e.turnNowUs = e.Clock().ElapsedUs()
 	e.inTurn = true
 	// docs/adr/0172, D2 and D3: the turn's sample is taken where its clock is
 	// read, from the same reading, so an input and `_x.now_ms` are as fixed for
 	// the turn as every deadline of it is.
 	if opener, ok := any(e.policy).(TurnOpener); ok {
-		opener.OpenTurn(e.turnNowMs)
+		opener.OpenTurn(e.turnNowUs / 1000)
 	}
 	return true
 }

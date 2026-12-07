@@ -105,8 +105,8 @@ PY
 
 mutation_case "the same-instant bound counts entries that came due earlier" <<'PY'
 edit("backends/go/runtime/engine.go",
-     "ready && dueMs == e.turnNowMs {",
-     "ready && dueMs <= e.turnNowMs {")
+     "ready && dueUs == e.turnNowUs {",
+     "ready && dueUs <= e.turnNowUs {")
 PY
 
 # ── What a host may set ─────────────────────────────────────────────

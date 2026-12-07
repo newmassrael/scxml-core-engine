@@ -102,8 +102,9 @@ type restoredDeadlineKind int
 const (
 	// restoredNoDeadline is an invocation that had none.
 	restoredNoDeadline restoredDeadlineKind = iota
-	// restoredDeadlineAt is a deadline that comes due at atMs of the engine's
-	// own clock, worked out from the wall-clock moment the saved state holds.
+	// restoredDeadlineAt is a deadline that comes due at atUs, microseconds of
+	// the engine's own clock, worked out from the wall-clock moment the saved
+	// state holds.
 	restoredDeadlineAt
 	// restoredDeadlinePassed is one that came due while the machine was away.
 	restoredDeadlinePassed
@@ -115,16 +116,16 @@ type restoredHostInvoke struct {
 	// request is what the saved machine started it with, marked Restarted.
 	request  HostInvokeRequest
 	deadline restoredDeadlineKind
-	atMs     int64
+	atUs     int64
 }
 
 // rearmHostInvoke re-arms a host-run invocation a saved state listed: it starts
 // again, from request, at the top of the first macrostep the host drives. A
 // restore calls this once per invocation, in the order the state lists them.
-func (e *Engine[S, E]) rearmHostInvoke(request HostInvokeRequest, kind restoredDeadlineKind, atMs int64) {
+func (e *Engine[S, E]) rearmHostInvoke(request HostInvokeRequest, kind restoredDeadlineKind, atUs int64) {
 	request.Restarted = true
 	e.restoredHostInvokes = append(e.restoredHostInvokes, restoredHostInvoke{
-		request: request, deadline: kind, atMs: atMs,
+		request: request, deadline: kind, atUs: atUs,
 	})
 }
 
@@ -164,7 +165,7 @@ func (e *Engine[S, E]) startRestoredHostInvokes() {
 			}
 			var deadlineAt *int64
 			if host.deadline == restoredDeadlineAt {
-				at := host.atMs
+				at := host.atUs
 				deadlineAt = &at
 			}
 			e.startHostInvoke(handler, host.request, deadlineAt)
@@ -190,7 +191,7 @@ func (e *Engine[S, E]) raiseHostInvokeFailure(invokeID, reason string) {
 // if it has one.
 type runningHostInvoke struct {
 	request HostInvokeRequest
-	dueAtMs *int64
+	dueAtUs *int64
 }
 
 // runningHostInvokes is the host-run invocations that are running, or re-armed
@@ -199,14 +200,14 @@ type runningHostInvoke struct {
 // `(type, id)`, so every backend writes them in the same order.
 func (e *Engine[S, E]) runningHostInvokes() []runningHostInvoke {
 	pending := e.scheduler.Pending()
-	now := e.NowMs()
+	now := e.NowUs()
 	var running []runningHostInvoke
 	for _, started := range e.startedHostInvokes {
 		host := runningHostInvoke{request: started.request}
 		for _, entry := range pending {
 			if deadline := entry.Act.Deadline; deadline != nil && deadline.Token == started.token {
-				due := entry.ReadyAtMs
-				host.dueAtMs = &due
+				due := entry.ReadyAtUs
+				host.dueAtUs = &due
 				break
 			}
 		}
@@ -216,10 +217,10 @@ func (e *Engine[S, E]) runningHostInvokes() []runningHostInvoke {
 		host := runningHostInvoke{request: restored.request}
 		switch restored.deadline {
 		case restoredDeadlineAt:
-			at := restored.atMs
-			host.dueAtMs = &at
+			at := restored.atUs
+			host.dueAtUs = &at
 		case restoredDeadlinePassed:
-			host.dueAtMs = &now
+			host.dueAtUs = &now
 		}
 		running = append(running, host)
 	}
@@ -242,15 +243,20 @@ func (e *Engine[S, E]) hostInvokeIsRunning(processorType, invokeID string, token
 }
 
 // dueOn is the wall-clock moment, in milliseconds since the Unix epoch, a thing
-// that comes due at readyAtMs of the engine's clock comes due at, given that
-// wallNowMs is what time it is on the wall now and nowMs on the engine's clock:
+// that comes due at readyAtUs of the engine's clock comes due at, given that
+// wallNowMs is what time it is on the wall now and nowUs on the engine's clock:
 // none earlier than now, for one already past.
-func dueOn(wallNowMs, nowMs, readyAtMs int64) int64 {
-	left := readyAtMs - nowMs
+//
+// The wall is read to the millisecond, the finest two hosts agree on, so the
+// wait left is rounded up to the next whole one: a restored machine may deliver
+// a send up to a millisecond after the saved one would have, never before it,
+// since a delayed event is delivered no earlier than its delay.
+func dueOn(wallNowMs, nowUs, readyAtUs int64) int64 {
+	left := readyAtUs - nowUs
 	if left < 0 {
 		left = 0
 	}
-	return saturatingAddMs(wallNowMs, left)
+	return saturatingAdd(wallNowMs, usToMsCeil(left))
 }
 
 // NothingInTransit refuses a save of a child whose `#_parent` events still wait in
@@ -409,7 +415,7 @@ func SaveSession[S comparable, E comparable](
 // re-armed by a restore and has yet to start, as a saved state holds it: the
 // request it was started with and the wall-clock moment its deadline comes due.
 func saveHostInvokes[S comparable, E comparable](engine *Engine[S, E], wallNowMs int64) []SavedHostInvoke {
-	now := engine.NowMs()
+	now := engine.NowUs()
 	var hosts []SavedHostInvoke
 	for _, running := range engine.runningHostInvokes() {
 		host := SavedHostInvoke{
@@ -421,8 +427,8 @@ func saveHostInvokes[S comparable, E comparable](engine *Engine[S, E], wallNowMs
 			Content:       running.request.Content,
 			Start:         int64(running.request.Start),
 		}
-		if running.dueAtMs != nil {
-			due := dueOn(wallNowMs, now, *running.dueAtMs)
+		if running.dueAtUs != nil {
+			due := dueOn(wallNowMs, now, *running.dueAtUs)
 			host.Due = &due
 		}
 		hosts = append(hosts, host)
@@ -462,11 +468,11 @@ func savePending[S comparable, E comparable](
 	policy SavedPolicy[S, E],
 	wallNowMs int64,
 ) ([]SavedSend, error) {
-	now := engine.NowMs()
+	now := engine.NowUs()
 	var sends []SavedSend
 	for _, entry := range engine.scheduler.Pending() {
 		act := entry.Act
-		due := dueOn(wallNowMs, now, entry.ReadyAtMs)
+		due := dueOn(wallNowMs, now, entry.ReadyAtUs)
 		var saved SavedAct
 		switch {
 		case act.Deadline != nil:
@@ -930,14 +936,14 @@ func EnterSession[S comparable, E comparable](
 // wallNowMs` after now on the engine's own clock; one already due ends the
 // invocation without a start.
 func rearmHostInvokes[S comparable, E comparable](engine *Engine[S, E], hosts []SavedHostInvoke, wallNowMs int64) {
-	now := engine.NowMs()
+	now := engine.NowUs()
 	for _, host := range hosts {
-		kind, atMs := restoredNoDeadline, int64(0)
+		kind, atUs := restoredNoDeadline, int64(0)
 		if host.Due != nil {
 			if *host.Due <= wallNowMs {
 				kind = restoredDeadlinePassed
 			} else {
-				kind, atMs = restoredDeadlineAt, saturatingAddMs(now, *host.Due-wallNowMs)
+				kind, atUs = restoredDeadlineAt, saturatingAdd(now, msToUs(*host.Due-wallNowMs))
 			}
 		}
 		engine.rearmHostInvoke(HostInvokeRequest{
@@ -949,7 +955,7 @@ func rearmHostInvokes[S comparable, E comparable](engine *Engine[S, E], hosts []
 			Content:       host.Content,
 			// docs/adr/0107, D4: the start it repeats, not a new one.
 			Start: uint64(host.Start),
-		}, kind, atMs)
+		}, kind, atUs)
 	}
 }
 
@@ -965,13 +971,13 @@ func armPending[S comparable, E comparable](
 	wallNowMs int64,
 	sessionID string,
 ) {
-	now := engine.NowMs()
+	now := engine.NowUs()
 	readyAt := func(due int64) int64 {
 		wait := due - wallNowMs
 		if wait < 0 {
 			wait = 0
 		}
-		return saturatingAddMs(now, wait)
+		return saturatingAdd(now, msToUs(wait))
 	}
 	for _, read := range pending {
 		act := read.act

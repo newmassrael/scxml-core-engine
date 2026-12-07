@@ -3,7 +3,10 @@
 
 package sce
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // SceClock is the source of "now" behind every <send delay> an Engine arms and
 // every due judgement its Tick makes.
@@ -21,13 +24,19 @@ import "time"
 // outright, which is what a simulation, a replay, a discrete-event scheduler
 // and a deterministic test all want. Both are runtime types on the shipped
 // surface — a consumer can install either, or write a third.
+//
+// Every reading is microseconds, the unit a delay is read to (ParseDelayToUs),
+// so a deadline is the delay itself added to the reading and a delay below a
+// millisecond is waited to its microsecond. A clock whose own source is
+// coarser answers its readings in microseconds all the same; a deadline
+// between two of its steps is reached at the later one, never before it.
 type SceClock interface {
-	// ElapsedMs reports milliseconds since this clock's origin.
+	// ElapsedUs reports microseconds since this clock's origin.
 	//
 	// Must be non-decreasing: the scheduler compares readings taken at
 	// different moments, and a reading that went backwards would make an entry
 	// that was due stop being due.
-	ElapsedMs() int64
+	ElapsedUs() int64
 }
 
 // MonotonicClock is the default SceClock — Go's monotonic reading of the
@@ -45,9 +54,9 @@ func NewMonotonicClock() *MonotonicClock {
 	return &MonotonicClock{origin: time.Now()}
 }
 
-// ElapsedMs implements SceClock.
-func (c *MonotonicClock) ElapsedMs() int64 {
-	return int64(time.Since(c.origin) / time.Millisecond)
+// ElapsedUs implements SceClock.
+func (c *MonotonicClock) ElapsedUs() int64 {
+	return int64(time.Since(c.origin) / time.Microsecond)
 }
 
 // ManualClock is a SceClock the host moves by hand.
@@ -60,41 +69,62 @@ func (c *MonotonicClock) ElapsedMs() int64 {
 // load on the build machine.
 //
 // Install it before Engine.Initialize, and drive the machine with
-// Engine.AdvanceTimeMs rather than calling Advance directly — the engine's
+// Engine.AdvanceTimeUs rather than calling Advance directly — the engine's
 // entry point moves this clock and then runs whatever that made due, which is
 // the whole of the contract.
 //
 // One instance may be shared by several engines, so a parent and the sessions
 // it invokes read the same absolute time (§scxml-6.4).
 type ManualClock struct {
-	nowMs int64
+	nowUs int64
 }
 
-// NewManualClock returns a ManualClock reading startMs.
+// NewManualClock returns a ManualClock reading startUs microseconds.
 //
-// Panics on a negative origin: ElapsedMs is required to be non-decreasing and
+// Panics on a negative origin: ElapsedUs is required to be non-decreasing and
 // the scheduler's deadlines are computed by addition, so a negative origin is a
 // caller error rather than a coordinate choice.
-func NewManualClock(startMs int64) *ManualClock {
-	if startMs < 0 {
+func NewManualClock(startUs int64) *ManualClock {
+	if startUs < 0 {
 		panic("sce: ManualClock origin must not be negative")
 	}
-	return &ManualClock{nowMs: startMs}
+	return &ManualClock{nowUs: startUs}
 }
 
-// ElapsedMs implements SceClock.
-func (c *ManualClock) ElapsedMs() int64 {
-	return c.nowMs
+// ElapsedUs implements SceClock.
+func (c *ManualClock) ElapsedUs() int64 {
+	return c.nowUs
 }
 
-// Advance moves this clock forward by ms milliseconds.
+// Advance moves this clock forward by us microseconds, and holds it at the
+// latest reading an int64 carries where the sum would pass it.
 //
-// Rejects a negative delta rather than accepting it: SceClock.ElapsedMs is
+// Rejects a negative delta rather than accepting it: SceClock.ElapsedUs is
 // required to be non-decreasing, and a clock that went backwards would un-due
 // an entry the scheduler had already judged ready.
-func (c *ManualClock) Advance(ms int64) {
-	if ms < 0 {
+func (c *ManualClock) Advance(us int64) {
+	if us < 0 {
 		panic("sce: ManualClock.Advance requires a non-negative delta")
 	}
-	c.nowMs += ms
+	c.nowUs = saturatingAdd(c.nowUs, us)
+}
+
+// msToUs is a non-negative count of milliseconds in the microseconds every
+// reading of a SceClock is, held at MaxInt64 where the product would pass it.
+func msToUs(ms int64) int64 {
+	if ms > math.MaxInt64/1000 {
+		return math.MaxInt64
+	}
+	return ms * 1000
+}
+
+// usToMsCeil is a non-negative wait of us microseconds in whole milliseconds,
+// rounded up: a wait a host sleeps or saves by the millisecond is then never
+// shorter than the one it stands for, so nothing it wakes for is early.
+func usToMsCeil(us int64) int64 {
+	ms := us / 1000
+	if us%1000 != 0 {
+		ms++
+	}
+	return ms
 }

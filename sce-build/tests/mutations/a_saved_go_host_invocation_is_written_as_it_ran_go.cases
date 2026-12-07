@@ -44,8 +44,8 @@ PY
 # five seconds after the save) and TestAMachineRestoredAndSavedAgainBeforeItWasDrivenKeepsItsInvocation.
 mutation_case "the deadline of an invocation is not saved" <<'PY'
 edit("backends/go/runtime/engine_saved.go",
-     "if running.dueAtMs != nil {",
-     "if running.dueAtMs != nil && wallNowMs < 0 {")
+     "if running.dueAtUs != nil {",
+     "if running.dueAtUs != nil && wallNowMs < 0 {")
 PY
 
 # Caught by TestAMachineIsSavedWithTheRequestItsInvocationWasStartedWith (the next token

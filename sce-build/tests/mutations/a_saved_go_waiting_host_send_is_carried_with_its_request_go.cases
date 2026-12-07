@@ -61,8 +61,8 @@ PY
 # is the save moment plus 400 ms).
 mutation_case "a waiting send is saved as due a wait counted from the clock's zero" <<'PY'
 edit("backends/go/runtime/engine_saved.go",
-     "due := dueOn(wallNowMs, now, entry.ReadyAtMs)",
-     "due := dueOn(wallNowMs, now*0, entry.ReadyAtMs)")
+     "due := dueOn(wallNowMs, now, entry.ReadyAtUs)",
+     "due := dueOn(wallNowMs, now*0, entry.ReadyAtUs)")
 PY
 
 # Caught by TestARestoredSendIsMadeWhenItsMomentComesWithTheJobItWasArmedWith (no send

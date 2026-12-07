@@ -380,9 +380,9 @@ type TransitionTaker[S comparable, E comparable] interface {
 // the reading beginTurn took, by the call that opened the turn; a nested entry
 // point finds the sample taken. Every other policy samples nothing.
 type TurnOpener interface {
-	// OpenTurn takes the turn's sample. nowMs is the clock reading every
-	// deadline of the turn is judged against and every delay of it is measured
-	// from.
+	// OpenTurn takes the turn's sample. nowMs is the whole milliseconds of the
+	// clock reading every deadline of the turn is judged against and every
+	// delay of it is measured from, which is what `_x.now_ms` holds.
 	OpenTurn(nowMs int64)
 }
 

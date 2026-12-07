@@ -533,7 +533,7 @@ func (e *Engine[S, E]) PerformHostInvoke(request HostInvokeRequest) bool {
 	}
 	var deadlineAt *int64
 	if hasDeadline {
-		at := saturatingAddMs(e.schedNowMs(), deadlineMs)
+		at := saturatingAdd(e.schedNowUs(), msToUs(deadlineMs))
 		deadlineAt = &at
 	}
 	e.startHostInvoke(handler, request, deadlineAt)
@@ -808,14 +808,14 @@ func ParseHostInvokeDeadlineMs(written string) (int64, bool) {
 	return ms, true
 }
 
-// saturatingAddMs is now plus a deadline, held at MaxInt64: a deadline may be
-// as large as MaxInt64 itself, and a wrapped sum would put it in the past and
-// end the invocation at once.
-func saturatingAddMs(nowMs, deadlineMs int64) int64 {
-	if deadlineMs > math.MaxInt64-nowMs {
+// saturatingAdd is a reading plus a wait, both non-negative and in one unit,
+// held at MaxInt64: a deadline may be as large as MaxInt64 itself, and a
+// wrapped sum would put it in the past and end the invocation at once.
+func saturatingAdd(now, wait int64) int64 {
+	if wait > math.MaxInt64-now {
 		return math.MaxInt64
 	}
-	return nowMs + deadlineMs
+	return now + wait
 }
 
 // takeHostInvokeDeadline takes `_sce_deadline_ms` out of request.

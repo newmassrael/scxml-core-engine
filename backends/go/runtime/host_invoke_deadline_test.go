@@ -53,10 +53,13 @@ func TestADeadlineIsReadByTheSharedTable(t *testing.T) {
 // The largest deadline the grammar admits must not wrap into the past, where
 // it would end the invocation the moment it started.
 func TestTheLargestDeadlineDoesNotWrap(t *testing.T) {
-	if got := saturatingAddMs(1000, math.MaxInt64); got != math.MaxInt64 {
+	if got := saturatingAdd(1000, math.MaxInt64); got != math.MaxInt64 {
 		t.Errorf("got %d, want MaxInt64", got)
 	}
-	if got := saturatingAddMs(1000, 50); got != 1050 {
+	if got := saturatingAdd(1000, 50); got != 1050 {
 		t.Errorf("got %d, want 1050", got)
+	}
+	if got := saturatingAdd(1000, msToUs(math.MaxInt64)); got != math.MaxInt64 {
+		t.Errorf("a deadline of the most milliseconds, in microseconds: got %d, want MaxInt64", got)
 	}
 }

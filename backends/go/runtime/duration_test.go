@@ -48,9 +48,10 @@ func TestADelayIsReadAsTheOneCSS2TimeEveryEngineReads(t *testing.T) {
 }
 
 // A delay below a millisecond is held as its microseconds, and the scheduler's
-// clock, which ticks in milliseconds, waits the next whole tick for it and
-// never none (ARCHITECTURE.md, "Durations").
-func TestADelayBelowATickWaitsAWholeTick(t *testing.T) {
+// clock, which reads microseconds, waits exactly that long; a Duration finer
+// than a microsecond waits the next whole one and never none
+// (ARCHITECTURE.md, "Durations").
+func TestADelayIsWaitedToItsMicrosecond(t *testing.T) {
 	us, ok := ParseDelayToUs("0.3ms")
 	if !ok || us != 300 {
 		t.Fatalf("0.3ms read as %d (%v), want 300", us, ok)
@@ -59,15 +60,21 @@ func TestADelayBelowATickWaitsAWholeTick(t *testing.T) {
 		delay time.Duration
 		ticks int64
 	}{
-		{DelayOfUs(300), 1},
-		{DelayOfUs(1500), 2},
-		{DelayOfUs(2000), 2},
+		{DelayOfUs(300), 300},
+		{DelayOfUs(1500), 1500},
+		{DelayOfUs(2000), 2000},
 		{time.Nanosecond, 1},
+		{1001 * time.Nanosecond, 2},
 		{0, 0},
 	}
 	for _, c := range cases {
-		if got := delayTicksMs(c.delay); got != c.ticks {
-			t.Errorf("delayTicksMs(%v) = %d, want %d", c.delay, got, c.ticks)
+		if got := delayTicksUs(c.delay); got != c.ticks {
+			t.Errorf("delayTicksUs(%v) = %d, want %d", c.delay, got, c.ticks)
+		}
+	}
+	for _, c := range []struct{ us, ms int64 }{{0, 0}, {1, 1}, {999, 1}, {1000, 1}, {1001, 2}} {
+		if got := usToMsCeil(c.us); got != c.ms {
+			t.Errorf("usToMsCeil(%d) = %d, want %d", c.us, got, c.ms)
 		}
 	}
 	if got := DelayOfUs(MaxDelayUs); got != time.Duration(1<<63-1) {

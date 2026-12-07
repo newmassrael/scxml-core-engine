@@ -1991,11 +1991,6 @@
           "kind": "references"
         },
         {
-          "file": "backends/go/runtime/engine.go",
-          "symbol": "schedNowMs",
-          "kind": "references"
-        },
-        {
           "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "schedNowMs",
           "kind": "references"
@@ -2210,6 +2205,11 @@
         },
         {
           "file": "sce-ttcn3-validator/src/scxml313.rs",
+          "kind": "references"
+        },
+        {
+          "file": "backends/go/runtime/engine.go",
+          "symbol": "schedNowUs",
           "kind": "references"
         }
       ],
@@ -9321,11 +9321,6 @@
           "kind": "implements"
         },
         {
-          "file": "backends/go/runtime/send.go",
-          "symbol": "delayTicksMs",
-          "kind": "implements"
-        },
-        {
           "file": "backends/python/runtime/sce_runtime/send.py",
           "symbol": "parse_delay_us",
           "kind": "implements"
@@ -9369,6 +9364,16 @@
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "advance_time_us",
           "kind": "implements"
+        },
+        {
+          "file": "backends/go/runtime/send.go",
+          "symbol": "delayTicksUs",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/go/runtime/engine.go",
+          "symbol": "AdvanceTimeUs",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -22966,6 +22971,18 @@
       "target_kind": "section",
       "target_id": "scxml-6.4",
       "reason": "The deadline query's 6.4 contract is documented on the microsecond form; the ms form derives from it"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "Renamed to schedNowUs: the scheduler clock reads microseconds"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "Renamed to delayTicksUs: a delay waits its microseconds"
     }
   ],
   "frames": {},

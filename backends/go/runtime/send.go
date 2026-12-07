@@ -310,17 +310,17 @@ func DelayOfUs(us uint64) time.Duration {
 	return time.Duration(us) * time.Microsecond
 }
 
-// delayTicksMs is the whole milliseconds of the scheduler's clock a delay
-// waits: the delay rounded up to the next tick, never down, since §scxml-6.2
-// delivers a delayed event no earlier than its delay. The clock ticks in
-// milliseconds (SceClock), coarser than the microseconds a delay is read to,
-// so a delay of 0.3ms waits one tick rather than none.
-func delayTicksMs(delay time.Duration) int64 {
+// delayTicksUs is the microseconds of the scheduler's clock a delay waits.
+// The clock reads microseconds (SceClock), the unit a delay is read to, so a
+// delay of 0.3ms waits 300 of them. A Duration finer than that is rounded up
+// to the next microsecond, never down, since §scxml-6.2 delivers a delayed
+// event no earlier than its delay.
+func delayTicksUs(delay time.Duration) int64 {
 	if delay <= 0 {
 		return 0
 	}
-	ticks := delay / time.Millisecond
-	if delay%time.Millisecond != 0 {
+	ticks := delay / time.Microsecond
+	if delay%time.Microsecond != 0 {
 		ticks++
 	}
 	return int64(ticks)

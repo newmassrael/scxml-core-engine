@@ -39,7 +39,7 @@ mutation_oracles backends/go/tests/integration/statechart_static_host_invoke/a_s
 mutation_case "a deadline that passed while the machine was away does not end the invocation" <<'PY'
 edit("backends/go/runtime/engine_saved.go",
      "case host.deadline == restoredDeadlinePassed:",
-     "case host.deadline == restoredDeadlinePassed && host.atMs < 0:")
+     "case host.deadline == restoredDeadlinePassed && host.atUs < 0:")
 PY
 
 # Caught by TestARestoredInvocationIsStartedAgainFromTheRequestItWasSavedWith (the host

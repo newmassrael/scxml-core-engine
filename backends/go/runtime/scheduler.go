@@ -20,7 +20,7 @@ type PullScheduler[E any] struct {
 
 // scheduledEntry is a single scheduled event with its metadata.
 //
-// readyAtMs is milliseconds on the engine's SceClock, not a time.Time: the
+// readyAtUs is microseconds on the engine's SceClock, not a time.Time: the
 // queue must not know which clock the engine reads, or it would be reading one
 // of its own and the host could not own time. Every method below is handed the
 // reading instead of taking one.
@@ -39,7 +39,7 @@ type scheduledEntry[E any] struct {
 	// document writes, or its wildcard. Empty when the member's own name is the
 	// name sent; `_event.name` is the whole name when the wait ends.
 	name      string
-	readyAtMs int64
+	readyAtUs int64
 	// hostSend is the §scxml-6.2.5 host-served send this entry performs
 	// instead of raising event, or nil for an ordinary delayed send.
 	//
@@ -111,21 +111,21 @@ func NewPullScheduler[E any]() *PullScheduler[E] {
 	}
 }
 
-// ScheduleEventAt queues an event to come due at readyAtMs on the engine's
+// ScheduleEventAt queues an event to come due at readyAtUs on the engine's
 // clock (§scxml-6.2).
 //
 // If sendID is empty, an automatic ID is generated. Returns the ID used
 // (caller can use it to cancel). Matches Rust PullScheduler::schedule_event_at:
 // the deadline is resolved by the caller, which is the only party that knows
 // which clock the engine reads.
-func (s *PullScheduler[E]) ScheduleEventAt(event E, readyAtMs int64, sendID, eventData, sender string) string {
-	return s.ScheduleEventNamedAt(event, readyAtMs, sendID, eventData, sender, "")
+func (s *PullScheduler[E]) ScheduleEventAt(event E, readyAtUs int64, sendID, eventData, sender string) string {
+	return s.ScheduleEventNamedAt(event, readyAtUs, sendID, eventData, sender, "")
 }
 
 // ScheduleEventNamedAt is ScheduleEventAt for an event sent under name when that
 // is not the member's own (§scxml-5.10): the name is kept with the entry and is
 // `_event.name` when it comes due.
-func (s *PullScheduler[E]) ScheduleEventNamedAt(event E, readyAtMs int64, sendID, eventData, sender, name string) string {
+func (s *PullScheduler[E]) ScheduleEventNamedAt(event E, readyAtUs int64, sendID, eventData, sender, name string) string {
 	effectiveSendID := sendID
 	if effectiveSendID == "" {
 		s.nextAutoSendID++
@@ -137,26 +137,26 @@ func (s *PullScheduler[E]) ScheduleEventNamedAt(event E, readyAtMs int64, sendID
 		sendID:    effectiveSendID,
 		sender:    sender,
 		name:      name,
-		readyAtMs: readyAtMs,
+		readyAtUs: readyAtUs,
 	})
 	return effectiveSendID
 }
 
 // ScheduleRoutedAt queues a delayed send whose target is not this session's
-// own external queue, to be delivered there at readyAtMs (§scxml-6.2).
+// own external queue, to be delivered there at readyAtUs (§scxml-6.2).
 //
 // The same queue as ScheduleEventAt, so one deadline order, one
-// `<cancel sendid>` path (§scxml-6.3) and one NextReadyAtMs cover it. event is
+// `<cancel sendid>` path (§scxml-6.3) and one NextReadyAtUs cover it. event is
 // this machine's own spelling of the event, used when the route is this
 // session's internal queue.
-func (s *PullScheduler[E]) ScheduleRoutedAt(event E, readyAtMs int64, sendID, eventData, sender string, route ScheduledRoute) string {
-	effectiveSendID := s.ScheduleEventAt(event, readyAtMs, sendID, eventData, sender)
+func (s *PullScheduler[E]) ScheduleRoutedAt(event E, readyAtUs int64, sendID, eventData, sender string, route ScheduledRoute) string {
+	effectiveSendID := s.ScheduleEventAt(event, readyAtUs, sendID, eventData, sender)
 	held := route
 	s.entries[len(s.entries)-1].route = &held
 	return effectiveSendID
 }
 
-// ScheduleHostSendAt queues a host-served `<send>` to be performed at readyAtMs
+// ScheduleHostSendAt queues a host-served `<send>` to be performed at readyAtUs
 // on the engine's clock (§scxml-6.2.4 + §scxml-6.2.5).
 //
 // The delayed twin of the immediate dispatch a generated send site makes. It
@@ -166,7 +166,7 @@ func (s *PullScheduler[E]) ScheduleRoutedAt(event E, readyAtMs int64, sendID, ev
 // between the engine and one processor.
 //
 // If sendID is empty, an automatic ID is generated. Returns the ID used.
-func (s *PullScheduler[E]) ScheduleHostSendAt(request HostSendRequest, readyAtMs int64, sendID string) string {
+func (s *PullScheduler[E]) ScheduleHostSendAt(request HostSendRequest, readyAtUs int64, sendID string) string {
 	effectiveSendID := sendID
 	if effectiveSendID == "" {
 		s.nextAutoSendID++
@@ -175,22 +175,22 @@ func (s *PullScheduler[E]) ScheduleHostSendAt(request HostSendRequest, readyAtMs
 	held := request
 	s.entries = append(s.entries, scheduledEntry[E]{
 		sendID:    effectiveSendID,
-		readyAtMs: readyAtMs,
+		readyAtUs: readyAtUs,
 		hostSend:  &held,
 	})
 	return effectiveSendID
 }
 
 // ScheduleHostInvokeDeadlineAt arms the deadline of one host-run invocation
-// start to come due at readyAtMs.
+// start to come due at readyAtUs.
 //
 // With no send id: a deadline is the engine's, not the document's, so no
 // `<cancel sendid>` the author writes can name it. It leaves the queue when it
 // fires or through DropHostInvokeDeadline.
-func (s *PullScheduler[E]) ScheduleHostInvokeDeadlineAt(deadline HostInvokeDeadline, readyAtMs int64) {
+func (s *PullScheduler[E]) ScheduleHostInvokeDeadlineAt(deadline HostInvokeDeadline, readyAtUs int64) {
 	held := deadline
 	s.entries = append(s.entries, scheduledEntry[E]{
-		readyAtMs: readyAtMs,
+		readyAtUs: readyAtUs,
 		deadline:  &held,
 	})
 }
@@ -230,12 +230,12 @@ func (s *PullScheduler[E]) CancelEvent(sendID string) bool {
 }
 
 // HasReadyEventsAt returns whether any scheduled events are ready to fire
-// (readyAtMs <= nowMs).
+// (readyAtUs <= nowUs).
 //
 // Matches Rust PullScheduler::has_ready_events_at.
-func (s *PullScheduler[E]) HasReadyEventsAt(nowMs int64) bool {
+func (s *PullScheduler[E]) HasReadyEventsAt(nowUs int64) bool {
 	for _, e := range s.entries {
-		if e.readyAtMs <= nowMs {
+		if e.readyAtUs <= nowUs {
 			return true
 		}
 	}
@@ -253,13 +253,13 @@ func (s *PullScheduler[E]) HasReadyEventsAt(nowMs int64) bool {
 // the only kind a handler can arm during the tick that pops it, and a cut reports
 // the event it was still popping (ARCHITECTURE.md "External-Event Budget").
 // Matches Rust PullScheduler::next_ready_at_with_event.
-func (s *PullScheduler[E]) NextReadyAt(nowMs int64) (dueMs int64, event E, hasEvent bool, ok bool) {
+func (s *PullScheduler[E]) NextReadyAt(nowUs int64) (dueUs int64, event E, hasEvent bool, ok bool) {
 	best := -1
 	for i, e := range s.entries {
-		if e.readyAtMs > nowMs {
+		if e.readyAtUs > nowUs {
 			continue
 		}
-		if best < 0 || e.readyAtMs < s.entries[best].readyAtMs {
+		if best < 0 || e.readyAtUs < s.entries[best].readyAtUs {
 			best = i
 		}
 	}
@@ -269,11 +269,11 @@ func (s *PullScheduler[E]) NextReadyAt(nowMs int64) (dueMs int64, event E, hasEv
 	entry := s.entries[best]
 	own := entry.hostSend == nil && entry.deadline == nil &&
 		(entry.route == nil || entry.route.Kind == RouteInternalQueue)
-	return entry.readyAtMs, entry.event, own, true
+	return entry.readyAtUs, entry.event, own, true
 }
 
 // PopReadyEventAt pops the ready event that came due first and its data, judged
-// against nowMs. Returns (event, data, true) if an event is ready, or
+// against nowUs. Returns (event, data, true) if an event is ready, or
 // (zero, "", false) if nothing is.
 //
 // Deadline order, not insertion order: the caller dispatches these one at a
@@ -284,8 +284,8 @@ func (s *PullScheduler[E]) NextReadyAt(nowMs int64) (dueMs int64, event E, hasEv
 // and being lost. Ties keep insertion order.
 //
 // Matches Rust PullScheduler::pop_ready_event_at.
-func (s *PullScheduler[E]) PopReadyEventAt(nowMs int64) (E, string, bool) {
-	act, ok := s.PopReadyActAt(nowMs)
+func (s *PullScheduler[E]) PopReadyEventAt(nowUs int64) (E, string, bool) {
+	act, ok := s.PopReadyActAt(nowUs)
 	return act.Event, act.Data, ok
 }
 
@@ -318,13 +318,13 @@ type ReadyAct[E any] struct {
 // they were due and by nothing else.
 //
 // Matches Rust PullScheduler::pop_ready_act_at.
-func (s *PullScheduler[E]) PopReadyActAt(nowMs int64) (ReadyAct[E], bool) {
+func (s *PullScheduler[E]) PopReadyActAt(nowUs int64) (ReadyAct[E], bool) {
 	best := -1
 	for i, e := range s.entries {
-		if e.readyAtMs > nowMs {
+		if e.readyAtUs > nowUs {
 			continue
 		}
-		if best < 0 || e.readyAtMs < s.entries[best].readyAtMs {
+		if best < 0 || e.readyAtUs < s.entries[best].readyAtUs {
 			best = i
 		}
 	}
@@ -350,22 +350,22 @@ func (s *PullScheduler[E]) HasPendingEvents() bool {
 	return len(s.entries) > 0
 }
 
-// NextReadyAtMs reports when the earliest still-queued entry comes due, in
-// milliseconds on the engine's clock, whether or not it is ready yet. The bool
+// NextReadyAtUs reports when the earliest still-queued entry comes due, in
+// microseconds on the engine's clock, whether or not it is ready yet. The bool
 // is false when nothing is scheduled.
 //
 // The queue has always known this; nothing could ask. A host driving the
 // machine has to decide when to call Tick again, and without this it can only
 // guess an interval — see Engine.TimeUntilNextScheduled for what guessing
 // costs. Matches Rust PullScheduler::next_ready_at.
-func (s *PullScheduler[E]) NextReadyAtMs() (int64, bool) {
+func (s *PullScheduler[E]) NextReadyAtUs() (int64, bool) {
 	if len(s.entries) == 0 {
 		return 0, false
 	}
-	next := s.entries[0].readyAtMs
+	next := s.entries[0].readyAtUs
 	for _, e := range s.entries[1:] {
-		if e.readyAtMs < next {
-			next = e.readyAtMs
+		if e.readyAtUs < next {
+			next = e.readyAtUs
 		}
 	}
 	return next, true
@@ -374,8 +374,8 @@ func (s *PullScheduler[E]) NextReadyAtMs() (int64, bool) {
 // PendingAct is an entry still waiting in the scheduler, with the moment of the
 // engine's clock it comes due: what a save reads (SCE Accepted Subset §2.15).
 type PendingAct[E any] struct {
-	// ReadyAtMs is when it comes due, in milliseconds on the engine's clock.
-	ReadyAtMs int64
+	// ReadyAtUs is when it comes due, in microseconds on the engine's clock.
+	ReadyAtUs int64
 	// Act is what it does when it comes due.
 	Act ReadyAct[E]
 }
@@ -388,7 +388,7 @@ func (s *PullScheduler[E]) Pending() []PendingAct[E] {
 	pending := make([]PendingAct[E], len(s.entries))
 	for at, entry := range s.entries {
 		pending[at] = PendingAct[E]{
-			ReadyAtMs: entry.readyAtMs,
+			ReadyAtUs: entry.readyAtUs,
 			Act: ReadyAct[E]{
 				Event:    entry.event,
 				Data:     entry.eventData,
@@ -401,6 +401,6 @@ func (s *PullScheduler[E]) Pending() []PendingAct[E] {
 			},
 		}
 	}
-	sort.SliceStable(pending, func(i, j int) bool { return pending[i].ReadyAtMs < pending[j].ReadyAtMs })
+	sort.SliceStable(pending, func(i, j int) bool { return pending[i].ReadyAtUs < pending[j].ReadyAtUs })
 	return pending
 }

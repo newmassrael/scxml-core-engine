@@ -182,15 +182,16 @@ func TestEngineSaysWhenItIsNextDue(t *testing.T) {
 // reading, so the cases below are a verdict about the engine rather than about
 // the machine the suite runs on.
 type steppingClock struct {
-	nowMs    int64
+	nowUs    int64
 	stepMs   int64
 	readings int
 }
 
-func (c *steppingClock) ElapsedMs() int64 {
+// ElapsedUs steps stepMs milliseconds, in the microseconds a reading is.
+func (c *steppingClock) ElapsedUs() int64 {
 	c.readings++
-	c.nowMs += c.stepMs
-	return c.nowMs
+	c.nowUs += c.stepMs * 1000
+	return c.nowUs
 }
 
 func startedOn(clock sce.SceClock) *sce.Engine[LateTickHonoursCancelState, LateTickHonoursCancelEvent] {
@@ -408,9 +409,9 @@ func TestNowMsAnswersOnEveryKindOfClock(t *testing.T) {
 		t.Fatalf("the wall clock went backwards between two readings: %d then %d", a, b)
 	}
 
-	manual := startedOn(sce.NewManualClock(7))
-	if manual.NowMs() != 7 {
+	manual := startedOn(sce.NewManualClock(7300))
+	if manual.NowUs() != 7300 || manual.NowMs() != 7 {
 		t.Fatalf("a manual clock reads exactly what the host set, and Initialize() "+
-			"must not have moved it; it reads %d", manual.NowMs())
+			"must not have moved it; it reads %d us, %d ms", manual.NowUs(), manual.NowMs())
 	}
 }

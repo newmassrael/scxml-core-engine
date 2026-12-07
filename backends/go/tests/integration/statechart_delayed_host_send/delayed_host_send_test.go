@@ -65,7 +65,7 @@ func newHarness(withHandler bool) *harness {
 	engine.SetClock(h.clock)
 	if withHandler {
 		engine.RegisterEventProcessor(declaredType, func(sce.HostSendRequest) []sce.HostSendResponse {
-			h.calls = append(h.calls, h.clock.ElapsedMs())
+			h.calls = append(h.calls, h.clock.ElapsedUs()/1000)
 			return []sce.HostSendResponse{{EventName: "turn.done"}}
 		})
 	}
