@@ -505,6 +505,49 @@ to, an implementation of `seams.json` and a change of its body it must refuse) i
 reason; `sce-codegen formal isolation <base>..<head>` refuses another (ADR 0115 D11), in the gate `formal-isolation`,
 which a push's plan and the lane `formal-isolation.yml` hand the ranges they judge.
 
+The obligations the generator derives of a set of documents are listed by `sce-codegen formal obligations <document>...`
+(docs/adr/0169, D5, and its amendment of 2026-12-07), at the limits `sce-codegen model` takes (`--outside`,
+`--features`, `--queue-slots`, `--delayed-slots`). Of a statechart it lists each candidate invariant of its flat
+module that `model --houdini` writes, in the initial states and in each action of its `Next`: an obligation by its
+name, `inductive:<document>:/scxml:<candidate>:<case>`, stable while the document keeps the candidate, its statement,
+its dischargers (Apalache's one-step check, then TLC's exploration within the bounds), the digests of what it reads,
+and its key, the digest of everything its discharge is a function of, the pinned tools' among them, by which the
+discharge cache finds its record. A document of another kind is listed with its source hash, and the kinds of
+obligation the generator does not derive yet are listed apart, each with the step that derives it. A person reads one
+line per obligation; under `--error-format=json` the manifest is one line of JSON on stdout
+(`schemas/sce-obligations.v1.schema.json`), a build output that is never committed. No tool is run. A statechart
+with no model is `formal/no-translation` (exit 7).
+
+A repository downstream of this one is held to what it may hold by `sce-codegen formal allowlist --manifest
+<allowlist.json>` (docs/adr/0169, D13 and D14, and its amendment of 2026-12-07), run at the revision of SCE it pins,
+at its own gate. The manifest (`schemas/sce-formal-allowlist.v1.schema.json`) names the repository's seams manifest
+and its exemptions, each a pattern of files and its reason:
+
+```json
+{
+  "v": 1,
+  "seams": "formal/seams.json",
+  "exemptions": [
+    {"files": "bodies/src/lib.rs", "reason": "declares the crate's modules, and nothing else"}
+  ]
+}
+```
+
+Every file Git tracks in the work tree that holds the manifest, and that is code (by its extension, a build
+description's name, or a first line `#!`), must be one of three. **Generated**: a file of a committed tree of the
+repository's `tools/codegen/trees`, whose bytes are what the generator running writes (ADR 0097's materialize and
+compare). **A seam's body**: the file of a Rust implementation the seams manifest declares, which may use the
+generated units and `core::mem`, declare constants and the types it implements, and implement the seam's operations
+and abstraction traits with no function they do not declare; every path it names starts at a name it binds, `Self`, a
+primitive or the generated module, and it holds no `static` (a hidden channel, D13), no `unsafe` and no macro but a
+panic, an assertion and `matches!`. A C11 body is refused whole, a lane the checker does not read. **Exempted**: a
+file matched by an exemption, `*` within a component and `**` across components. Anything else is refused as
+`formal/allowlist` (exit 1), each file by its path and why, as is an exemption with no reason or that waives no file,
+and, with `--base <rev>`, an exemption the manifest at that revision does not have: the list only shrinks. A
+manifest that is not one, or a base that is no commit, is `formal/declaration` (exit 1); a generator or an action
+cache it cannot use is `formal/tool-unavailable` (exit 15). A repository whose generated code a script of its own
+writes declares those files as a tree, or exempts them with its reason.
+
 After a change that moves a count on purpose, `--record` writes the counts TLC found, and the depth of the search of
 each run a symbolic run names, and the diff is read.
 
