@@ -269,6 +269,33 @@ if (( ${#RANGES[@]} )); then
         printf 'gate: --changed-from and --changed-in name the change set twice; pass one\n' >&2
         exit 2
     fi
+    # Where this checkout reads objects from, for a commit it could not find:
+    # git's own words, the objects directory, and each alternate it borrows
+    # through, recursively, with whether that directory is there.
+    gate_report_objects() {
+        local said="$1" objects alternates line seen=""
+        [[ -n "$said" ]] && printf 'gate:   git: %s\n' "$said" >&2
+        objects="$(git rev-parse --path-format=absolute --git-path objects 2>&1)"
+        printf 'gate:   objects: %s\n' "$objects" >&2
+        alternates=("$objects")
+        while ((${#alternates[@]})); do
+            local dir="${alternates[0]}"
+            alternates=("${alternates[@]:1}")
+            [[ " $seen " == *" $dir "* ]] && continue
+            seen+=" $dir"
+            [[ -f "$dir/info/alternates" ]] || continue
+            while IFS= read -r line; do
+                [[ -z "$line" || "$line" == \#* ]] && continue
+                [[ "$line" == /* ]] || line="$dir/$line"
+                if [[ -d "$line" ]]; then
+                    printf 'gate:   alternate of %s: %s\n' "$dir" "$line" >&2
+                else
+                    printf 'gate:   alternate of %s: %s (no such directory here)\n' "$dir" "$line" >&2
+                fi
+                alternates+=("$line")
+            done <"$dir/info/alternates"
+        done
+    }
     CHANGED_FILE="$(mktemp)"
     GATE_TEMPORARY+=("$CHANGED_FILE")
     for range in "${RANGES[@]}"; do
@@ -279,10 +306,14 @@ if (( ${#RANGES[@]} )); then
             exit 2
         fi
         for end in "$base" "$tip"; do
-            if ! git cat-file -e "${end}^{commit}" 2>/dev/null; then
+            if ! missing="$(git cat-file -e "${end}^{commit}" 2>&1)"; then
                 # The history did not arrive: could not run, never a verdict
                 # about the tree (a bx copy made without `commit` has none).
+                # What git said, and where it looked, are printed with it: a
+                # copy borrows its objects through a chain of alternates, and
+                # which link of the chain is wrong is only visible from here.
                 printf 'gate: %s %s: %s is no commit this checkout has\n' "$RANGE_FLAG" "$range" "$end" >&2
+                gate_report_objects "$missing"
                 exit 3
             fi
         done
