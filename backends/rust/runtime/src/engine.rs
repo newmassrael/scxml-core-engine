@@ -5352,7 +5352,7 @@ impl<P: StatePolicy> EngineState<P> {
     /// delivers or ticks in a child is measured from the parent's instant.
     ///
     /// A child is given its parent's [`SceClock`] when it is started, and for
-    /// [`SceClock::Hal`] and [`SceClock::Source`] that is the parent's time for
+    /// [`SceClock::Hal`] and [`SceClock::SourceUs`] that is the parent's time for
     /// good — both read the same source. [`SceClock::Manual`] is a value: the
     /// child got the reading of the moment it started, and the host advances
     /// the engine it holds, never the ones that engine invoked. So a child's
@@ -5380,7 +5380,7 @@ impl<P: StatePolicy> EngineState<P> {
     /// Inside a turn this is the turn's latched instant, which is what the
     /// engine itself is judging against; between turns it is a live reading.
     /// A clock that went backwards between two readings would un-due an entry
-    /// the scheduler had already judged ready, so an [`SceClock::Source`] must
+    /// the scheduler had already judged ready, so an [`SceClock::SourceUs`] must
     /// be non-decreasing.
     pub fn now_us(&self) -> u64 {
         self.sched_now()

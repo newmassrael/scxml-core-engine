@@ -32,7 +32,7 @@
 /// A `<send delay>` is held to its microsecond (ARCHITECTURE.md "Durations"),
 /// and its deadline is the turn's reading plus that many microseconds, so
 /// every reading of this clock is a count of microseconds since its origin:
-/// [`SceClock::Manual`]'s value and what a [`SceClock::Source`] returns
+/// [`SceClock::Manual`]'s value and what a [`SceClock::SourceUs`] returns
 /// included. A host that keeps its own time in milliseconds hands the engine
 /// a thousand times its reading. A clock coarser than a microsecond answers in
 /// steps of its resolution, and a deadline between two steps is reached at the
@@ -48,10 +48,10 @@
 /// have would not be a default but a trap that fires at the first `initialize`,
 /// so there time is the host's from the first call: it moves the engine with
 /// [`Engine::advance_time_us`](crate::Engine::advance_time_us), or installs its
-/// own reading with [`SceClock::Source`] through
+/// own reading with [`SceClock::SourceUs`] through
 /// [`EngineState::set_clock`](crate::EngineState::set_clock) before `initialize`.
 ///
-/// Deliberately not `PartialEq`: two [`SceClock::Source`]s are the same clock
+/// Deliberately not `PartialEq`: two [`SceClock::SourceUs`]s are the same clock
 /// when they read the same time source, and comparing the function pointers
 /// answers a different question — Rust does not guarantee that two pointers to
 /// one function are equal, nor that two pointers to different functions are
@@ -99,7 +99,13 @@ pub enum SceClock {
     /// A plain `fn` pointer rather than a closure so the variant stays `Copy`
     /// and allocation-free; a host needing captured state puts it behind the
     /// function itself.
-    Source(fn() -> u64),
+    ///
+    /// Named by its unit, as every other reading of the engine's clock is
+    /// (`now_us`, `advance_time_us`): the type of a reading function does not
+    /// say what it counts, so a host whose function counts milliseconds meets
+    /// the name where it installs it, and not a delay that waits a thousand
+    /// times too long.
+    SourceUs(fn() -> u64),
 }
 
 impl SceClock {
@@ -116,7 +122,7 @@ impl SceClock {
         match self {
             SceClock::Hal => hal_now(),
             SceClock::Manual(now) => now,
-            SceClock::Source(read) => read(),
+            SceClock::SourceUs(read) => read(),
         }
     }
 

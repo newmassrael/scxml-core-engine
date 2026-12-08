@@ -85,7 +85,7 @@ public:
      *
      * The wall-clock path whole — a deadline armed as `now() + delay`, what is due
      * judged against `now()`, the timer thread's wait — with time a host owns, as
-     * a generated engine is handed `SceClock::Source`: a test moves time by the
+     * a generated engine is handed `SceClock::SourceUs`: a test moves time by the
      * amount it names and the verdict depends on nothing the machine it runs on
      * does. `source` must not go backwards, and its owner calls `clockAdvanced()`
      * each time it moves it on, which is what wakes the timer thread to release

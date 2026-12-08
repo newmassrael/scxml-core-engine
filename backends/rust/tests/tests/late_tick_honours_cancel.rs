@@ -233,7 +233,7 @@ fn started_on(clock: SceClock) -> Engine<LateTickHonoursCancelPolicy> {
 fn a_host_descheduled_between_two_sends_keeps_their_order() {
     for stall_ms in [1_u64, 50, 99, 100, 101, 150, 1000] {
         install_stepping(stall_ms);
-        let mut engine = started_on(SceClock::Source(stepping_now));
+        let mut engine = started_on(SceClock::SourceUs(stepping_now));
 
         assert_ne!(
             engine.terminal_state(),
@@ -275,7 +275,7 @@ fn a_host_descheduled_between_two_sends_keeps_their_order() {
 #[test]
 fn a_tick_reads_the_clock_once_however_much_it_does() {
     install_stepping(150);
-    let mut engine = started_on(SceClock::Source(stepping_now));
+    let mut engine = started_on(SceClock::SourceUs(stepping_now));
     let after_initialize = stepping_readings();
     assert_eq!(
         after_initialize, 1,

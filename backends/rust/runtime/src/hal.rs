@@ -200,7 +200,7 @@ impl Hal for StdHal {
             "StdHal has no clock to read on wasm32-unknown-unknown: the target provides none. \
              Give the engine host-owned time instead, before initialize(): \
              Engine::set_clock(SceClock::Manual(us)) and Engine::advance_time_us, or \
-             SceClock::Source(read) with the host's own reading in microseconds (in a \
+             SceClock::SourceUs(read) with the host's own reading in microseconds (in a \
              browser, performance.now() * 1000)."
         )
     }
