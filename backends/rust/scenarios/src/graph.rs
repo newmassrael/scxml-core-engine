@@ -7,9 +7,10 @@
 //! routers it knows and `links` the map of the links between them; the graph
 //! `net` reads each link as one arc, `mesh` reads it both ways, and `family`
 //! reads the map of parent pointers `parents`, one table that is vertices and
-//! arcs at once.
+//! arcs at once. Beside it, `router_nearest` holds a view over the costs a
+//! search of `net` writes (docs/adr/0151, D9).
 //!
-//! The machine is a fixture of the Rust lane alone, the lane that lowers a
+//! Each machine is a fixture of the Rust lane alone, the lane that lowers a
 //! graph: it is generated into the Rust tree by a generation of its own and
 //! replayed by no engine-neutral scenario, which every backend would have to
 //! replay. So what it is held to is written here, each check a function that
@@ -31,6 +32,7 @@ use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState, StateRefusal};
 use sce_rust_runtime::{Engine, SceClock, StatePolicy};
 use serde_json::{json, Value};
 
+use crate::integration::static_datamodel::router_nearest_sm::RouterNearestPolicy as Nearest;
 use crate::integration::static_datamodel::router_table_sm::RouterTablePolicy as Policy;
 
 /// The session id each machine is built under: `wasm32-unknown-unknown` has no
@@ -52,12 +54,18 @@ fn started() -> Box<Engine<Policy>> {
     engine
 }
 
+/// The policy of the machine that holds a view, written into `slot`.
+fn built_nearest(slot: &mut MaybeUninit<Nearest>) -> Result<&mut Nearest, StateRefusal> {
+    Ok(Nearest::new_with_session_id_in_place(slot, SESSION_ID)
+        .expect("the session id is an Nmtoken"))
+}
+
 /// Hand the machine the event `event` with the data `data`, the empty text
 /// for an event that carries none, and run it to quiescence. A name no event
 /// of the machine matches fails the check: the engine drops one silently.
-fn send(engine: &mut Engine<Policy>, event: &str, data: &str) {
+fn send<P: StatePolicy>(engine: &mut Engine<P>, event: &str, data: &str) {
     assert!(
-        Policy::resolve_event_by_name(event).is_some(),
+        P::resolve_event_by_name(event).is_some(),
         "the machine's events do not match `{event}`"
     );
     engine.raise_external_by_name(event, data);
@@ -65,12 +73,12 @@ fn send(engine: &mut Engine<Policy>, event: &str, data: &str) {
 }
 
 /// The router `id` joins.
-fn join(engine: &mut Engine<Policy>, id: u32) {
+fn join<P: StatePolicy>(engine: &mut Engine<P>, id: u32) {
     send(engine, "router.joined", &json!({ "id": id }).to_string());
 }
 
 /// The link `key` comes up, from the router `a` to the router `b` at `weight`.
-fn link_up(engine: &mut Engine<Policy>, key: u32, a: u32, b: u32, weight: u32) {
+fn link_up<P: StatePolicy>(engine: &mut Engine<P>, key: u32, a: u32, b: u32, weight: u32) {
     send(
         engine,
         "link.up",
@@ -79,7 +87,7 @@ fn link_up(engine: &mut Engine<Policy>, key: u32, a: u32, b: u32, weight: u32) {
 }
 
 /// The link `key` goes down.
-fn link_down(engine: &mut Engine<Policy>, key: u32) {
+fn link_down<P: StatePolicy>(engine: &mut Engine<P>, key: u32) {
     send(engine, "link.down", &json!({ "key": key }).to_string());
 }
 
@@ -93,18 +101,17 @@ fn adopt(engine: &mut Engine<Policy>, child: u32, parent: u32) {
 }
 
 /// The event `event`, which carries no data.
-fn ask(engine: &mut Engine<Policy>, event: &str) {
+fn ask<P: StatePolicy>(engine: &mut Engine<P>, event: &str) {
     send(engine, event, "");
 }
 
 /// The machine's whole state, at the wall clock's origin.
-fn save(engine: &Engine<Policy>) -> SavedState {
-    <Policy as PersistentPolicy>::save_at(engine, 0)
-        .unwrap_or_else(|refusal| panic!("the machine saves: {refusal}"))
+fn save<P: PersistentPolicy>(engine: &Engine<P>) -> SavedState {
+    P::save_at(engine, 0).unwrap_or_else(|refusal| panic!("the machine saves: {refusal}"))
 }
 
 /// The machine's variables, each as its saved state writes it.
-fn held(engine: &Engine<Policy>) -> Value {
+fn held<P: PersistentPolicy>(engine: &Engine<P>) -> Value {
     let mut saved: Value =
         serde_json::from_str(&save(engine).to_json()).expect("a saved state is JSON");
     saved["variables"].take()
@@ -135,6 +142,52 @@ fn at(map: &Value, key: u64) -> &Value {
         .find(|entry| entry[0].as_u64() == Some(key))
         .map(|entry| &entry[1])
         .unwrap_or_else(|| panic!("the map holds no entry at {key}: {map}"))
+}
+
+/// The number `value` is saved as.
+fn number(value: &Value) -> u64 {
+    value
+        .as_u64()
+        .unwrap_or_else(|| panic!("{value} is saved as a number"))
+}
+
+/// The 64-bit integer `value` is saved as the text of the digits of.
+fn digits(value: &Value) -> u64 {
+    value
+        .as_str()
+        .and_then(|spelled| spelled.parse().ok())
+        .unwrap_or_else(|| panic!("{value} is saved as the text of a 64-bit integer's digits"))
+}
+
+/// A view of the costs: its first rows, each a router and its cost, in the
+/// view's order, and the count of every row.
+type Costs = (Vec<(u64, u64)>, u64);
+
+/// The value the view `nearest` holds in `now`.
+fn nearest(now: &Value) -> Costs {
+    let rows = now["nearest"]["rows"]
+        .as_array()
+        .expect("the rows of a view are saved as an array")
+        .iter()
+        .map(|row| (number(&row["router"]), digits(&row["cost"])))
+        .collect();
+    (rows, number(&now["nearest"]["total"]))
+}
+
+/// The view computed again from the result `cost` as `now` holds it: every
+/// entry by its cost and then by its router, the first three of them, and the
+/// count of them all.
+fn recomputed(now: &Value) -> Costs {
+    let mut rows: Vec<(u64, u64)> = now["cost"]
+        .as_array()
+        .expect("a map is saved as an array")
+        .iter()
+        .map(|entry| (number(&entry[0]), digits(&entry[1])))
+        .collect();
+    let total = rows.len() as u64;
+    rows.sort_unstable_by_key(|&(router, cost)| (cost, router));
+    rows.truncate(3);
+    (rows, total)
 }
 
 /// What `topology.changed` wrote: each router's cost from the origin, its
@@ -563,6 +616,84 @@ pub fn a_restored_machine_answers_as_it_did_before_it_was_saved() {
     );
 }
 
+/// A view over a result a statement writes is the view of that result once
+/// the statement has written it: the statement gives the view's circuit the
+/// change of no entry, so the view is built again from every entry, and the
+/// read after the statement in its block reads the view as built.
+pub fn a_view_over_a_graph_result_equals_its_recomputation_after_the_statement() {
+    let mut engine = Engine::new_boxed_with(built_nearest)
+        .unwrap_or_else(|refusal| panic!("the machine is built: {refusal}"));
+    assert!(engine.initialize().is_ok(), "the machine starts");
+    assert_eq!(
+        nearest(&held(&engine)),
+        (Vec::new(), 0),
+        "a machine whose result starts empty holds a view of no row"
+    );
+
+    for id in 1..=5 {
+        join(&mut engine, id);
+    }
+    link_up(&mut engine, 10, 1, 2, 4);
+    link_up(&mut engine, 11, 1, 3, 1);
+    link_up(&mut engine, 12, 3, 4, 1);
+    link_up(&mut engine, 13, 4, 5, 2);
+    link_up(&mut engine, 14, 4, 2, 1);
+    assert_eq!(
+        nearest(&held(&engine)),
+        (Vec::new(), 0),
+        "a put of a router or of a link writes no table of the view"
+    );
+
+    ask(&mut engine, "topology.changed");
+    let now = held(&engine);
+    assert_eq!(
+        now["cost"],
+        json!([[1, "0"], [2, "3"], [3, "1"], [4, "2"], [5, "4"]]),
+        "each router's cost from the origin"
+    );
+    assert_eq!(
+        nearest(&now),
+        (vec![(1, 0), (3, 1), (4, 2)], 5),
+        "the three routers of the least cost, and the count of every router that has one"
+    );
+    assert_eq!(nearest(&now), recomputed(&now));
+    assert_eq!(
+        now["seen"],
+        json!(5),
+        "the read after the statement in its block reads the view of what it wrote"
+    );
+
+    // The only link into the router 4 goes down: the result is written whole
+    // again, without the routers past it, and the view loses their rows.
+    link_down(&mut engine, 12);
+    ask(&mut engine, "topology.changed");
+    let now = held(&engine);
+    assert_eq!(now["cost"], json!([[1, "0"], [2, "4"], [3, "1"]]));
+    assert_eq!(
+        nearest(&now),
+        (vec![(1, 0), (3, 1), (2, 4)], 3),
+        "a router the result no longer holds is a row of the view no longer"
+    );
+    assert_eq!(nearest(&now), recomputed(&now));
+    assert_eq!(now["seen"], json!(3));
+
+    // A link from the origin to the router 4 at the cost of the router 3.
+    link_up(&mut engine, 15, 1, 4, 1);
+    ask(&mut engine, "topology.changed");
+    let now = held(&engine);
+    assert_eq!(
+        now["cost"],
+        json!([[1, "0"], [2, "2"], [3, "1"], [4, "1"], [5, "3"]])
+    );
+    assert_eq!(
+        nearest(&now),
+        (vec![(1, 0), (3, 1), (4, 1)], 5),
+        "two routers at one cost are told apart by their keys"
+    );
+    assert_eq!(nearest(&now), recomputed(&now));
+    assert_eq!(now["seen"], json!(5));
+}
+
 /// The checks, each by its name, in the order docs/adr/0165 lists them.
 const CHECKS: &[(&str, fn())] = &[
     (
@@ -596,6 +727,10 @@ const CHECKS: &[(&str, fn())] = &[
     (
         "a_restored_machine_answers_as_it_did_before_it_was_saved",
         a_restored_machine_answers_as_it_did_before_it_was_saved as fn(),
+    ),
+    (
+        "a_view_over_a_graph_result_equals_its_recomputation_after_the_statement",
+        a_view_over_a_graph_result_equals_its_recomputation_after_the_statement as fn(),
     ),
 ];
 

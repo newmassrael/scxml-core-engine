@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- docs/adr/0151, D2: the three routers of the least cost, two at one cost told
+     apart by their keys, cut at three with the count of every router that has
+     a cost: the view router_nearest holds over the result a search of its
+     graph writes (docs/adr/0165, D3). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="least_costs">
+  <sce:import kind="event-schema" src="router_cost.scxml" as="RouterCost"/>
+  <sce:table name="costs" type="map&lt;uint32, uint64&gt;[routers_max=8]" public="true"/>
+  <sce:query>
+    <sce:from table="costs" as="c"/>
+    <sce:select>
+      <sce:field name="router" expr="c.key"/>
+      <sce:field name="cost" expr="c.row"/>
+    </sce:select>
+    <sce:order by="cost asc"/>
+  </sce:query>
+  <sce:result type="record:RouterCost" key="router" bound="top=3"/>
+</scxml>

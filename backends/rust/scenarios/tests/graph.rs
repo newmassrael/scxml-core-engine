@@ -25,6 +25,10 @@
 //   each root, each result written whole.
 // - `a_restored_machine_answers_as_it_did_before_it_was_saved`: the working
 //   storage of a machine's graphs is no part of its state.
+// - `a_view_over_a_graph_result_equals_its_recomputation_after_the_statement`:
+//   `router_nearest` of the same directory holds a view over the costs a
+//   search writes (docs/adr/0151, D9), built again once the statement has
+//   written them.
 
 use sce_rust_scenarios::graph;
 
@@ -55,6 +59,7 @@ checks! {
     a_graph_statement_reads_the_puts_before_it_in_its_macrostep,
     a_tree_per_root_is_written_in_a_foreach_over_the_roots,
     a_restored_machine_answers_as_it_did_before_it_was_saved,
+    a_view_over_a_graph_result_equals_its_recomputation_after_the_statement,
 }
 
 /// A name that is no check of the table fails the run: a host that asked for

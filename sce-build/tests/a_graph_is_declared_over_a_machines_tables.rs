@@ -1405,6 +1405,37 @@ fn a_foreach_over_a_map_a_statement_in_its_body_writes_copies_the_map() {
     );
 }
 
+/// docs/adr/0165, D3, and docs/adr/0151, D9: a statement over a graph writes
+/// its result whole and gives the circuit of a view over that result the
+/// change of no entry, so the block it lowers to is followed by the statement
+/// that builds the view again, before the statement after it reads the view.
+/// Red if a statement over a graph is no writer of its results where the
+/// views a machine holds are kept.
+#[test]
+fn a_view_over_a_result_is_built_again_after_the_statement_that_writes_it() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/graph_machine/router_nearest.scxml");
+    let (ok, printed, code) = rust_of(&path);
+    assert!(
+        ok,
+        "Rust generates the machine that holds the view:\n{printed}"
+    );
+    assert!(
+        code.contains("let _ = self.sce_view_nearest.costs(key, None, Some(value));"),
+        "the view is built from every entry of the result:\n{code}"
+    );
+    let block = lowered(&code, "shortest-paths", "net");
+    let after = code
+        .split_once(block)
+        .expect("the block is a part of the code")
+        .1;
+    assert_eq!(
+        after.lines().map(str::trim).find(|line| !line.is_empty()),
+        Some("self.sce_rebuild_view_nearest();"),
+        "the view is built again right after the statement:\n{code}"
+    );
+}
+
 /// The committed machine of the router's table is generated for Rust whole:
 /// graphs over records, a root read from an event's payload, a tree per root
 /// in a `<foreach>`, an order's outcome and a map of parents pruned as one

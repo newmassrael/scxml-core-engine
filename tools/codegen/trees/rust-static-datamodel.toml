@@ -157,6 +157,22 @@ arguments = [
 place = "backends/rust/tests/src/integration/static_datamodel"
 keep = ["*.rs"]
 
+# docs/adr/0165, D3, and docs/adr/0151, D9: a machine that holds a view over
+# a result a statement over a graph writes, the view built again from every
+# entry of the result once the statement has written it. A generation of its
+# own for the reason the machine above has one, and apart from that machine's
+# so that the two lanes it joins, a graph's and a view's, are one document's;
+# the units of the records the two machines share are written by both with
+# the same bytes. backends/rust/scenarios/src/graph.rs holds what it answers.
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/graph_machine/router_nearest.scxml",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/static_datamodel"
+keep = ["*.rs"]
+
 # docs/adr/0188, D5 and D8: the machines that normalise a text by the pinned
 # Unicode data, a lane only Rust serves (every other lane refuses the five
 # operations by name), so their own directory, apart from the static_datamodel

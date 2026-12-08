@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0165, D3; docs/adr/0151, D9): a machine that
+  holds a view over a result a statement over a graph writes. `cost` is each
+  router's cost from the origin, written whole by the `<sce:shortest-paths>` of
+  the graph `net`, and `nearest` is the value of the view least_costs over it:
+  the three routers of the least cost and the count of every router that has
+  one. The statement gives the view's circuit the change of no entry, so the
+  view is built again from every entry of the result once the statement has
+  written it, before the statement after it reads the view.
+
+  A machine of the Rust lane alone, the lane that lowers a graph and prints a
+  view's circuit: it is generated into the Rust tree by a generation of its own
+  (tools/codegen/trees/rust-static-datamodel.toml), and no scenario replays it.
+  backends/rust/scenarios/tests/graph.rs drives it.
+
+  `router.joined` puts a router and `link.up` a link, `link.down` takes a link
+  out, none of which writes a table of the view. `topology.changed` writes the
+  costs from the origin and then copies `nearest.total` into `seen`, read in
+  the same block, after the statement.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="routing" datamodel="sce-static" name="router_nearest">
+  <sce:import kind="event-schema" src="router_link.scxml" as="Link"/>
+  <sce:import kind="event-schema" src="router_link_up.scxml" as="LinkUp"/>
+  <sce:import kind="event-schema" src="router_link_down.scxml" as="LinkDown"/>
+  <sce:import kind="event-schema" src="router_joined.scxml" as="Joined"/>
+  <sce:import kind="event-schema" src="router_cost.scxml" as="RouterCost"/>
+  <sce:import kind="view" src="least_costs.scxml" as="LeastCosts"/>
+  <datamodel>
+    <data id="origin" sce:type="uint32" expr="1"/>
+    <data id="routers" sce:type="set&lt;uint32&gt;[routers_max=8]"/>
+    <data id="links" sce:type="map&lt;uint32, record:Link&gt;[links_max=16]"/>
+    <data id="link" sce:type="record:Link">
+      <sce:set name="a" expr="0"/>
+      <sce:set name="b" expr="0"/>
+      <sce:set name="weight" expr="0"/>
+    </data>
+    <data id="cost" sce:type="map&lt;uint32, uint64&gt;[routers_max=8]"/>
+    <data id="nearest" sce:view="LeastCosts">
+      <sce:bind table="costs" expr="cost"/>
+    </data>
+    <data id="seen" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <sce:graph id="net" nodes="routers" edges="links" tail="row.a" head="row.b"
+             weight="row.weight"/>
+  <state id="routing">
+    <transition event="router.joined" type="internal">
+      <sce:put target="routers" key="_event.data.id"/>
+    </transition>
+    <transition event="link.up" type="internal">
+      <assign location="link.a" expr="_event.data.a"/>
+      <assign location="link.b" expr="_event.data.b"/>
+      <assign location="link.weight" expr="_event.data.weight"/>
+      <sce:put target="links" key="_event.data.key" expr="link"/>
+    </transition>
+    <transition event="link.down" type="internal">
+      <sce:remove target="links" key="_event.data.key"/>
+    </transition>
+    <transition event="topology.changed" type="internal">
+      <sce:shortest-paths graph="net" roots="origin" distance="cost"/>
+      <assign location="seen" expr="nearest.total"/>
+    </transition>
+  </state>
+</scxml>
