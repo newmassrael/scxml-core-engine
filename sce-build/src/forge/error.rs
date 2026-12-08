@@ -1204,6 +1204,41 @@ pub enum ValidationError {
         spellings: Vec<(&'static str, String)>,
     },
 
+    /// docs/adr/0213, D9: a name that snake_case, camelCase or PascalCase
+    /// spells as an earlier name of its kind (`count_max` beside `countMax`,
+    /// two variables of one machine), or as no name at all (`__`).
+    ///
+    /// Unlike [`ValidationError::CollidingCodeIdentifier`] it names no backend
+    /// and is read off none: the three folds are the document language's, so
+    /// the refusal is the same for `check --lint` and for every `--language`,
+    /// and stays the same when a backend changes how it spells a name. Raised
+    /// by [`crate::name_folds::reject_folded`], whose `KINDS` are the names
+    /// held.
+    ///
+    /// Wire code: `validation/folded-code-identifier`.
+    #[error(
+        "{}",
+        crate::name_folds::folded_code_identifier_message(
+            element, attr, value, noun, other.as_deref(), fold, spelled
+        )
+    )]
+    FoldedCodeIdentifier {
+        element: String,
+        attr: String,
+        /// The later declaration, as the document spells it: where the record
+        /// is placed.
+        value: String,
+        /// What the declaration is: `variable`, `host action`.
+        noun: &'static str,
+        /// The earlier name of its kind the fold spells the same; `None` for
+        /// a name the fold leaves no name of.
+        other: Option<String>,
+        /// The fold, as a message names it: `snake_case`.
+        fold: &'static str,
+        /// The name as that fold spells it.
+        spelled: String,
+    },
+
     /// An `event` attribute whose descriptor is not a legal token sequence.
     ///
     /// Separate from [`ValidationError::MalformedIdentifier`] because W3C

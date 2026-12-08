@@ -1102,7 +1102,7 @@ fn in_a_seam(node: &roxmltree::Node) -> bool {
 /// Whether the `<scxml>` that owns `node` imports a seam: a child
 /// `<sce:import kind="seam">` of it (docs/adr/0170, the amendment of order
 /// step 6, item 1), judged by the nearest `<scxml>` as its data model is.
-fn imports_a_seam(node: &roxmltree::Node) -> bool {
+pub(crate) fn imports_a_seam(node: &roxmltree::Node) -> bool {
     node.ancestors()
         .find(|a| {
             a.tag_name().name() == "scxml"
@@ -1119,7 +1119,7 @@ fn imports_a_seam(node: &roxmltree::Node) -> bool {
 }
 
 /// Whether the `<scxml>` that owns `node` declares `datamodel="sce-static"`.
-fn declares_static_datamodel(node: &roxmltree::Node) -> bool {
+pub(crate) fn declares_static_datamodel(node: &roxmltree::Node) -> bool {
     node.ancestors()
         .find(|a| {
             a.tag_name().name() == "scxml"
@@ -1279,7 +1279,10 @@ pub fn reject_malformed(
     // Every name is well formed and none is reserved; what is left is two
     // that a backend spells as one. After the per-attribute pass, so that a
     // malformed or reserved name keeps its own refusal.
-    crate::forge::declared_names::reject_colliding(root, doc_name, dialect)
+    crate::forge::declared_names::reject_colliding(root, doc_name, dialect)?;
+    // And two names of one kind that a fold spells as one, whichever backend
+    // is generated (docs/adr/0213, D9): the kinds no table of spellings holds.
+    crate::name_folds::reject_folded(root, doc_name, dialect)
 }
 
 #[cfg(test)]

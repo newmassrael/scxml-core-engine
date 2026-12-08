@@ -941,6 +941,12 @@ pub enum DiagnosticCode {
     //    declare one parameter, field or method twice. ──────────────
     #[serde(rename = "validation/colliding-code-identifier")]
     ValidationCollidingCodeIdentifier,
+    // ── Two names of one kind that snake_case, camelCase or PascalCase
+    //    spells as one, or a name one of them spells as none: refused for
+    //    every backend by the document's own folds, which no backend's
+    //    templates decide (docs/adr/0213, D9). ───────────────────────
+    #[serde(rename = "validation/folded-code-identifier")]
+    ValidationFoldedCodeIdentifier,
     #[serde(rename = "validation/duplicate-context-object")]
     ValidationDuplicateContextObject,
     #[serde(rename = "validation/reserved-context-id")]
@@ -4787,6 +4793,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationMalformedCodeIdentifier,
         ValidationReservedCodeIdentifier,
         ValidationCollidingCodeIdentifier,
+        ValidationFoldedCodeIdentifier,
         ValidationDuplicateContextObject,
         ValidationReservedContextId,
         ValidationEmptyCollection,
@@ -6071,6 +6078,7 @@ impl DiagnosticCode {
             ValidationMalformedCodeIdentifier => Some("SCE Accepted Subset §2.14"),
             ValidationReservedCodeIdentifier => Some("SCE Accepted Subset §2.14"),
             ValidationCollidingCodeIdentifier => Some("SCE Accepted Subset §2.14"),
+            ValidationFoldedCodeIdentifier => Some("SCE Accepted Subset §2.14.2"),
             // A host-run invoke's typed interface is registered where the
             // accepted subset registers invoke types SCE does not run.
             ValidationTypedInvokeSchema | ValidationTypedInvokeRequest => {
@@ -6919,6 +6927,7 @@ impl DiagnosticCode {
             | ValidationMalformedCodeIdentifier
             | ValidationReservedCodeIdentifier
             | ValidationCollidingCodeIdentifier
+            | ValidationFoldedCodeIdentifier
             | ValidationDuplicateContextObject
             | ValidationReservedContextId
             | ValidationEmptyCollection
@@ -7612,6 +7621,7 @@ impl DiagnosticCode {
             ValidationMalformedCodeIdentifier => "validation/malformed-code-identifier",
             ValidationReservedCodeIdentifier => "validation/reserved-code-identifier",
             ValidationCollidingCodeIdentifier => "validation/colliding-code-identifier",
+            ValidationFoldedCodeIdentifier => "validation/folded-code-identifier",
             ValidationDuplicateContextObject => "validation/duplicate-context-object",
             ValidationReservedContextId => "validation/reserved-context-id",
             ValidationEmptyCollection => "validation/empty-collection",
@@ -9578,6 +9588,35 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 attr.clone(),
                 value.clone(),
                 other.clone(),
+            ],
+        },
+        // docs/adr/0213, D9: `actual` is the later declaration, where the
+        // record is placed, and the repair is the one a duplicate id carries:
+        // rename it, the new name being the author's. The pair keys the id,
+        // not the fold, so a pair two folds spell alike keeps one id; a name
+        // no fold leaves a name of has no pair, and its slot is empty.
+        ValidationError::FoldedCodeIdentifier {
+            element,
+            attr,
+            value,
+            noun,
+            other,
+            fold: _,
+            spelled: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationFoldedCodeIdentifier,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: Some(Fix::RenameDuplicate {
+                what: (*noun).to_string(),
+                id: value.clone(),
+            }),
+            key_fragments: vec![
+                element.clone(),
+                attr.clone(),
+                value.clone(),
+                other.clone().unwrap_or_default(),
             ],
         },
         ValidationError::DuplicateRequirementId { element, id } => DiagnosticPayload {
@@ -17096,6 +17135,38 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:a97b83bd19ab1263","code":"validation/colliding-code-identifier","stage":"validation","spec":"SCE Accepted Subset §2.14","message":"<data id=\"min_rpm\">: data id 'min_rpm' and data id 'minRpm' are two names of this document, but the generated rust code spells both 'min_rpm' (so do python 'min_rpm' and c11 'min_rpm'), so it would declare one name twice — rename one of them","actual":"min_rpm"}"#,
+            ),
+            (
+                // Two variables of one machine that snake_case spells as one
+                // (docs/adr/0213, D9): no backend is named, and the repair is
+                // a rename.
+                "forge/folded-code-identifier",
+                ValidationError::FoldedCodeIdentifier {
+                    element: "data".into(),
+                    attr: "id".into(),
+                    value: "count_max".into(),
+                    noun: "variable",
+                    other: Some("countMax".into()),
+                    fold: "snake_case",
+                    spelled: "count_max".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:a6db6f8f69ae1dfa","code":"validation/folded-code-identifier","stage":"validation","spec":"SCE Accepted Subset §2.14.2","message":"<data id=\"count_max\">: variable 'count_max' and variable 'countMax' are two names of this document, and both are 'count_max' in snake_case: names of one kind are told apart in snake_case, camelCase and PascalCase whichever language is generated, so rename one of them","actual":"count_max","fix":{"kind":"rename_duplicate","what":"variable","id":"count_max"}}"#,
+            ),
+            (
+                // A name camelCase leaves nothing of.
+                "forge/folded-code-identifier-no-name",
+                ValidationError::FoldedCodeIdentifier {
+                    element: "data".into(),
+                    attr: "id".into(),
+                    value: "__".into(),
+                    noun: "variable",
+                    other: None,
+                    fold: "camelCase",
+                    spelled: String::new(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:4b4fd0bb4f3868f9","code":"validation/folded-code-identifier","stage":"validation","spec":"SCE Accepted Subset §2.14.2","message":"<data id=\"__\">: variable '__' is '' in camelCase, which is no name: a name begins with a letter once its leading underscores are dropped, so rename it","actual":"__","fix":{"kind":"rename_duplicate","what":"variable","id":"__"}}"#,
             ),
             (
                 "forge/invalid-reference",
@@ -26758,6 +26829,10 @@ mod tests {
             // The same repair for two names of a forge document that a
             // backend spells as one.
             | ValidationCollidingCodeIdentifier
+            // docs/adr/0213, D9: a rename, the deterministic repair a
+            // duplicate id carries, with no candidate list: the new name is
+            // the author's.
+            | ValidationFoldedCodeIdentifier
             // Two repairs of different kinds — declare the event in a
             // schema, or use one declared — and the record names the
             // declared set in its message, so no closed candidate set.
@@ -27148,7 +27223,7 @@ mod tests {
                 | ValidationDuplicateId
                 | ValidationMalformedIdentifier | ValidationEventNameGrammar
                 | ValidationMalformedCodeIdentifier | ValidationReservedCodeIdentifier
-                | ValidationCollidingCodeIdentifier
+                | ValidationCollidingCodeIdentifier | ValidationFoldedCodeIdentifier
                 | ValidationDuplicateContextObject | ValidationReservedContextId
                 | ValidationEmptyCollection
                 | ValidationCountMismatch | ValidationIncompatibleAttributes
@@ -27743,9 +27818,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            694,
+            695,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 694 distinct variants to match the DiagnosticCode \
+             expected 695 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -28371,6 +28446,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ValidationMalformedCodeIdentifier
             | ValidationReservedCodeIdentifier
             | ValidationCollidingCodeIdentifier
+            | ValidationFoldedCodeIdentifier
             | ValidationDuplicateContextObject
             | ValidationReservedContextId
             | ValidationEmptyCollection

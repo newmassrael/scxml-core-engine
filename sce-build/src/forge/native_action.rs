@@ -6486,4 +6486,25 @@ mod tests {
             [("right_started_fresh", "right", "history-default")]
         );
     }
+
+    /// docs/adr/0213, D9: an act is a method of the host interface and an
+    /// argument a parameter of it, each spelled by snake_case, camelCase or
+    /// PascalCase as the backend's convention has it. The rule that two acts
+    /// of a machine, and two arguments of an act, differ in all three is the
+    /// document language's, so no backend declares one method or one parameter
+    /// for two names the rule takes together. Turns red where a backend spells
+    /// either another way.
+    #[test]
+    fn no_backend_spells_two_acts_or_two_arguments_the_folds_keep_apart_as_one() {
+        for &lang in Language::ALL {
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                &format!("{lang:?}: the method of a host action"),
+                |name| Some(method_name(lang, name)),
+            );
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                &format!("{lang:?}: the parameter of an argument"),
+                |name| Some(param_ident(lang, name)),
+            );
+        }
+    }
 }

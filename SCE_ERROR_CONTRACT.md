@@ -560,7 +560,7 @@ There is no fallback from `fix` to `expected`.
 | `kind` | Payload | Semantics |
 |---|---|---|
 | `add_attribute` | `element`, `attr` | Add the named attribute to the named element. For deploy.yaml errors, `element` is a dotted path (`machines.x.bindings.y`). Deterministic. |
-| `rename_duplicate` | `what`, `id` | The id `id` of kind `what` appears more than once; rename one occurrence. Deterministic. |
+| `rename_duplicate` | `what`, `id` | The id `id` of kind `what` appears more than once; rename one occurrence. Under `validation/folded-code-identifier` the id is one name with another of its kind in snake_case, camelCase or PascalCase, or is no name in one of them; rename it wherever the document names it. Deterministic. |
 | `remove_fields` | `location`, `fields[]` | At the config path `location`, remove every key in `fields`. Deterministic. |
 | `replace_with` | `to` | Replace the value carried in the record's `actual` field with `to`. Emitted when exactly one legal replacement exists — e.g. `==` → `===` under strict equality, or a `<sce:import kind>` declaration corrected to the imported file's real kind. Deterministic. |
 | `replace_one_of` | `candidates[]` | Replace `actual` with one of `candidates`. Emitted when the producer knows the closed set of legal values (attribute-value enums, cross-reference resolution, supported language list) but cannot pick a single answer — the consumer or human chooses from the list. |
@@ -1121,6 +1121,7 @@ references against a real document and drift silently.
 | `validation/feature-selection-without-model` | `validation` | no |  |
 | `validation/feature-undeclared` | `validation` | no |  |
 | `validation/feature-variant-ill-formed` | `validation` | no |  |
+| `validation/folded-code-identifier` | `validation` | `rename_duplicate` | SCE Accepted Subset §2.14.2 |
 | `validation/host-handle-scope` | `validation` | no | ADR 0111 D3 |
 | `validation/host-handle-type` | `validation` | no | ADR 0111 D3 |
 | `validation/incompatible-attributes` | `validation` | no |  |

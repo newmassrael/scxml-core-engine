@@ -7010,14 +7010,12 @@ fn machine_of_variables(ids: &[String]) -> String {
 /// variables (`sce_build::reader_names::machine_members`, read off its
 /// templates and runtime), and one name built on each fixed half, as the ids a
 /// document may declare. Left out are a spelling the grammar of a `<data id>`
-/// refuses, a reserved word of a language that spells the name bare (refused
-/// for every backend where the document is read), an id of underscores alone,
-/// and the second of two ids that differ in case and underscores alone, which
-/// a backend that folds them holds as one variable (docs/adr/0213, the rows
-/// left open).
+/// refuses and a reserved word of a language that spells the name bare
+/// (refused for every backend where the document is read). Which of them one
+/// document may declare together is the rule of docs/adr/0213, D9
+/// ([`documents_of_variables`], [`variables_the_folds_refuse`]).
 fn generator_names_a_document_may_declare(language: Language) -> Vec<String> {
     let given = sce_build::reader_names::machine_members(language);
-    let mut folded = std::collections::BTreeSet::new();
     given
         .names
         .iter()
@@ -7028,10 +7026,48 @@ fn generator_names_a_document_may_declare(language: Language) -> Vec<String> {
             sce_build::reader_names::reserved_in(id, &sce_build::scxml_identifier::STATIC_DATA)
                 .is_none()
         })
-        .filter(|id| {
-            let fold = id.replace('_', "").to_lowercase();
-            !fold.is_empty() && folded.insert(fold)
-        })
+        .collect()
+}
+
+/// `ids` as the variables of as few documents as hold them all: each id once,
+/// in the first document that has room for it and no variable the rule of
+/// docs/adr/0213, D9 refuses it beside. The rule asked is the generator's own
+/// (`sce_build::name_folds::Apart`), so no id is left out for a reason this
+/// file gives: only an id the rule refuses alone is in no document.
+fn documents_of_variables(ids: impl IntoIterator<Item = String>) -> Vec<Vec<String>> {
+    use sce_build::name_folds::Apart;
+
+    let mut seen = std::collections::BTreeSet::new();
+    let mut documents: Vec<(Apart, Vec<String>)> = Vec::new();
+    for id in ids {
+        if !seen.insert(id.clone()) || Apart::default().take(&id).is_some() {
+            continue;
+        }
+        let room = documents.iter_mut().position(|(apart, held)| {
+            held.len() < VARIABLES_A_DOCUMENT && apart.take(&id).is_none()
+        });
+        match room {
+            Some(at) => documents[at].1.push(id),
+            None => {
+                let mut apart = Apart::default();
+                assert_eq!(apart.take(&id), None, "`{id}` is a name on its own");
+                documents.push((apart, vec![id]));
+            }
+        }
+    }
+    documents.into_iter().map(|(_, held)| held).collect()
+}
+
+/// The ids of `ids` the rule of docs/adr/0213, D9 refuses, each with the
+/// earlier id it is refused beside, or none for an id refused alone.
+fn variables_the_folds_refuse(
+    ids: impl IntoIterator<Item = String>,
+) -> Vec<(String, Option<String>)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut apart = sce_build::name_folds::Apart::default();
+    ids.into_iter()
+        .filter(|id| seen.insert(id.clone()))
+        .filter_map(|id| apart.take(&id).map(|found| (id, found.other)))
         .collect()
 }
 
@@ -7070,28 +7106,103 @@ fn generated_sources(language: &str, extension: &str, document: &str) -> Vec<Str
 /// for its name, or stops on one.
 #[test]
 fn every_backend_takes_a_variable_named_as_a_member_any_generator_gives() {
-    let mut folded = std::collections::BTreeSet::new();
-    let ids: Vec<String> = Language::ALL
-        .iter()
-        .flat_map(|&language| generator_names_a_document_may_declare(language))
-        .filter(|id| folded.insert(id.replace('_', "").to_lowercase()))
-        .collect();
+    let documents = documents_of_variables(
+        Language::ALL
+            .iter()
+            .flat_map(|&language| generator_names_a_document_may_declare(language)),
+    );
     for wanted in ["session_id", "actions", "initial_state"] {
         assert!(
-            ids.iter().any(|id| id == wanted),
-            "`{wanted}` is a member a generator gives: {ids:?}"
+            documents.iter().flatten().any(|id| id == wanted),
+            "`{wanted}` is a member a generator gives: {documents:?}"
         );
     }
-    for chunk in ids.chunks(VARIABLES_A_DOCUMENT) {
+    for chunk in &documents {
         let document = machine_of_variables(chunk);
         for lang in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
-            let (ok, out) = run(&["check", "-l", lang], &document);
+            let (ok, out) = check_in(lang, &document, &[]);
             assert!(
                 ok,
                 "--lang {lang} takes variables named as the generators' members:\n{out}\n{document}"
             );
         }
     }
+}
+
+/// docs/adr/0213, D9: which two variables one document may declare does not
+/// depend on the backend either. The generators' members, taken over every
+/// backend, hold the same name in more than one convention (`session_id`,
+/// `sessionId`, `SessionID`); each one the rule refuses is declared after the
+/// name it is refused beside, and the document is refused under one code, on
+/// the later declaration, with both names said, by `check` alone and by every
+/// backend. Turns red where a backend that tells the two apart (C++ reads a
+/// variable by its author's spelling) takes the document, or where one that
+/// does not refuses it in words of its own.
+#[test]
+fn every_backend_refuses_the_same_two_variables_for_their_folds() {
+    let mut refused = variables_the_folds_refuse(
+        Language::ALL
+            .iter()
+            .flat_map(|&language| generator_names_a_document_may_declare(language)),
+    );
+    assert!(
+        refused.iter().any(|(_, beside)| beside.is_some()),
+        "the generators give one name in two conventions: {refused:?}"
+    );
+    // The pair the rule is named for, and a name no fold leaves a name of.
+    refused.push(("count_max".to_string(), Some("countMax".to_string())));
+    refused.push(("__".to_string(), None));
+    for (id, beside) in &refused {
+        // The later declaration is the last `<data>`: line 5, or line 6 after
+        // the id it is refused beside.
+        let (ids, line) = match beside {
+            Some(beside) => (vec![beside.clone(), id.clone()], 6),
+            None => (vec![id.clone()], 5),
+        };
+        let document = machine_of_variables(&ids);
+        let mut outputs = vec![("check".to_string(), run(&["check"], &document).1)];
+        for lang in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
+            outputs.push((format!("check -l {lang}"), check_in(lang, &document, &[]).1));
+        }
+        for (asked, out) in &outputs {
+            assert_refused_at(out, "validation/folded-code-identifier", line);
+            let record = out
+                .lines()
+                .find(|l| l.contains("\"code\":\"validation/folded-code-identifier\""))
+                .expect("asserted above");
+            let fix = format!(
+                "\"fix\":{{\"kind\":\"rename_duplicate\",\"what\":\"variable\",\"id\":\"{id}\"}}"
+            );
+            assert!(
+                record.contains(&fix),
+                "{asked}: the repair renames `{id}`:\n{record}"
+            );
+            if let Some(beside) = beside {
+                assert!(
+                    record.contains(&format!("variable '{id}' and variable '{beside}'")),
+                    "{asked}: both names are said:\n{record}"
+                );
+            }
+        }
+    }
+}
+
+/// The rule is the static data model's: under a script data model a
+/// `<data id>` is a name of the script engine's, which tells `countMax` from
+/// `count_max`. Turns red where the rule is asked of every `<data id>`.
+#[test]
+fn two_ids_a_fold_spells_alike_are_two_variables_of_a_script_data_model() {
+    let (_, out) = run(
+        &["check"],
+        &doc(
+            "ecmascript",
+            "<data id=\"countMax\" expr=\"0\"/>\n    <data id=\"count_max\" expr=\"0\"/>",
+        ),
+    );
+    assert!(
+        !out.contains("validation/folded-code-identifier"),
+        "a script engine's names are told apart as written:\n{out}"
+    );
 }
 
 /// The structs and the `impl` blocks of generated Rust, read off its syntax
@@ -7175,11 +7286,11 @@ fn a_rust_policy_declares_each_member_once_whatever_the_variables_are_named() {
     use sce_build::reader_names::Case;
     use std::collections::BTreeMap;
 
-    let ids = generator_names_a_document_may_declare(Language::Rust);
+    let documents = documents_of_variables(generator_names_a_document_may_declare(Language::Rust));
     for wanted in ["session_id", "actions", "new", "initial_state"] {
         assert!(
-            ids.iter().any(|id| id == wanted),
-            "`{wanted}` is a member the generator gives a Rust policy: {ids:?}"
+            documents.iter().flatten().any(|id| id == wanted),
+            "`{wanted}` is a member the generator gives a Rust policy: {documents:?}"
         );
     }
     // A function the policy has, or one of the shape the generator builds
@@ -7188,7 +7299,7 @@ fn a_rust_policy_declares_each_member_once_whatever_the_variables_are_named() {
         name.starts_with("sce_") || sce_build::reader_names::rust_policy_methods().covers(name, "")
     };
     let mut readers = 0usize;
-    for chunk in ids.chunks(VARIABLES_A_DOCUMENT) {
+    for chunk in &documents {
         // Fixed-width names of letters alone: none is the start of another,
         // and each folds to itself.
         let twins: Vec<String> = (0..chunk.len())

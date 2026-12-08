@@ -1,12 +1,14 @@
 # ADR 0213 — A variable is held under a prefix of the variables' own on every lane, so no name a document gives is a name the generator gives
 
 - Status: Accepted (2026-12-08), under the owner's standing rule: the most long-term correct, textbook structure,
-  cost ignored, decided and not asked. "Order of work" lists the steps; steps 1 to 3 land with this record.
+  cost ignored, decided and not asked. "Order of work" lists the steps; steps 1 to 3 land with this record, and
+  step 4 (D9) after it.
 - Requested by: a downstream consumer's claim, its item 29. A `datamodel="sce-static"` machine that declares
   `<data id="session_id" sce:type="string[36]" expr="''"/>` passes `sce-codegen check`, and the Rust machine
   generated from it does not compile: one struct declares `session_id` twice (E0124). The consumer renamed its
   variable. It asks that a name a document may use not depend on what one lane happens to generate.
-- Amends: docs/SCE_ACCEPTED_SUBSET.md section 2.15 (the Rust paragraph: how a variable is held and read).
+- Amends: docs/SCE_ACCEPTED_SUBSET.md section 2.15 (the Rust paragraph: how a variable is held and read), and adds
+  its section 2.14.2 (D9).
 - Related: ADR 0097 (generated code is a build output), ADR 0098 (the values a parent hands a child).
 
 ## Context
@@ -116,9 +118,95 @@ sees.
   whether or not the document declares `x`: a reader does not come and go with another variable's declaration.
   `StaticTarget::holds_a_variable_as` answers it from the target's own spelling of a member. Rust, Go and C11
   write the reader: there it cannot meet a member.
-- **D8. Nothing is refused.** No diagnostic is added and none changes. A document may name a variable anything the
-  grammar of a code identifier accepts, less the reserved words of the languages that write the name in form 2
-  (`validation/reserved-code-identifier`, as before; those are the language's words, not the generator's).
+- **D8. Nothing is refused for being a name the generator gives.** No diagnostic is added for it and none changes.
+  A document may name a variable anything the grammar of a code identifier accepts, less the reserved words of the
+  languages that write the name in form 2 (`validation/reserved-code-identifier`, as before; those are the
+  language's words, not the generator's). The one refusal this record adds is between two names of the document's
+  own (D9).
+- **D9. Two names of one kind differ in snake_case, in camelCase and in PascalCase, and each of the three
+  spellings of a name is a name.** It is a rule of the document language, stated without a lane, and a document
+  that breaks it is refused where it is read, for every lane and for none, as `validation/folded-code-identifier`
+  with the two names, the fold and the shared spelling in its message and a rename as its repair. "Two names a
+  fold makes equal" below has the two ways weighed, the kinds of name it holds and the names other rules hold.
+
+## Two names a fold makes equal (D9)
+
+`countMax` and `count_max` are two variables to the document. A lane that writes snake_case holds both in
+`v_count_max`: Python assigns one attribute twice and says nothing, and the others declare a member twice. A
+variable `_` has no PascalCase or camelCase spelling at all. Both names are the document's, so D1 does not reach
+it. Two ways close it.
+
+**(a) Make each lane's spelling injective.** It is the better way if the name a host reads for an ordinary
+variable stays what it is, and it cannot:
+
+- A lane's convention is not its choice. Rust warns on a member that is not snake_case, Go exports only a name
+  that begins with a capital, and a Kotlin or Swift host expects a property in camelCase. On a snake_case lane a
+  host reads `count_max` as `count_max()` (the spelling is the identity on a lower-snake id) and reads `countMax`
+  as `count_max()` (the convention, and what every machine generated so far declares). Those two requirements
+  already give the two names one spelling. An injective spelling has to move one of them.
+- Moving it for every document: the spelling keeps a lower-snake id and writes any other after a mark no
+  lower-snake id holds, as `model::invoke_identifier` does for an invoke's id. Then `expiresAt` is no longer read
+  as `expires_at()`. Of the 1,597 `<data id>` of the committed `sce-static` documents 95 (6%) are not lower-snake
+  (`expiresAt` of `request_life.scxml` is one); their hosts would change for a pair no committed document
+  declares. An invoke's id can be escaped because no host calls a member by it.
+- Moving it only where the document declares the pair: the name a host reads for `countMax` would then depend on
+  whether some other variable is declared, so adding a variable renames a reader its author did not touch. D7
+  rejected a reader that comes and goes with another declaration for the same reason.
+- A name a fold leaves nothing of (`_`, `__`, and `_1x`, which is `1x`) needs an invented spelling in either
+  form. A statechart's state may be named `_` because a state id is W3C's name and a conforming document is not
+  refused (section 2.14.1 spells it `_Blank`); a variable's id is held to a grammar of SCE's own, and no host
+  would guess the invented reader.
+
+**(b) Refuse it, by a rule of the document language.** Taken. The rule:
+
+> Two names of one kind declared in one scope differ in snake_case, in camelCase and in PascalCase, and each of
+> those spellings of a name is itself a code identifier.
+
+- **It names no lane and is read off none.** The three folds are `to_snake_case`, `to_camel_case` and
+  `to_pascal_case` (`sce-build/src/filters.rs`), asked whatever any template writes. `check`, `check --lint`
+  and every `--language` give one answer, and an edit to a template cannot change which documents are valid. This
+  is what "Considered and rejected" asks of a refusal: the three conventions are a small, closed set fixed by the
+  languages, not the generator's internals.
+- **The dependency runs from the lanes to the rule.** A lane spells a name of a held kind as written or by one of
+  the three folds, with or without something added. `name_folds::assert_no_spelling_joins_what_the_folds_keep_apart`
+  holds each such spelling to that over every identifier of up to four characters of the shapes a fold tells
+  apart: the member and the reader of a variable, the method of an action, the parameter of an argument and the
+  types named from an alias, on all seven lanes. A lane that takes up a fourth convention fails there.
+- **Three folds, not one coarser equivalence.** Comparing names with their case and underscores dropped refuses
+  `countmax` beside `countMax`, which no convention joins. The three folds refuse exactly what some convention
+  joins, and the refusal can show the spelling. camelCase joins no pair PascalCase leaves apart; it is asked
+  before it so that a refusal names the convention an author is likelier to be reading, and it is the fold a name
+  of underscores alone is nothing in.
+- **The precedent.** protoc refuses two fields of a message whose lowerCamel JSON names are one, whatever
+  language is generated; Smithy requires the members of a shape to differ without regard to case; Nim makes the
+  fold part of what an identifier is. Each puts the rule in the interface language because the generated
+  languages cannot each be asked.
+- **A code of its own.** `scxml/generated-name-collision` (a statechart's states, history states and events) and
+  `validation/colliding-code-identifier` (a forge document's declarations) refuse for every lane at once too, but
+  each reads a table of how every lane spells a kind, names the lanes in its message and carries no repair. They
+  hold spellings the three folds do not describe (sentinels, escapes, `UPPER_SNAKE`, a machine's prefix) and stay
+  as they are. The new code names no lane and carries `rename_duplicate`.
+
+What a document names, and the rule that keeps two of each apart:
+
+| Name | Where two would meet | Kept apart by |
+|---|---|---|
+| A variable: `<data id>` of a `sce-static` statechart | the members and the readers of one machine | **D9**, scope the owning `<scxml>` |
+| A host action: `<sce:action name>` where no seam is imported | the methods of one host interface. `doIt` beside `do_it` was one method declared twice on a snake_case lane, and an overload nobody wrote on C++, Kotlin and Swift where the arguments differed: the table of signatures is keyed by the name as written | **D9**, scope the owning `<scxml>`; a name at several calls is one action |
+| An argument: `<sce:arg name>` | the parameters of one method | **D9**, scope the `<sce:action>` |
+| An import's alias: `<sce:import as>` | the types a machine names from it (`<Machine><Alias>Enum`, `<Machine><Alias>Record`, C11's `<machine>_record_<alias>_t`). The aliases of a document are one namespace whatever each imports, as the refusal of one alias written twice has it | **D9**, scope the document |
+| An enum's variant: `<sce:variant name>` | the enumerators of one type. An exact duplicate is `validation/enum-variant-duplicate-name`; a pair a fold joins is refused lane by lane, and only where a union holds the enum | Step 4b |
+| A state, a history state, an event | the members of the state and event types | `scxml/generated-name-collision` (section 2.14.1), by each lane's own spelling |
+| An invoke's id | the fields a parent builds from it | `model::invoke_identifier`: injective, so nothing is refused. Against the members a lane fixes: step 8 |
+| An input beside a host action | the methods of one interface | ADR 0172, D4 (`reject_input_named_as_an_act`) |
+| A host action beside a child's host operation | the methods of one interface | `check_host_operations` |
+| A record's field | the members of one record type | written as the author spelled it on every lane, so no fold joins two |
+| `<param name>`, `namelist` | nothing: each refers to a variable or to a child's, and declares no name | not a declaration |
+| A forge document's declarations | per kind | `validation/colliding-code-identifier` (section 2.14) |
+| A `<data id>` under a script data model | the script engine's globals, as written | the engine tells every spelling apart |
+
+Measured before the rule existed, over the 2,344 tracked `.scxml` documents: asked of 1,556 variables, 192 host
+actions, 26 arguments and 1,653 import aliases, it refuses none.
 
 ## Considered and rejected
 
@@ -165,6 +253,12 @@ sees.
   did not compile on Kotlin and Swift and read the wrong variable on Python; alone it loses a reader it had, and its
   host reads the snapshot. C++ already withheld it. No document of the standard library or of the fixtures
   declares a variable of that shape.
+- **A document with two variables, two host actions, two arguments of one action or two import aliases that a
+  fold spells alike is refused** (D9), and so is one of them a fold leaves no name of. For variables and aliases
+  no lane generated a machine that worked from such a document: a member or a type was declared twice, or, on
+  Python, one attribute held both variables. Two host actions whose arguments differ were written as two
+  methods of one name on C++, Kotlin and Swift, which those languages read as an overload; whether any host
+  compiled against one was not measured. Rename one; the refusal names both and the spelling they share.
 
 ## Order of work
 
@@ -173,7 +267,8 @@ sees.
 | 1 | This record | Lands here |
 | 2 | Rust: the member under `v_` (D2), the host's names from the id (D3), `rust_policy_methods` and `rust_policy_fields` (D4), the reader withheld (D6); the tests of D5 over every lane; the claim's document as the fixture `static_session_named` | Lands here |
 | 3 | Kotlin, Swift, Python and C++: a reader spelled as a variable's member is withheld (D7); the Rust policy's fixed field `child_session_id` is removed | Lands here |
-| 4 | Two ids one fold makes equal, and an id a fold empties: refused where the document is read, for every lane, which needs a diagnostic of its own | Left open |
+| 4 | Two ids one fold makes equal, and an id a fold empties: refused where the document is read, for every lane, by a rule of the document language (D9): variables, host actions, arguments and import aliases, `validation/folded-code-identifier` | Landed |
+| 4b | An enum's variants under the same rule, in place of the refusal each lane gives a union's cases | Left open |
 | 5 | The Interpreter: the variables apart from the names the lowering and the language put in the script scope | Left open |
 | 6 | A forge Procedure on Rust reaches its data as `self.<snake_case id>`; its names are judged by `forge/declared_names.rs`, by a list, and are a different document kind from this record's | Left open |
 | 7 | The Rust `<assign>` and `<send idlocation>` arms for a machine with no script engine and no lowered statement write `self.<snake_case location>` (`actions/assign.rs.jinja2`, `actions/send.rs.jinja2`). A `sce-static` document does not reach them: each of its statements is lowered or refused. Whether any document does is not established | Left open |
@@ -193,4 +288,13 @@ The tests, each of which reads the generator's names from the generator:
 - `every_backend_takes_a_variable_named_as_a_member_any_generator_gives` (the same file): every lane passes a
   document whose variables are the names every lane's generator gives. It does not compile what the other six
   lanes write; for them the separation is the one D5 proves on the model, and the fixture is compiled by each
-  lane's own suite once its committed tree is generated again.
+  lane's own suite once its committed tree is generated again. Which of those names one document declares
+  together is D9's rule, asked of the generator (`name_folds::Apart`), not a filter of the test's.
+- `every_backend_refuses_the_same_two_variables_for_their_folds` (the same file): D9 on the same names. Each
+  generator's name that the rule refuses beside another's (`sessionId` beside `session_id`) is declared after
+  it, and `check` and every lane refuse the document under the one code, on the later declaration.
+- `no_backend_spells_two_variables_the_folds_keep_apart_as_one` and
+  `no_backend_names_two_aliases_the_folds_keep_apart_by_one_type` (`static_lowering.rs`),
+  `no_backend_spells_two_acts_or_two_arguments_the_folds_keep_apart_as_one` (`native_action.rs`): D9 the other
+  way round, each lane's spelling held to the folds. The rule's own cases are the tests of
+  `sce-build/src/name_folds.rs`.

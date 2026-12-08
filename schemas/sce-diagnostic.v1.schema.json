@@ -69,6 +69,7 @@
         "validation/malformed-code-identifier",
         "validation/reserved-code-identifier",
         "validation/colliding-code-identifier",
+        "validation/folded-code-identifier",
         "validation/duplicate-context-object",
         "validation/reserved-context-id",
         "validation/empty-collection",

@@ -262,6 +262,10 @@ pub mod mesh;
 // so the runtime's buffers are the document's size and not a constant's.
 pub mod microstep_bounds;
 pub mod model;
+// The rule that two names of one kind a document declares stay two names in
+// snake_case, camelCase and PascalCase, whichever backend is generated
+// (docs/adr/0213, D9).
+pub mod name_folds;
 // How far a misspelling is from what the author meant — the one edit
 // distance every "did you mean" in this crate is measured with.
 pub mod near_miss;

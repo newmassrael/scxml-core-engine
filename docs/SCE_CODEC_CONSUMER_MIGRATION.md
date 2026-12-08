@@ -6595,3 +6595,26 @@ generates it again. No diagnostic code is added.
 - **The Rust policy has no field `child_session_id`.** It was written where a parent built a child and read
   nowhere, and it stood in the names the policy builds for its invokes (`child_<invoke id>`), so an
   `<invoke id="session_id">` did not compile. A child's session id is its policy's `session_id`.
+
+## Two names of one kind differ in snake_case, camelCase and PascalCase (ADR 0213, D9)
+
+Landing: the commit that adds this section. No committed document is read otherwise and no committed generated tree
+changes: over the 2,344 tracked `.scxml` documents the rule refuses none.
+
+- **`validation/folded-code-identifier` is a new diagnostic code**, the catalogue's 690th. A consumer that matches
+  on `code` exhaustively adds an arm. Its stage is `validation`, its spec anchor `SCE Accepted Subset §2.14.2`, its
+  `actual` the later declaration as the document spells it, and its `fix` a `rename_duplicate` whose `what` is the
+  kind of name (`variable`, `host action`, `argument`, `import alias`) and whose `id` is that declaration.
+- **A statechart under `datamodel="sce-static"` that declares two variables a fold spells alike is refused where
+  it is read**, by `check`, `check --lint` and every `--language` alike: `countMax` beside `count_max`
+  (`count_max` in snake_case), `count__max` beside `count_max` (`countMax` in camelCase), `_count` beside `count`
+  (`Count` in PascalCase). Before, `check` passed it and the generated machine declared one member twice, or, in
+  Python, held the two variables in one attribute. Rename one of the two.
+- **So is one that declares a variable a fold leaves no name of**: `_`, `__`, and `_1x`, which is `1x` in
+  camelCase. A name begins with a letter once its leading underscores are dropped.
+- **The same holds for the host actions of one statechart that imports no seam, for the arguments of one
+  `<sce:action>`, and for the aliases of one document's imports** (a statechart's or a forge document's).
+  `doIt` beside `do_it` was one method of the host interface declared twice on Rust, Python and C11, and two
+  methods of one name on C++, Kotlin and Swift. One action named at several calls is one name, as before.
+- **Two names of two kinds are not compared**, and a `<data id>` under `ecmascript` or `null` is not asked:
+  it is the script engine's name.

@@ -39673,4 +39673,48 @@ mod tests {
             "the assignment writes and reads the variables' fields: {written}"
         );
     }
+
+    /// docs/adr/0213, D9: that two variables of one machine differ in
+    /// snake_case, camelCase and PascalCase is the document language's rule,
+    /// and every backend's member and reader of a variable is the variable's
+    /// name as written or by one of those folds, with or without something
+    /// added. So no backend holds two variables the rule takes together in one
+    /// member, or reads them by one name. Turns red where a backend spells a
+    /// member or a reader another way (lower-cased whole, say, which spells
+    /// `aB` and `ab` alike), which is the day the rule has to learn the fold
+    /// or the backend has to drop it.
+    #[test]
+    fn no_backend_spells_two_variables_the_folds_keep_apart_as_one() {
+        for &language in Language::ALL {
+            let target = target_for(language).expect("every backend lowers sce-static");
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                &format!("{language:?}: the member of a variable"),
+                |id| Some(target.field_name(id)),
+            );
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                &format!("{language:?}: the reader of a variable"),
+                |id| target.reader_name(id, "M"),
+            );
+        }
+    }
+
+    /// docs/adr/0213, D9: an import's alias is in the name of the type a
+    /// machine holds the imported enum or record in, by a fold of the three,
+    /// so two aliases the rule takes together are two types on every backend.
+    /// Turns red where a backend names such a type by another spelling of the
+    /// alias.
+    #[test]
+    fn no_backend_names_two_aliases_the_folds_keep_apart_by_one_type() {
+        for &language in Language::ALL {
+            let target = target_for(language).expect("every backend lowers sce-static");
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                &format!("{language:?}: the record type of an alias"),
+                |alias| Some(target.record_type("M", alias)),
+            );
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                &format!("{language:?}: the enum type of an alias"),
+                |alias| target.enum_type("M", alias),
+            );
+        }
+    }
 }

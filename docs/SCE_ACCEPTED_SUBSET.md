@@ -4596,6 +4596,84 @@ The Python generated for `doorOpen` beside `door_open` did not import
 templates' spelling into the filters it calls left every byte those
 documents generate unchanged.
 
+#### §2.14.2 Two names of one kind in snake_case, camelCase and PascalCase
+
+- Decided by: ADR 0213, D9.
+
+A document's names are case-sensitive, and generated code spells a name
+in the convention of its language. The seven backends write three
+between them: snake_case (the members and functions of Rust, Python and
+C11), camelCase (the methods and properties of Kotlin, Swift and C++)
+and PascalCase (what Go exports, and the name of a type). `countMax` and
+`count_max` are two variables to the document and one member,
+`v_count_max`, to a backend that writes snake_case: Python holds one
+variable where the document declared two and says nothing, and the rest
+declare a member twice. A variable `_` is no name at all in camelCase.
+
+The rule is the document language's, and names no backend:
+
+- two names of one kind declared in one scope differ in snake_case, in
+  camelCase and in PascalCase;
+- each of those three spellings of a name is itself a code identifier
+  (§2.14): a name begins with a letter once its leading underscores are
+  dropped.
+
+A document that breaks it is refused where it is read, as
+`validation/folded-code-identifier`, on the later declaration's own
+attribute value, naming both names, the fold and the spelling the two
+share (or the name, the fold and the spelling that is none). The repair
+is a rename (`fix.kind = "rename_duplicate"`, the later name in `id`);
+which name to give is the author's. The verdict is the same for `check`,
+for `check --lint` and for every `--language`, and does not change when a
+backend changes how it spells a name: the folds asked are the three
+below whatever any template writes, and the tests of ADR 0213, D9 hold
+each backend's spelling of these names to them, not the rule to the
+backends.
+
+| Fold | The spelling |
+|---|---|
+| snake_case | `.` and `-` become `_`, a `_` is written before a capital that follows a lower-case letter or a digit, and every letter is lowered: `countMax` is `count_max` |
+| PascalCase | the name is cut at each `.`, `_` and `-`, and the first letter of each piece is raised: `count_max` is `CountMax`, and so is `count__max` |
+| camelCase | as PascalCase, with the first piece as written where the name begins with it: `count_max` is `countMax`, `_count` is `Count`, `_` is nothing |
+
+The kinds of name the rule holds, and where two of a kind meet:
+
+| Kind | Declared by | Scope |
+|---|---|---|
+| variable | `<data id>` of a statechart under `datamodel="sce-static"` | one machine: the `<scxml>` that owns it, so a child written in `<content>` is apart from its parent |
+| host action | `<sce:action name>` of a statechart that imports no seam | one machine; a name written at several calls is one action |
+| argument | `<sce:arg name>` | the one `<sce:action>` it is given to |
+| import alias | `<sce:import as>`, in a statechart and in a forge document | one document |
+
+Two names of two kinds are not compared: a variable and a host action of
+one spelling are a member and a method of two types. What stands beside
+this rule, each for names it does not hold:
+
+- a statechart's states, history states and events are compared in each
+  backend's own spelling, sentinels and escapes included (§2.14.1);
+- a forge document's declarations are compared by the table of how each
+  backend spells each kind (§2.14);
+- an `<invoke id>` is escaped, not refused: a lower-snake id is spelled
+  as written and any other is written after a mark no lower-snake id
+  holds, so two ids are two names in every backend;
+- a `<data id>` under a script data model is a name of the script
+  engine's, which tells every spelling apart;
+- a statechart that imports a seam names no operation of its own: it
+  calls what the seam declares, and the seam's names are a forge
+  document's.
+
+It is refused and not escaped because no escape keeps the names a host
+reads. A backend's convention is not its choice (Rust warns on a member
+that is not snake_case; Go exports only a name that begins with a
+capital), so a spelling that kept `countMax` apart from `count_max` on a
+snake_case backend would write one of the two in a form no host expects,
+for every document that names a variable in camelCase and has no such
+pair. ADR 0213, D9 has the mappings weighed.
+
+Measured 2026-12-08, before the rule existed: over the 2,344 tracked
+`.scxml` documents it is asked of 1,556 variables, 192 host actions, 26
+arguments and 1,653 import aliases, and refuses none.
+
 ### §2.15 Static data model — `datamodel="sce-static"`
 
 - Amended by: ADR 0167 (D1 and D4, step 3 of its order of work): a `<send>`
@@ -5559,7 +5637,9 @@ naming an enum the document imports — and is read with the same reader,
 so a misspelled type is refused as `validation/invalid-attribute` with
 the types the document could have written. A variable's `<data id>`
 names a field of generated code, so it is held to the code identifier
-grammar of §2.14, as a forge document's is. A `<data sce:kind>` declares
+grammar of §2.14, as a forge document's is, and two variables of one
+machine to the rule of §2.14.2: `countMax` beside `count_max` is
+`validation/folded-code-identifier`. A `<data sce:kind>` declares
 a kind, not a variable, and keeps its own rules.
 
 **Optional variables** (docs/adr/0055). `sce:type="optional<T>"` (in XML
@@ -13528,7 +13608,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (694 codes)
+## Appendix — `DiagnosticCode` index (695 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -13592,6 +13672,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/malformed-code-identifier` | Validation |
 | `validation/reserved-code-identifier` | Validation |
 | `validation/colliding-code-identifier` | Validation |
+| `validation/folded-code-identifier` | Validation |
 | `validation/duplicate-context-object` | Validation |
 | `validation/reserved-context-id` | Validation |
 | `validation/empty-collection` | Validation |
