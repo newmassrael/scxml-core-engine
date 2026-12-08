@@ -2837,22 +2837,35 @@ of 2026-12-06 on the build entry are read with them.
   (`generator_witness::witness_paths`), one path a line, and nothing after a no. `sce-codegen-build` asks with the
   flag, keeps the list (`Generator::sources`) and names the program and each listed file to Cargo
   (`Generator::watched`). Files rather than the witness trees, since Cargo watches a directory by its own time alone.
-  The list is the set the comparison read, so what is watched and what is compared cannot come apart.
+  The list is the set the comparison read, so what is watched and what is compared cannot come apart. What a build
+  tells Cargo is also what it says it told: `Generation::build_with` prints its `cargo:` lines and returns them
+  (`Built::instructions`), the program's and the sources' first, so a test holds the watch to the witness set where
+  a printed line alone could not be read back.
 - **Bazel holds the program a plan is asked of to the checkout `@sce` was made from, and the consumer names nothing.**
   `sce_local_repository` records the real path of the checkout it links in a file of its repository
-  (`sce_checkout.txt`). `sce_codegen_plan` reads that record by an attribute whose default is `@sce`'s, so no
-  consumer's `MODULE.bazel` changes, and one whose SCE repository has another name names its record. Where the
-  recorded tree holds the generator's sources (the workspace's lock and `sce-build/Cargo.toml`, the markers
+  (`sce_checkout.txt`). `sce_codegen_plan` finds `@sce` by an attribute whose default is its root build file
+  (`@sce//:BUILD.bazel`), so no consumer's `MODULE.bazel` changes, and one whose SCE repository has another name
+  names that file. The record is read when it is there; without it the repository's own tree is taken. Where that
+  tree holds the generator's sources (the workspace's lock and `sce-build/Cargo.toml`, the markers
   `sce-codegen-build` reads), the rule asks `verify-generator --root <checkout> --list-sources` before any plan, fails
   on any answer but yes with the program's own answer, and watches each listed source, so the plan is asked again
-  when one changes. A tree without them, a packaged `@sce`, judges the program by what it answers alone, as an
-  installed CMake module and a registry copy of `sce-codegen-build` do. Rejected: a required attribute naming the
-  checkout, which every consumer would have to set, for a fact `@sce` already holds.
+  when one changes. A tree without them judges the program by what it answers alone, as an installed CMake module
+  and a registry copy of `sce-codegen-build` do: an `@sce` made another way, a packaged tree under
+  `local_path_override` or `archive_override` or a module from a registry, holds no record and none of those
+  sources. The attribute names the root build file rather than the record because Starlark cannot recover from a
+  label that names no file, and every shape of `@sce` has the build file its targets are declared in: the rule names
+  no file that can be absent, and asks of the one that can as a path. Rejected: a required attribute naming the
+  checkout, which every consumer would have to set, for a fact `@sce` already holds; a default label on the record
+  itself, which fails where `@sce` was made without one; and a record every packaging writes empty, which would
+  make each way of making `@sce` carry a file for this rule's sake.
 - **The Gradle and Python locators ask the same question of the program they hand on.** The root Gradle build
   registers `verifySceCodegen`, which runs `verify-generator --root <checkout>` on the binary the modules run, after
   `:buildSceCodegen`, whether that task built it or a CI job downloaded it, and fails the build on any answer but
-  yes. Every generating task depends on it rather than on the build alone. `_sce_codegen.require` asks the same of
-  the binary it found or built before it hands it back (`verify`). Neither holds a copy of the comparison, and a
+  yes. It is a task type of its own (`VerifySceCodegen`), untracked, whose binary is an `@InputFile`
+  `RegularFileProperty` and whose skip, where no binary is there, is its own predicate over that property: the form
+  the configuration cache stores, where a value of the script captured in a closure is not. Every generating task
+  depends on it rather than on the build alone. `_sce_codegen.require` asks the same of the binary it found or built
+  before it hands it back (`verify`). Neither holds a copy of the comparison, and a
   locator of a checkout with no binary at all keeps its old answer: a Gradle module degrades to the committed trees or
   reports the binary missing, and the Python harness raises.
 
